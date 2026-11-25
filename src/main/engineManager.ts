@@ -1,0 +1,276 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import type { EngineInfo } from '@shared/types'
+import { discoverEngineBootstrapConfig } from './cacheDiscovery'
+
+interface GoStatusSnippet {
+  engine?: string
+  listen_port?: number
+  control_port?: number
+  cache?: {
+    cache_dir?: string
+  }
+}
+
+async function probeRunningEngine(controlPort: number): Promise<GoStatusSnippet | null> {
+  try {
+    const resp = await fetch(`http://127.0.0.1:${controlPort}/api/status`, {
+      signal: AbortSignal.timeout(500),
+    })
+    if (!resp.ok) return null
+    const data = (await resp.json()) as GoStatusSnippet
+    if (data.engine === 'go' && typeof data.listen_port === 'number') {
+      return data
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function isPortAvailable(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.once('error', () => resolve(false))
+    srv.listen(port, '127.0.0.1', () => {
+      srv.close(() => resolve(true))
+    })
+  })
+}
+
+async function allocateFreePort(preferred: number, exclude?: number): Promise<number> {
+  if (preferred !== exclude && (await isPortAvailable(preferred))) {
+    return preferred
+  }
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.once('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close(() => {
+        if (port && port !== exclude) {
+          resolve(port)
+        } else {
+          reject(new Error('Failed to allocate free loopback port'))
+        }
+      })
+    })
+  })
+}
+
+export class EngineManager {
+  private child: ChildProcess | null = null
+  private info: EngineInfo
+  private readonly userDataDir: string
+  private readonly resourcesPath?: string
+  private readonly appRootDir?: string
+
+  constructor(options: { userDataDir: string; resourcesPath?: string; appRootDir?: string }) {
+    this.userDataDir = options.userDataDir
+    this.resourcesPath = options.resourcesPath
+    this.appRootDir = options.appRootDir
+    this.info = {
+      mode: 'unavailable',
+      proxyPort: 8124,
+      controlPort: 8125,
+      binaryPath: null,
+      baseDir: path.join(this.userDataDir, 'engine'),
+      detectedCacheDir: '',
+      cacheSource: '',
+      caFingerprint256: null,
+      error: null,
+    }
+  }
+
+  getInfo(): EngineInfo {
+    return { ...this.info }
+  }
+
+  setCaFingerprint(sha256: string | null): void {
+    this.info.caFingerprint256 = sha256
+  }
+
+  async start(): Promise<EngineInfo> {
+    const bootstrap = discoverEngineBootstrapConfig({
+      userDataDir: this.userDataDir,
+      resourcesPath: this.resourcesPath,
+      appRootDir: this.appRootDir,
+    })
+
+    // 1. Check if a standalone GBF-Accelerator instance is already running on 8125
+    const running = await probeRunningEngine(8125)
+    if (running && typeof running.listen_port === 'number') {
+      this.info = {
+        mode: 'attached',
+        proxyPort: running.listen_port,
+        controlPort: running.control_port ?? 8125,
+        binaryPath: bootstrap.binaryPath,
+        baseDir: path.join(this.userDataDir, 'engine'),
+        detectedCacheDir: running.cache?.cache_dir ?? bootstrap.cacheDir,
+        cacheSource: 'attached-instance',
+        caFingerprint256: null,
+        error: null,
+      }
+      return this.getInfo()
+    }
+
+    // 2. Spawn managed Go Sidecar with -watch-stdin
+    if (!bootstrap.binaryPath) {
+      this.info = {
+        ...this.info,
+        mode: 'unavailable',
+        detectedCacheDir: bootstrap.cacheDir,
+        cacheSource: bootstrap.cacheSource,
+        error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
+      }
+      return this.getInfo()
+    }
+
+    const proxyPort = await allocateFreePort(8124)
+    const controlPort = await allocateFreePort(8125, proxyPort)
+    const engineBaseDir = path.join(this.userDataDir, 'engine')
+    fs.mkdirSync(engineBaseDir, { recursive: true })
+    fs.mkdirSync(bootstrap.cacheDir, { recursive: true })
+
+    const cfgPath = path.join(engineBaseDir, 'config.json')
+    let existingCfg: Record<string, unknown> = {}
+    if (fs.existsSync(cfgPath)) {
+      try {
+        existingCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, unknown>
+      } catch {
+        existingCfg = {}
+      }
+    }
+
+    // Seed initial settings on first launch, and ALWAYS disable system-global side effects
+    const mergedCfg: Record<string, unknown> = {
+      listen_host: '127.0.0.1',
+      allow_lan: false,
+      upstream_proxy: bootstrap.upstreamProxy,
+      direct_mode: bootstrap.directMode,
+      cache_dir: bootstrap.cacheDir,
+      enable_ram_cache: bootstrap.enableRamCache,
+      ram_cache_max_mb: bootstrap.ramCacheMaxMb,
+      enable_browser_cache: true,
+      enable_auto_repair: true,
+      enable_prefetch: bootstrap.enablePrefetch,
+      enable_ram_warmup: bootstrap.enableRamWarmup,
+      ram_warmup_max_items: bootstrap.ramWarmupMaxItems,
+      verify_upstream_tls: bootstrap.verifyUpstreamTls,
+      shimakaze_mode: bootstrap.shimakazeMode,
+      enable_api_telemetry: true,
+      ...existingCfg,
+      // Managed sidecar invariants
+      listen_port: proxyPort,
+      control_port: controlPort,
+      clean_zombies: false,
+      auto_system_proxy: false,
+      auto_start: false,
+    }
+    fs.writeFileSync(cfgPath, JSON.stringify(mergedCfg, null, 2), 'utf8')
+
+    const args = [
+      '-nogui',
+      '-watch-stdin',
+      '-base-dir',
+      engineBaseDir,
+      '-proxy-port',
+      String(proxyPort),
+      '-control-port',
+      String(controlPort),
+    ]
+
+    const child = spawn(bootstrap.binaryPath, args, {
+      cwd: path.dirname(bootstrap.binaryPath),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    this.child = child
+
+    let stderrTail = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
+    })
+
+    const deadline = Date.now() + 12_000
+    let readyStatus: GoStatusSnippet | null = null
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) {
+        throw new Error(`Go sidecar exited prematurely with code ${child.exitCode}: ${stderrTail}`)
+      }
+      readyStatus = await probeRunningEngine(controlPort)
+      if (readyStatus) break
+      await new Promise((r) => setTimeout(r, 150))
+    }
+
+    if (!readyStatus) {
+      await this.stop()
+      throw new Error(`Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s`)
+    }
+
+    this.info = {
+      mode: 'spawned',
+      proxyPort,
+      controlPort,
+      binaryPath: bootstrap.binaryPath,
+      baseDir: engineBaseDir,
+      detectedCacheDir: readyStatus.cache?.cache_dir ?? bootstrap.cacheDir,
+      cacheSource: bootstrap.cacheSource,
+      caFingerprint256: null,
+      error: null,
+    }
+    return this.getInfo()
+  }
+
+  async stop(): Promise<void> {
+    if (this.info.mode !== 'spawned' || !this.child) {
+      return
+    }
+    const child = this.child
+    this.child = null
+
+    if (child.exitCode !== null) {
+      return
+    }
+
+    // Best-effort control plane shutdown + stdin EOF signal
+    try {
+      await fetch(`http://127.0.0.1:${this.info.controlPort}/api/app/quit`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(800),
+      })
+    } catch {
+      // Ignore if control plane is already shutting down
+    }
+
+    try {
+      child.stdin?.end()
+    } catch {
+      // Ignore
+    }
+
+    await new Promise<void>((resolve) => {
+      if (child.exitCode !== null) {
+        resolve()
+        return
+      }
+      const timer = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {
+          // Ignore
+        }
+        resolve()
+      }, 2500)
+      child.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+}

@@ -1,0 +1,194 @@
+/**
+ * Hostname classification rules strictly aligned with
+ * GBF-Accelerator `engine/proxy/proxy.go` (`isPassthroughHost`,
+ * `isGBFAkamaiNormalized`, `isGBFDomain`).
+ */
+
+const EXACT_AKAMAI_SHARDS = new Set([
+  'prd-game-a-granbluefantasy.akamaized.net',
+  'prd-game-a1-granbluefantasy.akamaized.net',
+  'prd-game-a2-granbluefantasy.akamaized.net',
+  'prd-game-a3-granbluefantasy.akamaized.net',
+  'prd-game-a4-granbluefantasy.akamaized.net',
+  'prd-game-a5-granbluefantasy.akamaized.net',
+  'prd-game-a-granbluefantasy-steam.akamaized.net',
+  'prd-game-a1-granbluefantasy-steam.akamaized.net',
+  'prd-game-a2-granbluefantasy-steam.akamaized.net',
+  'prd-game-a3-granbluefantasy-steam.akamaized.net',
+  'prd-game-a4-granbluefantasy-steam.akamaized.net',
+  'prd-game-a5-granbluefantasy-steam.akamaized.net',
+  'prd-game-a-gbf.akamaized.net',
+  'prd-game-a1-gbf.akamaized.net',
+  'prd-game-a2-gbf.akamaized.net',
+  'prd-game-a3-gbf.akamaized.net',
+  'prd-game-a4-gbf.akamaized.net',
+  'prd-game-a5-gbf.akamaized.net',
+])
+
+export function normalizeHost(rawHost: string): string {
+  let h = rawHost.trim()
+  if (h.startsWith('[')) {
+    const endBracket = h.indexOf(']')
+    if (endBracket !== -1) {
+      h = h.slice(1, endBracket)
+    }
+  } else {
+    const colon = h.indexOf(':')
+    if (colon !== -1) {
+      h = h.slice(0, colon)
+    }
+  }
+  return h.replace(/\.+$/, '').toLowerCase()
+}
+
+export function isDomainOrSubdomain(host: string, domain: string): boolean {
+  const h = normalizeHost(host)
+  const d = normalizeHost(domain)
+  if (!h || !d) return false
+  return h === d || h.endsWith(`.${d}`)
+}
+
+export function isPassthroughHost(rawHost: string): boolean {
+  const h = normalizeHost(rawHost)
+  return h === 'ws.game.granbluefantasy.jp' || h.startsWith('ws.game.')
+}
+
+export function isGBFAkamaiHost(rawHost: string): boolean {
+  const h = normalizeHost(rawHost)
+  if (!h.endsWith('.akamaized.net')) return false
+  if (EXACT_AKAMAI_SHARDS.has(h)) return true
+  if (
+    isDomainOrSubdomain(h, 'granbluefantasy.akamaized.net') ||
+    isDomainOrSubdomain(h, 'gbf.akamaized.net')
+  ) {
+    return true
+  }
+  if (
+    h.startsWith('prd-game-a') &&
+    (h.endsWith('-granbluefantasy.akamaized.net') || h.endsWith('-gbf.akamaized.net'))
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Returns true if the Go proxy terminates TLS (MITM) for this host and signs
+ * leaf certificates with its local CA. Must include Mobage login hosts
+ * (`connect.mobage.jp`, `sp.mbga.jp`) and exclude `ws.game.*` passthrough.
+ */
+export function isGBFMitmDomain(rawHost: string): boolean {
+  const h = normalizeHost(rawHost)
+  if (!h || isPassthroughHost(h)) return false
+  if (isGBFAkamaiHost(h)) return true
+  return (
+    isDomainOrSubdomain(h, 'granbluefantasy.jp') ||
+    isDomainOrSubdomain(h, 'granbluefantasy.com') ||
+    isDomainOrSubdomain(h, 'gbf.game.mbga.jp') ||
+    isDomainOrSubdomain(h, 'connect.mobage.jp') ||
+    isDomainOrSubdomain(h, 'sp.mbga.jp')
+  )
+}
+
+/**
+ * Dynamic GBF API hosts monitored by the read-only CDP sniffer.
+ */
+export function isGBFGameApiHost(rawHost: string): boolean {
+  const h = normalizeHost(rawHost)
+  if (!h) return false
+  return (
+    isDomainOrSubdomain(h, 'granbluefantasy.jp') ||
+    isDomainOrSubdomain(h, 'gbf.game.mbga.jp') ||
+    isDomainOrSubdomain(h, 'steam.granbluefantasy.com')
+  )
+}
+
+/**
+ * Allows OAuth / Mobage popups (HTTP/HTTPS or initial about:blank) while
+ * rejecting non-web schemes such as javascript:, file:, or data:.
+ */
+export function isAllowedPopupUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  if (trimmed === '' || trimmed === 'about:blank') {
+    return true
+  }
+  const lower = trimmed.toLowerCase()
+  return lower.startsWith('https://') || lower.startsWith('http://')
+}
+
+export function buildCleanChromeUserAgent(rawUa: string): string {
+  return rawUa
+    .replace(/\s*gbf-dedicated-browser\/[^\s]+/gi, '')
+    .replace(/\s*Electron\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+export function isTrustedAuthOrigin(originOrUrl: string): boolean {
+  try {
+    const parsed = new URL(originOrUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false
+    }
+    const h = normalizeHost(parsed.hostname)
+    return (
+      isDomainOrSubdomain(h, 'granbluefantasy.jp') ||
+      isDomainOrSubdomain(h, 'granbluefantasy.com') ||
+      isDomainOrSubdomain(h, 'mobage.jp') ||
+      isDomainOrSubdomain(h, 'mbga.jp') ||
+      isDomainOrSubdomain(h, 'dmm.com') ||
+      isDomainOrSubdomain(h, 'dmm.co.jp') ||
+      isDomainOrSubdomain(h, 'yahoo.co.jp')
+    )
+  } catch {
+    return false
+  }
+}
+
+export function shouldResetMobageChipsCookies(cookies: ReadonlyArray<{ name: string }>): boolean {
+  return cookies.some((c) => c.name === 'USE_CHIPS')
+}
+
+/**
+ * Strips CHIPS (`USE_CHIPS` and `; Partitioned`) from Mobage auth `Set-Cookie`
+ * headers inside Electron's browser session so `CSID_P` / `CSSID` remain
+ * readable inside the `prompt=none` cross-site iframe.
+ */
+export function sanitizeMobageAuthSetCookieHeaders(
+  responseHeaders: Record<string, string[]>,
+): { changed: boolean; responseHeaders: Record<string, string[]> } {
+  let changed = false
+  const nextHeaders: Record<string, string[]> = {}
+
+  for (const [key, values] of Object.entries(responseHeaders)) {
+    if (key.toLowerCase() !== 'set-cookie') {
+      nextHeaders[key] = values
+      continue
+    }
+
+    const sanitizedValues: string[] = []
+    for (const rawCookie of values) {
+      const eqIdx = rawCookie.indexOf('=')
+      const name = (eqIdx === -1 ? rawCookie : rawCookie.slice(0, eqIdx)).trim()
+      if (name === 'USE_CHIPS') {
+        changed = true
+        continue
+      }
+
+      const cleaned = rawCookie.replace(/;\s*partitioned(?=\s*;|$)/gi, '')
+      if (cleaned !== rawCookie) {
+        changed = true
+      }
+      sanitizedValues.push(cleaned)
+    }
+
+    if (sanitizedValues.length > 0) {
+      nextHeaders[key] = sanitizedValues
+    }
+  }
+
+  return {
+    changed,
+    responseHeaders: changed ? nextHeaders : responseHeaders,
+  }
+}

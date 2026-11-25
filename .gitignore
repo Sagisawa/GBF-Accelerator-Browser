@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+release/
+.env
+.env.*
+tests/fixtures/live-captures/*
+!tests/fixtures/live-captures/.gitkeep
+*.log
+*.tsbuildinfo
