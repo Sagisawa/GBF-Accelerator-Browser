@@ -323,7 +323,7 @@ function cancelEnableSkipRaidAnim(): void {
 
     <!-- Experimental Raid Animation CSS Card -->
     <UiCard>
-      <UiCardHeader title="关闭展开动画（模拟旧版 Chrome）">
+      <UiCardHeader title="关闭展开动画">
         <template #icon><FlaskConical class="w-4 h-4 text-sys-amber" /></template>
         <template #badge><UiBadge variant="amber">实验性</UiBadge></template>
         <template #actions>

@@ -5,12 +5,15 @@ defineProps<{
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-2.5 hairline-b">
-    <div class="flex items-center gap-2 min-w-0">
+  <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
+    <div class="flex items-center gap-2 flex-1 min-w-0">
       <span v-if="$slots.icon" class="shrink-0 text-label-secondary flex items-center">
         <slot name="icon" />
       </span>
-      <h2 class="text-[13px] font-bold text-label-primary tracking-tight leading-snug truncate">
+      <h2
+        class="text-[13px] font-bold text-label-primary tracking-tight leading-snug truncate"
+        :title="title"
+      >
         {{ title }}
       </h2>
     </div>

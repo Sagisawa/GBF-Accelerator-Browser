@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import {
   AlertCircle,
   Bookmark,
@@ -28,11 +28,8 @@ import SettingsTab from './views/SettingsTab.vue'
 import TarouHostPanel from './views/TarouHostPanel.vue'
 
 const store = useShellStore()
-const dragWidth = ref(store.layout.rightWidth)
 
-const effectiveRightWidth = computed(() =>
-  store.isDraggingSplitter ? dragWidth.value : store.layout.rightWidth,
-)
+const effectiveRightWidth = computed(() => store.layout.rightWidth)
 const isCompactTabs = computed(() => effectiveRightWidth.value < 380)
 
 const RIGHT_TABS: ReadonlyArray<{
@@ -49,33 +46,6 @@ const RIGHT_TABS: ReadonlyArray<{
   { id: 'experimental', label: '设置', title: '主题、窗口、老板键与实验性设置', icon: SlidersHorizontal },
 ]
 
-function onSplitterPointerDown(event: PointerEvent): void {
-  event.preventDefault()
-  store.isDraggingSplitter = true
-  dragWidth.value = store.layout.rightWidth
-  window.gbfShell.setDragging(true)
-
-  const handleMove = (moveEvent: PointerEvent) => {
-    const next = Math.round(Math.min(760, Math.max(280, window.innerWidth - moveEvent.clientX)))
-    dragWidth.value = next
-  }
-
-  const finishDrag = () => {
-    window.removeEventListener('pointermove', handleMove)
-    window.removeEventListener('pointerup', finishDrag)
-    window.removeEventListener('pointercancel', finishDrag)
-    window.removeEventListener('blur', finishDrag)
-    store.isDraggingSplitter = false
-    void store.setRightWidthAsync(dragWidth.value)
-    window.gbfShell.setDragging(false)
-  }
-
-  window.addEventListener('pointermove', handleMove)
-  window.addEventListener('pointerup', finishDrag)
-  window.addEventListener('pointercancel', finishDrag)
-  window.addEventListener('blur', finishDrag)
-}
-
 onMounted(() => {
   void store.init()
 })
@@ -87,18 +57,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="w-full h-full flex bg-[#0a101c] overflow-hidden">
-    <!-- Center Slot: Occupied by native WebContentsView; shown while dragging splitter or load failure -->
+    <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
     <main class="relative flex-1 h-full flex items-center justify-center bg-[#0a101c] min-w-[320px] p-4">
-      <div
-        v-if="store.isDraggingSplitter"
-        class="liquid-glass rounded-full px-4 py-2 text-xs text-label-primary font-medium tnum animate-fade-soft"
-      >
-        正在调整侧边栏宽度 ({{ dragWidth }}px)...
-      </div>
-
       <!-- Non-invasive gameLoadError recovery banner -->
       <div
-        v-else-if="store.layout.gameLoadError"
+        v-if="store.layout.gameLoadError"
         class="w-full max-w-[440px] liquid-glass rounded-[20px] p-5 flex flex-col gap-3.5 text-xs animate-modal-in"
       >
         <div class="flex items-start gap-3">
@@ -165,31 +128,13 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <!-- Draggable Splitter (6px) -->
-    <div
-      v-if="!store.layout.rightCollapsed"
-      class="group relative w-[6px] shrink-0 h-full cursor-col-resize bg-[var(--bg-canvas)] flex items-center justify-center select-none"
-      title="拖拽调整右侧面板宽度"
-      @pointerdown="onSplitterPointerDown"
-    >
-      <div class="absolute inset-y-0 left-0 w-px bg-[var(--hairline)]" />
-      <div
-        class="w-1 h-8 rounded-full transition-all duration-150"
-        :class="
-          store.isDraggingSplitter
-            ? 'h-14 bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.6)]'
-            : 'bg-slate-400/35 group-hover:h-12 group-hover:bg-sky-500/80'
-        "
-      />
-    </div>
-
     <!-- Right Tarou & Accelerator Pane -->
     <aside
       v-if="!store.layout.rightCollapsed"
-      class="shrink-0 h-full app-canvas text-label-primary flex flex-col overflow-hidden"
+      class="shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
       :style="{
-        width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px`,
-        maxWidth: 'calc(100vw - 326px)',
+        width: `${store.layout.rightWidth}px`,
+        maxWidth: 'calc(100vw - 320px)',
       }"
     >
       <!-- Right Header (44px, synchronized with RIGHT_HEADER_HEIGHT in windowManager.ts) -->
@@ -268,7 +213,7 @@ onBeforeUnmount(() => {
             v-else
             class="h-full flex items-center justify-center text-xs text-label-tertiary"
           >
-            {{ store.isDraggingSplitter ? '正在调整侧边栏宽度...' : '正在显示 Tarou SidePanel...' }}
+            正在显示 Tarou SidePanel...
           </div>
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
