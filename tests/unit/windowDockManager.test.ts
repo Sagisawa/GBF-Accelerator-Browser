@@ -48,14 +48,14 @@ class MockBrowserWindow extends EventEmitter {
   isVisible = (): boolean => this.visible
   isAlwaysOnTop = (): boolean => this.onTop
 
-  getBounds = (): WindowBounds => ({ ...this.bounds })
+  getBounds = vi.fn((): WindowBounds => ({ ...this.bounds }))
 
-  getContentBounds = (): WindowBounds => ({
+  getContentBounds = vi.fn((): WindowBounds => ({
     x: this.bounds.x + this.frameInsets.left,
     y: this.bounds.y,
     width: Math.max(0, this.bounds.width - this.frameInsets.left - this.frameInsets.right),
     height: this.bounds.height,
-  })
+  }))
 
   setBounds = vi.fn((next: WindowBounds) => {
     this.bounds = { ...next }
@@ -391,5 +391,90 @@ describe('WindowDockManager anchor sync and persistence', () => {
     expect(popupWin.getContentBounds()).toEqual({ x: 1480, y: 100, width: 300, height: 700 })
 
     mgr.dispose()
+  })
+
+  it('caches getWindowFrameInsets per BrowserWindow until closed and skips redundant setBounds in syncAllDockedWindows', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+
+    const anchorWin = new MockBrowserWindow(
+      { x: 293, y: 100, width: 814, height: 700 },
+      { left: 7, right: 7 },
+    )
+    const companionWin = new MockBrowserWindow(
+      { x: 0, y: 0, width: 394, height: 700 },
+      { left: 7, right: 7 },
+    )
+
+    expect(getWindowFrameInsets(anchorWin as unknown as Electron.BrowserWindow)).toEqual({
+      left: 7,
+      right: 7,
+    })
+    expect(getWindowFrameInsets(anchorWin as unknown as Electron.BrowserWindow)).toEqual({
+      left: 7,
+      right: 7,
+    })
+    // Second call uses cache without re-querying getContentBounds
+    expect(anchorWin.getContentBounds).toHaveBeenCalledTimes(1)
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:main',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(companionWin.getContentBounds).toHaveBeenCalledTimes(1)
+
+    // Redundant syncAllDockedWindows() calls skip setBounds when bounds match current/last synced
+    mgr.syncAllDockedWindows()
+    mgr.syncAllDockedWindows()
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(anchorWin.getContentBounds).toHaveBeenCalledTimes(1)
+
+    // Simulated manual move invalidates lastSyncedBounds so next sync re-snaps if drifted
+    companionWin.emit('move')
+    mgr.syncAllDockedWindows()
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+
+    // Closing anchor invalidates its frame inset cache
+    anchorWin.closeMock()
+    expect(getWindowFrameInsets(anchorWin as unknown as Electron.BrowserWindow)).toEqual({
+      left: 0,
+      right: 0,
+    })
+
+    mgr.dispose()
+  })
+
+  it('removes persisted and managed placement via removePlacement()', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 800, height: 700 })
+    const altWin = new MockBrowserWindow({ x: 50, y: 50, width: 420, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'profile:alt1',
+      kind: 'profileWindow',
+      win: altWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    expect(mgr.getPlacement('profile:alt1')).not.toBeNull()
+
+    const onChanged = vi.fn()
+    mgr.setOnStateChanged(onChanged)
+    mgr.removePlacement('profile:alt1')
+
+    expect(mgr.getPlacement('profile:alt1')).toBeNull()
+    expect(onChanged).toHaveBeenCalledTimes(1)
+
+    mgr.dispose()
+
+    const reloaded = new WindowDockManager({ profileDataDir: dir })
+    expect(reloaded.getPlacement('profile:alt1')).toBeNull()
+    reloaded.dispose()
   })
 })

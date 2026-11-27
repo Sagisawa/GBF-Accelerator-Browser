@@ -1,5 +1,4 @@
-import path from 'node:path'
-import { BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import {
   computeFloatingBallPixelPos,
   FLOATING_BALL_SIZE_PX,
@@ -10,18 +9,14 @@ import {
 } from '@shared/floatingBall'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppLanguage, AppTheme } from '@shared/types'
+import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 const FEEDBACK_DURATION_MS = 1900
 
 export class FloatingBallOverlay {
-  private readonly preloadDir: string
-  private readonly rendererDir: string
-  private overlayWindow: BrowserWindow | null = null
-  private ready = false
-  private lastBounds: Rectangle | null = null
+  private readonly host: TransparentOverlayWindow
   private lastSerializedSnapshot = ''
   private pendingSnapshot: FloatingBallOverlaySnapshot | null = null
-  private interactive = false
   private activeFeedback: FloatingBallFeedback | null = null
   private feedbackTimer: NodeJS.Timeout | null = null
   private lastLayoutParams: {
@@ -33,97 +28,42 @@ export class FloatingBallOverlay {
   } | null = null
 
   constructor(options: { preloadDir: string; rendererDir: string }) {
-    this.preloadDir = options.preloadDir
-    this.rendererDir = options.rendererDir
+    this.host = new TransparentOverlayWindow({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+      onReady: () => {
+        if (this.pendingSnapshot) {
+          const next = this.pendingSnapshot
+          this.pendingSnapshot = null
+          this.sendSnapshot(next, true)
+        }
+      },
+      onClosed: () => {
+        this.clearFeedbackTimer()
+        this.lastSerializedSnapshot = ''
+        this.pendingSnapshot = null
+        this.activeFeedback = null
+      },
+    })
   }
 
   init(parent: BrowserWindow): void {
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      return
-    }
-
-    const overlay = new BrowserWindow({
-      parent,
-      show: false,
-      transparent: true,
-      frame: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      closable: false,
-      focusable: false,
-      skipTaskbar: true,
-      hasShadow: false,
-      backgroundColor: '#00000000',
-      webPreferences: {
-        preload: path.join(this.preloadDir, 'floatingBallOverlayPreload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-
-    overlay.setIgnoreMouseEvents(true, { forward: true })
-    overlay.setMenuBarVisibility(false)
-
-    overlay.webContents.once('did-finish-load', () => {
-      this.ready = true
-      if (this.pendingSnapshot) {
-        const next = this.pendingSnapshot
-        this.pendingSnapshot = null
-        this.sendSnapshot(next, true)
-      }
-    })
-
-    overlay.on('closed', () => {
-      this.clearFeedbackTimer()
-      this.overlayWindow = null
-      this.ready = false
-      this.lastBounds = null
-      this.lastSerializedSnapshot = ''
-      this.pendingSnapshot = null
-      this.interactive = false
-      this.activeFeedback = null
-    })
-
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL
-    if (rendererUrl) {
-      const overlayUrl = new URL('floatingBallOverlay.html', rendererUrl).toString()
-      void overlay.loadURL(overlayUrl)
-    } else {
-      void overlay.loadFile(path.join(this.rendererDir, 'floatingBallOverlay.html'))
-    }
-
-    this.overlayWindow = overlay
+    this.host.init(parent)
   }
 
   ownsWebContents(wc: WebContents): boolean {
-    return Boolean(
-      this.overlayWindow &&
-        !this.overlayWindow.isDestroyed() &&
-        this.overlayWindow.webContents === wc,
-    )
+    return this.host.ownsWebContents(wc)
   }
 
   syncAlwaysOnTop(alwaysOnTop: boolean): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (alwaysOnTop) {
-      this.overlayWindow.setAlwaysOnTop(true, 'floating')
-    } else {
-      this.overlayWindow.setAlwaysOnTop(false)
-    }
+    this.host.syncAlwaysOnTop(alwaysOnTop)
   }
 
   setInteractive(interactive: boolean): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (this.interactive === interactive) return
-    this.interactive = interactive
-    if (interactive) {
-      this.overlayWindow.setIgnoreMouseEvents(false)
-    } else {
-      this.overlayWindow.setIgnoreMouseEvents(true, { forward: true })
-    }
+    this.host.setInteractive(interactive)
   }
 
   showFeedback(feedback: FloatingBallFeedback): void {
@@ -163,7 +103,7 @@ export class FloatingBallOverlay {
       language: params.language,
     }
 
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
 
     const { visible, clipBounds, state, theme, language } = params
     const activeBalls = state.balls.filter((b) => b.enabled)
@@ -186,45 +126,28 @@ export class FloatingBallOverlay {
       height: clipBounds.height,
     }
 
-    if (
-      !this.lastBounds ||
-      this.lastBounds.x !== targetBounds.x ||
-      this.lastBounds.y !== targetBounds.y ||
-      this.lastBounds.width !== targetBounds.width ||
-      this.lastBounds.height !== targetBounds.height
-    ) {
-      this.overlayWindow.setBounds(targetBounds)
-      this.lastBounds = targetBounds
-    }
+    this.host.setBoundsIfChanged(targetBounds)
 
     const snapshot = this.buildSnapshot(targetBounds, state, theme, language)
     this.sendSnapshot(snapshot)
 
-    if (!this.overlayWindow.isVisible()) {
+    if (!this.host.isVisible()) {
       this.setInteractive(false)
-      this.overlayWindow.showInactive()
+      this.host.showInactive()
     }
   }
 
   hideImmediate(): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
     this.setInteractive(false)
-    if (this.overlayWindow.isVisible()) {
-      this.overlayWindow.hide()
-    }
+    this.host.hide()
   }
 
   dispose(): void {
     this.clearFeedbackTimer()
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      this.overlayWindow.destroy()
-    }
-    this.overlayWindow = null
-    this.ready = false
-    this.lastBounds = null
+    this.host.dispose()
     this.lastSerializedSnapshot = ''
     this.pendingSnapshot = null
-    this.interactive = false
     this.activeFeedback = null
     this.lastLayoutParams = null
   }
@@ -273,8 +196,8 @@ export class FloatingBallOverlay {
   }
 
   private sendSnapshot(snapshot: FloatingBallOverlaySnapshot, force = false): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (!this.ready || this.overlayWindow.webContents.isDestroyed()) {
+    if (!this.host.isAlive()) return
+    if (!this.host.isReady()) {
       this.pendingSnapshot = snapshot
       return
     }
@@ -283,6 +206,6 @@ export class FloatingBallOverlay {
       return
     }
     this.lastSerializedSnapshot = serialized
-    this.overlayWindow.webContents.send(IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT, snapshot)
+    this.host.send(IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT, snapshot)
   }
 }

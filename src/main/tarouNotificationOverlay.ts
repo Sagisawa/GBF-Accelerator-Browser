@@ -1,5 +1,4 @@
-import path from 'node:path'
-import { BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import { screen, type BrowserWindow, type Rectangle, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   TAROU_NOTIFICATION_DURATION_MS,
@@ -12,6 +11,7 @@ import {
   type TarouNotificationOverlaySnapshot,
 } from '@shared/tarouNotification'
 import type { AppLanguage, AppTheme } from '@shared/types'
+import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 interface ActiveNotificationEntry {
   item: TarouNotificationItem
@@ -21,20 +21,15 @@ interface ActiveNotificationEntry {
 const ESTIMATED_CARD_HEIGHT = 136
 
 export class TarouNotificationOverlay {
-  private readonly preloadDir: string
-  private readonly rendererDir: string
   private readonly getAnchorWindow: () => BrowserWindow | null
   private readonly onFocusProfile?: (profileId: string) => void
+  private readonly host: TransparentOverlayWindow
 
-  private overlayWindow: BrowserWindow | null = null
-  private ready = false
-  private interactive = false
   private bossKeyHidden = false
   private disposed = false
   private theme: AppTheme = 'dark'
   private language: AppLanguage = 'zh'
   private hoveredId: string | null = null
-  private lastBounds: Rectangle | null = null
   private entries: ActiveNotificationEntry[] = []
 
   constructor(options: {
@@ -45,20 +40,28 @@ export class TarouNotificationOverlay {
     theme?: AppTheme
     language?: AppLanguage
   }) {
-    this.preloadDir = options.preloadDir
-    this.rendererDir = options.rendererDir
     this.getAnchorWindow = options.getAnchorWindow
     this.onFocusProfile = options.onFocusProfile
     if (options.theme) this.theme = options.theme
     if (options.language) this.language = options.language
+    this.host = new TransparentOverlayWindow({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      preloadFile: 'tarouNotificationPreload.js',
+      htmlFile: 'tarouNotification.html',
+      forwardMouseEvents: true,
+      alwaysOnTop: true,
+      alwaysOnTopLevel: 'pop-up-menu',
+      onReady: () => {
+        if (this.entries.length > 0) {
+          this.pushSnapshot()
+        }
+      },
+    })
   }
 
   ownsWebContents(wc: WebContents): boolean {
-    return Boolean(
-      this.overlayWindow &&
-        !this.overlayWindow.isDestroyed() &&
-        this.overlayWindow.webContents === wc,
-    )
+    return this.host.ownsWebContents(wc)
   }
 
   setAppearance(appearance: { theme?: AppTheme; language?: AppLanguage }): void {
@@ -84,14 +87,7 @@ export class TarouNotificationOverlay {
   }
 
   setInteractive(interactive: boolean): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (this.interactive === interactive) return
-    this.interactive = interactive
-    if (interactive) {
-      this.overlayWindow.setIgnoreMouseEvents(false)
-    } else {
-      this.overlayWindow.setIgnoreMouseEvents(true, { forward: true })
-    }
+    this.host.setInteractive(interactive)
   }
 
   setHover(id: string | null): void {
@@ -126,7 +122,7 @@ export class TarouNotificationOverlay {
   push(item: TarouNotificationItem): void {
     if (this.disposed || this.bossKeyHidden) return
 
-    this.ensureWindow()
+    this.host.init()
 
     const existingIdx = this.entries.findIndex((e) => e.item.id === item.id)
     if (existingIdx !== -1) {
@@ -171,6 +167,9 @@ export class TarouNotificationOverlay {
     }
     if (this.entries.length === 0) {
       this.hideImmediate()
+      if (!this.disposed) {
+        this.pushSnapshot()
+      }
     } else {
       this.syncBoundsAndShow()
       this.pushSnapshot()
@@ -187,6 +186,7 @@ export class TarouNotificationOverlay {
   }
 
   clearAll(): void {
+    const hadEntries = this.entries.length > 0
     for (const entry of this.entries) {
       if (entry.timer) {
         clearTimeout(entry.timer)
@@ -196,18 +196,15 @@ export class TarouNotificationOverlay {
     this.entries = []
     this.hoveredId = null
     this.hideImmediate()
+    if (hadEntries && !this.disposed) {
+      this.pushSnapshot()
+    }
   }
 
   dispose(): void {
     this.disposed = true
     this.clearAll()
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      this.overlayWindow.destroy()
-    }
-    this.overlayWindow = null
-    this.ready = false
-    this.lastBounds = null
-    this.interactive = false
+    this.host.dispose()
   }
 
   private scheduleDismiss(entry: ActiveNotificationEntry, delayMs: number): void {
@@ -218,62 +215,6 @@ export class TarouNotificationOverlay {
       entry.timer = null
       this.dismiss(entry.item.id)
     }, delayMs)
-  }
-
-  private ensureWindow(): void {
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      return
-    }
-
-    const overlay = new BrowserWindow({
-      show: false,
-      transparent: true,
-      frame: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      closable: false,
-      focusable: false,
-      skipTaskbar: true,
-      hasShadow: false,
-      alwaysOnTop: true,
-      backgroundColor: '#00000000',
-      webPreferences: {
-        preload: path.join(this.preloadDir, 'tarouNotificationPreload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-
-    overlay.setAlwaysOnTop(true, 'pop-up-menu')
-    overlay.setIgnoreMouseEvents(true, { forward: true })
-    overlay.setMenuBarVisibility(false)
-
-    overlay.webContents.once('did-finish-load', () => {
-      this.ready = true
-      if (this.entries.length > 0) {
-        this.pushSnapshot()
-      }
-    })
-
-    overlay.on('closed', () => {
-      this.overlayWindow = null
-      this.ready = false
-      this.lastBounds = null
-      this.interactive = false
-    })
-
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL
-    if (rendererUrl) {
-      const overlayUrl = new URL('tarouNotification.html', rendererUrl).toString()
-      void overlay.loadURL(overlayUrl)
-    } else {
-      void overlay.loadFile(path.join(this.rendererDir, 'tarouNotification.html'))
-    }
-
-    this.overlayWindow = overlay
   }
 
   private resolveTargetWorkArea(): Rectangle {
@@ -289,7 +230,7 @@ export class TarouNotificationOverlay {
   }
 
   private syncBoundsAndShow(): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed() || this.entries.length === 0) {
+    if (!this.host.isAlive() || this.entries.length === 0) {
       return
     }
 
@@ -303,35 +244,22 @@ export class TarouNotificationOverlay {
     const y = Math.round(workArea.y + workArea.height - neededHeight - TAROU_NOTIFICATION_MARGIN_Y + 12)
     const targetBounds: Rectangle = { x, y, width, height: Math.round(neededHeight) }
 
-    if (
-      !this.lastBounds ||
-      this.lastBounds.x !== targetBounds.x ||
-      this.lastBounds.y !== targetBounds.y ||
-      this.lastBounds.width !== targetBounds.width ||
-      this.lastBounds.height !== targetBounds.height
-    ) {
-      this.overlayWindow.setBounds(targetBounds)
-      this.lastBounds = targetBounds
-    }
+    this.host.setBoundsIfChanged(targetBounds)
 
-    if (!this.overlayWindow.isVisible()) {
+    if (!this.host.isVisible()) {
       this.setInteractive(false)
-      this.overlayWindow.showInactive()
+      this.host.showInactive()
     }
   }
 
   private hideImmediate(): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
     this.setInteractive(false)
-    if (this.overlayWindow.isVisible()) {
-      this.overlayWindow.hide()
-    }
-    this.pushSnapshot()
+    this.host.hide()
   }
 
   private pushSnapshot(): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed() || !this.ready) return
-    if (this.overlayWindow.webContents.isDestroyed()) return
-    this.overlayWindow.webContents.send(IPC_CHANNELS.TAROU_NOTIFICATION_SNAPSHOT, this.getSnapshot())
+    if (!this.host.isReady()) return
+    this.host.send(IPC_CHANNELS.TAROU_NOTIFICATION_SNAPSHOT, this.getSnapshot())
   }
 }
