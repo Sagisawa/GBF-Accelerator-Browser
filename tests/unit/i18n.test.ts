@@ -52,5 +52,21 @@ describe('i18n dictionaries', () => {
     expect(translate('zh', 'settings.window.gameZoom', { percent: 120 })).toBe('游戏画面缩放 (120%)')
     expect(translate('ja', 'settings.window.gameZoom', { percent: 120 })).toBe('ゲーム画面倍率 (120%)')
     expect(translate('en', 'settings.window.gameZoom', { percent: 120 })).toBe('Game Viewport Zoom (120%)')
+
+    expect(
+      translate('zh', 'menus.companionWindow.title', {
+        name: translate('zh', 'menus.companionWindow.defaultAccount'),
+      }),
+    ).toBe('GBF 伴随窗 · 主账号')
+    expect(
+      translate('ja', 'menus.companionWindow.title', {
+        name: translate('ja', 'menus.companionWindow.defaultAccount'),
+      }),
+    ).toBe('GBF 2窓 · メイン')
+    expect(
+      translate('en', 'menus.companionWindow.title', {
+        name: translate('en', 'menus.companionWindow.defaultAccount'),
+      }),
+    ).toBe('Companion · Main')
   })
 })

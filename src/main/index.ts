@@ -375,6 +375,7 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
         runtime.windowManager.setTheme(settings.theme)
         runtime.windowManager.setLanguage(settings.language)
+        runtime.companionWindows.syncLanguage()
       }
     },
   })

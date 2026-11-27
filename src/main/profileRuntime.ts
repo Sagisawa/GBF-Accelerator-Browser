@@ -105,6 +105,7 @@ export class ProfileRuntime {
       bookmarkManager: this.bookmarkManager,
       floatingBallManager: this.floatingBallManager,
       gestureManager: this.gestureManager,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,

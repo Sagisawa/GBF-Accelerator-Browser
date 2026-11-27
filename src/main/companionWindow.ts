@@ -13,10 +13,13 @@ import {
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_PROFILE_NAME,
+  type AppLanguage,
   type GamePageMetrics,
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
+import { translate } from '@shared/i18n'
 import type { BookmarkManager } from './bookmarkManager'
 import { resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -49,6 +52,7 @@ export interface CompanionWindowManagerOptions {
   bookmarkManager?: BookmarkManager
   floatingBallManager?: FloatingBallManager
   gestureManager?: GestureManager
+  getLanguage?: () => AppLanguage
   getAnchorWindow?: () => BrowserWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
@@ -120,6 +124,7 @@ export class CompanionWindowManager {
   private readonly bookmarkManager?: BookmarkManager
   private readonly floatingBallManager?: FloatingBallManager
   private readonly gestureManager?: GestureManager
+  private readonly getLanguage: () => AppLanguage
   private readonly getAnchorWindow?: () => BrowserWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
@@ -139,6 +144,7 @@ export class CompanionWindowManager {
     this.bookmarkManager = options.bookmarkManager
     this.floatingBallManager = options.floatingBallManager
     this.gestureManager = options.gestureManager
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
@@ -148,11 +154,29 @@ export class CompanionWindowManager {
     this.onOpenTarouWindowPanel = options.onOpenTarouWindowPanel
   }
 
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.getLanguage(), key, params)
+  }
+
+  private buildWindowTitle(): string {
+    const profileLabel =
+      this.profile.isDefault && this.profile.name === DEFAULT_PROFILE_NAME
+        ? this.t('menus.companionWindow.defaultAccount')
+        : this.profile.name
+    return this.t('menus.companionWindow.title', { name: profileLabel })
+  }
+
   setProfile(profile: ProfileInfo): void {
     this.profile = profile
+    this.syncLanguage()
+  }
+
+  syncLanguage(): void {
+    const title = this.buildWindowTitle()
     for (const entry of this.windows.values()) {
       if (!entry.win.isDestroyed()) {
-        entry.win.setTitle(`GBF 伴随窗 · ${this.profile.name}`)
+        entry.win.setTitle(title)
+        this.applyWindowMenu(entry)
       }
     }
   }
@@ -194,7 +218,7 @@ export class CompanionWindowManager {
       ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
-      title: `GBF 伴随窗 · ${this.profile.name}`,
+      title: this.buildWindowTitle(),
       webPreferences: {
         partition: this.partition,
         contextIsolation: true,
@@ -602,12 +626,12 @@ export class CompanionWindowManager {
         const linkUrl = params.linkURL
         template.push(
           {
-            label: '在主窗口中打开链接',
+            label: this.t('menus.companionWindow.openLinkInMain'),
             enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onNavigateMainWindow),
             click: () => this.onNavigateMainWindow?.(linkUrl),
           },
           {
-            label: '复制链接地址',
+            label: this.t('menus.companionWindow.copyLinkUrl'),
             click: () => clipboard.writeText(linkUrl),
           },
           { type: 'separator' },
@@ -616,36 +640,40 @@ export class CompanionWindowManager {
 
       template.push(
         {
-          label: '后退',
+          label: this.t('menus.companionWindow.back'),
           enabled: wc.navigationHistory.canGoBack(),
           click: () => this.goBackEntry(entry),
         },
         {
-          label: '前进',
+          label: this.t('menus.companionWindow.forward'),
           enabled: wc.navigationHistory.canGoForward(),
           click: () => this.goForwardEntry(entry),
         },
-        { label: '重新加载', click: () => this.reloadEntry(entry) },
+        { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
         {
-          label: entry.isMuted ? '取消静音' : '静音',
+          label: entry.isMuted
+            ? this.t('menus.companionWindow.unmute')
+            : this.t('menus.companionWindow.mute'),
           type: 'checkbox',
           checked: entry.isMuted,
           click: () => this.toggleEntryMute(entry),
         },
         { type: 'separator' },
         {
-          label: `缩放 (${Math.round(entry.zoomFactor * 100)}%)`,
+          label: this.t('menus.companionWindow.zoomLabel', {
+            percent: Math.round(entry.zoomFactor * 100),
+          }),
           submenu: [
             {
-              label: '放大 (+10%)',
+              label: this.t('menus.companionWindow.zoomIn'),
               click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
             },
             {
-              label: '缩小 (-10%)',
+              label: this.t('menus.companionWindow.zoomOut'),
               click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
             },
             {
-              label: '重置为 100%',
+              label: this.t('menus.companionWindow.resetZoom'),
               click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
             },
             { type: 'separator' },
@@ -658,22 +686,22 @@ export class CompanionWindowManager {
           ],
         },
         {
-          label: '窗口吸附',
+          label: this.t('menus.companionWindow.dock'),
           submenu: [
             {
-              label: '吸附到主窗口左侧',
+              label: this.t('menus.companionWindow.dockLeft'),
               type: 'radio',
               checked: entry.dockSide === 'left',
               click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
             },
             {
-              label: '吸附到主窗口右侧',
+              label: this.t('menus.companionWindow.dockRight'),
               type: 'radio',
               checked: entry.dockSide === 'right',
               click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
             },
             {
-              label: '自由窗口',
+              label: this.t('menus.companionWindow.dockFree'),
               type: 'radio',
               checked: entry.dockSide === 'none',
               click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
@@ -681,10 +709,10 @@ export class CompanionWindowManager {
           ],
         },
         {
-          label: '页面栏显示',
+          label: this.t('menus.companionWindow.pageBars'),
           submenu: [
             {
-              label: '显示 Mobage 左侧栏',
+              label: this.t('menus.companionWindow.showMobageBar'),
               type: 'checkbox',
               checked: entry.mobageBarVisible,
               click: () => {
@@ -693,7 +721,7 @@ export class CompanionWindowManager {
               },
             },
             {
-              label: '显示 GBF 右侧菜单',
+              label: this.t('menus.companionWindow.showGbfSubmenu'),
               type: 'checkbox',
               checked: entry.gbfSubmenuVisible,
               click: () => {
@@ -708,7 +736,7 @@ export class CompanionWindowManager {
 
       if (this.onNavigateMainWindow) {
         template.push({
-          label: '在主窗口中打开当前页',
+          label: this.t('menus.companionWindow.openCurrentInMain'),
           click: () => {
             const url = this.getEntryCurrentUrl(entry)
             if (url) this.onNavigateMainWindow?.(url)
@@ -717,11 +745,21 @@ export class CompanionWindowManager {
       }
 
       if (params.selectionText) {
-        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+        template.push({
+          role: 'copy',
+          label: this.t('menus.companionWindow.copy'),
+          enabled: params.editFlags.canCopy,
+        })
       }
       template.push(
-        { label: '复制当前地址', click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)) },
-        { label: '检查', click: () => wc.inspectElement(params.x, params.y) },
+        {
+          label: this.t('menus.companionWindow.copyCurrentUrl'),
+          click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
+        },
+        {
+          label: this.t('menus.companionWindow.inspect'),
+          click: () => wc.inspectElement(params.x, params.y),
+        },
       )
 
       Menu.buildFromTemplate(template).popup({ window: entry.win })
@@ -732,23 +770,25 @@ export class CompanionWindowManager {
     if (entry.win.isDestroyed()) return
     const template: MenuItemConstructorOptions[] = [
       {
-        label: '导航',
+        label: this.t('menus.companionWindow.nav'),
         submenu: [
           {
-            label: '后退',
+            label: this.t('menus.companionWindow.back'),
             click: () => this.goBackEntry(entry),
           },
           {
-            label: '重新加载',
+            label: this.t('menus.companionWindow.reload'),
             click: () => this.reloadEntry(entry),
           },
           {
-            label: entry.isMuted ? '取消静音' : '静音',
+            label: entry.isMuted
+              ? this.t('menus.companionWindow.unmute')
+              : this.t('menus.companionWindow.mute'),
             click: () => this.toggleEntryMute(entry),
           },
           { type: 'separator' },
           {
-            label: '关闭伴随窗',
+            label: this.t('menus.companionWindow.closeCompanion'),
             click: () => {
               if (!entry.win.isDestroyed()) entry.win.close()
             },
@@ -756,33 +796,41 @@ export class CompanionWindowManager {
         ],
       },
       {
-        label: `缩放 (${Math.round(entry.zoomFactor * 100)}%)`,
+        label: this.t('menus.companionWindow.zoomLabel', {
+          percent: Math.round(entry.zoomFactor * 100),
+        }),
         submenu: [
-          { label: '放大', click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1) },
-          { label: '缩小', click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1) },
           {
-            label: '重置 100%',
+            label: this.t('menus.companionWindow.zoomInShort'),
+            click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
+          },
+          {
+            label: this.t('menus.companionWindow.zoomOutShort'),
+            click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
+          },
+          {
+            label: this.t('menus.companionWindow.resetZoomShort'),
             click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
           },
         ],
       },
       {
-        label: '吸附',
+        label: this.t('menus.companionWindow.dockShort'),
         submenu: [
           {
-            label: '吸附左侧',
+            label: this.t('menus.companionWindow.dockLeftShort'),
             type: 'radio',
             checked: entry.dockSide === 'left',
             click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
           },
           {
-            label: '吸附右侧',
+            label: this.t('menus.companionWindow.dockRightShort'),
             type: 'radio',
             checked: entry.dockSide === 'right',
             click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
           },
           {
-            label: '自由窗口',
+            label: this.t('menus.companionWindow.dockFree'),
             type: 'radio',
             checked: entry.dockSide === 'none',
             click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
