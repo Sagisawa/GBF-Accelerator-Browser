@@ -174,7 +174,7 @@ async function cycleProfileDockSide(): Promise<void> {
 }
 
 async function openProfileManager(): Promise<void> {
-  layout.value = await window.gbfShell.setActiveTab('experimental')
+  layout.value = await window.gbfShell.setActiveTab('accounts')
   profileMenuOpen.value = false
 }
 </script>
@@ -275,7 +275,7 @@ async function openProfileManager(): Promise<void> {
         <button
           type="button"
           class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 flex items-center gap-0.5 cursor-pointer shrink-0"
-          title="在设置页管理多账号"
+          title="在账号页管理多账号"
           @click="openProfileManager"
         >
           <Settings class="w-2.5 h-2.5" />

@@ -4,6 +4,7 @@ import { AlertCircle, ExternalLink, Home, RefreshCw, Settings, Zap } from 'lucid
 import { useShellStore } from './stores/shellStore'
 import OnboardingOverlay from './components/OnboardingOverlay.vue'
 import AcceleratorTab from './views/AcceleratorTab.vue'
+import AccountsTab from './views/AccountsTab.vue'
 import BookmarksTab from './views/BookmarksTab.vue'
 import ExperimentalTab from './views/ExperimentalTab.vue'
 import SettingsTab from './views/SettingsTab.vue'
@@ -202,6 +203,20 @@ onBeforeUnmount(() => {
             type="button"
             class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
+              store.layout.activeTab === 'accounts'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            title="多账号管理"
+            @click="store.setActiveTab('accounts')"
+          >
+            账号
+          </button>
+
+          <button
+            type="button"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            :class="
               store.layout.activeTab === 'settings'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
                 : 'text-slate-400 hover:text-slate-200'
@@ -284,6 +299,7 @@ onBeforeUnmount(() => {
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
         <BookmarksTab v-else-if="store.layout.activeTab === 'bookmarks'" />
+        <AccountsTab v-else-if="store.layout.activeTab === 'accounts'" />
         <ExperimentalTab v-else-if="store.layout.activeTab === 'experimental'" />
         <SettingsTab v-else />
       </div>

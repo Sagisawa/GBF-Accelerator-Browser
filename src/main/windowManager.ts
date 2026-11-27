@@ -260,6 +260,7 @@ export class WindowManager {
           data.activeTab === 'tarou' ||
           data.activeTab === 'accelerator' ||
           data.activeTab === 'bookmarks' ||
+          data.activeTab === 'accounts' ||
           data.activeTab === 'settings' ||
           data.activeTab === 'experimental'
         ) {
