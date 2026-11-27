@@ -303,8 +303,8 @@ onBeforeUnmount(() => {
               class="w-7 h-7 rounded-full border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
               :class="
                 store.tarouStatus.soundEnabled
-                  ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
-                  : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+                  ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
+                  : 'border-transparent text-label-tertiary hover:text-label-primary hover:bg-slate-500/10'
               "
               :title="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
               :aria-label="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
