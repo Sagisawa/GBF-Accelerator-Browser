@@ -68,5 +68,12 @@ describe('i18n dictionaries', () => {
         name: translate('en', 'menus.companionWindow.defaultAccount'),
       }),
     ).toBe('Companion · Main')
+
+    expect(translate('zh', 'tarou.notifyTitle')).toBe('通知')
+    expect(translate('en', 'tarou.notifyTitle')).toBe('Notice')
+    expect(translate('ja', 'tarou.notifyTitle')).toBe('通知')
+    expect(translate('zh', 'accounts.errProtectedDefault')).toBe('默认主账号受保护，不能删除')
+    expect(translate('en', 'menus.tarouPopupMenu.openDevTools')).toBe('Open DevTools')
+    expect(translate('ja', 'menus.tarouPopupMenu.dock')).toBe('ウィンドウ吸着')
   })
 })

@@ -170,4 +170,36 @@ describe('ProfileManager', () => {
     expect(cleared.profile?.gameEntry).toBeUndefined()
     expect(new ProfileManager({ userDataDir: dir }).getDefaultProfile().gameEntry).toBeUndefined()
   })
+
+  it('localizes profile error messages across zh, en, and ja while keeping zh as default', async () => {
+    const dir = makeTempDir()
+    let lang: 'zh' | 'en' | 'ja' = 'zh'
+    const runningIds = new Set<string>()
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      isRunningChecker: (id) => runningIds.has(id),
+      getLanguage: () => lang,
+    })
+    const sub = mgr.createProfile({ name: 'Alt' }).profile!
+
+    expect(mgr.createProfile({ name: '  ' }).error).toBe('账号名称不能为空')
+    expect((await mgr.deleteProfile(DEFAULT_PROFILE_ID)).error).toBe('默认主账号受保护，不能删除')
+
+    lang = 'en'
+    expect(mgr.createProfile({ name: '  ' }).error).toBe('Account name cannot be empty')
+    expect(mgr.renameProfile({ id: 'missing', name: 'X' }).error).toBe('Account profile not found')
+    expect((await mgr.deleteProfile(DEFAULT_PROFILE_ID)).error).toBe(
+      'Default main account is protected and cannot be deleted',
+    )
+    runningIds.add(sub.id)
+    expect((await mgr.deleteProfile(sub.id)).error).toBe(
+      'This account is currently running; close its window before deleting',
+    )
+
+    lang = 'ja'
+    expect(mgr.createProfile({ name: '  ' }).error).toBe('アカウント名は空にできません')
+    expect((await mgr.deleteProfile(DEFAULT_PROFILE_ID)).error).toBe(
+      'メインアカウントは保護されているため削除できません',
+    )
+  })
 })
