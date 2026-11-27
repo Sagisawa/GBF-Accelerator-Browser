@@ -11,6 +11,12 @@ import type {
   TarouViewTarget,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
+import type {
+  BookmarkConfig,
+  BookmarkImportResult,
+  BookmarkItem,
+  BookmarkState,
+} from '@shared/bookmarks'
 
 export interface GbfShellApi {
   getEngineInfo(): Promise<EngineInfo>
@@ -26,6 +32,7 @@ export interface GbfShellApi {
   toggleRightCollapse(): Promise<LayoutState>
   toggleMobageBar(): Promise<LayoutState>
   toggleGbfSubmenu(): Promise<LayoutState>
+  setTarouManageOpen(open: boolean): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   navigate(url: string): void
@@ -47,6 +54,15 @@ export interface GbfShellApi {
   updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig>
   resetGestureConfig(): Promise<GestureConfig>
   onGestureConfigChanged(cb: (config: GestureConfig) => void): () => void
+
+  getBookmarkState(): Promise<BookmarkState>
+  updateBookmarkConfig(patch: Partial<BookmarkConfig>): Promise<BookmarkState>
+  setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState>
+  resetBookmarkDefaults(): Promise<BookmarkState>
+  importBookmarkJson(): Promise<{ canceled: boolean; result?: BookmarkImportResult }>
+  exportBookmarkJson(): Promise<{ canceled: boolean; filePath?: string; error?: string }>
+  onBookmarkStateChanged(cb: (state: BookmarkState) => void): () => void
+  onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -69,6 +85,7 @@ const api: GbfShellApi = {
   toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
   toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),
   toggleGbfSubmenu: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU),
+  setTarouManageOpen: (open) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, open),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
@@ -90,6 +107,15 @@ const api: GbfShellApi = {
   updateGestureConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, patch),
   resetGestureConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_RESET_CONFIG),
   onGestureConfigChanged: (cb) => subscribe(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, cb),
+
+  getBookmarkState: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_GET_STATE),
+  updateBookmarkConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, patch),
+  setBookmarkList: (list) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_SET_LIST, list),
+  resetBookmarkDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS),
+  importBookmarkJson: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_IMPORT_JSON),
+  exportBookmarkJson: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_EXPORT_JSON),
+  onBookmarkStateChanged: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, cb),
+  onOpenBookmarkManager: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, cb),
 }
 
 contextBridge.exposeInMainWorld('gbfShell', api)

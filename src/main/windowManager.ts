@@ -70,6 +70,7 @@ export class WindowManager {
   private isDevToolsOpen = false
   private currentUrl = DEFAULT_GAME_URL
   private currentTitle = 'Granblue Fantasy'
+  private tarouManageOpen = false
   private tarouSidePanelUrl: string | null = null
   private sidePanelSession: Session | null = null
   private tarouContextMenuItems: TarouContextMenuItem[] = []
@@ -78,6 +79,9 @@ export class WindowManager {
   private onShouldSuppressContextMenu?: () => boolean
   private onGestureCancel?: () => void
   private isGestureActiveCb?: () => boolean
+  private onOverlayBoundsChanged?: () => void
+  private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
+  private onGameInputFocusReset?: () => void
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
@@ -110,6 +114,18 @@ export class WindowManager {
     this.isGestureActiveCb = cb
   }
 
+  setOnOverlayBoundsChanged(cb: () => void): void {
+    this.onOverlayBoundsChanged = cb
+  }
+
+  setOnBeforeInputEvent(cb: (input: Electron.Input, source: 'game' | 'shell') => boolean): void {
+    this.onBeforeInputEvent = cb
+  }
+
+  setOnGameInputFocusReset(cb: () => void): void {
+    this.onGameInputFocusReset = cb
+  }
+
   setOnContextMenuAction(
     cb: (menuItemId: string, extra: { srcUrl?: string; pageUrl?: string }) => void,
   ): void {
@@ -127,7 +143,12 @@ export class WindowManager {
         if (typeof data.rightWidth === 'number') {
           this.rightWidth = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, data.rightWidth))
         }
-        if (data.activeTab === 'tarou' || data.activeTab === 'accelerator' || data.activeTab === 'settings') {
+        if (
+          data.activeTab === 'tarou' ||
+          data.activeTab === 'accelerator' ||
+          data.activeTab === 'bookmarks' ||
+          data.activeTab === 'settings'
+        ) {
           this.activeTab = data.activeTab
         }
         if (typeof data.rightCollapsed === 'boolean') {
@@ -195,6 +216,34 @@ export class WindowManager {
     }
   }
 
+  shouldShowGameOverlay(): boolean {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      !this.mainWindow.isVisible() ||
+      !this.mainWindow.isFocused() ||
+      this.isDragging
+    ) {
+      return false
+    }
+    if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
+      return false
+    }
+    return this.getGameClipScreenBounds() !== null
+  }
+
+  openBookmarkManager(editIndex?: number): void {
+    this.setActiveTab('bookmarks')
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      if (this.mainWindow.isMinimized()) {
+        this.mainWindow.restore()
+      }
+      this.mainWindow.focus()
+      this.mainWindow.webContents.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
+    }
+  }
+
   getSidePanelInfo(): { mounted: boolean; url: string | null } {
     const wc = this.tarouSidePanelView?.webContents
     const isVisibleMode = !this.rightCollapsed && this.activeTab === 'tarou'
@@ -228,6 +277,7 @@ export class WindowManager {
       isMuted: this.isMuted,
       isDevToolsOpen: this.isDevToolsOpen,
       currentUrl: this.currentUrl,
+      tarouManageOpen: this.tarouManageOpen,
     }
   }
 
@@ -392,26 +442,40 @@ export class WindowManager {
     this.mainWindow = mainWindow
 
     mainWindow.on('resize', () => this.handleWindowResize())
+    mainWindow.on('move', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('maximize', () => this.updateViewBounds())
     mainWindow.on('unmaximize', () => this.syncWindowToLayout())
+    mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
+    mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
+    mainWindow.on('focus', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('minimize', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
+      this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('hide', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
+      this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
+      this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('closed', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
+      this.onOverlayBoundsChanged?.()
       if (this.resizeSettleTimer) {
         clearTimeout(this.resizeSettleTimer)
         this.resizeSettleTimer = null
+      }
+    })
+
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (this.onBeforeInputEvent?.(input, 'shell')) {
+        event.preventDefault()
       }
     })
 
@@ -571,6 +635,10 @@ export class WindowManager {
       this.rightCollapsed = false
       changed = true
     }
+    if (this.tarouManageOpen) {
+      this.tarouManageOpen = false
+      changed = true
+    }
     this.ensureSidePanelMountedWhenVisible()
     if (changed) {
       this.savePersistedLayout()
@@ -632,9 +700,16 @@ export class WindowManager {
     this.attachTopHoverListener(wc)
     this.ensureTopToolbarZOrder()
 
+    wc.on('before-input-event', (event, input) => {
+      if (this.onBeforeInputEvent?.(input, 'game')) {
+        event.preventDefault()
+      }
+    })
+
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       this.onGestureCancel?.()
+      this.onGameInputFocusReset?.()
       try {
         const hostname = new URL(url).hostname.toLowerCase()
         if (!hostname.endsWith('granbluefantasy.jp')) {
@@ -645,6 +720,7 @@ export class WindowManager {
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
         this.updateViewBounds()
       }
+      this.onOverlayBoundsChanged?.()
     })
 
     wc.on('did-navigate', (_e, url) => {
@@ -834,12 +910,17 @@ export class WindowManager {
     }
     if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
       this.tarouSidePanelView.setVisible(
-        !dragging && !this.rightCollapsed && this.activeTab === 'tarou' && Boolean(this.tarouSidePanelUrl),
+        !dragging &&
+          !this.tarouManageOpen &&
+          !this.rightCollapsed &&
+          this.activeTab === 'tarou' &&
+          Boolean(this.tarouSidePanelUrl),
       )
     }
     if (!dragging) {
       this.syncWindowToLayout()
     }
+    this.onOverlayBoundsChanged?.()
   }
 
   updateGameMetrics(raw: unknown): void {
@@ -863,12 +944,27 @@ export class WindowManager {
 
   setActiveTab(tab: ActiveRightTab): LayoutState {
     this.activeTab = tab
+    this.tarouManageOpen = false
     if (this.rightCollapsed) {
       this.rightCollapsed = false
     }
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
     this.syncWindowToLayout()
+    this.emitLayoutState()
+    return this.getLayoutState()
+  }
+
+  setTarouManageOpen(open: boolean): LayoutState {
+    this.tarouManageOpen = Boolean(open)
+    if (this.activeTab !== 'tarou') {
+      this.activeTab = 'tarou'
+    }
+    if (this.rightCollapsed) {
+      this.rightCollapsed = false
+    }
+    this.ensureSidePanelMountedWhenVisible()
+    this.updateViewBounds()
     this.emitLayoutState()
     return this.getLayoutState()
   }
@@ -1126,6 +1222,7 @@ export class WindowManager {
     if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
       const shouldShowSidePanel =
         !this.rightCollapsed &&
+        !this.tarouManageOpen &&
         this.activeTab === 'tarou' &&
         Boolean(this.tarouSidePanelUrl) &&
         layout.effectiveRightWidth > 0
@@ -1150,5 +1247,7 @@ export class WindowManager {
         height: TOP_TOOLBAR_HEIGHT,
       })
     }
+
+    this.onOverlayBoundsChanged?.()
   }
 }

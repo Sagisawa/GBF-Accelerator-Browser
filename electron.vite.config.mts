@@ -21,6 +21,7 @@ export default defineConfig({
           shellPreload: resolve(__dirname, 'src/preload/shellPreload.ts'),
           gamePreload: resolve(__dirname, 'src/preload/gamePreload.ts'),
           gestureOverlayPreload: resolve(__dirname, 'src/preload/gestureOverlayPreload.ts'),
+          bookmarkOverlayPreload: resolve(__dirname, 'src/preload/bookmarkOverlayPreload.ts'),
         },
       },
     },
@@ -37,6 +38,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
           gestureOverlay: resolve(__dirname, 'src/renderer/gestureOverlay.html'),
+          bookmarkOverlay: resolve(__dirname, 'src/renderer/bookmarkOverlay.html'),
           topToolbar: resolve(__dirname, 'src/renderer/topToolbar.html'),
         },
       },

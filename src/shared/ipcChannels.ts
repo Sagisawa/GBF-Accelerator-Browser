@@ -24,6 +24,7 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_RIGHT_COLLAPSE: 'layout:toggleRightCollapse',
   LAYOUT_TOGGLE_MOBAGE_BAR: 'layout:toggleMobageBar',
   LAYOUT_TOGGLE_GBF_SUBMENU: 'layout:toggleGbfSubmenu',
+  LAYOUT_SET_TAROU_MANAGE: 'layout:setTarouManage',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
 
   // Tarou Extension Compatibility Host
@@ -42,4 +43,19 @@ export const IPC_CHANNELS = {
   GESTURE_CONFIG_CHANGED: 'gesture:configChanged',
   GESTURE_POINTER_EVENT: 'gesture:pointerEvent',
   GESTURE_OVERLAY_FRAME: 'gesture:overlayFrame',
+
+  // Floating Bookmarks
+  BOOKMARK_GET_STATE: 'bookmark:getState',
+  BOOKMARK_UPDATE_CONFIG: 'bookmark:updateConfig',
+  BOOKMARK_SET_LIST: 'bookmark:setList',
+  BOOKMARK_RESET_DEFAULTS: 'bookmark:resetDefaults',
+  BOOKMARK_IMPORT_JSON: 'bookmark:importJson',
+  BOOKMARK_EXPORT_JSON: 'bookmark:exportJson',
+  BOOKMARK_STATE_CHANGED: 'bookmark:stateChanged',
+  BOOKMARK_ACTIVATE_INDEX: 'bookmark:activateIndex',
+  BOOKMARK_SET_HOVERED_INDEX: 'bookmark:setHoveredIndex',
+  BOOKMARK_OVERLAY_SET_INTERACTIVE: 'bookmark:overlaySetInteractive',
+  BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',
+  BOOKMARK_OPEN_MANAGER: 'bookmark:openManager',
+  GAME_INPUT_FOCUS_CHANGED: 'game:inputFocusChanged',
 } as const

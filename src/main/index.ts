@@ -5,6 +5,8 @@ import { EngineManager } from './engineManager'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { GameSessionController } from './gameSession'
 import { buildCleanChromeUserAgent } from './gbfDomains'
+import { BookmarkManager } from './bookmarkManager'
+import { BookmarkOverlay } from './bookmarkOverlay'
 import { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { IpcBridge } from './ipc'
@@ -30,6 +32,8 @@ let engineManager: EngineManager | null = null
 let ipcBridge: IpcBridge | null = null
 let extensionBridge: ExtensionHostBridge | null = null
 let gestureOverlay: GestureOverlay | null = null
+let bookmarkOverlay: BookmarkOverlay | null = null
+let bookmarkManager: BookmarkManager | null = null
 let isQuitting = false
 
 async function bootstrap(): Promise<void> {
@@ -114,6 +118,33 @@ async function bootstrap(): Promise<void> {
   const preloadDir = path.join(__dirname, '../preload')
   const rendererDir = path.join(__dirname, '../renderer')
   gestureOverlay = new GestureOverlay({ preloadDir, rendererDir })
+  bookmarkOverlay = new BookmarkOverlay({
+    preloadDir,
+    rendererDir,
+    onInteractiveReset: () => bookmarkManager?.setHoveredIndex(null),
+  })
+
+  bookmarkManager = new BookmarkManager({
+    userDataDir,
+    overlay: bookmarkOverlay,
+    handlers: {
+      getMainWindow: () => windowManager.getMainWindow(),
+      getOverlayBounds: () => windowManager.getGameClipScreenBounds(),
+      shouldShowOverlay: () => windowManager.shouldShowGameOverlay(),
+      getCurrentGameUrl: () => windowManager.getGameTabInfo().url,
+      navigate: (url) => windowManager.navigate(url),
+      goBack: () => windowManager.goBack(),
+      goForward: () => windowManager.goForward(),
+      reload: () => windowManager.reload(),
+      openBookmarkManager: (editIndex) => windowManager.openBookmarkManager(editIndex),
+      onStateChanged: (state) => {
+        const mainWin = windowManager.getMainWindow()
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.webContents.send(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
+        }
+      },
+    },
+  })
 
   const gestureManager = new GestureManager({
     userDataDir,
@@ -154,6 +185,11 @@ async function bootstrap(): Promise<void> {
   windowManager.setOnShouldSuppressContextMenu(() => gestureManager.shouldSuppressContextMenu())
   windowManager.setOnGestureCancel(() => gestureManager.cancelActiveGesture())
   windowManager.setIsGestureActive(() => gestureManager.isTracking())
+  windowManager.setOnOverlayBoundsChanged(() => bookmarkManager?.syncOverlay())
+  windowManager.setOnBeforeInputEvent((input, source) =>
+    bookmarkManager ? bookmarkManager.handleBeforeInputEvent(input, source) : false,
+  )
+  windowManager.setOnGameInputFocusReset(() => bookmarkManager?.setGameInputFocused(false))
 
   ipcBridge = new IpcBridge({
     engineManager,
@@ -162,11 +198,14 @@ async function bootstrap(): Promise<void> {
     tarouHost,
     extensionBridge,
     gestureManager,
+    bookmarkManager,
   })
   ipcBridge.registerHandlers()
 
   const { mainWindow, gameView } = windowManager.createWindows()
   gestureOverlay.init(mainWindow)
+  bookmarkOverlay.init(mainWindow)
+  bookmarkManager.syncOverlay()
   extensionBridge.attachToGameWebContents(gameView.webContents)
 
   windowManager.setOnGameWebContentsCreated((wc) => {
@@ -191,6 +230,10 @@ async function bootstrap(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (isQuitting) return
   isQuitting = true
+  bookmarkManager?.dispose()
+  bookmarkManager = null
+  bookmarkOverlay?.dispose()
+  bookmarkOverlay = null
   gestureOverlay?.dispose()
   gestureOverlay = null
   ipcBridge?.dispose()

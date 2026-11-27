@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Bookmark Overlay</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", "Microsoft YaHei", "Segoe UI", sans-serif;
+      }
+
+      #gbf-bookmark-lacia {
+        --bookmark-idle-opacity: 1;
+        --bm-pad-x: 5px;
+        position: fixed;
+        top: 0;
+        left: -58px;
+        width: 2px;
+        height: 100%;
+        z-index: 9999999;
+        opacity: var(--bookmark-idle-opacity);
+        pointer-events: none;
+        transition: left 0.12s ease-out, right 0.12s ease-out, opacity 0.2s ease-out;
+        display: flex;
+      }
+
+      #gbf-bookmark-lacia.bookmark-right {
+        left: auto;
+        right: -58px;
+      }
+
+      #gbf-bookmark-lacia.bookmark-remove-anime,
+      #gbf-bookmark-lacia.bookmark-remove-anime a.bookmark-item-lacia {
+        transition: none;
+      }
+
+      #gbf-bookmark-lacia.autohide-bookmark,
+      #gbf-bookmark-lacia.is-faded {
+        opacity: 0;
+      }
+
+      #gbf-bookmark-lacia.is-expanded {
+        opacity: 1;
+      }
+
+      #gbf-bookmark-lacia.is-expanded:not(.full-bookmark),
+      #gbf-bookmark-lacia.full-bookmark {
+        left: 0;
+      }
+
+      #gbf-bookmark-lacia.bookmark-right.is-expanded:not(.full-bookmark),
+      #gbf-bookmark-lacia.bookmark-right.full-bookmark {
+        left: auto;
+        right: 0;
+      }
+
+      #gbf-bookmark-lacia.align-left-bookmark .bookmark-item-lacia {
+        text-align: left;
+      }
+
+      #gbf-bookmark-lacia.align-center-bookmark .bookmark-item-lacia {
+        text-align: center;
+      }
+
+      #gbf-bookmark-lacia.align-right-bookmark .bookmark-item-lacia {
+        text-align: right;
+      }
+
+      #gbf-bookmark-lacia.align-right-bookmark .bookmark-item-lacia > div {
+        padding-right: 4px;
+        box-sizing: border-box;
+      }
+
+      .bookmark-container {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        z-index: 1;
+        pointer-events: none;
+      }
+
+      .bookmark-container-sub {
+        z-index: 2;
+      }
+
+      .bookmark-container-sub .bookmark-item-lacia {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .bookmark-container-sub .bookmark-item-lacia.bookmark-item-parent {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .bookmark-container-sub.sub-open {
+        z-index: 4;
+      }
+
+      .bookmark-container-sub.sub-open .bookmark-item-lacia {
+        opacity: 1;
+      }
+
+      .bookmark-container-sub.sub-open a.bookmark-item-lacia {
+        pointer-events: auto;
+      }
+
+      #gbf-bookmark-lacia.has-sub-open .bookmark-container:not(.sub-open) {
+        opacity: 0;
+      }
+
+      #gbf-bookmark-lacia.has-sub-open .bookmark-container:not(.sub-open) a.bookmark-item-lacia {
+        pointer-events: none;
+      }
+
+      .bookmark-item-lacia {
+        width: 42px;
+        height: 24px;
+        line-height: 24px;
+        padding-left: var(--bm-pad-x);
+        padding-right: var(--bm-pad-x);
+        box-sizing: content-box;
+        display: block;
+        position: relative;
+        pointer-events: none;
+      }
+
+      a.bookmark-item-lacia {
+        width: 52px;
+        background-color: #fff;
+        text-decoration: none;
+        white-space: nowrap;
+        color: #000;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        pointer-events: auto;
+        z-index: 1;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+        transition: left 0.25s, right 0.25s, box-shadow 0.25s, filter 0.15s;
+      }
+
+      #gbf-bookmark-lacia.bookmark-right .bookmark-item-lacia {
+        float: right;
+        clear: both;
+      }
+
+      #gbf-bookmark-lacia.size-1 {
+        --bm-pad-x: 6px;
+      }
+
+      #gbf-bookmark-lacia.size-1 .bookmark-item-lacia {
+        height: 28px;
+        line-height: 28px;
+        font-size: 12px;
+      }
+
+      #gbf-bookmark-lacia.size-1 a.bookmark-item-lacia {
+        width: 62px;
+      }
+
+      #gbf-bookmark-lacia.size-2 {
+        --bm-pad-x: 5px;
+      }
+
+      #gbf-bookmark-lacia.size-2 .bookmark-item-lacia {
+        height: 24px;
+        line-height: 24px;
+        font-size: 11px;
+      }
+
+      #gbf-bookmark-lacia.size-2 a.bookmark-item-lacia {
+        width: 52px;
+      }
+
+      #gbf-bookmark-lacia.size-3 {
+        --bm-pad-x: 4px;
+      }
+
+      #gbf-bookmark-lacia.size-3 .bookmark-item-lacia {
+        height: 21px;
+        line-height: 21px;
+        font-size: 10px;
+      }
+
+      #gbf-bookmark-lacia.size-3 a.bookmark-item-lacia {
+        width: 48px;
+      }
+
+      #gbf-bookmark-lacia:not(.not-mixed-bookmark).is-expanded a.bookmark-item-lacia:nth-child(2n),
+      #gbf-bookmark-lacia:not(.not-mixed-bookmark).full-bookmark a.bookmark-item-lacia:nth-child(2n) {
+        padding-right: calc(var(--bm-pad-x) + 2px);
+      }
+
+      #gbf-bookmark-lacia.is-expanded .bookmark-item-lacia {
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+      }
+
+      .bookmark-item-lacia > div {
+        text-overflow: ellipsis;
+        overflow: hidden;
+        height: 100%;
+        letter-spacing: -0.02em;
+      }
+
+      a.bookmark-item-lacia:hover {
+        filter: brightness(0.92);
+      }
+
+      a.bookmark-item-lacia:active {
+        filter: brightness(0.82);
+      }
+
+      a.bookmark-item-lacia.hover-bind-target:hover {
+        outline: 2px solid #38bdf8;
+        outline-offset: -2px;
+      }
+
+      .bookmark-keymap {
+        position: absolute;
+        right: 2px;
+        top: 2px;
+        display: inline-block;
+        margin: 0;
+        padding: 0 3px;
+        min-width: 10px;
+        max-width: 28px;
+        height: 11px;
+        line-height: 11px;
+        box-sizing: border-box;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: center;
+        border-radius: 2px;
+        background: rgba(0, 0, 0, 0.3);
+        color: inherit;
+        font-size: 8px;
+        font-weight: 700;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="gbf-bookmark-lacia"></div>
+    <script type="module" src="/bookmarkOverlay.ts"></script>
+  </body>
+</html>

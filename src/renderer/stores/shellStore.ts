@@ -9,6 +9,14 @@ import type {
   TarouViewTarget,
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
+import {
+  DEFAULT_BOOKMARK_CONFIG,
+  DEFAULT_BOOKMARK_LIST,
+  type BookmarkConfig,
+  type BookmarkImportResult,
+  type BookmarkItem,
+  type BookmarkState,
+} from '@shared/bookmarks'
 
 export interface GoRuntimeStatus {
   version?: string
@@ -73,6 +81,7 @@ export const useShellStore = defineStore('shell', () => {
     isMuted: false,
     isDevToolsOpen: false,
     currentUrl: 'https://game.granbluefantasy.jp/',
+    tarouManageOpen: false,
   })
 
   const tarouStatus = ref<TarouHostStatus>({
@@ -92,6 +101,12 @@ export const useShellStore = defineStore('shell', () => {
     ...DEFAULT_GESTURE_CONFIG,
     bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
   })
+
+  const bookmarkState = ref<BookmarkState>({
+    list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+    config: { ...DEFAULT_BOOKMARK_CONFIG },
+  })
+  const pendingBookmarkEditIndex = ref<number | null>(null)
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
@@ -117,16 +132,18 @@ export const useShellStore = defineStore('shell', () => {
     initialized = true
 
     const api = window.gbfShell
-    const [info, layoutState, tarouState, nextGestureConfig] = await Promise.all([
+    const [info, layoutState, tarouState, nextGestureConfig, nextBookmarkState] = await Promise.all([
       api.getEngineInfo(),
       api.getLayoutState(),
       api.getTarouStatus(),
       api.getGestureConfig(),
+      api.getBookmarkState(),
     ])
     engineInfo.value = info
     layout.value = layoutState
     tarouStatus.value = tarouState
     gestureConfig.value = nextGestureConfig
+    bookmarkState.value = nextBookmarkState
 
     await refreshEngineState()
 
@@ -148,6 +165,14 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onGestureConfigChanged((nextGesture) => {
         gestureConfig.value = nextGesture
+      }),
+      api.onBookmarkStateChanged((nextBookmark) => {
+        bookmarkState.value = nextBookmark
+      }),
+      api.onOpenBookmarkManager((editIndex) => {
+        if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
+          pendingBookmarkEditIndex.value = editIndex
+        }
       }),
       api.onTarouNotification((note) => {
         tarouToast.value = note
@@ -265,6 +290,14 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.toggleGbfSubmenu()
   }
 
+  async function setTarouManageOpen(open: boolean): Promise<void> {
+    layout.value = await window.gbfShell.setTarouManageOpen(open)
+  }
+
+  async function toggleTarouManage(): Promise<void> {
+    await setTarouManageOpen(!layout.value.tarouManageOpen)
+  }
+
   async function toggleMute(): Promise<void> {
     layout.value = await window.gbfShell.toggleMute()
   }
@@ -318,6 +351,70 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function updateBookmarkConfig(patch: Partial<BookmarkConfig>): Promise<BookmarkState> {
+    const plainPatch: Partial<BookmarkConfig> = {
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.position !== undefined ? { position: patch.position } : {}),
+      ...(patch.hideDelay !== undefined ? { hideDelay: Number(patch.hideDelay) } : {}),
+      ...(patch.animation !== undefined ? { animation: Boolean(patch.animation) } : {}),
+      ...(patch.margin !== undefined ? { margin: Number(patch.margin) } : {}),
+      ...(patch.size !== undefined ? { size: patch.size } : {}),
+      ...(patch.align !== undefined ? { align: patch.align } : {}),
+      ...(patch.mixed !== undefined ? { mixed: patch.mixed } : {}),
+      ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
+      ...(patch.keymapEnabled !== undefined ? { keymapEnabled: Boolean(patch.keymapEnabled) } : {}),
+      ...(patch.hoverBindEnabled !== undefined
+        ? { hoverBindEnabled: Boolean(patch.hoverBindEnabled) }
+        : {}),
+    }
+    const next = await window.gbfShell.updateBookmarkConfig(plainPatch)
+    bookmarkState.value = next
+    return next
+  }
+
+  async function setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState> {
+    const plainList: BookmarkItem[] = list.map((item) => ({
+      name: item.name,
+      url: item.url,
+      background: item.background,
+      ...(item.color ? { color: item.color } : {}),
+      index: item.index,
+      parent: item.parent,
+      keymap: item.keymap,
+    }))
+    const next = await window.gbfShell.setBookmarkList(plainList)
+    bookmarkState.value = next
+    return next
+  }
+
+  async function resetBookmarkDefaults(): Promise<BookmarkState> {
+    const next = await window.gbfShell.resetBookmarkDefaults()
+    bookmarkState.value = next
+    return next
+  }
+
+  async function importBookmarkJson(): Promise<{ canceled: boolean; result?: BookmarkImportResult }> {
+    const resp = await window.gbfShell.importBookmarkJson()
+    if (!resp.canceled && resp.result?.ok) {
+      bookmarkState.value = resp.result.state
+    }
+    return resp
+  }
+
+  async function exportBookmarkJson(): Promise<{
+    canceled: boolean
+    filePath?: string
+    error?: string
+  }> {
+    return window.gbfShell.exportBookmarkJson()
+  }
+
+  function consumePendingBookmarkEditIndex(): number | null {
+    const idx = pendingBookmarkEditIndex.value
+    pendingBookmarkEditIndex.value = null
+    return idx
+  }
+
   return {
     engineInfo,
     runtimeStatus,
@@ -326,6 +423,8 @@ export const useShellStore = defineStore('shell', () => {
     layout,
     tarouStatus,
     gestureConfig,
+    bookmarkState,
+    pendingBookmarkEditIndex,
     isDraggingSplitter,
     statusMessage,
     tarouToast,
@@ -341,6 +440,8 @@ export const useShellStore = defineStore('shell', () => {
     toggleRightCollapse,
     toggleMobageBar,
     toggleGbfSubmenu,
+    setTarouManageOpen,
+    toggleTarouManage,
     toggleMute,
     toggleDevTools,
     selectTarouDir,
@@ -349,5 +450,11 @@ export const useShellStore = defineStore('shell', () => {
     openTarouView,
     updateGestureConfig,
     resetGestureConfig,
+    updateBookmarkConfig,
+    setBookmarkList,
+    resetBookmarkDefaults,
+    importBookmarkJson,
+    exportBookmarkJson,
+    consumePendingBookmarkEditIndex,
   }
 })

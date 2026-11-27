@@ -25,7 +25,7 @@ export interface EngineControlResponse<T = unknown> {
   error?: string
 }
 
-export type ActiveRightTab = 'tarou' | 'accelerator' | 'settings'
+export type ActiveRightTab = 'tarou' | 'accelerator' | 'bookmarks' | 'settings'
 
 export interface GamePageMetrics {
   hasGameColumn: boolean
@@ -48,6 +48,7 @@ export interface LayoutState {
   isMuted: boolean
   isDevToolsOpen: boolean
   currentUrl: string
+  tarouManageOpen: boolean
 }
 
 export interface LogEntry {

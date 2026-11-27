@@ -24,6 +24,7 @@ const layout = ref<LayoutState>({
   isMuted: false,
   isDevToolsOpen: false,
   currentUrl: 'https://game.granbluefantasy.jp/',
+  tarouManageOpen: false,
 })
 
 const copiedUrl = ref(false)

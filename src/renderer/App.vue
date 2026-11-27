@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ExternalLink, FolderOpen, Puzzle, RefreshCw } from 'lucide-vue-next'
+import { ExternalLink, RefreshCw, Settings } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
 import AcceleratorTab from './views/AcceleratorTab.vue'
+import BookmarksTab from './views/BookmarksTab.vue'
 import SettingsTab from './views/SettingsTab.vue'
+import TarouHostPanel from './views/TarouHostPanel.vue'
 
 const store = useShellStore()
 const dragWidth = ref(store.layout.rightWidth)
@@ -84,15 +86,16 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-1 min-w-0">
           <button
             type="button"
-            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 shrink-0"
             :class="
               store.layout.activeTab === 'tarou'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
                 : 'text-slate-400 hover:text-slate-200'
             "
+            title="太郎助手"
             @click="store.setActiveTab('tarou')"
           >
-            <span>太郎助手</span>
+            <span>太郎</span>
             <span
               v-if="store.tarouStatus.badgeText"
               class="px-1 py-0.2 rounded bg-sky-500/25 text-sky-200 font-mono text-[10px] leading-tight"
@@ -109,9 +112,24 @@ onBeforeUnmount(() => {
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
                 : 'text-slate-400 hover:text-slate-200'
             "
+            title="加速与插件"
             @click="store.setActiveTab('accelerator')"
           >
-            加速与插件
+            加速
+          </button>
+
+          <button
+            type="button"
+            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            :class="
+              store.layout.activeTab === 'bookmarks'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            title="悬浮书签与快捷键"
+            @click="store.setActiveTab('bookmarks')"
+          >
+            书签
           </button>
 
           <button
@@ -122,9 +140,10 @@ onBeforeUnmount(() => {
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
                 : 'text-slate-400 hover:text-slate-200'
             "
+            title="手势操作"
             @click="store.setActiveTab('settings')"
           >
-            手势操作
+            手势
           </button>
 
           <span
@@ -156,53 +175,35 @@ onBeforeUnmount(() => {
           >
             <RefreshCw class="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            class="p-1 rounded transition-colors cursor-pointer"
+            :class="
+              store.layout.tarouManageOpen
+                ? 'text-sky-300 bg-sky-500/20'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+            "
+            :title="store.layout.tarouManageOpen ? '返回太郎面板' : '太郎插件设置与目录管理'"
+            @click="store.toggleTarouManage()"
+          >
+            <Settings class="w-3.5 h-3.5" />
+          </button>
         </div>
       </header>
 
       <div class="flex-1 min-h-0 overflow-hidden">
         <template v-if="store.layout.activeTab === 'tarou'">
-          <!-- When Tarou is loaded and not dragging, tarouSidePanelView sits natively over this area -->
+          <!-- When Tarou is loaded and not managing/dragging, tarouSidePanelView sits natively over this area -->
+          <TarouHostPanel v-if="!store.tarouStatus.loaded || store.layout.tarouManageOpen" />
           <div
-            v-if="store.tarouStatus.loaded"
+            v-else
             class="h-full flex items-center justify-center text-xs text-slate-500"
           >
             {{ store.isDraggingSplitter ? '正在调整侧边栏宽度...' : '正在显示 Tarou SidePanel...' }}
           </div>
-          <div
-            v-else
-            class="h-full flex flex-col items-center justify-center p-6 text-center gap-3 text-slate-400 text-xs"
-          >
-            <Puzzle class="w-8 h-8 text-slate-600" />
-            <div class="text-sm font-semibold text-slate-200">
-              {{ store.tarouStatus.enabled ? '未加载 Tarou 插件' : 'Tarou 插件已禁用' }}
-            </div>
-            <p v-if="store.tarouStatus.error" class="text-rose-300 leading-relaxed max-w-[260px]">
-              {{ store.tarouStatus.error }}
-            </p>
-            <p v-else class="leading-relaxed max-w-[260px]">
-              选择已解包的 Tarou Chrome 扩展目录（包含 manifest.json）或在上方重新启用。
-            </p>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-                @click="store.selectTarouDir()"
-              >
-                <FolderOpen class="w-3.5 h-3.5" />
-                <span>选择太郎目录</span>
-              </button>
-              <button
-                v-if="!store.tarouStatus.enabled"
-                type="button"
-                class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                @click="store.setTarouEnabled(true)"
-              >
-                启用插件
-              </button>
-            </div>
-          </div>
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
+        <BookmarksTab v-else-if="store.layout.activeTab === 'bookmarks'" />
         <SettingsTab v-else />
       </div>
     </aside>

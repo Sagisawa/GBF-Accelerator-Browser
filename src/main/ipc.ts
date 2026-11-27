@@ -1,5 +1,7 @@
+import fs from 'node:fs'
 import { dialog, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
 import type {
   ActiveRightTab,
   EngineControlRequest,
@@ -8,6 +10,7 @@ import type {
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
 import { normalizeCacheDir } from './cacheDiscovery'
+import type { BookmarkManager } from './bookmarkManager'
 import type { EngineManager } from './engineManager'
 import type { ExtensionHostBridge } from './extensionHostBridge'
 import type { GameSessionController } from './gameSession'
@@ -22,6 +25,7 @@ export class IpcBridge {
   private readonly tarouHost: TarouExtensionHost
   private readonly extensionBridge: ExtensionHostBridge
   private readonly gestureManager: GestureManager
+  private readonly bookmarkManager: BookmarkManager
   private sseAbort: AbortController | null = null
   private disposed = false
 
@@ -32,6 +36,7 @@ export class IpcBridge {
     tarouHost: TarouExtensionHost
     extensionBridge: ExtensionHostBridge
     gestureManager: GestureManager
+    bookmarkManager: BookmarkManager
   }) {
     this.engineManager = deps.engineManager
     this.sessionCtrl = deps.sessionCtrl
@@ -39,6 +44,7 @@ export class IpcBridge {
     this.tarouHost = deps.tarouHost
     this.extensionBridge = deps.extensionBridge
     this.gestureManager = deps.gestureManager
+    this.bookmarkManager = deps.bookmarkManager
   }
 
   registerHandlers(): void {
@@ -120,6 +126,9 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, () =>
       this.windowManager.toggleGbfSubmenu(),
     )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (_e, open: boolean) =>
+      this.windowManager.setTarouManageOpen(open),
+    )
     ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
       if (event.sender === this.windowManager.getAliveGameWebContents()) {
         this.windowManager.updateGameMetrics(rawMetrics)
@@ -193,6 +202,82 @@ export class IpcBridge {
       if (phase === 'down' || phase === 'move' || phase === 'up' || phase === 'cancel') {
         this.gestureManager.handlePointerEvent(phase)
       }
+    })
+
+    // Floating Bookmarks
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, () => this.bookmarkManager.getState())
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (_e, patch: Partial<BookmarkConfig>) =>
+      this.bookmarkManager.updateConfig(patch),
+    )
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_SET_LIST, (_e, list: BookmarkItem[]) =>
+      this.bookmarkManager.setList(list),
+    )
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, () =>
+      this.bookmarkManager.resetDefaults(),
+    )
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async () => {
+      const win = this.windowManager.getMainWindow()
+      const opts: Electron.OpenDialogOptions = {
+        title: '导入书签配置文件（兼容 GBF-Bookmark-Config.json）',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+      }
+      const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+      try {
+        const content = fs.readFileSync(result.filePaths[0], 'utf8')
+        return { canceled: false, result: this.bookmarkManager.importFromJsonText(content) }
+      } catch (err) {
+        return {
+          canceled: false,
+          result: {
+            ok: false,
+            state: this.bookmarkManager.getState(),
+            warnings: [],
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }
+      }
+    })
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async () => {
+      const win = this.windowManager.getMainWindow()
+      const opts: Electron.SaveDialogOptions = {
+        title: '导出书签配置文件',
+        defaultPath: 'GBF-Bookmark-Config.json',
+        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+      }
+      const result = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+      if (result.canceled || !result.filePath) {
+        return { canceled: true }
+      }
+      try {
+        const payload = this.bookmarkManager.exportPayload()
+        fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8')
+        return { canceled: false, filePath: result.filePath }
+      } catch (err) {
+        return {
+          canceled: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    })
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (_e, index: number) => {
+      this.bookmarkManager.activateBookmarkByIndex(index)
+    })
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (_e, index: number | null) => {
+      this.bookmarkManager.setHoveredIndex(index)
+    })
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (_e, interactive: boolean) => {
+      this.bookmarkManager.setOverlayInteractive(Boolean(interactive))
+    })
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (_e, index: number | null) => {
+      this.bookmarkManager.showOverlayContextMenu(index)
+    })
+    ipcMain.on(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused: boolean) => {
+      if (event.sender !== this.windowManager.getAliveGameWebContents()) return
+      this.bookmarkManager.setGameInputFocused(Boolean(focused))
     })
   }
 

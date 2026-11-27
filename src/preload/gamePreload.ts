@@ -391,3 +391,69 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     { capture: true, passive: true },
   )
 })()
+
+/**
+ * Strictly read-only, isolated-world input focus tracker so main-process bookmark
+ * shortcuts yield cleanly while the user is typing in an input or textarea.
+ */
+;(function initReadOnlyInputFocusTracker(): void {
+  const protocol = window.location?.protocol ?? ''
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    return
+  }
+
+  const INPUT_FOCUS_CHANNEL = 'game:inputFocusChanged'
+  const NON_TEXT_INPUT_TYPES = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'file',
+    'hidden',
+    'image',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+  ])
+
+  let lastFocused = false
+
+  function isTextInputElement(el: Element | null): boolean {
+    if (!el) return false
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      return true
+    }
+    if (el instanceof HTMLInputElement) {
+      return !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase())
+    }
+    return (el as HTMLElement).isContentEditable === true
+  }
+
+  function syncFocusState(): void {
+    const next = isTextInputElement(document.activeElement)
+    if (next !== lastFocused) {
+      lastFocused = next
+      ipcRenderer.send(INPUT_FOCUS_CHANNEL, next)
+    }
+  }
+
+  window.addEventListener('focusin', syncFocusState, { capture: true, passive: true })
+  window.addEventListener('focus', syncFocusState, { capture: true, passive: true })
+  window.addEventListener(
+    'focusout',
+    () => {
+      window.setTimeout(syncFocusState, 0)
+    },
+    { capture: true, passive: true },
+  )
+  window.addEventListener(
+    'blur',
+    () => {
+      if (lastFocused) {
+        lastFocused = false
+        ipcRenderer.send(INPUT_FOCUS_CHANNEL, false)
+      }
+    },
+    { capture: true, passive: true },
+  )
+})()
