@@ -46,6 +46,7 @@ import {
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
+import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 
 const LEFT_SIDEBAR_WIDTH = 0
 const TITLE_BAR_HEIGHT = 34
@@ -868,6 +869,7 @@ export class WindowManager {
       },
     })
     panelView.setBackgroundColor('#0f1623')
+    attachTarouSidePanelNormalization(panelView.webContents)
     this.mainWindow.contentView.addChildView(panelView)
     this.tarouSidePanelView = panelView
     this.tarouSidePanelUrl = sidePanelUrl

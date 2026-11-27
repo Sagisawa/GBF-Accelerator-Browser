@@ -11,6 +11,7 @@ import {
 import type { WindowDockSide } from '@shared/types'
 import { resolveAppIconPath } from './appIcon'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 import type { WindowDockManager } from './windowDockManager'
 
 export interface TarouContextMenuItem {
@@ -1179,6 +1180,7 @@ export class ExtensionHostBridge {
     if (parentAlwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
     }
+    attachTarouSidePanelNormalization(win.webContents)
 
     const winId = win.id
     const popupWcId = win.webContents.id
