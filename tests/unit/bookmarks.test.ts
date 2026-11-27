@@ -25,6 +25,12 @@ describe('bookmarks', () => {
       name: '共斗',
       index: 4,
     })
+    expect(DEFAULT_BOOKMARK_LIST[3]).toMatchObject({
+      url: '#quest/assist',
+      name: '副本列表',
+      index: 7,
+      keymap: 'Z',
+    })
     expect(DEFAULT_BOOKMARK_LIST[14]).toMatchObject({
       url: '#result/quest/',
       name: '跳过剧情',
@@ -33,15 +39,15 @@ describe('bookmarks', () => {
     expect(DEFAULT_BOOKMARK_CONFIG).toEqual({
       enabled: true,
       position: 'left',
-      hideDelay: 0,
+      hideDelay: -1,
       animation: true,
-      margin: 100,
+      margin: 13,
       size: 3,
       align: 'left',
       mixed: 'no',
       opacity: 1,
-      keymapEnabled: false,
-      hoverBindEnabled: false,
+      keymapEnabled: true,
+      hoverBindEnabled: true,
     })
   })
 

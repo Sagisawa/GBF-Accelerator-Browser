@@ -71,22 +71,22 @@ export const BOOKMARK_PRESET_COLORS: readonly string[] = [
 export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   enabled: true,
   position: 'left',
-  hideDelay: 0,
+  hideDelay: -1,
   animation: true,
-  margin: 100,
+  margin: 13,
   size: 3,
   align: 'left',
   mixed: 'no',
   opacity: 1,
-  keymapEnabled: false,
-  hoverBindEnabled: false,
+  keymapEnabled: true,
+  hoverBindEnabled: true,
 }
 
 export const DEFAULT_BOOKMARK_LIST: BookmarkItem[] = [
   { url: '#mypage', name: '首页', index: 3, parent: 0, background: '#297fc8', keymap: '' },
   { url: '#coopraid/offer/null/0/1', name: '共斗', index: 4, parent: 0, background: '#ffeb3b', keymap: '' },
   { url: '#quest/assist/unclaimed', name: '未确认', index: 5, parent: 0, background: '#8dc3dd', keymap: '' },
-  { url: '#quest/assist', name: '副本列表', index: 7, parent: 0, background: '#c96883', keymap: '' },
+  { url: '#quest/assist', name: '副本列表', index: 7, parent: 0, background: '#c96883', keymap: 'Z' },
   { url: '#quest/assist_entry_id/0', name: '输入房间', index: 8, parent: 0, background: '#297fc8', keymap: '' },
   { url: '#setting/battle', name: '通知設定', index: 9, parent: 0, background: '#efb983', keymap: '' },
   { url: '#trial_battle', name: '木桩', index: 10, parent: 0, background: '#eee3c8', keymap: '' },
