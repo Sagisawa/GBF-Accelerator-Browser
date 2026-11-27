@@ -9,7 +9,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { WindowDockSide } from '@shared/types'
-import { resolveAppIconPath } from './appIcon'
+import { resolveAppIconPath, resolveAppNotificationIconPath } from './appIcon'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 import type { WindowDockManager } from './windowDockManager'
@@ -439,10 +439,12 @@ export class ExtensionHostBridge {
   private emitNotification(title: string, message: string, silent = true): void {
     this.adapter.onNotification?.({ title, message })
     if (Notification.isSupported()) {
+      const iconPath = resolveAppNotificationIconPath()
       new Notification({
         title,
         body: message,
         silent,
+        ...(iconPath ? { icon: iconPath } : {}),
       }).show()
     }
   }

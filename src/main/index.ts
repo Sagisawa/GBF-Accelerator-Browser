@@ -9,6 +9,7 @@ import {
   type SetProfileDockModeInput,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
+import { ensureWindowsAppUserModelRegistration } from './appIcon'
 import { BookmarkManager } from './bookmarkManager'
 import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
@@ -18,8 +19,11 @@ import { ManagedProxyManager } from './managedProxyManager'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 
+const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
+const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
+
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.sagisawa.gbf-accelerator-browser')
+  app.setAppUserModelId(APP_USER_MODEL_ID)
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
@@ -472,6 +476,7 @@ async function shutdown(): Promise<void> {
 }
 
 void app.whenReady().then(async () => {
+  void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
   await bootstrap()
 
   app.on('activate', () => {
