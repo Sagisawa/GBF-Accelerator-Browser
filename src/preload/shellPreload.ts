@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
   AppLanguage,
+  AppMeta,
   AppSettings,
   AppTheme,
   BossKeyConfig,
@@ -61,6 +62,8 @@ export interface GbfShellApi {
   openCompanionUrl(input?: OpenCompanionInput): Promise<void>
   closeAllCompanions(): Promise<void>
 
+  getAppMeta(): Promise<AppMeta>
+  openAppRepo(): Promise<{ ok: boolean; error?: string }>
   getAppSettings(): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
   setTheme(theme: AppTheme): Promise<AppSettings>
@@ -156,6 +159,8 @@ const api: GbfShellApi = {
   openCompanionUrl: (input) => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_OPEN_URL, input),
   closeAllCompanions: () => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_CLOSE_ALL),
 
+  getAppMeta: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_META),
+  openAppRepo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_REPO),
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
   completeOnboarding: (completed = true) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),

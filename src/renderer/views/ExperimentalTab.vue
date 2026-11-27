@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  ExternalLink,
   FlaskConical,
   Keyboard,
   Minus,
@@ -19,6 +20,7 @@ import {
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -389,6 +391,43 @@ function cancelEnableSkipRaidAnim(): void {
         class="text-[12px]"
       >
         {{ t('settings.raidAnim.enabledNote') }}
+      </UiInsetPanel>
+    </UiCard>
+
+    <!-- About & Brand Card -->
+    <UiCard>
+      <div class="flex items-center gap-3">
+        <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.4)]" />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[14px] font-semibold text-label-primary tracking-[-0.01em] leading-tight">
+              {{ store.appMeta.shortName }}
+            </span>
+            <UiBadge variant="neutral" mono>v{{ store.appMeta.version }}</UiBadge>
+          </div>
+          <p class="text-[11.5px] text-label-tertiary mt-1 leading-relaxed">
+            {{ t('settings.about.tagline') }}
+          </p>
+        </div>
+      </div>
+
+      <UiInsetPanel borderless class="flex items-center justify-between gap-2 px-3 py-2">
+        <span
+          class="font-mono text-[11.5px] text-label-secondary truncate"
+          :title="store.appMeta.repoUrl"
+        >
+          {{ store.appMeta.repoSlug }}
+        </span>
+        <UiButton
+          size="xs"
+          variant="desktop"
+          class="shrink-0"
+          :title="t('settings.about.openRepoTip', { url: store.appMeta.repoUrl })"
+          @click="store.openAppRepo()"
+        >
+          <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
+          {{ t('settings.about.openRepo') }}
+        </UiButton>
       </UiInsetPanel>
     </UiCard>
   </div>

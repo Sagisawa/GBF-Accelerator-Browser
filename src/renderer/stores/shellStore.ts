@@ -1,6 +1,10 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  APP_FULL_NAME,
+  APP_REPO_SLUG,
+  APP_REPO_URL,
+  APP_SHORT_NAME,
   clampGameZoomFactor,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
@@ -11,6 +15,7 @@ import {
   DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
   type AppLanguage,
+  type AppMeta,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
@@ -181,6 +186,14 @@ export const useShellStore = defineStore('shell', () => {
     error: null,
   })
 
+  const appMeta = ref<AppMeta>({
+    name: APP_FULL_NAME,
+    shortName: APP_SHORT_NAME,
+    version: '0.1.0',
+    repoSlug: APP_REPO_SLUG,
+    repoUrl: APP_REPO_URL,
+  })
+
   const appSettings = ref<AppSettings>({
     ...DEFAULT_APP_SETTINGS,
     theme: getStoredTheme(),
@@ -232,6 +245,7 @@ export const useShellStore = defineStore('shell', () => {
 
     const api = window.gbfShell
     const [
+      meta,
       info,
       layoutState,
       tarouState,
@@ -242,6 +256,7 @@ export const useShellStore = defineStore('shell', () => {
       nextDockState,
       nextFloatingBallState,
     ] = await Promise.all([
+      api.getAppMeta(),
       api.getEngineInfo(),
       api.getLayoutState(),
       api.getTarouStatus(),
@@ -252,6 +267,7 @@ export const useShellStore = defineStore('shell', () => {
       api.getDockState(),
       api.getFloatingBallState(),
     ])
+    appMeta.value = meta
     engineInfo.value = info
     layout.value = layoutState
     tarouStatus.value = tarouState
@@ -681,6 +697,10 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function openAppRepo(): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.openAppRepo()
+  }
+
   async function updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings> {
     const plainPatch: Partial<BossKeyConfig> = {
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
@@ -931,6 +951,7 @@ export const useShellStore = defineStore('shell', () => {
     logs,
     layout,
     tarouStatus,
+    appMeta,
     appSettings,
     appSettingsLoaded,
     profiles,
@@ -982,6 +1003,7 @@ export const useShellStore = defineStore('shell', () => {
     toggleTheme,
     setLanguage,
     openEngineConsole,
+    openAppRepo,
     updateBossKey,
     refreshProfiles,
     createProfile,

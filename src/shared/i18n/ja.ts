@@ -98,6 +98,12 @@ export const ja: TranslationSchema = {
       reopen: 'ガイドをやり直す',
       description: 'キャッシュ保存先・上流プロキシ・Tarou 拡張フォルダをまとめて再確認します。',
     },
+    about: {
+      title: 'このアプリについて',
+      tagline: 'GBF 専用デスクトップ高速化ブラウザ · by Sagisawa',
+      openRepo: 'GitHub',
+      openRepoTip: '既定のブラウザで GitHub リポジトリを開く ({url})',
+    },
     floatingBall: {
       title: 'リキッドガラス浮遊球',
       ariaLabel: 'フローティングボタンを有効化',

@@ -228,6 +228,19 @@ export interface SetProfileDockModeInput {
   dockSide: WindowDockSide
 }
 
+export const APP_SHORT_NAME = 'GBF Accel Browser'
+export const APP_FULL_NAME = 'GBF Accelerator Browser'
+export const APP_REPO_SLUG = 'Sagisawa/GBF-Accelerator-Browser'
+export const APP_REPO_URL = 'https://github.com/Sagisawa/GBF-Accelerator-Browser'
+
+export interface AppMeta {
+  name: string
+  shortName: string
+  version: string
+  repoSlug: string
+  repoUrl: string
+}
+
 export interface OpenCompanionInput {
   url?: string
   dockSide?: WindowDockSide

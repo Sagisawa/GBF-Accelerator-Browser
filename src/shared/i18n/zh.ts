@@ -96,6 +96,12 @@ export const zh = {
       reopen: '重开首次引导',
       description: '快速确认加速缓存目录、上游代理模式与 Tarou 扩展解包目录。',
     },
+    about: {
+      title: '关于',
+      tagline: 'GBF 专用桌面加速浏览器 · by Sagisawa',
+      openRepo: 'GitHub',
+      openRepoTip: '在默认浏览器中打开 GitHub 仓库 ({url})',
+    },
     floatingBall: {
       title: '液态玻璃悬浮球',
       ariaLabel: '启用快捷悬浮球',

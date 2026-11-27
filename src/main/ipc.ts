@@ -1,5 +1,6 @@
 import fs from 'node:fs'
-import { dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import path from 'node:path'
+import { app, dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
 import type {
@@ -9,10 +10,15 @@ import type {
   FloatingBallState,
 } from '@shared/floatingBall'
 import {
+  APP_FULL_NAME,
+  APP_REPO_SLUG,
+  APP_REPO_URL,
+  APP_SHORT_NAME,
   DEFAULT_DOCK_STATE,
   DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
   type AppLanguage,
+  type AppMeta,
   type AppTheme,
   type BossKeyConfig,
   type CreateProfileInput,
@@ -81,6 +87,19 @@ export class IpcBridge {
 
   private resolveRuntime(sender: WebContents): ProfileRuntime | null {
     return this.coordinator.resolveRuntimeBySender(sender)
+  }
+
+  private readAppVersion(): string {
+    try {
+      const pkgPath = path.join(app.getAppPath(), 'package.json')
+      const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
+      if (typeof raw.version === 'string' && raw.version.trim()) {
+        return raw.version.trim()
+      }
+    } catch {
+      // Fallback to Electron app version
+    }
+    return app.getVersion()
   }
 
   private t(key: string, params?: Record<string, string | number>): string {
@@ -341,6 +360,27 @@ export class IpcBridge {
     })
 
     // App Settings, Onboarding & Global Boss Key
+    ipcMain.handle(
+      IPC_CHANNELS.APP_GET_META,
+      (): AppMeta => ({
+        name: APP_FULL_NAME,
+        shortName: APP_SHORT_NAME,
+        version: this.readAppVersion(),
+        repoSlug: APP_REPO_SLUG,
+        repoUrl: APP_REPO_URL,
+      }),
+    )
+    ipcMain.handle(IPC_CHANNELS.APP_OPEN_REPO, async () => {
+      try {
+        await shell.openExternal(APP_REPO_URL)
+        return { ok: true }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    })
     ipcMain.handle(IPC_CHANNELS.APP_GET_SETTINGS, () => this.appSettingsManager.getSettings())
     ipcMain.handle(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (_event, completed = true) => {
       const next = this.appSettingsManager.completeOnboarding(completed)

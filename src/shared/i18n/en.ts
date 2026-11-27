@@ -98,6 +98,12 @@ export const en: TranslationSchema = {
       reopen: 'Re-run Onboarding',
       description: 'Quickly review cache directory, upstream proxy mode, and Tarou extension folder.',
     },
+    about: {
+      title: 'About',
+      tagline: 'Desktop accelerator browser for GBF · by Sagisawa',
+      openRepo: 'GitHub',
+      openRepoTip: 'Open GitHub repository in default browser ({url})',
+    },
     floatingBall: {
       title: 'Liquid Glass Floating Balls',
       ariaLabel: 'Enable Floating Balls',

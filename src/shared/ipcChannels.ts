@@ -38,6 +38,8 @@ export const IPC_CHANNELS = {
   COMPANION_CLOSE_ALL: 'companion:closeAll',
 
   // App Settings, Onboarding & Global Boss Key
+  APP_GET_META: 'app:getMeta',
+  APP_OPEN_REPO: 'app:openRepo',
   APP_GET_SETTINGS: 'app:getSettings',
   APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',
   APP_SET_THEME: 'app:setTheme',
