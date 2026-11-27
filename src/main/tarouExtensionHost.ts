@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Extension, Session } from 'electron'
-import type { TarouHostStatus } from '@shared/types'
+import { BrowserWindow, type Extension, type Session } from 'electron'
+import { translate } from '@shared/i18n'
+import type { AppLanguage, TarouHostStatus } from '@shared/types'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 
 export const TAROU_SHIM_VERSION = 3
@@ -21,11 +22,13 @@ interface PersistedHostConfig {
   contextMenus?: TarouContextMenuItem[]
 }
 
-const DEFAULT_TAROU_CONTEXT_MENUS: TarouContextMenuItem[] = [
-  { id: 'openSidePanel', title: '开启侧边栏', contexts: ['all'] },
-  { id: 'openWindowPanel', title: '开启窗口栏', contexts: ['all'] },
-  { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
-]
+function getDefaultTarouContextMenus(language: AppLanguage = 'zh'): TarouContextMenuItem[] {
+  return [
+    { id: 'openSidePanel', title: translate(language, 'tarou.ctxOpenSidePanel'), contexts: ['all'] },
+    { id: 'openWindowPanel', title: translate(language, 'tarou.ctxOpenWindowPanel'), contexts: ['all'] },
+    { id: 'pushInTargetItem', title: translate(language, 'tarou.ctxPushInTargetItem'), contexts: ['image'] },
+  ]
+}
 
 const UNSUPPORTED_PERMISSIONS = new Set([
   'notifications',
@@ -36,14 +39,19 @@ const UNSUPPORTED_PERMISSIONS = new Set([
 
 const REQUIRED_ROOT_SCRIPTS = ['inject.js', 'content_script.js', 'content_script.mjs']
 
-export function validateTarouDir(dir: string): TarouValidationResult {
+export function validateTarouDir(dir: string, language: AppLanguage = 'zh'): TarouValidationResult {
   if (!dir || !fs.existsSync(dir)) {
-    return { valid: false, name: null, version: null, error: '目录不存在' }
+    return { valid: false, name: null, version: null, error: translate(language, 'tarou.errDirNotFound') }
   }
   const manifestPath = path.join(dir, 'manifest.json')
   const bgPath = path.join(dir, 'background.js')
   if (!fs.existsSync(manifestPath) || !fs.existsSync(bgPath)) {
-    return { valid: false, name: null, version: null, error: '缺少 manifest.json 或 background.js' }
+    return {
+      valid: false,
+      name: null,
+      version: null,
+      error: translate(language, 'tarou.errMissingManifestOrBg'),
+    }
   }
   try {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
@@ -56,7 +64,7 @@ export function validateTarouDir(dir: string): TarouValidationResult {
         valid: false,
         name: manifest.name ?? null,
         version: manifest.version ?? null,
-        error: '仅支持 Manifest V3 插件',
+        error: translate(language, 'tarou.errMv3Only'),
       }
     }
     return {
@@ -75,40 +83,156 @@ export function validateTarouDir(dir: string): TarouValidationResult {
   }
 }
 
-export function discoverTarouSourceDir(options: {
+export async function validateTarouDirAsync(
+  dir: string,
+  language: AppLanguage = 'zh',
+): Promise<TarouValidationResult> {
+  if (!dir) {
+    return { valid: false, name: null, version: null, error: translate(language, 'tarou.errDirNotFound') }
+  }
+  try {
+    await fs.promises.access(dir)
+  } catch {
+    return { valid: false, name: null, version: null, error: translate(language, 'tarou.errDirNotFound') }
+  }
+  const manifestPath = path.join(dir, 'manifest.json')
+  const bgPath = path.join(dir, 'background.js')
+  try {
+    const [manifestRaw] = await Promise.all([
+      fs.promises.readFile(manifestPath, 'utf8'),
+      fs.promises.access(bgPath),
+    ])
+    const manifest = JSON.parse(manifestRaw) as {
+      manifest_version?: number
+      name?: string
+      version?: string
+    }
+    if (manifest.manifest_version !== 3) {
+      return {
+        valid: false,
+        name: manifest.name ?? null,
+        version: manifest.version ?? null,
+        error: translate(language, 'tarou.errMv3Only'),
+      }
+    }
+    return {
+      valid: true,
+      name: manifest.name ?? 'Tarou',
+      version: manifest.version ?? '0.0.0',
+      error: null,
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return {
+        valid: false,
+        name: null,
+        version: null,
+        error: translate(language, 'tarou.errMissingManifestOrBg'),
+      }
+    }
+    return {
+      valid: false,
+      name: null,
+      version: null,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+function buildTarouSourceCandidates(options: {
   persistedDir?: string | null
   envDir?: string | null
   appRootDir: string
-}): { path: string | null; source: string } {
-  const candidates: Array<{ dir: string; label: string }> = []
+  drives?: string[]
+}): Array<{ resolved: string; label: string; isDriveScan: boolean }> {
+  const candidates: Array<{ dir: string; label: string; isDriveScan: boolean }> = []
 
   if (options.persistedDir) {
-    candidates.push({ dir: options.persistedDir, label: 'saved-config' })
+    candidates.push({ dir: options.persistedDir, label: 'saved-config', isDriveScan: false })
   }
   if (options.envDir) {
-    candidates.push({ dir: options.envDir, label: 'env:TAROU_EXTENSION_DIR' })
+    candidates.push({ dir: options.envDir, label: 'env:TAROU_EXTENSION_DIR', isDriveScan: false })
   }
 
-  candidates.push({ dir: 'D:\\Chrome-Extension-Tarou', label: 'default-drive-d' })
-  if (process.platform === 'win32') {
-    for (let code = 67; code <= 90; code++) {
-      const drive = String.fromCharCode(code)
-      if (drive === 'D') continue
-      candidates.push({ dir: `${drive}:\\Chrome-Extension-Tarou`, label: `scan:${drive}` })
+  if (options.drives !== undefined) {
+    for (const drive of options.drives) {
+      const normalizedDrive = drive.replace(/[:\\/]+$/, '')
+      if (!normalizedDrive) continue
+      candidates.push({
+        dir: `${normalizedDrive}:\\Chrome-Extension-Tarou`,
+        label: `scan:${normalizedDrive}`,
+        isDriveScan: true,
+      })
+    }
+  } else {
+    candidates.push({ dir: 'D:\\Chrome-Extension-Tarou', label: 'default-drive-d', isDriveScan: false })
+    if (process.platform === 'win32') {
+      for (let code = 67; code <= 90; code++) {
+        const drive = String.fromCharCode(code)
+        if (drive === 'D') continue
+        candidates.push({ dir: `${drive}:\\Chrome-Extension-Tarou`, label: `scan:${drive}`, isDriveScan: true })
+      }
     }
   }
   candidates.push({
     dir: path.join(options.appRootDir, 'extensions', 'tarou'),
     label: 'bundled-extensions',
+    isDriveScan: false,
   })
 
   const checked = new Set<string>()
+  const out: Array<{ resolved: string; label: string; isDriveScan: boolean }> = []
   for (const item of candidates) {
     const resolved = path.resolve(item.dir)
     if (checked.has(resolved)) continue
     checked.add(resolved)
-    if (validateTarouDir(resolved).valid) {
-      return { path: resolved, source: item.label }
+    out.push({ resolved, label: item.label, isDriveScan: item.isDriveScan })
+  }
+  return out
+}
+
+export function discoverTarouSourceDir(options: {
+  persistedDir?: string | null
+  envDir?: string | null
+  appRootDir: string
+  drives?: string[]
+}): { path: string | null; source: string } {
+  const candidates = buildTarouSourceCandidates(options)
+  for (const item of candidates) {
+    if (validateTarouDir(item.resolved).valid) {
+      return { path: item.resolved, source: item.label }
+    }
+  }
+
+  return { path: null, source: 'not-found' }
+}
+
+export async function discoverTarouSourceDirAsync(options: {
+  persistedDir?: string | null
+  envDir?: string | null
+  appRootDir: string
+  drives?: string[]
+}): Promise<{ path: string | null; source: string }> {
+  const candidates = buildTarouSourceCandidates(options)
+  const priorityEnd = candidates.findIndex((item) => item.isDriveScan)
+  const priorityCandidates = priorityEnd === -1 ? candidates : candidates.slice(0, priorityEnd)
+  const deferredCandidates = priorityEnd === -1 ? [] : candidates.slice(priorityEnd)
+
+  for (const item of priorityCandidates) {
+    if ((await validateTarouDirAsync(item.resolved)).valid) {
+      return { path: item.resolved, source: item.label }
+    }
+  }
+
+  if (deferredCandidates.length > 0) {
+    const results = await Promise.all(
+      deferredCandidates.map(async (item) => (await validateTarouDirAsync(item.resolved)).valid),
+    )
+    const matchedIdx = results.indexOf(true)
+    if (matchedIdx !== -1) {
+      const matched = deferredCandidates[matchedIdx]
+      return { path: matched.resolved, source: matched.label }
     }
   }
 
@@ -769,6 +893,9 @@ export class TarouExtensionHost {
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
   private wakePromise: Promise<void> | null = null
+  private contextMenuFallbackTimer: NodeJS.Timeout | null = null
+  private wakeWorkerTimer: NodeJS.Timeout | null = null
+  private getLanguage: () => AppLanguage
   private config: PersistedHostConfig = { sourceDir: null, enabled: true, soundEnabled: false }
   private status: TarouHostStatus = {
     enabled: true,
@@ -789,13 +916,34 @@ export class TarouExtensionHost {
     userDataDir: string
     appRootDir: string
     bridge: ExtensionHostBridge
+    getLanguage?: () => AppLanguage
   }) {
     this.configPath = path.join(options.userDataDir, 'tarou-host.json')
     this.stagedDir = path.join(options.userDataDir, 'tarou-staged')
     this.appRootDir = options.appRootDir
     this.bridge = options.bridge
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
     this.status.soundEnabled = this.isSoundEnabled()
+  }
+
+  setGetLanguage(cb: () => AppLanguage): void {
+    this.getLanguage = cb
+  }
+
+  private t(key: string): string {
+    return translate(this.getLanguage(), key)
+  }
+
+  private clearPendingTimers(): void {
+    if (this.contextMenuFallbackTimer) {
+      clearTimeout(this.contextMenuFallbackTimer)
+      this.contextMenuFallbackTimer = null
+    }
+    if (this.wakeWorkerTimer) {
+      clearTimeout(this.wakeWorkerTimer)
+      this.wakeWorkerTimer = null
+    }
   }
 
   setOnStatusChange(cb: (status: TarouHostStatus) => void): void {
@@ -850,11 +998,11 @@ export class TarouExtensionHost {
   }
 
   async setSourceDir(dir: string, initialGameTabId: number): Promise<TarouHostStatus> {
-    const check = validateTarouDir(dir)
+    const check = validateTarouDir(dir, this.getLanguage())
     if (!check.valid) {
       this.status = {
         ...this.status,
-        error: check.error ?? '所选目录不是有效的 Tarou MV3 扩展目录',
+        error: check.error ?? this.t('tarou.errInvalidDir'),
       }
       this.onStatusChange?.(this.getStatus())
       return this.getStatus()
@@ -870,6 +1018,7 @@ export class TarouExtensionHost {
   }
 
   dispose(): void {
+    this.clearPendingTimers()
     if (this.gameSession && this.loadedExtension) {
       try {
         this.gameSession.extensions.removeExtension(this.loadedExtension.id)
@@ -886,6 +1035,7 @@ export class TarouExtensionHost {
   }
 
   private async loadOrReload(initialGameTabId: number): Promise<TarouHostStatus> {
+    this.clearPendingTimers()
     if (!this.gameSession) {
       return this.getStatus()
     }
@@ -903,11 +1053,15 @@ export class TarouExtensionHost {
     this.bridge.clearExtensionRegistrationState()
     this.bridge.setExtensionMeta(null)
 
-    const discovered = discoverTarouSourceDir({
+    const discovered = await discoverTarouSourceDirAsync({
       persistedDir: this.config.sourceDir,
       envDir: process.env.TAROU_EXTENSION_DIR,
       appRootDir: this.appRootDir,
     })
+
+    if (!this.gameSession) {
+      return this.getStatus()
+    }
 
     if (!this.config.enabled) {
       this.status = {
@@ -939,7 +1093,7 @@ export class TarouExtensionHost {
         version: null,
         sidePanelUrl: null,
         badgeText: '',
-        error: '未自动探测到 Tarou 扩展目录，请手动选择解包目录',
+        error: this.t('tarou.errAutoDetectFailed'),
       }
       this.onStatusChange?.(this.getStatus())
       return this.getStatus()
@@ -957,6 +1111,9 @@ export class TarouExtensionHost {
       let ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
         allowFileAccess: true,
       })
+      if (!this.gameSession) {
+        return this.getStatus()
+      }
       if (this.config.shimVersion !== TAROU_SHIM_VERSION) {
         // Purge legacy Service Worker ScriptCache holding hardcoded port/token while keeping chrome.storage.local intact
         try {
@@ -967,6 +1124,9 @@ export class TarouExtensionHost {
         ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
           allowFileAccess: true,
         })
+        if (!this.gameSession) {
+          return this.getStatus()
+        }
         this.config.shimVersion = TAROU_SHIM_VERSION
         this.saveConfig()
       }
@@ -997,15 +1157,18 @@ export class TarouExtensionHost {
       } else if ((ext.name || staged.name).toLowerCase().includes('tarou')) {
         // Already-installed extensions do not re-emit chrome.runtime.onInstalled across restarts;
         // allow a brief window for fresh-install SW registration, then fall back to Tarou defaults.
-        setTimeout(() => {
+        this.contextMenuFallbackTimer = setTimeout(() => {
+          this.contextMenuFallbackTimer = null
           if (this.status.loaded && this.bridge.getContextMenuItems().length === 0) {
-            this.bridge.restoreContextMenuItems(DEFAULT_TAROU_CONTEXT_MENUS)
-            this.saveContextMenuItems(DEFAULT_TAROU_CONTEXT_MENUS)
+            const defaults = getDefaultTarouContextMenus(this.getLanguage())
+            this.bridge.restoreContextMenuItems(defaults)
+            this.saveContextMenuItems(defaults)
           }
         }, 700)
       }
 
-      setTimeout(() => {
+      this.wakeWorkerTimer = setTimeout(() => {
+        this.wakeWorkerTimer = null
         if (this.status.loaded && !this.bridge.hasBackgroundWorkerClient()) {
           void this.wakeServiceWorker().catch(() => {})
         }
@@ -1039,7 +1202,6 @@ export class TarouExtensionHost {
     const wakeupUrl = `${this.loadedExtension.url}host-wakeup.html`
 
     const p = (async () => {
-      const { BrowserWindow } = require('electron') as typeof import('electron')
       const wakeWin = new BrowserWindow({
         show: false,
         width: 16,

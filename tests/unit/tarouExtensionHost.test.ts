@@ -14,6 +14,8 @@ vi.mock('electron', () => ({
 import { encodeWsTextFrame, ExtensionHostBridge } from '@main/extensionHostBridge'
 import {
   cleanStagedDirectorySafely,
+  discoverTarouSourceDir,
+  discoverTarouSourceDirAsync,
   stageTarouExtension,
   TarouExtensionHost,
   validateTarouDir,
@@ -778,5 +780,127 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     // debugger.detach detaches native CDP and frees buffers
     await callRpc('debugger.detach', [{ tabId: 77 }])
     expect(detachMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
+  it('clears pending loadOrReload timers on reload and dispose', async () => {
+    vi.useFakeTimers()
+    try {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-timers-'))
+      tempDirs.push(tmp)
+      const srcDir = makeSyntheticTarouSource(tmp)
+
+      const bridge = new ExtensionHostBridge({
+        getMainWindow: () => null,
+        getGameSession: () => ({}) as never,
+        getGameWebContents: () => null,
+        getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+        navigateGame: () => {},
+        getSidePanelInfo: () => ({ mounted: false, url: null }),
+        openSidePanel: () => {},
+        playAudioInExtension: () => {},
+      })
+
+      let loadCount = 0
+      const fakeSession = {
+        extensions: {
+          loadExtension: vi.fn(async () => ({
+            id: `ext-${++loadCount}`,
+            name: 'Tarou',
+            version: '4.0.6',
+            url: 'chrome-extension://abcdef/',
+          })),
+          removeExtension: vi.fn(),
+        },
+      }
+
+      const host = new TarouExtensionHost({
+        userDataDir: tmp,
+        appRootDir: tmp,
+        bridge,
+      })
+      const wakeSpy = vi.spyOn(host, 'wakeServiceWorker').mockResolvedValue()
+      const restoreMenuSpy = vi.spyOn(bridge, 'restoreContextMenuItems')
+
+      await host.setSourceDir(srcDir, 1)
+      // Init without session only sets config, so init with fakeSession
+      await host.init(fakeSession as never, 1)
+
+      // Reload before the 400ms / 700ms timers fire: old timers must be cleared
+      await host.reload(1)
+      // Dispose before the new 400ms / 700ms timers fire: pending timers must not run
+      host.dispose()
+
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(wakeSpy).not.toHaveBeenCalled()
+      expect(restoreMenuSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('discovers Tarou source dir both synchronously and asynchronously with consistent precedence', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-discover-'))
+    tempDirs.push(tmp)
+    const envDir = makeSyntheticTarouSource(path.join(tmp, 'env'))
+    const bundledParent = path.join(tmp, 'app')
+    const bundledTarou = path.join(bundledParent, 'extensions', 'tarou')
+    fs.mkdirSync(bundledTarou, { recursive: true })
+    fs.writeFileSync(path.join(bundledTarou, 'background.js'), 'console.log(1);')
+    fs.writeFileSync(
+      path.join(bundledTarou, 'manifest.json'),
+      JSON.stringify({ manifest_version: 3, name: 'Tarou', version: '1.0.0' }),
+    )
+
+    const syncEnv = discoverTarouSourceDir({ envDir, appRootDir: bundledParent })
+    const asyncEnv = await discoverTarouSourceDirAsync({ envDir, appRootDir: bundledParent })
+    expect(syncEnv).toEqual({ path: path.resolve(envDir), source: 'env:TAROU_EXTENSION_DIR' })
+    expect(asyncEnv).toEqual(syncEnv)
+
+    const syncBundled = discoverTarouSourceDir({ appRootDir: bundledParent, drives: [] })
+    const asyncBundled = await discoverTarouSourceDirAsync({ appRootDir: bundledParent, drives: [] })
+    expect(syncBundled).toEqual({ path: path.resolve(bundledTarou), source: 'bundled-extensions' })
+    expect(asyncBundled).toEqual(syncBundled)
+
+    const syncMissing = discoverTarouSourceDir({ appRootDir: tmp, drives: [] })
+    const asyncMissing = await discoverTarouSourceDirAsync({ appRootDir: tmp, drives: [] })
+    expect(syncMissing).toEqual({ path: null, source: 'not-found' })
+    expect(asyncMissing).toEqual(syncMissing)
+  })
+
+  it('localizes validation and host error messages while preserving zh defaults', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-i18n-'))
+    tempDirs.push(tmp)
+
+    expect(validateTarouDir(tmp).error).toBe('缺少 manifest.json 或 background.js')
+    expect(validateTarouDir(tmp, 'en').error).toBe('Missing manifest.json or background.js')
+    expect(validateTarouDir(tmp, 'ja').error).toBe(
+      'manifest.json または background.js が見つかりません',
+    )
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    let lang: 'zh' | 'en' | 'ja' = 'en'
+    const host = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+      getLanguage: () => lang,
+    })
+    const resEn = await host.setSourceDir(tmp, 1)
+    expect(resEn.error).toBe('Missing manifest.json or background.js')
+
+    lang = 'zh'
+    const resZh = await host.setSourceDir(tmp, 1)
+    expect(resZh.error).toBe('缺少 manifest.json 或 background.js')
   })
 })

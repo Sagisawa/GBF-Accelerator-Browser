@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { session } from 'electron'
+import { translate } from '@shared/i18n'
 import {
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
@@ -9,6 +10,7 @@ import {
   DEFAULT_PROFILE_PARTITION,
   PROFILE_PRESET_COLORS,
   sanitizeOptionalGameEntry,
+  type AppLanguage,
   type CreateProfileInput,
   type GameEntryId,
   type ProfileActionResult,
@@ -73,12 +75,14 @@ export class ProfileManager {
   private isRunningChecker?: (id: string) => boolean
   private clearPartitionStorage: (partition: string) => Promise<void>
   private onProfilesChanged?: (profiles: ProfileInfo[]) => void
+  private getLanguage: () => AppLanguage
 
   constructor(options: {
     userDataDir: string
     isRunningChecker?: (id: string) => boolean
     clearPartitionStorage?: (partition: string) => Promise<void>
     onProfilesChanged?: (profiles: ProfileInfo[]) => void
+    getLanguage?: () => AppLanguage
   }) {
     this.userDataDir = path.resolve(options.userDataDir)
     this.profilesPath = path.join(this.userDataDir, 'profiles.json')
@@ -89,7 +93,16 @@ export class ProfileManager {
         await session.fromPartition(partition).clearStorageData()
       })
     this.onProfilesChanged = options.onProfilesChanged
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadProfiles()
+  }
+
+  setGetLanguage(cb: () => AppLanguage): void {
+    this.getLanguage = cb
+  }
+
+  private t(key: string): string {
+    return translate(this.getLanguage(), key)
   }
 
   private loadProfiles(): void {
@@ -223,7 +236,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '账号名称不能为空',
+        error: this.t('accounts.errNameEmpty'),
       }
     }
 
@@ -260,7 +273,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '未找到指定账号',
+        error: this.t('accounts.errNotFound'),
       }
     }
 
@@ -269,7 +282,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '账号名称不能为空',
+        error: this.t('accounts.errNameEmpty'),
       }
     }
 
@@ -294,7 +307,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '未找到指定账号',
+        error: this.t('accounts.errNotFound'),
       }
     }
 
@@ -321,7 +334,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '未找到指定账号',
+        error: this.t('accounts.errNotFound'),
       }
     }
 
@@ -330,7 +343,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '默认主账号受保护，不能删除',
+        error: this.t('accounts.errProtectedDefault'),
       }
     }
 
@@ -338,7 +351,7 @@ export class ProfileManager {
       return {
         ok: false,
         profiles: this.listProfiles(),
-        error: '该账号正在运行中，请先关闭窗口后再删除',
+        error: this.t('accounts.errRunningDelete'),
       }
     }
 

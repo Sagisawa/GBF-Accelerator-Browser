@@ -1,0 +1,458 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const { ipcHandlers, ipcOnListeners, mockAppGetVersion, mockAppGetAppPath } = vi.hoisted(() => ({
+  ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
+  ipcOnListeners: new Map<string, (...args: unknown[]) => unknown>(),
+  mockAppGetVersion: vi.fn(() => '0.1.0-fallback'),
+  mockAppGetAppPath: vi.fn(() => process.cwd()),
+}))
+
+vi.mock('electron', () => ({
+  app: {
+    getAppPath: mockAppGetAppPath,
+    getVersion: mockAppGetVersion,
+  },
+  dialog: {
+    showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] })),
+    showSaveDialog: vi.fn(async () => ({ canceled: true })),
+  },
+  ipcMain: {
+    handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+      ipcHandlers.set(channel, handler)
+    }),
+    on: vi.fn((channel: string, listener: (...args: unknown[]) => unknown) => {
+      ipcOnListeners.set(channel, listener)
+    }),
+  },
+  shell: {
+    openExternal: vi.fn(async () => {}),
+  },
+  BrowserWindow: vi.fn(),
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+  Notification: {
+    isSupported: () => false,
+  },
+}))
+
+import { ExtensionHostBridge } from '@main/extensionHostBridge'
+import { IpcBridge } from '@main/ipc'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { EngineInfo } from '@shared/types'
+
+const activeBridges: ExtensionHostBridge[] = []
+const activeServers: http.Server[] = []
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  ipcHandlers.clear()
+  ipcOnListeners.clear()
+  while (activeBridges.length > 0) {
+    await activeBridges.pop()!.stop()
+  }
+  while (activeServers.length > 0) {
+    const srv = activeServers.pop()!
+    await new Promise<void>((resolve) => srv.close(() => resolve()))
+  }
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+function createMockWebContents() {
+  const dbgListeners = new Map<string, Array<(...args: unknown[]) => void>>()
+  const wcListeners = new Map<string, Array<(...args: unknown[]) => void>>()
+  let attached = false
+  const sendCommand = vi.fn(async () => ({}))
+  const dbg = {
+    isAttached: () => attached,
+    attach: vi.fn(() => {
+      attached = true
+    }),
+    detach: vi.fn(() => {
+      attached = false
+    }),
+    sendCommand,
+    on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      const list = dbgListeners.get(event) ?? []
+      list.push(fn)
+      dbgListeners.set(event, list)
+    }),
+    emit: (event: string, ...args: unknown[]) => {
+      for (const fn of dbgListeners.get(event) ?? []) {
+        fn({}, ...args)
+      }
+    },
+  }
+  const wc = {
+    isDestroyed: () => false,
+    debugger: dbg,
+    on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      const list = wcListeners.get(event) ?? []
+      list.push(fn)
+      wcListeners.set(event, list)
+    }),
+  }
+  return { wc, dbg, sendCommand }
+}
+
+async function connectRawWs(port: number, token: string): Promise<net.Socket> {
+  const wsKey = crypto.randomBytes(16).toString('base64')
+  return new Promise<net.Socket>((resolve, reject) => {
+    const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
+      sock.write(
+        [
+          `GET /ws?token=${encodeURIComponent(token)}&role=sw HTTP/1.1`,
+          `Host: 127.0.0.1:${port}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${wsKey}`,
+          'Sec-WebSocket-Version: 13',
+          '\r\n',
+        ].join('\r\n'),
+      )
+    })
+    let acc = Buffer.alloc(0)
+    sock.on('data', (chunk) => {
+      acc = Buffer.concat([acc, chunk])
+      if (acc.includes('\r\n\r\n')) {
+        resolve(sock)
+      }
+    })
+    sock.on('error', reject)
+  })
+}
+
+describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
+  it('tracks logical debugger attachment per WebContents so stale detach does not corrupt active tab', async () => {
+    const oldMock = createMockWebContents()
+    const newMock = createMockWebContents()
+    let activeWc = oldMock.wc
+    let activeTabId = 101
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => activeWc as never,
+      getGameTabInfo: () => ({
+        id: activeTabId,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/#raid',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const received: Array<Record<string, unknown>> = []
+    const sock = await connectRawWs(port, token)
+    sock.on('data', (chunk) => {
+      let buf = chunk
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f
+        let len = buf[1] & 0x7f
+        let offset = 2
+        if (len === 126) {
+          len = buf.readUInt16BE(2)
+          offset = 4
+        }
+        if (buf.length < offset + len) break
+        const text = buf.subarray(offset, offset + len).toString('utf8')
+        buf = buf.subarray(offset + len)
+        if (opcode === 0x1) {
+          received.push(JSON.parse(text) as Record<string, unknown>)
+        }
+      }
+    })
+
+    const callRpc = async (method: string, args: unknown[]) => {
+      const res = await fetch(`http://127.0.0.1:${port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({ method, args }),
+      })
+      return (await res.json()) as { ok: boolean; result: unknown }
+    }
+
+    // Attach old WebContents
+    bridge.attachToGameWebContents(oldMock.wc as never)
+    await callRpc('debugger.attach', [{ tabId: 101 }, '1.3'])
+
+    // Switch to new WebContents and attach it
+    activeWc = newMock.wc
+    activeTabId = 202
+    bridge.attachToGameWebContents(newMock.wc as never)
+    await callRpc('debugger.attach', [{ tabId: 202 }, '1.3'])
+
+    // Stale detach from old WebContents must NOT detach new WebContents or emit bogus onDetach
+    oldMock.dbg.emit('detach', 'target_closed')
+
+    const targetsRes = await callRpc('debugger.getTargets', [])
+    expect(targetsRes.result).toEqual([
+      expect.objectContaining({
+        tabId: 202,
+        attached: true,
+      }),
+    ])
+    expect(received.some((m) => m.type === 'debugger.onDetach')).toBe(false)
+
+    // Active WebContents events must still broadcast
+    newMock.dbg.emit('message', 'Network.webSocketFrameReceived', {
+      response: { payloadData: '42["ok"]' },
+    })
+    await vi.waitFor(() => {
+      expect(
+        received.some((m) => m.type === 'debugger.onEvent' && (m.source as { tabId: number }).tabId === 202),
+      ).toBe(true)
+    })
+
+    sock.destroy()
+  })
+
+  it('destroys WebSocket clients that send oversized >4MB frame headers or unsafe lengths', async () => {
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const sock1 = await connectRawWs(port, token)
+    const closed1 = new Promise<void>((resolve) => {
+      sock1.once('close', () => resolve())
+    })
+    // Masked 64-bit binary frame claiming 5MB payload
+    const header5Mb = Buffer.alloc(14)
+    header5Mb[0] = 0x82
+    header5Mb[1] = 0x80 | 127
+    header5Mb.writeBigUInt64BE(BigInt(5 * 1024 * 1024), 2)
+    sock1.write(header5Mb)
+    await closed1
+    expect(bridge.hasBackgroundWorkerClient()).toBe(false)
+
+    const sock2 = await connectRawWs(port, token)
+    const closed2 = new Promise<void>((resolve) => {
+      sock2.once('close', () => resolve())
+    })
+    // Masked 64-bit frame with unsafe big integer length
+    const headerUnsafe = Buffer.alloc(14)
+    headerUnsafe[0] = 0x81
+    headerUnsafe[1] = 0x80 | 127
+    headerUnsafe.writeBigUInt64BE(0xffffffffffffffffn, 2)
+    sock2.write(headerUnsafe)
+    await closed2
+    expect(bridge.hasBackgroundWorkerClient()).toBe(false)
+  })
+
+  it('localizes non-GBF context menu notice in en/ja while defaulting to zh', () => {
+    let lang: 'zh' | 'en' | 'ja' = 'en'
+    const onNotification = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://connect.mobage.jp/login',
+        title: 'Mobage',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      getLanguage: () => lang,
+      onNotification,
+    })
+
+    bridge.dispatchContextMenuClick('openSidePanel')
+    expect(onNotification).toHaveBeenLastCalledWith({
+      title: 'Notice',
+      message: 'Please perform this action on the game page',
+    })
+
+    lang = 'ja'
+    bridge.dispatchContextMenuClick('openSidePanel')
+    expect(onNotification).toHaveBeenLastCalledWith({
+      title: '通知',
+      message: 'ゲームページ上で操作してください',
+    })
+  })
+})
+
+describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
+  it('removes dead IPC channels and validates ENGINE_CONTROL_REQUEST method/path', async () => {
+    expect('GAME_URL_CHANGED' in IPC_CHANNELS).toBe(false)
+    expect('FLOATING_BALL_SET_DRAG_MODE' in IPC_CHANNELS).toBe(false)
+    expect('LAYOUT_SET_DRAGGING' in IPC_CHANNELS).toBe(false)
+
+    const backend = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, method: req.method, url: req.url }))
+    })
+    await new Promise<void>((resolve) => backend.listen(0, '127.0.0.1', () => resolve()))
+    activeServers.push(backend)
+    const addr = backend.address() as net.AddressInfo
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-meta-'))
+    tempDirs.push(tmp)
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ version: '9.8.7' }), 'utf8')
+    mockAppGetAppPath.mockReturnValue(tmp)
+
+    const removePlacement = vi.fn()
+    const deleteProfile = vi.fn(async (id: string) => ({
+      ok: id === 'alt1',
+      profiles: [],
+      ...(id === 'alt1' ? {} : { error: 'not found' }),
+    }))
+    const sendToMainWindow = vi.fn()
+
+    let engineInfo: EngineInfo = {
+      mode: 'unavailable',
+      proxyPort: 0,
+      controlPort: 0,
+      binaryPath: null,
+      baseDir: tmp,
+      detectedCacheDir: '',
+      cacheSource: '',
+      caFingerprint256: null,
+      error: null,
+    }
+
+    const bridge = new IpcBridge({
+      engineManager: {
+        getInfo: () => engineInfo,
+        getOrLoadPinnedCa: vi.fn(),
+      } as never,
+      managedProxyManager: {
+        getState: vi.fn(),
+        setFollowSystemProxy: vi.fn(),
+        syncIfNeeded: vi.fn(),
+      } as never,
+      appSettingsManager: {
+        getSettings: () => ({ language: 'zh' }),
+      } as never,
+      profileManager: {
+        deleteProfile,
+        setGetLanguage: vi.fn(),
+      } as never,
+      bookmarkManager: {} as never,
+      gestureManager: {} as never,
+      coordinator: {
+        getPrimaryRuntime: () =>
+          ({
+            windowDockManager: { removePlacement },
+          }) as never,
+        getRuntime: () => null,
+        listRuntimes: () => [{ sendToMainWindow }] as never,
+        resolveRuntimeBySender: () => null,
+        openProfile: vi.fn(),
+        switchProfile: vi.fn(),
+        setProfileDockMode: vi.fn(),
+        getEffectiveDockState: vi.fn(),
+      },
+    })
+
+    bridge.registerHandlers()
+    expect(ipcOnListeners.has('layout:setDragging')).toBe(false)
+
+    // APP_GET_META caches version after first readFileSync
+    const getMeta = ipcHandlers.get(IPC_CHANNELS.APP_GET_META)!
+    expect((getMeta({}) as { version: string }).version).toBe('9.8.7')
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ version: '0.0.1' }), 'utf8')
+    expect((getMeta({}) as { version: string }).version).toBe('9.8.7')
+
+    // PROFILE_DELETE cleans up leftover dock placement on success only
+    const handleDelete = ipcHandlers.get(IPC_CHANNELS.PROFILE_DELETE)!
+    await handleDelete({}, 'missing')
+    expect(removePlacement).not.toHaveBeenCalled()
+    await handleDelete({}, 'alt1')
+    expect(removePlacement).toHaveBeenCalledWith('profile:alt1')
+
+    // ENGINE_CONTROL_REQUEST validation
+    engineInfo = { ...engineInfo, mode: 'spawned', controlPort: addr.port }
+    const handleCtrl = ipcHandlers.get(IPC_CHANNELS.ENGINE_CONTROL_REQUEST)!
+
+    const badMethod = (await handleCtrl({}, { method: 'TRACE', path: '/api/status' })) as {
+      ok: boolean
+      status: number
+    }
+    expect(badMethod).toMatchObject({ ok: false, status: 400 })
+
+    const protoRel = (await handleCtrl({}, { method: 'GET', path: '//evil.example/api/status' })) as {
+      ok: boolean
+      status: number
+    }
+    expect(protoRel).toMatchObject({ ok: false, status: 400 })
+
+    const nonApi = (await handleCtrl({}, { method: 'GET', path: '/secret' })) as {
+      ok: boolean
+      status: number
+    }
+    expect(nonApi).toMatchObject({ ok: false, status: 400 })
+
+    const traversal = (await handleCtrl({}, { method: 'GET', path: '/api/../secret' })) as {
+      ok: boolean
+      status: number
+    }
+    expect(traversal).toMatchObject({ ok: false, status: 400 })
+
+    const validPatch = (await handleCtrl({}, { method: 'PATCH', path: 'api/status' })) as {
+      ok: boolean
+      status: number
+      data: { method: string; url: string }
+    }
+    expect(validPatch.ok).toBe(true)
+    expect(validPatch.data).toEqual({ ok: true, method: 'PATCH', url: '/api/status' })
+
+    // startSseBridge() starts even when initially unavailable and reads updated port dynamically
+    const sseServer = http.createServer((req, res) => {
+      if (req.url === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        res.write('event: status\ndata: {"hits":42}\n\n')
+      } else {
+        res.writeHead(404)
+        res.end()
+      }
+    })
+    await new Promise<void>((resolve) => sseServer.listen(0, '127.0.0.1', () => resolve()))
+    activeServers.push(sseServer)
+    const sseAddr = sseServer.address() as net.AddressInfo
+
+    engineInfo = { ...engineInfo, mode: 'unavailable', controlPort: 0 }
+    bridge.startSseBridge()
+    // Engine becomes available later on sseAddr.port
+    engineInfo = { ...engineInfo, mode: 'spawned', controlPort: sseAddr.port }
+
+    await vi.waitFor(
+      () => {
+        expect(sendToMainWindow).toHaveBeenCalledWith(IPC_CHANNELS.ENGINE_SSE_STATUS, { hits: 42 })
+      },
+      { timeout: 5000 },
+    )
+
+    bridge.dispose()
+  })
+})

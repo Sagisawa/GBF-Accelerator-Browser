@@ -20,13 +20,11 @@ export const IPC_CHANNELS = {
   NAV_COPY_CURRENT_URL: 'nav:copyCurrentUrl',
   TOOLBAR_POPUP_MORE_MENU: 'toolbar:popupMoreMenu',
   TOOLBAR_POPUP_PROFILE_MENU: 'toolbar:popupProfileMenu',
-  GAME_URL_CHANGED: 'game:urlChanged',
   GAME_STATE_CHANGED: 'game:stateChanged',
 
   // Layout
   LAYOUT_GET_STATE: 'layout:getState',
   LAYOUT_SET_RIGHT_WIDTH: 'layout:setRightWidth',
-  LAYOUT_SET_DRAGGING: 'layout:setDragging',
   LAYOUT_SET_ACTIVE_TAB: 'layout:setActiveTab',
   LAYOUT_TOGGLE_RIGHT_COLLAPSE: 'layout:toggleRightCollapse',
   LAYOUT_TOGGLE_MOBAGE_BAR: 'layout:toggleMobageBar',
@@ -121,7 +119,6 @@ export const IPC_CHANNELS = {
   FLOATING_BALL_RESET_POSITION: 'floatingBall:resetPosition',
   FLOATING_BALL_COMMIT_POSITION: 'floatingBall:commitPosition',
   FLOATING_BALL_SET_INTERACTIVE: 'floatingBall:overlaySetInteractive',
-  FLOATING_BALL_SET_DRAG_MODE: 'floatingBall:overlaySetDragMode',
   FLOATING_BALL_CONTEXT_MENU: 'floatingBall:overlayContextMenu',
   FLOATING_BALL_STATE_CHANGED: 'floatingBall:stateChanged',
   FLOATING_BALL_OVERLAY_SNAPSHOT: 'floatingBall:overlaySnapshot',

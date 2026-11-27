@@ -3,7 +3,7 @@
 > **优先级**: **P0 安全与页面零侵入 > P1 极致速度与低延迟 > P2 反向克制**。违反 P0 或测试诚信法则必须立即回滚。
 
 ## 定位与分支边界
-- **架构**: Electron 34 (Chromium 132) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
+- **架构**: Electron 45.5.0 (Chromium 156) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
 - **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；净室战斗/掉落原型已冻结在 `archive/clean-room-phase2`，未经明确指示严禁混回 `main`。
 
 ## P0 安全与页面零侵入（第一优先级）

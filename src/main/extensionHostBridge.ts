@@ -4,14 +4,16 @@ import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
 import {
+  BrowserWindow,
+  Menu,
   Notification,
-  type BrowserWindow,
   type MenuItemConstructorOptions,
   type Session,
   type WebContents,
 } from 'electron'
+import { translate } from '@shared/i18n'
 import type { TarouNotificationItem } from '@shared/tarouNotification'
-import type { WindowDockSide } from '@shared/types'
+import type { AppLanguage, WindowDockSide } from '@shared/types'
 import {
   resolveAppIconPath,
   resolveAppNotificationIconPath,
@@ -38,6 +40,7 @@ export interface BridgeHostAdapter {
   onWindowPanelOpening?(): void
   playAudioInExtension(audioUrl: string, volume?: number): void
   getDockManager?(): WindowDockManager | null
+  getLanguage?(): AppLanguage
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
   onNotification?(payload: { title: string; message: string }): void
@@ -55,6 +58,8 @@ interface PopupWindowEntry {
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
 const MAX_RESOURCE_BUFFER_BYTES = 4 * 1024 * 1024
+const MAX_WS_FRAME_BYTES = 4 * 1024 * 1024
+const MAX_WS_BUFFER_BYTES = MAX_WS_FRAME_BYTES + 64
 const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
 const MAX_NOTIFICATION_ICON_CACHE = 64
 
@@ -155,13 +160,23 @@ export class ExtensionHostBridge {
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
   private cdpNetworkEnabledWebContents = new WeakSet<WebContents>()
-  private logicalDebuggerAttached = false
+  private logicalDebuggerWebContents = new WeakSet<WebContents>()
   private dockManager: WindowDockManager | null = null
+  private getLanguageFn: (() => AppLanguage) | null = null
   private tarouSoundEnabled = true
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
     this.token = crypto.randomBytes(24).toString('hex')
+  }
+
+  setGetLanguage(cb: (() => AppLanguage) | null): void {
+    this.getLanguageFn = cb
+  }
+
+  private t(key: string): string {
+    const lang = this.getLanguageFn?.() ?? this.adapter.getLanguage?.() ?? 'zh'
+    return translate(lang, key)
   }
 
   setDockManager(dockManager: WindowDockManager | null): void {
@@ -424,7 +439,7 @@ export class ExtensionHostBridge {
   clearExtensionRegistrationState(): void {
     this.menuItems.clear()
     this.badgeText = ''
-    this.logicalDebuggerAttached = false
+    this.logicalDebuggerWebContents = new WeakSet<WebContents>()
     this.adapter.onContextMenuItemsChanged?.([])
     this.adapter.onBadgeChanged?.('')
   }
@@ -449,7 +464,7 @@ export class ExtensionHostBridge {
 
     const dbg = wc.debugger
     dbg.on('message', (_event, method, params) => {
-      if (!this.logicalDebuggerAttached) return
+      if (!this.logicalDebuggerWebContents.has(wc)) return
       if (method === 'Network.webSocketFrameReceived') {
         const gameTab = this.adapter.getGameTabInfo()
         this.broadcastEvent({
@@ -462,8 +477,12 @@ export class ExtensionHostBridge {
     })
 
     dbg.on('detach', (_event, reason) => {
-      this.logicalDebuggerAttached = false
+      const wasAttached = this.logicalDebuggerWebContents.delete(wc)
       this.cdpNetworkEnabledWebContents.delete(wc)
+      const activeWc = this.adapter.getGameWebContents()
+      if (!wasAttached || (activeWc && activeWc !== wc)) {
+        return
+      }
       const gameTab = this.adapter.getGameTabInfo()
       this.broadcastEvent({
         type: 'debugger.onDetach',
@@ -676,8 +695,8 @@ export class ExtensionHostBridge {
     }
     if (!onGameHost) {
       void this.emitNotificationAsync({
-        title: '通知',
-        message: '请在游戏页面进行操作',
+        title: this.t('tarou.notifyTitle'),
+        message: this.t('tarou.gamePageOnlyMessage'),
         silent: true,
       })
       return
@@ -845,10 +864,15 @@ export class ExtensionHostBridge {
       }
       this.swWaiters.clear()
     }
-    let buf = Buffer.alloc(0)
+    let buf: Buffer = Buffer.alloc(0)
 
     socket.on('data', (chunk: Buffer) => {
-      buf = Buffer.concat([buf, chunk])
+      if (buf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+        buf = Buffer.alloc(0)
+        socket.destroy()
+        return
+      }
+      buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
       while (buf.length >= 2) {
         const opcode = buf[0] & 0x0f
         const masked = (buf[1] & 0x80) !== 0
@@ -860,8 +884,19 @@ export class ExtensionHostBridge {
           offset = 4
         } else if (payloadLen === 127) {
           if (buf.length < 10) return
-          payloadLen = Number(buf.readBigUInt64BE(2))
+          const bigLen = buf.readBigUInt64BE(2)
+          if (bigLen > BigInt(MAX_WS_FRAME_BYTES) || bigLen > BigInt(Number.MAX_SAFE_INTEGER)) {
+            buf = Buffer.alloc(0)
+            socket.destroy()
+            return
+          }
+          payloadLen = Number(bigLen)
           offset = 10
+        }
+        if (payloadLen > MAX_WS_FRAME_BYTES) {
+          buf = Buffer.alloc(0)
+          socket.destroy()
+          return
         }
         const maskLen = masked ? 4 : 0
         if (buf.length < offset + maskLen + payloadLen) return
@@ -875,6 +910,7 @@ export class ExtensionHostBridge {
         buf = buf.subarray(offset + maskLen + payloadLen)
 
         if (opcode === 0x8) {
+          buf = Buffer.alloc(0)
           socket.destroy()
           return
         }
@@ -885,6 +921,7 @@ export class ExtensionHostBridge {
     })
 
     const cleanup = () => {
+      buf = Buffer.alloc(0)
       this.wsClients.delete(socket)
       this.swClients.delete(socket)
     }
@@ -1052,12 +1089,13 @@ export class ExtensionHostBridge {
       }
 
       case 'debugger.getTargets': {
+        const wc = this.adapter.getGameWebContents()
         return [
           {
             id: String(gameTab.id),
             tabId: gameTab.id,
             type: 'page',
-            attached: this.logicalDebuggerAttached,
+            attached: Boolean(wc && !wc.isDestroyed() && this.logicalDebuggerWebContents.has(wc)),
             title: gameTab.title,
             url: gameTab.url,
           },
@@ -1068,17 +1106,17 @@ export class ExtensionHostBridge {
         const wc = this.adapter.getGameWebContents()
         if (wc) {
           await this.ensureCdpAttached(wc)
+          this.logicalDebuggerWebContents.add(wc)
         }
-        this.logicalDebuggerAttached = true
         return undefined
       }
 
       case 'debugger.detach': {
-        this.logicalDebuggerAttached = false
         const wc = this.adapter.getGameWebContents()
-        if (wc && !wc.isDestroyed()) {
+        if (wc) {
+          this.logicalDebuggerWebContents.delete(wc)
           this.cdpNetworkEnabledWebContents.delete(wc)
-          if (wc.debugger.isAttached()) {
+          if (!wc.isDestroyed() && wc.debugger.isAttached()) {
             try {
               wc.debugger.detach()
             } catch {
@@ -1096,7 +1134,7 @@ export class ExtensionHostBridge {
         if (!wc || wc.isDestroyed()) return {}
         if (cmdMethod === 'Network.enable') {
           await this.ensureCdpAttached(wc)
-          this.logicalDebuggerAttached = true
+          this.logicalDebuggerWebContents.add(wc)
           return {}
         }
         if (cmdMethod === 'Network.getResponseBody' && wc.debugger.isAttached()) {
@@ -1395,7 +1433,6 @@ export class ExtensionHostBridge {
             height: reqHeight,
           }
 
-    const { BrowserWindow, Menu } = require('electron') as typeof import('electron')
     const iconPath = resolveAppIconPath()
     const win = new BrowserWindow({
       width: initialBounds.width,
@@ -1466,23 +1503,23 @@ export class ExtensionHostBridge {
 
       const template: MenuItemConstructorOptions[] = [
         {
-          label: '窗口吸附',
+          label: this.t('menus.tarouPopupMenu.dock'),
           enabled: Boolean(activeDockManager),
           submenu: [
             {
-              label: '吸附到主窗口左侧',
+              label: this.t('menus.tarouPopupMenu.dockLeft'),
               type: 'radio',
               checked: currentSide === 'left',
               click: () => setDockSide('left'),
             },
             {
-              label: '吸附到主窗口右侧',
+              label: this.t('menus.tarouPopupMenu.dockRight'),
               type: 'radio',
               checked: currentSide === 'right',
               click: () => setDockSide('right'),
             },
             {
-              label: '自由窗口',
+              label: this.t('menus.tarouPopupMenu.dockFree'),
               type: 'radio',
               checked: currentSide === 'none',
               click: () => setDockSide('none'),
@@ -1490,9 +1527,9 @@ export class ExtensionHostBridge {
           ],
         },
         { type: 'separator' },
-        { label: '重新加载', click: () => win.webContents.reload() },
+        { label: this.t('menus.tarouPopupMenu.reload'), click: () => win.webContents.reload() },
         {
-          label: '打开 DevTools',
+          label: this.t('menus.tarouPopupMenu.openDevTools'),
           click: () => win.webContents.openDevTools({ mode: 'detach' }),
         },
         { type: 'separator' },
@@ -1500,14 +1537,22 @@ export class ExtensionHostBridge {
 
       if (params.isEditable) {
         template.push(
-          { role: 'cut', label: '剪切', enabled: params.editFlags.canCut },
-          { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
-          { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste },
+          { role: 'cut', label: this.t('menus.tarouPopupMenu.cut'), enabled: params.editFlags.canCut },
+          { role: 'copy', label: this.t('menus.tarouPopupMenu.copy'), enabled: params.editFlags.canCopy },
+          { role: 'paste', label: this.t('menus.tarouPopupMenu.paste'), enabled: params.editFlags.canPaste },
         )
       } else if (params.selectionText) {
-        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+        template.push({
+          role: 'copy',
+          label: this.t('menus.tarouPopupMenu.copy'),
+          enabled: params.editFlags.canCopy,
+        })
       }
-      template.push({ role: 'selectAll', label: '全选', enabled: params.editFlags.canSelectAll })
+      template.push({
+        role: 'selectAll',
+        label: this.t('menus.tarouPopupMenu.selectAll'),
+        enabled: params.editFlags.canSelectAll,
+      })
 
       Menu.buildFromTemplate(template).popup({ window: win })
     })

@@ -63,6 +63,16 @@ export interface RuntimeCoordinator {
   getEffectiveDockState: (senderRuntime: ProfileRuntime | null) => DockState
 }
 
+const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
+  'GET',
+  'POST',
+  'PUT',
+  'DELETE',
+  'PATCH',
+  'HEAD',
+  'OPTIONS',
+])
+
 export class IpcBridge {
   private readonly engineManager: EngineManager
   private readonly managedProxyManager: ManagedProxyManager
@@ -73,6 +83,10 @@ export class IpcBridge {
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
   private readonly coordinator: RuntimeCoordinator
   private sseAbort: AbortController | null = null
+  private sseRetryTimer: NodeJS.Timeout | null = null
+  private sseRetryResolve: (() => void) | null = null
+  private sseStarted = false
+  private cachedAppVersion: string | null = null
   private disposed = false
 
   constructor(deps: {
@@ -93,6 +107,7 @@ export class IpcBridge {
     this.gestureManager = deps.gestureManager
     this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
     this.coordinator = deps.coordinator
+    this.profileManager.setGetLanguage?.(() => this.appSettingsManager.getSettings().language)
   }
 
   private resolveRuntime(sender: WebContents): ProfileRuntime | null {
@@ -100,16 +115,21 @@ export class IpcBridge {
   }
 
   private readAppVersion(): string {
+    if (this.cachedAppVersion !== null) {
+      return this.cachedAppVersion
+    }
     try {
       const pkgPath = path.join(app.getAppPath(), 'package.json')
       const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
       if (typeof raw.version === 'string' && raw.version.trim()) {
-        return raw.version.trim()
+        this.cachedAppVersion = raw.version.trim()
+        return this.cachedAppVersion
       }
     } catch {
       // Fallback to Electron app version
     }
-    return app.getVersion()
+    this.cachedAppVersion = app.getVersion()
+    return this.cachedAppVersion
   }
 
   private t(key: string, params?: Record<string, string | number>): string {
@@ -134,19 +154,55 @@ export class IpcBridge {
     ipcMain.handle(
       IPC_CHANNELS.ENGINE_CONTROL_REQUEST,
       async (_event, req: EngineControlRequest): Promise<EngineControlResponse> => {
+        if (!req || typeof req !== 'object') {
+          return { ok: false, status: 400, data: null, error: 'Invalid control request' }
+        }
+        const method = typeof req.method === 'string' ? req.method.trim().toUpperCase() : ''
+        if (!ALLOWED_ENGINE_CONTROL_METHODS.has(method)) {
+          return { ok: false, status: 400, data: null, error: 'Invalid HTTP method' }
+        }
+        if (typeof req.path !== 'string' || !req.path.trim()) {
+          return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+        }
+        const rawPath = req.path.trim()
+        const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+        if (
+          safePath.startsWith('//') ||
+          !safePath.startsWith('/api/') ||
+          safePath.includes('\\') ||
+          /[\r\n]/.test(safePath)
+        ) {
+          return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+        }
+
         const info = this.engineManager.getInfo()
-        if (info.mode === 'unavailable') {
+        if (
+          info.mode === 'unavailable' ||
+          !Number.isInteger(info.controlPort) ||
+          info.controlPort <= 0
+        ) {
           return { ok: false, status: 503, data: null, error: info.error ?? 'Engine unavailable' }
         }
-        const safePath = req.path.startsWith('/') ? req.path : `/${req.path}`
-        const url = `http://127.0.0.1:${info.controlPort}${safePath}`
+
+        const expectedOrigin = `http://127.0.0.1:${info.controlPort}`
+        let targetUrl: URL
+        try {
+          targetUrl = new URL(safePath, expectedOrigin)
+        } catch {
+          return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+        }
+        if (targetUrl.origin !== expectedOrigin || !targetUrl.pathname.startsWith('/api/')) {
+          return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+        }
+
         try {
           const timeoutMs =
-            safePath.startsWith('/api/latency-test') || safePath.startsWith('/api/cache/clear')
+            targetUrl.pathname.startsWith('/api/latency-test') ||
+            targetUrl.pathname.startsWith('/api/cache/clear')
               ? 15000
               : 8000
-          const resp = await fetch(url, {
-            method: req.method,
+          const resp = await fetch(targetUrl.toString(), {
+            method,
             headers: req.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
             body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
             signal: AbortSignal.timeout(timeoutMs),
@@ -158,7 +214,7 @@ export class IpcBridge {
           } catch {
             parsed = text
           }
-          if (safePath === '/api/health/repair' && resp.ok) {
+          if (targetUrl.pathname === '/api/health/repair' && resp.ok) {
             try {
               const bundle = await this.engineManager.getOrLoadPinnedCa({
                 forceRefresh: true,
@@ -236,9 +292,6 @@ export class IpcBridge {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       return runtime.windowManager.setRightWidth(width)
-    })
-    ipcMain.on(IPC_CHANNELS.LAYOUT_SET_DRAGGING, (event, dragging: boolean) => {
-      this.resolveRuntime(event.sender)?.windowManager.setDragging(Boolean(dragging))
     })
     ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (event, tab: ActiveRightTab) => {
       const runtime = this.resolveRuntime(event.sender)
@@ -489,9 +542,16 @@ export class IpcBridge {
         return res
       },
     )
-    ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, (_event, id: string) =>
-      this.profileManager.deleteProfile(id),
-    )
+    ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, async (_event, id: string) => {
+      const res = await this.profileManager.deleteProfile(id)
+      if (res.ok) {
+        const primaryDock = this.coordinator.getPrimaryRuntime()?.windowDockManager as
+          | { removePlacement?: (windowKey: string) => unknown }
+          | undefined
+        primaryDock?.removePlacement?.(`profile:${id}`)
+      }
+      return res
+    })
     ipcMain.handle(IPC_CHANNELS.PROFILE_OPEN, (_event, id: string) =>
       this.coordinator.openProfile(id),
     )
@@ -836,12 +896,36 @@ export class IpcBridge {
     })
   }
 
+  private waitSseRetry(ms: number): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    return new Promise((resolve) => {
+      this.sseRetryResolve = () => {
+        this.sseRetryTimer = null
+        this.sseRetryResolve = null
+        resolve()
+      }
+      this.sseRetryTimer = setTimeout(() => {
+        this.sseRetryResolve?.()
+      }, ms)
+    })
+  }
+
   startSseBridge(): void {
-    const info = this.engineManager.getInfo()
-    if (info.mode === 'unavailable' || this.disposed) return
+    if (this.disposed || this.sseStarted) return
+    this.sseStarted = true
 
     const connect = async () => {
       while (!this.disposed) {
+        const info = this.engineManager.getInfo()
+        if (
+          info.mode === 'unavailable' ||
+          !Number.isInteger(info.controlPort) ||
+          info.controlPort <= 0
+        ) {
+          await this.waitSseRetry(2000)
+          continue
+        }
+
         const controller = new AbortController()
         this.sseAbort = controller
         try {
@@ -869,9 +953,13 @@ export class IpcBridge {
           }
         } catch {
           // Reconnect after brief backoff unless disposed
+        } finally {
+          if (this.sseAbort === controller) {
+            this.sseAbort = null
+          }
         }
         if (!this.disposed) {
-          await new Promise((r) => setTimeout(r, 2000))
+          await this.waitSseRetry(2000)
         }
       }
     }
@@ -1006,5 +1094,10 @@ export class IpcBridge {
     this.disposed = true
     this.sseAbort?.abort()
     this.sseAbort = null
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer)
+      this.sseRetryTimer = null
+    }
+    this.sseRetryResolve?.()
   }
 }
