@@ -39,6 +39,7 @@ import type { BookmarkManager } from './bookmarkManager'
 import { normalizeCacheDir } from './cacheDiscovery'
 import type { EngineManager } from './engineManager'
 import type { GestureManager, GesturePointerPhase } from './gestureManager'
+import type { ManagedProxyManager } from './managedProxyManager'
 import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
 
@@ -61,6 +62,7 @@ export interface RuntimeCoordinator {
 
 export class IpcBridge {
   private readonly engineManager: EngineManager
+  private readonly managedProxyManager: ManagedProxyManager
   private readonly appSettingsManager: AppSettingsManager
   private readonly profileManager: ProfileManager
   private readonly bookmarkManager: BookmarkManager
@@ -71,6 +73,7 @@ export class IpcBridge {
 
   constructor(deps: {
     engineManager: EngineManager
+    managedProxyManager: ManagedProxyManager
     appSettingsManager: AppSettingsManager
     profileManager: ProfileManager
     bookmarkManager: BookmarkManager
@@ -78,6 +81,7 @@ export class IpcBridge {
     coordinator: RuntimeCoordinator
   }) {
     this.engineManager = deps.engineManager
+    this.managedProxyManager = deps.managedProxyManager
     this.appSettingsManager = deps.appSettingsManager
     this.profileManager = deps.profileManager
     this.bookmarkManager = deps.bookmarkManager
@@ -108,6 +112,18 @@ export class IpcBridge {
 
   registerHandlers(): void {
     ipcMain.handle(IPC_CHANNELS.ENGINE_GET_INFO, () => this.engineManager.getInfo())
+
+    ipcMain.handle(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
+      this.managedProxyManager.getState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (_event, enabled: boolean) => {
+      const res = await this.managedProxyManager.setFollowSystemProxy(Boolean(enabled))
+      return res.state
+    })
+    ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async () => {
+      const res = await this.managedProxyManager.syncIfNeeded({ force: true })
+      return res.state
+    })
 
     ipcMain.handle(
       IPC_CHANNELS.ENGINE_CONTROL_REQUEST,
@@ -261,13 +277,29 @@ export class IpcBridge {
     })
 
     ipcMain.on(IPC_CHANNELS.NAV_GO, (event, url: string) => {
-      this.resolveRuntime(event.sender)?.windowManager.navigate(url)
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      if (runtime.windowManager.getLayoutState().gameLoadError) {
+        void this.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
+          runtime.windowManager.navigate(url)
+        })
+        return
+      }
+      runtime.windowManager.navigate(url)
     })
     ipcMain.on(IPC_CHANNELS.NAV_BACK, (event) => {
       this.resolveRuntime(event.sender)?.windowManager.goBack()
     })
     ipcMain.on(IPC_CHANNELS.NAV_RELOAD, (event) => {
-      this.resolveRuntime(event.sender)?.windowManager.reload()
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      if (runtime.windowManager.getLayoutState().gameLoadError) {
+        void this.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
+          runtime.windowManager.reload()
+        })
+        return
+      }
+      runtime.windowManager.reload()
     })
     ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, (event) => {
       const runtime = this.resolveRuntime(event.sender)

@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  RefreshCw,
   Search,
   Zap,
 } from 'lucide-vue-next'
@@ -27,22 +28,46 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
   { value: 'en', label: 'EN' },
 ]
 
-type ProxyModeChoice = 'auto' | 'direct' | 'custom'
+type ProxyModeChoice = 'system' | 'auto' | 'direct' | 'custom'
 
-const proxyModeOptions = computed(() => [
-  { value: 'auto', label: t('onboarding.proxyAuto') },
-  { value: 'direct', label: t('onboarding.proxyDirect') },
-  { value: 'custom', label: t('onboarding.proxyCustom') },
-])
+const isManagedEngine = computed(() => store.managedProxyState.supported)
+
+const proxyModeOptions = computed(() => {
+  const base = [
+    { value: 'auto', label: t('onboarding.proxyAuto') },
+    { value: 'direct', label: t('onboarding.proxyDirect') },
+    { value: 'custom', label: t('onboarding.proxyCustom') },
+  ]
+  if (isManagedEngine.value) {
+    return [{ value: 'system', label: t('onboarding.proxySystem') }, ...base]
+  }
+  return base
+})
 
 const proxyMode = ref<ProxyModeChoice>('auto')
 const customProxy = ref('')
 const finishing = ref(false)
+const refreshingSystemProxy = ref(false)
 const proxyFeedback = ref<string | null>(null)
 
+const systemProxyStatusText = computed(() => {
+  const mp = store.managedProxyState
+  if (mp.appliedMode === 'system' && mp.appliedUpstreamProxy) {
+    return t('onboarding.systemProxyDetected', { proxy: mp.appliedUpstreamProxy })
+  }
+  if (mp.appliedMode === 'auto' && mp.appliedUpstreamProxy) {
+    return t('onboarding.systemProxyFallbackAuto', { proxy: mp.appliedUpstreamProxy })
+  }
+  return t('onboarding.systemProxyFallbackDirect')
+})
+
 watch(
-  () => store.goConfig,
-  (cfg) => {
+  [() => store.goConfig, () => store.managedProxyState],
+  ([cfg, mp]) => {
+    if (mp.supported && mp.followSystemProxy) {
+      proxyMode.value = 'system'
+      return
+    }
     if (!cfg) return
     if (cfg.direct_mode) {
       proxyMode.value = 'direct'
@@ -87,8 +112,29 @@ const tarouSourceLabel = computed(() => {
   return src
 })
 
+async function refreshSystemProxyInOnboarding(): Promise<void> {
+  if (!isManagedEngine.value || refreshingSystemProxy.value) return
+  refreshingSystemProxy.value = true
+  try {
+    await store.refreshSystemProxy()
+  } finally {
+    refreshingSystemProxy.value = false
+  }
+}
+
 async function saveProxySettingsIfNeeded(): Promise<boolean> {
   if (store.engineInfo.mode === 'unavailable') return true
+
+  if (proxyMode.value === 'system' && isManagedEngine.value) {
+    proxyFeedback.value = null
+    const nextState = await store.setFollowSystemProxy(true)
+    if (nextState.noteCode === 'syncFailed') {
+      proxyFeedback.value = nextState.noteDetail || t('onboarding.proxySaveFailed')
+      return false
+    }
+    return true
+  }
+
   const targetDirect = proxyMode.value === 'direct'
   const targetUpstream =
     proxyMode.value === 'auto'
@@ -100,6 +146,10 @@ async function saveProxySettingsIfNeeded(): Promise<boolean> {
   if (proxyMode.value === 'custom' && !targetUpstream) {
     proxyFeedback.value = t('onboarding.customProxyRequired')
     return false
+  }
+
+  if (isManagedEngine.value && store.managedProxyState.followSystemProxy) {
+    await store.setFollowSystemProxy(false)
   }
 
   const currentCfg = store.goConfig
@@ -251,6 +301,26 @@ async function skipOnboardingOnly(): Promise<void> {
             :options="proxyModeOptions"
             @update:model-value="proxyMode = $event as ProxyModeChoice"
           />
+          <UiInsetPanel
+            v-if="proxyMode === 'system' && isManagedEngine"
+            tone="sky"
+            borderless
+            class="flex items-center justify-between gap-2 text-[12px] px-3 py-2"
+          >
+            <span class="font-mono text-label-primary break-all">
+              {{ systemProxyStatusText }}
+            </span>
+            <UiButton
+              size="xs"
+              variant="desktop"
+              class="shrink-0"
+              :loading="refreshingSystemProxy"
+              @click="refreshSystemProxyInOnboarding"
+            >
+              <template #icon><RefreshCw class="w-3 h-3" /></template>
+              {{ t('onboarding.refreshSystemProxy') }}
+            </UiButton>
+          </UiInsetPanel>
           <input
             v-if="proxyMode === 'custom'"
             v-model="customProxy"

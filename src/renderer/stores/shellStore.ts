@@ -24,6 +24,7 @@ import {
   type EngineInfo,
   type LayoutState,
   type LogEntry,
+  type ManagedProxyState,
   type OpenCompanionInput,
   type ProfileActionResult,
   type ProfileInfo,
@@ -152,6 +153,17 @@ export const useShellStore = defineStore('shell', () => {
   })
   const runtimeStatus = ref<GoRuntimeStatus | null>(null)
   const goConfig = ref<GoConfig | null>(null)
+  const managedProxyState = ref<ManagedProxyState>({
+    supported: false,
+    followSystemProxy: false,
+    resolvedProxyUrl: null,
+    appliedMode: 'none',
+    appliedUpstreamProxy: '',
+    appliedDirectMode: false,
+    lastCheckedAt: null,
+    noteCode: null,
+    noteDetail: null,
+  })
   const logs = ref<LogEntry[]>([])
 
   const layout = ref<LayoutState>({
@@ -247,6 +259,7 @@ export const useShellStore = defineStore('shell', () => {
     const [
       meta,
       info,
+      nextManagedProxy,
       layoutState,
       tarouState,
       nextGestureConfig,
@@ -258,6 +271,7 @@ export const useShellStore = defineStore('shell', () => {
     ] = await Promise.all([
       api.getAppMeta(),
       api.getEngineInfo(),
+      api.getManagedProxyState(),
       api.getLayoutState(),
       api.getTarouStatus(),
       api.getGestureConfig(),
@@ -269,6 +283,7 @@ export const useShellStore = defineStore('shell', () => {
     ])
     appMeta.value = meta
     engineInfo.value = info
+    managedProxyState.value = nextManagedProxy
     layout.value = layoutState
     tarouStatus.value = tarouState
     gestureConfig.value = nextGestureConfig
@@ -284,6 +299,10 @@ export const useShellStore = defineStore('shell', () => {
     await refreshEngineState()
 
     unsubs.push(
+      api.onManagedProxyStateChanged((nextManaged) => {
+        managedProxyState.value = nextManaged
+        void refreshEngineState()
+      }),
       api.onSseStatus((payload) => {
         runtimeStatus.value = payload as GoRuntimeStatus
       }),
@@ -367,7 +386,12 @@ export const useShellStore = defineStore('shell', () => {
 
   async function refreshEngineState(): Promise<void> {
     const api = window.gbfShell
-    engineInfo.value = await api.getEngineInfo()
+    const [nextInfo, nextManaged] = await Promise.all([
+      api.getEngineInfo(),
+      api.getManagedProxyState(),
+    ])
+    engineInfo.value = nextInfo
+    managedProxyState.value = nextManaged
     if (engineInfo.value.mode === 'unavailable') return
 
     const [statusResp, cfgResp, logsResp] = await Promise.all([
@@ -384,6 +408,20 @@ export const useShellStore = defineStore('shell', () => {
     if (logsResp.ok && Array.isArray(logsResp.data?.logs)) {
       logs.value = logsResp.data.logs.slice(-150)
     }
+  }
+
+  async function setFollowSystemProxy(enabled: boolean): Promise<ManagedProxyState> {
+    const next = await window.gbfShell.setFollowSystemProxy(Boolean(enabled))
+    managedProxyState.value = next
+    await refreshEngineState()
+    return next
+  }
+
+  async function refreshSystemProxy(): Promise<ManagedProxyState> {
+    const next = await window.gbfShell.refreshSystemProxy()
+    managedProxyState.value = next
+    await refreshEngineState()
+    return next
   }
 
   function tr(key: string, params?: Record<string, string | number>): string {
@@ -948,6 +986,7 @@ export const useShellStore = defineStore('shell', () => {
     engineInfo,
     runtimeStatus,
     goConfig,
+    managedProxyState,
     logs,
     layout,
     tarouStatus,
@@ -967,6 +1006,8 @@ export const useShellStore = defineStore('shell', () => {
     init,
     dispose,
     refreshEngineState,
+    setFollowSystemProxy,
+    refreshSystemProxy,
     applyConfigPatch,
     pickAndApplyCacheDir,
     detectAndApplyAcgPowerCache,

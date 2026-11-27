@@ -1,5 +1,21 @@
 export type EngineMode = 'attached' | 'spawned' | 'unavailable'
 
+export type ManagedProxyAppliedMode = 'system' | 'auto' | 'direct' | 'custom' | 'none'
+
+export type ManagedProxyNoteCode = 'selfLoopSkipped' | 'unsupportedSocks4' | 'syncFailed'
+
+export interface ManagedProxyState {
+  supported: boolean
+  followSystemProxy: boolean
+  resolvedProxyUrl: string | null
+  appliedMode: ManagedProxyAppliedMode
+  appliedUpstreamProxy: string
+  appliedDirectMode: boolean
+  lastCheckedAt: number | null
+  noteCode: ManagedProxyNoteCode | null
+  noteDetail: string | null
+}
+
 export interface EngineInfo {
   mode: EngineMode
   proxyPort: number

@@ -55,6 +55,36 @@ const detectProxyNote = ref<string | null>(null)
 
 const testingLatency = ref(false)
 const latencyResult = ref<LatencyTestResult | null>(null)
+const refreshingSystemProxy = ref(false)
+
+const isManagedFollowSystemProxy = computed(
+  () => store.managedProxyState.supported && store.managedProxyState.followSystemProxy,
+)
+
+const systemProxyStatusText = computed(() => {
+  const mp = store.managedProxyState
+  if (mp.appliedMode === 'system' && mp.appliedUpstreamProxy) {
+    return t('accelerator.systemProxyStatusSystem', { proxy: mp.appliedUpstreamProxy })
+  }
+  if (mp.appliedMode === 'auto' && mp.appliedUpstreamProxy) {
+    return t('accelerator.systemProxyStatusAuto', { proxy: mp.appliedUpstreamProxy })
+  }
+  return t('accelerator.systemProxyStatusDirect')
+})
+
+const systemProxyNoteText = computed(() => {
+  const mp = store.managedProxyState
+  if (mp.noteCode === 'selfLoopSkipped') {
+    return t('accelerator.systemProxySelfLoopWarn')
+  }
+  if (mp.noteCode === 'unsupportedSocks4') {
+    return t('accelerator.systemProxySocks4Warn')
+  }
+  if (mp.noteCode === 'syncFailed') {
+    return t('accelerator.systemProxySyncFailed', { error: mp.noteDetail ?? t('common.unknownError') })
+  }
+  return null
+})
 
 const RAM_LIMIT_OPTIONS = [
   { value: '128', label: '128M' },
@@ -211,26 +241,56 @@ async function handleTestLatency(): Promise<void> {
   if (!isConnected.value || testingLatency.value) return
   testingLatency.value = true
   try {
-    const targetProxy = directMode.value ? 'direct' : upstreamInput.value.trim()
-    latencyResult.value = await store.testUpstreamLatency(targetProxy || undefined)
+    const targetProxy = isManagedFollowSystemProxy.value
+      ? undefined
+      : (directMode.value ? 'direct' : upstreamInput.value.trim()) || undefined
+    latencyResult.value = await store.testUpstreamLatency(targetProxy)
   } finally {
     testingLatency.value = false
+  }
+}
+
+async function onToggleFollowSystemProxy(enabled: boolean): Promise<void> {
+  if (!store.managedProxyState.supported || refreshingSystemProxy.value) return
+  refreshingSystemProxy.value = true
+  try {
+    await store.setFollowSystemProxy(enabled)
+  } finally {
+    refreshingSystemProxy.value = false
+  }
+}
+
+async function handleRefreshSystemProxy(): Promise<void> {
+  if (!store.managedProxyState.supported || refreshingSystemProxy.value) return
+  refreshingSystemProxy.value = true
+  try {
+    await store.refreshSystemProxy()
+  } finally {
+    refreshingSystemProxy.value = false
   }
 }
 
 async function saveNetworkConfig(): Promise<void> {
   saving.value = true
   try {
-    await store.applyConfigPatch({
-      upstream_proxy: upstreamInput.value.trim(),
-      direct_mode: directMode.value,
+    const basePatch = {
       enable_ram_cache: enableRamCache.value,
       ram_cache_max_mb: ramCacheMaxMb.value,
       enable_prefetch: enablePrefetch.value,
       enable_ram_warmup: enableRamWarmup.value,
       shimakaze_mode: shimakazeMode.value,
       verify_upstream_tls: verifyUpstreamTls.value,
-    })
+    }
+    if (isManagedFollowSystemProxy.value) {
+      await store.applyConfigPatch(basePatch)
+      await store.refreshSystemProxy()
+    } else {
+      await store.applyConfigPatch({
+        ...basePatch,
+        upstream_proxy: upstreamInput.value.trim(),
+        direct_mode: directMode.value,
+      })
+    }
   } finally {
     saving.value = false
   }
@@ -503,7 +563,75 @@ async function saveNetworkConfig(): Promise<void> {
         <template #icon><Globe class="w-4 h-4 text-sys-blue" /></template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-2">
+      <UiSettingRow
+        v-if="store.managedProxyState.supported"
+        :model-value="store.managedProxyState.followSystemProxy"
+        :label="t('accelerator.followSystemProxyLabel')"
+        :description="t('accelerator.followSystemProxyDesc')"
+        @update:model-value="onToggleFollowSystemProxy"
+      />
+
+      <div v-if="isManagedFollowSystemProxy" class="flex flex-col gap-2">
+        <UiInsetPanel
+          :tone="store.managedProxyState.noteCode === 'syncFailed' ? 'rose' : 'sky'"
+          borderless
+          class="text-[12px] space-y-1 px-3 py-2"
+        >
+          <div class="font-mono text-label-primary break-all">
+            {{ systemProxyStatusText }}
+          </div>
+          <div v-if="systemProxyNoteText" class="text-[11.5px] text-sys-amber leading-relaxed">
+            {{ systemProxyNoteText }}
+          </div>
+        </UiInsetPanel>
+
+        <div class="grid grid-cols-2 gap-2">
+          <UiButton
+            size="sm"
+            variant="desktop"
+            :disabled="!isConnected"
+            :loading="refreshingSystemProxy"
+            @click="handleRefreshSystemProxy"
+          >
+            <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
+            {{ t('accelerator.refreshSystemProxy') }}
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="desktop"
+            :disabled="!isConnected"
+            :loading="testingLatency"
+            @click="handleTestLatency"
+          >
+            <template #icon><Gauge class="w-3.5 h-3.5" /></template>
+            {{ t('accelerator.latencyTest') }}
+          </UiButton>
+        </div>
+
+        <UiInsetPanel
+          v-if="latencyResult"
+          :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
+          borderless
+          class="text-[12px] space-y-1 px-3 py-2"
+        >
+          <div class="text-label-tertiary text-[11px] truncate">
+            {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
+          </div>
+          <div
+            v-if="latencyResult.ok && !latencyResult.error"
+            class="font-mono tnum font-semibold"
+            :class="latencyBadgeToneClass"
+          >
+            {{ t('accelerator.coldLabel') }} {{ Math.round(latencyResult.cold_ms ?? 0) }} ms · {{ t('accelerator.warmLabel') }}
+            {{ Math.round(latencyResult.warm_mid_ms ?? latencyResult.warm_min_ms ?? 0) }} ms
+          </div>
+          <div v-else class="text-sys-red break-all">
+            {{ latencyResult.error || t('accelerator.latencyFailed') }}
+          </div>
+        </UiInsetPanel>
+      </div>
+
+      <div v-else class="flex flex-col gap-2">
         <span class="text-[12px] font-medium text-label-secondary">
           {{ t('accelerator.upstreamLabel') }}
         </span>
@@ -583,6 +711,7 @@ async function saveNetworkConfig(): Promise<void> {
 
       <div class="flex flex-col">
         <UiSettingRow
+          v-if="!isManagedFollowSystemProxy"
           v-model="directMode"
           :label="t('accelerator.directModeLabel')"
           :description="t('accelerator.directModeDesc')"

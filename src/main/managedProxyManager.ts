@@ -1,0 +1,483 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { session } from 'electron'
+import type {
+  EngineInfo,
+  ManagedProxyAppliedMode,
+  ManagedProxyNoteCode,
+  ManagedProxyState,
+} from '@shared/types'
+
+const SYSTEM_PROXY_PROBE_URLS = [
+  'https://game.granbluefantasy.jp/',
+  'https://prd-game-a-granbluefantasy.akamaized.net/',
+] as const
+
+const DEFAULT_SYNC_COOLDOWN_MS = 3000
+
+export interface ResolvedSystemProxy {
+  found: boolean
+  proxyUrl: string | null
+  rawRule: string
+  skippedSelfLoop: boolean
+  unsupportedScheme: string | null
+}
+
+interface PersistedManagedProxyConfig {
+  followSystemProxy: boolean
+}
+
+interface GoConfigSnippet {
+  upstream_proxy?: string
+  direct_mode?: boolean
+}
+
+interface GoUpstreamDetectSnippet {
+  ok?: boolean
+  found?: boolean
+  primary?: string
+}
+
+export interface ManagedProxySyncResult {
+  state: ManagedProxyState
+  changed: boolean
+}
+
+export interface ManagedProxyManagerOptions {
+  userDataDir: string
+  getEngineInfo: () => EngineInfo
+  resolveProxyFn?: (url: string) => Promise<string>
+  fetchFn?: typeof fetch
+  nowFn?: () => number
+  cooldownMs?: number
+  onStateChanged?: (state: ManagedProxyState) => void
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  return clean === '127.0.0.1' || clean === 'localhost' || clean === '::1' || clean === '0.0.0.0'
+}
+
+function parseHostPort(rawAuthority: string): { host: string; port: number | null; authority: string } | null {
+  const trimmed = rawAuthority.trim().replace(/\/+$/, '')
+  if (!trimmed) return null
+
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']')
+    if (closeIdx <= 1) return null
+    const host = trimmed.slice(1, closeIdx)
+    const rest = trimmed.slice(closeIdx + 1)
+    if (!rest) {
+      return { host, port: null, authority: `[${host}]` }
+    }
+    if (!rest.startsWith(':')) return null
+    const portNum = Number(rest.slice(1))
+    if (!Number.isInteger(portNum) || portNum <= 0 || portNum > 65535) return null
+    return { host, port: portNum, authority: `[${host}]:${portNum}` }
+  }
+
+  const lastColon = trimmed.lastIndexOf(':')
+  if (lastColon <= 0) {
+    return { host: trimmed, port: null, authority: trimmed }
+  }
+  const hostPart = trimmed.slice(0, lastColon)
+  const portPart = trimmed.slice(lastColon + 1)
+  if (hostPart.includes(':')) {
+    // Bare IPv6 without brackets and no explicit port
+    return { host: trimmed, port: null, authority: `[${trimmed}]` }
+  }
+  const portNum = Number(portPart)
+  if (!Number.isInteger(portNum) || portNum <= 0 || portNum > 65535) return null
+  return { host: hostPart, port: portNum, authority: `${hostPart}:${portNum}` }
+}
+
+/**
+ * Parses a Chromium `session.resolveProxy()` directive string (e.g. "PROXY 127.0.0.1:7897; DIRECT")
+ * into a Go-compatible upstream proxy URL, filtering out self-loop references to our own ports.
+ */
+export function parseChromiumProxyResolution(
+  rawRule: string,
+  selfPorts: readonly number[] = [],
+): ResolvedSystemProxy {
+  const normalizedRaw = (rawRule ?? '').trim()
+  if (!normalizedRaw) {
+    return {
+      found: false,
+      proxyUrl: null,
+      rawRule: '',
+      skippedSelfLoop: false,
+      unsupportedScheme: null,
+    }
+  }
+
+  const portSet = new Set(selfPorts.filter((p) => Number.isInteger(p) && p > 0))
+  let skippedSelfLoop = false
+  let unsupportedScheme: string | null = null
+
+  for (const part of normalizedRaw.split(';')) {
+    const token = part.trim()
+    if (!token) continue
+    const spaceIdx = token.search(/\s/)
+    const directive = (spaceIdx === -1 ? token : token.slice(0, spaceIdx)).toUpperCase()
+    const target = spaceIdx === -1 ? '' : token.slice(spaceIdx + 1).trim()
+
+    if (directive === 'DIRECT') {
+      break
+    }
+
+    let scheme: string | null = null
+    if (directive === 'PROXY' || directive === 'HTTP') {
+      scheme = 'http'
+    } else if (directive === 'HTTPS') {
+      scheme = 'https'
+    } else if (directive === 'SOCKS5' || directive === 'SOCKS') {
+      scheme = 'socks5'
+    } else if (directive === 'SOCKS4') {
+      unsupportedScheme = 'socks4'
+      continue
+    } else {
+      continue
+    }
+
+    const parsed = parseHostPort(target)
+    if (!parsed) continue
+
+    if (parsed.port !== null && portSet.has(parsed.port) && isLoopbackHost(parsed.host)) {
+      skippedSelfLoop = true
+      continue
+    }
+
+    return {
+      found: true,
+      proxyUrl: `${scheme}://${parsed.authority}`,
+      rawRule: normalizedRaw,
+      skippedSelfLoop,
+      unsupportedScheme,
+    }
+  }
+
+  return {
+    found: false,
+    proxyUrl: null,
+    rawRule: normalizedRaw,
+    skippedSelfLoop,
+    unsupportedScheme,
+  }
+}
+
+export class ManagedProxyManager {
+  private readonly statePath: string
+  private readonly engineConfigPath: string
+  private readonly getEngineInfo: () => EngineInfo
+  private readonly resolveProxyFn: (url: string) => Promise<string>
+  private readonly fetchFn: typeof fetch
+  private readonly nowFn: () => number
+  private readonly cooldownMs: number
+  private readonly onStateChanged?: (state: ManagedProxyState) => void
+
+  private followSystemProxy: boolean
+  private resolvedProxyUrl: string | null = null
+  private appliedMode: ManagedProxyAppliedMode = 'none'
+  private appliedUpstreamProxy = ''
+  private appliedDirectMode = false
+  private lastCheckedAt: number | null = null
+  private noteCode: ManagedProxyNoteCode | null = null
+  private noteDetail: string | null = null
+  private inFlightSync: Promise<ManagedProxySyncResult> | null = null
+
+  constructor(options: ManagedProxyManagerOptions) {
+    this.statePath = path.join(options.userDataDir, 'engine', 'managed-proxy.json')
+    this.engineConfigPath = path.join(options.userDataDir, 'engine', 'config.json')
+    this.getEngineInfo = options.getEngineInfo
+    this.resolveProxyFn = options.resolveProxyFn ?? ((url) => session.defaultSession.resolveProxy(url))
+    this.fetchFn = options.fetchFn ?? fetch
+    this.nowFn = options.nowFn ?? Date.now
+    this.cooldownMs = options.cooldownMs ?? DEFAULT_SYNC_COOLDOWN_MS
+    this.onStateChanged = options.onStateChanged
+    this.followSystemProxy = this.loadInitialFollowSetting()
+  }
+
+  private loadInitialFollowSetting(): boolean {
+    if (fs.existsSync(this.statePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PersistedManagedProxyConfig>
+        if (typeof parsed.followSystemProxy === 'boolean') {
+          return parsed.followSystemProxy
+        }
+      } catch {
+        // Fall through to default detection
+      }
+    }
+
+    // Preserve explicit custom/direct configuration for existing users upgrading from older versions.
+    let defaultFollow = true
+    if (fs.existsSync(this.engineConfigPath)) {
+      try {
+        const engineCfg = JSON.parse(fs.readFileSync(this.engineConfigPath, 'utf8')) as GoConfigSnippet
+        const upstream = typeof engineCfg.upstream_proxy === 'string' ? engineCfg.upstream_proxy.trim() : ''
+        const hasExplicitCustom = upstream.length > 0 && upstream.toLowerCase() !== 'auto'
+        if (engineCfg.direct_mode === true || hasExplicitCustom) {
+          defaultFollow = false
+        }
+      } catch {
+        // Malformed config falls back to recommended default
+      }
+    }
+
+    this.persistFollowSetting(defaultFollow)
+    return defaultFollow
+  }
+
+  private persistFollowSetting(value: boolean): void {
+    try {
+      fs.mkdirSync(path.dirname(this.statePath), { recursive: true })
+      const payload: PersistedManagedProxyConfig = { followSystemProxy: value }
+      fs.writeFileSync(this.statePath, JSON.stringify(payload, null, 2), 'utf8')
+    } catch {
+      // Ignore persistence write errors
+    }
+  }
+
+  getState(): ManagedProxyState {
+    const info = this.getEngineInfo()
+    const supported = info.mode === 'spawned'
+    return {
+      supported,
+      followSystemProxy: supported ? this.followSystemProxy : false,
+      resolvedProxyUrl: supported ? this.resolvedProxyUrl : null,
+      appliedMode: supported ? this.appliedMode : 'none',
+      appliedUpstreamProxy: supported ? this.appliedUpstreamProxy : '',
+      appliedDirectMode: supported ? this.appliedDirectMode : false,
+      lastCheckedAt: supported ? this.lastCheckedAt : null,
+      noteCode: supported ? this.noteCode : null,
+      noteDetail: supported ? this.noteDetail : null,
+    }
+  }
+
+  private emitChanged(): void {
+    this.onStateChanged?.(this.getState())
+  }
+
+  async setFollowSystemProxy(enabled: boolean): Promise<ManagedProxySyncResult> {
+    const info = this.getEngineInfo()
+    if (info.mode !== 'spawned') {
+      return { state: this.getState(), changed: false }
+    }
+
+    const next = Boolean(enabled)
+    const toggled = this.followSystemProxy !== next
+    this.followSystemProxy = next
+    this.persistFollowSetting(next)
+
+    if (!next) {
+      this.noteCode = null
+      this.noteDetail = null
+      await this.refreshAppliedSnapshotFromEngine(info.controlPort)
+      this.emitChanged()
+      return { state: this.getState(), changed: toggled }
+    }
+
+    return this.syncIfNeeded({ force: true })
+  }
+
+  async syncIfNeeded(options?: { force?: boolean }): Promise<ManagedProxySyncResult> {
+    if (this.inFlightSync) {
+      return this.inFlightSync
+    }
+
+    const run = async (): Promise<ManagedProxySyncResult> => {
+      const info = this.getEngineInfo()
+      if (info.mode !== 'spawned') {
+        return { state: this.getState(), changed: false }
+      }
+
+      if (!this.followSystemProxy) {
+        if (options?.force || this.appliedMode === 'none') {
+          await this.refreshAppliedSnapshotFromEngine(info.controlPort)
+          this.emitChanged()
+        }
+        return { state: this.getState(), changed: false }
+      }
+
+      const now = this.nowFn()
+      if (!options?.force && this.lastCheckedAt !== null && now - this.lastCheckedAt < this.cooldownMs) {
+        return { state: this.getState(), changed: false }
+      }
+
+      const resolved = await this.resolveForGameTargets([info.proxyPort, info.controlPort])
+      this.lastCheckedAt = this.nowFn()
+      this.resolvedProxyUrl = resolved.proxyUrl
+      this.noteCode = null
+      this.noteDetail = null
+
+      if (resolved.skippedSelfLoop && !resolved.found) {
+        this.noteCode = 'selfLoopSkipped'
+      } else if (resolved.unsupportedScheme === 'socks4' && !resolved.found) {
+        this.noteCode = 'unsupportedSocks4'
+      }
+
+      let targetDirectMode = false
+      let targetUpstreamProxy = ''
+      let displayUpstreamProxy = ''
+      let nextMode: ManagedProxyAppliedMode = 'direct'
+
+      if (resolved.found && resolved.proxyUrl) {
+        targetDirectMode = false
+        targetUpstreamProxy = resolved.proxyUrl
+        displayUpstreamProxy = resolved.proxyUrl
+        nextMode = 'system'
+      } else {
+        const detected = await this.detectCommonUpstreamProxy(info.controlPort)
+        if (detected.found && detected.primary) {
+          targetDirectMode = false
+          targetUpstreamProxy = 'auto'
+          displayUpstreamProxy = detected.primary
+          nextMode = 'auto'
+        } else {
+          targetDirectMode = true
+          targetUpstreamProxy = ''
+          displayUpstreamProxy = ''
+          nextMode = 'direct'
+        }
+      }
+
+      const currentCfg = await this.fetchGoConfig(info.controlPort)
+      const currentDirect = Boolean(currentCfg?.direct_mode)
+      const currentUpstream = (currentCfg?.upstream_proxy ?? '').trim()
+
+      let changed = false
+      if (!currentCfg || currentDirect !== targetDirectMode || currentUpstream !== targetUpstreamProxy) {
+        const applyRes = await this.applyGoConfig(info.controlPort, {
+          direct_mode: targetDirectMode,
+          upstream_proxy: targetUpstreamProxy,
+        })
+        if (!applyRes.ok) {
+          this.noteCode = 'syncFailed'
+          this.noteDetail = applyRes.error ?? 'Failed to apply upstream proxy config'
+          this.emitChanged()
+          return { state: this.getState(), changed: false }
+        }
+        changed = true
+      }
+
+      const prevMode = this.appliedMode
+      const prevUpstream = this.appliedUpstreamProxy
+      const prevDirect = this.appliedDirectMode
+      this.appliedMode = nextMode
+      this.appliedUpstreamProxy = displayUpstreamProxy
+      this.appliedDirectMode = targetDirectMode
+
+      if (changed || prevMode !== nextMode || prevUpstream !== displayUpstreamProxy || prevDirect !== targetDirectMode) {
+        this.emitChanged()
+      }
+      return { state: this.getState(), changed }
+    }
+
+    const promise = run().finally(() => {
+      if (this.inFlightSync === promise) {
+        this.inFlightSync = null
+      }
+    })
+    this.inFlightSync = promise
+    return promise
+  }
+
+  private async resolveForGameTargets(selfPorts: number[]): Promise<ResolvedSystemProxy> {
+    let lastSkippedSelf = false
+    let lastUnsupported: string | null = null
+    let lastRaw = ''
+
+    for (const targetUrl of SYSTEM_PROXY_PROBE_URLS) {
+      try {
+        const raw = await this.resolveProxyFn(targetUrl)
+        const parsed = parseChromiumProxyResolution(raw, selfPorts)
+        lastRaw = parsed.rawRule
+        if (parsed.skippedSelfLoop) lastSkippedSelf = true
+        if (parsed.unsupportedScheme) lastUnsupported = parsed.unsupportedScheme
+        if (parsed.found && parsed.proxyUrl) {
+          return {
+            ...parsed,
+            skippedSelfLoop: parsed.skippedSelfLoop || lastSkippedSelf,
+          }
+        }
+      } catch {
+        // Try next probe URL
+      }
+    }
+
+    return {
+      found: false,
+      proxyUrl: null,
+      rawRule: lastRaw,
+      skippedSelfLoop: lastSkippedSelf,
+      unsupportedScheme: lastUnsupported,
+    }
+  }
+
+  private async fetchGoConfig(controlPort: number): Promise<GoConfigSnippet | null> {
+    try {
+      const resp = await this.fetchFn(`http://127.0.0.1:${controlPort}/api/config`, {
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!resp.ok) return null
+      const json = (await resp.json()) as { config?: GoConfigSnippet }
+      return json?.config ?? null
+    } catch {
+      return null
+    }
+  }
+
+  private async detectCommonUpstreamProxy(controlPort: number): Promise<{ found: boolean; primary: string }> {
+    try {
+      const resp = await this.fetchFn(`http://127.0.0.1:${controlPort}/api/upstream/detect`, {
+        signal: AbortSignal.timeout(4000),
+      })
+      if (!resp.ok) return { found: false, primary: '' }
+      const json = (await resp.json()) as GoUpstreamDetectSnippet
+      const primary = typeof json?.primary === 'string' ? json.primary.trim() : ''
+      return {
+        found: Boolean(json?.found) && primary.length > 0,
+        primary,
+      }
+    } catch {
+      return { found: false, primary: '' }
+    }
+  }
+
+  private async applyGoConfig(
+    controlPort: number,
+    patch: { direct_mode: boolean; upstream_proxy: string },
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const resp = await this.fetchFn(`http://127.0.0.1:${controlPort}/api/config/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '')
+        return { ok: false, error: text || `HTTP ${resp.status}` }
+      }
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  private async refreshAppliedSnapshotFromEngine(controlPort: number): Promise<void> {
+    const cfg = await this.fetchGoConfig(controlPort)
+    if (!cfg) return
+    const direct = Boolean(cfg.direct_mode)
+    const upstream = (cfg.upstream_proxy ?? '').trim()
+    this.appliedDirectMode = direct
+    this.appliedUpstreamProxy = upstream
+    if (direct) {
+      this.appliedMode = 'direct'
+    } else if (!upstream || upstream.toLowerCase() === 'auto') {
+      this.appliedMode = 'auto'
+    } else {
+      this.appliedMode = 'custom'
+    }
+  }
+}

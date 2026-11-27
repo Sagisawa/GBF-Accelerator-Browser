@@ -14,6 +14,7 @@ import type {
   EngineInfo,
   LayoutState,
   LogEntry,
+  ManagedProxyState,
   OpenCompanionInput,
   ProfileActionResult,
   ProfileInfo,
@@ -43,6 +44,10 @@ export interface GbfShellApi {
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
   openEngineConsole(): Promise<{ ok: boolean; error?: string }>
+  getManagedProxyState(): Promise<ManagedProxyState>
+  setFollowSystemProxy(enabled: boolean): Promise<ManagedProxyState>
+  refreshSystemProxy(): Promise<ManagedProxyState>
+  onManagedProxyStateChanged(cb: (state: ManagedProxyState) => void): () => void
   onSseStatus(cb: (payload: Record<string, unknown>) => void): () => void
   onSseLog(cb: (entry: LogEntry) => void): () => void
 
@@ -139,6 +144,11 @@ const api: GbfShellApi = {
   controlRequest: (req) => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CONTROL_REQUEST, req),
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),
   openEngineConsole: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_OPEN_CONSOLE),
+  getManagedProxyState: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE),
+  setFollowSystemProxy: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, enabled),
+  refreshSystemProxy: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY),
+  onManagedProxyStateChanged: (cb) => subscribe(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, cb),
   onSseStatus: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_STATUS, cb),
   onSseLog: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_LOG, cb),
 

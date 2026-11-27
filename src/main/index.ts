@@ -14,6 +14,7 @@ import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
+import { ManagedProxyManager } from './managedProxyManager'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 
@@ -33,6 +34,7 @@ if (!gotLock) {
 }
 
 let engineManager: EngineManager | null = null
+let managedProxyManager: ManagedProxyManager | null = null
 let appSettingsManager: AppSettingsManager | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
@@ -366,6 +368,17 @@ async function bootstrap(): Promise<void> {
     console.error('[EngineBootstrap] Failed:', err)
   }
 
+  managedProxyManager = new ManagedProxyManager({
+    userDataDir,
+    getEngineInfo: () => engineManager!.getInfo(),
+    onStateChanged: (state) => {
+      broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
+    },
+  })
+  await managedProxyManager.syncIfNeeded({ force: true }).catch((err) => {
+    console.warn('[ManagedProxy] Initial sync failed:', err)
+  })
+
   appSettingsManager = new AppSettingsManager({
     userDataDir,
     onBossKeyTriggered: handleBossKeyTriggered,
@@ -406,6 +419,7 @@ async function bootstrap(): Promise<void> {
 
   ipcBridge = new IpcBridge({
     engineManager,
+    managedProxyManager,
     appSettingsManager,
     profileManager,
     bookmarkManager,
@@ -417,6 +431,10 @@ async function bootstrap(): Promise<void> {
 
   const defaultProfile = profileManager.getDefaultProfile()
   await launchProfileRuntime(defaultProfile.id)
+
+  app.on('browser-window-focus', () => {
+    void managedProxyManager?.syncIfNeeded().catch(() => {})
+  })
 
   app.on('second-instance', () => {
     const primary = getPrimaryRuntime()
@@ -449,6 +467,7 @@ async function shutdown(): Promise<void> {
     await engineManager.stop()
     engineManager = null
   }
+  managedProxyManager = null
 }
 
 void app.whenReady().then(async () => {
