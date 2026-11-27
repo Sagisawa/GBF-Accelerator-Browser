@@ -129,6 +129,9 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (_e, open: boolean) =>
       this.windowManager.setTarouManageOpen(open),
     )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, (_e, enabled: boolean) =>
+      this.windowManager.setSkipRaidAnimCss(Boolean(enabled)),
+    )
     ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
       if (event.sender === this.windowManager.getAliveGameWebContents()) {
         this.windowManager.updateGameMetrics(rawMetrics)

@@ -25,6 +25,7 @@ const layout = ref<LayoutState>({
   isDevToolsOpen: false,
   currentUrl: 'https://game.granbluefantasy.jp/',
   tarouManageOpen: false,
+  skipRaidAnimCss: false,
 })
 
 const copiedUrl = ref(false)

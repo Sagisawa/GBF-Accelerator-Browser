@@ -7,7 +7,7 @@
 - **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；净室战斗/掉落原型已冻结在 `archive/clean-room-phase2`，未经明确指示严禁混回 `main`。
 
 ## P0 安全与页面零侵入（第一优先级）
-- **主世界 DOM/CSS/全局零篡改**: GBF 开启 Datadog RUM Session Replay、`/rest/error/js` 与 `/ob/r` 心跳。严禁向 `gameView` 注入 `<style>`/`<script>`、改写任何元素 `style`/`class` 或增删节点；`gamePreload.ts` 保持 `contextIsolation: true, nodeIntegration: false, sandbox: true`，严禁 `contextBridge.exposeInMainWorld` 或挂载全局变量。扩展脚本执行（如 Tarou 提示音）仅限 `tarouSidePanelView`。
+- **主世界 DOM/CSS/全局零篡改**: GBF 开启 Datadog RUM Session Replay、`/rest/error/js` 与 `/ob/r` 心跳。严禁向 `gameView` 注入 `<style>`/`<script>`、改写任何元素 `style`/`class` 或增删节点；`gamePreload.ts` 保持 `contextIsolation: true, nodeIntegration: false, sandbox: true`，严禁 `contextBridge.exposeInMainWorld` 或挂载全局变量。扩展脚本执行（如 Tarou 提示音）仅限 `tarouSidePanelView`。（唯一用户显式授权例外：右侧工具栏「实验」页“关闭展开动画（模拟旧版 Chrome）”开关默认关闭；仅当用户主动开启时，允许通过 `webContents.insertCSS(..., { cssOrigin: 'user' })` 对 GBF 游戏域注入纯 CSS 过渡缩时规则，仍严禁 DOM `<style>` 节点与任何 JS 注入。）
 - **零自动化与零合成输入**: 严禁对 `gameView` 调用 `sendInputEvent`、CDP `Input.dispatch*` 或脚本触发 `.click()`/连发/自动战斗宏，所有交互必须来自用户真实硬件输入。
 - **宿主合成器裁切与宽度不变量**: 隐藏 Mobage 左栏 (`64px`)、GBF 右侧 `#submenu` 及黑边，必须且只能通过父容器 `gameClipView` (`View`) 偏移裁切 (`gameViewport.ts`)；`gameView.width` 仅随主窗口 `contentWidth` (`Math.max(785, contentWidth)`) 变化，切换侧栏或拖拽分割线时严禁改动，避免触发 GBF `onresize` 整页重载 (`resizeCount === 0`)。检测到大模态弹窗或非游戏域时自动放宽裁切。
 - **标准 Chrome 会话与透明代理**: UA 仅剥离 `Electron/...` 后缀并保留真实 Chromium 主次版本，禁止跨代伪造或随机轮换。`/ob/r`、`/rest/error/js` 与 Datadog RUM 100% 透传；`onHeadersReceived` 仅限 `https://*.mobage.jp/*` 剥离 `USE_CHIPS`/`; Partitioned`，严禁修改 `*.granbluefantasy.jp` 请求/响应头、Cookie 或正文（网络转发同步遵守 `d:\gbf_proxy\go-Accelerator\AGENTS.md`）。

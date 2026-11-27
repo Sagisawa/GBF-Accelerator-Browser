@@ -33,6 +33,7 @@ export interface GbfShellApi {
   toggleMobageBar(): Promise<LayoutState>
   toggleGbfSubmenu(): Promise<LayoutState>
   setTarouManageOpen(open: boolean): Promise<LayoutState>
+  setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   navigate(url: string): void
@@ -86,6 +87,8 @@ const api: GbfShellApi = {
   toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),
   toggleGbfSubmenu: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU),
   setTarouManageOpen: (open) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, open),
+  setSkipRaidAnimCss: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, enabled),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),

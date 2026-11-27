@@ -23,6 +23,7 @@ import {
   sanitizeGamePageMetrics,
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import { RaidNoAnimCssController } from './raidNoAnimCss'
 
 const LEFT_SIDEBAR_WIDTH = 0
 const TOP_TOOLBAR_HEIGHT = 34
@@ -40,6 +41,7 @@ interface PersistedLayout {
   rightWidth: number
   activeTab: ActiveRightTab
   rightCollapsed: boolean
+  skipRaidAnimCss?: boolean
 }
 
 export class WindowManager {
@@ -53,6 +55,7 @@ export class WindowManager {
   private readonly layoutPath: string
   private readonly preloadDir: string
   private readonly rendererDir: string
+  private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
 
   private rightWidth = 400
   private activeTab: ActiveRightTab = 'tarou'
@@ -147,12 +150,16 @@ export class WindowManager {
           data.activeTab === 'tarou' ||
           data.activeTab === 'accelerator' ||
           data.activeTab === 'bookmarks' ||
-          data.activeTab === 'settings'
+          data.activeTab === 'settings' ||
+          data.activeTab === 'experimental'
         ) {
           this.activeTab = data.activeTab
         }
         if (typeof data.rightCollapsed === 'boolean') {
           this.rightCollapsed = data.rightCollapsed
+        }
+        if (typeof data.skipRaidAnimCss === 'boolean') {
+          void this.raidNoAnimCtrl.setEnabled(data.skipRaidAnimCss, null)
         }
       }
     } catch {
@@ -166,6 +173,7 @@ export class WindowManager {
         rightWidth: this.rightWidth,
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
+        skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
       }
       fs.writeFileSync(this.layoutPath, JSON.stringify(payload, null, 2), 'utf8')
     } catch {
@@ -278,6 +286,7 @@ export class WindowManager {
       isDevToolsOpen: this.isDevToolsOpen,
       currentUrl: this.currentUrl,
       tarouManageOpen: this.tarouManageOpen,
+      skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
     }
   }
 
@@ -708,6 +717,7 @@ export class WindowManager {
 
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      this.raidNoAnimCtrl.onMainFrameNavigationStart()
       this.onGestureCancel?.()
       this.onGameInputFocusReset?.()
       try {
@@ -730,6 +740,9 @@ export class WindowManager {
     wc.on('did-navigate-in-page', (_e, url) => {
       this.currentUrl = url
       this.emitLayoutState()
+    })
+    wc.on('dom-ready', () => {
+      void this.raidNoAnimCtrl.sync(wc)
     })
     wc.on('page-title-updated', (_e, title) => {
       if (title) this.currentTitle = title
@@ -974,6 +987,13 @@ export class WindowManager {
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
     this.syncWindowToLayout()
+    this.emitLayoutState()
+    return this.getLayoutState()
+  }
+
+  async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {
+    await this.raidNoAnimCtrl.setEnabled(enabled, this.getAliveGameWebContents())
+    this.savePersistedLayout()
     this.emitLayoutState()
     return this.getLayoutState()
   }

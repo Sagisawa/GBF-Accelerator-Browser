@@ -25,6 +25,7 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_MOBAGE_BAR: 'layout:toggleMobageBar',
   LAYOUT_TOGGLE_GBF_SUBMENU: 'layout:toggleGbfSubmenu',
   LAYOUT_SET_TAROU_MANAGE: 'layout:setTarouManage',
+  LAYOUT_SET_SKIP_RAID_ANIM_CSS: 'layout:setSkipRaidAnimCss',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
 
   // Tarou Extension Compatibility Host

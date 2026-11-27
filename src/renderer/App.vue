@@ -4,6 +4,7 @@ import { ExternalLink, RefreshCw, Settings } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
 import AcceleratorTab from './views/AcceleratorTab.vue'
 import BookmarksTab from './views/BookmarksTab.vue'
+import ExperimentalTab from './views/ExperimentalTab.vue'
 import SettingsTab from './views/SettingsTab.vue'
 import TarouHostPanel from './views/TarouHostPanel.vue'
 
@@ -83,10 +84,10 @@ onBeforeUnmount(() => {
       }"
     >
       <header class="shrink-0 h-10 border-b border-slate-800 flex items-center justify-between px-2 gap-1 bg-[#111827]">
-        <div class="flex items-center gap-1 min-w-0">
+        <div class="flex items-center gap-0.5 min-w-0 overflow-x-auto">
           <button
             type="button"
-            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 shrink-0"
             :class="
               store.layout.activeTab === 'tarou'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -106,7 +107,7 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'accelerator'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -120,7 +121,7 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'bookmarks'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -134,7 +135,7 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'settings'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -144,6 +145,20 @@ onBeforeUnmount(() => {
             @click="store.setActiveTab('settings')"
           >
             手势
+          </button>
+
+          <button
+            type="button"
+            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            :class="
+              store.layout.activeTab === 'experimental'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            title="实验性功能"
+            @click="store.setActiveTab('experimental')"
+          >
+            实验
           </button>
 
           <span
@@ -204,6 +219,7 @@ onBeforeUnmount(() => {
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
         <BookmarksTab v-else-if="store.layout.activeTab === 'bookmarks'" />
+        <ExperimentalTab v-else-if="store.layout.activeTab === 'experimental'" />
         <SettingsTab v-else />
       </div>
     </aside>

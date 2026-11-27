@@ -82,6 +82,7 @@ export const useShellStore = defineStore('shell', () => {
     isDevToolsOpen: false,
     currentUrl: 'https://game.granbluefantasy.jp/',
     tarouManageOpen: false,
+    skipRaidAnimCss: false,
   })
 
   const tarouStatus = ref<TarouHostStatus>({
@@ -298,6 +299,10 @@ export const useShellStore = defineStore('shell', () => {
     await setTarouManageOpen(!layout.value.tarouManageOpen)
   }
 
+  async function setSkipRaidAnimCss(enabled: boolean): Promise<void> {
+    layout.value = await window.gbfShell.setSkipRaidAnimCss(Boolean(enabled))
+  }
+
   async function toggleMute(): Promise<void> {
     layout.value = await window.gbfShell.toggleMute()
   }
@@ -442,6 +447,7 @@ export const useShellStore = defineStore('shell', () => {
     toggleGbfSubmenu,
     setTarouManageOpen,
     toggleTarouManage,
+    setSkipRaidAnimCss,
     toggleMute,
     toggleDevTools,
     selectTarouDir,
