@@ -238,7 +238,7 @@ async function saveNetworkConfig(): Promise<void> {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pt-2 pb-4 overflow-y-auto text-[12.5px]">
     <!-- Mini Cockpit Card -->
     <UiCard>
       <div class="flex items-center justify-between gap-2 pb-3 hairline-b">
@@ -255,7 +255,7 @@ async function saveNetworkConfig(): Promise<void> {
           </div>
           <div class="min-w-0 flex flex-col gap-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[14px] font-semibold text-label-primary tracking-[-0.01em] leading-none">
+              <span class="text-[15px] font-bold text-label-primary tracking-tight leading-none">
                 {{ t('accelerator.engineTitle') }}
               </span>
               <UiBadge
@@ -305,7 +305,7 @@ async function saveNetworkConfig(): Promise<void> {
       </UiInsetPanel>
 
       <!-- Hero Cache Hit Rate & Distribution -->
-      <UiInsetPanel borderless class="space-y-2.5 p-3">
+      <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] space-y-2.5 p-3">
         <div class="flex items-baseline justify-between gap-2">
           <div class="flex flex-col gap-0.5">
             <span class="text-[12px] font-medium text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
@@ -350,20 +350,20 @@ async function saveNetworkConfig(): Promise<void> {
             {{ t('accelerator.missLegend', { count: cacheMisses.toLocaleString() }) }}
           </span>
         </div>
-      </UiInsetPanel>
+      </div>
 
-      <!-- Ports & CA Pinning (Borderless Soft Tiles) -->
+      <!-- Ports & CA Pinning (Crisp KPI Tiles) -->
       <div class="grid grid-cols-2 gap-2">
-        <UiInsetPanel borderless class="px-3 py-2">
+        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.portsLabel') }}</div>
-          <div class="font-mono tnum text-[12.5px] font-semibold mt-0.5 text-label-primary">
+          <div class="font-mono tnum text-[13px] font-bold mt-0.5 text-label-primary">
             :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
           </div>
-        </UiInsetPanel>
-        <UiInsetPanel borderless :title="caTileTooltip" class="px-3 py-2">
+        </div>
+        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2" :title="caTileTooltip">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.caPinningLabel') }}</div>
           <div
-            class="flex items-center gap-1 mt-0.5 font-mono tnum text-[12.5px] font-semibold"
+            class="flex items-center gap-1 mt-0.5 font-mono tnum text-[13px] font-bold"
             :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
           >
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
@@ -375,29 +375,29 @@ async function saveNetworkConfig(): Promise<void> {
               }}
             </span>
           </div>
-        </UiInsetPanel>
+        </div>
       </div>
 
-      <!-- Mini Telemetry Strip (Borderless Soft Tiles) -->
+      <!-- Mini Telemetry Strip (Crisp KPI Tiles) -->
       <div class="grid grid-cols-3 gap-2">
-        <UiInsetPanel borderless class="px-2.5 py-2">
+        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiP50') }}</div>
-          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
+          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
             {{ apiP50Text }}
           </div>
-        </UiInsetPanel>
-        <UiInsetPanel borderless class="px-2.5 py-2">
+        </div>
+        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.connReuse') }}</div>
-          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
+          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
             {{ connReuseText }}
           </div>
-        </UiInsetPanel>
-        <UiInsetPanel borderless class="px-2.5 py-2">
+        </div>
+        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiRequests') }}</div>
-          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
+          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
             {{ totalApisText }}
           </div>
-        </UiInsetPanel>
+        </div>
       </div>
     </UiCard>
 

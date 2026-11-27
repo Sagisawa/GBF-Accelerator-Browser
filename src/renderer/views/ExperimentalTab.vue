@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  ExternalLink,
   FlaskConical,
+  Github,
   Keyboard,
   Minus,
   Monitor,
@@ -165,7 +165,32 @@ function cancelEnableSkipRaidAnim(): void {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pt-2 pb-4 overflow-y-auto text-[12.5px]">
+    <!-- Brand Hero (transparent over canvas, aligned with card column) -->
+    <div class="flex items-center gap-3 pt-1 pb-1.5">
+      <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.4)]" />
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[15px] font-bold text-label-primary tracking-tight leading-tight">
+            {{ store.appMeta.shortName }}
+          </span>
+          <UiBadge variant="neutral" mono>v{{ store.appMeta.version }}</UiBadge>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border border-hairline bg-surface-active text-label-secondary hover:text-label-primary hover:bg-slate-500/12 active:scale-95 transition-all cursor-pointer shrink-0 select-none"
+            :title="t('settings.about.openRepoTip', { url: store.appMeta.repoUrl })"
+            @click="store.openAppRepo()"
+          >
+            <Github class="w-3 h-3 shrink-0" />
+            <span>{{ t('settings.about.openRepo') }}</span>
+          </button>
+        </div>
+        <p class="text-[11.5px] text-label-tertiary mt-0.5 truncate" :title="t('settings.about.tagline')">
+          {{ t('settings.about.tagline') }}
+        </p>
+      </div>
+    </div>
+
     <!-- Appearance Theme & Language Card -->
     <UiCard>
       <UiCardHeader :title="t('settings.appearance.title')">
@@ -266,6 +291,16 @@ function cancelEnableSkipRaidAnim(): void {
     <UiCard>
       <UiCardHeader :title="t('settings.bossKey.title')">
         <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
+        <template #badge>
+          <UiBadge
+            v-if="!store.appSettings.bossKeyError && store.appSettings.bossKey.enabled && store.appSettings.bossKeyRegistered"
+            variant="green"
+            dot
+            mono
+          >
+            {{ store.appSettings.bossKey.accelerator }}
+          </UiBadge>
+        </template>
         <template #actions>
           <UiToggleSwitch
             :model-value="store.appSettings.bossKey.enabled"
@@ -311,17 +346,6 @@ function cancelEnableSkipRaidAnim(): void {
         </div>
         <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[12px]">
           {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
-        </UiInsetPanel>
-        <UiInsetPanel
-          v-else-if="store.appSettings.bossKey.enabled && store.appSettings.bossKeyRegistered"
-          tone="emerald"
-          class="text-[11.5px] font-mono"
-        >
-          {{
-            t('settings.bossKey.registeredPrefix', {
-              accelerator: store.appSettings.bossKey.accelerator,
-            })
-          }}
         </UiInsetPanel>
 
         <UiSettingRow
@@ -391,43 +415,6 @@ function cancelEnableSkipRaidAnim(): void {
         class="text-[12px]"
       >
         {{ t('settings.raidAnim.enabledNote') }}
-      </UiInsetPanel>
-    </UiCard>
-
-    <!-- About & Brand Card -->
-    <UiCard>
-      <div class="flex items-center gap-3">
-        <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.4)]" />
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[14px] font-semibold text-label-primary tracking-[-0.01em] leading-tight">
-              {{ store.appMeta.shortName }}
-            </span>
-            <UiBadge variant="neutral" mono>v{{ store.appMeta.version }}</UiBadge>
-          </div>
-          <p class="text-[11.5px] text-label-tertiary mt-1 leading-relaxed">
-            {{ t('settings.about.tagline') }}
-          </p>
-        </div>
-      </div>
-
-      <UiInsetPanel borderless class="flex items-center justify-between gap-2 px-3 py-2">
-        <span
-          class="font-mono text-[11.5px] text-label-secondary truncate"
-          :title="store.appMeta.repoUrl"
-        >
-          {{ store.appMeta.repoSlug }}
-        </span>
-        <UiButton
-          size="xs"
-          variant="desktop"
-          class="shrink-0"
-          :title="t('settings.about.openRepoTip', { url: store.appMeta.repoUrl })"
-          @click="store.openAppRepo()"
-        >
-          <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
-          {{ t('settings.about.openRepo') }}
-        </UiButton>
       </UiInsetPanel>
     </UiCard>
   </div>

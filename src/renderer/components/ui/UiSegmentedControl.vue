@@ -22,10 +22,10 @@ const activeIndex = computed(() => props.options.findIndex((opt) => opt.value ==
 </script>
 
 <template>
-  <div class="relative inset-panel rounded-xl p-0.5 grid grid-flow-col auto-cols-fr items-center select-none">
+  <div class="relative inset-panel rounded-full p-0.5 grid grid-flow-col auto-cols-fr items-center select-none">
     <div
       v-if="options.length > 0 && activeIndex >= 0"
-      class="liquid-pill absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] transition-transform duration-[240ms] ease-fluid pointer-events-none z-0"
+      class="liquid-pill absolute top-0.5 bottom-0.5 left-0.5 rounded-full transition-transform duration-[240ms] ease-fluid pointer-events-none z-0"
       :style="{
         width: `calc((100% - 4px) / ${options.length})`,
         transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
@@ -37,11 +37,11 @@ const activeIndex = computed(() => props.options.findIndex((opt) => opt.value ==
       :key="opt.value"
       type="button"
       :disabled="disabled"
-      class="relative z-10 min-w-0 rounded-[10px] transition-colors duration-150 cursor-pointer whitespace-nowrap text-center disabled:opacity-50"
+      class="relative z-10 min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap text-center disabled:opacity-50"
       :class="[
         size === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-[12px]',
         props.modelValue === opt.value
-          ? 'text-sys-blue font-semibold'
+          ? 'text-sys-blue font-bold'
           : 'text-label-secondary hover:text-label-primary font-medium',
       ]"
       @click="emit('update:modelValue', opt.value)"

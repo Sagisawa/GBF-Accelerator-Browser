@@ -23,7 +23,7 @@ const emit = defineEmits<{
 <template>
   <button
     type="button"
-    class="rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer group shrink-0"
+    class="rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer group shrink-0"
     :class="size === 'md' ? 'w-8 h-8' : 'w-7 h-7'"
     :title="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
     :aria-label="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"

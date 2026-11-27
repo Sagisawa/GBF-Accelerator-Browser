@@ -246,14 +246,14 @@ onBeforeUnmount(() => {
       }"
     >
       <!-- Right Header (44px, synchronized with RIGHT_HEADER_HEIGHT in windowManager.ts) -->
-      <header class="shrink-0 h-[44px] top-chrome-bar px-2 flex items-center justify-between gap-1.5">
+      <header class="shrink-0 h-[44px] px-3 pt-1 flex items-center justify-between gap-2">
         <nav
           ref="tabNavRef"
-          class="relative inset-panel rounded-xl p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden"
+          class="relative bg-white/75 dark:bg-slate-900/55 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.05)] rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden"
         >
           <div
             v-if="tabIndicator.ready"
-            class="liquid-pill absolute top-0.5 bottom-0.5 left-0 rounded-[10px] pointer-events-none z-0"
+            class="liquid-pill absolute top-0.5 bottom-0.5 left-0 rounded-full pointer-events-none z-0"
             :class="
               tabIndicator.animate
                 ? 'transition-[transform,width] duration-[240ms] ease-fluid'
@@ -270,11 +270,11 @@ onBeforeUnmount(() => {
             :key="tab.id"
             :ref="(el) => setTabButtonRef(tab.id, el)"
             type="button"
-            class="relative z-10 h-7 rounded-[10px] text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
+            class="relative z-10 h-7 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
             :class="[
-              !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2' : 'w-7 px-0',
+              !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2.5' : 'w-7 px-0',
               store.layout.activeTab === tab.id
-                ? 'text-sys-blue font-semibold'
+                ? 'text-sys-blue font-bold'
                 : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10 font-medium',
             ]"
             :title="tab.title"
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
           <template v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded">
             <button
               type="button"
-              class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+              class="w-7 h-7 rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
               :title="t('tabs.openWindowPanel')"
               @click="store.openTarouView('WindowPanel')"
             >
@@ -306,7 +306,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+              class="w-7 h-7 rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
               :title="t('tabs.reloadTarou')"
               @click="store.reloadTarou()"
             >
@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="w-7 h-7 rounded-lg border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
+              class="w-7 h-7 rounded-full border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
               :class="
                 store.layout.tarouManageOpen
                   ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
