@@ -33,6 +33,7 @@ export interface GbfShellApi {
   reload(): void
   toggleMute(): Promise<LayoutState>
   toggleDevTools(): Promise<LayoutState>
+  copyCurrentUrl(): Promise<string>
 
   getTarouStatus(): Promise<TarouHostStatus>
   selectTarouDir(): Promise<{ canceled: boolean; status: TarouHostStatus }>
@@ -75,6 +76,7 @@ const api: GbfShellApi = {
   reload: () => ipcRenderer.send(IPC_CHANNELS.NAV_RELOAD),
   toggleMute: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_MUTE),
   toggleDevTools: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS),
+  copyCurrentUrl: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_COPY_CURRENT_URL),
 
   getTarouStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_GET_STATUS),
   selectTarouDir: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SELECT_DIR),

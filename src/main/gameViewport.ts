@@ -19,6 +19,7 @@ export const LOGIN_FALLBACK_CENTER_WIDTH = 760
 export interface GameViewportInput {
   contentWidth: number
   contentHeight: number
+  topBarHeight?: number
   leftSidebarWidth: number
   rightWidth: number
   rightCollapsed: boolean
@@ -176,11 +177,12 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
     input.rightCollapsed || effectiveRightWidth <= 0 ? 0 : effectiveRightWidth + input.splitterWidth
   const availableCenterWidth = Math.max(1, input.contentWidth - input.leftSidebarWidth - rightAllocation)
   const centerX = input.leftSidebarWidth
-  const height = Math.max(1, input.contentHeight)
+  const topY = Math.max(0, Math.round(input.topBarHeight ?? 0))
+  const height = Math.max(1, input.contentHeight - topY)
 
   if (!m.hasGameColumn) {
     return {
-      clipBounds: { x: centerX, y: 0, width: availableCenterWidth, height },
+      clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
       gameBounds: { x: 0, y: 0, width: availableCenterWidth, height },
       effectiveRightWidth,
       desiredClipWidth,
@@ -201,7 +203,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
 
   if (m.hasModalOverlay) {
     return {
-      clipBounds: { x: centerX, y: 0, width: availableCenterWidth, height },
+      clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
       gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height },
       effectiveRightWidth,
       desiredClipWidth,
@@ -212,7 +214,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
   const clipX = centerX + Math.max(0, Math.floor((availableCenterWidth - clipWidth) / 2))
 
   return {
-    clipBounds: { x: clipX, y: 0, width: clipWidth, height },
+    clipBounds: { x: clipX, y: topY, width: clipWidth, height },
     gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height },
     effectiveRightWidth,
     desiredClipWidth,

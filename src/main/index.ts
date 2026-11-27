@@ -115,13 +115,6 @@ async function bootstrap(): Promise<void> {
   const rendererDir = path.join(__dirname, '../renderer')
   gestureOverlay = new GestureOverlay({ preloadDir, rendererDir })
 
-  const emitLayoutStateToMain = (state: ReturnType<WindowManager['getLayoutState']>) => {
-    const mainWin = windowManager.getMainWindow()
-    if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
-    }
-  }
-
   const gestureManager = new GestureManager({
     userDataDir,
     overlay: gestureOverlay,
@@ -131,10 +124,18 @@ async function bootstrap(): Promise<void> {
       goForward: () => windowManager.goForward(),
       reload: () => windowManager.reload(),
       navigate: (url) => windowManager.navigate(url),
-      toggleMute: () => emitLayoutStateToMain(windowManager.toggleMute()),
-      toggleRightCollapse: () => emitLayoutStateToMain(windowManager.toggleRightCollapse()),
-      toggleMobageBar: () => emitLayoutStateToMain(windowManager.toggleMobageBar()),
-      toggleGbfSubmenu: () => emitLayoutStateToMain(windowManager.toggleGbfSubmenu()),
+      toggleMute: () => {
+        windowManager.toggleMute()
+      },
+      toggleRightCollapse: () => {
+        windowManager.toggleRightCollapse()
+      },
+      toggleMobageBar: () => {
+        windowManager.toggleMobageBar()
+      },
+      toggleGbfSubmenu: () => {
+        windowManager.toggleGbfSubmenu()
+      },
       openTarouWindowPanel: () => {
         const status = tarouHost?.getStatus()
         if (!status?.loaded) return
@@ -152,6 +153,7 @@ async function bootstrap(): Promise<void> {
 
   windowManager.setOnShouldSuppressContextMenu(() => gestureManager.shouldSuppressContextMenu())
   windowManager.setOnGestureCancel(() => gestureManager.cancelActiveGesture())
+  windowManager.setIsGestureActive(() => gestureManager.isTracking())
 
   ipcBridge = new IpcBridge({
     engineManager,

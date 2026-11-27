@@ -232,4 +232,43 @@ describe('gameViewport', () => {
       zoom: 1,
     })
   })
+
+  it('offsets clipBounds vertically for topBarHeight with zero left sidebar width', () => {
+    const res = computeGameViewportLayout({
+      contentWidth: 886,
+      contentHeight: 934,
+      topBarHeight: 34,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      rightCollapsed: false,
+      splitterWidth: 6,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: BASE_METRICS,
+    })
+    expect(res.clipBounds).toEqual({ x: 0, y: 34, width: 480, height: 900 })
+    expect(res.gameBounds).toEqual({
+      x: -64,
+      y: 0,
+      width: STABLE_GBF_VIEW_MIN_WIDTH,
+      height: 900,
+    })
+
+    const nonGbf = computeGameViewportLayout({
+      contentWidth: 480,
+      contentHeight: 734,
+      topBarHeight: 34,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      rightCollapsed: true,
+      splitterWidth: 6,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: DEFAULT_GAME_METRICS,
+    })
+    expect(nonGbf.clipBounds).toEqual({ x: 0, y: 34, width: 480, height: 700 })
+    expect(nonGbf.gameBounds).toEqual({ x: 0, y: 0, width: 480, height: 700 })
+  })
 })

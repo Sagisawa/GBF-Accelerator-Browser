@@ -24,7 +24,10 @@ import {
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 
-const LEFT_SIDEBAR_WIDTH = 56
+const LEFT_SIDEBAR_WIDTH = 0
+const TOP_TOOLBAR_HEIGHT = 34
+const TOP_REVEAL_ZONE_PX = 12
+const TOP_HIDE_THRESHOLD_PX = 44
 const SPLITTER_WIDTH = 6
 const RIGHT_HEADER_HEIGHT = 40
 const MIN_RIGHT_WIDTH = 280
@@ -44,6 +47,9 @@ export class WindowManager {
   private gameClipView: View | null = null
   private gameView: WebContentsView | null = null
   private tarouSidePanelView: WebContentsView | null = null
+  private topToolbarView: WebContentsView | null = null
+  private topToolbarVisible = false
+  private topToolbarWatchTimer: NodeJS.Timeout | null = null
   private readonly layoutPath: string
   private readonly preloadDir: string
   private readonly rendererDir: string
@@ -71,6 +77,7 @@ export class WindowManager {
   private onBeforeSidePanelExpand?: () => void
   private onShouldSuppressContextMenu?: () => boolean
   private onGestureCancel?: () => void
+  private isGestureActiveCb?: () => boolean
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
@@ -97,6 +104,10 @@ export class WindowManager {
 
   setOnGestureCancel(cb: () => void): void {
     this.onGestureCancel = cb
+  }
+
+  setIsGestureActive(cb: () => boolean): void {
+    this.isGestureActiveCb = cb
   }
 
   setOnContextMenuAction(
@@ -221,8 +232,138 @@ export class WindowManager {
   }
 
   private emitLayoutState(): void {
+    const state = this.getLayoutState()
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
+    }
+    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
+      this.topToolbarView.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
+    }
+  }
+
+  private attachTopHoverListener(wc: WebContents): void {
+    wc.on('input-event', (_e, inputEvent) => {
+      if (inputEvent.type === 'mouseMove' || inputEvent.type === 'mouseEnter') {
+        this.handleTopHoverCheck()
+      }
+    })
+  }
+
+  private handleTopHoverCheck(): void {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      this.isDragging ||
+      this.isGestureActiveCb?.()
+    ) {
+      return
+    }
+    const cursor = screen.getCursorScreenPoint()
+    const content = this.mainWindow.getContentBounds()
+    const localX = cursor.x - content.x
+    const localY = cursor.y - content.y
+    if (localX >= 0 && localX <= content.width && localY >= 0 && localY <= TOP_REVEAL_ZONE_PX) {
+      this.showTopToolbar()
+    }
+  }
+
+  private ensureTopToolbarZOrder(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed() || !this.topToolbarView) return
+    try {
+      this.mainWindow.contentView.addChildView(this.topToolbarView)
+    } catch {
+      // Ignore view reordering error
+    }
+  }
+
+  private mountTopToolbarView(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.topToolbarView) return
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: path.join(this.preloadDir, 'shellPreload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    view.setBackgroundColor('#111827')
+    view.setVisible(false)
+    this.mainWindow.contentView.addChildView(view)
+    const [contentWidth] = this.mainWindow.getContentSize()
+    view.setBounds({ x: 0, y: 0, width: Math.max(1, contentWidth), height: TOP_TOOLBAR_HEIGHT })
+
+    const rendererUrl = process.env.ELECTRON_RENDERER_URL
+    if (rendererUrl) {
+      const toolbarUrl = new URL('topToolbar.html', rendererUrl).toString()
+      void view.webContents.loadURL(toolbarUrl)
+    } else {
+      void view.webContents.loadFile(path.join(this.rendererDir, 'topToolbar.html'))
+    }
+
+    view.webContents.on('destroyed', () => {
+      if (this.topToolbarView === view) {
+        this.topToolbarView = null
+        this.hideTopToolbar()
+      }
+    })
+
+    this.topToolbarView = view
+  }
+
+  private showTopToolbar(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    this.mainWindow.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, this.getLayoutState())
+    if (!this.topToolbarView || this.topToolbarView.webContents.isDestroyed()) return
+
+    const [contentWidth] = this.mainWindow.getContentSize()
+    this.topToolbarView.setBounds({
+      x: 0,
+      y: 0,
+      width: Math.max(1, contentWidth),
+      height: TOP_TOOLBAR_HEIGHT,
+    })
+
+    if (!this.topToolbarVisible) {
+      this.topToolbarVisible = true
+      this.ensureTopToolbarZOrder()
+      this.topToolbarView.setVisible(true)
+      this.startTopToolbarWatch()
+    }
+  }
+
+  private startTopToolbarWatch(): void {
+    if (this.topToolbarWatchTimer) return
+    this.topToolbarWatchTimer = setInterval(() => {
+      if (!this.topToolbarVisible || !this.mainWindow || this.mainWindow.isDestroyed()) {
+        this.hideTopToolbar()
+        return
+      }
+      if (this.mainWindow.isMinimized() || this.isDragging || this.isGestureActiveCb?.()) {
+        this.hideTopToolbar()
+        return
+      }
+      const cursor = screen.getCursorScreenPoint()
+      const content = this.mainWindow.getContentBounds()
+      const localX = cursor.x - content.x
+      const localY = cursor.y - content.y
+      const insideToolbarZone =
+        localX >= 0 && localX <= content.width && localY >= 0 && localY <= TOP_HIDE_THRESHOLD_PX
+
+      if (!insideToolbarZone) {
+        this.hideTopToolbar()
+      }
+    }, 75)
+  }
+
+  hideTopToolbar(): void {
+    if (this.topToolbarWatchTimer) {
+      clearInterval(this.topToolbarWatchTimer)
+      this.topToolbarWatchTimer = null
+    }
+    this.topToolbarVisible = false
+    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
+      this.topToolbarView.setVisible(false)
+    }
   }
 
   createWindows(): { mainWindow: BrowserWindow; gameView: WebContentsView } {
@@ -253,16 +394,28 @@ export class WindowManager {
     mainWindow.on('resize', () => this.handleWindowResize())
     mainWindow.on('maximize', () => this.updateViewBounds())
     mainWindow.on('unmaximize', () => this.syncWindowToLayout())
-    mainWindow.on('minimize', () => this.onGestureCancel?.())
-    mainWindow.on('hide', () => this.onGestureCancel?.())
-    mainWindow.on('blur', () => this.onGestureCancel?.())
+    mainWindow.on('minimize', () => {
+      this.onGestureCancel?.()
+      this.hideTopToolbar()
+    })
+    mainWindow.on('hide', () => {
+      this.onGestureCancel?.()
+      this.hideTopToolbar()
+    })
+    mainWindow.on('blur', () => {
+      this.onGestureCancel?.()
+      this.hideTopToolbar()
+    })
     mainWindow.on('closed', () => {
       this.onGestureCancel?.()
+      this.hideTopToolbar()
       if (this.resizeSettleTimer) {
         clearTimeout(this.resizeSettleTimer)
         this.resizeSettleTimer = null
       }
     })
+
+    this.attachTopHoverListener(mainWindow.webContents)
 
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
@@ -272,6 +425,7 @@ export class WindowManager {
     }
 
     const gameView = this.mountGameView(DEFAULT_GAME_URL)
+    this.mountTopToolbarView()
     return { mainWindow, gameView }
   }
 
@@ -316,6 +470,8 @@ export class WindowManager {
     })
     panelView.setBackgroundColor('#0f1623')
     this.mainWindow.contentView.addChildView(panelView)
+    this.ensureTopToolbarZOrder()
+    this.attachTopHoverListener(panelView.webContents)
     this.tarouSidePanelView = panelView
     this.tarouSidePanelUrl = sidePanelUrl
 
@@ -473,6 +629,8 @@ export class WindowManager {
     const wc = gameView.webContents
     wc.setAudioMuted(this.isMuted)
     this.configureWindowOpenHandler(wc)
+    this.attachTopHoverListener(wc)
+    this.ensureTopToolbarZOrder()
 
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
@@ -658,6 +816,7 @@ export class WindowManager {
     this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, width)))
     this.savePersistedLayout()
     this.syncWindowToLayout()
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -665,6 +824,7 @@ export class WindowManager {
     this.isDragging = dragging
     if (dragging) {
       this.onGestureCancel?.()
+      this.hideTopToolbar()
     }
     if (this.gameClipView) {
       this.gameClipView.setVisible(!dragging)
@@ -690,12 +850,14 @@ export class WindowManager {
   toggleMobageBar(): LayoutState {
     this.mobageBarVisible = !this.mobageBarVisible
     this.syncWindowToLayout()
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
   toggleGbfSubmenu(): LayoutState {
     this.gbfSubmenuVisible = !this.gbfSubmenuVisible
     this.syncWindowToLayout()
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -707,6 +869,7 @@ export class WindowManager {
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
     this.syncWindowToLayout()
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -715,6 +878,7 @@ export class WindowManager {
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
     this.syncWindowToLayout()
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -742,6 +906,14 @@ export class WindowManager {
     if (wc?.navigationHistory.canGoForward()) {
       wc.navigationHistory.goForward()
     }
+  }
+
+  copyCurrentUrl(): string {
+    const url = this.getGameTabInfo().url
+    if (url) {
+      clipboard.writeText(url)
+    }
+    return url
   }
 
   private openUrlInPopup(url: string): void {
@@ -780,6 +952,7 @@ export class WindowManager {
     } else {
       this.isMuted = !this.isMuted
     }
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -796,6 +969,7 @@ export class WindowManager {
     } else {
       this.isDevToolsOpen = false
     }
+    this.emitLayoutState()
     return this.getLayoutState()
   }
 
@@ -966,6 +1140,15 @@ export class WindowManager {
       } else {
         this.tarouSidePanelView.setVisible(false)
       }
+    }
+
+    if (this.topToolbarVisible && this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
+      this.topToolbarView.setBounds({
+        x: 0,
+        y: 0,
+        width: Math.max(1, contentWidth),
+        height: TOP_TOOLBAR_HEIGHT,
+      })
     }
   }
 }

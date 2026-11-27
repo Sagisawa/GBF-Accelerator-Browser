@@ -12,6 +12,7 @@ export const IPC_CHANNELS = {
   NAV_RELOAD: 'nav:reload',
   NAV_TOGGLE_MUTE: 'nav:toggleMute',
   NAV_TOGGLE_DEVTOOLS: 'nav:toggleDevTools',
+  NAV_COPY_CURRENT_URL: 'nav:copyCurrentUrl',
   GAME_URL_CHANGED: 'game:urlChanged',
   GAME_STATE_CHANGED: 'game:stateChanged',
 

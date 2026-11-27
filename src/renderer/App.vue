@@ -3,7 +3,6 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ExternalLink, FolderOpen, Puzzle, RefreshCw } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
 import AcceleratorTab from './views/AcceleratorTab.vue'
-import LeftSidebar from './views/LeftSidebar.vue'
 import SettingsTab from './views/SettingsTab.vue'
 
 const store = useShellStore()
@@ -47,9 +46,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="w-full h-full flex bg-[#0b0f17] text-slate-100 overflow-hidden">
-    <!-- Left Bookmark & Quick Control Bar (56px) -->
-    <LeftSidebar />
-
     <!-- Center Slot: Occupied by native WebContentsView; shown only while dragging splitter -->
     <main class="relative flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px]">
       <div
@@ -81,7 +77,7 @@ onBeforeUnmount(() => {
       class="shrink-0 h-full bg-[#0f1623] border-l border-slate-800 flex flex-col overflow-hidden"
       :style="{
         width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px`,
-        maxWidth: 'calc(100vw - 382px)',
+        maxWidth: 'calc(100vw - 326px)',
       }"
     >
       <header class="shrink-0 h-10 border-b border-slate-800 flex items-center justify-between px-2 gap-1 bg-[#111827]">
@@ -128,7 +124,7 @@ onBeforeUnmount(() => {
             "
             @click="store.setActiveTab('settings')"
           >
-            设置
+            手势操作
           </button>
 
           <span

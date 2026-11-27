@@ -78,6 +78,10 @@ export class GestureManager {
     }
   }
 
+  isTracking(): boolean {
+    return this.recognizer.isTracking()
+  }
+
   getConfig(): GestureConfig {
     return {
       ...this.config,

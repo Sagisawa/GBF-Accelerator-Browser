@@ -130,6 +130,7 @@ export class IpcBridge {
     ipcMain.on(IPC_CHANNELS.NAV_RELOAD, () => this.windowManager.reload())
     ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, () => this.windowManager.toggleMute())
     ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, () => this.windowManager.toggleDevTools())
+    ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, () => this.windowManager.copyCurrentUrl())
 
     // Tarou Extension Compatibility Host
     ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, () => this.tarouHost.getStatus())
