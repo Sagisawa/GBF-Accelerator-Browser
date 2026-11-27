@@ -1,10 +1,14 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app } from 'electron'
+import { app, shell } from 'electron'
+
+export const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
+export const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
 
 let cachedIconPath: string | null | undefined
 let cachedPngIconPath: string | null | undefined
+let devShortcutCleanupTimer: NodeJS.Timeout | null = null
 
 function firstExistingPath(candidates: string[]): string | undefined {
   for (const candidate of candidates) {
@@ -74,15 +78,59 @@ function setRegStringValue(key: string, valueName: string, data: string): Promis
 }
 
 /**
+ * Removes the auto-generated Start Menu `Electron.lnk` created by Electron's
+ * Windows Toast presenter in unpackaged dev runs whenever it binds to our AUMID
+ * and overrides the taskbar/toast icon with electron.exe's default atom icon.
+ */
+export function cleanupDevElectronStartMenuShortcut(appId = APP_USER_MODEL_ID): void {
+  if (process.platform !== 'win32' || app?.isPackaged) return
+  try {
+    const appData = app.getPath('appData')
+    const electronLnk = path.join(
+      appData,
+      'Microsoft',
+      'Windows',
+      'Start Menu',
+      'Programs',
+      'Electron.lnk',
+    )
+    if (!fs.existsSync(electronLnk)) return
+    const link = shell.readShortcutLink(electronLnk)
+    if (link.appUserModelId === appId) {
+      fs.unlinkSync(electronLnk)
+    }
+  } catch {
+    // Ignore transient lock or unreadable shortcut errors
+  }
+}
+
+/**
+ * Coalesces cleanup of Electron's dev-mode `Electron.lnk` shortly after a
+ * Windows Toast notification is shown.
+ */
+export function scheduleDevNotificationShortcutCleanup(appId = APP_USER_MODEL_ID): void {
+  if (process.platform !== 'win32' || app?.isPackaged) return
+  if (devShortcutCleanupTimer) {
+    clearTimeout(devShortcutCleanupTimer)
+  }
+  devShortcutCleanupTimer = setTimeout(() => {
+    devShortcutCleanupTimer = null
+    cleanupDevElectronStartMenuShortcut(appId)
+  }, 800)
+  devShortcutCleanupTimer.unref()
+}
+
+/**
  * Registers Windows HKCU AppUserModelId metadata (DisplayName, IconUri,
  * IconBackgroundColor) so Toast notifications and taskbar grouping resolve to
  * the custom brand name and icon even in unpackaged or dev runs.
  */
 export async function ensureWindowsAppUserModelRegistration(
-  appId: string,
-  displayName: string,
+  appId = APP_USER_MODEL_ID,
+  displayName = APP_DISPLAY_NAME,
 ): Promise<void> {
   if (process.platform !== 'win32') return
+  cleanupDevElectronStartMenuShortcut(appId)
   const regKey = `HKCU\\Software\\Classes\\AppUserModelId\\${appId}`
   const iconPath = resolveAppNotificationIconPath()
   const tasks = [

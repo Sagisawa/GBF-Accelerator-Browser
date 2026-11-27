@@ -12,7 +12,11 @@ import {
 } from 'electron'
 import type { TarouNotificationItem } from '@shared/tarouNotification'
 import type { WindowDockSide } from '@shared/types'
-import { resolveAppIconPath, resolveAppNotificationIconPath } from './appIcon'
+import {
+  resolveAppIconPath,
+  resolveAppNotificationIconPath,
+  scheduleDevNotificationShortcutCleanup,
+} from './appIcon'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 import type { WindowDockManager } from './windowDockManager'
@@ -627,6 +631,7 @@ export class ExtensionHostBridge {
         silent,
         ...(iconPath ? { icon: iconPath } : {}),
       }).show()
+      scheduleDevNotificationShortcutCleanup()
     }
   }
 

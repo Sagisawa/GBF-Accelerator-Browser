@@ -9,7 +9,11 @@ import {
   type SetProfileDockModeInput,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
-import { ensureWindowsAppUserModelRegistration } from './appIcon'
+import {
+  APP_DISPLAY_NAME,
+  APP_USER_MODEL_ID,
+  ensureWindowsAppUserModelRegistration,
+} from './appIcon'
 import { BookmarkManager } from './bookmarkManager'
 import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
@@ -19,9 +23,6 @@ import { ManagedProxyManager } from './managedProxyManager'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { TarouNotificationOverlay } from './tarouNotificationOverlay'
-
-const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
-const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
