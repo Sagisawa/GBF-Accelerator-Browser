@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { dialog, ipcMain, shell, type WebContents } from 'electron'
+import { dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
 import {
@@ -241,6 +241,135 @@ export class IpcBridge {
     })
     ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, (event) => {
       return this.resolveRuntime(event.sender)?.windowManager.copyCurrentUrl() ?? ''
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX?: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const layout = runtime.windowManager.getLayoutState()
+      const template: MenuItemConstructorOptions[] = [
+        {
+          label: '复制当前网址',
+          click: () => {
+            runtime.windowManager.copyCurrentUrl()
+          },
+        },
+        {
+          label: '窗口始终置顶',
+          type: 'checkbox',
+          checked: layout.alwaysOnTop,
+          click: () => {
+            runtime.windowManager.toggleAlwaysOnTop()
+          },
+        },
+        { type: 'separator' },
+        {
+          label: '显示 Mobage 左侧栏',
+          type: 'checkbox',
+          checked: layout.mobageBarVisible,
+          click: () => {
+            runtime.windowManager.toggleMobageBar()
+          },
+        },
+        {
+          label: '显示游戏右侧菜单',
+          type: 'checkbox',
+          checked: layout.gbfSubmenuVisible,
+          click: () => {
+            runtime.windowManager.toggleGbfSubmenu()
+          },
+        },
+      ]
+      runtime.windowManager.popupToolbarMenu(template, anchorX)
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX?: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const layout = runtime.windowManager.getLayoutState()
+      const profiles = this.profileManager.listProfiles()
+      const dockState = this.coordinator.getEffectiveDockState(runtime)
+
+      const template: MenuItemConstructorOptions[] = profiles.map((p) => {
+        if (p.id === layout.profileId) {
+          return {
+            label: `${p.name}（当前）`,
+            type: 'radio',
+            checked: true,
+            enabled: false,
+          }
+        }
+        return {
+          label: p.isRunning ? `${p.name}（聚焦窗口）` : `切换为 ${p.name}`,
+          click: () => {
+            if (p.isRunning) {
+              void this.coordinator.openProfile(p.id)
+            } else {
+              void this.coordinator.switchProfile(p.id, runtime)
+            }
+          },
+        }
+      })
+
+      const inactiveOthers = profiles.filter((p) => p.id !== layout.profileId && !p.isRunning)
+      if (inactiveOthers.length > 0) {
+        template.push(
+          { type: 'separator' },
+          {
+            label: '在新窗口打开',
+            submenu: inactiveOthers.map((p) => ({
+              label: p.name,
+              click: () => {
+                void this.coordinator.openProfile(p.id)
+              },
+            })),
+          },
+        )
+      }
+
+      if (layout.profileId !== 'default') {
+        const pid = layout.profileId
+        const currentSide: WindowDockSide =
+          dockState.placements[`profile:${pid}`]?.dockSide ??
+          dockState.placements[`profileWindow:${pid}`]?.dockSide ??
+          dockState.placements[pid]?.dockSide ??
+          dockState.profileWindowMode ??
+          'none'
+        const dockOptions: Array<{ value: WindowDockSide; label: string }> = [
+          { value: 'none', label: '自由' },
+          { value: 'left', label: '吸附左侧' },
+          { value: 'right', label: '吸附右侧' },
+        ]
+        template.push(
+          { type: 'separator' },
+          {
+            label: '窗口贴靠方向',
+            submenu: dockOptions.map((opt) => ({
+              label: opt.label,
+              type: 'radio',
+              checked: currentSide === opt.value,
+              click: () => {
+                this.coordinator.setProfileDockMode(
+                  { profileId: pid, dockSide: opt.value },
+                  runtime,
+                )
+              },
+            })),
+          },
+        )
+      }
+
+      template.push(
+        { type: 'separator' },
+        {
+          label: '管理多账号...',
+          click: () => {
+            runtime.windowManager.setActiveTab('accounts')
+          },
+        },
+      )
+
+      runtime.windowManager.popupToolbarMenu(template, anchorX)
     })
 
     // Companion Window

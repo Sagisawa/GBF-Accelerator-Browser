@@ -39,7 +39,6 @@ export default defineConfig({
           index: resolve(__dirname, 'src/renderer/index.html'),
           gestureOverlay: resolve(__dirname, 'src/renderer/gestureOverlay.html'),
           bookmarkOverlay: resolve(__dirname, 'src/renderer/bookmarkOverlay.html'),
-          topToolbar: resolve(__dirname, 'src/renderer/topToolbar.html'),
         },
       },
     },

@@ -176,7 +176,6 @@ export class ProfileRuntime {
     this.windowManager.setOnGestureCancel(() =>
       this.gestureManager.cancelActiveGesture(this.profileId),
     )
-    this.windowManager.setIsGestureActive(() => this.gestureManager.isTracking(this.profileId))
     this.windowManager.setOnOverlayBoundsChanged(() =>
       this.bookmarkManager.syncOverlay(this.profileId),
     )
@@ -330,10 +329,6 @@ export class ProfileRuntime {
 
   sendToShell(channel: string, payload: unknown): void {
     this.sendToMainWindow(channel, payload)
-    const toolbarWc = this.windowManager.getTopToolbarWebContents()
-    if (toolbarWc && !toolbarWc.isDestroyed()) {
-      toolbarWc.send(channel, payload)
-    }
   }
 
   hideForBossKey(muteOnHide: boolean): void {

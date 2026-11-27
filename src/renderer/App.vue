@@ -26,11 +26,17 @@ import BookmarksTab from './views/BookmarksTab.vue'
 import ExperimentalTab from './views/ExperimentalTab.vue'
 import SettingsTab from './views/SettingsTab.vue'
 import TarouHostPanel from './views/TarouHostPanel.vue'
+import TopToolbar from './views/TopToolbar.vue'
 
 const store = useShellStore()
 
 const effectiveRightWidth = computed(() => store.layout.rightWidth)
-const isCompactTabs = computed(() => effectiveRightWidth.value < 380)
+const hasTarouHeaderActions = computed(
+  () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
+)
+const isCompactTabs = computed(
+  () => effectiveRightWidth.value < (hasTarouHeaderActions.value ? 475 : 390),
+)
 
 const RIGHT_TABS: ReadonlyArray<{
   id: ActiveRightTab
@@ -56,9 +62,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full h-full flex bg-[#0a101c] overflow-hidden">
-    <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
-    <main class="relative flex-1 h-full flex items-center justify-center bg-[#0a101c] min-w-[320px] p-4">
+  <div class="w-full h-full flex flex-col bg-[#0a101c] overflow-hidden">
+    <!-- Integrated 34px Titlebar Toolbar -->
+    <TopToolbar />
+
+    <div class="flex-1 min-h-0 flex overflow-hidden">
+      <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
+      <main class="relative flex-1 h-full flex items-center justify-center bg-[#0a101c] min-w-[320px] p-4">
       <!-- Non-invasive gameLoadError recovery banner -->
       <div
         v-if="store.layout.gameLoadError"
@@ -223,6 +233,7 @@ onBeforeUnmount(() => {
         <SettingsTab v-else />
       </div>
     </aside>
+    </div>
 
     <!-- Single-screen Onboarding Card (unmounted once completed) -->
     <OnboardingOverlay v-if="store.appSettingsLoaded && !store.appSettings.onboardingCompleted" />

@@ -44,9 +44,7 @@ import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
 
 const LEFT_SIDEBAR_WIDTH = 0
-const TOP_TOOLBAR_HEIGHT = 36
-const TOP_REVEAL_ZONE_PX = 8
-const TOP_HIDE_THRESHOLD_PX = 46
+const TITLE_BAR_HEIGHT = 34
 const SPLITTER_WIDTH = 0
 const RIGHT_HEADER_HEIGHT = 44
 const MIN_RIGHT_WIDTH = 280
@@ -59,8 +57,12 @@ function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
 }
 
-function getToolbarBgForTheme(theme: AppTheme): string {
-  return theme === 'light' ? '#fafcff' : '#11192a'
+function getTitleBarOverlayForTheme(theme: AppTheme): Electron.TitleBarOverlayOptions {
+  return {
+    color: theme === 'light' ? '#fafcff' : '#11192a',
+    symbolColor: theme === 'light' ? '#334155' : '#cbd5e1',
+    height: TITLE_BAR_HEIGHT,
+  }
 }
 
 interface PersistedLayout {
@@ -115,9 +117,6 @@ export class WindowManager {
   private gameClipView: View | null = null
   private gameView: WebContentsView | null = null
   private tarouSidePanelView: WebContentsView | null = null
-  private topToolbarView: WebContentsView | null = null
-  private topToolbarVisible = false
-  private topToolbarWatchTimer: NodeJS.Timeout | null = null
   private readonly profileDataDir: string
   private readonly layoutPath: string
   private readonly preloadDir: string
@@ -161,7 +160,6 @@ export class WindowManager {
   private onBeforeSidePanelExpand?: () => void
   private onShouldSuppressContextMenu?: () => boolean
   private onGestureCancel?: () => void
-  private isGestureActiveCb?: () => boolean
   private onOverlayBoundsChanged?: () => void
   private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
   private onGameInputFocusReset?: () => void
@@ -210,10 +208,6 @@ export class WindowManager {
 
   setOnGestureCancel(cb: () => void): void {
     this.onGestureCancel = cb
-  }
-
-  setIsGestureActive(cb: () => boolean): void {
-    this.isGestureActiveCb = cb
   }
 
   setOnOverlayBoundsChanged(cb: () => void): void {
@@ -365,11 +359,6 @@ export class WindowManager {
     return this.gameView
   }
 
-  getTopToolbarWebContents(): WebContents | null {
-    const wc = this.topToolbarView?.webContents
-    return wc && !wc.isDestroyed() ? wc : null
-  }
-
   getTarouSidePanelWebContents(): WebContents | null {
     const wc = this.tarouSidePanelView?.webContents
     return wc && !wc.isDestroyed() ? wc : null
@@ -377,9 +366,6 @@ export class WindowManager {
 
   ownsWebContents(wc: WebContents): boolean {
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents === wc) {
-      return true
-    }
-    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed() && this.topToolbarView.webContents === wc) {
       return true
     }
     if (this.gameView && !this.gameView.webContents.isDestroyed() && this.gameView.webContents === wc) {
@@ -514,9 +500,6 @@ export class WindowManager {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
     }
-    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
-      this.topToolbarView.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
-    }
   }
 
   syncOverlaysAlwaysOnTop(): void {
@@ -534,7 +517,6 @@ export class WindowManager {
     this.onboardingActive = next
     if (next) {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
     }
     this.syncCenterSlotVisibility()
     if (!next) {
@@ -549,9 +531,9 @@ export class WindowManager {
     this.theme = next
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.setBackgroundColor(getWindowBgForTheme(next))
-    }
-    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
-      this.topToolbarView.setBackgroundColor(getToolbarBgForTheme(next))
+      if (process.platform !== 'darwin' && typeof this.mainWindow.setTitleBarOverlay === 'function') {
+        this.mainWindow.setTitleBarOverlay(getTitleBarOverlayForTheme(next))
+      }
     }
   }
 
@@ -600,7 +582,6 @@ export class WindowManager {
     }
 
     this.onGestureCancel?.()
-    this.hideTopToolbar()
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
       this.mainWindow.hide()
     }
@@ -652,10 +633,6 @@ export class WindowManager {
   }
 
   dispose(): void {
-    if (this.topToolbarWatchTimer) {
-      clearInterval(this.topToolbarWatchTimer)
-      this.topToolbarWatchTimer = null
-    }
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
       this.resizeSettleTimer = null
@@ -666,130 +643,18 @@ export class WindowManager {
     }
   }
 
-  private attachTopHoverListener(wc: WebContents): void {
-    wc.on('input-event', (_e, inputEvent) => {
-      if (inputEvent.type === 'mouseMove' || inputEvent.type === 'mouseEnter') {
-        this.handleTopHoverCheck()
-      }
-    })
-  }
-
-  private handleTopHoverCheck(): void {
-    if (
-      !this.mainWindow ||
-      this.mainWindow.isDestroyed() ||
-      this.mainWindow.isMinimized() ||
-      this.isDragging ||
-      this.onboardingActive ||
-      this.isGestureActiveCb?.()
-    ) {
-      return
-    }
-    const cursor = screen.getCursorScreenPoint()
-    const content = this.mainWindow.getContentBounds()
-    const localX = cursor.x - content.x
-    const localY = cursor.y - content.y
-    if (localX >= 0 && localX <= content.width && localY >= 0 && localY <= TOP_REVEAL_ZONE_PX) {
-      this.showTopToolbar()
-    }
-  }
-
-  private ensureTopToolbarZOrder(): void {
-    if (!this.mainWindow || this.mainWindow.isDestroyed() || !this.topToolbarView) return
-    try {
-      this.mainWindow.contentView.addChildView(this.topToolbarView)
-    } catch {
-      // Ignore view reordering error
-    }
-  }
-
-  private mountTopToolbarView(): void {
-    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.topToolbarView) return
-    const view = new WebContentsView({
-      webPreferences: {
-        preload: path.join(this.preloadDir, 'shellPreload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-    view.setBackgroundColor(getToolbarBgForTheme(this.theme))
-    view.setVisible(false)
-    this.mainWindow.contentView.addChildView(view)
-    const [contentWidth] = this.mainWindow.getContentSize()
-    view.setBounds({ x: 0, y: 0, width: Math.max(1, contentWidth), height: TOP_TOOLBAR_HEIGHT })
-
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL
-    if (rendererUrl) {
-      const toolbarUrl = new URL('topToolbar.html', rendererUrl).toString()
-      void view.webContents.loadURL(toolbarUrl)
-    } else {
-      void view.webContents.loadFile(path.join(this.rendererDir, 'topToolbar.html'))
-    }
-
-    view.webContents.on('destroyed', () => {
-      if (this.topToolbarView === view) {
-        this.topToolbarView = null
-        this.hideTopToolbar()
-      }
-    })
-
-    this.topToolbarView = view
-  }
-
-  private showTopToolbar(): void {
+  popupToolbarMenu(template: MenuItemConstructorOptions[], anchorX?: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    if (!this.topToolbarView || this.topToolbarView.webContents.isDestroyed()) return
-
     const [contentWidth] = this.mainWindow.getContentSize()
-    this.topToolbarView.setBounds({
-      x: 0,
-      y: 0,
-      width: Math.max(1, contentWidth),
-      height: TOP_TOOLBAR_HEIGHT,
+    const clampedX =
+      typeof anchorX === 'number' && Number.isFinite(anchorX)
+        ? Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
+        : undefined
+    const menu = Menu.buildFromTemplate(template)
+    menu.popup({
+      window: this.mainWindow,
+      ...(clampedX !== undefined ? { x: clampedX, y: TITLE_BAR_HEIGHT } : {}),
     })
-
-    if (!this.topToolbarVisible) {
-      this.topToolbarVisible = true
-      this.ensureTopToolbarZOrder()
-      this.topToolbarView.setVisible(true)
-      this.startTopToolbarWatch()
-    }
-  }
-
-  private startTopToolbarWatch(): void {
-    if (this.topToolbarWatchTimer) return
-    this.topToolbarWatchTimer = setInterval(() => {
-      if (!this.topToolbarVisible || !this.mainWindow || this.mainWindow.isDestroyed()) {
-        this.hideTopToolbar()
-        return
-      }
-      if (this.mainWindow.isMinimized() || this.isDragging || this.isGestureActiveCb?.()) {
-        this.hideTopToolbar()
-        return
-      }
-      const cursor = screen.getCursorScreenPoint()
-      const content = this.mainWindow.getContentBounds()
-      const localX = cursor.x - content.x
-      const localY = cursor.y - content.y
-      const insideToolbarZone =
-        localX >= 0 && localX <= content.width && localY >= 0 && localY <= TOP_HIDE_THRESHOLD_PX
-
-      if (!insideToolbarZone) {
-        this.hideTopToolbar()
-      }
-    }, 75)
-  }
-
-  hideTopToolbar(): void {
-    if (this.topToolbarWatchTimer) {
-      clearInterval(this.topToolbarWatchTimer)
-      this.topToolbarWatchTimer = null
-    }
-    this.topToolbarVisible = false
-    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
-      this.topToolbarView.setVisible(false)
-    }
   }
 
   createWindows(): { mainWindow: BrowserWindow; gameView: WebContentsView } {
@@ -825,6 +690,10 @@ export class WindowManager {
       minHeight: 640,
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
+      titleBarStyle: 'hidden',
+      ...(process.platform !== 'darwin'
+        ? { titleBarOverlay: getTitleBarOverlayForTheme(this.theme) }
+        : {}),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(this.preloadDir, 'shellPreload.js'),
@@ -873,17 +742,14 @@ export class WindowManager {
     })
     mainWindow.on('minimize', () => {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('hide', () => {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('close', () => {
@@ -896,7 +762,6 @@ export class WindowManager {
     })
     mainWindow.on('closed', () => {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
       this.dispose()
     })
@@ -907,8 +772,6 @@ export class WindowManager {
       }
     })
 
-    this.attachTopHoverListener(mainWindow.webContents)
-
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
       void mainWindow.loadURL(rendererUrl)
@@ -917,7 +780,6 @@ export class WindowManager {
     }
 
     const gameView = this.mountGameView(DEFAULT_GAME_URL)
-    this.mountTopToolbarView()
     this.syncCenterSlotVisibility()
     return { mainWindow, gameView }
   }
@@ -963,8 +825,6 @@ export class WindowManager {
     })
     panelView.setBackgroundColor('#0f1623')
     this.mainWindow.contentView.addChildView(panelView)
-    this.ensureTopToolbarZOrder()
-    this.attachTopHoverListener(panelView.webContents)
     this.tarouSidePanelView = panelView
     this.tarouSidePanelUrl = sidePanelUrl
 
@@ -1127,8 +987,6 @@ export class WindowManager {
     wc.setAudioMuted(this.isMuted)
     wc.setZoomFactor(this.gameZoomFactor)
     this.configureWindowOpenHandler(wc)
-    this.attachTopHoverListener(wc)
-    this.ensureTopToolbarZOrder()
 
     wc.on('before-input-event', (event, input) => {
       if (this.handleGameZoomKeyInput(input)) {
@@ -1414,7 +1272,6 @@ export class WindowManager {
     this.isDragging = dragging
     if (dragging) {
       this.onGestureCancel?.()
-      this.hideTopToolbar()
     }
     this.syncCenterSlotVisibility()
     if (!dragging) {
@@ -1603,6 +1460,7 @@ export class WindowManager {
       const layout = computeGameViewportLayout({
         contentWidth,
         contentHeight,
+        topBarHeight: TITLE_BAR_HEIGHT,
         leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
         rightWidth: this.rightWidth,
         rightCollapsed: this.rightCollapsed,
@@ -1713,6 +1571,7 @@ export class WindowManager {
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
+      topBarHeight: TITLE_BAR_HEIGHT,
       leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
       rightWidth: this.rightWidth,
       rightCollapsed: this.rightCollapsed,
@@ -1752,9 +1611,9 @@ export class WindowManager {
         this.tarouSidePanelView.setVisible(true)
         this.tarouSidePanelView.setBounds({
           x: Math.max(0, contentWidth - layout.effectiveRightWidth),
-          y: RIGHT_HEADER_HEIGHT,
+          y: TITLE_BAR_HEIGHT + RIGHT_HEADER_HEIGHT,
           width: layout.effectiveRightWidth,
-          height: Math.max(0, contentHeight - RIGHT_HEADER_HEIGHT),
+          height: Math.max(0, contentHeight - TITLE_BAR_HEIGHT - RIGHT_HEADER_HEIGHT),
         })
       } else {
         this.tarouSidePanelView.setVisible(false)
@@ -1762,15 +1621,6 @@ export class WindowManager {
     }
 
     this.syncCenterSlotVisibility()
-
-    if (this.topToolbarVisible && this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
-      this.topToolbarView.setBounds({
-        x: 0,
-        y: 0,
-        width: Math.max(1, contentWidth),
-        height: TOP_TOOLBAR_HEIGHT,
-      })
-    }
 
     this.onOverlayBoundsChanged?.()
   }

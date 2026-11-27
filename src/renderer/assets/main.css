@@ -178,10 +178,17 @@
   }
 
   .top-chrome-bar {
-    background: var(--glass-sheen), var(--glass-bg-solid);
+    background-color: var(--glass-bg-solid);
     border-bottom: 1px solid var(--hairline);
-    box-shadow: inset 0 1px 0 var(--glass-highlight);
     color: var(--text-primary);
+  }
+
+  .titlebar-drag {
+    -webkit-app-region: drag;
+  }
+
+  .titlebar-no-drag {
+    -webkit-app-region: no-drag;
   }
 
   .liquid-pill {

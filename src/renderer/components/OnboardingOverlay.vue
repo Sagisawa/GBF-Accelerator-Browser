@@ -151,7 +151,7 @@ async function skipOnboardingOnly(): Promise<void> {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-4"
+    class="fixed inset-x-0 bottom-0 top-[34px] z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-4"
   >
     <div
       class="w-full max-w-[600px] max-h-[calc(100vh-32px)] overflow-y-auto liquid-glass rounded-[20px] p-5 flex flex-col gap-4 text-xs text-label-primary animate-modal-in"
