@@ -1,0 +1,260 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  Notification: {
+    isSupported: () => false,
+  },
+}))
+
+import { encodeWsTextFrame, ExtensionHostBridge } from '@main/extensionHostBridge'
+import {
+  cleanStagedDirectorySafely,
+  stageTarouExtension,
+  validateTarouDir,
+} from '@main/tarouExtensionHost'
+
+const tempDirs: string[] = []
+const activeBridges: ExtensionHostBridge[] = []
+
+afterEach(async () => {
+  while (activeBridges.length > 0) {
+    await activeBridges.pop()!.stop()
+  }
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+function makeSyntheticTarouSource(baseDir: string): string {
+  const srcDir = path.join(baseDir, 'source-tarou')
+  fs.mkdirSync(path.join(srcDir, 'assets'), { recursive: true })
+  fs.mkdirSync(path.join(srcDir, 'src', 'views', 'sidePanel'), { recursive: true })
+  fs.writeFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'IMPORTANT_SOURCE_ASSET')
+  fs.writeFileSync(path.join(srcDir, 'background.js'), 'console.log("bg");')
+  fs.writeFileSync(path.join(srcDir, 'inject.js'), 'console.log("inject");')
+  fs.writeFileSync(
+    path.join(srcDir, 'src', 'views', 'sidePanel', 'main.html'),
+    '<!doctype html><html><head><title>Tarou</title></head><body><div id="app"></div></body></html>',
+  )
+  fs.writeFileSync(
+    path.join(srcDir, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Tarou',
+      version: '4.0.6',
+      permissions: ['storage', 'tabs', 'notifications', 'debugger', 'contextMenus', 'sidePanel'],
+      host_permissions: ['*://*.granbluefantasy.jp/*'],
+      background: { service_worker: 'background.js', type: 'module' },
+    }),
+  )
+  return srcDir
+}
+
+function decodeFirstWsServerTextFrame(buf: Buffer): string {
+  const opcode = buf[0] & 0x0f
+  expect(opcode).toBe(0x1)
+  let len = buf[1] & 0x7f
+  let offset = 2
+  if (len === 126) {
+    len = buf.readUInt16BE(2)
+    offset = 4
+  } else if (len === 127) {
+    len = Number(buf.readBigUInt64BE(2))
+    offset = 10
+  }
+  return buf.subarray(offset, offset + len).toString('utf8')
+}
+
+describe('Tarou extension staging & non-destructive junction cleanup', () => {
+  it('validates MV3 manifest directories accurately', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-val-'))
+    tempDirs.push(tmp)
+
+    expect(validateTarouDir(tmp).valid).toBe(false)
+    const validDir = makeSyntheticTarouSource(tmp)
+    expect(validateTarouDir(validDir)).toEqual({
+      valid: true,
+      name: 'Tarou',
+      version: '4.0.6',
+      error: null,
+    })
+  })
+
+  it('stages sanitized manifest + shim HTML and never deletes source assets on re-staging', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-stage-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(tmp)
+    const stagedDir = path.join(tmp, 'staged')
+
+    stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 19999,
+      bridgeToken: 'tok-123',
+      initialGameTabId: 42,
+    })
+
+    const stagedManifest = JSON.parse(
+      fs.readFileSync(path.join(stagedDir, 'manifest.json'), 'utf8'),
+    ) as { permissions: string[]; host_permissions: string[] }
+    expect(stagedManifest.permissions).toEqual(['storage', 'tabs'])
+    expect(stagedManifest.host_permissions).toContain('http://127.0.0.1/*')
+
+    const stagedBg = fs.readFileSync(path.join(stagedDir, 'background.js'), 'utf8')
+    expect(stagedBg).toContain("import './electron_shim.js'")
+    expect(stagedBg).toContain("import './background_orig.js'")
+
+    const stagedHtml = fs.readFileSync(
+      path.join(stagedDir, 'src', 'views', 'sidePanel', 'main.html'),
+      'utf8',
+    )
+    expect(stagedHtml).toContain('<script src="/electron_shim.js"></script>')
+
+    // Re-stage & clean staged directory multiple times; source assets/keep.txt MUST remain intact
+    stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 20000,
+      bridgeToken: 'tok-456',
+      initialGameTabId: 43,
+    })
+    cleanStagedDirectorySafely(stagedDir)
+
+    expect(fs.existsSync(stagedDir)).toBe(false)
+    expect(fs.readFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'utf8')).toBe(
+      'IMPORTANT_SOURCE_ASSET',
+    )
+  })
+})
+
+describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
+  it('enforces auth token and serves runtime.getContexts / tabs.query / debugger.getTargets', async () => {
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 77,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/#raid_multi/123',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({
+        mounted: true,
+        url: 'chrome-extension://abcdef/src/views/sidePanel/main.html',
+      }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    bridge.setExtensionMeta('chrome-extension://abcdef/')
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const unauth = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'tabs.query', args: [{}] }),
+    })
+    expect(unauth.status).toBe(401)
+
+    const contextsRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({ method: 'runtime.getContexts', args: [{}] }),
+    })
+    const contextsJson = (await contextsRes.json()) as {
+      ok: boolean
+      result: Array<{ contextType: string; documentUrl: string }>
+    }
+    expect(contextsJson.ok).toBe(true)
+    expect(contextsJson.result[0].contextType).toBe('SIDE_PANEL')
+    expect(contextsJson.result[0].documentUrl).toContain('src/views/sidePanel/main.html')
+
+    const tabsRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({ method: 'tabs.query', args: [{ active: true }] }),
+    })
+    const tabsJson = (await tabsRes.json()) as { ok: boolean; result: Array<{ id: number }> }
+    expect(tabsJson.result[0].id).toBe(77)
+
+    const missingTabRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({ method: 'tabs.get', args: [9999] }),
+    })
+    const missingTabJson = (await missingTabRes.json()) as { ok: boolean; error: string }
+    expect(missingTabJson.ok).toBe(false)
+  })
+
+  it('encodes RFC 6455 frames up to >65535 bytes and broadcasts over WebSocket', async () => {
+    const bigPayload = 'x'.repeat(70_000)
+    const bigFrame = encodeWsTextFrame(bigPayload)
+    expect(decodeFirstWsServerTextFrame(bigFrame)).toBe(bigPayload)
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 88, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const wsKey = crypto.randomBytes(16).toString('base64')
+    const received = await new Promise<string>((resolve, reject) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
+        sock.write(
+          [
+            `GET /ws?token=${encodeURIComponent(token)} HTTP/1.1`,
+            `Host: 127.0.0.1:${port}`,
+            'Upgrade: websocket',
+            'Connection: Upgrade',
+            `Sec-WebSocket-Key: ${wsKey}`,
+            'Sec-WebSocket-Version: 13',
+            '\r\n',
+          ].join('\r\n'),
+        )
+      })
+      let upgraded = false
+      let acc = Buffer.alloc(0)
+      sock.on('data', (chunk) => {
+        acc = Buffer.concat([acc, chunk])
+        if (!upgraded) {
+          const idx = acc.indexOf('\r\n\r\n')
+          if (idx === -1) return
+          const headerText = acc.subarray(0, idx).toString('utf8')
+          expect(headerText).toContain('101 Switching Protocols')
+          upgraded = true
+          acc = acc.subarray(idx + 4)
+          bridge.broadcastEvent({
+            type: 'debugger.onEvent',
+            method: 'Network.webSocketFrameReceived',
+            params: { response: { payloadData: '42["raid",{"ok":true}]' } },
+          })
+        }
+        if (upgraded && acc.length >= 2) {
+          const text = decodeFirstWsServerTextFrame(acc)
+          sock.destroy()
+          resolve(text)
+        }
+      })
+      sock.on('error', reject)
+    })
+
+    const parsed = JSON.parse(received) as { type: string; params: { response: { payloadData: string } } }
+    expect(parsed.type).toBe('debugger.onEvent')
+    expect(parsed.params.response.payloadData).toBe('42["raid",{"ok":true}]')
+  })
+})

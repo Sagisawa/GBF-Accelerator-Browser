@@ -1,0 +1,994 @@
+import crypto from 'node:crypto'
+import http from 'node:http'
+import type { Socket } from 'node:net'
+import { Notification, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+
+export interface TarouContextMenuItem {
+  id: string
+  title: string
+  contexts: string[]
+}
+
+export interface BridgeHostAdapter {
+  getMainWindow(): BrowserWindow | null
+  getGameSession(): Session
+  getGameWebContents(): WebContents | null
+  getGameTabInfo(): { id: number; windowId: number; url: string; title: string }
+  navigateGame(url: string): void
+  getSidePanelInfo(): { mounted: boolean; url: string | null }
+  openSidePanel(): void
+  playAudioInExtension(audioUrl: string): void
+  onBadgeChanged?(badgeText: string): void
+  onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
+}
+
+interface PopupWindowEntry {
+  win: BrowserWindow
+  metaUrl: string
+}
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
+const MAX_RESOURCE_BUFFER_BYTES = 4 * 1024 * 1024
+
+export function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
+  const len = payload.length
+  let header: Buffer
+  if (len < 126) {
+    header = Buffer.alloc(2)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = len
+  } else if (len <= 0xffff) {
+    header = Buffer.alloc(4)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = 126
+    header.writeUInt16BE(len, 2)
+  } else {
+    header = Buffer.alloc(10)
+    header[0] = 0x80 | (opcode & 0x0f)
+    header[1] = 127
+    header.writeBigUInt64BE(BigInt(len), 2)
+  }
+  return Buffer.concat([header, payload])
+}
+
+export function encodeWsTextFrame(text: string): Buffer {
+  return encodeWsFrame(0x1, Buffer.from(text, 'utf8'))
+}
+
+function matchesChromeUrlPattern(targetUrl: string, pattern: string): boolean {
+  if (!pattern || pattern === '<all_urls>') return true
+  if (pattern === '*://*.granbluefantasy.jp/*' || pattern === '*://gbf.game.mbga.jp/*') {
+    try {
+      const u = new URL(targetUrl)
+      if (pattern.includes('granbluefantasy.jp')) {
+        return u.hostname === 'granbluefantasy.jp' || u.hostname.endsWith('.granbluefantasy.jp')
+      }
+      return u.hostname === 'gbf.game.mbga.jp'
+    } catch {
+      return false
+    }
+  }
+  const escaped = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*:\\\/\\\//g, 'https?://')
+    .replace(/\\\.\*/g, '\\.[^/]+')
+    .replace(/\*/g, '.*')
+  try {
+    return new RegExp(`^${escaped}$`, 'i').test(targetUrl)
+  } catch {
+    return false
+  }
+}
+
+export class ExtensionHostBridge {
+  private readonly adapter: BridgeHostAdapter
+  private readonly token: string
+  private server: http.Server | null = null
+  private port = 0
+  private extBaseUrl = ''
+  private extOrigin = ''
+  private badgeText = ''
+  private menuItems = new Map<string, TarouContextMenuItem>()
+  private popupWindows = new Map<number, PopupWindowEntry>()
+  private wsClients = new Set<Socket>()
+  private heartbeatTimer: NodeJS.Timeout | null = null
+  private wiredGameWebContents = new WeakSet<WebContents>()
+  private logicalDebuggerAttached = false
+
+  constructor(adapter: BridgeHostAdapter) {
+    this.adapter = adapter
+    this.token = crypto.randomBytes(24).toString('hex')
+  }
+
+  getPort(): number {
+    return this.port
+  }
+
+  getToken(): string {
+    return this.token
+  }
+
+  getBadgeText(): string {
+    return this.badgeText
+  }
+
+  getContextMenuItems(): TarouContextMenuItem[] {
+    return Array.from(this.menuItems.values())
+  }
+
+  setExtensionMeta(extUrl: string | null): void {
+    if (!extUrl) {
+      this.extBaseUrl = ''
+      this.extOrigin = ''
+      return
+    }
+    this.extBaseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
+    this.extOrigin = new URL(this.extBaseUrl).origin
+  }
+
+  async start(): Promise<{ port: number; token: string }> {
+    if (this.server) {
+      return { port: this.port, token: this.token }
+    }
+
+    const server = http.createServer((req, res) => {
+      void this.handleHttpRequest(req, res)
+    })
+
+    server.on('upgrade', (req, socket) => {
+      this.handleWsUpgrade(req, socket as Socket)
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') {
+      throw new Error('ExtensionHostBridge failed to bind TCP port')
+    }
+    this.server = server
+    this.port = addr.port
+
+    this.heartbeatTimer = setInterval(() => {
+      this.broadcastEvent({ type: 'ping', ts: Date.now() })
+    }, 20_000)
+
+    return { port: this.port, token: this.token }
+  }
+
+  async stop(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+    for (const sock of this.wsClients) {
+      try {
+        sock.destroy()
+      } catch {
+        // Ignore teardown error
+      }
+    }
+    this.wsClients.clear()
+    this.closeAllPopups()
+
+    if (this.server) {
+      const srv = this.server
+      this.server = null
+      this.port = 0
+      await new Promise<void>((resolve) => srv.close(() => resolve()))
+    }
+  }
+
+  closeAllPopups(): void {
+    for (const entry of this.popupWindows.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.close()
+      }
+    }
+    this.popupWindows.clear()
+  }
+
+  clearExtensionRegistrationState(): void {
+    this.menuItems.clear()
+    this.badgeText = ''
+    this.logicalDebuggerAttached = false
+    this.adapter.onContextMenuItemsChanged?.([])
+    this.adapter.onBadgeChanged?.('')
+  }
+
+  attachToGameWebContents(wc: WebContents): void {
+    if (wc.isDestroyed() || this.wiredGameWebContents.has(wc)) return
+    this.wiredGameWebContents.add(wc)
+
+    const dbg = wc.debugger
+    dbg.on('message', (_event, method, params) => {
+      if (!this.logicalDebuggerAttached) return
+      if (method === 'Network.webSocketFrameReceived') {
+        const gameTab = this.adapter.getGameTabInfo()
+        this.broadcastEvent({
+          type: 'debugger.onEvent',
+          source: { tabId: gameTab.id },
+          method,
+          params,
+        })
+      }
+    })
+
+    dbg.on('detach', (_event, reason) => {
+      this.logicalDebuggerAttached = false
+      const gameTab = this.adapter.getGameTabInfo()
+      this.broadcastEvent({
+        type: 'debugger.onDetach',
+        source: { tabId: gameTab.id },
+        reason,
+      })
+    })
+
+    const emitTabUpdated = (url: string) => {
+      const gameTab = this.adapter.getGameTabInfo()
+      this.broadcastEvent({
+        type: 'tabs.onUpdated',
+        tabId: gameTab.id,
+        changeInfo: { status: 'complete', url },
+        tab: gameTab,
+      })
+    }
+
+    wc.on('did-navigate', (_e, url) => emitTabUpdated(url))
+    wc.on('did-navigate-in-page', (_e, url) => emitTabUpdated(url))
+
+    // Wire native CDP Network listener immediately if already logically attached or on demand
+    void this.ensureCdpAttached(wc).catch(() => {})
+  }
+
+  dispatchContextMenuClick(menuItemId: string, extra?: { srcUrl?: string; pageUrl?: string }): void {
+    const gameTab = this.adapter.getGameTabInfo()
+    this.broadcastEvent({
+      type: 'contextMenus.onClicked',
+      info: {
+        menuItemId,
+        srcUrl: extra?.srcUrl,
+        pageUrl: extra?.pageUrl || gameTab.url,
+      },
+      tab: gameTab,
+    })
+  }
+
+  dispatchActionClicked(): void {
+    const gameTab = this.adapter.getGameTabInfo()
+    this.broadcastEvent({
+      type: 'action.onClicked',
+      tab: gameTab,
+    })
+  }
+
+  openExtensionPopup(pathAndQuery: string): { id: number; url: string } {
+    const normalizedPath = pathAndQuery.startsWith('/') ? pathAndQuery.slice(1) : pathAndQuery
+    const fullUrl =
+      normalizedPath.startsWith('http://') ||
+      normalizedPath.startsWith('https://') ||
+      normalizedPath.startsWith('chrome-extension://')
+        ? normalizedPath
+        : `${this.extBaseUrl}${normalizedPath}`
+
+    const key = this.extractPopupKey(fullUrl)
+    const size = this.getPopupDefaultBounds(key)
+
+    // Reuse existing popup if same key (e.g. WindowPanel or ArtifactBox)
+    for (const [id, entry] of this.popupWindows.entries()) {
+      if (!entry.win.isDestroyed() && this.extractPopupKey(entry.metaUrl) === key) {
+        entry.win.show()
+        entry.win.focus()
+        return { id, url: entry.metaUrl }
+      }
+    }
+
+    const { BrowserWindow } = require('electron') as typeof import('electron')
+    const win = new BrowserWindow({
+      width: size.width,
+      height: size.height,
+      x: size.left,
+      y: size.top,
+      autoHideMenuBar: true,
+      backgroundColor: '#0b0f17',
+      title: 'Tarou',
+      webPreferences: {
+        session: this.adapter.getGameSession(),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+
+    const winId = win.id
+    this.popupWindows.set(winId, { win, metaUrl: fullUrl })
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (!isAllowedPopupUrl(url)) {
+        return { action: 'deny' }
+      }
+      try {
+        const parsed = new URL(url)
+        if (isGBFGameApiHost(parsed.hostname)) {
+          this.adapter.navigateGame(url)
+          this.adapter.getMainWindow()?.focus()
+          return { action: 'deny' }
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+      return { action: 'allow' }
+    })
+
+    const emitBounds = () => {
+      if (win.isDestroyed()) return
+      const b = win.getBounds()
+      this.broadcastEvent({
+        type: 'windows.onBoundsChanged',
+        window: {
+          id: winId,
+          left: b.x,
+          top: b.y,
+          width: b.width,
+          height: b.height,
+          focused: win.isFocused(),
+          type: 'popup',
+        },
+      })
+    }
+
+    win.on('moved', emitBounds)
+    win.on('resized', emitBounds)
+    win.on('closed', () => {
+      const closedWcId = !win.isDestroyed() ? win.webContents.id : undefined
+      this.popupWindows.delete(winId)
+      if (closedWcId !== undefined) {
+        this.broadcastEvent({ type: 'tabs.onRemoved', tabId: closedWcId })
+      }
+    })
+
+    void win.loadURL(fullUrl)
+    return { id: winId, url: fullUrl }
+  }
+
+  broadcastEvent(eventPayload: Record<string, unknown>): void {
+    if (this.wsClients.size === 0) return
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+    for (const sock of this.wsClients) {
+      if (sock.destroyed) {
+        this.wsClients.delete(sock)
+        continue
+      }
+      try {
+        sock.write(frame)
+      } catch {
+        this.wsClients.delete(sock)
+      }
+    }
+  }
+
+  private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Bridge-Token')
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
+    const tokenHeader = req.headers['x-bridge-token']
+    if (tokenHeader !== this.token) {
+      res.writeHead(401, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+      return
+    }
+
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method !== 'POST' || url.pathname !== '/rpc') {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'Not found' }))
+      return
+    }
+
+    try {
+      const bodyStr = await this.readBody(req)
+      const parsed = JSON.parse(bodyStr || '{}') as {
+        method?: string
+        args?: unknown[]
+        senderHref?: string
+      }
+      const result = await this.dispatchRpc(
+        parsed.method ?? '',
+        Array.isArray(parsed.args) ? parsed.args : [],
+        parsed.senderHref ?? '',
+      )
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, result }))
+    } catch (err) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  private handleWsUpgrade(req: http.IncomingMessage, socket: Socket): void {
+    const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const key = req.headers['sec-websocket-key']
+    if (reqUrl.searchParams.get('token') !== this.token || typeof key !== 'string') {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      socket.destroy()
+      return
+    }
+
+    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        '\r\n',
+      ].join('\r\n'),
+    )
+
+    this.wsClients.add(socket)
+    let buf = Buffer.alloc(0)
+
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk])
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f
+        const masked = (buf[1] & 0x80) !== 0
+        let payloadLen = buf[1] & 0x7f
+        let offset = 2
+        if (payloadLen === 126) {
+          if (buf.length < 4) return
+          payloadLen = buf.readUInt16BE(2)
+          offset = 4
+        } else if (payloadLen === 127) {
+          if (buf.length < 10) return
+          payloadLen = Number(buf.readBigUInt64BE(2))
+          offset = 10
+        }
+        const maskLen = masked ? 4 : 0
+        if (buf.length < offset + maskLen + payloadLen) return
+        const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen))
+        if (masked) {
+          const mask = buf.subarray(offset, offset + 4)
+          for (let i = 0; i < payload.length; i++) {
+            payload[i] ^= mask[i % 4]
+          }
+        }
+        buf = buf.subarray(offset + maskLen + payloadLen)
+
+        if (opcode === 0x8) {
+          socket.destroy()
+          return
+        }
+        if (opcode === 0x9) {
+          socket.write(encodeWsFrame(0xA, payload))
+        }
+      }
+    })
+
+    const cleanup = () => {
+      this.wsClients.delete(socket)
+    }
+    socket.on('close', cleanup)
+    socket.on('error', cleanup)
+  }
+
+  private readBody(req: http.IncomingMessage): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = []
+      let total = 0
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length
+        if (total > 2 * 1024 * 1024) {
+          reject(new Error('RPC body too large'))
+          req.destroy()
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      req.on('error', reject)
+    })
+  }
+
+  private async ensureCdpAttached(wc: WebContents): Promise<void> {
+    if (wc.isDestroyed()) throw new Error('Game webContents destroyed')
+    const dbg = wc.debugger
+    if (!dbg.isAttached()) {
+      dbg.attach('1.3')
+    }
+    await dbg.sendCommand('Network.enable', {
+      maxTotalBufferSize: MAX_FRAME_LOG_BYTES,
+      maxResourceBufferSize: MAX_RESOURCE_BUFFER_BYTES,
+      maxPostDataSize: 65536,
+    })
+  }
+
+  private async dispatchRpc(
+    method: string,
+    args: unknown[],
+    senderHref: string,
+  ): Promise<unknown> {
+    const gameTab = this.adapter.getGameTabInfo()
+
+    switch (method) {
+      case 'runtime.getContexts': {
+        const contexts: Array<Record<string, unknown>> = []
+        const side = this.adapter.getSidePanelInfo()
+        if (side.mounted && side.url) {
+          contexts.push({
+            contextType: 'SIDE_PANEL',
+            contextId: 'tarou-side-panel',
+            documentUrl: side.url,
+            documentOrigin: this.extOrigin,
+            tabId: -1,
+          })
+        }
+        for (const entry of this.popupWindows.values()) {
+          if (entry.win.isDestroyed()) continue
+          contexts.push({
+            contextType: 'TAB',
+            contextId: `popup-${entry.win.id}`,
+            documentUrl: entry.win.webContents.getURL() || entry.metaUrl,
+            documentOrigin: this.extOrigin,
+            tabId: entry.win.webContents.id,
+            windowId: entry.win.id,
+          })
+        }
+        return contexts
+      }
+
+      case 'tabs.query': {
+        const q = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          url?: string | string[]
+          active?: boolean
+          currentWindow?: boolean
+        }
+        const candidates = [
+          {
+            id: gameTab.id,
+            windowId: gameTab.windowId,
+            active: true,
+            currentWindow: true,
+            url: gameTab.url,
+            title: gameTab.title,
+          },
+        ]
+        if (!q.url) return candidates
+        const patterns = Array.isArray(q.url) ? q.url : [q.url]
+        const filtered = candidates.filter((t) => patterns.some((p) => matchesChromeUrlPattern(t.url, p)))
+        return filtered.length > 0 ? filtered : candidates
+      }
+
+      case 'tabs.get': {
+        const tabId = Number(args[0] ?? 0)
+        if (tabId === gameTab.id) {
+          return {
+            id: gameTab.id,
+            windowId: gameTab.windowId,
+            active: true,
+            url: gameTab.url,
+            title: gameTab.title,
+          }
+        }
+        for (const entry of this.popupWindows.values()) {
+          if (!entry.win.isDestroyed() && entry.win.webContents.id === tabId) {
+            return {
+              id: tabId,
+              windowId: entry.win.id,
+              active: true,
+              url: entry.win.webContents.getURL() || entry.metaUrl,
+              title: entry.win.getTitle(),
+            }
+          }
+        }
+        throw new Error(`No tab with id: ${tabId}`)
+      }
+
+      case 'tabs.create': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { url?: string }
+        const rawUrl = opts.url ?? ''
+        if (rawUrl) {
+          try {
+            const resolved = new URL(rawUrl, this.extBaseUrl || undefined)
+            if (isGBFGameApiHost(resolved.hostname)) {
+              this.adapter.navigateGame(resolved.toString())
+              return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: resolved.toString() }
+            }
+          } catch {
+            // Fall through to popup creation
+          }
+          const created = this.openExtensionPopup(rawUrl)
+          return { id: created.id, windowId: created.id, active: true, url: created.url }
+        }
+        return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: gameTab.url }
+      }
+
+      case 'tabs.update': {
+        const tabId = Number(args[0] ?? gameTab.id)
+        const props = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as { url?: string }
+        if (tabId === gameTab.id && props.url) {
+          this.adapter.navigateGame(props.url)
+        }
+        return { id: tabId, url: props.url || gameTab.url }
+      }
+
+      case 'tabs.remove': {
+        const rawIds = args[0]
+        const ids = Array.isArray(rawIds) ? rawIds.map(Number) : [Number(rawIds ?? 0)]
+        for (const id of ids) {
+          if (!id || id === gameTab.id) continue
+          for (const [winId, entry] of this.popupWindows.entries()) {
+            if (!entry.win.isDestroyed() && (entry.win.webContents.id === id || winId === id)) {
+              entry.win.close()
+            }
+          }
+        }
+        return undefined
+      }
+
+      case 'debugger.getTargets': {
+        return [
+          {
+            id: String(gameTab.id),
+            tabId: gameTab.id,
+            type: 'page',
+            attached: this.logicalDebuggerAttached,
+            title: gameTab.title,
+            url: gameTab.url,
+          },
+        ]
+      }
+
+      case 'debugger.attach': {
+        const wc = this.adapter.getGameWebContents()
+        if (wc) {
+          await this.ensureCdpAttached(wc)
+        }
+        this.logicalDebuggerAttached = true
+        return undefined
+      }
+
+      case 'debugger.detach': {
+        this.logicalDebuggerAttached = false
+        return undefined
+      }
+
+      case 'debugger.sendCommand': {
+        const cmdMethod = String(args[1] ?? '')
+        const cmdParams = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as Record<string, unknown>
+        const wc = this.adapter.getGameWebContents()
+        if (!wc || wc.isDestroyed()) return {}
+        if (cmdMethod === 'Network.enable') {
+          await this.ensureCdpAttached(wc)
+          this.logicalDebuggerAttached = true
+          return {}
+        }
+        if (cmdMethod === 'Network.getResponseBody' && wc.debugger.isAttached()) {
+          return await wc.debugger.sendCommand(cmdMethod, cmdParams)
+        }
+        return {}
+      }
+
+      case 'sidePanel.open': {
+        this.adapter.openSidePanel()
+        return undefined
+      }
+
+      case 'sidePanel.setOptions':
+      case 'sidePanel.setPanelBehavior': {
+        return undefined
+      }
+
+      case 'windows.create': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          url?: string
+          width?: number
+          height?: number
+          left?: number
+          top?: number
+        }
+        const created = this.openExtensionPopupWithBounds(opts)
+        return created
+      }
+
+      case 'windows.getCurrent': {
+        const matched = this.findPopupBySenderHref(senderHref)
+        if (matched) {
+          const b = matched.win.getBounds()
+          return {
+            id: matched.win.id,
+            left: b.x,
+            top: b.y,
+            width: b.width,
+            height: b.height,
+            focused: matched.win.isFocused(),
+            type: 'popup',
+          }
+        }
+        const main = this.adapter.getMainWindow()
+        const b = main && !main.isDestroyed() ? main.getBounds() : { x: 0, y: 0, width: 1200, height: 800 }
+        return {
+          id: gameTab.windowId,
+          left: b.x,
+          top: b.y,
+          width: b.width,
+          height: b.height,
+          focused: Boolean(main && !main.isDestroyed() && main.isFocused()),
+          type: 'normal',
+        }
+      }
+
+      case 'windows.get': {
+        const winId = Number(args[0] ?? 0)
+        const entry = this.popupWindows.get(winId)
+        if (entry && !entry.win.isDestroyed()) {
+          const b = entry.win.getBounds()
+          return {
+            id: winId,
+            left: b.x,
+            top: b.y,
+            width: b.width,
+            height: b.height,
+            focused: entry.win.isFocused(),
+            type: 'popup',
+          }
+        }
+        const main = this.adapter.getMainWindow()
+        const b = main && !main.isDestroyed() ? main.getBounds() : { x: 0, y: 0, width: 1200, height: 800 }
+        return {
+          id: winId || gameTab.windowId,
+          left: b.x,
+          top: b.y,
+          width: b.width,
+          height: b.height,
+          focused: false,
+          type: 'normal',
+        }
+      }
+
+      case 'windows.update': {
+        const winId = Number(args[0] ?? 0)
+        const info = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as {
+          left?: number
+          top?: number
+          width?: number
+          height?: number
+          focused?: boolean
+        }
+        const entry = this.popupWindows.get(winId)
+        if (entry && !entry.win.isDestroyed()) {
+          const cur = entry.win.getBounds()
+          entry.win.setBounds({
+            x: typeof info.left === 'number' ? Math.round(info.left) : cur.x,
+            y: typeof info.top === 'number' ? Math.round(info.top) : cur.y,
+            width: typeof info.width === 'number' ? Math.max(260, Math.round(info.width)) : cur.width,
+            height: typeof info.height === 'number' ? Math.max(220, Math.round(info.height)) : cur.height,
+          })
+          if (info.focused) entry.win.focus()
+          const next = entry.win.getBounds()
+          return { id: winId, left: next.x, top: next.y, width: next.width, height: next.height, type: 'popup' }
+        }
+        return { id: winId }
+      }
+
+      case 'contextMenus.create': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          id?: string
+          title?: string
+          contexts?: string[]
+        }
+        if (opts.id && opts.title) {
+          this.menuItems.set(opts.id, {
+            id: opts.id,
+            title: opts.title,
+            contexts: Array.isArray(opts.contexts) ? opts.contexts : ['all'],
+          })
+          this.adapter.onContextMenuItemsChanged?.(this.getContextMenuItems())
+        }
+        return opts.id ?? 'menu'
+      }
+
+      case 'contextMenus.removeAll': {
+        this.menuItems.clear()
+        this.adapter.onContextMenuItemsChanged?.([])
+        return undefined
+      }
+
+      case 'notifications.create': {
+        const opts = (typeof args[0] === 'string' ? args[1] : args[0]) as
+          | { title?: string; message?: string; silent?: boolean }
+          | undefined
+        const notifId = typeof args[0] === 'string' ? args[0] : `tarou-${Date.now()}`
+        if (Notification.isSupported() && opts?.message) {
+          new Notification({
+            title: opts.title || 'Tarou',
+            body: opts.message,
+            silent: Boolean(opts.silent),
+          }).show()
+        }
+        return notifId
+      }
+
+      case 'action.setBadgeText': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { text?: string }
+        this.badgeText = String(opts.text ?? '')
+        this.adapter.onBadgeChanged?.(this.badgeText)
+        return undefined
+      }
+
+      case 'action.setBadgeBackgroundColor': {
+        return undefined
+      }
+
+      case 'scripting.executeScript': {
+        const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { args?: unknown[] }
+        const audioUrl = details.args?.[0]
+        if (
+          typeof audioUrl === 'string' &&
+          audioUrl.startsWith('https://') &&
+          /\.(?:mp3|ogg|m4a|wav)(?:$|\?)/i.test(audioUrl)
+        ) {
+          this.adapter.playAudioInExtension(audioUrl)
+        }
+        return []
+      }
+
+      default:
+        return undefined
+    }
+  }
+
+  private openExtensionPopupWithBounds(opts: {
+    url?: string
+    width?: number
+    height?: number
+    left?: number
+    top?: number
+  }): Record<string, unknown> {
+    const rawUrl = opts.url || 'src/views/popup/main.html'
+    const normalizedPath = rawUrl.startsWith('/') ? rawUrl.slice(1) : rawUrl
+    const fullUrl =
+      normalizedPath.startsWith('http://') ||
+      normalizedPath.startsWith('https://') ||
+      normalizedPath.startsWith('chrome-extension://')
+        ? normalizedPath
+        : `${this.extBaseUrl}${normalizedPath}`
+
+    const key = this.extractPopupKey(fullUrl)
+    const defaults = this.getPopupDefaultBounds(key)
+    const width = opts.width ?? defaults.width
+    const height = opts.height ?? defaults.height
+
+    for (const [id, entry] of this.popupWindows.entries()) {
+      if (!entry.win.isDestroyed() && this.extractPopupKey(entry.metaUrl) === key) {
+        entry.win.show()
+        entry.win.focus()
+        const b = entry.win.getBounds()
+        return { id, left: b.x, top: b.y, width: b.width, height: b.height, focused: true, type: 'popup' }
+      }
+    }
+
+    const { BrowserWindow } = require('electron') as typeof import('electron')
+    const win = new BrowserWindow({
+      width,
+      height,
+      x: opts.left,
+      y: opts.top,
+      autoHideMenuBar: true,
+      backgroundColor: '#0b0f17',
+      title: 'Tarou',
+      webPreferences: {
+        session: this.adapter.getGameSession(),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+
+    const winId = win.id
+    this.popupWindows.set(winId, { win, metaUrl: fullUrl })
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (!isAllowedPopupUrl(url)) return { action: 'deny' }
+      try {
+        const parsed = new URL(url)
+        if (isGBFGameApiHost(parsed.hostname)) {
+          this.adapter.navigateGame(url)
+          this.adapter.getMainWindow()?.focus()
+          return { action: 'deny' }
+        }
+      } catch {
+        // Ignore
+      }
+      return { action: 'allow' }
+    })
+
+    const emitBounds = () => {
+      if (win.isDestroyed()) return
+      const b = win.getBounds()
+      this.broadcastEvent({
+        type: 'windows.onBoundsChanged',
+        window: {
+          id: winId,
+          left: b.x,
+          top: b.y,
+          width: b.width,
+          height: b.height,
+          focused: win.isFocused(),
+          type: 'popup',
+        },
+      })
+    }
+
+    win.on('moved', emitBounds)
+    win.on('resized', emitBounds)
+    win.on('closed', () => {
+      const closedWcId = !win.isDestroyed() ? win.webContents.id : undefined
+      this.popupWindows.delete(winId)
+      if (closedWcId !== undefined) {
+        this.broadcastEvent({ type: 'tabs.onRemoved', tabId: closedWcId })
+      }
+    })
+
+    void win.loadURL(fullUrl)
+    const b = win.getBounds()
+    return {
+      id: winId,
+      left: b.x,
+      top: b.y,
+      width: b.width,
+      height: b.height,
+      focused: true,
+      type: 'popup',
+      tabs: [{ id: win.webContents.id, windowId: winId, active: true, url: fullUrl }],
+    }
+  }
+
+  private findPopupBySenderHref(senderHref: string): PopupWindowEntry | null {
+    if (!senderHref) return null
+    for (const entry of this.popupWindows.values()) {
+      if (entry.win.isDestroyed()) continue
+      const current = entry.win.webContents.getURL() || entry.metaUrl
+      if (current === senderHref || entry.metaUrl === senderHref) {
+        return entry
+      }
+    }
+    return null
+  }
+
+  private extractPopupKey(fullUrl: string): string {
+    try {
+      const u = new URL(fullUrl)
+      if (u.search) return `${u.pathname}${u.search}`
+      return u.pathname
+    } catch {
+      return fullUrl
+    }
+  }
+
+  private getPopupDefaultBounds(key: string): { width: number; height: number; left?: number; top?: number } {
+    if (key.includes('WindowPanel')) return { width: 380, height: 780 }
+    if (key.includes('ArtifactBox')) return { width: 1280, height: 860 }
+    if (key.includes('BuildCompare')) return { width: 1100, height: 860 }
+    return { width: 820, height: 760 }
+  }
+}

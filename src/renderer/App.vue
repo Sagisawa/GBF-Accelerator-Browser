@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { ExternalLink, FolderOpen, Puzzle, RefreshCw } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
 import AcceleratorTab from './views/AcceleratorTab.vue'
 import LeftSidebar from './views/LeftSidebar.vue'
-import RecorderTab from './views/RecorderTab.vue'
 
 const store = useShellStore()
 const dragWidth = ref(store.layout.rightWidth)
@@ -15,7 +15,7 @@ function onSplitterPointerDown(event: PointerEvent): void {
   window.gbfShell.setDragging(true)
 
   const handleMove = (moveEvent: PointerEvent) => {
-    const next = Math.round(Math.min(680, Math.max(280, window.innerWidth - moveEvent.clientX)))
+    const next = Math.round(Math.min(760, Math.max(280, window.innerWidth - moveEvent.clientX)))
     dragWidth.value = next
   }
 
@@ -61,70 +61,120 @@ onBeforeUnmount(() => {
 
     <!-- Draggable Splitter (6px) -->
     <div
+      v-if="!store.layout.rightCollapsed"
       class="w-[6px] shrink-0 h-full cursor-col-resize bg-slate-800/70 hover:bg-sky-500/60 transition-colors"
       title="拖拽调整右侧面板宽度"
       @pointerdown="onSplitterPointerDown"
     />
 
-    <!-- Right Helper & Accelerator Pane -->
+    <!-- Right Tarou & Accelerator Pane -->
     <aside
+      v-if="!store.layout.rightCollapsed"
       class="shrink-0 h-full bg-[#0f1623] border-l border-slate-800 flex flex-col overflow-hidden"
       :style="{ width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px` }"
     >
-      <header class="shrink-0 h-10 border-b border-slate-800 flex items-center px-2 gap-1 bg-[#111827]">
-        <button
-          type="button"
-          class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer"
-          :class="
-            store.activeTab === 'accelerator'
-              ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="store.activeTab = 'accelerator'"
-        >
-          加速控制
-        </button>
+      <header class="shrink-0 h-10 border-b border-slate-800 flex items-center justify-between px-2 gap-1 bg-[#111827]">
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+            :class="
+              store.layout.activeTab === 'tarou'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            @click="store.setActiveTab('tarou')"
+          >
+            <span>太郎助手</span>
+            <span
+              v-if="store.tarouStatus.badgeText"
+              class="px-1 py-0.2 rounded bg-sky-500/25 text-sky-200 font-mono text-[10px] leading-tight"
+            >
+              {{ store.tarouStatus.badgeText }}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
-          :class="
-            store.activeTab === 'recorder'
-              ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="store.activeTab = 'recorder'"
-        >
-          <span>报文录制</span>
-          <span
-            v-if="store.recorder.recording"
-            class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"
-          />
-        </button>
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer"
+            :class="
+              store.layout.activeTab === 'accelerator'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            @click="store.setActiveTab('accelerator')"
+          >
+            加速与插件
+          </button>
+        </div>
 
-        <button
-          type="button"
-          class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer"
-          :class="
-            store.activeTab === 'battle'
-              ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-              : 'text-slate-400 hover:text-slate-200'
-          "
-          @click="store.activeTab = 'battle'"
+        <div
+          v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
+          class="flex items-center gap-1"
         >
-          战况面板
-        </button>
+          <button
+            type="button"
+            class="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+            title="打开太郎独立战斗窗"
+            @click="store.openTarouView('WindowPanel')"
+          >
+            <ExternalLink class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+            title="重载太郎插件"
+            @click="store.reloadTarou()"
+          >
+            <RefreshCw class="w-3.5 h-3.5" />
+          </button>
+        </div>
       </header>
 
       <div class="flex-1 min-h-0 overflow-hidden">
-        <AcceleratorTab v-if="store.activeTab === 'accelerator'" />
-        <RecorderTab v-else-if="store.activeTab === 'recorder'" />
-        <div v-else class="h-full flex flex-col items-center justify-center p-6 text-center gap-2 text-slate-400 text-xs">
-          <div class="text-sm font-semibold text-slate-200">战况分析 & 排轴 & 掉落统计（Phase 2）</div>
-          <p class="leading-relaxed text-slate-400">
-            当前为 Phase 0 底座阶段。请先切换至「报文录制」采集脱敏后的真实 GBF 报文样本，并在 Phase 1 规格定稿后于净室接入。
-          </p>
-        </div>
+        <template v-if="store.layout.activeTab === 'tarou'">
+          <!-- When Tarou is loaded and not dragging, tarouSidePanelView sits natively over this area -->
+          <div
+            v-if="store.tarouStatus.loaded"
+            class="h-full flex items-center justify-center text-xs text-slate-500"
+          >
+            {{ store.isDraggingSplitter ? '正在调整侧边栏宽度...' : '正在显示 Tarou SidePanel...' }}
+          </div>
+          <div
+            v-else
+            class="h-full flex flex-col items-center justify-center p-6 text-center gap-3 text-slate-400 text-xs"
+          >
+            <Puzzle class="w-8 h-8 text-slate-600" />
+            <div class="text-sm font-semibold text-slate-200">
+              {{ store.tarouStatus.enabled ? '未加载 Tarou 插件' : 'Tarou 插件已禁用' }}
+            </div>
+            <p v-if="store.tarouStatus.error" class="text-rose-300 leading-relaxed max-w-[260px]">
+              {{ store.tarouStatus.error }}
+            </p>
+            <p v-else class="leading-relaxed max-w-[260px]">
+              选择已解包的 Tarou Chrome 扩展目录（包含 manifest.json）或在上方重新启用。
+            </p>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+                @click="store.selectTarouDir()"
+              >
+                <FolderOpen class="w-3.5 h-3.5" />
+                <span>选择太郎目录</span>
+              </button>
+              <button
+                v-if="!store.tarouStatus.enabled"
+                type="button"
+                class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                @click="store.setTarouEnabled(true)"
+              >
+                启用插件
+              </button>
+            </div>
+          </div>
+        </template>
+        <AcceleratorTab v-else />
       </div>
     </aside>
   </div>

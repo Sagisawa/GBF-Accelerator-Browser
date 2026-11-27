@@ -26,10 +26,13 @@ export interface EngineControlResponse<T = unknown> {
 }
 
 export type AspectMode = 'fill' | 'mobile'
+export type ActiveRightTab = 'tarou' | 'accelerator'
 
 export interface LayoutState {
   rightWidth: number
   aspectMode: AspectMode
+  activeTab: ActiveRightTab
+  rightCollapsed: boolean
   isMuted: boolean
   isDevToolsOpen: boolean
   currentUrl: string
@@ -43,35 +46,17 @@ export interface LogEntry {
   raw?: string
 }
 
-export interface RawHttpCaptureEvent {
-  kind: 'http'
-  id: string
-  timestamp: number
-  method: string
-  url: string
-  status: number
-  mimeType: string
-  requestData: unknown
-  responseData: unknown
-}
+export type TarouViewTarget = 'WindowPanel' | 'options' | 'panel' | 'ArtifactBox' | 'BuildCompare'
 
-export interface RawWsCaptureEvent {
-  kind: 'ws'
-  id: string
-  timestamp: number
-  url: string
-  eventName: string
-  payload: unknown
-}
-
-export type CapturedPacketEvent = RawHttpCaptureEvent | RawWsCaptureEvent
-
-export interface RecorderStatus {
-  recording: boolean
-  sessionDir: string | null
-  httpCount: number
-  wsCount: number
-  recentEvents: CapturedPacketEvent[]
-  snifferAttached: boolean
-  snifferError: string | null
+export interface TarouHostStatus {
+  enabled: boolean
+  loaded: boolean
+  sourceDir: string | null
+  sourceSource: string
+  extensionId: string | null
+  name: string | null
+  version: string | null
+  sidePanelUrl: string | null
+  badgeText: string
+  error: string | null
 }

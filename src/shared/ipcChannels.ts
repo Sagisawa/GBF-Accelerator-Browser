@@ -20,12 +20,14 @@ export const IPC_CHANNELS = {
   LAYOUT_SET_RIGHT_WIDTH: 'layout:setRightWidth',
   LAYOUT_SET_DRAGGING: 'layout:setDragging',
   LAYOUT_SET_ASPECT_MODE: 'layout:setAspectMode',
+  LAYOUT_SET_ACTIVE_TAB: 'layout:setActiveTab',
+  LAYOUT_TOGGLE_RIGHT_COLLAPSE: 'layout:toggleRightCollapse',
 
-  // Sniffer & Packet Recorder
-  RECORDER_GET_STATUS: 'recorder:getStatus',
-  RECORDER_START: 'recorder:start',
-  RECORDER_STOP: 'recorder:stop',
-  RECORDER_CLEAR: 'recorder:clear',
-  RECORDER_OPEN_DIR: 'recorder:openDir',
-  RECORDER_EVENT: 'recorder:event',
+  // Tarou Extension Compatibility Host
+  TAROU_GET_STATUS: 'tarou:getStatus',
+  TAROU_SELECT_DIR: 'tarou:selectDir',
+  TAROU_SET_ENABLED: 'tarou:setEnabled',
+  TAROU_RELOAD: 'tarou:reload',
+  TAROU_OPEN_VIEW: 'tarou:openView',
+  TAROU_STATUS_CHANGED: 'tarou:statusChanged',
 } as const

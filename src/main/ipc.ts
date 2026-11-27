@@ -1,17 +1,25 @@
-import { dialog, ipcMain, shell } from 'electron'
+import { dialog, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { AspectMode, EngineControlRequest, EngineControlResponse } from '@shared/types'
+import type {
+  ActiveRightTab,
+  AspectMode,
+  EngineControlRequest,
+  EngineControlResponse,
+  TarouViewTarget,
+} from '@shared/types'
 import { normalizeCacheDir } from './cacheDiscovery'
 import type { EngineManager } from './engineManager'
+import type { ExtensionHostBridge } from './extensionHostBridge'
 import type { GameSessionController } from './gameSession'
-import type { PacketRecorder } from './packetRecorder'
+import type { TarouExtensionHost } from './tarouExtensionHost'
 import type { WindowManager } from './windowManager'
 
 export class IpcBridge {
   private readonly engineManager: EngineManager
   private readonly sessionCtrl: GameSessionController
   private readonly windowManager: WindowManager
-  private readonly recorder: PacketRecorder
+  private readonly tarouHost: TarouExtensionHost
+  private readonly extensionBridge: ExtensionHostBridge
   private sseAbort: AbortController | null = null
   private disposed = false
 
@@ -19,12 +27,14 @@ export class IpcBridge {
     engineManager: EngineManager
     sessionCtrl: GameSessionController
     windowManager: WindowManager
-    recorder: PacketRecorder
+    tarouHost: TarouExtensionHost
+    extensionBridge: ExtensionHostBridge
   }) {
     this.engineManager = deps.engineManager
     this.sessionCtrl = deps.sessionCtrl
     this.windowManager = deps.windowManager
-    this.recorder = deps.recorder
+    this.tarouHost = deps.tarouHost
+    this.extensionBridge = deps.extensionBridge
   }
 
   registerHandlers(): void {
@@ -97,20 +107,66 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ASPECT_MODE, (_e, mode: AspectMode) =>
       this.windowManager.setAspectMode(mode),
     )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (_e, tab: ActiveRightTab) =>
+      this.windowManager.setActiveTab(tab),
+    )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, () =>
+      this.windowManager.toggleRightCollapse(),
+    )
     ipcMain.on(IPC_CHANNELS.NAV_GO, (_e, url: string) => this.windowManager.navigate(url))
     ipcMain.on(IPC_CHANNELS.NAV_BACK, () => this.windowManager.goBack())
     ipcMain.on(IPC_CHANNELS.NAV_RELOAD, () => this.windowManager.reload())
     ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, () => this.windowManager.toggleMute())
     ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, () => this.windowManager.toggleDevTools())
 
-    // Recorder
-    ipcMain.handle(IPC_CHANNELS.RECORDER_GET_STATUS, () => this.recorder.getStatus())
-    ipcMain.handle(IPC_CHANNELS.RECORDER_START, () => this.recorder.start())
-    ipcMain.handle(IPC_CHANNELS.RECORDER_STOP, () => this.recorder.stop())
-    ipcMain.handle(IPC_CHANNELS.RECORDER_CLEAR, () => this.recorder.clear())
-    ipcMain.handle(IPC_CHANNELS.RECORDER_OPEN_DIR, async () => {
-      const target = this.recorder.getStatus().sessionDir ?? this.recorder.getCaptureRootDir()
-      return shell.openPath(target)
+    // Tarou Extension Compatibility Host
+    ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, () => this.tarouHost.getStatus())
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_SELECT_DIR, async () => {
+      const win = this.windowManager.getMainWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: '选择 Tarou 扩展解包目录（包含 manifest.json）',
+        properties: ['openDirectory'],
+      }
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, status: this.tarouHost.getStatus() }
+      }
+      const gameTabId = this.windowManager.getGameTabInfo().id
+      const status = await this.tarouHost.setSourceDir(result.filePaths[0], gameTabId)
+      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+      return { canceled: false, status }
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_SET_ENABLED, async (_e, enabled: boolean) => {
+      const gameTabId = this.windowManager.getGameTabInfo().id
+      const status = await this.tarouHost.setEnabled(enabled, gameTabId)
+      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+      return status
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async () => {
+      const gameTabId = this.windowManager.getGameTabInfo().id
+      const status = await this.tarouHost.reload(gameTabId)
+      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+      return status
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (_e, target: TarouViewTarget) => {
+      const status = this.tarouHost.getStatus()
+      if (!status.loaded) return
+      const gameTabId = this.windowManager.getGameTabInfo().id
+      const pathMap: Record<TarouViewTarget, string> = {
+        WindowPanel: `src/views/popup/main.html?WindowPanel${gameTabId}`,
+        ArtifactBox: 'src/views/popup/main.html?ArtifactBox',
+        BuildCompare: 'src/views/popup/main.html?BuildCompare',
+        options: 'src/views/options/main.html',
+        panel: 'src/views/panel/main.html',
+      }
+      this.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
     })
   }
 

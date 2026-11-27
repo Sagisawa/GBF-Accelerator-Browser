@@ -37,7 +37,7 @@ export class GameSessionController {
     await this.gameSession.setProxy({
       mode: 'fixed_servers',
       proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`,
-      proxyBypassRules: '<local>',
+      proxyBypassRules: '127.0.0.1;localhost;<local>',
     })
 
     await this.refreshPinnedCa(proxyPort, controlPort)

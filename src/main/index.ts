@@ -1,13 +1,12 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import { CdpSniffer } from './cdpSniffer'
 import { EngineManager } from './engineManager'
+import { ExtensionHostBridge } from './extensionHostBridge'
 import { GameSessionController } from './gameSession'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { IpcBridge } from './ipc'
-import { PacketRecorder } from './packetRecorder'
+import { TarouExtensionHost } from './tarouExtensionHost'
 import { WindowManager } from './windowManager'
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
@@ -23,7 +22,7 @@ if (!gotLock) {
 
 let engineManager: EngineManager | null = null
 let ipcBridge: IpcBridge | null = null
-let cdpSniffer: CdpSniffer | null = null
+let extensionBridge: ExtensionHostBridge | null = null
 let isQuitting = false
 
 async function bootstrap(): Promise<void> {
@@ -35,18 +34,12 @@ async function bootstrap(): Promise<void> {
   const userDataDir = app.getPath('userData')
   const appRootDir = app.getAppPath()
 
-  const captureRootDir = app.isPackaged
-    ? path.join(userDataDir, 'captures')
-    : path.join(appRootDir, 'tests', 'fixtures', 'live-captures')
-  fs.mkdirSync(captureRootDir, { recursive: true })
-
   engineManager = new EngineManager({
     userDataDir,
     resourcesPath: process.resourcesPath,
     appRootDir,
   })
   const sessionCtrl = new GameSessionController()
-  const recorder = new PacketRecorder(captureRootDir)
   const windowManager = new WindowManager({
     userDataDir,
     preloadDir: path.join(__dirname, '../preload'),
@@ -64,44 +57,60 @@ async function bootstrap(): Promise<void> {
     console.error('[EngineBootstrap] Failed:', err)
   }
 
+  let tarouHost: TarouExtensionHost | null = null
+
+  extensionBridge = new ExtensionHostBridge({
+    getMainWindow: () => windowManager.getMainWindow(),
+    getGameSession: () => sessionCtrl.getSession(),
+    getGameWebContents: () => windowManager.getAliveGameWebContents(),
+    getGameTabInfo: () => windowManager.getGameTabInfo(),
+    navigateGame: (url) => windowManager.navigate(url),
+    getSidePanelInfo: () => windowManager.getSidePanelInfo(),
+    openSidePanel: () => windowManager.openSidePanel(),
+    playAudioInExtension: (audioUrl) => windowManager.playAudioInSidePanel(audioUrl),
+    onBadgeChanged: (badgeText) => tarouHost?.setBadgeText(badgeText),
+    onContextMenuItemsChanged: (items) => windowManager.setTarouContextMenuItems(items),
+  })
+  await extensionBridge.start()
+
+  tarouHost = new TarouExtensionHost({
+    userDataDir,
+    appRootDir,
+    bridge: extensionBridge,
+  })
+
+  tarouHost.setOnStatusChange((status) => {
+    const mainWin = windowManager.getMainWindow()
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.webContents.send(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+    }
+  })
+
+  windowManager.setOnContextMenuAction((menuItemId, extra) => {
+    extensionBridge?.dispatchContextMenuClick(menuItemId, extra)
+  })
+
   ipcBridge = new IpcBridge({
     engineManager,
     sessionCtrl,
     windowManager,
-    recorder,
+    tarouHost,
+    extensionBridge,
   })
   ipcBridge.registerHandlers()
 
   const { mainWindow, gameView } = windowManager.createWindows()
-
-  const attachSnifferToGameView = async (wc: Electron.WebContents) => {
-    cdpSniffer?.dispose()
-    cdpSniffer = new CdpSniffer({
-      webContents: wc,
-      onHttp: (raw) => {
-        const evt = recorder.ingestHttp(raw)
-        if (!mainWindow.isDestroyed()) {
-          mainWindow.webContents.send(IPC_CHANNELS.RECORDER_EVENT, evt)
-        }
-      },
-      onWs: (raw) => {
-        const evt = recorder.ingestWs(raw)
-        if (!mainWindow.isDestroyed()) {
-          mainWindow.webContents.send(IPC_CHANNELS.RECORDER_EVENT, evt)
-        }
-      },
-      onStateChange: (attached, error) => {
-        recorder.setSnifferState(attached, error)
-      },
-    })
-    await cdpSniffer.attach()
-  }
+  extensionBridge.attachToGameWebContents(gameView.webContents)
 
   windowManager.setOnGameWebContentsCreated((wc) => {
-    void attachSnifferToGameView(wc)
+    extensionBridge?.attachToGameWebContents(wc)
   })
 
-  await attachSnifferToGameView(gameView.webContents)
+  const tarouStatus = await tarouHost.init(sessionCtrl.getSession(), gameView.webContents.id)
+  if (tarouStatus.sidePanelUrl) {
+    windowManager.mountTarouSidePanel(tarouStatus.sidePanelUrl, sessionCtrl.getSession())
+  }
+
   ipcBridge.startSseBridge()
 
   app.on('second-instance', () => {
@@ -116,7 +125,7 @@ async function shutdown(): Promise<void> {
   if (isQuitting) return
   isQuitting = true
   ipcBridge?.dispose()
-  cdpSniffer?.dispose()
+  await extensionBridge?.stop()
   if (engineManager) {
     await engineManager.stop()
   }

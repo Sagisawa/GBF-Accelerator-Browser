@@ -1,14 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
+  ActiveRightTab,
   AspectMode,
-  CapturedPacketEvent,
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
   LayoutState,
   LogEntry,
-  RecorderStatus,
+  TarouHostStatus,
+  TarouViewTarget,
 } from '@shared/types'
 
 export interface GbfShellApi {
@@ -22,6 +23,8 @@ export interface GbfShellApi {
   setRightWidth(width: number): Promise<LayoutState>
   setDragging(dragging: boolean): void
   setAspectMode(mode: AspectMode): Promise<LayoutState>
+  setActiveTab(tab: ActiveRightTab): Promise<LayoutState>
+  toggleRightCollapse(): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   navigate(url: string): void
@@ -30,12 +33,12 @@ export interface GbfShellApi {
   toggleMute(): Promise<LayoutState>
   toggleDevTools(): Promise<LayoutState>
 
-  getRecorderStatus(): Promise<RecorderStatus>
-  startRecording(): Promise<RecorderStatus>
-  stopRecording(): Promise<RecorderStatus>
-  clearRecorder(): Promise<RecorderStatus>
-  openRecorderDir(): Promise<string>
-  onRecorderEvent(cb: (event: CapturedPacketEvent) => void): () => void
+  getTarouStatus(): Promise<TarouHostStatus>
+  selectTarouDir(): Promise<{ canceled: boolean; status: TarouHostStatus }>
+  setTarouEnabled(enabled: boolean): Promise<TarouHostStatus>
+  reloadTarou(): Promise<TarouHostStatus>
+  openTarouView(target: TarouViewTarget): Promise<void>
+  onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -55,6 +58,8 @@ const api: GbfShellApi = {
   setRightWidth: (width) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width),
   setDragging: (dragging) => ipcRenderer.send(IPC_CHANNELS.LAYOUT_SET_DRAGGING, dragging),
   setAspectMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ASPECT_MODE, mode),
+  setActiveTab: (tab) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, tab),
+  toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
@@ -63,12 +68,12 @@ const api: GbfShellApi = {
   toggleMute: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_MUTE),
   toggleDevTools: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS),
 
-  getRecorderStatus: () => ipcRenderer.invoke(IPC_CHANNELS.RECORDER_GET_STATUS),
-  startRecording: () => ipcRenderer.invoke(IPC_CHANNELS.RECORDER_START),
-  stopRecording: () => ipcRenderer.invoke(IPC_CHANNELS.RECORDER_STOP),
-  clearRecorder: () => ipcRenderer.invoke(IPC_CHANNELS.RECORDER_CLEAR),
-  openRecorderDir: () => ipcRenderer.invoke(IPC_CHANNELS.RECORDER_OPEN_DIR),
-  onRecorderEvent: (cb) => subscribe(IPC_CHANNELS.RECORDER_EVENT, cb),
+  getTarouStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_GET_STATUS),
+  selectTarouDir: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SELECT_DIR),
+  setTarouEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SET_ENABLED, enabled),
+  reloadTarou: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_RELOAD),
+  openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
+  onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),
 }
 
 contextBridge.exposeInMainWorld('gbfShell', api)

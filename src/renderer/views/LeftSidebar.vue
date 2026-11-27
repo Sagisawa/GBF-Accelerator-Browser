@@ -5,6 +5,8 @@ import {
   Bug,
   Home,
   Monitor,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Smartphone,
   Swords,
@@ -114,6 +116,21 @@ function toggleAspect(): void {
       >
         <Smartphone v-if="store.layout.aspectMode === 'mobile'" class="w-4 h-4" />
         <Monitor v-else class="w-4 h-4" />
+      </button>
+
+      <button
+        type="button"
+        class="w-full py-1.5 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+        :class="
+          !store.layout.rightCollapsed
+            ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        "
+        :title="store.layout.rightCollapsed ? '展开右侧栏' : '收起右侧栏'"
+        @click="store.toggleRightCollapse()"
+      >
+        <PanelRightOpen v-if="store.layout.rightCollapsed" class="w-4 h-4" />
+        <PanelRightClose v-else class="w-4 h-4" />
       </button>
 
       <button

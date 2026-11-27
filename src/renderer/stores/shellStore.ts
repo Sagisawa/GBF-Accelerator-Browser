@@ -1,12 +1,13 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type {
+  ActiveRightTab,
   AspectMode,
-  CapturedPacketEvent,
   EngineInfo,
   LayoutState,
   LogEntry,
-  RecorderStatus,
+  TarouHostStatus,
+  TarouViewTarget,
 } from '@shared/types'
 
 export interface GoRuntimeStatus {
@@ -64,24 +65,28 @@ export const useShellStore = defineStore('shell', () => {
   const logs = ref<LogEntry[]>([])
 
   const layout = ref<LayoutState>({
-    rightWidth: 380,
+    rightWidth: 400,
     aspectMode: 'fill',
+    activeTab: 'tarou',
+    rightCollapsed: false,
     isMuted: false,
     isDevToolsOpen: false,
     currentUrl: 'https://game.granbluefantasy.jp/',
   })
 
-  const recorder = ref<RecorderStatus>({
-    recording: false,
-    sessionDir: null,
-    httpCount: 0,
-    wsCount: 0,
-    recentEvents: [],
-    snifferAttached: false,
-    snifferError: null,
+  const tarouStatus = ref<TarouHostStatus>({
+    enabled: true,
+    loaded: false,
+    sourceDir: null,
+    sourceSource: 'not-found',
+    extensionId: null,
+    name: null,
+    version: null,
+    sidePanelUrl: null,
+    badgeText: '',
+    error: null,
   })
 
-  const activeTab = ref<'accelerator' | 'recorder' | 'battle'>('accelerator')
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
 
@@ -104,14 +109,14 @@ export const useShellStore = defineStore('shell', () => {
     initialized = true
 
     const api = window.gbfShell
-    const [info, layoutState, recStatus] = await Promise.all([
+    const [info, layoutState, tarouState] = await Promise.all([
       api.getEngineInfo(),
       api.getLayoutState(),
-      api.getRecorderStatus(),
+      api.getTarouStatus(),
     ])
     engineInfo.value = info
     layout.value = layoutState
-    recorder.value = recStatus
+    tarouStatus.value = tarouState
 
     await refreshEngineState()
 
@@ -128,15 +133,8 @@ export const useShellStore = defineStore('shell', () => {
       api.onGameStateChanged((nextLayout) => {
         layout.value = nextLayout
       }),
-      api.onRecorderEvent((evt: CapturedPacketEvent) => {
-        recorder.value.recentEvents.unshift(evt)
-        if (recorder.value.recentEvents.length > 120) {
-          recorder.value.recentEvents.length = 120
-        }
-        if (recorder.value.recording) {
-          if (evt.kind === 'http') recorder.value.httpCount += 1
-          else recorder.value.wsCount += 1
-        }
+      api.onTarouStatusChanged((nextTarou) => {
+        tarouStatus.value = nextTarou
       }),
     )
 
@@ -157,15 +155,13 @@ export const useShellStore = defineStore('shell', () => {
 
   async function refreshStatusOnly(): Promise<void> {
     const api = window.gbfShell
-    const [statusResp, recResp] = await Promise.all([
-      api.controlRequest<GoRuntimeStatus>({ method: 'GET', path: '/api/status' }),
-      api.getRecorderStatus(),
-    ])
+    const statusResp = await api.controlRequest<GoRuntimeStatus>({
+      method: 'GET',
+      path: '/api/status',
+    })
     if (statusResp.ok && statusResp.data) {
       runtimeStatus.value = statusResp.data
     }
-    recorder.value.snifferAttached = recResp.snifferAttached
-    recorder.value.snifferError = recResp.snifferError
   }
 
   async function refreshEngineState(): Promise<void> {
@@ -232,8 +228,12 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.setAspectMode(mode)
   }
 
-  async function openRecorderDir(): Promise<void> {
-    await window.gbfShell.openRecorderDir()
+  async function setActiveTab(tab: ActiveRightTab): Promise<void> {
+    layout.value = await window.gbfShell.setActiveTab(tab)
+  }
+
+  async function toggleRightCollapse(): Promise<void> {
+    layout.value = await window.gbfShell.toggleRightCollapse()
   }
 
   async function toggleMute(): Promise<void> {
@@ -244,16 +244,21 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.toggleDevTools()
   }
 
-  async function toggleRecording(): Promise<void> {
-    if (recorder.value.recording) {
-      recorder.value = await window.gbfShell.stopRecording()
-    } else {
-      recorder.value = await window.gbfShell.startRecording()
-    }
+  async function selectTarouDir(): Promise<void> {
+    const res = await window.gbfShell.selectTarouDir()
+    tarouStatus.value = res.status
   }
 
-  async function clearRecorder(): Promise<void> {
-    recorder.value = await window.gbfShell.clearRecorder()
+  async function setTarouEnabled(enabled: boolean): Promise<void> {
+    tarouStatus.value = await window.gbfShell.setTarouEnabled(enabled)
+  }
+
+  async function reloadTarou(): Promise<void> {
+    tarouStatus.value = await window.gbfShell.reloadTarou()
+  }
+
+  async function openTarouView(target: TarouViewTarget): Promise<void> {
+    await window.gbfShell.openTarouView(target)
   }
 
   return {
@@ -262,8 +267,7 @@ export const useShellStore = defineStore('shell', () => {
     goConfig,
     logs,
     layout,
-    recorder,
-    activeTab,
+    tarouStatus,
     isDraggingSplitter,
     statusMessage,
     hitRatePercent,
@@ -275,10 +279,13 @@ export const useShellStore = defineStore('shell', () => {
     detectAndApplyAcgPowerCache,
     setRightWidthAsync,
     setAspectMode,
-    openRecorderDir,
+    setActiveTab,
+    toggleRightCollapse,
     toggleMute,
     toggleDevTools,
-    toggleRecording,
-    clearRecorder,
+    selectTarouDir,
+    setTarouEnabled,
+    reloadTarou,
+    openTarouView,
   }
 })
