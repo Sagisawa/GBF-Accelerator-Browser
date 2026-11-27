@@ -4,6 +4,7 @@ import net from 'node:net'
 import path from 'node:path'
 import type { EngineInfo } from '@shared/types'
 import { discoverEngineBootstrapConfig } from './cacheDiscovery'
+import { loadAndVerifyLocalCa, type LocalCaBundle } from './certVerifier'
 
 interface GoStatusSnippet {
   engine?: string
@@ -78,6 +79,7 @@ export interface EngineManagerDeps {
   spawnFn?: typeof spawn
   probeFn?: typeof probeRunningEngine
   allocateFreePortFn?: typeof allocateFreePort
+  loadCaFn?: typeof loadAndVerifyLocalCa
 }
 
 export class EngineManager {
@@ -89,6 +91,9 @@ export class EngineManager {
   private readonly spawnFn: typeof spawn
   private readonly probeFn: typeof probeRunningEngine
   private readonly allocateFreePortFn: typeof allocateFreePort
+  private readonly loadCaFn: typeof loadAndVerifyLocalCa
+  private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
+  private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
 
   constructor(options: {
     userDataDir: string
@@ -102,6 +107,7 @@ export class EngineManager {
     this.spawnFn = options.deps?.spawnFn ?? spawn
     this.probeFn = options.deps?.probeFn ?? probeRunningEngine
     this.allocateFreePortFn = options.deps?.allocateFreePortFn ?? allocateFreePort
+    this.loadCaFn = options.deps?.loadCaFn ?? loadAndVerifyLocalCa
     this.info = {
       mode: 'unavailable',
       proxyPort: 8124,
@@ -123,7 +129,44 @@ export class EngineManager {
     this.info.caFingerprint256 = sha256
   }
 
+  async getOrLoadPinnedCa(options?: {
+    forceRefresh?: boolean
+    proxyPort?: number
+    controlPort?: number
+  }): Promise<LocalCaBundle> {
+    const proxyPort = options?.proxyPort ?? this.info.proxyPort
+    const controlPort = options?.controlPort ?? this.info.controlPort
+    const key = `${proxyPort}:${controlPort}`
+
+    if (!options?.forceRefresh) {
+      if (this.cachedCaBundle?.key === key) {
+        return this.cachedCaBundle.bundle
+      }
+      if (this.caFetchInFlight?.key === key) {
+        return this.caFetchInFlight.promise
+      }
+    }
+
+    const promise = this.loadCaFn(proxyPort, controlPort).then((bundle) => {
+      this.cachedCaBundle = { key, bundle }
+      this.info.caFingerprint256 = bundle.sha256
+      return bundle
+    })
+
+    const entry = { key, promise }
+    this.caFetchInFlight = entry
+    try {
+      return await promise
+    } finally {
+      if (this.caFetchInFlight === entry) {
+        this.caFetchInFlight = null
+      }
+    }
+  }
+
   async start(): Promise<EngineInfo> {
+    this.cachedCaBundle = null
+    this.caFetchInFlight = null
     const bootstrap = discoverEngineBootstrapConfig({
       userDataDir: this.userDataDir,
       resourcesPath: this.resourcesPath,
@@ -320,6 +363,8 @@ export class EngineManager {
   }
 
   async stop(): Promise<void> {
+    this.cachedCaBundle = null
+    this.caFetchInFlight = null
     if (!this.child) {
       return
     }

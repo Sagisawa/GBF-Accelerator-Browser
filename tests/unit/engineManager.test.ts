@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EngineManager, isUnsupportedWatchStdinStderr } from '@main/engineManager'
 
 const tempDirs: string[] = []
@@ -119,5 +119,57 @@ describe('EngineManager', () => {
     const info = manager.getInfo()
     expect(info.mode).toBe('unavailable')
     expect(info.error).toContain('fatal: port already in use')
+  })
+
+  it('caches and deduplicates verified local CA bundle until forceRefresh or restart', async () => {
+    const root = makeTempDir('gbf-em-ca-')
+    const userDataDir = path.join(root, 'userdata')
+    let callCount = 0
+    const loadCaFn = vi.fn(async () => {
+      callCount += 1
+      await new Promise((r) => setTimeout(r, 10))
+      return {
+        caCert: {} as never,
+        sha256: `sha256-${callCount}`,
+      }
+    })
+
+    const manager = new EngineManager({
+      userDataDir,
+      deps: {
+        loadCaFn,
+      },
+    })
+
+    // Concurrent calls share a single in-flight fetch
+    const [b1, b2] = await Promise.all([
+      manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 }),
+      manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 }),
+    ])
+    expect(loadCaFn).toHaveBeenCalledTimes(1)
+    expect(b1.sha256).toBe('sha256-1')
+    expect(b2.sha256).toBe('sha256-1')
+    expect(manager.getInfo().caFingerprint256).toBe('sha256-1')
+
+    // Subsequent call for same ports hits memory cache
+    const b3 = await manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 })
+    expect(loadCaFn).toHaveBeenCalledTimes(1)
+    expect(b3.sha256).toBe('sha256-1')
+
+    // forceRefresh fetches fresh CA bundle and updates fingerprint
+    const b4 = await manager.getOrLoadPinnedCa({
+      forceRefresh: true,
+      proxyPort: 8124,
+      controlPort: 8125,
+    })
+    expect(loadCaFn).toHaveBeenCalledTimes(2)
+    expect(b4.sha256).toBe('sha256-2')
+    expect(manager.getInfo().caFingerprint256).toBe('sha256-2')
+
+    // stop() clears cached bundle
+    await manager.stop()
+    const b5 = await manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 })
+    expect(loadCaFn).toHaveBeenCalledTimes(3)
+    expect(b5.sha256).toBe('sha256-3')
   })
 })

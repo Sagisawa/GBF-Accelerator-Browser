@@ -159,13 +159,22 @@ export class IpcBridge {
             parsed = text
           }
           if (safePath === '/api/health/repair' && resp.ok) {
-            await Promise.all(
-              this.coordinator
-                .listRuntimes()
-                .map((runtime) =>
-                  runtime.refreshPinnedCa(info.proxyPort, info.controlPort).catch(() => {}),
-                ),
-            )
+            try {
+              const bundle = await this.engineManager.getOrLoadPinnedCa({
+                forceRefresh: true,
+                proxyPort: info.proxyPort,
+                controlPort: info.controlPort,
+              })
+              await Promise.all(
+                this.coordinator
+                  .listRuntimes()
+                  .map((runtime) =>
+                    runtime.refreshPinnedCa(info.proxyPort, info.controlPort, bundle).catch(() => {}),
+                  ),
+              )
+            } catch {
+              // Ignore CA refresh failure after repair
+            }
           }
           return { ok: resp.ok, status: resp.status, data: parsed }
         } catch (err) {

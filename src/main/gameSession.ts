@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { session, type Session } from 'electron'
-import { loadAndVerifyLocalCa, verifyPinnedLocalCert } from './certVerifier'
+import { loadAndVerifyLocalCa, verifyPinnedLocalCert, type LocalCaBundle } from './certVerifier'
 import {
   buildCleanChromeUserAgent,
   isTrustedAuthOrigin,
@@ -36,7 +36,11 @@ export class GameSessionController {
     return this.pinnedSha256
   }
 
-  async configure(proxyPort: number, controlPort: number): Promise<string | null> {
+  async configure(
+    proxyPort: number,
+    controlPort: number,
+    caLoader?: () => Promise<LocalCaBundle>,
+  ): Promise<string | null> {
     const cleanUa = buildCleanChromeUserAgent(this.gameSession.getUserAgent())
     if (cleanUa) {
       this.gameSession.setUserAgent(cleanUa)
@@ -49,7 +53,7 @@ export class GameSessionController {
     })
 
     await Promise.all([
-      this.refreshPinnedCa(proxyPort, controlPort),
+      this.refreshPinnedCa(proxyPort, controlPort, caLoader),
       this.clearStaleChipsMobageCookies(),
     ])
 
@@ -155,8 +159,15 @@ export class GameSessionController {
     }
   }
 
-  async refreshPinnedCa(proxyPort: number, controlPort: number): Promise<string | null> {
-    const bundle = await loadAndVerifyLocalCa(proxyPort, controlPort)
+  async refreshPinnedCa(
+    proxyPort: number,
+    controlPort: number,
+    bundleOrLoader?: LocalCaBundle | (() => Promise<LocalCaBundle>),
+  ): Promise<string | null> {
+    const bundle =
+      typeof bundleOrLoader === 'function'
+        ? await bundleOrLoader()
+        : bundleOrLoader ?? (await loadAndVerifyLocalCa(proxyPort, controlPort))
     this.pinnedCa = bundle.caCert
     this.pinnedSha256 = bundle.sha256
     return this.pinnedSha256

@@ -6,6 +6,7 @@ import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import { CompanionWindowManager } from './companionWindow'
+import type { LocalCaBundle } from './certVerifier'
 import type { EngineManager } from './engineManager'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { FloatingBallManager } from './floatingBallManager'
@@ -189,6 +190,11 @@ export class ProfileRuntime {
           const sha256 = await this.sessionCtrl.configure(
             engineInfo.proxyPort,
             engineInfo.controlPort,
+            () =>
+              this.engineManager.getOrLoadPinnedCa({
+                proxyPort: engineInfo.proxyPort,
+                controlPort: engineInfo.controlPort,
+              }),
           )
           if (sha256) {
             this.engineManager.setCaFingerprint(sha256)
@@ -425,8 +431,21 @@ export class ProfileRuntime {
     this.floatingBallManager.syncOverlay()
   }
 
-  async refreshPinnedCa(proxyPort: number, controlPort: number): Promise<void> {
-    const sha256 = await this.sessionCtrl.refreshPinnedCa(proxyPort, controlPort)
+  async refreshPinnedCa(
+    proxyPort: number,
+    controlPort: number,
+    bundle?: LocalCaBundle,
+  ): Promise<void> {
+    const sha256 = await this.sessionCtrl.refreshPinnedCa(
+      proxyPort,
+      controlPort,
+      bundle ??
+        (() =>
+          this.engineManager.getOrLoadPinnedCa({
+            proxyPort,
+            controlPort,
+          })),
+    )
     if (sha256) {
       this.engineManager.setCaFingerprint(sha256)
     }
