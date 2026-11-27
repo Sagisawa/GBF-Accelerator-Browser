@@ -157,11 +157,11 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0"
         :class="
           !store.layout.rightCollapsed
-            ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
-            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+            ? 'bg-sys-blueBg text-sys-blue border-sky-500/20'
+            : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="store.layout.rightCollapsed ? '展开右侧功能面板' : '收起右侧功能面板'"
         @click="toggleRightCollapse"

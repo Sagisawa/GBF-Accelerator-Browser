@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
 const props = withDefaults(
   defineProps<{
     modelValue: string
@@ -15,20 +17,31 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
+
+const activeIndex = computed(() => props.options.findIndex((opt) => opt.value === props.modelValue))
 </script>
 
 <template>
-  <div class="inset-panel rounded-xl p-0.5 flex items-center gap-0.5">
+  <div class="relative inset-panel rounded-xl p-0.5 grid grid-flow-col auto-cols-fr items-center select-none">
+    <div
+      v-if="options.length > 0 && activeIndex >= 0"
+      class="liquid-pill absolute top-0.5 bottom-0.5 left-0.5 rounded-[10px] transition-transform duration-[240ms] ease-fluid pointer-events-none z-0"
+      :style="{
+        width: `calc((100% - 4px) / ${options.length})`,
+        transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+      }"
+      aria-hidden="true"
+    />
     <button
       v-for="opt in options"
       :key="opt.value"
       type="button"
       :disabled="disabled"
-      class="flex-1 rounded-[10px] transition-all duration-150 cursor-pointer select-none whitespace-nowrap disabled:opacity-50"
+      class="relative z-10 min-w-0 rounded-[10px] transition-colors duration-150 cursor-pointer whitespace-nowrap text-center disabled:opacity-50"
       :class="[
         size === 'xs' ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]',
         props.modelValue === opt.value
-          ? 'liquid-pill text-sys-blue font-semibold'
+          ? 'text-sys-blue font-semibold'
           : 'text-label-secondary hover:text-label-primary font-medium',
       ]"
       @click="emit('update:modelValue', opt.value)"

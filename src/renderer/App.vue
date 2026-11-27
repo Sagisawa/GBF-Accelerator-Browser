@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertCircle,
   Bookmark,
@@ -38,6 +38,66 @@ const isCompactTabs = computed(
   () => effectiveRightWidth.value < (hasTarouHeaderActions.value ? 475 : 390),
 )
 
+const tabNavRef = ref<HTMLElement | null>(null)
+const tabButtonRefs: Partial<Record<ActiveRightTab, HTMLButtonElement | null>> = {}
+const tabIndicator = ref<{ x: number; width: number; ready: boolean; animate: boolean }>({
+  x: 0,
+  width: 0,
+  ready: false,
+  animate: false,
+})
+let tabResizeObserver: ResizeObserver | null = null
+
+function setTabButtonRef(id: ActiveRightTab, el: unknown): void {
+  tabButtonRefs[id] = el instanceof HTMLButtonElement ? el : null
+}
+
+function updateTabIndicator(animate: boolean): void {
+  const nav = tabNavRef.value
+  const btn = tabButtonRefs[store.layout.activeTab]
+  if (!nav || !btn || btn.offsetWidth <= 0) {
+    tabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
+    return
+  }
+  const shouldAnimate = animate && tabIndicator.value.ready
+  tabIndicator.value = {
+    x: btn.offsetLeft,
+    width: btn.offsetWidth,
+    ready: true,
+    animate: shouldAnimate,
+  }
+}
+
+watch(
+  tabNavRef,
+  async (nav) => {
+    tabResizeObserver?.disconnect()
+    tabResizeObserver = null
+    if (!nav) {
+      tabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
+      return
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      tabResizeObserver = new ResizeObserver(() => {
+        updateTabIndicator(false)
+      })
+      tabResizeObserver.observe(nav)
+    }
+    await nextTick()
+    updateTabIndicator(false)
+  },
+  { flush: 'post' },
+)
+
+watch(
+  [() => store.layout.activeTab, isCompactTabs, () => store.tarouStatus.badgeText],
+  async () => {
+    await nextTick()
+    updateTabIndicator(true)
+  },
+  { flush: 'post' },
+)
+
 const RIGHT_TABS: ReadonlyArray<{
   id: ActiveRightTab
   label: string
@@ -57,6 +117,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  tabResizeObserver?.disconnect()
+  tabResizeObserver = null
   store.dispose()
 })
 </script>
@@ -149,16 +211,34 @@ onBeforeUnmount(() => {
     >
       <!-- Right Header (44px, synchronized with RIGHT_HEADER_HEIGHT in windowManager.ts) -->
       <header class="shrink-0 h-[44px] top-chrome-bar px-2 flex items-center justify-between gap-1.5">
-        <nav class="inset-panel rounded-xl p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden">
+        <nav
+          ref="tabNavRef"
+          class="relative inset-panel rounded-xl p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden"
+        >
+          <div
+            v-if="tabIndicator.ready"
+            class="liquid-pill absolute top-0.5 bottom-0.5 left-0 rounded-[10px] pointer-events-none z-0"
+            :class="
+              tabIndicator.animate
+                ? 'transition-[transform,width] duration-[240ms] ease-fluid'
+                : ''
+            "
+            :style="{
+              width: `${tabIndicator.width}px`,
+              transform: `translate3d(${tabIndicator.x}px, 0, 0)`,
+            }"
+            aria-hidden="true"
+          />
           <button
             v-for="tab in RIGHT_TABS"
             :key="tab.id"
+            :ref="(el) => setTabButtonRef(tab.id, el)"
             type="button"
-            class="h-7 rounded-[10px] text-[11px] transition-all duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
+            class="relative z-10 h-7 rounded-[10px] text-[11px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
             :class="[
               !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2' : 'w-7 px-0',
               store.layout.activeTab === tab.id
-                ? 'liquid-pill text-sys-blue font-semibold'
+                ? 'text-sys-blue font-semibold'
                 : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10 font-medium',
             ]"
             :title="tab.title"
@@ -198,11 +278,11 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+              class="w-7 h-7 rounded-lg border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
               :class="
                 store.layout.tarouManageOpen
-                  ? 'bg-sys-blueBg text-sys-blue border border-sky-500/25'
-                  : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+                  ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
+                  : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
               "
               :title="store.layout.tarouManageOpen ? '返回太郎面板' : '太郎插件设置与目录管理'"
               @click="store.toggleTarouManage()"
