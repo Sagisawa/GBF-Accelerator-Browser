@@ -20,7 +20,7 @@
     "@tailwindcss/vite": "^4.0.9",
     "@types/node": "^22.13.5",
     "@vitejs/plugin-vue": "^5.2.1",
-    "electron": "^34.3.0",
+    "electron": "^45.5.0",
     "electron-vite": "^3.1.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",

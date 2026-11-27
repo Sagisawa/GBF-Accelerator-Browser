@@ -689,7 +689,7 @@ export class TarouExtensionHost {
 
     if (this.loadedExtension) {
       try {
-        this.gameSession.removeExtension(this.loadedExtension.id)
+        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
       } catch {
         // Ignore removal error
       }
@@ -749,17 +749,17 @@ export class TarouExtensionHost {
         initialGameTabId,
       })
 
-      let ext = await this.gameSession.loadExtension(staged.stagedDir, {
+      let ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
         allowFileAccess: true,
       })
       if (this.config.shimVersion !== TAROU_SHIM_VERSION) {
         // Purge legacy Service Worker ScriptCache holding hardcoded port/token while keeping chrome.storage.local intact
         try {
-          this.gameSession.removeExtension(ext.id)
+          this.gameSession.extensions.removeExtension(ext.id)
         } catch {
           // Ignore removal error during one-time shim migration
         }
-        ext = await this.gameSession.loadExtension(staged.stagedDir, {
+        ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
           allowFileAccess: true,
         })
         this.config.shimVersion = TAROU_SHIM_VERSION
