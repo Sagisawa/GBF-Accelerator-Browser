@@ -87,11 +87,15 @@ export class IpcBridge {
         const safePath = req.path.startsWith('/') ? req.path : `/${req.path}`
         const url = `http://127.0.0.1:${info.controlPort}${safePath}`
         try {
+          const timeoutMs =
+            safePath.startsWith('/api/latency-test') || safePath.startsWith('/api/cache/clear')
+              ? 15000
+              : 8000
           const resp = await fetch(url, {
             method: req.method,
             headers: req.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
             body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(timeoutMs),
           })
           const text = await resp.text()
           let parsed: unknown = null
@@ -141,7 +145,10 @@ export class IpcBridge {
 
     ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async () => {
       const info = this.engineManager.getInfo()
-      if (info.mode === 'unavailable' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
+      if (info.mode === 'spawned') {
+        return { ok: false, error: '托管引擎请直接使用内置加速面板' }
+      }
+      if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
         return { ok: false, error: '加速引擎未连接' }
       }
       try {
@@ -247,7 +254,18 @@ export class IpcBridge {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) return
       const layout = runtime.windowManager.getLayoutState()
-      const template: MenuItemConstructorOptions[] = [
+      const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
+      const template: MenuItemConstructorOptions[] = []
+      if (contentWidth > 0 && contentWidth < 420) {
+        template.push(
+          {
+            label: `当前账号：${layout.profileName || '主账号'}`,
+            submenu: this.buildProfileMenuTemplate(runtime),
+          },
+          { type: 'separator' },
+        )
+      }
+      template.push(
         {
           label: '复制当前网址',
           click: () => {
@@ -279,97 +297,14 @@ export class IpcBridge {
             runtime.windowManager.toggleGbfSubmenu()
           },
         },
-      ]
+      )
       runtime.windowManager.popupToolbarMenu(template, anchorX)
     })
 
     ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX?: number) => {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) return
-      const layout = runtime.windowManager.getLayoutState()
-      const profiles = this.profileManager.listProfiles()
-      const dockState = this.coordinator.getEffectiveDockState(runtime)
-
-      const template: MenuItemConstructorOptions[] = profiles.map((p) => {
-        if (p.id === layout.profileId) {
-          return {
-            label: `${p.name}（当前）`,
-            type: 'radio',
-            checked: true,
-            enabled: false,
-          }
-        }
-        return {
-          label: p.isRunning ? `${p.name}（聚焦窗口）` : `切换为 ${p.name}`,
-          click: () => {
-            if (p.isRunning) {
-              void this.coordinator.openProfile(p.id)
-            } else {
-              void this.coordinator.switchProfile(p.id, runtime)
-            }
-          },
-        }
-      })
-
-      const inactiveOthers = profiles.filter((p) => p.id !== layout.profileId && !p.isRunning)
-      if (inactiveOthers.length > 0) {
-        template.push(
-          { type: 'separator' },
-          {
-            label: '在新窗口打开',
-            submenu: inactiveOthers.map((p) => ({
-              label: p.name,
-              click: () => {
-                void this.coordinator.openProfile(p.id)
-              },
-            })),
-          },
-        )
-      }
-
-      if (layout.profileId !== 'default') {
-        const pid = layout.profileId
-        const currentSide: WindowDockSide =
-          dockState.placements[`profile:${pid}`]?.dockSide ??
-          dockState.placements[`profileWindow:${pid}`]?.dockSide ??
-          dockState.placements[pid]?.dockSide ??
-          dockState.profileWindowMode ??
-          'none'
-        const dockOptions: Array<{ value: WindowDockSide; label: string }> = [
-          { value: 'none', label: '自由' },
-          { value: 'left', label: '吸附左侧' },
-          { value: 'right', label: '吸附右侧' },
-        ]
-        template.push(
-          { type: 'separator' },
-          {
-            label: '窗口贴靠方向',
-            submenu: dockOptions.map((opt) => ({
-              label: opt.label,
-              type: 'radio',
-              checked: currentSide === opt.value,
-              click: () => {
-                this.coordinator.setProfileDockMode(
-                  { profileId: pid, dockSide: opt.value },
-                  runtime,
-                )
-              },
-            })),
-          },
-        )
-      }
-
-      template.push(
-        { type: 'separator' },
-        {
-          label: '管理多账号...',
-          click: () => {
-            runtime.windowManager.setActiveTab('accounts')
-          },
-        },
-      )
-
-      runtime.windowManager.popupToolbarMenu(template, anchorX)
+      runtime.windowManager.popupToolbarMenu(this.buildProfileMenuTemplate(runtime), anchorX)
     })
 
     // Companion Window
@@ -709,6 +644,93 @@ export class IpcBridge {
     } catch {
       // Ignore malformed SSE JSON payload
     }
+  }
+
+  private buildProfileMenuTemplate(runtime: ProfileRuntime): MenuItemConstructorOptions[] {
+    const layout = runtime.windowManager.getLayoutState()
+    const profiles = this.profileManager.listProfiles()
+    const dockState = this.coordinator.getEffectiveDockState(runtime)
+
+    const template: MenuItemConstructorOptions[] = profiles.map((p) => {
+      if (p.id === layout.profileId) {
+        return {
+          label: `${p.name}（当前）`,
+          type: 'radio',
+          checked: true,
+          enabled: false,
+        }
+      }
+      return {
+        label: p.isRunning ? `${p.name}（聚焦窗口）` : `切换为 ${p.name}`,
+        click: () => {
+          if (p.isRunning) {
+            void this.coordinator.openProfile(p.id)
+          } else {
+            void this.coordinator.switchProfile(p.id, runtime)
+          }
+        },
+      }
+    })
+
+    const inactiveOthers = profiles.filter((p) => p.id !== layout.profileId && !p.isRunning)
+    if (inactiveOthers.length > 0) {
+      template.push(
+        { type: 'separator' },
+        {
+          label: '在新窗口打开',
+          submenu: inactiveOthers.map((p) => ({
+            label: p.name,
+            click: () => {
+              void this.coordinator.openProfile(p.id)
+            },
+          })),
+        },
+      )
+    }
+
+    if (layout.profileId !== 'default') {
+      const pid = layout.profileId
+      const currentSide: WindowDockSide =
+        dockState.placements[`profile:${pid}`]?.dockSide ??
+        dockState.placements[`profileWindow:${pid}`]?.dockSide ??
+        dockState.placements[pid]?.dockSide ??
+        dockState.profileWindowMode ??
+        'none'
+      const dockOptions: Array<{ value: WindowDockSide; label: string }> = [
+        { value: 'none', label: '自由' },
+        { value: 'left', label: '吸附左侧' },
+        { value: 'right', label: '吸附右侧' },
+      ]
+      template.push(
+        { type: 'separator' },
+        {
+          label: '窗口贴靠方向',
+          submenu: dockOptions.map((opt) => ({
+            label: opt.label,
+            type: 'radio',
+            checked: currentSide === opt.value,
+            click: () => {
+              this.coordinator.setProfileDockMode(
+                { profileId: pid, dockSide: opt.value },
+                runtime,
+              )
+            },
+          })),
+        },
+      )
+    }
+
+    template.push(
+      { type: 'separator' },
+      {
+        label: '管理多账号...',
+        click: () => {
+          runtime.windowManager.setActiveTab('accounts')
+        },
+      },
+    )
+
+    return template
   }
 
   dispose(): void {

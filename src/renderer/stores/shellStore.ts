@@ -38,6 +38,22 @@ import {
 } from '@shared/bookmarks'
 import { applyDomTheme } from '../utils/theme'
 
+export interface GoTelemetrySummary {
+  enabled?: boolean
+  total_requests?: number
+  reused_connections?: number
+  new_connections?: number
+  reuse_rate_percent?: number
+  retry_count?: number
+  percentiles?: {
+    p50_ms?: number
+    p95_ms?: number
+    p99_ms?: number
+    avg_ms?: number
+    samples?: number
+  }
+}
+
 export interface GoRuntimeStatus {
   version?: string
   proxy_running?: boolean
@@ -46,6 +62,9 @@ export interface GoRuntimeStatus {
   upstream_proxy?: string
   direct_mode?: boolean
   uptime_seconds?: number
+  is_auditing_cache?: boolean
+  is_slimming_cache?: boolean
+  is_boosting_cache?: boolean
   requests?: {
     total_apis?: number
     total_assets?: number
@@ -62,6 +81,7 @@ export interface GoRuntimeStatus {
     ram_mb?: number
     cache_dir?: string
   }
+  telemetry?: GoTelemetrySummary
   last_error?: string
 }
 
@@ -72,8 +92,34 @@ export interface GoConfig {
   enable_ram_cache: boolean
   ram_cache_max_mb: number
   enable_prefetch: boolean
+  enable_ram_warmup?: boolean
+  ram_warmup_max_items?: number
   shimakaze_mode: boolean
   verify_upstream_tls: boolean
+}
+
+export interface UpstreamCandidate {
+  url: string
+  name: string
+}
+
+export interface UpstreamDetectResult {
+  ok: boolean
+  found: boolean
+  primary: string
+  candidates: UpstreamCandidate[]
+  error?: string
+}
+
+export interface LatencyTestResult {
+  ok: boolean
+  target?: string
+  route_desc?: string
+  cold_ms?: number
+  warm_min_ms?: number
+  warm_mid_ms?: number
+  warm_max_ms?: number
+  error?: string
 }
 
 export const useShellStore = defineStore('shell', () => {
@@ -335,6 +381,146 @@ export const useShellStore = defineStore('shell', () => {
     } else {
       statusMessage.value = '未在标准位置检测到 ACGPower 缓存目录'
     }
+  }
+
+  async function openCacheFolder(): Promise<void> {
+    statusMessage.value = null
+    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+      method: 'POST',
+      path: '/api/cache/open-folder',
+    })
+    if (!resp.ok) {
+      statusMessage.value = resp.data?.message ?? resp.data?.error ?? resp.error ?? '打开缓存目录失败'
+    }
+  }
+
+  async function clearEngineCache(ramOnly: boolean): Promise<boolean> {
+    statusMessage.value = null
+    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+      method: 'POST',
+      path: `/api/cache/clear?ram_only=${ramOnly ? 'true' : 'false'}`,
+    })
+    if (!resp.ok) {
+      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '清空缓存失败'
+      return false
+    }
+    statusMessage.value = ramOnly ? '已清空 RAM 热缓存' : '已清空全部静态资源缓存'
+    await refreshEngineState()
+    return true
+  }
+
+  async function auditEngineCache(): Promise<boolean> {
+    statusMessage.value = null
+    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+      method: 'POST',
+      path: '/api/cache/audit',
+    })
+    if (!resp.ok) {
+      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '启动缓存体检失败'
+      return false
+    }
+    statusMessage.value = '已启动缓存体检与损坏修复任务'
+    await refreshStatusOnly()
+    return true
+  }
+
+  async function slimEngineCache(keep = 8): Promise<boolean> {
+    statusMessage.value = null
+    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+      method: 'POST',
+      path: `/api/cache/slim?keep=${keep}`,
+    })
+    if (!resp.ok) {
+      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '启动旧版缓存瘦身失败'
+      return false
+    }
+    statusMessage.value = `已启动旧版本缓存瘦身任务（保留最近 ${keep} 版）`
+    await refreshStatusOnly()
+    return true
+  }
+
+  async function cancelEngineCacheTask(): Promise<boolean> {
+    statusMessage.value = null
+    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+      method: 'POST',
+      path: '/api/cache/cancel-task',
+    })
+    if (!resp.ok) {
+      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '取消缓存任务失败'
+      return false
+    }
+    statusMessage.value = '已请求取消当前缓存任务'
+    await refreshStatusOnly()
+    return true
+  }
+
+  async function detectUpstreamProxies(): Promise<UpstreamDetectResult> {
+    const resp = await window.gbfShell.controlRequest<{
+      ok?: boolean
+      found?: boolean
+      primary?: string
+      candidates?: Array<{ url?: string; name?: string; URL?: string; Name?: string }>
+      error?: string
+    }>({
+      method: 'GET',
+      path: '/api/upstream/detect',
+    })
+    if (!resp.ok || !resp.data) {
+      return {
+        ok: false,
+        found: false,
+        primary: '',
+        candidates: [],
+        error: resp.data?.error ?? resp.error ?? '探测本地代理失败',
+      }
+    }
+    const candidates: UpstreamCandidate[] = Array.isArray(resp.data.candidates)
+      ? resp.data.candidates
+          .map((item) => ({
+            url: String(item.url ?? item.URL ?? '').trim(),
+            name: String(item.name ?? item.Name ?? '').trim(),
+          }))
+          .filter((item) => item.url.length > 0)
+      : []
+    const primary = String(resp.data.primary ?? candidates[0]?.url ?? '').trim()
+    return {
+      ok: true,
+      found: Boolean(resp.data.found) && candidates.length > 0,
+      primary,
+      candidates,
+    }
+  }
+
+  async function testUpstreamLatency(proxy?: string): Promise<LatencyTestResult> {
+    const params = new URLSearchParams({ fast: '1' })
+    const trimmed = proxy?.trim()
+    if (trimmed) {
+      params.set('proxy', trimmed)
+    }
+    const resp = await window.gbfShell.controlRequest<LatencyTestResult>({
+      method: 'GET',
+      path: `/api/latency-test?${params.toString()}`,
+    })
+    if (!resp.ok || !resp.data) {
+      return {
+        ok: false,
+        error: resp.data?.error ?? resp.error ?? '延迟测速请求失败',
+      }
+    }
+    return {
+      ok: Boolean(resp.data.ok),
+      target: resp.data.target,
+      route_desc: resp.data.route_desc,
+      cold_ms: resp.data.cold_ms,
+      warm_min_ms: resp.data.warm_min_ms,
+      warm_mid_ms: resp.data.warm_mid_ms,
+      warm_max_ms: resp.data.warm_max_ms,
+      error: resp.data.error,
+    }
+  }
+
+  function clearLogView(): void {
+    logs.value = []
   }
 
   async function setRightWidthAsync(width: number): Promise<void> {
@@ -657,6 +843,14 @@ export const useShellStore = defineStore('shell', () => {
     applyConfigPatch,
     pickAndApplyCacheDir,
     detectAndApplyAcgPowerCache,
+    openCacheFolder,
+    clearEngineCache,
+    auditEngineCache,
+    slimEngineCache,
+    cancelEngineCacheTask,
+    detectUpstreamProxies,
+    testUpstreamLatency,
+    clearLogView,
     setRightWidthAsync,
     setActiveTab,
     toggleRightCollapse,

@@ -53,13 +53,13 @@ function openMoreMenu(event: MouseEvent): void {
 <template>
   <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & Windows titleBarOverlay) -->
   <header
-    class="h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between pl-1.5 pr-[140px] gap-1 overflow-hidden select-none"
+    class="h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px] gap-1 overflow-hidden select-none"
   >
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav class="titlebar-no-drag flex items-center gap-0.5 shrink-0">
+    <nav class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
-        class="w-[22px] h-[22px] min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="后退"
         @click="goBack"
       >
@@ -68,7 +68,7 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="w-[22px] h-[22px] min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="刷新游戏页"
         @click="reload"
       >
@@ -77,7 +77,7 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="w-[22px] h-[22px] min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="返回游戏主页 (#mypage)"
         @click="goHome"
       >
@@ -86,7 +86,7 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="w-[22px] h-[22px] min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="打开同账号伴随窗（双开）"
         @click="openCompanionWindow"
       >
@@ -98,10 +98,10 @@ function openMoreMenu(event: MouseEvent): void {
     <div class="flex-1 min-w-0 h-full" />
 
     <!-- Right: Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
-    <div class="titlebar-no-drag flex items-center gap-0.5 min-[420px]:gap-1 shrink-0">
+    <div class="flex items-center gap-0.5 min-[420px]:gap-1 shrink-0">
       <button
         type="button"
-        class="liquid-pill h-[22px] min-[420px]:h-6 px-1.5 min-[420px]:px-2 rounded-full text-label-primary hover:opacity-90 flex items-center justify-center gap-1 text-[11px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[104px]"
+        class="titlebar-no-drag liquid-pill h-6 px-2 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1 text-[11px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[104px]"
         :title="`当前账号：${store.layout.profileName || '主账号'}（点击切换或管理多账号）`"
         @click="openProfileMenu"
       >
@@ -109,17 +109,17 @@ function openMoreMenu(event: MouseEvent): void {
           class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
           :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
         />
-        <span class="hidden min-[420px]:inline truncate font-medium">{{
+        <span class="truncate font-medium">{{
           store.layout.profileName || '主账号'
         }}</span>
-        <ChevronDown class="hidden min-[420px]:inline w-3 h-3 text-label-tertiary shrink-0" />
+        <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
       </button>
 
       <!-- Shown on wide windows when Always-on-top is active so user never forgets -->
       <button
         v-if="store.layout.alwaysOnTop"
         type="button"
-        class="hidden min-[420px]:flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag hidden min-[420px]:flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
         title="当前已置顶（点击取消置顶）"
         @click="toggleAlwaysOnTop"
       >
@@ -128,8 +128,8 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="relative w-[22px] h-[22px] min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
-        title="更多工具（复制当前网址 / 置顶 / 游戏侧栏显示）"
+        class="titlebar-no-drag relative w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
+        title="更多工具（切换账号 / 复制当前网址 / 置顶 / 游戏侧栏显示）"
         @click="openMoreMenu"
       >
         <Ellipsis class="w-3.5 h-3.5" />
@@ -146,7 +146,7 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="h-[22px] min-[420px]:h-7 rounded-lg flex items-center justify-center gap-1 px-1 min-[420px]:px-2 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer shrink-0"
         :class="
           !store.layout.rightCollapsed
             ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
