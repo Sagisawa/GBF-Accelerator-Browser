@@ -153,6 +153,7 @@ export class WindowManager {
   private language: AppLanguage = 'zh'
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
+  private tarouSoundEnabled = false
   private isDevToolsOpen = false
   private gameEntry: GameEntryId = DEFAULT_GAME_ENTRY
   private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
@@ -506,7 +507,18 @@ export class WindowManager {
     }
   }
 
-  playAudioInSidePanel(audioUrl: string): void {
+  setTarouSoundEnabled(enabled: boolean): void {
+    this.tarouSoundEnabled = Boolean(enabled)
+    const sideWc = this.getTarouSidePanelWebContents()
+    if (sideWc) {
+      sideWc.setAudioMuted(this.isMuted || !this.tarouSoundEnabled)
+    }
+  }
+
+  playAudioInSidePanel(audioUrl: string, volume = 1): void {
+    if (!this.tarouSoundEnabled) return
+    const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
+    if (safeVolume <= 0) return
     const wc =
       this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()
         ? this.tarouSidePanelView.webContents
@@ -515,7 +527,9 @@ export class WindowManager {
           : null
     if (!wc || wc.isDestroyed() || this.isMuted) return
     void wc
-      .executeJavaScript(`new Audio(${JSON.stringify(audioUrl)}).play().catch(() => {})`)
+      .executeJavaScript(
+        `(() => { const a = new Audio(${JSON.stringify(audioUrl)}); a.volume = ${safeVolume}; void a.play().catch(() => {}); })()`,
+      )
       .catch(() => {})
   }
 
@@ -664,7 +678,7 @@ export class WindowManager {
     const wc = this.getAliveGameWebContents()
     if (wc) wc.setAudioMuted(this.wasMutedBeforeBossKey)
     const sideWc = this.getTarouSidePanelWebContents()
-    if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey)
+    if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey || !this.tarouSoundEnabled)
     this.emitLayoutState()
 
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.wasVisibleBeforeBossKey) {
@@ -897,6 +911,7 @@ export class WindowManager {
       },
     })
     panelView.setBackgroundColor('#0f1623')
+    panelView.webContents.setAudioMuted(this.isMuted || !this.tarouSoundEnabled)
     attachTarouSidePanelNormalization(panelView.webContents)
     this.mainWindow.contentView.addChildView(panelView)
     this.tarouSidePanelView = panelView
@@ -1505,6 +1520,10 @@ export class WindowManager {
       wc.setAudioMuted(this.isMuted)
     } else {
       this.isMuted = !this.isMuted
+    }
+    const sideWc = this.getTarouSidePanelWebContents()
+    if (sideWc) {
+      sideWc.setAudioMuted(this.isMuted || !this.tarouSoundEnabled)
     }
     this.emitLayoutState()
     return this.getLayoutState()

@@ -187,6 +187,7 @@ export type TarouViewTarget = 'WindowPanel' | 'options' | 'panel' | 'ArtifactBox
 
 export interface TarouHostStatus {
   enabled: boolean
+  soundEnabled: boolean
   loaded: boolean
   sourceDir: string | null
   sourceSource: string

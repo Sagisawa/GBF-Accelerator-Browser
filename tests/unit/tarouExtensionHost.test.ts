@@ -15,6 +15,7 @@ import { encodeWsTextFrame, ExtensionHostBridge } from '@main/extensionHostBridg
 import {
   cleanStagedDirectorySafely,
   stageTarouExtension,
+  TarouExtensionHost,
   validateTarouDir,
 } from '@main/tarouExtensionHost'
 
@@ -593,5 +594,93 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
       expect(desktopPayloads.length).toBe(3)
     })
     expect(desktopPayloads[2].iconDataUrl).toBe(expectedBadge)
+  })
+
+  it('forwards clamped notification audio volume and skips playback when volume is 0', async () => {
+    const playSpy = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 77,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: playSpy,
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const mp3 = 'https://prd-game-a5-granbluefantasy.akamaized.net/assets/sound/se/treasure_se_6.mp3'
+    const invokeAudio = (args: unknown[]) =>
+      fetch(`http://127.0.0.1:${port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({ method: 'scripting.executeScript', args: [{ args }] }),
+      })
+
+    await invokeAudio([mp3, 0])
+    expect(playSpy).not.toHaveBeenCalled()
+
+    await invokeAudio([mp3, 0.25])
+    expect(playSpy).toHaveBeenLastCalledWith(mp3, 0.25)
+
+    await invokeAudio([mp3, 1.5])
+    expect(playSpy).toHaveBeenLastCalledWith(mp3, 1)
+
+    await invokeAudio([mp3])
+    expect(playSpy).toHaveBeenLastCalledWith(mp3, 1)
+    expect(playSpy).toHaveBeenCalledTimes(3)
+
+    // Disabling Tarou sound blocks scripting audio even when volume > 0
+    bridge.setTarouSoundEnabled(false)
+    await invokeAudio([mp3, 0.8])
+    expect(playSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it('defaults Tarou sound to disabled and persists soundEnabled toggle in tarou-host.json', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-sound-'))
+    tempDirs.push(tmp)
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+
+    const host = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    expect(host.isSoundEnabled()).toBe(false)
+    expect(host.getStatus().soundEnabled).toBe(false)
+
+    const enabledStatus = host.setSoundEnabled(true)
+    expect(enabledStatus.soundEnabled).toBe(true)
+    expect(host.isSoundEnabled()).toBe(true)
+
+    const reloadedHost = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    expect(reloadedHost.isSoundEnabled()).toBe(true)
+    expect(reloadedHost.getStatus().soundEnabled).toBe(true)
   })
 })

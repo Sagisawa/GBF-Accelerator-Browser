@@ -135,7 +135,7 @@ export class ProfileRuntime {
       getSidePanelInfo: () => this.windowManager.getSidePanelInfo(),
       openSidePanel: () => this.windowManager.openSidePanel(),
       onWindowPanelOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
-      playAudioInExtension: (audioUrl) => this.windowManager.playAudioInSidePanel(audioUrl),
+      playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
       onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
       onContextMenuItemsChanged: (items) => {
@@ -159,6 +159,9 @@ export class ProfileRuntime {
       appRootDir: options.appRootDir,
       bridge: this.extensionBridge,
     })
+    const initialTarouSound = this.tarouHost.isSoundEnabled()
+    this.windowManager.setTarouSoundEnabled(initialTarouSound)
+    this.extensionBridge.setTarouSoundEnabled(initialTarouSound)
 
     this.gestureOverlay = new GestureOverlay({
       preloadDir: options.preloadDir,
@@ -329,6 +332,13 @@ export class ProfileRuntime {
         this.sessionCtrl.getSession(),
       )
     }
+  }
+
+  setTarouSoundEnabled(enabled: boolean): ReturnType<TarouExtensionHost['getStatus']> {
+    const status = this.tarouHost.setSoundEnabled(enabled)
+    this.windowManager.setTarouSoundEnabled(status.soundEnabled)
+    this.extensionBridge.setTarouSoundEnabled(status.soundEnabled)
+    return status
   }
 
   getMainWindow(): BrowserWindow | null {

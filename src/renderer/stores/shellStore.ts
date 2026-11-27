@@ -192,6 +192,7 @@ export const useShellStore = defineStore('shell', () => {
 
   const tarouStatus = ref<TarouHostStatus>({
     enabled: true,
+    soundEnabled: false,
     loaded: false,
     sourceDir: null,
     sourceSource: 'not-found',
@@ -693,6 +694,14 @@ export const useShellStore = defineStore('shell', () => {
     tarouStatus.value = await window.gbfShell.setTarouEnabled(enabled)
   }
 
+  async function setTarouSoundEnabled(enabled: boolean): Promise<void> {
+    tarouStatus.value = await window.gbfShell.setTarouSoundEnabled(Boolean(enabled))
+  }
+
+  async function toggleTarouSound(): Promise<void> {
+    await setTarouSoundEnabled(!tarouStatus.value.soundEnabled)
+  }
+
   async function reloadTarou(): Promise<void> {
     tarouStatus.value = await window.gbfShell.reloadTarou()
   }
@@ -1060,6 +1069,8 @@ export const useShellStore = defineStore('shell', () => {
     toggleDevTools,
     selectTarouDir,
     setTarouEnabled,
+    setTarouSoundEnabled,
+    toggleTarouSound,
     reloadTarou,
     openTarouView,
     completeOnboarding,

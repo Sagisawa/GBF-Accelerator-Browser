@@ -35,6 +35,8 @@ export const ja: TranslationSchema = {
     reloadTarou: 'Tarou 拡張をリロード',
     manageTarou: 'Tarou 拡張の設定とフォルダ管理',
     backToTarou: 'Tarou パネルへ戻る',
+    tarouSoundOn: 'Tarou サウンド：オン（クリックで無効化）',
+    tarouSoundOff: 'Tarou サウンド：オフ（クリックで有効化）',
   },
   toolbar: {
     back: '戻る',

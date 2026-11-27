@@ -73,6 +73,7 @@ export const IPC_CHANNELS = {
   TAROU_GET_STATUS: 'tarou:getStatus',
   TAROU_SELECT_DIR: 'tarou:selectDir',
   TAROU_SET_ENABLED: 'tarou:setEnabled',
+  TAROU_SET_SOUND_ENABLED: 'tarou:setSoundEnabled',
   TAROU_RELOAD: 'tarou:reload',
   TAROU_OPEN_VIEW: 'tarou:openView',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',

@@ -555,6 +555,12 @@ export class IpcBridge {
       return status
     })
 
+    ipcMain.handle(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, (event, enabled: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.setTarouSoundEnabled(Boolean(enabled))
+    })
+
     ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')

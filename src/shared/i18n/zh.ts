@@ -33,6 +33,8 @@ export const zh = {
     reloadTarou: '重载太郎插件',
     manageTarou: '太郎插件设置与目录管理',
     backToTarou: '返回太郎面板',
+    tarouSoundOn: '太郎提示音：已开启（点击禁用）',
+    tarouSoundOff: '太郎提示音：已禁用（点击开启）',
   },
   toolbar: {
     back: '后退',

@@ -36,7 +36,7 @@ export interface BridgeHostAdapter {
   getSidePanelInfo(): { mounted: boolean; url: string | null }
   openSidePanel(): void
   onWindowPanelOpening?(): void
-  playAudioInExtension(audioUrl: string): void
+  playAudioInExtension(audioUrl: string, volume?: number): void
   getDockManager?(): WindowDockManager | null
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
@@ -156,6 +156,7 @@ export class ExtensionHostBridge {
   private wiredGameWebContents = new WeakSet<WebContents>()
   private logicalDebuggerAttached = false
   private dockManager: WindowDockManager | null = null
+  private tarouSoundEnabled = true
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
@@ -164,6 +165,15 @@ export class ExtensionHostBridge {
 
   setDockManager(dockManager: WindowDockManager | null): void {
     this.dockManager = dockManager
+  }
+
+  setTarouSoundEnabled(enabled: boolean): void {
+    this.tarouSoundEnabled = Boolean(enabled)
+    for (const entry of this.popupWindows.values()) {
+      if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+        entry.win.webContents.setAudioMuted(!this.tarouSoundEnabled)
+      }
+    }
   }
 
   setWakeExtensionWorker(fn: (() => Promise<void>) | null): void {
@@ -371,7 +381,7 @@ export class ExtensionHostBridge {
       if (entry.win.isDestroyed()) continue
       const wc = entry.win.webContents
       if (!wc.isDestroyed()) {
-        wc.setAudioMuted(entry.wasMutedBeforeBossKey)
+        wc.setAudioMuted(entry.wasMutedBeforeBossKey || !this.tarouSoundEnabled)
       }
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.showInactive()
@@ -1246,7 +1256,17 @@ export class ExtensionHostBridge {
           audioUrl.startsWith('https://') &&
           /\.(?:mp3|ogg|m4a|wav)(?:$|\?)/i.test(audioUrl)
         ) {
-          this.adapter.playAudioInExtension(audioUrl)
+          const rawVolume = details.args?.[1]
+          let volume = 1
+          if (typeof rawVolume === 'number' || typeof rawVolume === 'string') {
+            const parsed = Number(rawVolume)
+            if (Number.isFinite(parsed)) {
+              volume = Math.min(1, Math.max(0, parsed))
+            }
+          }
+          if (this.tarouSoundEnabled && volume > 0) {
+            this.adapter.playAudioInExtension(audioUrl, volume)
+          }
         }
         return []
       }
@@ -1382,6 +1402,7 @@ export class ExtensionHostBridge {
     if (parentAlwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
     }
+    win.webContents.setAudioMuted(!this.tarouSoundEnabled)
     attachTarouSidePanelNormalization(win.webContents)
 
     const winId = win.id

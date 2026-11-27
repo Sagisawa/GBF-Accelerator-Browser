@@ -106,6 +106,7 @@ export interface GbfShellApi {
   getTarouStatus(): Promise<TarouHostStatus>
   selectTarouDir(): Promise<{ canceled: boolean; status: TarouHostStatus }>
   setTarouEnabled(enabled: boolean): Promise<TarouHostStatus>
+  setTarouSoundEnabled(enabled: boolean): Promise<TarouHostStatus>
   reloadTarou(): Promise<TarouHostStatus>
   openTarouView(target: TarouViewTarget): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
@@ -214,6 +215,8 @@ const api: GbfShellApi = {
   getTarouStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_GET_STATUS),
   selectTarouDir: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SELECT_DIR),
   setTarouEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SET_ENABLED, enabled),
+  setTarouSoundEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, enabled),
   reloadTarou: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_RELOAD),
   openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
   onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),

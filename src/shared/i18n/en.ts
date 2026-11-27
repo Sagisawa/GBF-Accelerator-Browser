@@ -35,6 +35,8 @@ export const en: TranslationSchema = {
     reloadTarou: 'Reload Tarou Extension',
     manageTarou: 'Tarou Extension & Folder Settings',
     backToTarou: 'Back to Tarou Panel',
+    tarouSoundOn: 'Tarou Sound: Enabled (Click to disable)',
+    tarouSoundOff: 'Tarou Sound: Disabled (Click to enable)',
   },
   toolbar: {
     back: 'Back',

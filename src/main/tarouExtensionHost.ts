@@ -16,6 +16,7 @@ export interface TarouValidationResult {
 interface PersistedHostConfig {
   sourceDir: string | null
   enabled: boolean
+  soundEnabled?: boolean
   shimVersion?: number
   contextMenus?: TarouContextMenuItem[]
 }
@@ -650,9 +651,10 @@ export class TarouExtensionHost {
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
   private wakePromise: Promise<void> | null = null
-  private config: PersistedHostConfig = { sourceDir: null, enabled: true }
+  private config: PersistedHostConfig = { sourceDir: null, enabled: true, soundEnabled: false }
   private status: TarouHostStatus = {
     enabled: true,
+    soundEnabled: false,
     loaded: false,
     sourceDir: null,
     sourceSource: 'not-found',
@@ -675,6 +677,7 @@ export class TarouExtensionHost {
     this.appRootDir = options.appRootDir
     this.bridge = options.bridge
     this.loadConfig()
+    this.status.soundEnabled = this.isSoundEnabled()
   }
 
   setOnStatusChange(cb: (status: TarouHostStatus) => void): void {
@@ -695,6 +698,22 @@ export class TarouExtensionHost {
       contexts: [...item.contexts],
     }))
     this.saveConfig()
+  }
+
+  isSoundEnabled(): boolean {
+    return Boolean(this.config.soundEnabled)
+  }
+
+  setSoundEnabled(enabled: boolean): TarouHostStatus {
+    const next = Boolean(enabled)
+    if (this.isSoundEnabled() === next && this.status.soundEnabled === next) {
+      return this.getStatus()
+    }
+    this.config.soundEnabled = next
+    this.saveConfig()
+    this.status = { ...this.status, soundEnabled: next }
+    this.onStatusChange?.(this.getStatus())
+    return this.getStatus()
   }
 
   getStatus(): TarouHostStatus {
@@ -775,6 +794,7 @@ export class TarouExtensionHost {
     if (!this.config.enabled) {
       this.status = {
         enabled: false,
+        soundEnabled: this.isSoundEnabled(),
         loaded: false,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -792,6 +812,7 @@ export class TarouExtensionHost {
     if (!discovered.path) {
       this.status = {
         enabled: true,
+        soundEnabled: this.isSoundEnabled(),
         loaded: false,
         sourceDir: null,
         sourceSource: 'not-found',
@@ -841,6 +862,7 @@ export class TarouExtensionHost {
       const sidePanelUrl = `${ext.url}src/views/sidePanel/main.html`
       this.status = {
         enabled: true,
+        soundEnabled: this.isSoundEnabled(),
         loaded: true,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -869,6 +891,7 @@ export class TarouExtensionHost {
     } catch (err) {
       this.status = {
         enabled: true,
+        soundEnabled: this.isSoundEnabled(),
         loaded: false,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -933,6 +956,9 @@ export class TarouExtensionHost {
       }
       if (typeof parsed.enabled === 'boolean') {
         this.config.enabled = parsed.enabled
+      }
+      if (typeof parsed.soundEnabled === 'boolean') {
+        this.config.soundEnabled = parsed.soundEnabled
       }
       if (typeof parsed.shimVersion === 'number' && Number.isInteger(parsed.shimVersion)) {
         this.config.shimVersion = parsed.shimVersion

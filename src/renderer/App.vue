@@ -11,6 +11,8 @@ import {
   Settings,
   SlidersHorizontal,
   Users,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-vue-next'
 import { getGameEntryUrl, type ActiveRightTab } from '@shared/types'
@@ -42,7 +44,7 @@ const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh'
 const isCompactTabs = computed(
   () =>
     effectiveRightWidth.value <
-    (hasTarouHeaderActions.value ? compactBaseThreshold.value + 85 : compactBaseThreshold.value),
+    (hasTarouHeaderActions.value ? compactBaseThreshold.value + 115 : compactBaseThreshold.value),
 )
 
 const tabNavRef = ref<HTMLElement | null>(null)
@@ -296,6 +298,22 @@ onBeforeUnmount(() => {
 
         <div class="flex items-center gap-0.5 shrink-0">
           <template v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded">
+            <button
+              type="button"
+              class="w-7 h-7 rounded-full border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
+              :class="
+                store.tarouStatus.soundEnabled
+                  ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
+                  : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+              "
+              :title="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
+              :aria-label="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
+              :aria-pressed="store.tarouStatus.soundEnabled"
+              @click="store.toggleTarouSound()"
+            >
+              <Volume2 v-if="store.tarouStatus.soundEnabled" class="w-3.5 h-3.5" />
+              <VolumeX v-else class="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               class="w-7 h-7 rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
