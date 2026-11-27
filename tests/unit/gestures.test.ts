@@ -73,6 +73,29 @@ describe('gestures', () => {
     expect(rec.finish().pattern).toBe('UR')
   })
 
+  it('recognizes short single-stroke gestures as soon as activation distance is reached', () => {
+    const rec = new GestureRecognizer({ activationDistancePx: 10, stepDistancePx: 20 })
+
+    // Short 10px left swipe activates and immediately resolves 'L' without a dead zone
+    rec.start({ x: 200, y: 200 })
+    const moved = rec.move({ x: 190, y: 200 })
+    expect(moved.active).toBe(true)
+    expect(moved.pattern).toBe('L')
+    expect(rec.finish().pattern).toBe('L')
+
+    // Small 12px secondary wobble after 'L' does not falsely append a second stroke
+    rec.start({ x: 200, y: 200 })
+    rec.move({ x: 185, y: 200 })
+    rec.move({ x: 185, y: 212 })
+    expect(rec.finish().pattern).toBe('L')
+
+    // Deliberate >= 20px turn still recognizes multi-stroke 'UL'
+    rec.start({ x: 200, y: 200 })
+    rec.move({ x: 200, y: 186 })
+    rec.move({ x: 178, y: 186 })
+    expect(rec.finish().pattern).toBe('UL')
+  })
+
   it('normalizes patterns and formats directional arrows', () => {
     expect(normalizeGesturePattern(' uulr ')).toBe('ULR')
     expect(normalizeGesturePattern('ddrrlluu')).toBe('DRLU')

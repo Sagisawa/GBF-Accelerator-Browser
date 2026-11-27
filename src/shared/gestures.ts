@@ -305,8 +305,8 @@ export class GestureRecognizer {
   private points: GesturePoint[] = []
 
   constructor(options: GestureRecognizerOptions = {}) {
-    this.activationDistancePx = options.activationDistancePx ?? 12
-    this.stepDistancePx = options.stepDistancePx ?? 24
+    this.activationDistancePx = options.activationDistancePx ?? 10
+    this.stepDistancePx = options.stepDistancePx ?? 20
     this.maxPoints = options.maxPoints ?? 512
   }
 
@@ -364,7 +364,10 @@ export class GestureRecognizer {
     const dx = point.x - this.segmentAnchor.x
     const dy = point.y - this.segmentAnchor.y
     const segDist = Math.hypot(dx, dy)
-    if (segDist >= this.stepDistancePx) {
+    // Match the first stroke threshold to activationDistancePx so any visible trail already resolves a direction.
+    const requiredStepDistance =
+      this.pattern.length === 0 ? this.activationDistancePx : this.stepDistancePx
+    if (segDist >= requiredStepDistance) {
       const dir: GestureDirection =
         Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : dy > 0 ? 'D' : 'U'
       if (

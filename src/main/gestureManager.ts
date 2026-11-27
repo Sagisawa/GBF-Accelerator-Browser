@@ -77,8 +77,8 @@ export class GestureManager {
       overlay,
       handlers,
       recognizer: new GestureRecognizer({
-        activationDistancePx: 12,
-        stepDistancePx: 24,
+        activationDistancePx: 10,
+        stepDistancePx: 20,
       }),
       activeBounds: null,
       suppressContextMenuUntil: 0,
