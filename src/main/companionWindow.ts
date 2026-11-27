@@ -100,6 +100,8 @@ interface CompanionWindowEntry {
   gbfSubmenuVisible: boolean
   currentUrl: string
   isProgrammaticResize: boolean
+  programmaticResizeImmediate: NodeJS.Immediate | null
+  childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
 }
@@ -297,6 +299,8 @@ export class CompanionWindowManager {
       gbfSubmenuVisible: false,
       currentUrl: targetUrl,
       isProgrammaticResize: false,
+      programmaticResizeImmediate: null,
+      childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
     }
@@ -349,6 +353,11 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('closed', () => {
+      if (entry.programmaticResizeImmediate) {
+        clearImmediate(entry.programmaticResizeImmediate)
+        entry.programmaticResizeImmediate = null
+      }
+      this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
       this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)
@@ -387,6 +396,38 @@ export class CompanionWindowManager {
         child.setAlwaysOnTop(alwaysOnTop, 'floating')
       }
     }
+    for (const popup of entry.childPopups.keys()) {
+      if (!popup.isDestroyed()) {
+        popup.setAlwaysOnTop(alwaysOnTop, 'floating')
+      }
+    }
+  }
+
+  private trackEntryPopup(entry: CompanionWindowEntry, popup: BrowserWindow): void {
+    if (popup.isDestroyed()) return
+    if (entry.win.isDestroyed()) {
+      popup.close()
+      return
+    }
+    entry.childPopups.set(popup, {
+      wasVisibleBeforeBossKey: false,
+      wasMutedBeforeBossKey: false,
+    })
+    if (entry.win.isAlwaysOnTop()) {
+      popup.setAlwaysOnTop(true, 'floating')
+    }
+    popup.once('closed', () => {
+      entry.childPopups.delete(popup)
+    })
+  }
+
+  private closeEntryPopups(entry: CompanionWindowEntry): void {
+    for (const popup of Array.from(entry.childPopups.keys())) {
+      if (!popup.isDestroyed()) {
+        popup.close()
+      }
+    }
+    entry.childPopups.clear()
   }
 
   private getEntryClipScreenBounds(entry: CompanionWindowEntry): Rectangle | null {
@@ -568,6 +609,7 @@ export class CompanionWindowManager {
 
     wc.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
+      this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
     })
   }
@@ -921,8 +963,14 @@ export class CompanionWindowManager {
           width: targetOuterWidth,
           height: currentBounds.height,
         })
-        setImmediate(() => {
-          entry.isProgrammaticResize = false
+        if (entry.programmaticResizeImmediate) {
+          clearImmediate(entry.programmaticResizeImmediate)
+        }
+        entry.programmaticResizeImmediate = setImmediate(() => {
+          entry.programmaticResizeImmediate = null
+          if (!entry.win.isDestroyed()) {
+            entry.isProgrammaticResize = false
+          }
         })
         if (entry.dockSide !== 'none') {
           this.dockManager.syncAllDockedWindows()
@@ -955,13 +1003,21 @@ export class CompanionWindowManager {
     })
 
     const clipChanged = !boundsEqual(entry.lastClipBounds, layout.clipBounds)
+    const clipSizeChanged =
+      !entry.lastClipBounds ||
+      entry.lastClipBounds.width !== layout.clipBounds.width ||
+      entry.lastClipBounds.height !== layout.clipBounds.height
     const gameChanged = !boundsEqual(entry.lastGameBounds, layout.gameBounds)
 
-    entry.gameClipView.setBounds(layout.clipBounds)
-    if (clipChanged && !gameChanged) {
-      entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
+    if (clipChanged) {
+      entry.gameClipView.setBounds(layout.clipBounds)
     }
-    entry.gameView.setBounds(layout.gameBounds)
+    if (gameChanged) {
+      entry.gameView.setBounds(layout.gameBounds)
+    } else if (clipSizeChanged) {
+      entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
+      entry.gameView.setBounds(layout.gameBounds)
+    }
 
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
@@ -1076,6 +1132,21 @@ export class CompanionWindowManager {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       entry.bookmarkOverlay.hideImmediate()
       entry.floatingBallOverlay.hideImmediate()
+      for (const [popup, state] of Array.from(entry.childPopups.entries())) {
+        if (popup.isDestroyed()) {
+          entry.childPopups.delete(popup)
+          continue
+        }
+        state.wasVisibleBeforeBossKey = popup.isVisible()
+        const pWc = popup.webContents
+        state.wasMutedBeforeBossKey = !pWc.isDestroyed() ? pWc.isAudioMuted() : false
+        if (muteOnHide && !pWc.isDestroyed()) {
+          pWc.setAudioMuted(true)
+        }
+        if (state.wasVisibleBeforeBossKey) {
+          popup.hide()
+        }
+      }
       entry.wasVisibleBeforeBossKey = entry.win.isVisible()
       const wc = entry.gameView.webContents
       entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : entry.isMuted
@@ -1102,6 +1173,24 @@ export class CompanionWindowManager {
         this.syncEntryChildAlwaysOnTop(entry, entry.win.isAlwaysOnTop())
       }
       entry.wasVisibleBeforeBossKey = false
+      const entryOnTop = entry.win.isAlwaysOnTop()
+      for (const [popup, state] of Array.from(entry.childPopups.entries())) {
+        if (popup.isDestroyed()) {
+          entry.childPopups.delete(popup)
+          continue
+        }
+        const pWc = popup.webContents
+        if (!pWc.isDestroyed()) {
+          pWc.setAudioMuted(state.wasMutedBeforeBossKey)
+        }
+        if (state.wasVisibleBeforeBossKey) {
+          popup.showInactive()
+          if (entryOnTop) {
+            popup.setAlwaysOnTop(true, 'floating')
+          }
+        }
+        state.wasVisibleBeforeBossKey = false
+      }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     }
@@ -1110,6 +1199,11 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
+      if (entry.programmaticResizeImmediate) {
+        clearImmediate(entry.programmaticResizeImmediate)
+        entry.programmaticResizeImmediate = null
+      }
+      this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
       this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)

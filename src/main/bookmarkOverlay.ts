@@ -1,21 +1,16 @@
-import path from 'node:path'
-import { BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import type { BookmarkState } from '@shared/bookmarks'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 const OVERLAY_STRIP_WIDTH = 150
 const DEFAULT_TOP_SAFE_INSET_PX = 34
 
 export class BookmarkOverlay {
-  private readonly preloadDir: string
-  private readonly rendererDir: string
   private readonly topSafeInsetPx: number
-  private overlayWindow: BrowserWindow | null = null
-  private ready = false
-  private lastBounds: Rectangle | null = null
+  private readonly host: TransparentOverlayWindow
   private lastSerializedState = ''
   private pendingState: BookmarkState | null = null
-  private interactive = false
   private onInteractiveBlurOrHide?: () => void
 
   constructor(options: {
@@ -24,100 +19,45 @@ export class BookmarkOverlay {
     topSafeInsetPx?: number
     onInteractiveReset?: () => void
   }) {
-    this.preloadDir = options.preloadDir
-    this.rendererDir = options.rendererDir
     this.topSafeInsetPx =
       typeof options.topSafeInsetPx === 'number' && Number.isFinite(options.topSafeInsetPx)
         ? Math.max(0, Math.round(options.topSafeInsetPx))
         : DEFAULT_TOP_SAFE_INSET_PX
     this.onInteractiveBlurOrHide = options.onInteractiveReset
+    this.host = new TransparentOverlayWindow({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: true,
+      onReady: () => {
+        if (this.pendingState) {
+          const next = this.pendingState
+          this.pendingState = null
+          this.sendState(next, true)
+        }
+      },
+      onClosed: () => {
+        this.lastSerializedState = ''
+        this.pendingState = null
+      },
+    })
   }
 
   init(parent: BrowserWindow): void {
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      return
-    }
-
-    const overlay = new BrowserWindow({
-      parent,
-      show: false,
-      transparent: true,
-      frame: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      closable: false,
-      focusable: false,
-      skipTaskbar: true,
-      hasShadow: false,
-      backgroundColor: '#00000000',
-      webPreferences: {
-        preload: path.join(this.preloadDir, 'bookmarkOverlayPreload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-
-    overlay.setIgnoreMouseEvents(true, { forward: true })
-    overlay.setMenuBarVisibility(false)
-
-    overlay.webContents.once('did-finish-load', () => {
-      this.ready = true
-      if (this.pendingState) {
-        const next = this.pendingState
-        this.pendingState = null
-        this.sendState(next, true)
-      }
-    })
-
-    overlay.on('closed', () => {
-      this.overlayWindow = null
-      this.ready = false
-      this.lastBounds = null
-      this.lastSerializedState = ''
-      this.pendingState = null
-      this.interactive = false
-    })
-
-    const rendererUrl = process.env.ELECTRON_RENDERER_URL
-    if (rendererUrl) {
-      const overlayUrl = new URL('bookmarkOverlay.html', rendererUrl).toString()
-      void overlay.loadURL(overlayUrl)
-    } else {
-      void overlay.loadFile(path.join(this.rendererDir, 'bookmarkOverlay.html'))
-    }
-
-    this.overlayWindow = overlay
+    this.host.init(parent)
   }
 
   ownsWebContents(wc: WebContents): boolean {
-    return Boolean(
-      this.overlayWindow &&
-        !this.overlayWindow.isDestroyed() &&
-        this.overlayWindow.webContents === wc,
-    )
+    return this.host.ownsWebContents(wc)
   }
 
   syncAlwaysOnTop(alwaysOnTop: boolean): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (alwaysOnTop) {
-      this.overlayWindow.setAlwaysOnTop(true, 'floating')
-    } else {
-      this.overlayWindow.setAlwaysOnTop(false)
-    }
+    this.host.syncAlwaysOnTop(alwaysOnTop)
   }
 
   setInteractive(interactive: boolean): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (this.interactive === interactive) return
-    this.interactive = interactive
-    if (interactive) {
-      this.overlayWindow.setIgnoreMouseEvents(false)
-    } else {
-      this.overlayWindow.setIgnoreMouseEvents(true, { forward: true })
-    }
+    this.host.setInteractive(interactive)
   }
 
   syncLayout(params: {
@@ -125,7 +65,7 @@ export class BookmarkOverlay {
     clipBounds: Rectangle | null
     state: BookmarkState
   }): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
 
     const { visible, clipBounds, state } = params
     if (
@@ -148,54 +88,36 @@ export class BookmarkOverlay {
     const y = clipBounds.y + this.topSafeInsetPx
     const targetBounds: Rectangle = { x, y, width, height }
 
-    if (
-      !this.lastBounds ||
-      this.lastBounds.x !== targetBounds.x ||
-      this.lastBounds.y !== targetBounds.y ||
-      this.lastBounds.width !== targetBounds.width ||
-      this.lastBounds.height !== targetBounds.height
-    ) {
-      this.overlayWindow.setBounds(targetBounds)
-      this.lastBounds = targetBounds
-    }
-
+    this.host.setBoundsIfChanged(targetBounds)
     this.sendState(state)
 
-    if (!this.overlayWindow.isVisible()) {
+    if (!this.host.isVisible()) {
       this.setInteractive(false)
-      this.overlayWindow.showInactive()
+      this.host.showInactive()
     }
   }
 
   pushState(state: BookmarkState): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
     this.sendState(state)
   }
 
   hideImmediate(): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (!this.host.isAlive()) return
     this.setInteractive(false)
     this.onInteractiveBlurOrHide?.()
-    if (this.overlayWindow.isVisible()) {
-      this.overlayWindow.hide()
-    }
+    this.host.hide()
   }
 
   dispose(): void {
-    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-      this.overlayWindow.destroy()
-    }
-    this.overlayWindow = null
-    this.ready = false
-    this.lastBounds = null
+    this.host.dispose()
     this.lastSerializedState = ''
     this.pendingState = null
-    this.interactive = false
   }
 
   private sendState(state: BookmarkState, force = false): void {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (!this.ready || this.overlayWindow.webContents.isDestroyed()) {
+    if (!this.host.isAlive()) return
+    if (!this.host.isReady()) {
       this.pendingState = state
       return
     }
@@ -204,6 +126,6 @@ export class BookmarkOverlay {
       return
     }
     this.lastSerializedState = serialized
-    this.overlayWindow.webContents.send(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
+    this.host.send(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
   }
 }

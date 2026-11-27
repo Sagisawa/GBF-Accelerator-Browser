@@ -143,11 +143,19 @@ export class WindowManager {
   private gameMetrics: GamePageMetrics = { ...DEFAULT_GAME_METRICS }
   private lastClipBounds: Rectangle | null = null
   private lastGameBounds: Rectangle | null = null
+  private lastSidePanelBounds: Rectangle | null = null
   private isProgrammaticResize = false
   private resizeSettleTimer: NodeJS.Timeout | null = null
   private boundsSaveTimer: NodeJS.Timeout | null = null
+  private recreateGameViewImmediate: NodeJS.Immediate | null = null
+  private programmaticResizeImmediate: NodeJS.Immediate | null = null
   private isClosing = false
+  private isDisposed = false
   private isDragging = false
+  private readonly popupWindows = new Map<
+    BrowserWindow,
+    { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }
+  >()
   private onboardingActive = false
   private theme: AppTheme = 'dark'
   private language: AppLanguage = 'zh'
@@ -567,10 +575,16 @@ export class WindowManager {
   }
 
   syncOverlaysAlwaysOnTop(): void {
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    for (const child of this.mainWindow.getChildWindows()) {
-      if (!child.isDestroyed()) {
-        child.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      for (const child of this.mainWindow.getChildWindows()) {
+        if (!child.isDestroyed()) {
+          child.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+        }
+      }
+    }
+    for (const popup of this.popupWindows.keys()) {
+      if (!popup.isDestroyed()) {
+        popup.setAlwaysOnTop(this.alwaysOnTop, 'floating')
       }
     }
   }
@@ -666,6 +680,22 @@ export class WindowManager {
       this.emitLayoutState()
     }
 
+    for (const [popup, state] of Array.from(this.popupWindows.entries())) {
+      if (popup.isDestroyed()) {
+        this.popupWindows.delete(popup)
+        continue
+      }
+      state.wasVisibleBeforeBossKey = popup.isVisible()
+      const pWc = popup.webContents
+      state.wasMutedBeforeBossKey = !pWc.isDestroyed() ? pWc.isAudioMuted() : false
+      if (muteOnHide && !pWc.isDestroyed()) {
+        pWc.setAudioMuted(true)
+      }
+      if (state.wasVisibleBeforeBossKey) {
+        popup.hide()
+      }
+    }
+
     this.onGestureCancel?.()
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
       this.mainWindow.hide()
@@ -692,6 +722,23 @@ export class WindowManager {
         this.syncOverlaysAlwaysOnTop()
       }
     }
+    for (const [popup, state] of Array.from(this.popupWindows.entries())) {
+      if (popup.isDestroyed()) {
+        this.popupWindows.delete(popup)
+        continue
+      }
+      const pWc = popup.webContents
+      if (!pWc.isDestroyed()) {
+        pWc.setAudioMuted(state.wasMutedBeforeBossKey)
+      }
+      if (state.wasVisibleBeforeBossKey) {
+        popup.showInactive()
+        if (this.alwaysOnTop) {
+          popup.setAlwaysOnTop(true, 'floating')
+        }
+      }
+      state.wasVisibleBeforeBossKey = false
+    }
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
     this.updateViewBounds()
@@ -717,7 +764,7 @@ export class WindowManager {
     }
   }
 
-  dispose(): void {
+  private clearPendingLifecycleTasks(): void {
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
       this.resizeSettleTimer = null
@@ -726,6 +773,26 @@ export class WindowManager {
       clearTimeout(this.boundsSaveTimer)
       this.boundsSaveTimer = null
     }
+    if (this.recreateGameViewImmediate) {
+      clearImmediate(this.recreateGameViewImmediate)
+      this.recreateGameViewImmediate = null
+    }
+    if (this.programmaticResizeImmediate) {
+      clearImmediate(this.programmaticResizeImmediate)
+      this.programmaticResizeImmediate = null
+      this.isProgrammaticResize = false
+    }
+  }
+
+  dispose(): void {
+    this.isDisposed = true
+    this.clearPendingLifecycleTasks()
+    for (const popup of Array.from(this.popupWindows.keys())) {
+      if (!popup.isDestroyed()) {
+        popup.close()
+      }
+    }
+    this.popupWindows.clear()
   }
 
   popupToolbarMenu(template: MenuItemConstructorOptions[], anchorX?: number): void {
@@ -743,6 +810,8 @@ export class WindowManager {
   }
 
   createWindows(): { mainWindow: BrowserWindow; gameView: WebContentsView } {
+    this.isClosing = false
+    this.isDisposed = false
     const initialContentWidth =
       LEFT_SIDEBAR_WIDTH +
       DEFAULT_GAME_COLUMN_ESTIMATE +
@@ -841,10 +910,7 @@ export class WindowManager {
     })
     mainWindow.on('close', () => {
       this.isClosing = true
-      if (this.boundsSaveTimer) {
-        clearTimeout(this.boundsSaveTimer)
-        this.boundsSaveTimer = null
-      }
+      this.clearPendingLifecycleTasks()
       this.captureCurrentWindowBounds(true)
     })
     mainWindow.on('closed', () => {
@@ -939,6 +1005,11 @@ export class WindowManager {
       }
     })
 
+    panelView.webContents.on('did-create-window', (childWin) => {
+      childWin.setMenuBarVisibility(false)
+      this.trackPopupWindow(childWin)
+    })
+
     panelView.webContents.on('context-menu', (_e, params) => {
       const menu = Menu.buildFromTemplate([
         { label: this.t('menus.tarouPanelMenu.reloadPanel'), click: () => panelView.webContents.reload() },
@@ -966,6 +1037,7 @@ export class WindowManager {
     if (!this.tarouSidePanelView) return
     const view = this.tarouSidePanelView
     this.tarouSidePanelView = null
+    this.lastSidePanelBounds = null
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.mainWindow.contentView.removeChildView(view)
@@ -1030,6 +1102,24 @@ export class WindowManager {
     }
   }
 
+  private trackPopupWindow(popup: BrowserWindow): void {
+    if (popup.isDestroyed()) return
+    if (this.isClosing || this.isDisposed) {
+      popup.close()
+      return
+    }
+    this.popupWindows.set(popup, {
+      wasVisibleBeforeBossKey: false,
+      wasMutedBeforeBossKey: false,
+    })
+    if (this.alwaysOnTop) {
+      popup.setAlwaysOnTop(true, 'floating')
+    }
+    popup.once('closed', () => {
+      this.popupWindows.delete(popup)
+    })
+  }
+
   private configureWindowOpenHandler(wc: WebContents): void {
     wc.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) {
@@ -1048,6 +1138,7 @@ export class WindowManager {
 
     wc.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
+      this.trackPopupWindow(childWin)
       this.configureWindowOpenHandler(childWin.webContents)
     })
   }
@@ -1290,7 +1381,9 @@ export class WindowManager {
     })
 
     wc.on('destroyed', () => {
-      if (this.isClosing || !this.mainWindow || this.mainWindow.isDestroyed()) return
+      if (this.isClosing || this.isDisposed || !this.mainWindow || this.mainWindow.isDestroyed()) {
+        return
+      }
       if (this.gameView === gameView) {
         try {
           this.gameClipView?.removeChildView(gameView)
@@ -1303,18 +1396,27 @@ export class WindowManager {
         this.lastClipBounds = null
         this.lastGameBounds = null
         this.emitLayoutState()
-        setImmediate(() => {
+        if (this.recreateGameViewImmediate) {
+          clearImmediate(this.recreateGameViewImmediate)
+        }
+        this.recreateGameViewImmediate = setImmediate(() => {
+          this.recreateGameViewImmediate = null
+          if (this.isClosing || this.isDisposed) return
           this.ensureGameView(this.currentUrl || this.getDefaultEntryUrl())
         })
       }
     })
 
     this.updateViewBounds()
+    this.onGameWebContentsCreated?.(wc)
     void wc.loadURL(initialUrl)
     return gameView
   }
 
   private ensureGameView(initialUrl: string = this.getDefaultEntryUrl()): WebContents | null {
+    if (this.isClosing || this.isDisposed) {
+      return null
+    }
     const alive = this.getAliveGameWebContents()
     if (alive) {
       return alive
@@ -1323,7 +1425,6 @@ export class WindowManager {
       return null
     }
     const newView = this.mountGameView(initialUrl)
-    this.onGameWebContentsCreated?.(newView.webContents)
     return newView.webContents
   }
 
@@ -1479,7 +1580,7 @@ export class WindowManager {
   }
 
   private openUrlInPopup(url: string): void {
-    if (!isAllowedPopupUrl(url)) return
+    if (this.isClosing || this.isDisposed || !isAllowedPopupUrl(url)) return
     const iconPath = resolveAppIconPath()
     const popup = new BrowserWindow({
       width: 680,
@@ -1495,6 +1596,7 @@ export class WindowManager {
       },
     })
     popup.setMenuBarVisibility(false)
+    this.trackPopupWindow(popup)
     this.configureWindowOpenHandler(popup.webContents)
     void popup.loadURL(url)
   }
@@ -1684,9 +1786,15 @@ export class WindowManager {
             width: targetOuterWidth,
             height: currentBounds.height,
           })
-          setImmediate(() => {
+          if (this.programmaticResizeImmediate) {
+            clearImmediate(this.programmaticResizeImmediate)
+          }
+          this.programmaticResizeImmediate = setImmediate(() => {
+            this.programmaticResizeImmediate = null
             this.isProgrammaticResize = false
-            this.captureCurrentWindowBounds(true)
+            if (!this.isClosing && !this.isDisposed) {
+              this.captureCurrentWindowBounds(true)
+            }
           })
         }
       }
@@ -1721,17 +1829,23 @@ export class WindowManager {
     })
 
     const clipChanged = !WindowManager.boundsEqual(this.lastClipBounds, layout.clipBounds)
+    const clipSizeChanged =
+      !this.lastClipBounds ||
+      this.lastClipBounds.width !== layout.clipBounds.width ||
+      this.lastClipBounds.height !== layout.clipBounds.height
     const gameChanged = !WindowManager.boundsEqual(this.lastGameBounds, layout.gameBounds)
 
-    if (this.gameClipView) {
+    if (this.gameClipView && clipChanged) {
       this.gameClipView.setBounds(layout.clipBounds)
     }
     if (this.gameView && this.getAliveGameWebContents()) {
-      if (clipChanged && !gameChanged) {
+      if (gameChanged) {
+        this.gameView.setBounds(layout.gameBounds)
+      } else if (clipSizeChanged) {
         // Nudge x by 1px and back so NativeViewHostAura refreshes its clipping_window_ without changing width/height
         this.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
+        this.gameView.setBounds(layout.gameBounds)
       }
-      this.gameView.setBounds(layout.gameBounds)
     }
     this.lastClipBounds = { ...layout.clipBounds }
     this.lastGameBounds = { ...layout.gameBounds }
@@ -1746,14 +1860,19 @@ export class WindowManager {
         layout.effectiveRightWidth > 0
       if (shouldShowSidePanel) {
         this.tarouSidePanelView.setVisible(true)
-        this.tarouSidePanelView.setBounds({
+        const sidePanelBounds: Rectangle = {
           x: Math.max(0, contentWidth - layout.effectiveRightWidth),
           y: TITLE_BAR_HEIGHT + RIGHT_HEADER_HEIGHT,
           width: layout.effectiveRightWidth,
           height: Math.max(0, contentHeight - TITLE_BAR_HEIGHT - RIGHT_HEADER_HEIGHT),
-        })
+        }
+        if (!WindowManager.boundsEqual(this.lastSidePanelBounds, sidePanelBounds)) {
+          this.tarouSidePanelView.setBounds(sidePanelBounds)
+          this.lastSidePanelBounds = sidePanelBounds
+        }
       } else {
         this.tarouSidePanelView.setVisible(false)
+        this.lastSidePanelBounds = null
       }
     }
 
