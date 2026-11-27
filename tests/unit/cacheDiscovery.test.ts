@@ -118,14 +118,36 @@ describe('cacheDiscovery', () => {
     expect(result.cacheSource).toBe('default-userdata')
   })
 
-  it('discovers bundled binary from resourcesPath or appRootDir/resources/engine without hardcoded paths', () => {
+  it('discovers bundled binary from resourcesPath or appRootDir/resources/engine and supports Chrome fallbacks', () => {
     const root = makeTempDir('gbf-bundled-')
     const userDataDir = path.join(root, 'userdata')
     const appRootDir = path.join(root, 'app')
-    const devEngineBin = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
-    fs.mkdirSync(path.dirname(devEngineBin), { recursive: true })
-    fs.writeFileSync(devEngineBin, 'stub-dev')
+    const devFallbackBin = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    fs.mkdirSync(path.dirname(devFallbackBin), { recursive: true })
+    fs.writeFileSync(devFallbackBin, 'stub-legacy')
 
+    const fallbackResult = discoverEngineBootstrapConfig({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+    })
+    expect(fallbackResult.binaryPath).toBe(devFallbackBin)
+
+    const devGoogleChromeBin = path.join(appRootDir, 'resources', 'engine', 'Google Chrome.exe')
+    fs.writeFileSync(devGoogleChromeBin, 'stub-google-chrome')
+    const googleChromeFallbackResult = discoverEngineBootstrapConfig({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+    })
+    expect(googleChromeFallbackResult.binaryPath).toBe(devGoogleChromeBin)
+
+    const devChromeBin = path.join(appRootDir, 'resources', 'engine', 'Chrome.exe')
+    fs.writeFileSync(devChromeBin, 'stub-chrome')
     const devResult = discoverEngineBootstrapConfig({
       userDataDir,
       appRootDir,
@@ -133,10 +155,10 @@ describe('cacheDiscovery', () => {
       env: {},
       drives: [],
     })
-    expect(devResult.binaryPath).toBe(devEngineBin)
+    expect(devResult.binaryPath).toBe(devChromeBin)
 
     const resourcesPath = path.join(root, 'packaged-resources')
-    const pkgEngineBin = path.join(resourcesPath, 'engine', 'GBF_Accelerator.exe')
+    const pkgEngineBin = path.join(resourcesPath, 'engine', 'Chrome.exe')
     fs.mkdirSync(path.dirname(pkgEngineBin), { recursive: true })
     fs.writeFileSync(pkgEngineBin, 'stub-pkg')
 
@@ -149,5 +171,37 @@ describe('cacheDiscovery', () => {
       drives: [],
     })
     expect(pkgResult.binaryPath).toBe(pkgEngineBin)
+  })
+
+  it('recognizes chrome, Google Chrome, and GBF_Accelerator fallback names on POSIX platforms', () => {
+    const root = makeTempDir('gbf-posix-bin-')
+    const userDataDir = path.join(root, 'userdata')
+    const resourcesPath = path.join(root, 'resources')
+    const engineDir = path.join(resourcesPath, 'engine')
+    fs.mkdirSync(engineDir, { recursive: true })
+
+    const fallbackGoogleChrome = path.join(engineDir, 'Google Chrome')
+    fs.writeFileSync(fallbackGoogleChrome, 'stub-google-chrome')
+    expect(
+      discoverEngineBootstrapConfig({
+        userDataDir,
+        resourcesPath,
+        platform: 'darwin',
+        env: {},
+        drives: [],
+      }).binaryPath,
+    ).toBe(fallbackGoogleChrome)
+
+    const preferred = path.join(engineDir, 'Chrome')
+    fs.writeFileSync(preferred, 'stub-chrome')
+    expect(
+      discoverEngineBootstrapConfig({
+        userDataDir,
+        resourcesPath,
+        platform: 'darwin',
+        env: {},
+        drives: [],
+      }).binaryPath,
+    ).toBe(preferred)
   })
 })

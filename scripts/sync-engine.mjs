@@ -105,6 +105,31 @@ function getBinaryName(platform) {
   return platform === 'win32' ? 'GBF_Accelerator.exe' : 'GBF_Accelerator'
 }
 
+function getTargetBinaryName(platform) {
+  return platform === 'win32' ? 'Chrome.exe' : 'Chrome'
+}
+
+function cleanupLegacyBinaries(outDir, keepFileName) {
+  const legacyNames = [
+    'GBF_Accelerator',
+    'GBF_Accelerator.exe',
+    'Google Chrome',
+    'Google Chrome.exe',
+    'chrome',
+    'chrome.exe',
+    'Chrome',
+    'Chrome.exe',
+  ]
+  const keepLower = keepFileName.toLowerCase()
+  for (const name of legacyNames) {
+    if (name.toLowerCase() === keepLower) continue
+    const target = path.join(outDir, name)
+    if (isFile(target)) {
+      fs.rmSync(target, { force: true })
+    }
+  }
+}
+
 function sha256File(filePath) {
   const hash = crypto.createHash('sha256')
   hash.update(fs.readFileSync(filePath))
@@ -209,6 +234,10 @@ function buildGithubHeaders(accept = 'application/vnd.github+json') {
   return headers
 }
 
+function psQuote(value) {
+  return `'${String(value).replace(/'/g, "''")}'`
+}
+
 async function fetchJsonWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs)
@@ -219,6 +248,15 @@ async function fetchJsonWithTimeout(url, options, timeoutMs) {
       throw new Error(`HTTP ${resp.status} for ${url}: ${body.slice(0, 300)}`)
     }
     return await resp.json()
+  } catch (err) {
+    if (process.platform === 'win32') {
+      const psCmd = `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $r = Invoke-RestMethod -Uri ${psQuote(url)} -Headers @{ 'User-Agent' = 'gbf-accelerator-browser-sync-engine'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 20; $r | ConvertTo-Json -Depth 10 -Compress`
+      const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+        encoding: 'utf8',
+      })
+      return JSON.parse(out)
+    }
+    throw err
   } finally {
     clearTimeout(timer)
   }
@@ -236,6 +274,42 @@ async function fetchBufferWithTimeout(url, options, timeoutMs) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function downloadFile(url, destPath) {
+  let lastErr = null
+  try {
+    const buffer = await fetchBufferWithTimeout(
+      url,
+      { headers: buildGithubHeaders('application/octet-stream') },
+      25_000,
+    )
+    fs.writeFileSync(destPath, buffer)
+    return
+  } catch (err) {
+    lastErr = err
+  }
+
+  if (process.platform === 'win32') {
+    console.warn(
+      `[sync-engine] Direct fetch failed (${lastErr instanceof Error ? lastErr.message : String(lastErr)}), retrying via Windows system proxy...`,
+    )
+    const psCmd = `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri ${psQuote(url)} -OutFile ${psQuote(destPath)} -Headers @{ 'User-Agent' = 'gbf-accelerator-browser-sync-engine' } -TimeoutSec 60 -UseBasicParsing`
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+      stdio: 'inherit',
+    })
+    return
+  }
+
+  console.warn(
+    `[sync-engine] Download attempt 1 failed (${lastErr instanceof Error ? lastErr.message : String(lastErr)}), retrying...`,
+  )
+  const buffer = await fetchBufferWithTimeout(
+    url,
+    { headers: buildGithubHeaders('application/octet-stream') },
+    60_000,
+  )
+  fs.writeFileSync(destPath, buffer)
 }
 
 async function fetchReleaseMetadata(tag) {
@@ -308,21 +382,42 @@ async function syncFromRelease(destPath, metaPath, opts) {
 
   const assetDigest = typeof asset.digest === 'string' ? asset.digest.toLowerCase() : null
   const existingMeta = readMeta(metaPath)
-  if (
+  const metaMatchesRelease =
     !opts.force &&
-    isFile(destPath) &&
     existingMeta &&
     existingMeta.source === 'release' &&
     existingMeta.tag === release.tag_name &&
     existingMeta.assetName === asset.name &&
     (!assetDigest || existingMeta.assetDigest === assetDigest) &&
-    existingMeta.binarySha256 &&
-    sha256File(destPath) === existingMeta.binarySha256
-  ) {
+    Boolean(existingMeta.binarySha256)
+
+  if (metaMatchesRelease && isFile(destPath) && sha256File(destPath) === existingMeta.binarySha256) {
     console.log(
       `[sync-engine] Up to date (release ${release.tag_name}): ${destPath} (${existingMeta.binarySha256.slice(0, 12)})`,
     )
     return
+  }
+
+  if (metaMatchesRelease) {
+    for (const legacyName of [
+      'GBF_Accelerator.exe',
+      'GBF_Accelerator',
+      'Google Chrome.exe',
+      'Google Chrome',
+      'chrome.exe',
+      'chrome',
+      'Chrome.exe',
+      'Chrome',
+    ]) {
+      const legacyPath = path.join(opts.outDir, legacyName)
+      if (isFile(legacyPath) && sha256File(legacyPath) === existingMeta.binarySha256) {
+        copyAtomic(legacyPath, destPath, opts.platform)
+        console.log(
+          `[sync-engine] Promoted ${legacyName} -> ${path.basename(destPath)} (${existingMeta.binarySha256.slice(0, 12)})`,
+        )
+        return
+      }
+    }
   }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-engine-sync-'))
@@ -331,29 +426,7 @@ async function syncFromRelease(destPath, metaPath, opts) {
     const extractDir = path.join(tempDir, 'extracted')
 
     console.log(`[sync-engine] Downloading ${asset.name} (${asset.size ?? '?'} bytes)...`)
-    let buffer = null
-    let lastErr = null
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      try {
-        buffer = await fetchBufferWithTimeout(
-          asset.browser_download_url,
-          { headers: buildGithubHeaders('application/octet-stream') },
-          60_000,
-        )
-        break
-      } catch (err) {
-        lastErr = err
-        if (attempt < 2) {
-          console.warn(
-            `[sync-engine] Download attempt ${attempt} failed (${err instanceof Error ? err.message : String(err)}), retrying...`,
-          )
-        }
-      }
-    }
-    if (!buffer) {
-      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
-    }
-    fs.writeFileSync(zipPath, buffer)
+    await downloadFile(asset.browser_download_url, zipPath)
 
     if (assetDigest && assetDigest.startsWith('sha256:')) {
       const expected = assetDigest.slice('sha256:'.length)
@@ -389,24 +462,27 @@ async function syncFromRelease(destPath, metaPath, opts) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
-  const exeName = getBinaryName(opts.platform)
-  const destPath = path.join(opts.outDir, exeName)
+  const sourceExeName = getBinaryName(opts.platform)
+  const targetExeName = getTargetBinaryName(opts.platform)
+  const destPath = path.join(opts.outDir, targetExeName)
   const metaPath = path.join(opts.outDir, '.engine-meta.json')
 
   if (opts.source === 'local' || opts.source === 'auto') {
     const candidate = findLocalCandidate(opts.platform, opts.localPath)
     if (candidate) {
       syncFromLocal(candidate, destPath, metaPath, opts)
+      cleanupLegacyBinaries(opts.outDir, targetExeName)
       return
     }
     if (opts.source === 'local') {
       throw new Error(
-        `No local ${exeName} binary found (checked --local-path, GBF_ACCELERATOR_BIN, and ../go-Accelerator/bin).`,
+        `No local ${sourceExeName} binary found (checked --local-path, GBF_ACCELERATOR_BIN, and ../go-Accelerator/bin).`,
       )
     }
   }
 
   await syncFromRelease(destPath, metaPath, opts)
+  cleanupLegacyBinaries(opts.outDir, targetExeName)
 }
 
 main().catch((err) => {

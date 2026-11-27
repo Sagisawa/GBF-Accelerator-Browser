@@ -20,6 +20,12 @@ extraResources:
   - from: resources/engine
     to: engine
     filter:
+      - Google Chrome
+      - Google Chrome.exe
+      - Chrome
+      - Chrome.exe
+      - chrome
+      - chrome.exe
       - GBF_Accelerator
       - GBF_Accelerator.exe
 

@@ -112,22 +112,37 @@ function getAssetsMtime(fsImpl: FsLike, cacheRoot: string): number {
   }
 }
 
+function getCandidateBinaryNames(platform: NodeJS.Platform): string[] {
+  if (platform === 'win32') {
+    return ['Chrome.exe', 'chrome.exe', 'Google Chrome.exe', 'GBF_Accelerator.exe']
+  }
+  return ['Chrome', 'chrome', 'Google Chrome', 'GBF_Accelerator']
+}
+
 function findGoBinary(options: DiscoveryOptions, fsImpl: FsLike): string | null {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
-  const exeName = platform === 'win32' ? 'GBF_Accelerator.exe' : 'GBF_Accelerator'
+  const exeNames = getCandidateBinaryNames(platform)
 
   const candidates: string[] = []
   if (env.GBF_ACCELERATOR_BIN) {
     candidates.push(env.GBF_ACCELERATOR_BIN)
   }
   if (options.resourcesPath) {
-    candidates.push(path.join(options.resourcesPath, 'engine', exeName))
-    candidates.push(path.join(options.resourcesPath, exeName))
+    for (const exeName of exeNames) {
+      candidates.push(path.join(options.resourcesPath, 'engine', exeName))
+    }
+    for (const exeName of exeNames) {
+      candidates.push(path.join(options.resourcesPath, exeName))
+    }
   }
   if (options.appRootDir) {
-    candidates.push(path.join(options.appRootDir, 'resources', 'engine', exeName))
-    candidates.push(path.join(options.appRootDir, 'engine', exeName))
+    for (const exeName of exeNames) {
+      candidates.push(path.join(options.appRootDir, 'resources', 'engine', exeName))
+    }
+    for (const exeName of exeNames) {
+      candidates.push(path.join(options.appRootDir, 'engine', exeName))
+    }
   }
   if (options.devBinaryPaths && options.devBinaryPaths.length > 0) {
     candidates.push(...options.devBinaryPaths)
