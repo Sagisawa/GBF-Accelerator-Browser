@@ -8,6 +8,7 @@ import type {
   TarouHostStatus,
   TarouViewTarget,
 } from '@shared/types'
+import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
 
 export interface GoRuntimeStatus {
   version?: string
@@ -87,6 +88,11 @@ export const useShellStore = defineStore('shell', () => {
     error: null,
   })
 
+  const gestureConfig = ref<GestureConfig>({
+    ...DEFAULT_GESTURE_CONFIG,
+    bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
+  })
+
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
   const tarouToast = ref<{ title: string; message: string } | null>(null)
@@ -111,14 +117,16 @@ export const useShellStore = defineStore('shell', () => {
     initialized = true
 
     const api = window.gbfShell
-    const [info, layoutState, tarouState] = await Promise.all([
+    const [info, layoutState, tarouState, nextGestureConfig] = await Promise.all([
       api.getEngineInfo(),
       api.getLayoutState(),
       api.getTarouStatus(),
+      api.getGestureConfig(),
     ])
     engineInfo.value = info
     layout.value = layoutState
     tarouStatus.value = tarouState
+    gestureConfig.value = nextGestureConfig
 
     await refreshEngineState()
 
@@ -137,6 +145,9 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
+      }),
+      api.onGestureConfigChanged((nextGesture) => {
+        gestureConfig.value = nextGesture
       }),
       api.onTarouNotification((note) => {
         tarouToast.value = note
@@ -279,6 +290,34 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.openTarouView(target)
   }
 
+  async function updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig> {
+    const plainPatch: Partial<GestureConfig> = {
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.showTrail !== undefined ? { showTrail: Boolean(patch.showTrail) } : {}),
+      ...(patch.showHint !== undefined ? { showHint: Boolean(patch.showHint) } : {}),
+      ...(patch.trailColor !== undefined ? { trailColor: String(patch.trailColor) } : {}),
+      ...(patch.trailWidth !== undefined ? { trailWidth: Number(patch.trailWidth) } : {}),
+      ...(patch.bindings !== undefined
+        ? {
+            bindings: patch.bindings.map((b) =>
+              b.customUrl !== undefined
+                ? { pattern: b.pattern, action: b.action, customUrl: b.customUrl }
+                : { pattern: b.pattern, action: b.action },
+            ),
+          }
+        : {}),
+    }
+    const next = await window.gbfShell.updateGestureConfig(plainPatch)
+    gestureConfig.value = next
+    return next
+  }
+
+  async function resetGestureConfig(): Promise<GestureConfig> {
+    const next = await window.gbfShell.resetGestureConfig()
+    gestureConfig.value = next
+    return next
+  }
+
   return {
     engineInfo,
     runtimeStatus,
@@ -286,6 +325,7 @@ export const useShellStore = defineStore('shell', () => {
     logs,
     layout,
     tarouStatus,
+    gestureConfig,
     isDraggingSplitter,
     statusMessage,
     tarouToast,
@@ -307,5 +347,7 @@ export const useShellStore = defineStore('shell', () => {
     setTarouEnabled,
     reloadTarou,
     openTarouView,
+    updateGestureConfig,
+    resetGestureConfig,
   }
 })

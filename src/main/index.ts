@@ -5,6 +5,8 @@ import { EngineManager } from './engineManager'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { GameSessionController } from './gameSession'
 import { buildCleanChromeUserAgent } from './gbfDomains'
+import { GestureManager } from './gestureManager'
+import { GestureOverlay } from './gestureOverlay'
 import { IpcBridge } from './ipc'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import { WindowManager } from './windowManager'
@@ -27,6 +29,7 @@ if (!gotLock) {
 let engineManager: EngineManager | null = null
 let ipcBridge: IpcBridge | null = null
 let extensionBridge: ExtensionHostBridge | null = null
+let gestureOverlay: GestureOverlay | null = null
 let isQuitting = false
 
 async function bootstrap(): Promise<void> {
@@ -108,16 +111,60 @@ async function bootstrap(): Promise<void> {
     extensionBridge?.dispatchContextMenuClick(menuItemId, extra)
   })
 
+  const preloadDir = path.join(__dirname, '../preload')
+  const rendererDir = path.join(__dirname, '../renderer')
+  gestureOverlay = new GestureOverlay({ preloadDir, rendererDir })
+
+  const emitLayoutStateToMain = (state: ReturnType<WindowManager['getLayoutState']>) => {
+    const mainWin = windowManager.getMainWindow()
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
+    }
+  }
+
+  const gestureManager = new GestureManager({
+    userDataDir,
+    overlay: gestureOverlay,
+    handlers: {
+      getOverlayBounds: () => windowManager.getGameClipScreenBounds(),
+      goBack: () => windowManager.goBack(),
+      goForward: () => windowManager.goForward(),
+      reload: () => windowManager.reload(),
+      navigate: (url) => windowManager.navigate(url),
+      toggleMute: () => emitLayoutStateToMain(windowManager.toggleMute()),
+      toggleRightCollapse: () => emitLayoutStateToMain(windowManager.toggleRightCollapse()),
+      toggleMobageBar: () => emitLayoutStateToMain(windowManager.toggleMobageBar()),
+      toggleGbfSubmenu: () => emitLayoutStateToMain(windowManager.toggleGbfSubmenu()),
+      openTarouWindowPanel: () => {
+        const status = tarouHost?.getStatus()
+        if (!status?.loaded) return
+        const gameTabId = windowManager.getGameTabInfo().id
+        extensionBridge?.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
+      },
+      onConfigChanged: (config) => {
+        const mainWin = windowManager.getMainWindow()
+        if (mainWin && !mainWin.isDestroyed()) {
+          mainWin.webContents.send(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
+        }
+      },
+    },
+  })
+
+  windowManager.setOnShouldSuppressContextMenu(() => gestureManager.shouldSuppressContextMenu())
+  windowManager.setOnGestureCancel(() => gestureManager.cancelActiveGesture())
+
   ipcBridge = new IpcBridge({
     engineManager,
     sessionCtrl,
     windowManager,
     tarouHost,
     extensionBridge,
+    gestureManager,
   })
   ipcBridge.registerHandlers()
 
   const { mainWindow, gameView } = windowManager.createWindows()
+  gestureOverlay.init(mainWindow)
   extensionBridge.attachToGameWebContents(gameView.webContents)
 
   windowManager.setOnGameWebContentsCreated((wc) => {
@@ -142,6 +189,8 @@ async function bootstrap(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (isQuitting) return
   isQuitting = true
+  gestureOverlay?.dispose()
+  gestureOverlay = null
   ipcBridge?.dispose()
   await extensionBridge?.stop()
   if (engineManager) {

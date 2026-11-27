@@ -6,10 +6,12 @@ import type {
   EngineControlResponse,
   TarouViewTarget,
 } from '@shared/types'
+import type { GestureConfig } from '@shared/gestures'
 import { normalizeCacheDir } from './cacheDiscovery'
 import type { EngineManager } from './engineManager'
 import type { ExtensionHostBridge } from './extensionHostBridge'
 import type { GameSessionController } from './gameSession'
+import type { GestureManager, GesturePointerPhase } from './gestureManager'
 import type { TarouExtensionHost } from './tarouExtensionHost'
 import type { WindowManager } from './windowManager'
 
@@ -19,6 +21,7 @@ export class IpcBridge {
   private readonly windowManager: WindowManager
   private readonly tarouHost: TarouExtensionHost
   private readonly extensionBridge: ExtensionHostBridge
+  private readonly gestureManager: GestureManager
   private sseAbort: AbortController | null = null
   private disposed = false
 
@@ -28,12 +31,14 @@ export class IpcBridge {
     windowManager: WindowManager
     tarouHost: TarouExtensionHost
     extensionBridge: ExtensionHostBridge
+    gestureManager: GestureManager
   }) {
     this.engineManager = deps.engineManager
     this.sessionCtrl = deps.sessionCtrl
     this.windowManager = deps.windowManager
     this.tarouHost = deps.tarouHost
     this.extensionBridge = deps.extensionBridge
+    this.gestureManager = deps.gestureManager
   }
 
   registerHandlers(): void {
@@ -174,6 +179,19 @@ export class IpcBridge {
         panel: 'src/views/panel/main.html',
       }
       this.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
+    })
+
+    // Mouse Gestures
+    ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => this.gestureManager.getConfig())
+    ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (_e, patch: Partial<GestureConfig>) =>
+      this.gestureManager.updateConfig(patch),
+    )
+    ipcMain.handle(IPC_CHANNELS.GESTURE_RESET_CONFIG, () => this.gestureManager.resetConfig())
+    ipcMain.on(IPC_CHANNELS.GESTURE_POINTER_EVENT, (event, phase: GesturePointerPhase) => {
+      if (event.sender !== this.windowManager.getAliveGameWebContents()) return
+      if (phase === 'down' || phase === 'move' || phase === 'up' || phase === 'cancel') {
+        this.gestureManager.handlePointerEvent(phase)
+      }
     })
   }
 

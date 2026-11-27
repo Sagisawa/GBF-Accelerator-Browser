@@ -69,6 +69,8 @@ export class WindowManager {
   private tarouContextMenuItems: TarouContextMenuItem[] = []
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onBeforeSidePanelExpand?: () => void
+  private onShouldSuppressContextMenu?: () => boolean
+  private onGestureCancel?: () => void
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
@@ -89,6 +91,14 @@ export class WindowManager {
     this.onBeforeSidePanelExpand = cb
   }
 
+  setOnShouldSuppressContextMenu(cb: () => boolean): void {
+    this.onShouldSuppressContextMenu = cb
+  }
+
+  setOnGestureCancel(cb: () => void): void {
+    this.onGestureCancel = cb
+  }
+
   setOnContextMenuAction(
     cb: (menuItemId: string, extra: { srcUrl?: string; pageUrl?: string }) => void,
   ): void {
@@ -106,7 +116,7 @@ export class WindowManager {
         if (typeof data.rightWidth === 'number') {
           this.rightWidth = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, data.rightWidth))
         }
-        if (data.activeTab === 'tarou' || data.activeTab === 'accelerator') {
+        if (data.activeTab === 'tarou' || data.activeTab === 'accelerator' || data.activeTab === 'settings') {
           this.activeTab = data.activeTab
         }
         if (typeof data.rightCollapsed === 'boolean') {
@@ -154,6 +164,23 @@ export class WindowManager {
       windowId: this.mainWindow && !this.mainWindow.isDestroyed() ? this.mainWindow.id : 1,
       url: wc ? wc.getURL() || this.currentUrl : this.currentUrl,
       title: wc ? wc.getTitle() || this.currentTitle : this.currentTitle,
+    }
+  }
+
+  getGameClipScreenBounds(): Rectangle | null {
+    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.mainWindow.isMinimized()) {
+      return null
+    }
+    const contentBounds = this.mainWindow.getContentBounds()
+    const clip = this.gameClipView?.getBounds() ?? this.lastClipBounds
+    if (!clip || clip.width <= 0 || clip.height <= 0) {
+      return null
+    }
+    return {
+      x: contentBounds.x + clip.x,
+      y: contentBounds.y + clip.y,
+      width: clip.width,
+      height: clip.height,
     }
   }
 
@@ -226,7 +253,11 @@ export class WindowManager {
     mainWindow.on('resize', () => this.handleWindowResize())
     mainWindow.on('maximize', () => this.updateViewBounds())
     mainWindow.on('unmaximize', () => this.syncWindowToLayout())
+    mainWindow.on('minimize', () => this.onGestureCancel?.())
+    mainWindow.on('hide', () => this.onGestureCancel?.())
+    mainWindow.on('blur', () => this.onGestureCancel?.())
     mainWindow.on('closed', () => {
+      this.onGestureCancel?.()
       if (this.resizeSettleTimer) {
         clearTimeout(this.resizeSettleTimer)
         this.resizeSettleTimer = null
@@ -445,6 +476,7 @@ export class WindowManager {
 
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      this.onGestureCancel?.()
       try {
         const hostname = new URL(url).hostname.toLowerCase()
         if (!hostname.endsWith('granbluefantasy.jp')) {
@@ -478,6 +510,7 @@ export class WindowManager {
     })
 
     wc.on('context-menu', (_e, params) => {
+      if (this.onShouldSuppressContextMenu?.()) return
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
       const template: MenuItemConstructorOptions[] = []
 
@@ -630,6 +663,9 @@ export class WindowManager {
 
   setDragging(dragging: boolean): void {
     this.isDragging = dragging
+    if (dragging) {
+      this.onGestureCancel?.()
+    }
     if (this.gameClipView) {
       this.gameClipView.setVisible(!dragging)
     }
@@ -698,6 +734,13 @@ export class WindowManager {
     const wc = this.getAliveGameWebContents()
     if (wc?.navigationHistory.canGoBack()) {
       wc.navigationHistory.goBack()
+    }
+  }
+
+  goForward(): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc?.navigationHistory.canGoForward()) {
+      wc.navigationHistory.goForward()
     }
   }
 

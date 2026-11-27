@@ -33,4 +33,12 @@ export const IPC_CHANNELS = {
   TAROU_OPEN_VIEW: 'tarou:openView',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
   TAROU_NOTIFICATION: 'tarou:notification',
+
+  // Mouse Gestures
+  GESTURE_GET_CONFIG: 'gesture:getConfig',
+  GESTURE_UPDATE_CONFIG: 'gesture:updateConfig',
+  GESTURE_RESET_CONFIG: 'gesture:resetConfig',
+  GESTURE_CONFIG_CHANGED: 'gesture:configChanged',
+  GESTURE_POINTER_EVENT: 'gesture:pointerEvent',
+  GESTURE_OVERLAY_FRAME: 'gesture:overlayFrame',
 } as const

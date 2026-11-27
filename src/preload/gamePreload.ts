@@ -305,3 +305,89 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   scheduleSync()
   runSettleChecks()
 })()
+
+/**
+ * Strictly read-only, isolated-world right-button pointer observer for native shell mouse gestures.
+ * Attaches move/up listeners only while the right mouse button is pressed; zero DOM/global mutations.
+ */
+;(function initReadOnlyMouseGestureListener(): void {
+  const protocol = window.location?.protocol ?? ''
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    return
+  }
+
+  const GESTURE_POINTER_CHANNEL = 'gesture:pointerEvent'
+  const MOVE_THROTTLE_MS = 10
+  let tracking = false
+  let lastMoveSentAt = 0
+  let pendingMoveTimer = 0
+
+  function cleanupDragListeners(): void {
+    tracking = false
+    if (pendingMoveTimer) {
+      window.clearTimeout(pendingMoveTimer)
+      pendingMoveTimer = 0
+    }
+    window.removeEventListener('mousemove', onMouseMove, true)
+    window.removeEventListener('mouseup', onMouseUp, true)
+    window.removeEventListener('blur', onWindowBlur, true)
+  }
+
+  function flushPendingMove(): void {
+    if (pendingMoveTimer) {
+      window.clearTimeout(pendingMoveTimer)
+      pendingMoveTimer = 0
+    }
+    if (!tracking) return
+    lastMoveSentAt = performance.now()
+    ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'move')
+  }
+
+  function onMouseMove(event: MouseEvent): void {
+    if (!tracking) return
+    if ((event.buttons & 2) === 0) {
+      cleanupDragListeners()
+      ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'up')
+      return
+    }
+    const now = performance.now()
+    const elapsed = now - lastMoveSentAt
+    if (elapsed >= MOVE_THROTTLE_MS) {
+      flushPendingMove()
+    } else if (!pendingMoveTimer) {
+      pendingMoveTimer = window.setTimeout(flushPendingMove, MOVE_THROTTLE_MS - elapsed)
+    }
+  }
+
+  function onMouseUp(event: MouseEvent): void {
+    if (!tracking) return
+    if (event.button === 2 || (event.buttons & 2) === 0) {
+      if (pendingMoveTimer) {
+        flushPendingMove()
+      }
+      cleanupDragListeners()
+      ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'up')
+    }
+  }
+
+  function onWindowBlur(): void {
+    if (!tracking) return
+    cleanupDragListeners()
+    ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'cancel')
+  }
+
+  window.addEventListener(
+    'mousedown',
+    (event: MouseEvent) => {
+      if (event.button !== 2) return
+      cleanupDragListeners()
+      tracking = true
+      lastMoveSentAt = performance.now()
+      window.addEventListener('mousemove', onMouseMove, { capture: true, passive: true })
+      window.addEventListener('mouseup', onMouseUp, { capture: true, passive: true })
+      window.addEventListener('blur', onWindowBlur, { capture: true, passive: true })
+      ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'down')
+    },
+    { capture: true, passive: true },
+  )
+})()

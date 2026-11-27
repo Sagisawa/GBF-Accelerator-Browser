@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Gesture Overlay</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+      }
+
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        opacity: 1;
+        transition: opacity 120ms ease-out;
+      }
+
+      #root.fading {
+        opacity: 0;
+      }
+
+      #trail {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      #hud {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 12px 20px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.84);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        box-shadow: 0 10px 30px rgba(2, 6, 23, 0.55);
+        backdrop-filter: blur(8px);
+        min-width: 132px;
+        text-align: center;
+      }
+
+      #hud.unmatched {
+        border-color: rgba(148, 163, 184, 0.35);
+      }
+
+      #arrows {
+        font-size: 24px;
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: 3px;
+        color: #f8fafc;
+      }
+
+      #label {
+        font-size: 13px;
+        font-weight: 600;
+        color: #7dd3fc;
+        white-space: nowrap;
+      }
+
+      #hud.unmatched #label {
+        color: #94a3b8;
+        font-weight: 500;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <canvas id="trail"></canvas>
+      <div id="hud">
+        <div id="arrows"></div>
+        <div id="label"></div>
+      </div>
+    </div>
+    <script type="module" src="/gestureOverlay.ts"></script>
+  </body>
+</html>

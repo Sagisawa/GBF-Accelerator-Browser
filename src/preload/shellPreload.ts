@@ -10,6 +10,7 @@ import type {
   TarouHostStatus,
   TarouViewTarget,
 } from '@shared/types'
+import type { GestureConfig } from '@shared/gestures'
 
 export interface GbfShellApi {
   getEngineInfo(): Promise<EngineInfo>
@@ -40,6 +41,11 @@ export interface GbfShellApi {
   openTarouView(target: TarouViewTarget): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
   onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
+
+  getGestureConfig(): Promise<GestureConfig>
+  updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig>
+  resetGestureConfig(): Promise<GestureConfig>
+  onGestureConfigChanged(cb: (config: GestureConfig) => void): () => void
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -77,6 +83,11 @@ const api: GbfShellApi = {
   openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
   onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),
   onTarouNotification: (cb) => subscribe(IPC_CHANNELS.TAROU_NOTIFICATION, cb),
+
+  getGestureConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_GET_CONFIG),
+  updateGestureConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, patch),
+  resetGestureConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_RESET_CONFIG),
+  onGestureConfigChanged: (cb) => subscribe(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, cb),
 }
 
 contextBridge.exposeInMainWorld('gbfShell', api)

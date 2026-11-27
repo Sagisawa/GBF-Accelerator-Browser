@@ -4,6 +4,7 @@ import { ExternalLink, FolderOpen, Puzzle, RefreshCw } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
 import AcceleratorTab from './views/AcceleratorTab.vue'
 import LeftSidebar from './views/LeftSidebar.vue'
+import SettingsTab from './views/SettingsTab.vue'
 
 const store = useShellStore()
 const dragWidth = ref(store.layout.rightWidth)
@@ -106,7 +107,7 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'accelerator'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -115,6 +116,19 @@ onBeforeUnmount(() => {
             @click="store.setActiveTab('accelerator')"
           >
             加速与插件
+          </button>
+
+          <button
+            type="button"
+            class="px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
+            :class="
+              store.layout.activeTab === 'settings'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
+                : 'text-slate-400 hover:text-slate-200'
+            "
+            @click="store.setActiveTab('settings')"
+          >
+            设置
           </button>
 
           <span
@@ -192,7 +206,8 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </template>
-        <AcceleratorTab v-else />
+        <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
+        <SettingsTab v-else />
       </div>
     </aside>
   </div>
