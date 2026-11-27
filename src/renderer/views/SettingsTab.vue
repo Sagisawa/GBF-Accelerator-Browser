@@ -12,12 +12,19 @@ import {
   type GesturePoint,
 } from '@shared/gestures'
 import { useShellStore } from '../stores/shellStore'
+import UiBadge from '../components/ui/UiBadge.vue'
+import UiButton from '../components/ui/UiButton.vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiCompoundField from '../components/ui/UiCompoundField.vue'
+import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiSettingRow from '../components/ui/UiSettingRow.vue'
+import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
 
 const PRESET_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#f87171']
 
-// Mouse Gestures state
 const newPattern = ref('')
 const newAction = ref<GestureActionId>('navCustom')
 const newCustomUrl = ref('')
@@ -259,50 +266,37 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
-    <!-- General & Visual Options (Mouse Gestures) -->
-    <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 flex flex-col gap-2.5">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 font-semibold text-slate-100">
-          <MousePointer2 class="w-4 h-4 text-sky-400" />
-          <span>鼠标手势</span>
-        </div>
-        <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            :checked="config.enabled"
-            class="accent-sky-500"
-            @change="updatePatch({ enabled: ($event.target as HTMLInputElement).checked })"
+    <!-- General & Visual Options -->
+    <UiCard>
+      <UiCardHeader title="鼠标手势">
+        <template #icon><MousePointer2 class="w-4 h-4 text-sys-blue" /></template>
+        <template #actions>
+          <UiToggleSwitch
+            :model-value="config.enabled"
+            aria-label="启用鼠标手势"
+            @update:model-value="updatePatch({ enabled: $event })"
           />
-          <span>{{ config.enabled ? '已启用' : '已关闭' }}</span>
-        </label>
-      </div>
+        </template>
+      </UiCardHeader>
 
-      <p class="text-[11px] text-slate-400 leading-relaxed">
+      <p class="text-[11px] text-label-tertiary leading-relaxed">
         在游戏区域按住鼠标右键滑动触发方向手势；轨迹浮层独立渲染，不修改游戏页面任何 DOM 或样式。
       </p>
 
-      <div class="flex flex-col gap-1.5 text-[11px] text-slate-300 border-t border-slate-800/80 pt-2">
-        <label class="flex items-center justify-between cursor-pointer">
-          <span>显示鼠标轨迹线</span>
-          <input
-            type="checkbox"
-            :checked="config.showTrail"
-            class="accent-sky-500"
-            @change="updatePatch({ showTrail: ($event.target as HTMLInputElement).checked })"
-          />
-        </label>
-        <label class="flex items-center justify-between cursor-pointer">
-          <span>显示方向与动作提示框</span>
-          <input
-            type="checkbox"
-            :checked="config.showHint"
-            class="accent-sky-500"
-            @change="updatePatch({ showHint: ($event.target as HTMLInputElement).checked })"
-          />
-        </label>
+      <div class="flex flex-col hairline-t pt-1">
+        <UiSettingRow
+          label="显示鼠标轨迹线"
+          :model-value="config.showTrail"
+          @update:model-value="updatePatch({ showTrail: $event })"
+        />
+        <UiSettingRow
+          label="显示方向与动作提示框"
+          :model-value="config.showHint"
+          @update:model-value="updatePatch({ showHint: $event })"
+        />
 
-        <div class="flex items-center justify-between gap-2 pt-0.5">
-          <span>轨迹颜色</span>
+        <div class="flex items-center justify-between gap-2 py-2 hairline-b text-[11px] text-label-primary">
+          <span class="font-medium">轨迹颜色</span>
           <div class="flex items-center gap-1.5">
             <button
               v-for="color in PRESET_COLORS"
@@ -311,8 +305,8 @@ onBeforeUnmount(() => {
               class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
               :class="
                 config.trailColor === color
-                  ? 'border-white scale-110'
-                  : 'border-slate-700 hover:scale-105'
+                  ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white'
+                  : 'border-black/20 hover:scale-105'
               "
               :style="{ backgroundColor: color }"
               :title="color"
@@ -328,8 +322,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-3 pt-0.5">
-          <span>轨迹粗细 ({{ config.trailWidth }}px)</span>
+        <div class="flex items-center justify-between gap-3 pt-2 text-[11px] text-label-primary">
+          <span class="font-medium tnum">轨迹粗细 ({{ config.trailWidth }}px)</span>
           <input
             type="range"
             min="1"
@@ -341,44 +335,37 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
-    </section>
+    </UiCard>
 
     <!-- Existing Bindings -->
-    <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 flex flex-col gap-2">
-      <div class="flex items-center justify-between">
-        <span class="font-semibold text-slate-100">手势动作映射</span>
-        <button
-          type="button"
-          class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-slate-100 flex items-center gap-1 text-[11px] transition-colors cursor-pointer"
-          title="恢复默认手势配置"
-          @click="resetDefaults"
-        >
-          <RotateCcw class="w-3 h-3" />
-          <span>恢复默认</span>
-        </button>
-      </div>
+    <UiCard>
+      <UiCardHeader title="手势动作映射">
+        <template #actions>
+          <UiButton size="xs" variant="desktop" title="恢复默认手势配置" @click="resetDefaults">
+            <template #icon><RotateCcw class="w-3 h-3" /></template>
+            恢复默认
+          </UiButton>
+        </template>
+      </UiCardHeader>
 
-      <div v-if="config.bindings.length === 0" class="text-[11px] text-slate-500 py-3 text-center">
+      <div v-if="config.bindings.length === 0" class="text-[11px] text-label-tertiary py-3 text-center">
         暂无手势绑定，可在下方添加或点击“恢复默认”。
       </div>
 
-      <div v-else class="flex flex-col gap-1.5">
-        <div
+      <div v-else class="flex flex-col gap-2">
+        <UiInsetPanel
           v-for="binding in config.bindings"
           :key="binding.pattern"
-          class="flex flex-col gap-1.5 bg-slate-950/75 border border-slate-800/90 rounded-md px-2 py-1.5"
+          class="flex flex-col gap-1.5"
         >
           <div class="flex items-center gap-2">
-            <div
-              class="min-w-[62px] px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 text-sky-300 font-bold text-center tracking-wider shrink-0"
-              :title="binding.pattern"
-            >
+            <UiBadge variant="blue" mono class="min-w-[62px] justify-center tracking-wider" :title="binding.pattern">
               {{ formatGestureArrows(binding.pattern) }}
-            </div>
+            </UiBadge>
 
             <select
               :value="binding.action"
-              class="flex-1 min-w-0 bg-slate-900 border border-slate-700/80 rounded px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+              class="ui-select flex-1 min-w-0 rounded-lg px-2 py-1 text-[11px] cursor-pointer"
               @change="
                 changeBindingAction(
                   binding.pattern,
@@ -393,7 +380,7 @@ onBeforeUnmount(() => {
 
             <button
               type="button"
-              class="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+              class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-red hover:bg-sys-redBg transition-colors cursor-pointer shrink-0"
               title="删除该手势"
               @click="removeBinding(binding.pattern)"
             >
@@ -401,48 +388,47 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div v-if="binding.action === 'navCustom'" class="flex items-center gap-1.5 pl-1">
+          <UiCompoundField
+            v-if="binding.action === 'navCustom'"
+            :class="isBindingDraftInvalid(binding.pattern) ? '!border-rose-500/70' : ''"
+          >
             <input
               v-model="urlDrafts[binding.pattern]"
               type="text"
               placeholder="https://game.granbluefantasy.jp/#..."
-              class="flex-1 min-w-0 bg-slate-900 border rounded px-2 py-1 font-mono text-[11px] text-slate-100 focus:outline-none"
-              :class="
-                isBindingDraftInvalid(binding.pattern)
-                  ? 'border-rose-500/70 focus:border-rose-400'
-                  : 'border-slate-700/80 focus:border-sky-500'
-              "
+              class="flex-1 px-2 py-0.5 font-mono text-[11px]"
               @blur="commitBindingUrl(binding.pattern)"
               @keydown.enter="commitBindingUrl(binding.pattern)"
             />
-            <button
-              type="button"
-              class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+            <UiButton
+              size="xs"
+              variant="desktop"
               :title="`设为当前页: ${store.layout.currentUrl}`"
               @click="useCurrentUrlForBinding(binding.pattern)"
             >
-              <MapPin class="w-3 h-3" />
-              <span>设为当前页</span>
-            </button>
-          </div>
+              <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
+              设为当前页
+            </UiButton>
+          </UiCompoundField>
           <div
             v-if="binding.action === 'navCustom' && isBindingDraftInvalid(binding.pattern)"
-            class="pl-1 text-[10px] text-rose-400"
+            class="pl-1 text-[10px] text-sys-red"
           >
             请输入有效的 http:// 或 https:// 网址
           </div>
-        </div>
+        </UiInsetPanel>
       </div>
-    </section>
+    </UiCard>
 
     <!-- Add / Record Custom Binding -->
-    <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 flex flex-col gap-2.5">
-      <div class="flex items-center justify-between">
-        <span class="font-semibold text-slate-100">新增 / 修改手势</span>
-        <span v-if="newPattern" class="font-bold text-sky-300 tracking-wider">
-          {{ formatGestureArrows(newPattern) }}
-        </span>
-      </div>
+    <UiCard>
+      <UiCardHeader title="新增 / 修改手势">
+        <template #badge>
+          <UiBadge v-if="newPattern" variant="blue" mono>
+            {{ formatGestureArrows(newPattern) }}
+          </UiBadge>
+        </template>
+      </UiCardHeader>
 
       <!-- Direction keypad -->
       <div class="flex items-center gap-1.5">
@@ -455,31 +441,20 @@ onBeforeUnmount(() => {
           ]"
           :key="dir.id"
           type="button"
-          class="flex-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-sm transition-colors cursor-pointer"
+          class="ui-control flex-1 py-1.5 rounded-lg font-bold text-sm cursor-pointer active:scale-95"
           @click="appendDirection(dir.id)"
         >
           {{ dir.arrow }}
         </button>
-        <button
-          type="button"
-          class="px-2 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
-          title="退格"
-          @click="backspacePattern"
-        >
-          <Delete class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="px-2 py-1.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
-          @click="clearPattern"
-        >
-          清空
-        </button>
+        <UiButton size="sm" variant="desktop" title="退格" @click="backspacePattern">
+          <template #icon><Delete class="w-3.5 h-3.5" /></template>
+        </UiButton>
+        <UiButton size="sm" variant="desktop" @click="clearPattern">清空</UiButton>
       </div>
 
       <!-- Live Right-Button Recording Pad -->
       <div
-        class="relative h-24 rounded-md bg-slate-950/90 border border-dashed border-slate-700 flex items-center justify-center overflow-hidden select-none"
+        class="relative h-24 rounded-xl inset-panel border border-dashed border-[var(--control-border)] flex items-center justify-center overflow-hidden select-none"
         @contextmenu.prevent
       >
         <canvas
@@ -490,7 +465,7 @@ onBeforeUnmount(() => {
           @pointerup="onPadPointerEnd"
           @pointercancel="onPadPointerEnd"
         />
-        <span class="pointer-events-none text-[11px] text-slate-500 text-center px-3">
+        <span class="pointer-events-none text-[11px] text-label-tertiary text-center px-3">
           {{
             newPattern
               ? `已录制：${formatGestureArrows(newPattern)}`
@@ -502,51 +477,41 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2">
         <select
           v-model="newAction"
-          class="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-[11px] text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+          class="ui-select flex-1 min-w-0 rounded-lg px-2 py-1.5 text-[11px] cursor-pointer"
         >
           <option v-for="act in GESTURE_ACTIONS" :key="act.id" :value="act.id">
             {{ act.label }} — {{ act.description }}
           </option>
         </select>
 
-        <button
-          type="button"
-          :disabled="!canSaveNew"
-          class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-          @click="saveNewBinding"
-        >
-          <Plus class="w-3.5 h-3.5" />
-          <span>{{ existingBindingForNew ? '覆盖更新' : '添加' }}</span>
-        </button>
+        <UiButton variant="primary" :disabled="!canSaveNew" @click="saveNewBinding">
+          <template #icon><Plus class="w-3.5 h-3.5" /></template>
+          {{ existingBindingForNew ? '覆盖更新' : '添加' }}
+        </UiButton>
       </div>
 
       <div v-if="newAction === 'navCustom'" class="flex flex-col gap-1">
-        <div class="flex items-center gap-1.5">
+        <UiCompoundField :class="newCustomUrl.trim() && !newCustomUrlValid ? '!border-rose-500/70' : ''">
           <input
             v-model="newCustomUrl"
             type="text"
             placeholder="https://game.granbluefantasy.jp/#..."
-            class="flex-1 min-w-0 bg-slate-950 border rounded px-2 py-1.5 font-mono text-[11px] text-slate-100 focus:outline-none"
-            :class="
-              newCustomUrl.trim() && !newCustomUrlValid
-                ? 'border-rose-500/70 focus:border-rose-400'
-                : 'border-slate-800 focus:border-sky-500'
-            "
+            class="flex-1 px-2 py-0.5 font-mono text-[11px]"
           />
-          <button
-            type="button"
-            class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+          <UiButton
+            size="xs"
+            variant="desktop"
             :title="`填入当前页: ${store.layout.currentUrl}`"
             @click="useCurrentUrlForNew"
           >
-            <MapPin class="w-3 h-3" />
-            <span>设为当前页</span>
-          </button>
-        </div>
-        <div class="text-[10px] text-slate-500 truncate" :title="store.layout.currentUrl">
+            <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
+            设为当前页
+          </UiButton>
+        </UiCompoundField>
+        <div class="text-[10px] text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
           当前页：{{ store.layout.currentUrl }}
         </div>
       </div>
-    </section>
+    </UiCard>
   </div>
 </template>

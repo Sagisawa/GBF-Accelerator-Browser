@@ -14,6 +14,7 @@ import {
 } from 'electron'
 import type {
   ActiveRightTab,
+  AppTheme,
   GameLoadError,
   GamePageMetrics,
   LayoutState,
@@ -43,16 +44,24 @@ import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
 
 const LEFT_SIDEBAR_WIDTH = 0
-const TOP_TOOLBAR_HEIGHT = 34
+const TOP_TOOLBAR_HEIGHT = 36
 const TOP_REVEAL_ZONE_PX = 8
-const TOP_HIDE_THRESHOLD_PX = 44
+const TOP_HIDE_THRESHOLD_PX = 46
 const SPLITTER_WIDTH = 6
-const RIGHT_HEADER_HEIGHT = 40
+const RIGHT_HEADER_HEIGHT = 44
 const MIN_RIGHT_WIDTH = 280
 const MAX_RIGHT_WIDTH = 760
 const MIN_CENTER_WIDTH = 320
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 const DEFAULT_GAME_URL = 'https://game.granbluefantasy.jp/'
+
+function getWindowBgForTheme(theme: AppTheme): string {
+  return theme === 'light' ? '#eef2f7' : '#0a101c'
+}
+
+function getToolbarBgForTheme(theme: AppTheme): string {
+  return theme === 'light' ? '#fafcff' : '#11192a'
+}
 
 interface PersistedLayout {
   rightWidth: number
@@ -132,6 +141,7 @@ export class WindowManager {
   private isClosing = false
   private isDragging = false
   private onboardingActive = false
+  private theme: AppTheme = 'dark'
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
   private isDevToolsOpen = false
@@ -180,6 +190,7 @@ export class WindowManager {
     this.onboardingActive = options.appSettingsManager
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
+    this.theme = options.appSettingsManager?.getSettings().theme ?? 'dark'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.loadPersistedLayout()
@@ -532,6 +543,18 @@ export class WindowManager {
     this.onOverlayBoundsChanged?.()
   }
 
+  setTheme(theme: AppTheme): void {
+    const next: AppTheme = theme === 'light' ? 'light' : 'dark'
+    if (this.theme === next) return
+    this.theme = next
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.setBackgroundColor(getWindowBgForTheme(next))
+    }
+    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
+      this.topToolbarView.setBackgroundColor(getToolbarBgForTheme(next))
+    }
+  }
+
   setGameZoomFactor(rawZoom: number): LayoutState {
     const next = clampGameZoomFactor(rawZoom)
     this.gameZoomFactor = next
@@ -690,7 +713,7 @@ export class WindowManager {
         sandbox: true,
       },
     })
-    view.setBackgroundColor('#111827')
+    view.setBackgroundColor(getToolbarBgForTheme(this.theme))
     view.setVisible(false)
     this.mainWindow.contentView.addChildView(view)
     const [contentWidth] = this.mainWindow.getContentSize()
@@ -800,7 +823,7 @@ export class WindowManager {
           }),
       minWidth: 420,
       minHeight: 640,
-      backgroundColor: '#0b0f17',
+      backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
       autoHideMenuBar: true,
       webPreferences: {
@@ -1092,7 +1115,7 @@ export class WindowManager {
         sandbox: true,
       },
     })
-    gameView.setBackgroundColor('#0b0f17')
+    gameView.setBackgroundColor('#0a101c')
     if (!this.gameClipView) {
       this.gameClipView = new View()
       this.mainWindow.contentView.addChildView(this.gameClipView, 0)

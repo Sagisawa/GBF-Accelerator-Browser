@@ -370,6 +370,7 @@ async function bootstrap(): Promise<void> {
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
+        runtime.windowManager.setTheme(settings.theme)
       }
     },
   })

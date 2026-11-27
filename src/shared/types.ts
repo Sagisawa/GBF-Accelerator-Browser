@@ -156,6 +156,8 @@ export interface ProfileActionResult {
   error?: string
 }
 
+export type AppTheme = 'dark' | 'light'
+
 export interface BossKeyConfig {
   enabled: boolean
   accelerator: string
@@ -164,6 +166,7 @@ export interface BossKeyConfig {
 
 export interface AppSettings {
   onboardingCompleted: boolean
+  theme: AppTheme
   bossKey: BossKeyConfig
   bossKeyRegistered: boolean
   bossKeyError: string | null
@@ -177,6 +180,7 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingCompleted: false,
+  theme: 'dark',
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,
   bossKeyError: null,

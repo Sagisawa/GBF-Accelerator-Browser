@@ -5,6 +5,7 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   type AppSettings,
+  type AppTheme,
   type BossKeyConfig,
 } from '@shared/types'
 
@@ -22,7 +23,12 @@ const DEFAULT_SHORTCUT_ADAPTER: GlobalShortcutAdapter = {
 
 interface PersistedAppSettings {
   onboardingCompleted: boolean
+  theme?: AppTheme
   bossKey: BossKeyConfig
+}
+
+export function sanitizeAppTheme(raw: unknown): AppTheme {
+  return raw === 'light' ? 'light' : 'dark'
 }
 
 export function sanitizeBossKeyConfig(raw: unknown): BossKeyConfig {
@@ -54,6 +60,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.onboardingCompleted === 'boolean'
         ? obj.onboardingCompleted
         : DEFAULT_APP_SETTINGS.onboardingCompleted,
+    theme: sanitizeAppTheme(obj.theme),
     bossKey: sanitizeBossKeyConfig(obj.bossKey),
     bossKeyRegistered: false,
     bossKeyError: null,
@@ -100,6 +107,7 @@ export class AppSettingsManager {
     const migrated: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
+      theme: DEFAULT_APP_SETTINGS.theme,
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -115,6 +123,7 @@ export class AppSettingsManager {
       fs.mkdirSync(this.userDataDir, { recursive: true })
       const payload: PersistedAppSettings = {
         onboardingCompleted: target.onboardingCompleted,
+        theme: target.theme,
         bossKey: { ...target.bossKey },
       }
       fs.writeFileSync(this.settingsPath, JSON.stringify(payload, null, 2), 'utf8')
@@ -126,6 +135,7 @@ export class AppSettingsManager {
   private cloneSettings(): AppSettings {
     return {
       onboardingCompleted: this.settings.onboardingCompleted,
+      theme: this.settings.theme,
       bossKey: { ...this.settings.bossKey },
       bossKeyRegistered: this.settings.bossKeyRegistered,
       bossKeyError: this.settings.bossKeyError,
@@ -164,6 +174,20 @@ export class AppSettingsManager {
     this.settings = {
       ...this.settings,
       onboardingCompleted: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setTheme(theme: AppTheme): AppSettings {
+    const next = sanitizeAppTheme(theme)
+    if (this.settings.theme === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      theme: next,
     }
     this.persist()
     this.emitChanged()

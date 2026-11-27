@@ -16,10 +16,17 @@ import {
   type WindowDockSide,
 } from '@shared/types'
 import { useShellStore } from '../stores/shellStore'
+import UiBadge from '../components/ui/UiBadge.vue'
+import UiButton from '../components/ui/UiButton.vue'
+import UiCard from '../components/ui/UiCard.vue'
+import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiCompoundField from '../components/ui/UiCompoundField.vue'
+import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 
 const store = useShellStore()
 
-const DOCK_SIDE_OPTIONS: Array<{ value: WindowDockSide; label: string }> = [
+const DOCK_SIDE_OPTIONS: ReadonlyArray<{ value: WindowDockSide; label: string }> = [
   { value: 'none', label: '自由' },
   { value: 'left', label: '吸左' },
   { value: 'right', label: '吸右' },
@@ -128,55 +135,44 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
 
 <template>
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
-    <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 flex flex-col gap-2.5">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 font-semibold text-slate-100">
-          <Users class="w-4 h-4 text-sky-400" />
-          <span>多账号 Profile 隔离管理</span>
-        </div>
-        <span class="text-[10px] text-slate-500">共用 Go 缓存 · 独立登录态</span>
-      </div>
+    <UiCard>
+      <UiCardHeader title="多账号 Profile 隔离管理">
+        <template #icon><Users class="w-4 h-4 text-sys-blue" /></template>
+        <template #badge>
+          <UiBadge variant="neutral">共用缓存 · 独立登录态</UiBadge>
+        </template>
+      </UiCardHeader>
 
-      <div class="flex flex-col gap-1.5">
-        <div
+      <div class="flex flex-col gap-2">
+        <UiInsetPanel
           v-for="p in store.profiles"
           :key="p.id"
-          class="rounded-md bg-slate-950/80 border border-slate-800/90 p-2 flex flex-col gap-1.5"
+          class="flex flex-col gap-2"
         >
           <template v-if="editingProfileId === p.id">
-            <div class="flex items-center gap-1.5">
+            <UiCompoundField>
               <input
                 v-model="editProfileName"
                 type="text"
                 maxlength="24"
-                class="flex-1 min-w-0 bg-slate-900 border border-sky-500/60 rounded px-2 py-1 text-[11px] text-slate-100 focus:outline-none"
+                class="flex-1 px-2 py-0.5 text-[11px]"
                 @keydown.enter="commitEditProfile(p.id)"
                 @keydown.esc="cancelEditProfile"
               />
-              <button
-                type="button"
-                class="p-1 rounded bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
-                title="保存"
-                @click="commitEditProfile(p.id)"
-              >
-                <Check class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                class="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                title="取消"
-                @click="cancelEditProfile"
-              >
-                <X class="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div class="flex items-center gap-1.5">
+              <UiButton size="xs" variant="primary" title="保存" @click="commitEditProfile(p.id)">
+                <template #icon><Check class="w-3 h-3" /></template>
+              </UiButton>
+              <UiButton size="xs" variant="desktop" title="取消" @click="cancelEditProfile">
+                <template #icon><X class="w-3 h-3" /></template>
+              </UiButton>
+            </UiCompoundField>
+            <div class="flex items-center gap-1.5 pt-0.5">
               <button
                 v-for="c in PROFILE_PRESET_COLORS"
                 :key="c"
                 type="button"
-                class="w-3.5 h-3.5 rounded-full border cursor-pointer"
-                :class="editProfileColor === c ? 'border-white scale-110' : 'border-slate-700'"
+                class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
+                :class="editProfileColor === c ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white' : 'border-black/20 hover:scale-105'"
                 :style="{ backgroundColor: c }"
                 @click="editProfileColor = c"
               />
@@ -187,64 +183,49 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span
-                  class="w-2.5 h-2.5 rounded-full shrink-0"
+                  class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
                   :style="{ backgroundColor: p.color }"
                 />
-                <span class="font-medium text-slate-100 truncate">{{ p.name }}</span>
-                <span
-                  v-if="p.isDefault"
-                  class="px-1 py-0.2 rounded bg-slate-800 text-slate-300 text-[10px] shrink-0"
-                >
-                  默认
-                </span>
-                <span
-                  v-if="p.id === store.layout.profileId"
-                  class="px-1 py-0.2 rounded bg-sky-500/20 border border-sky-500/30 text-sky-300 text-[10px] shrink-0"
-                >
-                  当前
-                </span>
-                <span
-                  v-else-if="p.isRunning"
-                  class="px-1 py-0.2 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] shrink-0"
-                >
-                  运行中
-                </span>
+                <span class="font-semibold text-label-primary truncate">{{ p.name }}</span>
+                <UiBadge v-if="p.isDefault" variant="neutral">默认</UiBadge>
+                <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>当前</UiBadge>
+                <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>运行中</UiBadge>
               </div>
 
               <div class="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  class="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+                  class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
                   title="重命名 / 换色"
                   @click="startEditProfile(p)"
                 >
                   <Edit3 class="w-3 h-3" />
                 </button>
-                <button
+                <UiButton
                   v-if="confirmDeleteProfileId === p.id"
-                  type="button"
-                  class="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] cursor-pointer"
+                  size="xs"
+                  variant="danger"
                   @click="handleDeleteProfile(p)"
                 >
                   确认删除
-                </button>
-                <button
+                </UiButton>
+                <UiButton
                   v-if="confirmDeleteProfileId === p.id"
-                  type="button"
-                  class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] cursor-pointer"
+                  size="xs"
+                  variant="desktop"
                   @click="confirmDeleteProfileId = null"
                 >
                   取消
-                </button>
+                </UiButton>
                 <button
                   v-else
                   type="button"
                   :disabled="p.isDefault || p.isRunning"
-                  class="p-1 rounded transition-colors"
+                  class="w-6 h-6 rounded-lg flex items-center justify-center transition-colors"
                   :class="
                     p.isDefault || p.isRunning
-                      ? 'text-slate-600 cursor-not-allowed'
-                      : 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer'
+                      ? 'text-label-tertiary opacity-40 cursor-not-allowed'
+                      : 'text-label-tertiary hover:text-sys-red hover:bg-sys-redBg cursor-pointer'
                   "
                   :title="
                     p.isDefault
@@ -261,92 +242,76 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
             </div>
 
             <div class="flex items-center justify-between gap-1.5 text-[10px]">
-              <div class="flex items-center gap-1">
-                <button
+              <div class="flex items-center gap-1.5">
+                <UiButton
                   v-if="p.id !== store.layout.profileId"
-                  type="button"
-                  class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1 cursor-pointer"
+                  size="xs"
+                  variant="desktop"
                   @click="handleSwitchProfile(p)"
                 >
-                  <ArrowLeftRight class="w-2.5 h-2.5" />
-                  <span>{{ p.isRunning ? '聚焦' : '切换' }}</span>
-                </button>
-                <button
+                  <template #icon><ArrowLeftRight class="w-2.5 h-2.5" /></template>
+                  {{ p.isRunning ? '聚焦' : '切换' }}
+                </UiButton>
+                <UiButton
                   v-if="p.id !== store.layout.profileId"
-                  type="button"
-                  class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 flex items-center gap-1 cursor-pointer"
+                  size="xs"
+                  variant="desktop"
                   @click="handleOpenProfile(p)"
                 >
-                  <ExternalLink class="w-2.5 h-2.5" />
-                  <span>{{ p.isRunning ? '唤醒窗口' : '新窗口' }}</span>
-                </button>
+                  <template #icon><ExternalLink class="w-2.5 h-2.5 text-sys-blue" /></template>
+                  {{ p.isRunning ? '唤醒窗口' : '新窗口' }}
+                </UiButton>
               </div>
 
-              <div v-if="!p.isDefault" class="flex items-center gap-0.5 bg-slate-900 rounded p-0.5 border border-slate-800">
-                <button
-                  v-for="opt in DOCK_SIDE_OPTIONS"
-                  :key="opt.value"
-                  type="button"
-                  class="px-1.5 py-0.5 rounded transition-colors cursor-pointer"
-                  :class="
-                    getProfileDockSide(p.id) === opt.value
-                      ? 'bg-sky-600/25 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  "
-                  @click="handleProfileDockChange(p.id, opt.value)"
-                >
-                  {{ opt.label }}
-                </button>
-              </div>
+              <UiSegmentedControl
+                v-if="!p.isDefault"
+                size="xs"
+                :model-value="getProfileDockSide(p.id)"
+                :options="DOCK_SIDE_OPTIONS"
+                @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
+              />
             </div>
           </template>
-        </div>
+        </UiInsetPanel>
       </div>
 
-      <div class="border-t border-slate-800/80 pt-2 flex flex-col gap-1.5">
-        <div class="flex items-center gap-1.5">
+      <div class="hairline-t pt-2.5 flex flex-col gap-2">
+        <UiCompoundField>
           <input
             v-model="newProfileName"
             type="text"
             maxlength="24"
             placeholder="新账号名称（如：小号1）"
-            class="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:border-sky-500"
+            class="flex-1 px-2 py-0.5 text-[11px]"
             @keydown.enter="handleCreateProfile"
           />
-          <button
-            type="button"
-            class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
-            @click="handleCreateProfile"
-          >
-            <Plus class="w-3 h-3" />
-            <span>新建</span>
-          </button>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="text-[10px] text-slate-500">色标:</span>
+          <UiButton variant="primary" size="xs" @click="handleCreateProfile">
+            <template #icon><Plus class="w-3 h-3" /></template>
+            新建
+          </UiButton>
+        </UiCompoundField>
+
+        <div class="flex items-center gap-1.5 px-0.5">
+          <span class="text-[10px] text-label-tertiary">色标:</span>
           <button
             v-for="c in PROFILE_PRESET_COLORS"
             :key="c"
             type="button"
-            class="w-3.5 h-3.5 rounded-full border cursor-pointer"
-            :class="newProfileColor === c ? 'border-white scale-110' : 'border-slate-700'"
+            class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
+            :class="newProfileColor === c ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white' : 'border-black/20 hover:scale-105'"
             :style="{ backgroundColor: c }"
             @click="newProfileColor = c"
           />
         </div>
       </div>
 
-      <div
+      <UiInsetPanel
         v-if="profileFeedback"
-        class="text-[11px] rounded px-2 py-1 border"
-        :class="
-          profileFeedback.type === 'err'
-            ? 'text-rose-300 bg-rose-950/50 border-rose-800/60'
-            : 'text-sky-300 bg-sky-950/40 border-sky-800/50'
-        "
+        :tone="profileFeedback.type === 'err' ? 'rose' : 'sky'"
+        class="text-[11px] animate-fade-soft"
       >
         {{ profileFeedback.text }}
-      </div>
-    </section>
+      </UiInsetPanel>
+    </UiCard>
   </div>
 </template>

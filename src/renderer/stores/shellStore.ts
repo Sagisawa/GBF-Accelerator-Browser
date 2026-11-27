@@ -11,6 +11,7 @@ import {
   DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
   type AppSettings,
+  type AppTheme,
   type BossKeyConfig,
   type CreateProfileInput,
   type DockState,
@@ -35,6 +36,7 @@ import {
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
+import { applyDomTheme } from '../utils/theme'
 
 export interface GoRuntimeStatus {
   version?: string
@@ -194,6 +196,7 @@ export const useShellStore = defineStore('shell', () => {
     gestureConfig.value = nextGestureConfig
     bookmarkState.value = nextBookmarkState
     appSettings.value = nextAppSettings
+    applyDomTheme(nextAppSettings.theme)
     appSettingsLoaded.value = true
     profiles.value = nextProfiles
     dockState.value = nextDockState
@@ -218,6 +221,7 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onAppSettingsChanged((nextSettings) => {
         appSettings.value = nextSettings
+        applyDomTheme(nextSettings.theme)
         appSettingsLoaded.value = true
       }),
       api.onProfileListChanged((nextList) => {
@@ -423,8 +427,30 @@ export const useShellStore = defineStore('shell', () => {
   async function completeOnboarding(completed = true): Promise<AppSettings> {
     const next = await window.gbfShell.completeOnboarding(Boolean(completed))
     appSettings.value = next
+    applyDomTheme(next.theme)
     appSettingsLoaded.value = true
     return next
+  }
+
+  async function setTheme(theme: AppTheme): Promise<AppSettings> {
+    applyDomTheme(theme)
+    appSettings.value = { ...appSettings.value, theme }
+    const next = await window.gbfShell.setTheme(theme)
+    appSettings.value = next
+    applyDomTheme(next.theme)
+    return next
+  }
+
+  async function toggleTheme(): Promise<AppSettings> {
+    return setTheme(appSettings.value.theme === 'dark' ? 'light' : 'dark')
+  }
+
+  async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
+    const res = await window.gbfShell.openEngineConsole()
+    if (!res.ok && res.error) {
+      statusMessage.value = res.error
+    }
+    return res
   }
 
   async function updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings> {
@@ -652,6 +678,9 @@ export const useShellStore = defineStore('shell', () => {
     reloadTarou,
     openTarouView,
     completeOnboarding,
+    setTheme,
+    toggleTheme,
+    openEngineConsole,
     updateBossKey,
     refreshProfiles,
     createProfile,

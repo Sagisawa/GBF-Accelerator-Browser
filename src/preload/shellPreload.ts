@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
   AppSettings,
+  AppTheme,
   BossKeyConfig,
   CreateProfileInput,
   DockState,
@@ -32,6 +33,7 @@ export interface GbfShellApi {
   getEngineInfo(): Promise<EngineInfo>
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
+  openEngineConsole(): Promise<{ ok: boolean; error?: string }>
   onSseStatus(cb: (payload: Record<string, unknown>) => void): () => void
   onSseLog(cb: (entry: LogEntry) => void): () => void
 
@@ -53,6 +55,7 @@ export interface GbfShellApi {
 
   getAppSettings(): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
+  setTheme(theme: AppTheme): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
 
@@ -110,6 +113,7 @@ const api: GbfShellApi = {
   getEngineInfo: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_INFO),
   controlRequest: (req) => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CONTROL_REQUEST, req),
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),
+  openEngineConsole: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_OPEN_CONSOLE),
   onSseStatus: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_STATUS, cb),
   onSseLog: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_LOG, cb),
 
@@ -133,6 +137,7 @@ const api: GbfShellApi = {
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
   completeOnboarding: (completed = true) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),
+  setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 

@@ -25,6 +25,7 @@ import {
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
+import { applyDomTheme } from '../utils/theme'
 
 const layout = ref<LayoutState>({
   rightWidth: 400,
@@ -76,14 +77,16 @@ const dockSideLabel = computed(() => {
 })
 
 onMounted(async () => {
-  const [nextLayout, nextProfiles, nextDock] = await Promise.all([
+  const [nextLayout, nextProfiles, nextDock, nextSettings] = await Promise.all([
     window.gbfShell.getLayoutState(),
     window.gbfShell.listProfiles(),
     window.gbfShell.getDockState(),
+    window.gbfShell.getAppSettings(),
   ])
   layout.value = nextLayout
   profiles.value = nextProfiles
   dockState.value = nextDock
+  applyDomTheme(nextSettings.theme)
 
   unsubs.push(
     window.gbfShell.onGameStateChanged((next) => {
@@ -94,6 +97,9 @@ onMounted(async () => {
     }),
     window.gbfShell.onDockStateChanged((next) => {
       dockState.value = next
+    }),
+    window.gbfShell.onAppSettingsChanged((next) => {
+      applyDomTheme(next.theme)
     }),
   )
 })
@@ -180,31 +186,32 @@ async function openProfileManager(): Promise<void> {
 </script>
 
 <template>
+  <!-- Top Hover Toolbar (36px, synchronized with TOP_TOOLBAR_HEIGHT in windowManager.ts) -->
   <header
-    class="h-[34px] w-full bg-[#111827]/95 border-b border-slate-700/80 shadow-md flex items-center justify-between px-1.5 min-[520px]:px-2 gap-1 overflow-hidden"
+    class="h-[36px] w-full top-chrome-bar flex items-center justify-between px-2 gap-1.5 overflow-hidden"
   >
-    <!-- Left: Bookmarks, Copy URL & Compact Profile Color Pill -->
+    <!-- Left: Bookmarks, Copy URL & Liquid Pill Profile Selector -->
     <nav class="flex items-center gap-0.5 min-[520px]:gap-1 min-w-0 flex-1 overflow-hidden">
       <button
         v-for="item in bookmarks"
         :key="item.url"
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center text-slate-300 hover:text-slate-100 hover:bg-slate-800/90 transition-colors cursor-pointer shrink-0"
+        class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
         :title="item.label"
         @click="navigate(item.url)"
       >
         <component :is="item.icon" class="w-3.5 h-3.5" />
       </button>
 
-      <div class="hidden min-[520px]:block w-px h-3.5 bg-slate-700/80 mx-0.5 shrink-0" />
+      <div class="hidden min-[520px]:block w-px h-3.5 bg-[var(--hairline)] mx-0.5 shrink-0" />
 
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
         :class="
           copiedUrl
-            ? 'text-emerald-300 bg-emerald-500/20'
-            : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/90'
+            ? 'bg-sys-greenBg text-sys-green border border-emerald-500/25'
+            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="copiedUrl ? '已复制当前 URL' : `复制当前 URL 地址: ${layout.currentUrl}`"
         @click="copyCurrentUrl"
@@ -213,17 +220,17 @@ async function openProfileManager(): Promise<void> {
         <Copy v-else class="w-3.5 h-3.5" />
       </button>
 
-      <div class="hidden min-[520px]:block w-px h-3.5 bg-slate-700/80 mx-0.5 shrink-0" />
+      <div class="hidden min-[520px]:block w-px h-3.5 bg-[var(--hairline)] mx-0.5 shrink-0" />
 
       <!-- Profile Color Pill -->
       <button
         type="button"
-        class="h-6 px-1.5 rounded-full border border-slate-700/80 bg-slate-800/75 hover:bg-slate-800 text-slate-200 flex items-center gap-1 text-[11px] transition-colors cursor-pointer shrink-0 max-w-[96px]"
+        class="liquid-pill h-7 px-2 rounded-full text-label-primary hover:opacity-90 flex items-center gap-1.5 text-[11px] transition-all active:scale-[0.98] cursor-pointer shrink-0 max-w-[104px]"
         :title="`当前账号：${layout.profileName}（点击展开切换/多开/吸附/管理）`"
         @click="profileMenuOpen = !profileMenuOpen"
       >
         <span
-          class="w-2 h-2 rounded-full shrink-0"
+          class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
           :style="{ backgroundColor: layout.profileColor || '#38bdf8' }"
         />
         <span class="hidden min-[580px]:inline truncate font-medium">{{
@@ -231,19 +238,19 @@ async function openProfileManager(): Promise<void> {
         }}</span>
       </button>
 
-      <!-- Inline 34px-safe Profile Quick Strip (no vertical overflow clipping) -->
+      <!-- Inline 36px-safe Profile Quick Strip -->
       <div
         v-if="profileMenuOpen"
-        class="flex items-center gap-1 bg-slate-900/95 border border-slate-700/80 rounded-md px-1 h-6 min-w-0 overflow-x-auto"
+        class="inset-panel flex items-center gap-1 rounded-lg px-1.5 h-7 min-w-0 overflow-x-auto"
       >
         <template v-for="p in profiles" :key="p.id">
           <div
             v-if="p.id !== layout.profileId"
-            class="flex items-center gap-0.5 shrink-0 rounded bg-slate-800/80 px-1 py-0.5 text-[10px]"
+            class="ui-control flex items-center gap-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[10px]"
           >
             <button
               type="button"
-              class="flex items-center gap-1 text-slate-200 hover:text-sky-300 cursor-pointer"
+              class="flex items-center gap-1 text-label-primary hover:text-sys-blue cursor-pointer"
               :title="p.isRunning ? `聚焦 ${p.name}` : `切换为 ${p.name}`"
               @click="switchOrOpenProfile(p)"
             >
@@ -253,7 +260,7 @@ async function openProfileManager(): Promise<void> {
             <button
               v-if="!p.isRunning"
               type="button"
-              class="text-slate-400 hover:text-emerald-300 pl-0.5 cursor-pointer"
+              class="text-label-tertiary hover:text-sys-green pl-0.5 cursor-pointer font-bold"
               :title="`在新窗口打开 ${p.name}`"
               @click="openProfileNewWindow(p)"
             >
@@ -265,7 +272,7 @@ async function openProfileManager(): Promise<void> {
         <button
           v-if="layout.profileId !== 'default'"
           type="button"
-          class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-300 cursor-pointer shrink-0"
+          class="px-1.5 py-0.5 rounded-md bg-sys-blueBg text-sys-blue border border-sky-500/20 text-[10px] font-medium cursor-pointer shrink-0"
           title="切换贴靠主窗口方向（自由 / 吸左 / 吸右）"
           @click="cycleProfileDockSide"
         >
@@ -274,7 +281,7 @@ async function openProfileManager(): Promise<void> {
 
         <button
           type="button"
-          class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 flex items-center gap-0.5 cursor-pointer shrink-0"
+          class="px-1.5 py-0.5 rounded-md ui-control text-[10px] flex items-center gap-0.5 cursor-pointer shrink-0"
           title="在账号页管理多账号"
           @click="openProfileManager"
         >
@@ -284,7 +291,7 @@ async function openProfileManager(): Promise<void> {
 
         <button
           type="button"
-          class="text-slate-400 hover:text-slate-100 px-0.5 cursor-pointer shrink-0"
+          class="text-label-tertiary hover:text-label-primary px-0.5 cursor-pointer shrink-0"
           title="收起账号栏"
           @click="profileMenuOpen = false"
         >
@@ -293,14 +300,14 @@ async function openProfileManager(): Promise<void> {
       </div>
     </nav>
 
-    <!-- Right: Quick Controls (yields space to inline profile strip below 740px) -->
+    <!-- Right: Quick Controls -->
     <div
       class="items-center gap-0.5 min-[520px]:gap-1 shrink-0"
       :class="profileMenuOpen ? 'hidden min-[740px]:flex' : 'flex'"
     >
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center text-slate-300 hover:text-slate-100 hover:bg-slate-800/90 transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="后退"
         @click="goBack"
       >
@@ -309,33 +316,31 @@ async function openProfileManager(): Promise<void> {
 
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center text-slate-300 hover:text-slate-100 hover:bg-slate-800/90 transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="刷新游戏页"
         @click="reload"
       >
         <RefreshCw class="w-3.5 h-3.5" />
       </button>
 
-      <div class="hidden min-[520px]:block w-px h-3.5 bg-slate-700/80 mx-0.5" />
+      <div class="hidden min-[520px]:block w-px h-3.5 bg-[var(--hairline)] mx-0.5" />
 
-      <!-- Companion Window Launch Button -->
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center text-slate-300 hover:text-sky-300 hover:bg-slate-800/90 transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         title="打开同账号贴边伴随窗（无侧栏双开）"
         @click="openCompanionWindow"
       >
         <Columns2 class="w-3.5 h-3.5" />
       </button>
 
-      <!-- Always-on-top Pin Toggle -->
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
         :class="
           layout.alwaysOnTop
-            ? 'text-sky-300 bg-sky-500/20 hover:bg-sky-500/30'
-            : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/90'
+            ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="layout.alwaysOnTop ? '取消窗口置顶' : '窗口始终置顶'"
         @click="toggleAlwaysOnTop"
@@ -344,15 +349,15 @@ async function openProfileManager(): Promise<void> {
         <PinOff v-else class="w-3.5 h-3.5" />
       </button>
 
-      <div class="hidden min-[520px]:block w-px h-3.5 bg-slate-700/80 mx-0.5" />
+      <div class="hidden min-[520px]:block w-px h-3.5 bg-[var(--hairline)] mx-0.5" />
 
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
         :class="
           layout.mobageBarVisible
-            ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
-            : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/90'
+            ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="
           layout.mobageBarVisible
@@ -370,11 +375,11 @@ async function openProfileManager(): Promise<void> {
 
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
         :class="
           layout.gbfSubmenuVisible
-            ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
-            : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/90'
+            ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="
           layout.gbfSubmenuVisible
@@ -386,15 +391,15 @@ async function openProfileManager(): Promise<void> {
         <Menu class="w-3.5 h-3.5" />
       </button>
 
-      <div class="w-px h-3.5 bg-slate-700/80 ml-1.5 mr-1 shrink-0" />
+      <div class="w-px h-3.5 bg-[var(--hairline)] mx-0.5 shrink-0" />
 
       <button
         type="button"
-        class="w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
         :class="
           !layout.rightCollapsed
-            ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
-            : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/90'
+            ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+            : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
         :title="layout.rightCollapsed ? '展开扩展面板' : '收起扩展面板'"
         @click="toggleRightCollapse"

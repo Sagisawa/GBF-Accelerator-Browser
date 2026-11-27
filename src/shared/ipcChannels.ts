@@ -3,6 +3,7 @@ export const IPC_CHANNELS = {
   ENGINE_GET_INFO: 'engine:getInfo',
   ENGINE_CONTROL_REQUEST: 'engine:controlRequest',
   ENGINE_SELECT_CACHE_DIR: 'engine:selectCacheDir',
+  ENGINE_OPEN_CONSOLE: 'engine:openConsole',
   ENGINE_SSE_STATUS: 'engine:sseStatus',
   ENGINE_SSE_LOG: 'engine:sseLog',
 
@@ -37,6 +38,7 @@ export const IPC_CHANNELS = {
   // App Settings, Onboarding & Global Boss Key
   APP_GET_SETTINGS: 'app:getSettings',
   APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',
+  APP_SET_THEME: 'app:setTheme',
   APP_UPDATE_BOSS_KEY: 'app:updateBossKey',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 

@@ -1,10 +1,11 @@
 import fs from 'node:fs'
-import { dialog, ipcMain, type WebContents } from 'electron'
+import { dialog, ipcMain, shell, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
 import {
   DEFAULT_DOCK_STATE,
   type ActiveRightTab,
+  type AppTheme,
   type BossKeyConfig,
   type CreateProfileInput,
   type DockState,
@@ -138,6 +139,22 @@ export class IpcBridge {
       return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
     })
 
+    ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async () => {
+      const info = this.engineManager.getInfo()
+      if (info.mode === 'unavailable' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
+        return { ok: false, error: '加速引擎未连接' }
+      }
+      try {
+        await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
+        return { ok: true }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    })
+
     // Navigation & Layout (per ProfileRuntime)
     ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, (event) => {
       const runtime = this.resolveRuntime(event.sender)
@@ -249,6 +266,9 @@ export class IpcBridge {
       }
       return next
     })
+    ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) =>
+      this.appSettingsManager.setTheme(theme),
+    )
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
     )

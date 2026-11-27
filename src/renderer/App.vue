@@ -1,8 +1,25 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { AlertCircle, ExternalLink, Home, RefreshCw, Settings, Zap } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  AlertCircle,
+  Bookmark,
+  ExternalLink,
+  Home,
+  MousePointer2,
+  Puzzle,
+  RefreshCw,
+  Settings,
+  SlidersHorizontal,
+  Users,
+  Zap,
+} from 'lucide-vue-next'
+import type { ActiveRightTab } from '@shared/types'
 import { useShellStore } from './stores/shellStore'
 import OnboardingOverlay from './components/OnboardingOverlay.vue'
+import UiBadge from './components/ui/UiBadge.vue'
+import UiButton from './components/ui/UiButton.vue'
+import UiInsetPanel from './components/ui/UiInsetPanel.vue'
+import UiThemeToggle from './components/ui/UiThemeToggle.vue'
 import AcceleratorTab from './views/AcceleratorTab.vue'
 import AccountsTab from './views/AccountsTab.vue'
 import BookmarksTab from './views/BookmarksTab.vue'
@@ -12,6 +29,25 @@ import TarouHostPanel from './views/TarouHostPanel.vue'
 
 const store = useShellStore()
 const dragWidth = ref(store.layout.rightWidth)
+
+const effectiveRightWidth = computed(() =>
+  store.isDraggingSplitter ? dragWidth.value : store.layout.rightWidth,
+)
+const isCompactTabs = computed(() => effectiveRightWidth.value < 380)
+
+const RIGHT_TABS: ReadonlyArray<{
+  id: ActiveRightTab
+  label: string
+  title: string
+  icon: typeof Puzzle
+}> = [
+  { id: 'tarou', label: '太郎', title: '太郎助手', icon: Puzzle },
+  { id: 'accelerator', label: '加速', title: '加速引擎与状态', icon: Zap },
+  { id: 'bookmarks', label: '书签', title: '悬浮书签与快捷键', icon: Bookmark },
+  { id: 'accounts', label: '账号', title: '多账号管理', icon: Users },
+  { id: 'settings', label: '手势', title: '鼠标手势操作', icon: MousePointer2 },
+  { id: 'experimental', label: '设置', title: '主题、窗口、老板键与实验性设置', icon: SlidersHorizontal },
+]
 
 function onSplitterPointerDown(event: PointerEvent): void {
   event.preventDefault()
@@ -50,12 +86,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full h-full flex bg-[#0b0f17] text-slate-100 overflow-hidden">
+  <div class="w-full h-full flex bg-[#0a101c] overflow-hidden">
     <!-- Center Slot: Occupied by native WebContentsView; shown while dragging splitter or load failure -->
-    <main class="relative flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px] p-4">
+    <main class="relative flex-1 h-full flex items-center justify-center bg-[#0a101c] min-w-[320px] p-4">
       <div
         v-if="store.isDraggingSplitter"
-        class="text-xs text-slate-400 border border-slate-700/80 bg-slate-900/90 rounded-lg px-4 py-2"
+        class="liquid-glass rounded-full px-4 py-2 text-xs text-label-primary font-medium tnum animate-fade-soft"
       >
         正在调整侧边栏宽度 ({{ dragWidth }}px)...
       </div>
@@ -63,18 +99,20 @@ onBeforeUnmount(() => {
       <!-- Non-invasive gameLoadError recovery banner -->
       <div
         v-else-if="store.layout.gameLoadError"
-        class="w-full max-w-[440px] rounded-xl bg-[#0f1623] border border-rose-500/40 shadow-xl p-4 flex flex-col gap-3 text-xs"
+        class="w-full max-w-[440px] liquid-glass rounded-[20px] p-5 flex flex-col gap-3.5 text-xs animate-modal-in"
       >
-        <div class="flex items-start gap-2.5">
-          <AlertCircle class="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+        <div class="flex items-start gap-3">
+          <div class="w-9 h-9 rounded-xl bg-sys-redBg border border-rose-500/30 flex items-center justify-center text-sys-red shrink-0">
+            <AlertCircle class="w-5 h-5" />
+          </div>
           <div class="min-w-0 flex-1">
-            <div class="font-semibold text-slate-100">游戏页面加载失败</div>
-            <div class="text-[11px] text-rose-300 mt-0.5 break-all">
+            <div class="text-sm font-bold text-label-primary tracking-tight">游戏页面加载失败</div>
+            <div class="text-[11px] text-sys-red mt-0.5 break-all leading-relaxed">
               {{ store.layout.gameLoadError.errorDescription }} (代码 {{ store.layout.gameLoadError.errorCode }})
             </div>
             <div
               v-if="store.layout.gameLoadError.validatedUrl"
-              class="font-mono text-[10px] text-slate-400 mt-1 truncate"
+              class="font-mono text-[10px] text-label-tertiary mt-1 truncate"
               :title="store.layout.gameLoadError.validatedUrl"
             >
               {{ store.layout.gameLoadError.validatedUrl }}
@@ -82,52 +120,47 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="rounded bg-slate-950/80 border border-slate-800 px-2.5 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
-          <span>
-            加速引擎：{{
-              store.engineInfo.mode === 'unavailable'
-                ? '未连接'
-                : `${store.engineInfo.mode} (:${store.engineInfo.proxyPort})`
-            }}
-          </span>
-          <span v-if="store.goConfig" class="font-mono text-[10px] text-slate-400 truncate max-w-[180px]">
+        <UiInsetPanel class="flex items-center justify-between gap-2 text-[11px]">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-label-secondary">加速引擎</span>
+            <UiBadge
+              :variant="store.engineInfo.mode === 'unavailable' ? 'red' : 'green'"
+              dot
+              mono
+            >
+              {{
+                store.engineInfo.mode === 'unavailable'
+                  ? '未连接'
+                  : `${store.engineInfo.mode} :${store.engineInfo.proxyPort}`
+              }}
+            </UiBadge>
+          </div>
+          <span v-if="store.goConfig" class="font-mono text-[10px] text-label-tertiary truncate max-w-[160px]">
             {{ store.goConfig.direct_mode ? '直连模式' : store.goConfig.upstream_proxy || 'auto' }}
           </span>
-        </div>
+        </UiInsetPanel>
 
         <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-            @click="store.reloadGame()"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-            <span>重试加载</span>
-          </button>
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 cursor-pointer"
-            @click="store.navigateGame('https://game.granbluefantasy.jp/')"
-          >
-            <Home class="w-3.5 h-3.5" />
-            <span>返回游戏首页</span>
-          </button>
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 flex items-center gap-1.5 cursor-pointer"
-            @click="store.setActiveTab('accelerator')"
-          >
-            <Zap class="w-3.5 h-3.5" />
-            <span>检查代理设置</span>
-          </button>
+          <UiButton variant="primary" size="md" @click="store.reloadGame()">
+            <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
+            重试加载
+          </UiButton>
+          <UiButton variant="desktop" size="md" @click="store.navigateGame('https://game.granbluefantasy.jp/')">
+            <template #icon><Home class="w-3.5 h-3.5" /></template>
+            返回游戏首页
+          </UiButton>
+          <UiButton variant="desktop" size="md" @click="store.setActiveTab('accelerator')">
+            <template #icon><Zap class="w-3.5 h-3.5 text-sys-blue" /></template>
+            检查代理设置
+          </UiButton>
         </div>
       </div>
 
       <div
         v-if="store.tarouToast"
-        class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-md bg-slate-900/95 border border-sky-500/40 text-xs text-slate-100 shadow-lg whitespace-nowrap"
+        class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full liquid-glass text-xs text-label-primary whitespace-nowrap animate-fade-soft"
       >
-        <span class="text-sky-300 font-medium">{{ store.tarouToast.title }}：</span>
+        <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
         <span>{{ store.tarouToast.message }}</span>
       </div>
     </main>
@@ -135,154 +168,95 @@ onBeforeUnmount(() => {
     <!-- Draggable Splitter (6px) -->
     <div
       v-if="!store.layout.rightCollapsed"
-      class="w-[6px] shrink-0 h-full cursor-col-resize bg-slate-800/70 hover:bg-sky-500/60 transition-colors"
+      class="group relative w-[6px] shrink-0 h-full cursor-col-resize bg-[var(--bg-canvas)] flex items-center justify-center select-none"
       title="拖拽调整右侧面板宽度"
       @pointerdown="onSplitterPointerDown"
-    />
+    >
+      <div class="absolute inset-y-0 left-0 w-px bg-[var(--hairline)]" />
+      <div
+        class="w-1 h-8 rounded-full transition-all duration-150"
+        :class="
+          store.isDraggingSplitter
+            ? 'h-14 bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.6)]'
+            : 'bg-slate-400/35 group-hover:h-12 group-hover:bg-sky-500/80'
+        "
+      />
+    </div>
 
     <!-- Right Tarou & Accelerator Pane -->
     <aside
       v-if="!store.layout.rightCollapsed"
-      class="shrink-0 h-full bg-[#0f1623] border-l border-slate-800 flex flex-col overflow-hidden"
+      class="shrink-0 h-full app-canvas text-label-primary flex flex-col overflow-hidden"
       :style="{
         width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px`,
         maxWidth: 'calc(100vw - 326px)',
       }"
     >
-      <header class="shrink-0 h-10 border-b border-slate-800 flex items-center justify-between px-2 gap-1 bg-[#111827]">
-        <div class="flex items-center gap-0.5 min-w-0 overflow-x-auto">
+      <!-- Right Header (44px, synchronized with RIGHT_HEADER_HEIGHT in windowManager.ts) -->
+      <header class="shrink-0 h-[44px] top-chrome-bar px-2 flex items-center justify-between gap-1.5">
+        <nav class="inset-panel rounded-xl p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden">
           <button
+            v-for="tab in RIGHT_TABS"
+            :key="tab.id"
             type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 shrink-0"
-            :class="
-              store.layout.activeTab === 'tarou'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="太郎助手"
-            @click="store.setActiveTab('tarou')"
+            class="h-7 rounded-[10px] text-[11px] transition-all duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
+            :class="[
+              !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2' : 'w-7 px-0',
+              store.layout.activeTab === tab.id
+                ? 'liquid-pill text-sys-blue font-semibold'
+                : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10 font-medium',
+            ]"
+            :title="tab.title"
+            :aria-label="tab.title"
+            @click="store.setActiveTab(tab.id)"
           >
-            <span>太郎</span>
+            <component :is="tab.icon" class="w-3.5 h-3.5 shrink-0" :stroke-width="store.layout.activeTab === tab.id ? 2.1 : 1.85" />
+            <span v-if="!isCompactTabs || store.layout.activeTab === tab.id" class="whitespace-nowrap leading-none">
+              {{ tab.label }}
+            </span>
             <span
-              v-if="store.tarouStatus.badgeText"
-              class="px-1 py-0.2 rounded bg-sky-500/25 text-sky-200 font-mono text-[10px] leading-tight"
+              v-if="tab.id === 'tarou' && store.tarouStatus.badgeText"
+              class="px-1 py-0.5 rounded-full bg-sys-blueBg text-sys-blue border border-sky-500/20 font-mono tnum text-[9px] leading-none"
             >
               {{ store.tarouStatus.badgeText }}
             </span>
           </button>
+        </nav>
 
-          <button
-            type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="
-              store.layout.activeTab === 'accelerator'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="加速与插件"
-            @click="store.setActiveTab('accelerator')"
-          >
-            加速
-          </button>
+        <div class="flex items-center gap-0.5 shrink-0">
+          <template v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded">
+            <button
+              type="button"
+              class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+              title="打开太郎独立战斗窗"
+              @click="store.openTarouView('WindowPanel')"
+            >
+              <ExternalLink class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+              title="重载太郎插件"
+              @click="store.reloadTarou()"
+            >
+              <RefreshCw class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              class="w-7 h-7 rounded-lg flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+              :class="
+                store.layout.tarouManageOpen
+                  ? 'bg-sys-blueBg text-sys-blue border border-sky-500/25'
+                  : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+              "
+              :title="store.layout.tarouManageOpen ? '返回太郎面板' : '太郎插件设置与目录管理'"
+              @click="store.toggleTarouManage()"
+            >
+              <Settings class="w-3.5 h-3.5" />
+            </button>
+          </template>
 
-          <button
-            type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="
-              store.layout.activeTab === 'bookmarks'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="悬浮书签与快捷键"
-            @click="store.setActiveTab('bookmarks')"
-          >
-            书签
-          </button>
-
-          <button
-            type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="
-              store.layout.activeTab === 'accounts'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="多账号管理"
-            @click="store.setActiveTab('accounts')"
-          >
-            账号
-          </button>
-
-          <button
-            type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="
-              store.layout.activeTab === 'settings'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="手势操作"
-            @click="store.setActiveTab('settings')"
-          >
-            手势
-          </button>
-
-          <button
-            type="button"
-            class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
-            :class="
-              store.layout.activeTab === 'experimental'
-                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
-                : 'text-slate-400 hover:text-slate-200'
-            "
-            title="账号、窗口、老板键与实验性设置"
-            @click="store.setActiveTab('experimental')"
-          >
-            设置
-          </button>
-
-          <span
-            v-if="store.tarouToast"
-            class="ml-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-emerald-200 truncate"
-            :title="`${store.tarouToast.title}: ${store.tarouToast.message}`"
-          >
-            {{ store.tarouToast.message }}
-          </span>
-        </div>
-
-        <div
-          v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
-          class="flex items-center gap-1"
-        >
-          <button
-            type="button"
-            class="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
-            title="打开太郎独立战斗窗"
-            @click="store.openTarouView('WindowPanel')"
-          >
-            <ExternalLink class="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            class="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
-            title="重载太郎插件"
-            @click="store.reloadTarou()"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            class="p-1 rounded transition-colors cursor-pointer"
-            :class="
-              store.layout.tarouManageOpen
-                ? 'text-sky-300 bg-sky-500/20'
-                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
-            "
-            :title="store.layout.tarouManageOpen ? '返回太郎面板' : '太郎插件设置与目录管理'"
-            @click="store.toggleTarouManage()"
-          >
-            <Settings class="w-3.5 h-3.5" />
-          </button>
+          <UiThemeToggle :theme="store.appSettings.theme" @toggle="store.toggleTheme()" />
         </div>
       </header>
 
@@ -292,7 +266,7 @@ onBeforeUnmount(() => {
           <TarouHostPanel v-if="!store.tarouStatus.loaded || store.layout.tarouManageOpen" />
           <div
             v-else
-            class="h-full flex items-center justify-center text-xs text-slate-500"
+            class="h-full flex items-center justify-center text-xs text-label-tertiary"
           >
             {{ store.isDraggingSplitter ? '正在调整侧边栏宽度...' : '正在显示 Tarou SidePanel...' }}
           </div>

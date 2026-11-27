@@ -158,11 +158,48 @@ describe('AppSettingsManager', () => {
       muteOnHide: false,
     })
 
-    expect(sanitizeAppSettings({ onboardingCompleted: true, bossKey: { accelerator: 'F9', enabled: true } })).toEqual({
+    expect(
+      sanitizeAppSettings({
+        onboardingCompleted: true,
+        theme: 'light',
+        bossKey: { accelerator: 'F9', enabled: true },
+      }),
+    ).toEqual({
       onboardingCompleted: true,
+      theme: 'light',
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
       bossKeyRegistered: false,
       bossKeyError: null,
     })
+
+    expect(
+      sanitizeAppSettings({
+        onboardingCompleted: false,
+        theme: 'invalid-theme',
+      }),
+    ).toEqual({
+      onboardingCompleted: false,
+      theme: 'dark',
+      bossKey: DEFAULT_BOSS_KEY_CONFIG,
+      bossKeyRegistered: false,
+      bossKeyError: null,
+    })
+  })
+
+  it('persists theme preference and allows switching between dark and light', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().theme).toBe('dark')
+
+    const updated = mgr.setTheme('light')
+    expect(updated.theme).toBe('light')
+    expect(onSettingsChanged).toHaveBeenCalledWith(expect.objectContaining({ theme: 'light' }))
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().theme).toBe('light')
+
+    reloaded.setTheme('dark')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().theme).toBe('dark')
   })
 })

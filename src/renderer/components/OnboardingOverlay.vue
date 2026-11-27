@@ -7,14 +7,23 @@ import {
   HardDrive,
   Puzzle,
   Search,
-  Sparkles,
   Zap,
 } from 'lucide-vue-next'
 import { useShellStore } from '../stores/shellStore'
+import UiBadge from './ui/UiBadge.vue'
+import UiButton from './ui/UiButton.vue'
+import UiInsetPanel from './ui/UiInsetPanel.vue'
+import UiSegmentedControl from './ui/UiSegmentedControl.vue'
 
 const store = useShellStore()
 
 type ProxyModeChoice = 'auto' | 'direct' | 'custom'
+
+const PROXY_MODE_OPTIONS = [
+  { value: 'auto', label: '自动 (auto)' },
+  { value: 'direct', label: '直连模式' },
+  { value: 'custom', label: '自定义代理' },
+] as const
 
 const proxyMode = ref<ProxyModeChoice>('auto')
 const customProxy = ref('')
@@ -36,6 +45,8 @@ watch(
   },
   { immediate: true },
 )
+
+const isEngineConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 
 const engineStatusLabel = computed(() => {
   switch (store.engineInfo.mode) {
@@ -140,238 +151,172 @@ async function skipOnboardingOnly(): Promise<void> {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-[#060910]/92 backdrop-blur-sm p-4"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-4"
   >
     <div
-      class="w-full max-w-[600px] max-h-[calc(100vh-32px)] overflow-y-auto rounded-xl bg-[#0f1623] border border-slate-700/80 shadow-2xl p-5 flex flex-col gap-4 text-xs"
+      class="w-full max-w-[600px] max-h-[calc(100vh-32px)] overflow-y-auto liquid-glass rounded-[20px] p-5 flex flex-col gap-4 text-xs text-label-primary animate-modal-in"
     >
-      <!-- Header -->
+      <!-- Brand Header -->
       <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-3">
           <div
-            class="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0"
+            class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_-4px_rgba(16,185,129,0.55)]"
           >
-            <Sparkles class="w-5 h-5" />
+            <Zap class="w-5 h-5 fill-current" />
           </div>
           <div>
-            <h1 class="text-sm font-semibold text-slate-100">欢迎使用 GBF Dedicated Browser</h1>
-            <p class="text-[11px] text-slate-400 mt-0.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-base font-bold text-label-primary tracking-tight">
+                欢迎使用 GBF Dedicated Browser
+              </h1>
+              <UiBadge variant="blue" mono>Powered by GBF-Accelerator</UiBadge>
+            </div>
+            <p class="text-[11px] text-label-secondary mt-1">
               首次启动快速确认：加速缓存、上游网络与太郎扩展（零页面注入，随时可在设置中重开）
             </p>
           </div>
         </div>
-        <button
-          type="button"
+        <UiButton
+          variant="ghost"
+          size="xs"
           :disabled="finishing"
-          class="text-[11px] text-slate-400 hover:text-slate-200 px-2 py-1 rounded hover:bg-slate-800/80 transition-colors cursor-pointer shrink-0"
           @click="skipOnboardingOnly"
         >
           跳过
-        </button>
+        </UiButton>
       </div>
 
       <!-- 1. Go Engine, Cache & Upstream Proxy -->
-      <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3.5 flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 font-semibold text-slate-100">
-            <Zap class="w-4 h-4 text-sky-400" />
+      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
+          <div class="flex items-center gap-2 font-bold text-[13px] text-label-primary">
+            <Zap class="w-4 h-4 text-sys-blue" />
             <span>1. Go 加速引擎与静态资源缓存</span>
           </div>
-          <span
-            class="px-2 py-0.5 rounded-full text-[11px] font-medium"
-            :class="
-              store.engineInfo.mode === 'unavailable'
-                ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-            "
-          >
+          <UiBadge :variant="isEngineConnected ? 'green' : 'red'" dot :pulse="isEngineConnected">
             {{ engineStatusLabel }}
-          </span>
+          </UiBadge>
         </div>
 
-        <div
-          v-if="store.engineInfo.error"
-          class="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-800/60 rounded px-2.5 py-1.5"
-        >
+        <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[11px]">
           {{ store.engineInfo.error }}
-        </div>
+        </UiInsetPanel>
 
         <div class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between text-[11px] text-slate-400">
-            <span class="flex items-center gap-1">
-              <HardDrive class="w-3.5 h-3.5 text-slate-400" />
+          <div class="flex items-center justify-between text-[11px] text-label-secondary">
+            <span class="flex items-center gap-1.5 font-medium">
+              <HardDrive class="w-3.5 h-3.5 text-label-tertiary" />
               <span>静态资源缓存目录</span>
             </span>
-            <span v-if="store.engineInfo.cacheSource" class="font-mono text-[10px] text-slate-500">
+            <span v-if="store.engineInfo.cacheSource" class="font-mono text-[10px] text-label-tertiary">
               来源: {{ store.engineInfo.cacheSource }}
             </span>
           </div>
-          <div
-            class="bg-slate-950/85 border border-slate-800 rounded px-2.5 py-1.5 font-mono text-[11px] text-slate-200 break-all"
-          >
+          <UiInsetPanel class="font-mono text-[11px] text-label-primary break-all">
             {{ cacheDisplayPath }}
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              class="py-1.5 px-2.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 flex items-center gap-1.5 text-[11px] transition-colors cursor-pointer"
-              @click="store.pickAndApplyCacheDir()"
-            >
-              <FolderOpen class="w-3.5 h-3.5" />
-              <span>选择缓存目录</span>
-            </button>
-            <button
-              type="button"
-              class="py-1.5 px-2.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 text-[11px] transition-colors cursor-pointer"
-              @click="store.detectAndApplyAcgPowerCache()"
-            >
-              <Search class="w-3.5 h-3.5" />
-              <span>探测 ACGPower 缓存</span>
-            </button>
+          </UiInsetPanel>
+          <div class="flex items-center gap-2 pt-0.5">
+            <UiButton variant="desktop" @click="store.pickAndApplyCacheDir()">
+              <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+              选择缓存目录
+            </UiButton>
+            <UiButton variant="desktop" @click="store.detectAndApplyAcgPowerCache()">
+              <template #icon><Search class="w-3.5 h-3.5" /></template>
+              探测 ACGPower 缓存
+            </UiButton>
           </div>
         </div>
 
-        <div class="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2">
-          <div class="flex items-center gap-1.5 text-[11px] text-slate-300 font-medium">
-            <Globe class="w-3.5 h-3.5 text-sky-400" />
+        <div class="hairline-t pt-3 flex flex-col gap-2">
+          <div class="flex items-center gap-1.5 text-[11px] text-label-primary font-semibold">
+            <Globe class="w-3.5 h-3.5 text-sys-blue" />
             <span>上游代理模式</span>
           </div>
-          <div class="grid grid-cols-3 gap-1.5 text-[11px]">
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded border transition-colors cursor-pointer"
-              :class="
-                proxyMode === 'auto'
-                  ? 'bg-sky-600/20 border-sky-500/50 text-sky-200 font-medium'
-                  : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
-              "
-              @click="proxyMode = 'auto'"
-            >
-              自动 (auto)
-            </button>
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded border transition-colors cursor-pointer"
-              :class="
-                proxyMode === 'direct'
-                  ? 'bg-sky-600/20 border-sky-500/50 text-sky-200 font-medium'
-                  : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
-              "
-              @click="proxyMode = 'direct'"
-            >
-              直连模式
-            </button>
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded border transition-colors cursor-pointer"
-              :class="
-                proxyMode === 'custom'
-                  ? 'bg-sky-600/20 border-sky-500/50 text-sky-200 font-medium'
-                  : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
-              "
-              @click="proxyMode = 'custom'"
-            >
-              自定义代理
-            </button>
-          </div>
+          <UiSegmentedControl
+            :model-value="proxyMode"
+            :options="PROXY_MODE_OPTIONS"
+            @update:model-value="proxyMode = $event as ProxyModeChoice"
+          />
           <input
             v-if="proxyMode === 'custom'"
             v-model="customProxy"
             type="text"
             placeholder="socks5://127.0.0.1:7897 或 http://127.0.0.1:7890"
-            class="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-100 font-mono text-[11px] focus:outline-none focus:border-sky-500"
+            class="ui-input rounded-xl px-3 py-2 font-mono text-[11px]"
           />
-          <div
-            v-if="proxyFeedback"
-            class="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-800/60 rounded px-2.5 py-1.5"
-          >
+          <UiInsetPanel v-if="proxyFeedback" tone="rose" class="text-[11px]">
             {{ proxyFeedback }}
-          </div>
+          </UiInsetPanel>
         </div>
       </section>
 
       <!-- 2. Tarou Extension Host Status -->
-      <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3.5 flex flex-col gap-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 font-semibold text-slate-100">
-            <Puzzle class="w-4 h-4 text-sky-400" />
+      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
+          <div class="flex items-center gap-2 font-bold text-[13px] text-label-primary">
+            <Puzzle class="w-4 h-4 text-sys-blue" />
             <span>2. 太郎助手扩展 (MV3 原生兼容宿主)</span>
           </div>
-          <span
-            class="px-2 py-0.5 rounded-full text-[11px] font-medium"
-            :class="
-              store.tarouStatus.loaded
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-            "
-          >
+          <UiBadge :variant="store.tarouStatus.loaded ? 'green' : 'amber'" dot>
             {{
               store.tarouStatus.loaded
                 ? `已挂载 v${store.tarouStatus.version ?? '?'}`
                 : '未检测到 Tarou 解包目录'
             }}
-          </span>
+          </UiBadge>
         </div>
 
         <template v-if="store.tarouStatus.loaded">
-          <div
-            class="flex items-center gap-2 text-[11px] text-emerald-200 bg-emerald-950/30 border border-emerald-800/40 rounded px-2.5 py-2"
-          >
-            <CheckCircle2 class="w-4 h-4 text-emerald-400 shrink-0" />
+          <UiInsetPanel tone="emerald" class="flex items-center gap-2.5 text-[11px]">
+            <CheckCircle2 class="w-4 h-4 shrink-0" />
             <div class="min-w-0">
-              <div class="font-medium">
+              <div class="font-semibold">
                 已自动加载 {{ store.tarouStatus.name || 'Tarou' }} ({{ tarouSourceLabel }})
               </div>
-              <div class="font-mono text-[10px] text-emerald-300/80 truncate">
+              <div class="font-mono text-[10px] opacity-85 truncate">
                 {{ store.tarouStatus.sourceDir }}
               </div>
             </div>
-          </div>
+          </UiInsetPanel>
         </template>
 
         <template v-else>
-          <div class="text-[11px] text-slate-300 leading-relaxed bg-slate-950/70 border border-slate-800 rounded p-2.5 space-y-1">
-            <div class="font-medium text-amber-200">未检测到 Tarou 解包目录（探测来源：{{ tarouSourceLabel }}）</div>
-            <p class="text-slate-400">
+          <UiInsetPanel class="text-[11px] text-label-secondary leading-relaxed space-y-1">
+            <div class="font-semibold text-sys-amber">
+              未检测到 Tarou 解包目录（探测来源：{{ tarouSourceLabel }}）
+            </div>
+            <p>
               请先将 Tarou Chrome 扩展解压到本地文件夹，所选目录根下须直接包含
-              <code class="font-mono text-slate-200">manifest.json</code> 与
-              <code class="font-mono text-slate-200">background.js</code>（不会修改原目录内容）。
+              <code class="font-mono text-label-primary">manifest.json</code> 与
+              <code class="font-mono text-label-primary">background.js</code>（不会修改原目录内容）。
             </p>
-            <p v-if="store.tarouStatus.error" class="text-rose-300">
+            <p v-if="store.tarouStatus.error" class="text-sys-red">
               探测信息：{{ store.tarouStatus.error }}
             </p>
-          </div>
+          </UiInsetPanel>
           <div class="flex items-center gap-2">
-            <button
-              type="button"
-              class="py-1.5 px-3 rounded bg-sky-600/25 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer"
-              @click="store.selectTarouDir()"
-            >
-              <FolderOpen class="w-3.5 h-3.5" />
-              <span>选择 Tarou 目录</span>
-            </button>
-            <button
-              type="button"
-              :disabled="finishing"
-              class="py-1.5 px-3 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] transition-colors cursor-pointer"
-              @click="skipTarouAndEnter"
-            >
+            <UiButton variant="primary" @click="store.selectTarouDir()">
+              <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+              选择 Tarou 目录
+            </UiButton>
+            <UiButton variant="desktop" :disabled="finishing" @click="skipTarouAndEnter">
               暂不使用，直接进入游戏
-            </button>
+            </UiButton>
           </div>
         </template>
       </section>
 
       <!-- Footer CTA -->
-      <div class="flex items-center justify-end gap-2 pt-1">
-        <button
-          type="button"
-          :disabled="finishing"
-          class="w-full py-2 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium text-xs transition-colors cursor-pointer"
+      <div class="pt-0.5">
+        <UiButton
+          variant="primary"
+          size="md"
+          class="w-full py-2.5"
+          :loading="finishing"
           @click="finishOnboarding"
         >
           {{ finishing ? '正在保存并进入...' : '完成设置并开始' }}
-        </button>
+        </UiButton>
       </div>
     </div>
   </div>
