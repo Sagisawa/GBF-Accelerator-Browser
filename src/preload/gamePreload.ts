@@ -26,10 +26,16 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
   let lastMetrics: GamePageMetrics | null = null
   let scheduled = false
+  let scheduledRafId: number | null = null
+  let scheduledTimerId: number | null = null
   let observersSettled = false
+  let headObserverSettled = false
   let bodyObserverAttached = false
-  let headObserverAttached = false
+  let headObserver: MutationObserver | null = null
   let bootstrapObserver: MutationObserver | null = null
+  let modalCheckDirty = true
+  let hasModalCandidates = false
+  let cachedModalOverlay = false
   const observedAttrNodes = new WeakSet<Element>()
   const observedResizeNodes = new WeakSet<Element>()
   const activeObservers: MutationObserver[] = []
@@ -46,10 +52,15 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
   function detectModalOverlay(container: Element | null, leftOffsetPx: number): boolean {
     if (document.querySelector('.__mobage_popup_wrapper') !== null) {
+      hasModalCandidates = true
       return true
     }
     const body = document.body
-    if (!body) return false
+    if (!body) {
+      hasModalCandidates = false
+      return false
+    }
+    let foundCandidate = false
     for (let i = 0; i < body.children.length; i++) {
       const child = body.children[i]
       if (
@@ -64,6 +75,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       }
       const iframe = child.tagName === 'IFRAME' ? child : child.querySelector('iframe')
       if (!iframe) continue
+      foundCandidate = true
       const childStyle = window.getComputedStyle(child)
       if (childStyle.display === 'none' || childStyle.visibility === 'hidden') {
         continue
@@ -74,9 +86,11 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
         continue
       }
       if (rect.width > 120 && rect.height > 120) {
+        hasModalCandidates = true
         return true
       }
     }
+    hasModalCandidates = foundCandidate
     return false
   }
 
@@ -143,7 +157,18 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       }
     }
 
-    const hasModalOverlay = hasGameColumn ? detectModalOverlay(container, leftOffsetPx) : false
+    let hasModalOverlay = false
+    if (hasGameColumn) {
+      if (modalCheckDirty || hasModalCandidates || cachedModalOverlay) {
+        cachedModalOverlay = detectModalOverlay(container, leftOffsetPx)
+        modalCheckDirty = false
+      }
+      hasModalOverlay = cachedModalOverlay
+    } else {
+      cachedModalOverlay = false
+      hasModalCandidates = false
+      modalCheckDirty = true
+    }
 
     return {
       hasGameColumn,
@@ -180,16 +205,24 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     ipcRenderer.send(GAME_METRICS_CHANNEL, metrics)
   }
 
+  function flushSync(): void {
+    scheduled = false
+    scheduledRafId = null
+    scheduledTimerId = null
+    if (!observersSettled) {
+      attachTargetedObservers()
+    }
+    emitIfChanged()
+  }
+
   function scheduleSync(): void {
     if (scheduled) return
     scheduled = true
-    queueMicrotask(() => {
-      scheduled = false
-      if (!observersSettled) {
-        attachTargetedObservers()
-      }
-      emitIfChanged()
-    })
+    if (typeof window.requestAnimationFrame === 'function' && !document.hidden) {
+      scheduledRafId = window.requestAnimationFrame(flushSync)
+    } else {
+      scheduledTimerId = window.setTimeout(flushSync, 16)
+    }
   }
 
   function observeAttributesOnce(el: Element | null): void {
@@ -219,23 +252,33 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     bootstrapObserver.observe(document.documentElement, { childList: true, subtree: true })
   }
 
+  function disconnectHeadObserver(): void {
+    headObserverSettled = true
+    if (headObserver) {
+      headObserver.disconnect()
+      headObserver = null
+    }
+  }
+
   function attachTargetedObservers(): void {
     if (!bodyObserverAttached && document.body) {
       bodyObserverAttached = true
-      const bodyObs = new MutationObserver(() => scheduleSync())
+      modalCheckDirty = true
+      const bodyObs = new MutationObserver((mutations) => {
+        for (let i = 0; i < mutations.length; i++) {
+          if (mutations[i].type === 'childList') {
+            modalCheckDirty = true
+            break
+          }
+        }
+        scheduleSync()
+      })
       bodyObs.observe(document.body, {
         childList: true,
         attributes: true,
         attributeFilter: ['class', 'style'],
       })
       activeObservers.push(bodyObs)
-    }
-
-    if (!headObserverAttached && document.head) {
-      headObserverAttached = true
-      const headObs = new MutationObserver(() => scheduleSync())
-      headObs.observe(document.head, { childList: true })
-      activeObservers.push(headObs)
     }
 
     const container =
@@ -260,12 +303,17 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     observeAttributesOnce(document.getElementById('cnt-submenu-navi-vertical'))
 
     if (container && submenu) {
-      observersSettled = Boolean(bodyObserverAttached && headObserverAttached && wrapper)
+      disconnectHeadObserver()
+      observersSettled = Boolean(bodyObserverAttached && wrapper)
       if (bootstrapObserver) {
         bootstrapObserver.disconnect()
         bootstrapObserver = null
       }
     } else {
+      if (!headObserverSettled && !headObserver && document.head) {
+        headObserver = new MutationObserver(() => scheduleSync())
+        headObserver.observe(document.head, { childList: true })
+      }
       observersSettled = false
       ensureBootstrapObserver()
     }
@@ -296,17 +344,35 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
   document.addEventListener('transitionend', onMotionEnd, { capture: true, passive: true })
   document.addEventListener('animationend', onMotionEnd, { capture: true, passive: true })
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (!document.hidden) {
+        if (scheduled && scheduledTimerId !== null) {
+          window.clearTimeout(scheduledTimerId)
+          scheduledTimerId = null
+          scheduled = false
+        }
+        if (scheduledRafId === null) {
+          scheduleSync()
+        }
+      }
+    },
+    { passive: true },
+  )
 
   ensureBootstrapObserver()
 
   document.addEventListener('DOMContentLoaded', () => {
     observersSettled = false
+    modalCheckDirty = true
     attachTargetedObservers()
     emitIfChanged()
     runSettleChecks()
   })
   window.addEventListener('load', () => {
     observersSettled = false
+    modalCheckDirty = true
     attachTargetedObservers()
     emitIfChanged()
     runSettleChecks()
@@ -315,6 +381,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
         bootstrapObserver.disconnect()
         bootstrapObserver = null
       }
+      disconnectHeadObserver()
       scheduleSync()
     }, 3000)
   })

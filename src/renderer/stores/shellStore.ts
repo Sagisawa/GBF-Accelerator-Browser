@@ -253,10 +253,12 @@ export const useShellStore = defineStore('shell', () => {
     return ((hits / total) * 100).toFixed(1)
   })
 
+  const MAX_LOGS = 150
   let initialized = false
   let pollTimer: number | null = null
   let lastSseStatusAt = 0
   let pendingSseStatus: GoRuntimeStatus | null = null
+  let pendingSseLogs: LogEntry[] = []
   const unsubs: Array<() => void> = []
 
   function isAcceleratorViewActive(): boolean {
@@ -271,6 +273,23 @@ export const useShellStore = defineStore('shell', () => {
       runtimeStatus.value = pendingSseStatus
       pendingSseStatus = null
     }
+  }
+
+  function flushPendingSseLogs(): void {
+    if (pendingSseLogs.length === 0 || !isAcceleratorViewActive()) return
+    const queued = pendingSseLogs
+    pendingSseLogs = []
+    if (queued.length >= MAX_LOGS) {
+      logs.value = queued.slice(-MAX_LOGS)
+      return
+    }
+    const merged = logs.value.concat(queued)
+    logs.value = merged.length > MAX_LOGS ? merged.slice(-MAX_LOGS) : merged
+  }
+
+  function flushPendingSse(): void {
+    flushPendingSseStatus()
+    flushPendingSseLogs()
   }
 
   async function init(): Promise<void> {
@@ -336,14 +355,26 @@ export const useShellStore = defineStore('shell', () => {
         }
       }),
       api.onSseLog((entry) => {
-        logs.value.push(entry)
-        if (logs.value.length > 150) {
-          logs.value.splice(0, logs.value.length - 150)
+        if (isAcceleratorViewActive()) {
+          if (pendingSseLogs.length > 0) {
+            pendingSseLogs.push(entry)
+            flushPendingSseLogs()
+            return
+          }
+          logs.value.push(entry)
+          if (logs.value.length > MAX_LOGS) {
+            logs.value.splice(0, logs.value.length - MAX_LOGS)
+          }
+        } else {
+          if (pendingSseLogs.length >= MAX_LOGS) {
+            pendingSseLogs.shift()
+          }
+          pendingSseLogs.push(entry)
         }
       }),
       api.onGameStateChanged((nextLayout) => {
         layout.value = nextLayout
-        flushPendingSseStatus()
+        flushPendingSse()
       }),
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
@@ -353,6 +384,7 @@ export const useShellStore = defineStore('shell', () => {
         applyDomTheme(nextSettings.theme)
         applyDomLanguage(nextSettings.language)
         appSettingsLoaded.value = true
+        flushPendingSse()
       }),
       api.onProfileListChanged((nextList) => {
         profiles.value = nextList
@@ -405,6 +437,7 @@ export const useShellStore = defineStore('shell', () => {
     }
     lastSseStatusAt = 0
     pendingSseStatus = null
+    pendingSseLogs = []
     initialized = false
   }
 
@@ -441,7 +474,8 @@ export const useShellStore = defineStore('shell', () => {
       goConfig.value = cfgResp.data.config
     }
     if (logsResp.ok && Array.isArray(logsResp.data?.logs)) {
-      logs.value = logsResp.data.logs.slice(-150)
+      pendingSseLogs = []
+      logs.value = logsResp.data.logs.slice(-MAX_LOGS)
     }
   }
 
@@ -641,6 +675,7 @@ export const useShellStore = defineStore('shell', () => {
   }
 
   function clearLogView(): void {
+    pendingSseLogs = []
     logs.value = []
   }
 
@@ -650,10 +685,12 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setActiveTab(tab: ActiveRightTab): Promise<void> {
     layout.value = await window.gbfShell.setActiveTab(tab)
+    flushPendingSse()
   }
 
   async function toggleRightCollapse(): Promise<void> {
     layout.value = await window.gbfShell.toggleRightCollapse()
+    flushPendingSse()
   }
 
   async function toggleMobageBar(): Promise<void> {
@@ -745,6 +782,7 @@ export const useShellStore = defineStore('shell', () => {
     applyDomTheme(next.theme)
     applyDomLanguage(next.language)
     appSettingsLoaded.value = true
+    flushPendingSse()
     return next
   }
 

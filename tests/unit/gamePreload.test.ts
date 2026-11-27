@@ -1,0 +1,293 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+interface MockObserverRecord {
+  target: unknown
+  options: MutationObserverInit | undefined
+  callback: MutationCallback
+  disconnected: boolean
+}
+
+function createFakeRect(left: number, width: number, top = 0, height = 600): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+describe('gamePreload', () => {
+  const originalGlobals: Record<string, PropertyDescriptor | undefined> = {}
+  const trackedKeys = ['window', 'document', 'MutationObserver', 'ResizeObserver', 'Node']
+
+  beforeEach(() => {
+    vi.resetModules()
+    for (const key of trackedKeys) {
+      originalGlobals[key] = Object.getOwnPropertyDescriptor(globalThis, key)
+    }
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const key of trackedKeys) {
+      const desc = originalGlobals[key]
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc)
+      } else {
+        delete (globalThis as Record<string, unknown>)[key]
+      }
+    }
+  })
+
+  it('obeys P0 zero-mutation and sandbox single-file constraints', () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/preload/gamePreload.ts'), 'utf8')
+    expect(src).not.toMatch(/contextBridge/)
+    expect(src).not.toMatch(/exposeInMainWorld/)
+    expect(src).not.toMatch(/\.(createElement|appendChild|insertBefore|removeChild|setAttribute|replaceWith)\s*\(/)
+    // Only type import from @shared/types and electron ipcRenderer
+    const runtimeImports = src
+      .split(/\r?\n/)
+      .filter((line) => /^\s*import\s+(?!type\b)/.test(line))
+    expect(runtimeImports).toEqual(["import { ipcRenderer } from 'electron'"])
+  })
+
+  it('coalesces multiple triggers per frame via rAF, skips idle modal scans, and disconnects head observer once settled', async () => {
+    const sentMessages: Array<{ channel: string; payload: unknown }> = []
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: (channel: string, payload: unknown) => {
+          sentMessages.push({ channel, payload })
+        },
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const mutationRecords: MockObserverRecord[] = []
+    const resizeCallbacks: Array<{ target: unknown; cb: ResizeObserverCallback }> = []
+    const docListeners = new Map<string, EventListener[]>()
+    const winListeners = new Map<string, EventListener[]>()
+
+    let submenuClasses = new Set<string>()
+    let bodyChildren: Array<{
+      tagName: string
+      contains: (el: unknown) => boolean
+      querySelector: (sel: string) => unknown
+      getBoundingClientRect: () => DOMRect
+      _style?: { display?: string; visibility?: string }
+    }> = []
+
+    const containerEl = {
+      id: 'mobage-game-container',
+      tagName: 'DIV',
+      style: { zoom: '1.5' },
+      parentElement: null as unknown,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(64, 480),
+    }
+    const wrapperEl = {
+      id: 'wrapper',
+      tagName: 'DIV',
+      style: {},
+      parentElement: containerEl,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(64, 480),
+    }
+    const submenuEl = {
+      id: 'submenu',
+      tagName: 'DIV',
+      style: {},
+      parentElement: containerEl,
+      classList: {
+        contains: (name: string) => submenuClasses.has(name),
+      },
+      getBoundingClientRect: () => createFakeRect(544, submenuClasses.has('open') ? 384 : 64),
+    }
+    const naviEl = {
+      id: 'cnt-submenu-navi-vertical',
+      tagName: 'DIV',
+      style: {},
+      parentElement: submenuEl,
+      getBoundingClientRect: () => createFakeRect(544, 96),
+    }
+    const headEl = { tagName: 'HEAD' }
+    const bodyEl = {
+      tagName: 'BODY',
+      parentElement: null as unknown,
+      get children() {
+        return bodyChildren
+      },
+    }
+    const docEl = { tagName: 'HTML', parentElement: null }
+    containerEl.parentElement = bodyEl
+
+    const querySelectorSpy = vi.fn((selector: string) => {
+      if (selector === '.__mobage_popup_wrapper') {
+        return bodyChildren.find((c) => c.tagName === 'POPUP') ?? null
+      }
+      return null
+    })
+
+    const mockDocument = {
+      hidden: false,
+      head: headEl,
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: (id: string) => {
+        if (id === 'mobage-game-container') return containerEl
+        if (id === 'wrapper') return wrapperEl
+        if (id === 'submenu') return submenuEl
+        if (id === 'cnt-submenu-navi-vertical') return naviEl
+        return null
+      },
+      querySelector: querySelectorSpy,
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = docListeners.get(type) ?? []
+        list.push(cb)
+        docListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn((el: { _style?: { display?: string; visibility?: string } }) => ({
+        zoom: '1',
+        display: el?._style?.display ?? 'block',
+        visibility: el?._style?.visibility ?? 'visible',
+      })),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      private record: MockObserverRecord
+      constructor(cb: MutationCallback) {
+        this.record = { target: null, options: undefined, callback: cb, disconnected: false }
+        mutationRecords.push(this.record)
+      }
+      observe(target: unknown, options?: MutationObserverInit) {
+        this.record.target = target
+        this.record.options = options
+      }
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+
+    class MockResizeObserver {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb
+      }
+      observe(target: unknown) {
+        resizeCallbacks.push({ target, cb: this.cb })
+      }
+      disconnect() {}
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: MockResizeObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    // Initial scheduleSync queues 1 rAF (not synchronous microtask flood)
+    expect(mockWindow.requestAnimationFrame).toHaveBeenCalledTimes(1)
+    expect(sentMessages).toHaveLength(0)
+
+    // Flush first rAF -> attaches observers & emits initial GamePageMetrics
+    rafQueue.shift()!(16)
+    expect(sentMessages).toHaveLength(1)
+    expect(sentMessages[0]).toEqual({
+      channel: 'game:metricsChanged',
+      payload: {
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 480,
+        hasSubmenu: true,
+        submenuOpen: false,
+        submenuWidthPx: 96,
+        hasModalOverlay: false,
+        zoom: 1.5,
+      },
+    })
+    // Head observer was never needed because container & submenu were already settled
+    const headObservers = mutationRecords.filter((r) => r.target === headEl)
+    expect(headObservers.every((r) => r.disconnected)).toBe(true)
+
+    const initialModalQueryCount = querySelectorSpy.mock.calls.length
+    expect(initialModalQueryCount).toBe(1)
+
+    // Trigger multiple attribute + resize events in the same frame -> coalesced into 1 rAF
+    submenuClasses.add('open')
+    const submenuAttrObs = mutationRecords.find((r) => r.target === submenuEl)!
+    const wrapperResizeObs = resizeCallbacks.find((r) => r.target === wrapperEl)!
+    const bodyObs = mutationRecords.find((r) => r.target === bodyEl)!
+    submenuAttrObs.callback([], {} as MutationObserver)
+    wrapperResizeObs.cb([], {} as ResizeObserver)
+    bodyObs.callback(
+      [{ type: 'attributes' } as unknown as MutationRecord],
+      {} as MutationObserver,
+    )
+
+    expect(rafQueue).toHaveLength(1)
+    rafQueue.shift()!(32)
+
+    // Emitted updated submenuOpen=true WITHOUT re-running detectModalOverlay()
+    expect(sentMessages).toHaveLength(2)
+    expect((sentMessages[1].payload as { submenuOpen: boolean }).submenuOpen).toBe(true)
+    expect(querySelectorSpy.mock.calls.length).toBe(initialModalQueryCount)
+
+    // Now simulate a document.body childList mutation adding a modal iframe
+    const modalIframe = {
+      tagName: 'IFRAME',
+      getBoundingClientRect: () => createFakeRect(100, 500, 80, 400),
+    }
+    bodyChildren = [
+      {
+        tagName: 'DIV',
+        contains: () => false,
+        querySelector: (sel: string) => (sel === 'iframe' ? modalIframe : null),
+        getBoundingClientRect: () => createFakeRect(100, 500, 80, 400),
+      },
+    ]
+    bodyObs.callback(
+      [{ type: 'childList' } as unknown as MutationRecord],
+      {} as MutationObserver,
+    )
+    expect(rafQueue).toHaveLength(1)
+    rafQueue.shift()!(48)
+
+    expect(querySelectorSpy.mock.calls.length).toBe(initialModalQueryCount + 1)
+    expect(sentMessages).toHaveLength(3)
+    expect((sentMessages[2].payload as { hasModalOverlay: boolean }).hasModalOverlay).toBe(true)
+  })
+})

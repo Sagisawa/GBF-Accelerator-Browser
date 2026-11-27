@@ -143,6 +143,23 @@ interface IndexedBookmark {
   originalIndex: number
 }
 
+interface AnchorRenderMeta {
+  bg: string
+  fg: string
+  title: string
+  labelText: string
+  keymap: string
+  originalIndex: number
+  parentId: number
+  isParentClass: boolean
+  hoverBindEnabled: boolean
+  labelEl: HTMLDivElement
+  badgeEl: HTMLSpanElement | null
+}
+
+const containerMap = new Map<number, HTMLDivElement>()
+const anchorMetaMap = new WeakMap<HTMLAnchorElement, AnchorRenderMeta>()
+
 function makeSlotList(items: readonly IndexedBookmark[]): Array<IndexedBookmark | null> {
   if (items.length === 0) return []
   const maxIdx = Math.max(30, Math.min(100, ...items.map((entry) => entry.item.index)))
@@ -154,65 +171,191 @@ function makeSlotList(items: readonly IndexedBookmark[]): Array<IndexedBookmark 
   return slots
 }
 
-function buildContainerEl(
-  slots: Array<IndexedBookmark | null>,
+function createPlaceholderEl(): HTMLDivElement {
+  const placeholder = document.createElement('div')
+  placeholder.className = 'bookmark-item-lacia'
+  return placeholder
+}
+
+function createAnchorEl(
+  entry: IndexedBookmark,
   parentId: number,
   hoverBindEnabled: boolean,
-): HTMLDivElement {
+): HTMLAnchorElement {
+  const { item, originalIndex } = entry
+  const bg = item.background || '#297fc8'
+  const fg = item.color || getBookmarkFontColor(bg)
+  const isParentClass = parentId > 0 && (!item.parent || item.index === parentId)
+  const title = item.keymap ? `${item.name} [${item.keymap}]` : item.name
+  const labelText = item.name || 'NoName'
+
+  const link = document.createElement('a')
+  link.className = 'bookmark-item-lacia'
+  if (isParentClass) {
+    link.classList.add('bookmark-item-parent')
+  }
+  if (hoverBindEnabled) {
+    link.classList.add('hover-bind-target')
+  }
+  link.style.backgroundColor = bg
+  link.style.color = fg
+  link.title = title
+  link.dataset.bookmarkIndex = String(originalIndex)
+  if (parentId > 0) {
+    link.dataset.subParentId = String(parentId)
+  }
+
+  const labelEl = document.createElement('div')
+  labelEl.textContent = labelText
+  link.appendChild(labelEl)
+
+  let badgeEl: HTMLSpanElement | null = null
+  if (item.keymap) {
+    badgeEl = document.createElement('span')
+    badgeEl.className = 'bookmark-keymap'
+    badgeEl.textContent = item.keymap
+    link.appendChild(badgeEl)
+  }
+
+  anchorMetaMap.set(link, {
+    bg,
+    fg,
+    title,
+    labelText,
+    keymap: item.keymap,
+    originalIndex,
+    parentId,
+    isParentClass,
+    hoverBindEnabled,
+    labelEl,
+    badgeEl,
+  })
+
+  return link
+}
+
+function updateAnchorEl(
+  link: HTMLAnchorElement,
+  entry: IndexedBookmark,
+  parentId: number,
+  hoverBindEnabled: boolean,
+): void {
+  const meta = anchorMetaMap.get(link)
+  if (!meta) {
+    link.replaceWith(createAnchorEl(entry, parentId, hoverBindEnabled))
+    return
+  }
+
+  const { item, originalIndex } = entry
+  const bg = item.background || '#297fc8'
+  const fg = item.color || getBookmarkFontColor(bg)
+  const isParentClass = parentId > 0 && (!item.parent || item.index === parentId)
+  const title = item.keymap ? `${item.name} [${item.keymap}]` : item.name
+  const labelText = item.name || 'NoName'
+
+  if (meta.isParentClass !== isParentClass) {
+    link.classList.toggle('bookmark-item-parent', isParentClass)
+    meta.isParentClass = isParentClass
+  }
+  if (meta.hoverBindEnabled !== hoverBindEnabled) {
+    link.classList.toggle('hover-bind-target', hoverBindEnabled)
+    meta.hoverBindEnabled = hoverBindEnabled
+  }
+  if (meta.bg !== bg) {
+    link.style.backgroundColor = bg
+    meta.bg = bg
+  }
+  if (meta.fg !== fg) {
+    link.style.color = fg
+    meta.fg = fg
+  }
+  if (meta.title !== title) {
+    link.title = title
+    meta.title = title
+  }
+  if (meta.originalIndex !== originalIndex) {
+    link.dataset.bookmarkIndex = String(originalIndex)
+    meta.originalIndex = originalIndex
+  }
+  if (meta.parentId !== parentId) {
+    if (parentId > 0) {
+      link.dataset.subParentId = String(parentId)
+    } else {
+      delete link.dataset.subParentId
+    }
+    meta.parentId = parentId
+  }
+  if (meta.labelText !== labelText) {
+    meta.labelEl.textContent = labelText
+    meta.labelText = labelText
+  }
+  if (meta.keymap !== item.keymap) {
+    if (item.keymap) {
+      if (!meta.badgeEl) {
+        meta.badgeEl = document.createElement('span')
+        meta.badgeEl.className = 'bookmark-keymap'
+        link.appendChild(meta.badgeEl)
+      }
+      meta.badgeEl.textContent = item.keymap
+    } else if (meta.badgeEl) {
+      meta.badgeEl.remove()
+      meta.badgeEl = null
+    }
+    meta.keymap = item.keymap
+  }
+}
+
+function getOrCreateContainerEl(parentId: number): HTMLDivElement {
+  const existing = containerMap.get(parentId)
+  if (existing) {
+    return existing
+  }
   const container = document.createElement('div')
   container.className =
     parentId > 0 ? 'bookmark-container bookmark-container-sub' : 'bookmark-container'
   if (parentId > 0) {
     container.dataset.parentId = String(parentId)
   }
+  containerMap.set(parentId, container)
+  return container
+}
 
-  for (const entry of slots) {
+function reconcileContainerEl(
+  container: HTMLDivElement,
+  slots: Array<IndexedBookmark | null>,
+  parentId: number,
+  hoverBindEnabled: boolean,
+): void {
+  const children = container.children
+  for (let i = 0; i < slots.length; i++) {
+    const entry = slots[i]
+    const existing = children[i] as HTMLElement | undefined
+
     if (!entry) {
-      const placeholder = document.createElement('div')
-      placeholder.className = 'bookmark-item-lacia'
-      container.appendChild(placeholder)
+      if (!existing) {
+        container.appendChild(createPlaceholderEl())
+      } else if (existing.tagName !== 'DIV') {
+        existing.replaceWith(createPlaceholderEl())
+      }
       continue
     }
 
-    const { item, originalIndex } = entry
-    const bg = item.background || '#297fc8'
-    const fg = item.color || getBookmarkFontColor(bg)
-    const link = document.createElement('a')
-    link.className = 'bookmark-item-lacia'
-    if (parentId > 0 && (!item.parent || item.index === parentId)) {
-      link.classList.add('bookmark-item-parent')
+    if (!existing) {
+      container.appendChild(createAnchorEl(entry, parentId, hoverBindEnabled))
+    } else if (existing.tagName === 'A') {
+      updateAnchorEl(existing as HTMLAnchorElement, entry, parentId, hoverBindEnabled)
+    } else {
+      existing.replaceWith(createAnchorEl(entry, parentId, hoverBindEnabled))
     }
-    if (hoverBindEnabled) {
-      link.classList.add('hover-bind-target')
-    }
-    link.style.backgroundColor = bg
-    link.style.color = fg
-    link.title = item.keymap ? `${item.name} [${item.keymap}]` : item.name
-    link.dataset.bookmarkIndex = String(originalIndex)
-    if (parentId > 0) {
-      link.dataset.subParentId = String(parentId)
-    }
-
-    const label = document.createElement('div')
-    label.textContent = item.name || 'NoName'
-    link.appendChild(label)
-
-    if (item.keymap) {
-      const badge = document.createElement('span')
-      badge.className = 'bookmark-keymap'
-      badge.textContent = item.keymap
-      link.appendChild(badge)
-    }
-
-    container.appendChild(link)
   }
 
-  return container
+  while (container.children.length > slots.length) {
+    container.lastElementChild?.remove()
+  }
 }
 
 function renderBookmarks(): void {
   if (!rootEl || !currentState) return
-  rootEl.replaceChildren()
 
   const indexed: IndexedBookmark[] = currentState.list.map((item, originalIndex) => ({
     item,
@@ -237,11 +380,29 @@ function renderBookmarks(): void {
     }
   }
 
-  const hoverBind = currentState.config.hoverBindEnabled
-  for (const [pid, list] of childMap.entries()) {
-    rootEl.appendChild(buildContainerEl(makeSlotList(list), pid, hoverBind))
+  for (const [pid, el] of containerMap.entries()) {
+    if (pid > 0 && !childMap.has(pid)) {
+      el.remove()
+      containerMap.delete(pid)
+    }
   }
-  rootEl.appendChild(buildContainerEl(makeSlotList(parentEntries), 0, hoverBind))
+
+  const hoverBind = currentState.config.hoverBindEnabled
+  const orderedContainers: Array<{ pid: number; list: IndexedBookmark[] }> = []
+  for (const [pid, list] of childMap.entries()) {
+    orderedContainers.push({ pid, list })
+  }
+  orderedContainers.push({ pid: 0, list: parentEntries })
+
+  for (let i = 0; i < orderedContainers.length; i++) {
+    const { pid, list } = orderedContainers[i]
+    const container = getOrCreateContainerEl(pid)
+    reconcileContainerEl(container, makeSlotList(list), pid, hoverBind)
+    const currentChild = rootEl.children[i] ?? null
+    if (currentChild !== container) {
+      rootEl.insertBefore(container, currentChild)
+    }
+  }
 
   applyConfigStyles()
   if (openSubParentId !== null && childMap.has(openSubParentId)) {
