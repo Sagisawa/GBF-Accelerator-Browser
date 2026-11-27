@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   AlertCircle,
   Bookmark,
   ExternalLink,
   Home,
   MousePointer2,
-  Puzzle,
   RefreshCw,
   Settings,
   SlidersHorizontal,
@@ -17,6 +16,7 @@ import type { ActiveRightTab } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
 import OnboardingOverlay from './components/OnboardingOverlay.vue'
+import TarouDogIcon from './components/ui/TarouDogIcon.vue'
 import UiBadge from './components/ui/UiBadge.vue'
 import UiButton from './components/ui/UiButton.vue'
 import UiInsetPanel from './components/ui/UiInsetPanel.vue'
@@ -113,10 +113,10 @@ const RIGHT_TABS = computed<
     id: ActiveRightTab
     label: string
     title: string
-    icon: typeof Puzzle
+    icon: Component
   }>
 >(() => [
-  { id: 'tarou', label: t('tabs.tarou'), title: t('tabs.tarouTitle'), icon: Puzzle },
+  { id: 'tarou', label: t('tabs.tarou'), title: t('tabs.tarouTitle'), icon: TarouDogIcon },
   {
     id: 'accelerator',
     label: t('tabs.accelerator'),

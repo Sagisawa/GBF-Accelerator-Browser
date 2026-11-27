@@ -7,12 +7,12 @@ import {
   Ellipsis,
   Home,
   Pin,
-  Puzzle,
   RefreshCw,
 } from 'lucide-vue-next'
 import { DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -176,7 +176,7 @@ function openMoreMenu(event: MouseEvent): void {
         :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
         @click="toggleRightCollapse"
       >
-        <Puzzle class="w-3.5 h-3.5 shrink-0" />
+        <ExtensionIcon class="w-3.5 h-3.5 shrink-0" />
         <span class="hidden min-[460px]:inline text-[11px] font-medium whitespace-nowrap">{{
           t('toolbar.panelLabel')
         }}</span>

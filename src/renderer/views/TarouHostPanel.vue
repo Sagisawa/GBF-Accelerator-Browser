@@ -7,12 +7,12 @@ import {
   FileCode2,
   FolderOpen,
   PanelLeft,
-  Puzzle,
   RefreshCw,
 } from 'lucide-vue-next'
 import type { WindowDockSide } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -46,7 +46,7 @@ const scanSourceLabel = computed(() => {
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
     <UiCard>
       <UiCardHeader :title="t('tarou.title')">
-        <template #icon><Puzzle class="w-4 h-4 text-sys-blue" /></template>
+        <template #icon><TarouDogIcon class="w-4 h-4 text-sys-blue" /></template>
         <template #badge>
           <UiBadge :variant="store.tarouStatus.loaded ? 'green' : 'amber'" dot>
             {{

@@ -5,13 +5,13 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
-  Puzzle,
   Search,
   Zap,
 } from 'lucide-vue-next'
 import type { AppLanguage } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import TarouDogIcon from './ui/TarouDogIcon.vue'
 import UiBadge from './ui/UiBadge.vue'
 import BrandLogo from './ui/BrandLogo.vue'
 import UiButton from './ui/UiButton.vue'
@@ -268,7 +268,7 @@ async function skipOnboardingOnly(): Promise<void> {
       <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
           <div class="flex items-center gap-2 font-bold text-[13px] text-label-primary">
-            <Puzzle class="w-4 h-4 text-sys-blue" />
+            <TarouDogIcon class="w-4 h-4 text-sys-blue" />
             <span>{{ t('onboarding.tarouSection') }}</span>
           </div>
           <UiBadge :variant="store.tarouStatus.loaded ? 'green' : 'amber'" dot>
