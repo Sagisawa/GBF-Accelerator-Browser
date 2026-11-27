@@ -532,16 +532,125 @@ function copyViewsWithShim(srcDir: string, dstDir: string): void {
   }
 }
 
+function statSignatureEntry(filePath: string): string {
+  try {
+    const st = fs.statSync(filePath)
+    return `${st.size}:${Math.trunc(st.mtimeMs)}`
+  } catch {
+    return 'missing'
+  }
+}
+
+function collectTreeSignatureEntries(rootDir: string, currentDir: string, out: string[]): void {
+  const entries = fs.readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  for (const ent of entries) {
+    const full = path.join(currentDir, ent.name)
+    if (ent.isDirectory()) {
+      collectTreeSignatureEntries(rootDir, full, out)
+    } else if (ent.isFile()) {
+      const rel = path.relative(rootDir, full).replace(/\\/g, '/')
+      out.push(`${rel}=${statSignatureEntry(full)}`)
+    }
+  }
+}
+
+function computeTarouSourceSignature(sourceDir: string): string {
+  const resolved = path.resolve(sourceDir)
+  const parts: string[] = [
+    `shim=${TAROU_SHIM_VERSION}`,
+    `dir=${resolved}`,
+    `manifest=${statSignatureEntry(path.join(resolved, 'manifest.json'))}`,
+    `background=${statSignatureEntry(path.join(resolved, 'background.js'))}`,
+    `assets=${fs.existsSync(path.join(resolved, 'assets')) ? 'present' : 'missing'}`,
+  ]
+  for (const fileName of REQUIRED_ROOT_SCRIPTS) {
+    parts.push(`${fileName}=${statSignatureEntry(path.join(resolved, fileName))}`)
+  }
+  const srcViewsDir = path.join(resolved, 'src')
+  if (fs.existsSync(srcViewsDir)) {
+    collectTreeSignatureEntries(resolved, srcViewsDir, parts)
+  }
+  return parts.join('\n')
+}
+
+interface StageMeta {
+  sourceSignature: string
+  name: string
+  version: string
+}
+
+function canReuseStagedExtension(
+  stagedDir: string,
+  sourceDir: string,
+  expectedSignature: string,
+): StageMeta | null {
+  const metaPath = path.join(stagedDir, '.stage-meta.json')
+  if (!fs.existsSync(metaPath)) return null
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<StageMeta>
+    if (
+      meta.sourceSignature !== expectedSignature ||
+      typeof meta.name !== 'string' ||
+      typeof meta.version !== 'string'
+    ) {
+      return null
+    }
+    const requiredFiles = [
+      'manifest.json',
+      'background.js',
+      'background_orig.js',
+      'electron_shim.js',
+      'host-wakeup.html',
+      'host-wakeup.js',
+    ]
+    for (const file of requiredFiles) {
+      if (!fs.existsSync(path.join(stagedDir, file))) {
+        return null
+      }
+    }
+    if (fs.existsSync(path.join(sourceDir, 'assets')) && !fs.existsSync(path.join(stagedDir, 'assets'))) {
+      return null
+    }
+    return {
+      sourceSignature: meta.sourceSignature,
+      name: meta.name,
+      version: meta.version,
+    }
+  } catch {
+    return null
+  }
+}
+
 export function stageTarouExtension(options: {
   sourceDir: string
   stagedDir: string
   bridgePort: number
   bridgeToken: string
   initialGameTabId: number
-}): { name: string; version: string; stagedDir: string } {
+}): { name: string; version: string; stagedDir: string; reused?: boolean } {
   const check = validateTarouDir(options.sourceDir)
   if (!check.valid) {
     throw new Error(check.error ?? 'Invalid Tarou extension directory')
+  }
+
+  const sourceSignature = computeTarouSourceSignature(options.sourceDir)
+  const reusableMeta = canReuseStagedExtension(options.stagedDir, options.sourceDir, sourceSignature)
+  if (reusableMeta) {
+    fs.writeFileSync(
+      path.join(options.stagedDir, 'bridge-config.json'),
+      JSON.stringify({
+        port: options.bridgePort,
+        token: options.bridgeToken,
+        initialGameTabId: options.initialGameTabId,
+      }),
+      'utf8',
+    )
+    return {
+      name: reusableMeta.name,
+      version: reusableMeta.version,
+      stagedDir: options.stagedDir,
+      reused: true,
+    }
   }
 
   cleanStagedDirectorySafely(options.stagedDir)
@@ -636,10 +745,19 @@ export function stageTarouExtension(options: {
     copyViewsWithShim(srcViewsDir, path.join(options.stagedDir, 'src'))
   }
 
+  const name = rawManifest.name ?? check.name ?? 'Tarou'
+  const version = rawManifest.version ?? check.version ?? '0.0.0'
+  fs.writeFileSync(
+    path.join(options.stagedDir, '.stage-meta.json'),
+    JSON.stringify({ sourceSignature, name, version }),
+    'utf8',
+  )
+
   return {
-    name: rawManifest.name ?? check.name ?? 'Tarou',
-    version: rawManifest.version ?? check.version ?? '0.0.0',
+    name,
+    version,
     stagedDir: options.stagedDir,
+    reused: false,
   }
 }
 
@@ -887,7 +1005,11 @@ export class TarouExtensionHost {
         }, 700)
       }
 
-      void this.wakeServiceWorker().catch(() => {})
+      setTimeout(() => {
+        if (this.status.loaded && !this.bridge.hasBackgroundWorkerClient()) {
+          void this.wakeServiceWorker().catch(() => {})
+        }
+      }, 400)
     } catch (err) {
       this.status = {
         enabled: true,

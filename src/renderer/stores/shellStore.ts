@@ -255,7 +255,23 @@ export const useShellStore = defineStore('shell', () => {
 
   let initialized = false
   let pollTimer: number | null = null
+  let lastSseStatusAt = 0
+  let pendingSseStatus: GoRuntimeStatus | null = null
   const unsubs: Array<() => void> = []
+
+  function isAcceleratorViewActive(): boolean {
+    return (
+      !appSettings.value.onboardingCompleted ||
+      (!layout.value.rightCollapsed && layout.value.activeTab === 'accelerator')
+    )
+  }
+
+  function flushPendingSseStatus(): void {
+    if (pendingSseStatus && isAcceleratorViewActive()) {
+      runtimeStatus.value = pendingSseStatus
+      pendingSseStatus = null
+    }
+  }
 
   async function init(): Promise<void> {
     if (initialized) return
@@ -310,7 +326,14 @@ export const useShellStore = defineStore('shell', () => {
         void refreshEngineState()
       }),
       api.onSseStatus((payload) => {
-        runtimeStatus.value = payload as GoRuntimeStatus
+        lastSseStatusAt = Date.now()
+        const nextStatus = payload as GoRuntimeStatus
+        if (isAcceleratorViewActive()) {
+          pendingSseStatus = null
+          runtimeStatus.value = nextStatus
+        } else {
+          pendingSseStatus = nextStatus
+        }
       }),
       api.onSseLog((entry) => {
         logs.value.push(entry)
@@ -320,6 +343,7 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onGameStateChanged((nextLayout) => {
         layout.value = nextLayout
+        flushPendingSseStatus()
       }),
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
@@ -361,6 +385,9 @@ export const useShellStore = defineStore('shell', () => {
     )
 
     pollTimer = window.setInterval(() => {
+      if (engineInfo.value.mode === 'unavailable') return
+      if (Date.now() - lastSseStatusAt < 5000) return
+      if (!isAcceleratorViewActive()) return
       void refreshStatusOnly()
     }, 3000)
   }
@@ -376,6 +403,8 @@ export const useShellStore = defineStore('shell', () => {
       clearTimeout(toastTimer)
       toastTimer = null
     }
+    lastSseStatusAt = 0
+    pendingSseStatus = null
     initialized = false
   }
 

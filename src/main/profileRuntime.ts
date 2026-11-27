@@ -182,22 +182,24 @@ export class ProfileRuntime {
     if (this.started || this.disposed) return
     this.started = true
 
-    try {
-      const engineInfo = this.engineManager.getInfo()
-      if (engineInfo.mode !== 'unavailable') {
-        const sha256 = await this.sessionCtrl.configure(
-          engineInfo.proxyPort,
-          engineInfo.controlPort,
-        )
-        if (sha256) {
-          this.engineManager.setCaFingerprint(sha256)
+    const configureSession = async () => {
+      try {
+        const engineInfo = this.engineManager.getInfo()
+        if (engineInfo.mode !== 'unavailable') {
+          const sha256 = await this.sessionCtrl.configure(
+            engineInfo.proxyPort,
+            engineInfo.controlPort,
+          )
+          if (sha256) {
+            this.engineManager.setCaFingerprint(sha256)
+          }
         }
+      } catch (err) {
+        console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
       }
-    } catch (err) {
-      console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
     }
 
-    await this.extensionBridge.start()
+    await Promise.all([configureSession(), this.extensionBridge.start()])
 
     this.windowManager.setOnBeforeSidePanelExpand(() => {
       this.extensionBridge.closeWindowPanelPopups()

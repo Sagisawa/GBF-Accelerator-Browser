@@ -133,13 +133,39 @@ describe('Tarou extension staging & non-destructive junction cleanup', () => {
     expect(stagedShim).toContain('__tarou_host_wakeup__')
 
     // Re-stage & clean staged directory multiple times; source assets/keep.txt MUST remain intact
-    stageTarouExtension({
+    const firstStage = stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 19999,
+      bridgeToken: 'tok-123',
+      initialGameTabId: 42,
+    })
+    expect(firstStage.reused).toBe(true)
+
+    const secondStage = stageTarouExtension({
       sourceDir: srcDir,
       stagedDir,
       bridgePort: 20000,
       bridgeToken: 'tok-456',
       initialGameTabId: 43,
     })
+    expect(secondStage.reused).toBe(true)
+    expect(
+      JSON.parse(fs.readFileSync(path.join(stagedDir, 'bridge-config.json'), 'utf8')),
+    ).toEqual({ port: 20000, token: 'tok-456', initialGameTabId: 43 })
+
+    // Modifying source file invalidates signature and forces a full re-stage
+    fs.writeFileSync(path.join(srcDir, 'inject.js'), 'console.log("inject-v2");')
+    const thirdStage = stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 20001,
+      bridgeToken: 'tok-789',
+      initialGameTabId: 44,
+    })
+    expect(thirdStage.reused).toBe(false)
+    expect(fs.readFileSync(path.join(stagedDir, 'inject.js'), 'utf8')).toContain('inject-v2')
+
     cleanStagedDirectorySafely(stagedDir)
 
     expect(fs.existsSync(stagedDir)).toBe(false)
@@ -682,5 +708,75 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     })
     expect(reloadedHost.isSoundEnabled()).toBe(true)
     expect(reloadedHost.getStatus().soundEnabled).toBe(true)
+  })
+
+  it('attaches CDP on-demand only when debugger.attach / Network.enable is requested and detaches cleanly', async () => {
+    const attachMock = vi.fn()
+    const detachMock = vi.fn()
+    const sendCommandMock = vi.fn(async () => ({}))
+    let attached = false
+
+    const fakeDebugger = {
+      isAttached: () => attached,
+      attach: vi.fn((_ver: string) => {
+        attached = true
+        attachMock(_ver)
+      }),
+      detach: vi.fn(() => {
+        attached = false
+        detachMock()
+      }),
+      sendCommand: sendCommandMock,
+      on: vi.fn(),
+    }
+
+    const fakeWc = {
+      isDestroyed: () => false,
+      debugger: fakeDebugger,
+      on: vi.fn(),
+    }
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => fakeWc as never,
+      getGameTabInfo: () => ({
+        id: 77,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/#raid_multi/1',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    // Wiring game WebContents must NOT eagerly attach CDP
+    bridge.attachToGameWebContents(fakeWc as never)
+    expect(attachMock).not.toHaveBeenCalled()
+    expect(sendCommandMock).not.toHaveBeenCalled()
+
+    const callRpc = (method: string, args: unknown[]) =>
+      fetch(`http://127.0.0.1:${port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({ method, args }),
+      })
+
+    // debugger.attach attaches CDP and enables Network once
+    await callRpc('debugger.attach', [{ tabId: 77 }, '1.3'])
+    expect(attachMock).toHaveBeenCalledTimes(1)
+    expect(sendCommandMock).toHaveBeenCalledTimes(1)
+
+    // Subsequent Network.enable does not re-issue redundant command on same attached session
+    await callRpc('debugger.sendCommand', [{ tabId: 77 }, 'Network.enable', {}])
+    expect(sendCommandMock).toHaveBeenCalledTimes(1)
+
+    // debugger.detach detaches native CDP and frees buffers
+    await callRpc('debugger.detach', [{ tabId: 77 }])
+    expect(detachMock).toHaveBeenCalledTimes(1)
   })
 })

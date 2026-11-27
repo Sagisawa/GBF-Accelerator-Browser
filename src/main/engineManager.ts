@@ -291,6 +291,8 @@ export class EngineManager {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
     })
 
+    const probeDelaysMs = [25, 35, 50, 75, 100, 150]
+    let probeAttempt = 0
     const deadline = Date.now() + 12_000
     let readyStatus: GoStatusSnippet | null = null
     while (Date.now() < deadline) {
@@ -305,7 +307,9 @@ export class EngineManager {
       }
       readyStatus = await this.probeFn(controlPort)
       if (readyStatus) break
-      await new Promise((r) => setTimeout(r, 150))
+      const waitMs = probeDelaysMs[Math.min(probeAttempt, probeDelaysMs.length - 1)]
+      probeAttempt += 1
+      await new Promise((r) => setTimeout(r, waitMs))
     }
 
     if (!readyStatus) {

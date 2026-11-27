@@ -24,8 +24,9 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return
   }
 
-  let lastSerialized = ''
+  let lastMetrics: GamePageMetrics | null = null
   let scheduled = false
+  let observersSettled = false
   let bodyObserverAttached = false
   let headObserverAttached = false
   let bootstrapObserver: MutationObserver | null = null
@@ -157,21 +158,36 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     }
   }
 
+  function metricsEqual(a: GamePageMetrics | null, b: GamePageMetrics): boolean {
+    if (!a) return false
+    return (
+      a.hasGameColumn === b.hasGameColumn &&
+      a.hasMobageBar === b.hasMobageBar &&
+      a.leftOffsetPx === b.leftOffsetPx &&
+      a.gameWidthPx === b.gameWidthPx &&
+      a.hasSubmenu === b.hasSubmenu &&
+      a.submenuOpen === b.submenuOpen &&
+      a.submenuWidthPx === b.submenuWidthPx &&
+      a.hasModalOverlay === b.hasModalOverlay &&
+      a.zoom === b.zoom
+    )
+  }
+
   function emitIfChanged(): void {
     const metrics = readMetrics()
-    const serialized = JSON.stringify(metrics)
-    if (serialized === lastSerialized) return
-    lastSerialized = serialized
+    if (metricsEqual(lastMetrics, metrics)) return
+    lastMetrics = metrics
     ipcRenderer.send(GAME_METRICS_CHANNEL, metrics)
   }
 
   function scheduleSync(): void {
-    attachTargetedObservers()
     if (scheduled) return
     scheduled = true
     queueMicrotask(() => {
       scheduled = false
-      attachTargetedObservers()
+      if (!observersSettled) {
+        attachTargetedObservers()
+      }
       emitIfChanged()
     })
   }
@@ -244,11 +260,13 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     observeAttributesOnce(document.getElementById('cnt-submenu-navi-vertical'))
 
     if (container && submenu) {
+      observersSettled = Boolean(bodyObserverAttached && headObserverAttached && wrapper)
       if (bootstrapObserver) {
         bootstrapObserver.disconnect()
         bootstrapObserver = null
       }
     } else {
+      observersSettled = false
       ensureBootstrapObserver()
     }
   }
@@ -260,9 +278,9 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     settleTimers = []
   }
 
-  function runSettleChecks(): void {
+  function runSettleChecks(delays: readonly number[] = [60, 180, 400, 900, 2000]): void {
     clearSettleTimers()
-    for (const delay of [60, 180, 400, 900, 2000]) {
+    for (const delay of delays) {
       const id = window.setTimeout(() => scheduleSync(), delay)
       settleTimers.push(id)
     }
@@ -282,11 +300,13 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   ensureBootstrapObserver()
 
   document.addEventListener('DOMContentLoaded', () => {
+    observersSettled = false
     attachTargetedObservers()
     emitIfChanged()
     runSettleChecks()
   })
   window.addEventListener('load', () => {
+    observersSettled = false
     attachTargetedObservers()
     emitIfChanged()
     runSettleChecks()
@@ -299,7 +319,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     }, 3000)
   })
   window.addEventListener('hashchange', () => {
-    runSettleChecks()
+    runSettleChecks(observersSettled ? [80, 300] : [60, 180, 400, 900, 2000])
   })
   window.addEventListener('resize', () => {
     scheduleSync()

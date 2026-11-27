@@ -370,22 +370,10 @@ async function bootstrap(): Promise<void> {
     resourcesPath: process.resourcesPath,
     appRootDir,
   })
-  try {
-    await engineManager.start()
-  } catch (err) {
+  const engineStartPromise = engineManager.start().catch((err) => {
     // Allow shell UI to launch so user can inspect engine diagnostics
     console.error('[EngineBootstrap] Failed:', err)
-  }
-
-  managedProxyManager = new ManagedProxyManager({
-    userDataDir,
-    getEngineInfo: () => engineManager!.getInfo(),
-    onStateChanged: (state) => {
-      broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
-    },
-  })
-  await managedProxyManager.syncIfNeeded({ force: true }).catch((err) => {
-    console.warn('[ManagedProxy] Initial sync failed:', err)
+    return engineManager!.getInfo()
   })
 
   appSettingsManager = new AppSettingsManager({
@@ -431,6 +419,19 @@ async function bootstrap(): Promise<void> {
   const getLanguage = () => appSettingsManager?.getSettings().language ?? 'zh'
   bookmarkManager = new BookmarkManager({ userDataDir, getLanguage })
   gestureManager = new GestureManager({ userDataDir, getLanguage })
+
+  await engineStartPromise
+
+  managedProxyManager = new ManagedProxyManager({
+    userDataDir,
+    getEngineInfo: () => engineManager!.getInfo(),
+    onStateChanged: (state) => {
+      broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
+    },
+  })
+  await managedProxyManager.syncIfNeeded({ force: true }).catch((err) => {
+    console.warn('[ManagedProxy] Initial sync failed:', err)
+  })
 
   const coordinator: RuntimeCoordinator = {
     getPrimaryRuntime,

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { session, type Session } from 'electron'
 import { loadAndVerifyLocalCa, verifyPinnedLocalCert } from './certVerifier'
 import {
@@ -46,8 +48,10 @@ export class GameSessionController {
       proxyBypassRules: '127.0.0.1;localhost;<local>',
     })
 
-    await this.refreshPinnedCa(proxyPort, controlPort)
-    await this.clearStaleChipsMobageCookies()
+    await Promise.all([
+      this.refreshPinnedCa(proxyPort, controlPort),
+      this.clearStaleChipsMobageCookies(),
+    ])
 
     if (!this.handlersRegistered) {
       this.handlersRegistered = true
@@ -111,9 +115,18 @@ export class GameSessionController {
   }
 
   private async clearStaleChipsMobageCookies(): Promise<void> {
+    const storagePath = this.gameSession.getStoragePath?.() ?? null
+    const markerPath = storagePath ? path.join(storagePath, '.mobage-chips-checked-v1') : null
+    if (markerPath && fs.existsSync(markerPath)) {
+      return
+    }
     try {
       const mobageCookies = await this.gameSession.cookies.get({ domain: 'mobage.jp' })
       if (!shouldResetMobageChipsCookies(mobageCookies)) {
+        if (markerPath) {
+          fs.mkdirSync(path.dirname(markerPath), { recursive: true })
+          fs.writeFileSync(markerPath, '1', 'utf8')
+        }
         return
       }
       for (const cookie of mobageCookies) {
@@ -130,6 +143,10 @@ export class GameSessionController {
         storages: ['cookies'],
       })
       await this.gameSession.cookies.flushStore()
+      if (markerPath) {
+        fs.mkdirSync(path.dirname(markerPath), { recursive: true })
+        fs.writeFileSync(markerPath, '1', 'utf8')
+      }
       console.warn(
         `[MobageOAuth] Cleared ${mobageCookies.length} stale CHIPS/USE_CHIPS Mobage cookies so unpartitioned session cookies can be issued.`,
       )

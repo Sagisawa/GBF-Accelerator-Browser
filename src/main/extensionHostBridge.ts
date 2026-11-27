@@ -154,6 +154,7 @@ export class ExtensionHostBridge {
   private wakeWorkerFn: (() => Promise<void>) | null = null
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
+  private cdpNetworkEnabledWebContents = new WeakSet<WebContents>()
   private logicalDebuggerAttached = false
   private dockManager: WindowDockManager | null = null
   private tarouSoundEnabled = true
@@ -462,6 +463,7 @@ export class ExtensionHostBridge {
 
     dbg.on('detach', (_event, reason) => {
       this.logicalDebuggerAttached = false
+      this.cdpNetworkEnabledWebContents.delete(wc)
       const gameTab = this.adapter.getGameTabInfo()
       this.broadcastEvent({
         type: 'debugger.onDetach',
@@ -491,9 +493,6 @@ export class ExtensionHostBridge {
 
     wc.on('did-navigate', (_e, url) => emitTabUpdated(url))
     wc.on('did-navigate-in-page', (_e, url) => emitTabUpdated(url))
-
-    // Wire native CDP Network listener immediately if already logically attached or on demand
-    void this.ensureCdpAttached(wc).catch(() => {})
   }
 
   private getExtensionBadgeIconDataUrl(): string | undefined {
@@ -915,13 +914,18 @@ export class ExtensionHostBridge {
     if (wc.isDestroyed()) throw new Error('Game webContents destroyed')
     const dbg = wc.debugger
     if (!dbg.isAttached()) {
+      this.cdpNetworkEnabledWebContents.delete(wc)
       dbg.attach('1.3')
+    }
+    if (this.cdpNetworkEnabledWebContents.has(wc)) {
+      return
     }
     await dbg.sendCommand('Network.enable', {
       maxTotalBufferSize: MAX_FRAME_LOG_BYTES,
       maxResourceBufferSize: MAX_RESOURCE_BUFFER_BYTES,
       maxPostDataSize: 65536,
     })
+    this.cdpNetworkEnabledWebContents.add(wc)
   }
 
   private async dispatchRpc(
@@ -1071,6 +1075,17 @@ export class ExtensionHostBridge {
 
       case 'debugger.detach': {
         this.logicalDebuggerAttached = false
+        const wc = this.adapter.getGameWebContents()
+        if (wc && !wc.isDestroyed()) {
+          this.cdpNetworkEnabledWebContents.delete(wc)
+          if (wc.debugger.isAttached()) {
+            try {
+              wc.debugger.detach()
+            } catch {
+              // Ignore detach error during teardown
+            }
+          }
+        }
         return undefined
       }
 
