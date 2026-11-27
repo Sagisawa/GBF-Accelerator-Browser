@@ -26,7 +26,7 @@ import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 
 const LEFT_SIDEBAR_WIDTH = 0
 const TOP_TOOLBAR_HEIGHT = 34
-const TOP_REVEAL_ZONE_PX = 12
+const TOP_REVEAL_ZONE_PX = 8
 const TOP_HIDE_THRESHOLD_PX = 44
 const SPLITTER_WIDTH = 6
 const RIGHT_HEADER_HEIGHT = 40
