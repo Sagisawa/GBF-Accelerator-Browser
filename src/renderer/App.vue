@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Component,
+} from 'vue'
 import {
   AlertCircle,
   Bookmark,
@@ -18,20 +27,23 @@ import {
 import { getGameEntryUrl, type ActiveRightTab } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
-import OnboardingOverlay from './components/OnboardingOverlay.vue'
 import TarouDogIcon from './components/ui/TarouDogIcon.vue'
 import UiBadge from './components/ui/UiBadge.vue'
 import UiButton from './components/ui/UiButton.vue'
 import UiInsetPanel from './components/ui/UiInsetPanel.vue'
 import UiThemeToggle from './components/ui/UiThemeToggle.vue'
-import AcceleratorTab from './views/AcceleratorTab.vue'
-import AccountsTab from './views/AccountsTab.vue'
-import BookmarksTab from './views/BookmarksTab.vue'
-import ExperimentalTab from './views/ExperimentalTab.vue'
-import FloatingBallSettingsPanel from './views/FloatingBallSettingsPanel.vue'
-import SettingsTab from './views/SettingsTab.vue'
 import TarouHostPanel from './views/TarouHostPanel.vue'
 import TopToolbar from './views/TopToolbar.vue'
+
+const AcceleratorTab = defineAsyncComponent(() => import('./views/AcceleratorTab.vue'))
+const AccountsTab = defineAsyncComponent(() => import('./views/AccountsTab.vue'))
+const BookmarksTab = defineAsyncComponent(() => import('./views/BookmarksTab.vue'))
+const ExperimentalTab = defineAsyncComponent(() => import('./views/ExperimentalTab.vue'))
+const FloatingBallSettingsPanel = defineAsyncComponent(
+  () => import('./views/FloatingBallSettingsPanel.vue'),
+)
+const SettingsTab = defineAsyncComponent(() => import('./views/SettingsTab.vue'))
+const OnboardingOverlay = defineAsyncComponent(() => import('./components/OnboardingOverlay.vue'))
 
 const store = useShellStore()
 const { t } = useI18n()
