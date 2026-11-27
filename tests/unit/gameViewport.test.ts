@@ -5,6 +5,7 @@ import {
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
 } from '../../src/main/gameViewport'
@@ -348,5 +349,126 @@ describe('gameViewport', () => {
         { width: 420, height: 360 },
       ),
     ).toEqual({ x: 100, y: 100, width: 420, height: 360 })
+  })
+
+  it('preserves wider snapped or manually resized window widths when allowShrink is false', () => {
+    // Windows Snap right half on 1920x1080 (contentWidth=960) with right pane collapsed
+    const snappedCollapsedFit = computeWindowFitPlan({
+      currentContentWidth: 960,
+      maxContentWidth: 1900,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      minRightWidth: 280,
+      maxRightWidth: 760,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      allowShrink: false,
+      metrics: BASE_METRICS,
+    })
+    expect(snappedCollapsedFit.targetContentWidth).toBe(480)
+    expect(snappedCollapsedFit.shouldResizeWidth).toBe(false)
+
+    // Windows Snap right half on 2560x1440 (contentWidth=1280) with right pane open (capped at maxRightWidth=760)
+    const snappedWideFit = computeWindowFitPlan({
+      currentContentWidth: 1280,
+      maxContentWidth: 2540,
+      leftSidebarWidth: 0,
+      rightWidth: 760,
+      minRightWidth: 280,
+      maxRightWidth: 760,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      allowShrink: false,
+      metrics: BASE_METRICS,
+    })
+    expect(snappedWideFit.targetContentWidth).toBe(480 + 760)
+    expect(snappedWideFit.shouldResizeWidth).toBe(false)
+
+    // Still expands if snapped/resized window becomes narrower than required layout
+    const tooNarrowFit = computeWindowFitPlan({
+      currentContentWidth: 640,
+      maxContentWidth: 1900,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      minRightWidth: 280,
+      maxRightWidth: 760,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      allowShrink: false,
+      metrics: BASE_METRICS,
+    })
+    expect(tooNarrowFit.targetContentWidth).toBe(880)
+    expect(tooNarrowFit.shouldResizeWidth).toBe(true)
+
+    // Game column centers cleanly inside the snapped 960px area when right pane is collapsed
+    const snappedLayout = computeGameViewportLayout({
+      contentWidth: 960,
+      contentHeight: 1006,
+      topBarHeight: 34,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: BASE_METRICS,
+    })
+    expect(snappedLayout.clipBounds).toEqual({
+      x: 240,
+      y: 34,
+      width: 480,
+      height: 972,
+    })
+  })
+
+  it('distinguishes OS Windows Snap arrangements from manual floating border resizes', () => {
+    const workArea = { x: 0, y: 0, width: 1920, height: 1032 }
+
+    // 1. Windows Aero Snap right half (normalBounds keeps pre-snap rect + full workArea height)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 953, y: 0, width: 974, height: 1039 },
+        normalBounds: { x: 1120, y: 120, width: 494, height: 820 },
+        contentBounds: { x: 960, y: 0, width: 960, height: 1032 },
+        workArea,
+      }),
+    ).toBe(true)
+
+    // 2. Restored full-height snapped window on restart (normalBounds === bounds, spans workArea height)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 953, y: 0, width: 974, height: 1039 },
+        normalBounds: { x: 953, y: 0, width: 974, height: 1039 },
+        contentBounds: { x: 960, y: 0, width: 960, height: 1032 },
+        workArea,
+      }),
+    ).toBe(true)
+
+    // 3. Windows 11 quarter-screen snap (bottom-right half-height)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 953, y: 516, width: 974, height: 523 },
+        normalBounds: { x: 953, y: 516, width: 974, height: 523 },
+        contentBounds: { x: 960, y: 516, width: 960, height: 516 },
+        workArea,
+      }),
+    ).toBe(true)
+
+    // 4. Manual floating drag wider (normalBounds matches bounds, floating height < workArea)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1100, y: 120, width: 700, height: 780 },
+        normalBounds: { x: 1101, y: 120, width: 700, height: 780 },
+        contentBounds: { x: 1107, y: 120, width: 686, height: 773 },
+        workArea,
+      }),
+    ).toBe(false)
   })
 })

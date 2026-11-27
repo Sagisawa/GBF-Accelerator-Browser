@@ -38,6 +38,7 @@ import {
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
@@ -538,6 +539,7 @@ export class WindowManager {
   }
 
   setGameZoomFactor(rawZoom: number): LayoutState {
+    const allowShrink = !this.isWindowSnapped()
     const next = clampGameZoomFactor(rawZoom)
     this.gameZoomFactor = next
     const wc = this.getAliveGameWebContents()
@@ -545,7 +547,7 @@ export class WindowManager {
       wc.setZoomFactor(next)
     }
     this.savePersistedLayout()
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
     return this.getLayoutState()
@@ -726,7 +728,7 @@ export class WindowManager {
     })
     mainWindow.on('unmaximize', () => {
       this.captureCurrentWindowBounds(true)
-      this.syncWindowToLayout()
+      this.syncWindowToLayout({ allowShrink: false })
     })
     mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
@@ -891,6 +893,7 @@ export class WindowManager {
   }
 
   closeSidePanelForWindowPanel(): void {
+    const allowShrink = !this.isWindowSnapped()
     let changed = false
     if (!this.rightCollapsed) {
       this.rightCollapsed = true
@@ -901,7 +904,7 @@ export class WindowManager {
     }
     if (changed) {
       this.savePersistedLayout()
-      this.syncWindowToLayout()
+      this.syncWindowToLayout({ allowShrink })
       this.emitLayoutState()
     }
   }
@@ -930,7 +933,7 @@ export class WindowManager {
     }
     if (changed) {
       this.savePersistedLayout()
-      this.syncWindowToLayout()
+      this.syncWindowToLayout({ allowShrink: false })
       this.emitLayoutState()
     }
     this.ensureSidePanelMountedWhenVisible()
@@ -1262,9 +1265,10 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return this.getLayoutState()
     }
+    const allowShrink = !this.isWindowSnapped()
     this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, width)))
     this.savePersistedLayout()
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
   }
@@ -1276,26 +1280,33 @@ export class WindowManager {
     }
     this.syncCenterSlotVisibility()
     if (!dragging) {
-      this.syncWindowToLayout()
+      this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
     }
     this.onOverlayBoundsChanged?.()
   }
 
   updateGameMetrics(raw: unknown): void {
+    const prevHasGameColumn = this.gameMetrics.hasGameColumn
     this.gameMetrics = sanitizeGamePageMetrics(raw)
-    this.syncWindowToLayout()
+    if (!prevHasGameColumn && this.gameMetrics.hasGameColumn && !this.persistedWindowBounds) {
+      this.syncWindowToLayout({ allowShrink: true })
+      return
+    }
+    this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
   }
 
   toggleMobageBar(): LayoutState {
+    const allowShrink = !this.isWindowSnapped()
     this.mobageBarVisible = !this.mobageBarVisible
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
   }
 
   toggleGbfSubmenu(): LayoutState {
+    const allowShrink = !this.isWindowSnapped()
     this.gbfSubmenuVisible = !this.gbfSubmenuVisible
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
   }
@@ -1308,7 +1319,7 @@ export class WindowManager {
     }
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink: false })
     this.emitLayoutState()
     return this.getLayoutState()
   }
@@ -1328,10 +1339,11 @@ export class WindowManager {
   }
 
   toggleRightCollapse(): LayoutState {
+    const allowShrink = !this.isWindowSnapped()
     this.rightCollapsed = !this.rightCollapsed
     this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
-    this.syncWindowToLayout()
+    this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
   }
@@ -1444,6 +1456,58 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  private buildWindowFitPlan(allowShrink: boolean) {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return null
+    const [outerW] = this.mainWindow.getSize()
+    const [contentW] = this.mainWindow.getContentSize()
+    const frameExtraW = Math.max(0, outerW - contentW)
+    const currentBounds = this.mainWindow.getBounds()
+    const workArea = screen.getDisplayMatching(currentBounds).workArea
+    const maxContentWidth = Math.max(420, workArea.width - frameExtraW)
+
+    const plan = computeWindowFitPlan({
+      currentContentWidth: contentW,
+      maxContentWidth,
+      leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
+      rightWidth: this.rightWidth,
+      minRightWidth: MIN_RIGHT_WIDTH,
+      maxRightWidth: MAX_RIGHT_WIDTH,
+      rightCollapsed: this.rightCollapsed,
+      splitterWidth: SPLITTER_WIDTH,
+      mobageBarVisible: this.mobageBarVisible,
+      gbfSubmenuVisible: this.gbfSubmenuVisible,
+      webZoomFactor: this.gameZoomFactor,
+      allowShrink,
+      metrics: this.gameMetrics,
+    })
+
+    return { plan, contentW, frameExtraW, currentBounds, workArea }
+  }
+
+  private isWindowSnapped(): boolean {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false
+    if (
+      this.mainWindow.isMaximized() ||
+      this.mainWindow.isMinimized() ||
+      this.mainWindow.isFullScreen()
+    ) {
+      return false
+    }
+    const bounds = this.mainWindow.getBounds()
+    const contentBounds = this.mainWindow.getContentBounds()
+    const normalBounds =
+      typeof this.mainWindow.getNormalBounds === 'function'
+        ? this.mainWindow.getNormalBounds()
+        : null
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    return isWindowSnappedToWorkArea({
+      bounds,
+      normalBounds,
+      contentBounds,
+      workArea,
+    })
+  }
+
   private handleWindowResize(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     if (this.isProgrammaticResize || this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
@@ -1451,13 +1515,13 @@ export class WindowManager {
       return
     }
 
+    const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
     if (
       !this.rightCollapsed &&
       this.gameMetrics.hasGameColumn &&
       !this.gameMetrics.hasModalOverlay &&
       !this.isDragging
     ) {
-      const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
       const layout = computeGameViewportLayout({
         contentWidth,
         contentHeight,
@@ -1499,12 +1563,12 @@ export class WindowManager {
       }
       if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
         this.savePersistedLayout()
-        this.syncWindowToLayout()
+        this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
       }
     }, 160)
   }
 
-  private syncWindowToLayout(): void {
+  private syncWindowToLayout(options?: { allowShrink?: boolean }): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
@@ -1512,47 +1576,29 @@ export class WindowManager {
     }
 
     if (!this.mainWindow.isMaximized() && !this.mainWindow.isFullScreen()) {
-      const [outerW] = this.mainWindow.getSize()
-      const [contentW] = this.mainWindow.getContentSize()
-      const frameExtraW = Math.max(0, outerW - contentW)
-      const currentBounds = this.mainWindow.getBounds()
-      const workArea = screen.getDisplayMatching(currentBounds).workArea
-      const maxContentWidth = Math.max(420, workArea.width - frameExtraW)
+      const ctx = this.buildWindowFitPlan(options?.allowShrink ?? true)
+      if (ctx) {
+        const { plan, frameExtraW, currentBounds, workArea } = ctx
+        this.mainWindow.setMinimumSize(plan.minContentWidth + frameExtraW, 640)
 
-      const plan = computeWindowFitPlan({
-        currentContentWidth: contentW,
-        maxContentWidth,
-        leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
-        rightWidth: this.rightWidth,
-        minRightWidth: MIN_RIGHT_WIDTH,
-        maxRightWidth: MAX_RIGHT_WIDTH,
-        rightCollapsed: this.rightCollapsed,
-        splitterWidth: SPLITTER_WIDTH,
-        mobageBarVisible: this.mobageBarVisible,
-        gbfSubmenuVisible: this.gbfSubmenuVisible,
-        webZoomFactor: this.gameZoomFactor,
-        metrics: this.gameMetrics,
-      })
-
-      this.mainWindow.setMinimumSize(plan.minContentWidth + frameExtraW, 640)
-
-      if (plan.shouldResizeWidth) {
-        const targetOuterWidth = plan.targetContentWidth + frameExtraW
-        let targetX = currentBounds.x
-        if (targetX + targetOuterWidth > workArea.x + workArea.width) {
-          targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
+        if (plan.shouldResizeWidth) {
+          const targetOuterWidth = plan.targetContentWidth + frameExtraW
+          let targetX = currentBounds.x
+          if (targetX + targetOuterWidth > workArea.x + workArea.width) {
+            targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
+          }
+          this.isProgrammaticResize = true
+          this.mainWindow.setBounds({
+            x: targetX,
+            y: currentBounds.y,
+            width: targetOuterWidth,
+            height: currentBounds.height,
+          })
+          setImmediate(() => {
+            this.isProgrammaticResize = false
+            this.captureCurrentWindowBounds(true)
+          })
         }
-        this.isProgrammaticResize = true
-        this.mainWindow.setBounds({
-          x: targetX,
-          y: currentBounds.y,
-          width: targetOuterWidth,
-          height: currentBounds.height,
-        })
-        setImmediate(() => {
-          this.isProgrammaticResize = false
-          this.captureCurrentWindowBounds(true)
-        })
       }
     }
 

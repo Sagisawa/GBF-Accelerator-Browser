@@ -50,7 +50,65 @@ export interface WindowFitInput {
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
   webZoomFactor?: number
+  allowShrink?: boolean
   metrics: GamePageMetrics
+}
+
+export interface WindowSnapCheckInput {
+  bounds: WindowBounds
+  normalBounds?: WindowBounds | null
+  contentBounds?: WindowBounds | null
+  workArea: WindowBounds
+}
+
+function boundsDiffer(a: WindowBounds, b: WindowBounds, tolerancePx = 4): boolean {
+  return (
+    Math.abs(a.x - b.x) > tolerancePx ||
+    Math.abs(a.y - b.y) > tolerancePx ||
+    Math.abs(a.width - b.width) > tolerancePx ||
+    Math.abs(a.height - b.height) > tolerancePx
+  )
+}
+
+/**
+ * Detects whether a non-maximized BrowserWindow is currently arranged via OS Snap
+ * (Windows Aero Snap / Snap Assist / Snap Layouts) so auto-shrink never fights OS snapping
+ * while still snapping back manual floating border drags.
+ */
+export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean {
+  if (input.normalBounds && boundsDiffer(input.bounds, input.normalBounds, 4)) {
+    return true
+  }
+
+  const visible = input.contentBounds ?? input.bounds
+  const { workArea } = input
+  if (workArea.width <= 0 || workArea.height <= 0) {
+    return false
+  }
+
+  const touchesTop = Math.abs(visible.y - workArea.y) <= 8
+  const touchesBottom =
+    Math.abs(visible.y + visible.height - (workArea.y + workArea.height)) <= 8
+  if (touchesTop && touchesBottom) {
+    return true
+  }
+
+  const isHalfHeight = Math.abs(visible.height - workArea.height / 2) <= 16
+  if ((touchesTop || touchesBottom) && isHalfHeight) {
+    const visibleRight = visible.x + visible.width
+    const workRight = workArea.x + workArea.width
+    const workMidX = workArea.x + workArea.width / 2
+    const alignedHorizontally =
+      Math.abs(visible.x - workArea.x) <= 16 ||
+      Math.abs(visibleRight - workRight) <= 16 ||
+      Math.abs(visible.x - workMidX) <= 16 ||
+      Math.abs(visibleRight - workMidX) <= 16
+    if (alignedHorizontally) {
+      return true
+    }
+  }
+
+  return false
 }
 
 export interface WindowFitPlan {
@@ -206,8 +264,12 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
     input.leftSidebarWidth + desiredClipWidth + minRightAlloc,
   )
 
+  const allowShrink = input.allowShrink ?? true
+
   return {
-    shouldResizeWidth: input.currentContentWidth !== targetContentWidth,
+    shouldResizeWidth: allowShrink
+      ? input.currentContentWidth !== targetContentWidth
+      : input.currentContentWidth < targetContentWidth,
     targetContentWidth,
     minContentWidth,
     maxRightPanelWidth,

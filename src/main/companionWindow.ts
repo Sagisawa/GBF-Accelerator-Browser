@@ -265,7 +265,7 @@ export class CompanionWindowManager {
 
     win.on('resize', () => this.updateEntryViewBounds(entry))
     win.on('maximize', () => this.updateEntryViewBounds(entry))
-    win.on('unmaximize', () => this.syncWindowFitWidth(entry))
+    win.on('unmaximize', () => this.syncWindowFitWidth(entry, { allowShrink: false }))
     win.on('move', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
     win.on('restore', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
     win.on('show', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
@@ -755,7 +755,10 @@ export class CompanionWindowManager {
     this.applyWindowMenu(entry)
   }
 
-  private syncWindowFitWidth(entry: CompanionWindowEntry): void {
+  private syncWindowFitWidth(
+    entry: CompanionWindowEntry,
+    options?: { allowShrink?: boolean },
+  ): void {
     if (entry.win.isDestroyed()) return
 
     if (!entry.win.isMaximized() && !entry.win.isFullScreen()) {
@@ -778,6 +781,7 @@ export class CompanionWindowManager {
         mobageBarVisible: entry.mobageBarVisible,
         gbfSubmenuVisible: entry.gbfSubmenuVisible,
         webZoomFactor: entry.zoomFactor,
+        allowShrink: options?.allowShrink,
         metrics: entry.metrics,
       })
 
