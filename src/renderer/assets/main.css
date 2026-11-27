@@ -38,7 +38,7 @@
     --mesh-3: rgba(52, 211, 153, 0.08);
 
     --glass-bg: rgba(255, 255, 255, 0.58);
-    --glass-bg-solid: rgba(250, 252, 255, 0.97);
+    --glass-bg-solid: #fafcff;
     --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 46%);
     --glass-border: rgba(255, 255, 255, 0.78);
     --glass-edge: rgba(15, 23, 42, 0.07);
@@ -91,7 +91,7 @@
     --mesh-3: rgba(16, 185, 129, 0.07);
 
     --glass-bg: rgba(17, 25, 42, 0.56);
-    --glass-bg-solid: rgba(17, 25, 42, 0.97);
+    --glass-bg-solid: #11192a;
     --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 42%);
     --glass-border: rgba(255, 255, 255, 0.09);
     --glass-edge: rgba(0, 0, 0, 0.35);

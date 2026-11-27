@@ -107,6 +107,9 @@ export class ExtensionHostBridge {
   private menuItems = new Map<string, TarouContextMenuItem>()
   private popupWindows = new Map<number, PopupWindowEntry>()
   private wsClients = new Set<Socket>()
+  private swClients = new Set<Socket>()
+  private swWaiters = new Set<(ok: boolean) => void>()
+  private wakeWorkerFn: (() => Promise<void>) | null = null
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
   private logicalDebuggerAttached = false
@@ -119,6 +122,58 @@ export class ExtensionHostBridge {
 
   setDockManager(dockManager: WindowDockManager | null): void {
     this.dockManager = dockManager
+  }
+
+  setWakeExtensionWorker(fn: (() => Promise<void>) | null): void {
+    this.wakeWorkerFn = fn
+  }
+
+  hasBackgroundWorkerClient(): boolean {
+    for (const sock of this.swClients) {
+      if (sock.destroyed) {
+        this.swClients.delete(sock)
+        this.wsClients.delete(sock)
+      } else {
+        return true
+      }
+    }
+    return false
+  }
+
+  waitForBackgroundWorkerClient(timeoutMs = 1500): Promise<boolean> {
+    if (this.hasBackgroundWorkerClient()) {
+      return Promise.resolve(true)
+    }
+    return new Promise((resolve) => {
+      let settled = false
+      const waiter = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        this.swWaiters.delete(waiter)
+        resolve(ok)
+      }
+      const timer = setTimeout(() => waiter(this.hasBackgroundWorkerClient()), timeoutMs)
+      this.swWaiters.add(waiter)
+    })
+  }
+
+  async ensureBackgroundWorkerClient(timeoutMs = 1500): Promise<boolean> {
+    if (this.hasBackgroundWorkerClient()) {
+      return true
+    }
+    if (!this.wakeWorkerFn) {
+      return false
+    }
+    try {
+      await Promise.all([
+        this.wakeWorkerFn(),
+        this.waitForBackgroundWorkerClient(timeoutMs),
+      ])
+    } catch {
+      // Fall through to current connection check
+    }
+    return this.hasBackgroundWorkerClient()
   }
 
   private resolveDockManager(): WindowDockManager | null {
@@ -191,6 +246,11 @@ export class ExtensionHostBridge {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
     }
+    for (const waiter of this.swWaiters) {
+      waiter(false)
+    }
+    this.swWaiters.clear()
+    this.swClients.clear()
     for (const sock of this.wsClients) {
       try {
         sock.destroy()
@@ -348,13 +408,22 @@ export class ExtensionHostBridge {
     })
 
     const emitTabUpdated = (url: string) => {
-      const gameTab = this.adapter.getGameTabInfo()
-      this.broadcastEvent({
-        type: 'tabs.onUpdated',
-        tabId: gameTab.id,
-        changeInfo: { status: 'complete', url },
-        tab: gameTab,
-      })
+      const payload = () => {
+        const gameTab = this.adapter.getGameTabInfo()
+        return {
+          type: 'tabs.onUpdated',
+          tabId: gameTab.id,
+          changeInfo: { status: 'complete', url },
+          tab: gameTab,
+        }
+      }
+      if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
+        void this.ensureBackgroundWorkerClient()
+          .then(() => this.sendToBackgroundWorkerOrBroadcast(payload()))
+          .catch(() => {})
+        return
+      }
+      this.sendToBackgroundWorkerOrBroadcast(payload())
     }
 
     wc.on('did-navigate', (_e, url) => emitTabUpdated(url))
@@ -364,27 +433,82 @@ export class ExtensionHostBridge {
     void this.ensureCdpAttached(wc).catch(() => {})
   }
 
-  dispatchContextMenuClick(menuItemId: string, extra?: { srcUrl?: string; pageUrl?: string }): void {
-    if (menuItemId === 'openSidePanel' && this.wsClients.size === 0) {
-      this.closeWindowPanelPopups()
-      this.adapter.openSidePanel()
-      return
+  private emitNotification(title: string, message: string, silent = true): void {
+    this.adapter.onNotification?.({ title, message })
+    if (Notification.isSupported()) {
+      new Notification({
+        title,
+        body: message,
+        silent,
+      }).show()
     }
-    const gameTab = this.adapter.getGameTabInfo()
-    this.broadcastEvent({
+  }
+
+  private async dispatchWorkerContextMenuClick(
+    menuItemId: string,
+    extra: { srcUrl?: string; pageUrl?: string } | undefined,
+    pageUrl: string,
+    gameTab: { id: number; windowId: number; url: string; title: string },
+  ): Promise<void> {
+    if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
+      await this.ensureBackgroundWorkerClient(2000)
+    }
+    this.sendToBackgroundWorkerOrBroadcast({
       type: 'contextMenus.onClicked',
       info: {
         menuItemId,
         srcUrl: extra?.srcUrl,
-        pageUrl: extra?.pageUrl || gameTab.url,
+        pageUrl,
       },
-      tab: gameTab,
+      tab: { ...gameTab, url: pageUrl },
     })
   }
 
-  dispatchActionClicked(): void {
+  dispatchContextMenuClick(menuItemId: string, extra?: { srcUrl?: string; pageUrl?: string }): void {
     const gameTab = this.adapter.getGameTabInfo()
-    this.broadcastEvent({
+    const pageUrl = extra?.pageUrl || gameTab.url
+
+    let onGameHost = false
+    try {
+      onGameHost = isGBFGameApiHost(new URL(pageUrl).hostname)
+    } catch {
+      onGameHost = false
+    }
+    if (!onGameHost) {
+      this.emitNotification('通知', '请在游戏页面进行操作', true)
+      return
+    }
+
+    if (menuItemId === 'openSidePanel') {
+      this.closeWindowPanelPopups()
+      this.adapter.openSidePanel()
+      void this.ensureBackgroundWorkerClient().catch(() => {})
+      return
+    }
+
+    if (menuItemId === 'openWindowPanel') {
+      this.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTab.id}`)
+      void this.ensureBackgroundWorkerClient().catch(() => {})
+      return
+    }
+
+    void this.dispatchWorkerContextMenuClick(menuItemId, extra, pageUrl, gameTab)
+  }
+
+  dispatchActionClicked(): void {
+    if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
+      void this.ensureBackgroundWorkerClient()
+        .then(() => {
+          this.sendToBackgroundWorkerOrBroadcast({
+            type: 'action.onClicked',
+            tab: this.adapter.getGameTabInfo(),
+          })
+        })
+        .catch(() => {})
+      return
+    }
+    const gameTab = this.adapter.getGameTabInfo()
+    this.sendToBackgroundWorkerOrBroadcast({
       type: 'action.onClicked',
       tab: gameTab,
     })
@@ -395,18 +519,45 @@ export class ExtensionHostBridge {
     return { id: created.id, url: created.url }
   }
 
-  broadcastEvent(eventPayload: Record<string, unknown>): void {
-    if (this.wsClients.size === 0) return
-    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
-    for (const sock of this.wsClients) {
+  private writeFrameToSockets(sockets: Set<Socket>, frame: Buffer): void {
+    for (const sock of sockets) {
       if (sock.destroyed) {
+        sockets.delete(sock)
         this.wsClients.delete(sock)
         continue
       }
       try {
         sock.write(frame)
       } catch {
+        sockets.delete(sock)
         this.wsClients.delete(sock)
+      }
+    }
+  }
+
+  private sendToBackgroundWorkerOrBroadcast(eventPayload: Record<string, unknown>): void {
+    if (this.hasBackgroundWorkerClient()) {
+      const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+      this.writeFrameToSockets(this.swClients, frame)
+      return
+    }
+    this.broadcastEvent(eventPayload)
+  }
+
+  broadcastEvent(eventPayload: Record<string, unknown>): void {
+    if (this.wsClients.size === 0) return
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+    for (const sock of this.wsClients) {
+      if (sock.destroyed) {
+        this.wsClients.delete(sock)
+        this.swClients.delete(sock)
+        continue
+      }
+      try {
+        sock.write(frame)
+      } catch {
+        this.wsClients.delete(sock)
+        this.swClients.delete(sock)
       }
     }
   }
@@ -481,7 +632,15 @@ export class ExtensionHostBridge {
       ].join('\r\n'),
     )
 
+    const role = reqUrl.searchParams.get('role')
     this.wsClients.add(socket)
+    if (role === 'sw') {
+      this.swClients.add(socket)
+      for (const waiter of this.swWaiters) {
+        waiter(true)
+      }
+      this.swWaiters.clear()
+    }
     let buf = Buffer.alloc(0)
 
     socket.on('data', (chunk: Buffer) => {
@@ -523,6 +682,7 @@ export class ExtensionHostBridge {
 
     const cleanup = () => {
       this.wsClients.delete(socket)
+      this.swClients.delete(socket)
     }
     socket.on('close', cleanup)
     socket.on('error', cleanup)
@@ -858,14 +1018,7 @@ export class ExtensionHostBridge {
         const notifId = typeof args[0] === 'string' ? args[0] : `tarou-${Date.now()}`
         if (opts?.message) {
           const title = opts.title || 'Tarou'
-          this.adapter.onNotification?.({ title, message: opts.message })
-          if (Notification.isSupported()) {
-            new Notification({
-              title,
-              body: opts.message,
-              silent: Boolean(opts.silent),
-            }).show()
-          }
+          this.emitNotification(title, opts.message, Boolean(opts.silent))
         }
         return notifId
       }

@@ -59,9 +59,9 @@ function getWindowBgForTheme(theme: AppTheme): string {
 
 function getTitleBarOverlayForTheme(theme: AppTheme): Electron.TitleBarOverlayOptions {
   return {
-    color: theme === 'light' ? '#fafcff' : '#11192a',
+    color: '#00000000',
     symbolColor: theme === 'light' ? '#334155' : '#cbd5e1',
-    height: TITLE_BAR_HEIGHT,
+    height: TITLE_BAR_HEIGHT - 1,
   }
 }
 
@@ -928,12 +928,13 @@ export class WindowManager {
       this.tarouManageOpen = false
       changed = true
     }
-    this.ensureSidePanelMountedWhenVisible()
     if (changed) {
       this.savePersistedLayout()
       this.syncWindowToLayout()
       this.emitLayoutState()
     }
+    this.ensureSidePanelMountedWhenVisible()
+    this.updateViewBounds()
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.focus()
     }

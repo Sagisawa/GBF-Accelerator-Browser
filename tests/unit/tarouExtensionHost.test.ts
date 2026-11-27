@@ -116,6 +116,21 @@ describe('Tarou extension staging & non-destructive junction cleanup', () => {
     )
     expect(stagedHtml).toContain('<script src="/electron_shim.js"></script>')
 
+    const bridgeCfg = JSON.parse(
+      fs.readFileSync(path.join(stagedDir, 'bridge-config.json'), 'utf8'),
+    ) as { port: number; token: string; initialGameTabId: number }
+    expect(bridgeCfg).toEqual({ port: 19999, token: 'tok-123', initialGameTabId: 42 })
+
+    const wakeupHtml = fs.readFileSync(path.join(stagedDir, 'host-wakeup.html'), 'utf8')
+    expect(wakeupHtml).toContain('host-wakeup.js')
+    const wakeupJs = fs.readFileSync(path.join(stagedDir, 'host-wakeup.js'), 'utf8')
+    expect(wakeupJs).toContain('__tarou_host_wakeup__')
+
+    const stagedShim = fs.readFileSync(path.join(stagedDir, 'electron_shim.js'), 'utf8')
+    expect(stagedShim).toContain('bridge-config.json')
+    expect(stagedShim).toContain('&role=')
+    expect(stagedShim).toContain('__tarou_host_wakeup__')
+
     // Re-stage & clean staged directory multiple times; source assets/keep.txt MUST remain intact
     stageTarouExtension({
       sourceDir: srcDir,
@@ -297,5 +312,141 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(snapshots.at(-1)).toEqual([
       { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
     ])
+  })
+
+  it('handles openSidePanel/openWindowPanel directly, wakes SW for pushInTargetItem, and rejects non-GBF pages', async () => {
+    const openSidePanel = vi.fn()
+    const onNotification = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 77,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/#quest/assist',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel,
+      playAudioInExtension: () => {},
+      onNotification,
+    })
+    bridge.setExtensionMeta('chrome-extension://abcdef/')
+    const closeWindowPanelSpy = vi.spyOn(bridge, 'closeWindowPanelPopups')
+    const openPopupSpy = vi
+      .spyOn(bridge, 'openExtensionPopup')
+      .mockReturnValue({ id: 901, url: 'chrome-extension://abcdef/src/views/popup/main.html?WindowPanel77' })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const connectWsClient = async (role: 'view' | 'sw') => {
+      const wsKey = crypto.randomBytes(16).toString('base64')
+      const received: string[] = []
+      const sock = await new Promise<net.Socket>((resolve, reject) => {
+        const s = net.createConnection({ host: '127.0.0.1', port }, () => {
+          s.write(
+            [
+              `GET /ws?token=${encodeURIComponent(token)}&role=${role} HTTP/1.1`,
+              `Host: 127.0.0.1:${port}`,
+              'Upgrade: websocket',
+              'Connection: Upgrade',
+              `Sec-WebSocket-Key: ${wsKey}`,
+              'Sec-WebSocket-Version: 13',
+              '\r\n',
+            ].join('\r\n'),
+          )
+        })
+        let upgraded = false
+        let acc = Buffer.alloc(0)
+        s.on('data', (chunk) => {
+          acc = Buffer.concat([acc, chunk])
+          if (!upgraded) {
+            const idx = acc.indexOf('\r\n\r\n')
+            if (idx === -1) return
+            upgraded = true
+            acc = acc.subarray(idx + 4)
+            resolve(s)
+          }
+          while (upgraded && acc.length >= 2) {
+            const opcode = acc[0] & 0x0f
+            let len = acc[1] & 0x7f
+            let offset = 2
+            if (len === 126) {
+              if (acc.length < 4) break
+              len = acc.readUInt16BE(2)
+              offset = 4
+            } else if (len === 127) {
+              if (acc.length < 10) break
+              len = Number(acc.readBigUInt64BE(2))
+              offset = 10
+            }
+            if (acc.length < offset + len) break
+            const payload = acc.subarray(offset, offset + len).toString('utf8')
+            acc = acc.subarray(offset + len)
+            if (opcode === 0x1) received.push(payload)
+          }
+        })
+        s.on('error', reject)
+      })
+      return { sock, received }
+    }
+
+    // 1. Simulate an open Tarou popup view (role=view) while background SW is asleep (swClients = 0)
+    const viewClient = await connectWsClient('view')
+
+    // openSidePanel must still work unconditionally even though wsClients.size === 1
+    bridge.dispatchContextMenuClick('openSidePanel')
+    expect(closeWindowPanelSpy).toHaveBeenCalledTimes(1)
+    expect(openSidePanel).toHaveBeenCalledTimes(1)
+
+    // openWindowPanel must open WindowPanel directly in host
+    bridge.dispatchContextMenuClick('openWindowPanel')
+    expect(openPopupSpy).toHaveBeenCalledWith('src/views/popup/main.html?WindowPanel77')
+
+    // Non-GBF page must notify user and never open panels
+    bridge.dispatchContextMenuClick('openSidePanel', { pageUrl: 'https://connect.mobage.jp/login' })
+    expect(openSidePanel).toHaveBeenCalledTimes(1)
+    expect(onNotification).toHaveBeenCalledWith({
+      title: '通知',
+      message: '请在游戏页面进行操作',
+    })
+
+    // 2. pushInTargetItem wakes dormant SW and delivers contextMenus.onClicked only to role=sw
+    let swClient: { sock: net.Socket; received: string[] } | null = null
+    const wakeSpy = vi.fn(async () => {
+      swClient = await connectWsClient('sw')
+    })
+    bridge.setWakeExtensionWorker(wakeSpy)
+
+    const imgUrl = 'https://prd-game-a-granbluefantasy.akamaized.net/assets/img/sp/assets/item/article/s/215.jpg'
+    bridge.dispatchContextMenuClick('pushInTargetItem', {
+      srcUrl: imgUrl,
+      pageUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+    })
+
+    await vi.waitFor(() => {
+      expect(wakeSpy).toHaveBeenCalledTimes(1)
+      expect(swClient?.received.length).toBeGreaterThanOrEqual(1)
+    })
+
+    const parsed = JSON.parse(swClient!.received[0]) as {
+      type: string
+      info: { menuItemId: string; srcUrl: string; pageUrl: string }
+      tab: { id: number; url: string }
+    }
+    expect(parsed.type).toBe('contextMenus.onClicked')
+    expect(parsed.info).toEqual({
+      menuItemId: 'pushInTargetItem',
+      srcUrl: imgUrl,
+      pageUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+    })
+    expect(parsed.tab.id).toBe(77)
+    expect(viewClient.received.some((msg) => msg.includes('contextMenus.onClicked'))).toBe(false)
+
+    viewClient.sock.destroy()
+    swClient!.sock.destroy()
   })
 })

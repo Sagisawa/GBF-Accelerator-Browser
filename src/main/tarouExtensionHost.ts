@@ -4,6 +4,8 @@ import type { Extension, Session } from 'electron'
 import type { TarouHostStatus } from '@shared/types'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 
+export const TAROU_SHIM_VERSION = 2
+
 export interface TarouValidationResult {
   valid: boolean
   name: string | null
@@ -14,6 +16,7 @@ export interface TarouValidationResult {
 interface PersistedHostConfig {
   sourceDir: string | null
   enabled: boolean
+  shimVersion?: number
   contextMenus?: TarouContextMenuItem[]
 }
 
@@ -142,11 +145,59 @@ export function buildElectronShimScript(params: {
   const tokenJson = JSON.stringify(params.bridgeToken)
 
   return `(() => {
-  const BRIDGE_PORT = ${params.bridgePort};
-  const BRIDGE_TOKEN = ${tokenJson};
-  const RPC_URL = "http://127.0.0.1:" + BRIDGE_PORT + "/rpc";
-  const WS_URL = "ws://127.0.0.1:" + BRIDGE_PORT + "/ws?token=" + encodeURIComponent(BRIDGE_TOKEN);
-  let cachedGameTabId = ${initialTabJson};
+  const FALLBACK_PORT = ${params.bridgePort};
+  const FALLBACK_TOKEN = ${tokenJson};
+  const FALLBACK_GAME_TAB_ID = ${initialTabJson};
+  const CLIENT_ROLE =
+    typeof ServiceWorkerGlobalScope !== "undefined" && globalThis instanceof ServiceWorkerGlobalScope
+      ? "sw"
+      : "view";
+  let cachedGameTabId = FALLBACK_GAME_TAB_ID;
+  let tabIdSyncedFromEvent = false;
+  let bridgeCfg = null;
+  let bridgeCfgPromise = null;
+
+  const parseBridgeConfig = (raw) => {
+    const port = raw && typeof raw.port === "number" && raw.port > 0 ? raw.port : FALLBACK_PORT;
+    const token = raw && typeof raw.token === "string" && raw.token ? raw.token : FALLBACK_TOKEN;
+    const initialGameTabId =
+      raw && typeof raw.initialGameTabId === "number" && raw.initialGameTabId > 0
+        ? raw.initialGameTabId
+        : FALLBACK_GAME_TAB_ID;
+    return { port, token, initialGameTabId };
+  };
+
+  const loadBridgeConfig = async (force = false) => {
+    if (!force && bridgeCfg) return bridgeCfg;
+    if (!force && bridgeCfgPromise) return bridgeCfgPromise;
+    const p = (async () => {
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getURL === "function") {
+          const cfgUrl = chrome.runtime.getURL("bridge-config.json") + "?t=" + Date.now();
+          const resp = await fetch(cfgUrl, { cache: "no-store" });
+          if (resp && resp.ok) {
+            const parsed = parseBridgeConfig(await resp.json());
+            bridgeCfg = parsed;
+            if (!tabIdSyncedFromEvent && parsed.initialGameTabId) {
+              cachedGameTabId = parsed.initialGameTabId;
+            }
+            return parsed;
+          }
+        }
+      } catch {}
+      const fallback = {
+        port: FALLBACK_PORT,
+        token: FALLBACK_TOKEN,
+        initialGameTabId: FALLBACK_GAME_TAB_ID,
+      };
+      if (!bridgeCfg) bridgeCfg = fallback;
+      return bridgeCfg;
+    })().finally(() => {
+      if (bridgeCfgPromise === p) bridgeCfgPromise = null;
+    });
+    bridgeCfgPromise = p;
+    return p;
+  };
 
   const makeEvent = () => {
     const listeners = new Set();
@@ -172,14 +223,29 @@ export function buildElectronShimScript(params: {
 
   const rpc = async (method, ...args) => {
     const senderHref = typeof globalThis.location !== "undefined" ? globalThis.location.href : "";
-    const resp = await fetch(RPC_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Bridge-Token": BRIDGE_TOKEN,
-      },
-      body: JSON.stringify({ method, args, senderHref }),
-    });
+    const postRpc = async (cfg) =>
+      fetch("http://127.0.0.1:" + cfg.port + "/rpc", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Bridge-Token": cfg.token,
+        },
+        body: JSON.stringify({ method, args, senderHref }),
+      });
+
+    let cfg = await loadBridgeConfig(false);
+    let resp;
+    try {
+      resp = await postRpc(cfg);
+      if (resp.status === 401) {
+        cfg = await loadBridgeConfig(true);
+        resp = await postRpc(cfg);
+      }
+    } catch {
+      cfg = await loadBridgeConfig(true);
+      resp = await postRpc(cfg);
+    }
+
     const data = await resp.json();
     if (!data || !data.ok) {
       throw new Error((data && data.error) || ("Bridge RPC failed: " + method));
@@ -230,6 +296,7 @@ export function buildElectronShimScript(params: {
       const origAdd = chrome.runtime.onConnect.addListener.bind(chrome.runtime.onConnect);
       setProp(chrome.runtime.onConnect, "addListener", (fn) => {
         return origAdd((port) => {
+          if (port && port.name === "__tarou_host_wakeup__") return;
           try {
             if (port && (!port.sender || !port.sender.tab)) {
               const prevSender = port.sender || {};
@@ -340,12 +407,20 @@ export function buildElectronShimScript(params: {
 
   // Connect WS event channel only in background SW and extension UI pages (not content script if injected there)
   if (typeof WebSocket === "function") {
-    const connectWs = () => {
+    const connectWs = async () => {
       let ws;
       try {
-        ws = new WebSocket(WS_URL);
+        const cfg = await loadBridgeConfig(true);
+        const wsUrl =
+          "ws://127.0.0.1:" +
+          cfg.port +
+          "/ws?token=" +
+          encodeURIComponent(cfg.token) +
+          "&role=" +
+          CLIENT_ROLE;
+        ws = new WebSocket(wsUrl);
       } catch {
-        setTimeout(connectWs, 2000);
+        setTimeout(() => { void connectWs(); }, 2000);
         return;
       }
       ws.addEventListener("message", (ev) => {
@@ -358,7 +433,10 @@ export function buildElectronShimScript(params: {
           } else if (msg.type === "debugger.onDetach") {
             dbgOnDetach._emit(msg.source, msg.reason);
           } else if (msg.type === "tabs.onUpdated") {
-            if (msg.tab && msg.tab.id) cachedGameTabId = msg.tab.id;
+            if (msg.tab && msg.tab.id) {
+              cachedGameTabId = msg.tab.id;
+              tabIdSyncedFromEvent = true;
+            }
             tabUpdated._emit(msg.tabId, msg.changeInfo, msg.tab);
           } else if (msg.type === "tabs.onRemoved") {
             tabRemoved._emit(msg.tabId, {});
@@ -372,13 +450,13 @@ export function buildElectronShimScript(params: {
         } catch {}
       });
       ws.addEventListener("close", () => {
-        setTimeout(connectWs, 1500);
+        setTimeout(() => { void connectWs(); }, 1500);
       });
       ws.addEventListener("error", () => {
         try { ws.close(); } catch {}
       });
     };
-    connectWs();
+    void connectWs();
   }
 })();
 `
@@ -439,6 +517,31 @@ export function stageTarouExtension(options: {
     path.join(options.stagedDir, 'background_orig.js'),
   )
   fs.writeFileSync(
+    path.join(options.stagedDir, 'bridge-config.json'),
+    JSON.stringify({
+      port: options.bridgePort,
+      token: options.bridgeToken,
+      initialGameTabId: options.initialGameTabId,
+    }),
+    'utf8',
+  )
+  fs.writeFileSync(
+    path.join(options.stagedDir, 'host-wakeup.js'),
+    [
+      'try {',
+      '  const p = chrome.runtime.connect({ name: "__tarou_host_wakeup__" });',
+      '  setTimeout(() => { try { p.disconnect(); } catch {} }, 400);',
+      '} catch {}',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  fs.writeFileSync(
+    path.join(options.stagedDir, 'host-wakeup.html'),
+    '<!doctype html><html><head><meta charset="utf-8"><script src="/host-wakeup.js"></script></head><body></body></html>\n',
+    'utf8',
+  )
+  fs.writeFileSync(
     path.join(options.stagedDir, 'electron_shim.js'),
     buildElectronShimScript({
       bridgePort: options.bridgePort,
@@ -496,6 +599,7 @@ export class TarouExtensionHost {
   private readonly bridge: ExtensionHostBridge
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
+  private wakePromise: Promise<void> | null = null
   private config: PersistedHostConfig = { sourceDir: null, enabled: true }
   private status: TarouHostStatus = {
     enabled: true,
@@ -591,6 +695,7 @@ export class TarouExtensionHost {
       }
       this.loadedExtension = null
     }
+    this.bridge.setWakeExtensionWorker(null)
     this.bridge.closeAllPopups()
     this.bridge.clearExtensionRegistrationState()
     this.bridge.setExtensionMeta(null)
@@ -644,11 +749,25 @@ export class TarouExtensionHost {
         initialGameTabId,
       })
 
-      const ext = await this.gameSession.loadExtension(staged.stagedDir, {
+      let ext = await this.gameSession.loadExtension(staged.stagedDir, {
         allowFileAccess: true,
       })
+      if (this.config.shimVersion !== TAROU_SHIM_VERSION) {
+        // Purge legacy Service Worker ScriptCache holding hardcoded port/token while keeping chrome.storage.local intact
+        try {
+          this.gameSession.removeExtension(ext.id)
+        } catch {
+          // Ignore removal error during one-time shim migration
+        }
+        ext = await this.gameSession.loadExtension(staged.stagedDir, {
+          allowFileAccess: true,
+        })
+        this.config.shimVersion = TAROU_SHIM_VERSION
+        this.saveConfig()
+      }
       this.loadedExtension = ext
       this.bridge.setExtensionMeta(ext.url)
+      this.bridge.setWakeExtensionWorker(() => this.wakeServiceWorker())
 
       const sidePanelUrl = `${ext.url}src/views/sidePanel/main.html`
       this.status = {
@@ -676,6 +795,8 @@ export class TarouExtensionHost {
           }
         }, 700)
       }
+
+      void this.wakeServiceWorker().catch(() => {})
     } catch (err) {
       this.status = {
         enabled: true,
@@ -695,6 +816,45 @@ export class TarouExtensionHost {
     return this.getStatus()
   }
 
+  async wakeServiceWorker(): Promise<void> {
+    if (!this.gameSession || !this.loadedExtension || !this.status.loaded) return
+    if (this.bridge.hasBackgroundWorkerClient()) return
+    if (this.wakePromise) return this.wakePromise
+
+    const session = this.gameSession
+    const wakeupUrl = `${this.loadedExtension.url}host-wakeup.html`
+
+    const p = (async () => {
+      const { BrowserWindow } = require('electron') as typeof import('electron')
+      const wakeWin = new BrowserWindow({
+        show: false,
+        width: 16,
+        height: 16,
+        webPreferences: {
+          session,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      })
+      try {
+        await wakeWin.loadURL(wakeupUrl).catch(() => {})
+        await this.bridge.waitForBackgroundWorkerClient(1500)
+      } finally {
+        if (!wakeWin.isDestroyed()) {
+          wakeWin.destroy()
+        }
+      }
+    })().finally(() => {
+      if (this.wakePromise === p) {
+        this.wakePromise = null
+      }
+    })
+
+    this.wakePromise = p
+    return p
+  }
+
   private loadConfig(): void {
     try {
       if (!fs.existsSync(this.configPath)) return
@@ -704,6 +864,9 @@ export class TarouExtensionHost {
       }
       if (typeof parsed.enabled === 'boolean') {
         this.config.enabled = parsed.enabled
+      }
+      if (typeof parsed.shimVersion === 'number' && Number.isInteger(parsed.shimVersion)) {
+        this.config.shimVersion = parsed.shimVersion
       }
       if (Array.isArray(parsed.contextMenus)) {
         this.config.contextMenus = parsed.contextMenus.filter(

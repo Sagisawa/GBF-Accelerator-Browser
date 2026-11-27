@@ -62,13 +62,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full h-full flex flex-col bg-[#0a101c] overflow-hidden">
+  <div class="w-full h-full flex flex-col bg-canvas overflow-hidden">
     <!-- Integrated 34px Titlebar Toolbar -->
     <TopToolbar />
 
     <div class="flex-1 min-h-0 flex overflow-hidden">
       <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
-      <main class="relative flex-1 h-full flex items-center justify-center bg-[#0a101c] min-w-[320px] p-4">
+      <main class="relative flex-1 h-full flex items-center justify-center bg-canvas min-w-[320px] p-4">
       <!-- Non-invasive gameLoadError recovery banner -->
       <div
         v-if="store.layout.gameLoadError"

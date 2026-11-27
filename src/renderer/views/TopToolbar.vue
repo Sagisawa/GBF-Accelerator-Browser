@@ -53,8 +53,19 @@ function openMoreMenu(event: MouseEvent): void {
 <template>
   <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & Windows titleBarOverlay) -->
   <header
-    class="h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px] gap-1 overflow-hidden select-none"
+    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px] gap-1 overflow-hidden select-none"
   >
+    <div
+      v-if="store.tarouToast"
+      class="pointer-events-none absolute inset-y-1 left-1.5 right-[140px] z-30 flex items-center justify-center"
+    >
+      <div
+        class="liquid-pill px-2.5 py-0.5 rounded-full text-[11px] text-label-primary max-w-full truncate"
+      >
+        <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
+        <span>{{ store.tarouToast.message }}</span>
+      </div>
+    </div>
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
     <nav class="flex items-center gap-0.5 shrink-0">
       <button
