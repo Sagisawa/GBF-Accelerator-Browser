@@ -4,11 +4,12 @@ import {
   Backpack,
   Bug,
   Home,
-  Monitor,
+  ListCollapse,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
-  Smartphone,
   Swords,
   Users,
   Volume2,
@@ -37,11 +38,6 @@ function goBack(): void {
 function reload(): void {
   window.gbfShell.reload()
 }
-
-function toggleAspect(): void {
-  const next = store.layout.aspectMode === 'fill' ? 'mobile' : 'fill'
-  void store.setAspectMode(next)
-}
 </script>
 
 <template>
@@ -54,6 +50,14 @@ function toggleAspect(): void {
         title="GBF Dedicated Browser"
       >
         GBF
+      </div>
+
+      <div
+        v-if="store.tarouToast"
+        class="w-full px-1 py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[9px] leading-tight text-center break-words"
+        :title="`${store.tarouToast.title}: ${store.tarouToast.message}`"
+      >
+        {{ store.tarouToast.message }}
       </div>
 
       <button
@@ -105,32 +109,57 @@ function toggleAspect(): void {
 
       <button
         type="button"
-        class="w-full py-1.5 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+        class="w-full py-1.5 rounded-md flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
         :class="
-          store.layout.aspectMode === 'mobile'
+          store.layout.mobageBarVisible
             ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
         "
-        :title="store.layout.aspectMode === 'mobile' ? '当前：竖屏比例（点击切换铺满）' : '当前：铺满视口（点击切换竖屏）'"
-        @click="toggleAspect"
+        :title="
+          store.layout.mobageBarVisible
+            ? '隐藏 Mobage 左侧栏'
+            : '展开 Mobage 左侧栏（默认已视口裁切隐藏）'
+        "
+        @click="store.toggleMobageBar()"
       >
-        <Smartphone v-if="store.layout.aspectMode === 'mobile'" class="w-4 h-4" />
-        <Monitor v-else class="w-4 h-4" />
+        <PanelLeftClose v-if="store.layout.mobageBarVisible" class="w-4 h-4" />
+        <PanelLeftOpen v-else class="w-4 h-4" />
+        <span class="text-[9px] leading-none">M栏</span>
       </button>
 
       <button
         type="button"
-        class="w-full py-1.5 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+        class="w-full py-1.5 rounded-md flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
+        :class="
+          store.layout.gbfSubmenuVisible
+            ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+        "
+        :title="
+          store.layout.gbfSubmenuVisible
+            ? '隐藏游戏右侧菜单栏'
+            : '展开游戏右侧菜单栏（聊天/设置/四格）'
+        "
+        @click="store.toggleGbfSubmenu()"
+      >
+        <ListCollapse class="w-4 h-4" />
+        <span class="text-[9px] leading-none">子栏</span>
+      </button>
+
+      <button
+        type="button"
+        class="w-full py-1.5 rounded-md flex flex-col items-center gap-0.5 transition-colors cursor-pointer"
         :class="
           !store.layout.rightCollapsed
             ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
             : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
         "
-        :title="store.layout.rightCollapsed ? '展开右侧栏' : '收起右侧栏'"
+        :title="store.layout.rightCollapsed ? '展开太郎/加速侧栏' : '收起太郎/加速侧栏'"
         @click="store.toggleRightCollapse()"
       >
         <PanelRightOpen v-if="store.layout.rightCollapsed" class="w-4 h-4" />
         <PanelRightClose v-else class="w-4 h-4" />
+        <span class="text-[9px] leading-none">太郎</span>
       </button>
 
       <button

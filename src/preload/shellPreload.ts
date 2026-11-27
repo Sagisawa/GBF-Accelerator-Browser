@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
-  AspectMode,
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
@@ -22,9 +21,10 @@ export interface GbfShellApi {
   getLayoutState(): Promise<LayoutState>
   setRightWidth(width: number): Promise<LayoutState>
   setDragging(dragging: boolean): void
-  setAspectMode(mode: AspectMode): Promise<LayoutState>
   setActiveTab(tab: ActiveRightTab): Promise<LayoutState>
   toggleRightCollapse(): Promise<LayoutState>
+  toggleMobageBar(): Promise<LayoutState>
+  toggleGbfSubmenu(): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   navigate(url: string): void
@@ -39,6 +39,7 @@ export interface GbfShellApi {
   reloadTarou(): Promise<TarouHostStatus>
   openTarouView(target: TarouViewTarget): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
+  onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -57,9 +58,10 @@ const api: GbfShellApi = {
   getLayoutState: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_GET_STATE),
   setRightWidth: (width) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width),
   setDragging: (dragging) => ipcRenderer.send(IPC_CHANNELS.LAYOUT_SET_DRAGGING, dragging),
-  setAspectMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ASPECT_MODE, mode),
   setActiveTab: (tab) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, tab),
   toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
+  toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),
+  toggleGbfSubmenu: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
@@ -74,6 +76,7 @@ const api: GbfShellApi = {
   reloadTarou: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_RELOAD),
   openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
   onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),
+  onTarouNotification: (cb) => subscribe(IPC_CHANNELS.TAROU_NOTIFICATION, cb),
 }
 
 contextBridge.exposeInMainWorld('gbfShell', api)

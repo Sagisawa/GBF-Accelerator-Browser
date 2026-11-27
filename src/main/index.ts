@@ -9,6 +9,10 @@ import { IpcBridge } from './ipc'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import { WindowManager } from './windowManager'
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.gbf.dedicated-browser')
+}
+
 app.commandLine.appendSwitch('silent-debugger-extension-api')
 app.commandLine.appendSwitch(
   'disable-features',
@@ -67,11 +71,25 @@ async function bootstrap(): Promise<void> {
     navigateGame: (url) => windowManager.navigate(url),
     getSidePanelInfo: () => windowManager.getSidePanelInfo(),
     openSidePanel: () => windowManager.openSidePanel(),
+    onWindowPanelOpening: () => windowManager.closeSidePanelForWindowPanel(),
     playAudioInExtension: (audioUrl) => windowManager.playAudioInSidePanel(audioUrl),
     onBadgeChanged: (badgeText) => tarouHost?.setBadgeText(badgeText),
-    onContextMenuItemsChanged: (items) => windowManager.setTarouContextMenuItems(items),
+    onContextMenuItemsChanged: (items) => {
+      windowManager.setTarouContextMenuItems(items)
+      tarouHost?.saveContextMenuItems(items)
+    },
+    onNotification: (payload) => {
+      const mainWin = windowManager.getMainWindow()
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.webContents.send(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+      }
+    },
   })
   await extensionBridge.start()
+
+  windowManager.setOnBeforeSidePanelExpand(() => {
+    extensionBridge?.closeWindowPanelPopups()
+  })
 
   tarouHost = new TarouExtensionHost({
     userDataDir,

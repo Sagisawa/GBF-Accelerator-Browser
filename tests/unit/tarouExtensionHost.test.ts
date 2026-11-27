@@ -257,4 +257,45 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(parsed.type).toBe('debugger.onEvent')
     expect(parsed.params.response.payloadData).toBe('42["raid",{"ok":true}]')
   })
+
+  it('registers, clears, and restores contextMenus items cleanly', async () => {
+    const snapshots: Array<Array<{ id: string; title: string; contexts: string[] }>> = []
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 9, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      onContextMenuItemsChanged: (items) => snapshots.push(items),
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'contextMenus.create',
+        args: [{ id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] }],
+      }),
+    })
+    expect(bridge.getContextMenuItems()).toEqual([
+      { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
+    ])
+
+    const saved = bridge.getContextMenuItems()
+    bridge.clearExtensionRegistrationState()
+    expect(bridge.getContextMenuItems()).toEqual([])
+
+    bridge.restoreContextMenuItems(saved)
+    expect(bridge.getContextMenuItems()).toEqual([
+      { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
+    ])
+    expect(snapshots.at(-1)).toEqual([
+      { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
+    ])
+  })
 })

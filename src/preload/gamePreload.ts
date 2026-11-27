@@ -1,5 +1,307 @@
+import { ipcRenderer } from 'electron'
+import type { GamePageMetrics } from '@shared/types'
+
+// Keep sandboxed preload strictly self-contained (zero cross-file runtime imports / chunks)
+const GAME_METRICS_CHANNEL = 'game:metricsChanged'
+
 /**
- * Intentionally empty preload for the dedicated game WebContentsView.
- * Keeps the page context isolated with zero DOM script or window injections.
+ * Strictly read-only, isolated-world geometry observer for GBF & Mobage layout containers.
+ * Measures rendered DIP bounding boxes (compatible with mobage-menubar slide-menu and CSS zoom)
+ * without mutating DOM nodes, styles, classes, or Main World globals.
  */
-export {}
+;(function initReadOnlyGeometryObserver(): void {
+  const host = window.location?.hostname?.toLowerCase() ?? ''
+  const protocol = window.location?.protocol ?? ''
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    return
+  }
+  const isTargetDomain =
+    host.endsWith('granbluefantasy.jp') || host.endsWith('mbga.jp') || host.endsWith('mobage.jp')
+  if (!isTargetDomain) {
+    return
+  }
+
+  let lastSerialized = ''
+  let scheduled = false
+  let bodyObserverAttached = false
+  let headObserverAttached = false
+  let bootstrapObserver: MutationObserver | null = null
+  const observedAttrNodes = new WeakSet<Element>()
+  const observedResizeNodes = new WeakSet<Element>()
+  const activeObservers: MutationObserver[] = []
+  const activeResizeObservers: ResizeObserver[] = []
+  let settleTimers: number[] = []
+
+  function parseZoomValue(el: Element | null): number {
+    if (!el) return 1
+    const inlineZoom = (el as HTMLElement).style?.zoom
+    const raw = inlineZoom || window.getComputedStyle(el).zoom
+    const parsed = Number.parseFloat(raw)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+  }
+
+  function detectModalOverlay(container: Element | null, leftOffsetPx: number): boolean {
+    if (document.querySelector('.__mobage_popup_wrapper') !== null) {
+      return true
+    }
+    const body = document.body
+    if (!body) return false
+    for (let i = 0; i < body.children.length; i++) {
+      const child = body.children[i]
+      if (
+        !child ||
+        child === container ||
+        (container && child.contains(container)) ||
+        child.tagName === 'SCRIPT' ||
+        child.tagName === 'LINK' ||
+        child.tagName === 'STYLE'
+      ) {
+        continue
+      }
+      const iframe = child.tagName === 'IFRAME' ? child : child.querySelector('iframe')
+      if (!iframe) continue
+      const childStyle = window.getComputedStyle(child)
+      if (childStyle.display === 'none' || childStyle.visibility === 'hidden') {
+        continue
+      }
+      const rect = iframe.getBoundingClientRect()
+      // Exclude Mobage's narrow left sidebar if rendered via an iframe
+      if (rect.left < leftOffsetPx && rect.width <= 80) {
+        continue
+      }
+      if (rect.width > 120 && rect.height > 120) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function readMetrics(): GamePageMetrics {
+    const container =
+      document.getElementById('mobage-game-container') ??
+      document.getElementById('gree-game-container')
+    const wrapper = document.getElementById('wrapper')
+    const hasGameColumn = Boolean(container || wrapper)
+
+    let zoom = 1
+    if (container) {
+      zoom = parseZoomValue(container)
+    } else if (document.documentElement) {
+      zoom = parseZoomValue(document.documentElement)
+    }
+
+    let leftOffsetPx = 0
+    let gameWidthPx = 0
+    const columnCandidates = [
+      wrapper,
+      document.getElementById('ready'),
+      document.getElementById('loading'),
+    ]
+    let matchedColRect: DOMRect | null = null
+    for (const candidate of columnCandidates) {
+      if (!candidate) continue
+      const rect = candidate.getBoundingClientRect()
+      if (rect.width > 0) {
+        matchedColRect = rect
+        break
+      }
+    }
+
+    if (matchedColRect) {
+      leftOffsetPx = Math.max(0, Math.round(matchedColRect.left + window.scrollX))
+      gameWidthPx = Math.round(matchedColRect.width)
+    } else if (container) {
+      const cRect = container.getBoundingClientRect()
+      if (cRect.width > 0 || cRect.left > 0) {
+        leftOffsetPx = Math.max(0, Math.round(cRect.left + window.scrollX))
+      }
+      gameWidthPx = Math.round(320 * zoom)
+    }
+
+    const hasMobageBar = leftOffsetPx > 0
+    const submenu = document.getElementById('submenu')
+    const hasSubmenu = Boolean(submenu && window.getComputedStyle(submenu).display !== 'none')
+    const submenuOpen = Boolean(hasSubmenu && submenu?.classList.contains('open'))
+
+    let submenuWidthPx = 0
+    if (hasSubmenu && submenu) {
+      const gameRight = leftOffsetPx + gameWidthPx
+      if (submenuOpen) {
+        const sRect = submenu.getBoundingClientRect()
+        const measured = sRect.width > 0 ? Math.round(sRect.right + window.scrollX - gameRight) : 0
+        submenuWidthPx = measured > 0 ? measured : Math.round(384 * zoom)
+      } else {
+        const navi = document.getElementById('cnt-submenu-navi-vertical')
+        const nRect = navi?.getBoundingClientRect()
+        const measured =
+          nRect && nRect.width > 0 ? Math.round(nRect.right + window.scrollX - gameRight) : 0
+        submenuWidthPx = measured > 0 ? measured : Math.round(64 * zoom)
+      }
+    }
+
+    const hasModalOverlay = hasGameColumn ? detectModalOverlay(container, leftOffsetPx) : false
+
+    return {
+      hasGameColumn,
+      hasMobageBar,
+      leftOffsetPx,
+      gameWidthPx,
+      hasSubmenu,
+      submenuOpen,
+      submenuWidthPx,
+      hasModalOverlay,
+      zoom,
+    }
+  }
+
+  function emitIfChanged(): void {
+    const metrics = readMetrics()
+    const serialized = JSON.stringify(metrics)
+    if (serialized === lastSerialized) return
+    lastSerialized = serialized
+    ipcRenderer.send(GAME_METRICS_CHANNEL, metrics)
+  }
+
+  function scheduleSync(): void {
+    attachTargetedObservers()
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      attachTargetedObservers()
+      emitIfChanged()
+    })
+  }
+
+  function observeAttributesOnce(el: Element | null): void {
+    if (!el || observedAttrNodes.has(el)) return
+    observedAttrNodes.add(el)
+    const obs = new MutationObserver(() => scheduleSync())
+    obs.observe(el, { attributes: true, attributeFilter: ['class', 'style'] })
+    activeObservers.push(obs)
+  }
+
+  function observeResizeOnce(el: Element | null): void {
+    if (!el || observedResizeNodes.has(el) || typeof ResizeObserver !== 'function') return
+    observedResizeNodes.add(el)
+    const ro = new ResizeObserver(() => scheduleSync())
+    ro.observe(el)
+    activeResizeObservers.push(ro)
+  }
+
+  function ensureBootstrapObserver(): void {
+    if (bootstrapObserver || !document.documentElement) return
+    const container =
+      document.getElementById('mobage-game-container') ??
+      document.getElementById('gree-game-container')
+    const submenu = document.getElementById('submenu')
+    if (container && submenu) return
+    bootstrapObserver = new MutationObserver(() => scheduleSync())
+    bootstrapObserver.observe(document.documentElement, { childList: true, subtree: true })
+  }
+
+  function attachTargetedObservers(): void {
+    if (!bodyObserverAttached && document.body) {
+      bodyObserverAttached = true
+      const bodyObs = new MutationObserver(() => scheduleSync())
+      bodyObs.observe(document.body, {
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'style'],
+      })
+      activeObservers.push(bodyObs)
+    }
+
+    if (!headObserverAttached && document.head) {
+      headObserverAttached = true
+      const headObs = new MutationObserver(() => scheduleSync())
+      headObs.observe(document.head, { childList: true })
+      activeObservers.push(headObs)
+    }
+
+    const container =
+      document.getElementById('mobage-game-container') ??
+      document.getElementById('gree-game-container')
+    const wrapper = document.getElementById('wrapper')
+
+    let cur: Element | null = wrapper ?? container ?? document.documentElement
+    while (cur) {
+      observeAttributesOnce(cur)
+      cur = cur.parentElement
+    }
+
+    observeResizeOnce(container)
+    observeResizeOnce(wrapper)
+
+    const submenu = document.getElementById('submenu')
+    if (submenu) {
+      observeAttributesOnce(submenu)
+      observeResizeOnce(submenu)
+    }
+    observeAttributesOnce(document.getElementById('cnt-submenu-navi-vertical'))
+
+    if (container && submenu) {
+      if (bootstrapObserver) {
+        bootstrapObserver.disconnect()
+        bootstrapObserver = null
+      }
+    } else {
+      ensureBootstrapObserver()
+    }
+  }
+
+  function clearSettleTimers(): void {
+    for (const id of settleTimers) {
+      window.clearTimeout(id)
+    }
+    settleTimers = []
+  }
+
+  function runSettleChecks(): void {
+    clearSettleTimers()
+    for (const delay of [60, 180, 400, 900, 2000]) {
+      const id = window.setTimeout(() => scheduleSync(), delay)
+      settleTimers.push(id)
+    }
+  }
+
+  function onMotionEnd(event: Event): void {
+    const wrapper = document.getElementById('wrapper')
+    if (wrapper && event.target instanceof Node && wrapper.contains(event.target) && event.target !== wrapper) {
+      return
+    }
+    scheduleSync()
+  }
+
+  document.addEventListener('transitionend', onMotionEnd, { capture: true, passive: true })
+  document.addEventListener('animationend', onMotionEnd, { capture: true, passive: true })
+
+  ensureBootstrapObserver()
+
+  document.addEventListener('DOMContentLoaded', () => {
+    attachTargetedObservers()
+    emitIfChanged()
+    runSettleChecks()
+  })
+  window.addEventListener('load', () => {
+    attachTargetedObservers()
+    emitIfChanged()
+    runSettleChecks()
+    window.setTimeout(() => {
+      if (bootstrapObserver) {
+        bootstrapObserver.disconnect()
+        bootstrapObserver = null
+      }
+      scheduleSync()
+    }, 3000)
+  })
+  window.addEventListener('hashchange', () => {
+    runSettleChecks()
+  })
+  window.addEventListener('resize', () => {
+    scheduleSync()
+  })
+
+  scheduleSync()
+  runSettleChecks()
+})()

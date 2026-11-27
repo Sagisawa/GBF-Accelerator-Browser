@@ -50,12 +50,19 @@ onBeforeUnmount(() => {
     <LeftSidebar />
 
     <!-- Center Slot: Occupied by native WebContentsView; shown only while dragging splitter -->
-    <main class="flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px]">
+    <main class="relative flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px]">
       <div
         v-if="store.isDraggingSplitter"
         class="text-xs text-slate-400 border border-slate-700/80 bg-slate-900/90 rounded-lg px-4 py-2"
       >
         正在调整侧边栏宽度 ({{ dragWidth }}px)...
+      </div>
+      <div
+        v-if="store.tarouToast"
+        class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-md bg-slate-900/95 border border-sky-500/40 text-xs text-slate-100 shadow-lg whitespace-nowrap"
+      >
+        <span class="text-sky-300 font-medium">{{ store.tarouToast.title }}：</span>
+        <span>{{ store.tarouToast.message }}</span>
       </div>
     </main>
 
@@ -71,13 +78,16 @@ onBeforeUnmount(() => {
     <aside
       v-if="!store.layout.rightCollapsed"
       class="shrink-0 h-full bg-[#0f1623] border-l border-slate-800 flex flex-col overflow-hidden"
-      :style="{ width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px` }"
+      :style="{
+        width: `${store.isDraggingSplitter ? dragWidth : store.layout.rightWidth}px`,
+        maxWidth: 'calc(100vw - 382px)',
+      }"
     >
       <header class="shrink-0 h-10 border-b border-slate-800 flex items-center justify-between px-2 gap-1 bg-[#111827]">
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1 min-w-0">
           <button
             type="button"
-            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
             :class="
               store.layout.activeTab === 'tarou'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -96,7 +106,7 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer"
+            class="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'accelerator'
                 ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
@@ -106,6 +116,14 @@ onBeforeUnmount(() => {
           >
             加速与插件
           </button>
+
+          <span
+            v-if="store.tarouToast"
+            class="ml-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-emerald-200 truncate"
+            :title="`${store.tarouToast.title}: ${store.tarouToast.message}`"
+          >
+            {{ store.tarouToast.message }}
+          </span>
         </div>
 
         <div

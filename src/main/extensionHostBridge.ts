@@ -18,9 +18,11 @@ export interface BridgeHostAdapter {
   navigateGame(url: string): void
   getSidePanelInfo(): { mounted: boolean; url: string | null }
   openSidePanel(): void
+  onWindowPanelOpening?(): void
   playAudioInExtension(audioUrl: string): void
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
+  onNotification?(payload: { title: string; message: string }): void
 }
 
 interface PopupWindowEntry {
@@ -195,12 +197,52 @@ export class ExtensionHostBridge {
     this.popupWindows.clear()
   }
 
+  private isWindowPanelPopup(entry: PopupWindowEntry): boolean {
+    if (entry.win.isDestroyed()) return false
+    const liveUrl = entry.win.webContents.getURL() || ''
+    return (
+      entry.metaUrl.includes('WindowPanel') ||
+      liveUrl.includes('WindowPanel') ||
+      liveUrl.includes('src/views/sidePanel/main.html')
+    )
+  }
+
+  hasOpenWindowPanelPopup(): boolean {
+    for (const entry of this.popupWindows.values()) {
+      if (this.isWindowPanelPopup(entry)) return true
+    }
+    return false
+  }
+
+  closeWindowPanelPopups(): void {
+    for (const [id, entry] of Array.from(this.popupWindows.entries())) {
+      if (this.isWindowPanelPopup(entry)) {
+        entry.win.close()
+        this.popupWindows.delete(id)
+      }
+    }
+  }
+
   clearExtensionRegistrationState(): void {
     this.menuItems.clear()
     this.badgeText = ''
     this.logicalDebuggerAttached = false
     this.adapter.onContextMenuItemsChanged?.([])
     this.adapter.onBadgeChanged?.('')
+  }
+
+  restoreContextMenuItems(items: TarouContextMenuItem[]): void {
+    this.menuItems.clear()
+    for (const item of items) {
+      if (item && typeof item.id === 'string' && typeof item.title === 'string') {
+        this.menuItems.set(item.id, {
+          id: item.id,
+          title: item.title,
+          contexts: Array.isArray(item.contexts) && item.contexts.length > 0 ? item.contexts : ['all'],
+        })
+      }
+    }
+    this.adapter.onContextMenuItemsChanged?.(this.getContextMenuItems())
   }
 
   attachToGameWebContents(wc: WebContents): void {
@@ -249,6 +291,11 @@ export class ExtensionHostBridge {
   }
 
   dispatchContextMenuClick(menuItemId: string, extra?: { srcUrl?: string; pageUrl?: string }): void {
+    if (menuItemId === 'openSidePanel' && this.wsClients.size === 0) {
+      this.closeWindowPanelPopups()
+      this.adapter.openSidePanel()
+      return
+    }
     const gameTab = this.adapter.getGameTabInfo()
     this.broadcastEvent({
       type: 'contextMenus.onClicked',
@@ -279,6 +326,9 @@ export class ExtensionHostBridge {
         : `${this.extBaseUrl}${normalizedPath}`
 
     const key = this.extractPopupKey(fullUrl)
+    if (key.includes('WindowPanel')) {
+      this.adapter.onWindowPanelOpening?.()
+    }
     const size = this.getPopupDefaultBounds(key)
 
     // Reuse existing popup if same key (e.g. WindowPanel or ArtifactBox)
@@ -533,7 +583,7 @@ export class ExtensionHostBridge {
       case 'runtime.getContexts': {
         const contexts: Array<Record<string, unknown>> = []
         const side = this.adapter.getSidePanelInfo()
-        if (side.mounted && side.url) {
+        if (side.mounted && side.url && !this.hasOpenWindowPanelPopup()) {
           contexts.push({
             contextType: 'SIDE_PANEL',
             contextId: 'tarou-side-panel',
@@ -689,6 +739,7 @@ export class ExtensionHostBridge {
       }
 
       case 'sidePanel.open': {
+        this.closeWindowPanelPopups()
         this.adapter.openSidePanel()
         return undefined
       }
@@ -818,12 +869,16 @@ export class ExtensionHostBridge {
           | { title?: string; message?: string; silent?: boolean }
           | undefined
         const notifId = typeof args[0] === 'string' ? args[0] : `tarou-${Date.now()}`
-        if (Notification.isSupported() && opts?.message) {
-          new Notification({
-            title: opts.title || 'Tarou',
-            body: opts.message,
-            silent: Boolean(opts.silent),
-          }).show()
+        if (opts?.message) {
+          const title = opts.title || 'Tarou'
+          this.adapter.onNotification?.({ title, message: opts.message })
+          if (Notification.isSupported()) {
+            new Notification({
+              title,
+              body: opts.message,
+              silent: Boolean(opts.silent),
+            }).show()
+          }
         }
         return notifId
       }
@@ -874,6 +929,9 @@ export class ExtensionHostBridge {
         : `${this.extBaseUrl}${normalizedPath}`
 
     const key = this.extractPopupKey(fullUrl)
+    if (key.includes('WindowPanel')) {
+      this.adapter.onWindowPanelOpening?.()
+    }
     const defaults = this.getPopupDefaultBounds(key)
     const width = opts.width ?? defaults.width
     const height = opts.height ?? defaults.height

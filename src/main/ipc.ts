@@ -2,7 +2,6 @@ import { dialog, ipcMain } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
-  AspectMode,
   EngineControlRequest,
   EngineControlResponse,
   TarouViewTarget,
@@ -104,15 +103,23 @@ export class IpcBridge {
     ipcMain.on(IPC_CHANNELS.LAYOUT_SET_DRAGGING, (_e, dragging: boolean) =>
       this.windowManager.setDragging(Boolean(dragging)),
     )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ASPECT_MODE, (_e, mode: AspectMode) =>
-      this.windowManager.setAspectMode(mode),
-    )
     ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (_e, tab: ActiveRightTab) =>
       this.windowManager.setActiveTab(tab),
     )
     ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, () =>
       this.windowManager.toggleRightCollapse(),
     )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, () =>
+      this.windowManager.toggleMobageBar(),
+    )
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, () =>
+      this.windowManager.toggleGbfSubmenu(),
+    )
+    ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
+      if (event.sender === this.windowManager.getAliveGameWebContents()) {
+        this.windowManager.updateGameMetrics(rawMetrics)
+      }
+    })
     ipcMain.on(IPC_CHANNELS.NAV_GO, (_e, url: string) => this.windowManager.navigate(url))
     ipcMain.on(IPC_CHANNELS.NAV_BACK, () => this.windowManager.goBack())
     ipcMain.on(IPC_CHANNELS.NAV_RELOAD, () => this.windowManager.reload())

@@ -1,0 +1,32 @@
+# GBF Dedicated Browser 核心规范 (AGENTS.md)
+
+> **优先级**: **P0 安全与页面零侵入 > P1 极致速度与低延迟 > P2 反向克制**。违反 P0 或测试诚信法则必须立即回滚。
+
+## 定位与分支边界
+- **架构**: Electron 34 (Chromium 132) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
+- **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；净室战斗/掉落原型已冻结在 `archive/clean-room-phase2`，未经明确指示严禁混回 `main`。
+
+## P0 安全与页面零侵入（第一优先级）
+- **主世界 DOM/CSS/全局零篡改**: GBF 开启 Datadog RUM Session Replay、`/rest/error/js` 与 `/ob/r` 心跳。严禁向 `gameView` 注入 `<style>`/`<script>`、改写任何元素 `style`/`class` 或增删节点；`gamePreload.ts` 保持 `contextIsolation: true, nodeIntegration: false, sandbox: true`，严禁 `contextBridge.exposeInMainWorld` 或挂载全局变量。扩展脚本执行（如 Tarou 提示音）仅限 `tarouSidePanelView`。
+- **零自动化与零合成输入**: 严禁对 `gameView` 调用 `sendInputEvent`、CDP `Input.dispatch*` 或脚本触发 `.click()`/连发/自动战斗宏，所有交互必须来自用户真实硬件输入。
+- **宿主合成器裁切与宽度不变量**: 隐藏 Mobage 左栏 (`64px`)、GBF 右侧 `#submenu` 及黑边，必须且只能通过父容器 `gameClipView` (`View`) 偏移裁切 (`gameViewport.ts`)；`gameView.width` 仅随主窗口 `contentWidth` (`Math.max(785, contentWidth)`) 变化，切换侧栏或拖拽分割线时严禁改动，避免触发 GBF `onresize` 整页重载 (`resizeCount === 0`)。检测到大模态弹窗或非游戏域时自动放宽裁切。
+- **标准 Chrome 会话与透明代理**: UA 仅剥离 `Electron/...` 后缀并保留真实 Chromium 主次版本，禁止跨代伪造或随机轮换。`/ob/r`、`/rest/error/js` 与 Datadog RUM 100% 透传；`onHeadersReceived` 仅限 `https://*.mobage.jp/*` 剥离 `USE_CHIPS`/`; Partitioned`，严禁修改 `*.granbluefantasy.jp` 请求/响应头、Cookie 或正文（网络转发同步遵守 `d:\gbf_proxy\go-Accelerator\AGENTS.md`）。
+- **CA 钉扎、本地鉴权与只读源目录**: `certVerifier.ts` 仅对 `isGBFMitmDomain` 放行经 `X509Certificate` 校验的本地 CA，非 MITM/WS 交还系统链 (`-3`)，异常一律拒绝 (`-2`)，严禁 `ignore-certificate-errors`。`ExtensionHostBridge` 仅绑 `127.0.0.1:0` 且强校验 24B 随机 Token，IPC 必检 `event.sender === gameView.webContents`。严禁修改用户 Tarou 源目录（如 `D:\Chrome-Extension-Tarou`），清理暂存目录前必须先调用 `cleanStagedDirectorySafely` 解绑 `assets` Junction。
+
+## P1 极致速度与低延迟（第二优先级）
+- **热路径零中间层**: `persist:gbf-game` 直连 Go 数据面（RAM SLRU + 磁盘缓存 + HTTP/2 多路复用），`proxyBypassRules` 保留 `'127.0.0.1;localhost;<local>'`，严禁在 Node 层二次代理、缓冲或阻塞落盘。
+- **引擎毫秒级附着**: 优先 `attached` 复用本地运行中 Go 引擎（退出时不误杀）；自启动 `spawned` 必设 `clean_zombies: false, auto_system_proxy: false, auto_start: false` 并使用 `-nogui -watch-stdin`。
+- **战斗帧零抢占**: `gamePreload.ts` 仅在捕获 `#mobage-game-container` 与 `#submenu` 前短暂使用启动期观察器，命中或超时后立即 `disconnect()`，稳态严禁 `subtree: true`，并用 `queueMicrotask` 合批。CDP (`1.3`) 仅开带上限的 `Network.enable` (`16MB/4MB/64KB`)，严禁开 `DOM`/`CSS`/`Screencast` 或高频 `Runtime.evaluate`。
+- **渲染隔离与有界内存**: 拖拽分割线通过 `setDragging(true)` 避免逐帧重排；SSE 日志队列上限 `<= 150`。
+- **Sandboxed Preload 单文件铁律**: `sandbox: true` 禁止 `require('./chunks/...')`，`src/preload/*.ts` 严禁产生跨入口共享 chunk，构建后须核查 `out/preload/` 无 `chunks/`。
+
+## P2 反向克制与表述边界
+- **严禁多余“防检测”补丁**: 禁止 Hook `navigator.webdriver`、`plugins`、Canvas/WebGL/Audio 指纹、`Function.prototype.toString`，禁止在浏览器层改写 TLS/Header 顺序或注入人工操作延迟（保持原生 Chromium 最干净），禁止重复实现 Tarou 已有功能。
+- **表述红线**: 严禁宣称“100% 不封号”、“绝对不可检测”或营销夸张词；严格区分 `Implemented` / `Automated Verified` / `Live Verified`，不编造未实测结果。
+
+## 测试、校验与提交规范
+- **测试诚信**: 严禁删改、跳过或放宽测试断言来迁就错误实现；修改前先通读真实源码再最小改动。
+- **Windows PowerShell 5.1 校验**（无 `&&`，用 `$LASTEXITCODE` 串联）:
+  `pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
+  改动 `gamePreload.ts` / 视图裁切 / 扩展宿主时，须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针（不留后台进程）；若联动改动 `go-Accelerator`，在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
+- **Commit 与汇报**: Git Commit（Title + Body）100% 英文 Conventional Commits（禁止中文）；用户汇报、Release Notes 与本规范保持客观严谨中文并 `git diff` 自检。

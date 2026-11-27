@@ -2,7 +2,6 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type {
   ActiveRightTab,
-  AspectMode,
   EngineInfo,
   LayoutState,
   LogEntry,
@@ -66,9 +65,10 @@ export const useShellStore = defineStore('shell', () => {
 
   const layout = ref<LayoutState>({
     rightWidth: 400,
-    aspectMode: 'fill',
     activeTab: 'tarou',
     rightCollapsed: false,
+    mobageBarVisible: false,
+    gbfSubmenuVisible: false,
     isMuted: false,
     isDevToolsOpen: false,
     currentUrl: 'https://game.granbluefantasy.jp/',
@@ -89,6 +89,8 @@ export const useShellStore = defineStore('shell', () => {
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
+  const tarouToast = ref<{ title: string; message: string } | null>(null)
+  let toastTimer: number | null = null
 
   const hitRatePercent = computed(() => {
     const req = runtimeStatus.value?.requests
@@ -136,6 +138,14 @@ export const useShellStore = defineStore('shell', () => {
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
       }),
+      api.onTarouNotification((note) => {
+        tarouToast.value = note
+        if (toastTimer !== null) clearTimeout(toastTimer)
+        toastTimer = window.setTimeout(() => {
+          tarouToast.value = null
+          toastTimer = null
+        }, 3500)
+      }),
     )
 
     pollTimer = window.setInterval(() => {
@@ -149,6 +159,10 @@ export const useShellStore = defineStore('shell', () => {
     if (pollTimer !== null) {
       clearInterval(pollTimer)
       pollTimer = null
+    }
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer)
+      toastTimer = null
     }
     initialized = false
   }
@@ -224,16 +238,20 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.setRightWidth(width)
   }
 
-  async function setAspectMode(mode: AspectMode): Promise<void> {
-    layout.value = await window.gbfShell.setAspectMode(mode)
-  }
-
   async function setActiveTab(tab: ActiveRightTab): Promise<void> {
     layout.value = await window.gbfShell.setActiveTab(tab)
   }
 
   async function toggleRightCollapse(): Promise<void> {
     layout.value = await window.gbfShell.toggleRightCollapse()
+  }
+
+  async function toggleMobageBar(): Promise<void> {
+    layout.value = await window.gbfShell.toggleMobageBar()
+  }
+
+  async function toggleGbfSubmenu(): Promise<void> {
+    layout.value = await window.gbfShell.toggleGbfSubmenu()
   }
 
   async function toggleMute(): Promise<void> {
@@ -270,6 +288,7 @@ export const useShellStore = defineStore('shell', () => {
     tarouStatus,
     isDraggingSplitter,
     statusMessage,
+    tarouToast,
     hitRatePercent,
     init,
     dispose,
@@ -278,9 +297,10 @@ export const useShellStore = defineStore('shell', () => {
     pickAndApplyCacheDir,
     detectAndApplyAcgPowerCache,
     setRightWidthAsync,
-    setAspectMode,
     setActiveTab,
     toggleRightCollapse,
+    toggleMobageBar,
+    toggleGbfSubmenu,
     toggleMute,
     toggleDevTools,
     selectTarouDir,

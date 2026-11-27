@@ -19,9 +19,11 @@ export const IPC_CHANNELS = {
   LAYOUT_GET_STATE: 'layout:getState',
   LAYOUT_SET_RIGHT_WIDTH: 'layout:setRightWidth',
   LAYOUT_SET_DRAGGING: 'layout:setDragging',
-  LAYOUT_SET_ASPECT_MODE: 'layout:setAspectMode',
   LAYOUT_SET_ACTIVE_TAB: 'layout:setActiveTab',
   LAYOUT_TOGGLE_RIGHT_COLLAPSE: 'layout:toggleRightCollapse',
+  LAYOUT_TOGGLE_MOBAGE_BAR: 'layout:toggleMobageBar',
+  LAYOUT_TOGGLE_GBF_SUBMENU: 'layout:toggleGbfSubmenu',
+  GAME_METRICS_CHANGED: 'game:metricsChanged',
 
   // Tarou Extension Compatibility Host
   TAROU_GET_STATUS: 'tarou:getStatus',
@@ -30,4 +32,5 @@ export const IPC_CHANNELS = {
   TAROU_RELOAD: 'tarou:reload',
   TAROU_OPEN_VIEW: 'tarou:openView',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
+  TAROU_NOTIFICATION: 'tarou:notification',
 } as const

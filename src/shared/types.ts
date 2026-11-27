@@ -25,14 +25,26 @@ export interface EngineControlResponse<T = unknown> {
   error?: string
 }
 
-export type AspectMode = 'fill' | 'mobile'
 export type ActiveRightTab = 'tarou' | 'accelerator'
+
+export interface GamePageMetrics {
+  hasGameColumn: boolean
+  hasMobageBar: boolean
+  leftOffsetPx: number
+  gameWidthPx: number
+  hasSubmenu: boolean
+  submenuOpen: boolean
+  submenuWidthPx: number
+  hasModalOverlay: boolean
+  zoom: number
+}
 
 export interface LayoutState {
   rightWidth: number
-  aspectMode: AspectMode
   activeTab: ActiveRightTab
   rightCollapsed: boolean
+  mobageBarVisible: boolean
+  gbfSubmenuVisible: boolean
   isMuted: boolean
   isDevToolsOpen: boolean
   currentUrl: string

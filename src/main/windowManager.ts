@@ -2,16 +2,26 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   BrowserWindow,
+  clipboard,
   Menu,
+  screen,
+  View,
   WebContentsView,
   type MenuItemConstructorOptions,
+  type Rectangle,
   type Session,
   type WebContents,
 } from 'electron'
-import type { ActiveRightTab, AspectMode, LayoutState } from '@shared/types'
+import type { ActiveRightTab, GamePageMetrics, LayoutState } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
+import {
+  computeGameViewportLayout,
+  computeWindowFitPlan,
+  DEFAULT_GAME_METRICS,
+  sanitizeGamePageMetrics,
+} from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 
 const LEFT_SIDEBAR_WIDTH = 56
@@ -20,17 +30,18 @@ const RIGHT_HEADER_HEIGHT = 40
 const MIN_RIGHT_WIDTH = 280
 const MAX_RIGHT_WIDTH = 760
 const MIN_CENTER_WIDTH = 320
+const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 const DEFAULT_GAME_URL = 'https://game.granbluefantasy.jp/'
 
 interface PersistedLayout {
   rightWidth: number
-  aspectMode: AspectMode
   activeTab: ActiveRightTab
   rightCollapsed: boolean
 }
 
 export class WindowManager {
   private mainWindow: BrowserWindow | null = null
+  private gameClipView: View | null = null
   private gameView: WebContentsView | null = null
   private tarouSidePanelView: WebContentsView | null = null
   private readonly layoutPath: string
@@ -38,17 +49,26 @@ export class WindowManager {
   private readonly rendererDir: string
 
   private rightWidth = 400
-  private aspectMode: AspectMode = 'fill'
   private activeTab: ActiveRightTab = 'tarou'
   private rightCollapsed = false
+  // Always start with both GBF/Mobage sidebars hidden; toggled on demand from LeftSidebar
+  private mobageBarVisible = false
+  private gbfSubmenuVisible = false
+  private gameMetrics: GamePageMetrics = { ...DEFAULT_GAME_METRICS }
+  private lastClipBounds: Rectangle | null = null
+  private lastGameBounds: Rectangle | null = null
+  private isProgrammaticResize = false
+  private resizeSettleTimer: NodeJS.Timeout | null = null
   private isDragging = false
   private isMuted = false
   private isDevToolsOpen = false
   private currentUrl = DEFAULT_GAME_URL
   private currentTitle = 'Granblue Fantasy'
   private tarouSidePanelUrl: string | null = null
+  private sidePanelSession: Session | null = null
   private tarouContextMenuItems: TarouContextMenuItem[] = []
   private onGameWebContentsCreated?: (wc: WebContents) => void
+  private onBeforeSidePanelExpand?: () => void
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
@@ -63,6 +83,10 @@ export class WindowManager {
 
   setOnGameWebContentsCreated(cb: (wc: WebContents) => void): void {
     this.onGameWebContentsCreated = cb
+  }
+
+  setOnBeforeSidePanelExpand(cb: () => void): void {
+    this.onBeforeSidePanelExpand = cb
   }
 
   setOnContextMenuAction(
@@ -82,9 +106,6 @@ export class WindowManager {
         if (typeof data.rightWidth === 'number') {
           this.rightWidth = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, data.rightWidth))
         }
-        if (data.aspectMode === 'fill' || data.aspectMode === 'mobile') {
-          this.aspectMode = data.aspectMode
-        }
         if (data.activeTab === 'tarou' || data.activeTab === 'accelerator') {
           this.activeTab = data.activeTab
         }
@@ -101,7 +122,6 @@ export class WindowManager {
     try {
       const payload: PersistedLayout = {
         rightWidth: this.rightWidth,
-        aspectMode: this.aspectMode,
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
       }
@@ -139,7 +159,8 @@ export class WindowManager {
 
   getSidePanelInfo(): { mounted: boolean; url: string | null } {
     const wc = this.tarouSidePanelView?.webContents
-    const mounted = Boolean(wc && !wc.isDestroyed() && this.tarouSidePanelUrl)
+    const isVisibleMode = !this.rightCollapsed && this.activeTab === 'tarou'
+    const mounted = Boolean(isVisibleMode && wc && !wc.isDestroyed() && this.tarouSidePanelUrl)
     return {
       mounted,
       url: mounted ? this.tarouSidePanelUrl : null,
@@ -147,8 +168,13 @@ export class WindowManager {
   }
 
   playAudioInSidePanel(audioUrl: string): void {
-    const wc = this.tarouSidePanelView?.webContents
-    if (!wc || wc.isDestroyed()) return
+    const wc =
+      this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()
+        ? this.tarouSidePanelView.webContents
+        : this.mainWindow && !this.mainWindow.isDestroyed()
+          ? this.mainWindow.webContents
+          : null
+    if (!wc || wc.isDestroyed() || this.isMuted) return
     void wc
       .executeJavaScript(`new Audio(${JSON.stringify(audioUrl)}).play().catch(() => {})`)
       .catch(() => {})
@@ -157,9 +183,10 @@ export class WindowManager {
   getLayoutState(): LayoutState {
     return {
       rightWidth: this.rightWidth,
-      aspectMode: this.aspectMode,
       activeTab: this.activeTab,
       rightCollapsed: this.rightCollapsed,
+      mobageBarVisible: this.mobageBarVisible,
+      gbfSubmenuVisible: this.gbfSubmenuVisible,
       isMuted: this.isMuted,
       isDevToolsOpen: this.isDevToolsOpen,
       currentUrl: this.currentUrl,
@@ -172,10 +199,16 @@ export class WindowManager {
   }
 
   createWindows(): { mainWindow: BrowserWindow; gameView: WebContentsView } {
+    const initialContentWidth =
+      LEFT_SIDEBAR_WIDTH +
+      DEFAULT_GAME_COLUMN_ESTIMATE +
+      (this.rightCollapsed ? 0 : SPLITTER_WIDTH + this.rightWidth)
+
     const mainWindow = new BrowserWindow({
-      width: 1480,
+      width: initialContentWidth,
       height: 920,
-      minWidth: 960,
+      useContentSize: true,
+      minWidth: 420,
       minHeight: 640,
       backgroundColor: '#0b0f17',
       title: 'GBF Dedicated Browser',
@@ -190,9 +223,15 @@ export class WindowManager {
 
     this.mainWindow = mainWindow
 
-    mainWindow.on('resize', () => this.updateViewBounds())
+    mainWindow.on('resize', () => this.handleWindowResize())
     mainWindow.on('maximize', () => this.updateViewBounds())
-    mainWindow.on('unmaximize', () => this.updateViewBounds())
+    mainWindow.on('unmaximize', () => this.syncWindowToLayout())
+    mainWindow.on('closed', () => {
+      if (this.resizeSettleTimer) {
+        clearTimeout(this.resizeSettleTimer)
+        this.resizeSettleTimer = null
+      }
+    })
 
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
@@ -209,19 +248,31 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
 
     if (!sidePanelUrl) {
-      this.unmountTarouSidePanel()
+      this.sidePanelSession = null
+      this.unmountTarouSidePanel(false)
       return
     }
+
+    this.tarouSidePanelUrl = sidePanelUrl
+    this.sidePanelSession = gameSession
+
+    // Defer mounting embedded sidePanel WebContentsView while collapsed/on accelerator tab
+    // so floating WindowPanel will not trigger Tarou's "only one sidePanel" guard.
+    if (this.rightCollapsed || this.activeTab !== 'tarou') {
+      this.unmountTarouSidePanel(true)
+      return
+    }
+
+    this.onBeforeSidePanelExpand?.()
 
     if (this.tarouSidePanelView) {
       const wc = this.tarouSidePanelView.webContents
       if (!wc.isDestroyed()) {
-        this.tarouSidePanelUrl = sidePanelUrl
         void wc.loadURL(sidePanelUrl)
         this.updateViewBounds()
         return
       }
-      this.unmountTarouSidePanel()
+      this.unmountTarouSidePanel(true)
     }
 
     const panelView = new WebContentsView({
@@ -279,11 +330,13 @@ export class WindowManager {
     void panelView.webContents.loadURL(sidePanelUrl)
   }
 
-  unmountTarouSidePanel(): void {
+  unmountTarouSidePanel(keepUrl = false): void {
+    if (!keepUrl) {
+      this.tarouSidePanelUrl = null
+    }
     if (!this.tarouSidePanelView) return
     const view = this.tarouSidePanelView
     this.tarouSidePanelView = null
-    this.tarouSidePanelUrl = null
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.mainWindow.contentView.removeChildView(view)
@@ -297,6 +350,30 @@ export class WindowManager {
     this.updateViewBounds()
   }
 
+  closeSidePanelForWindowPanel(): void {
+    let changed = false
+    if (!this.rightCollapsed) {
+      this.rightCollapsed = true
+      changed = true
+    }
+    if (this.tarouSidePanelView) {
+      this.unmountTarouSidePanel(true)
+    }
+    if (changed) {
+      this.savePersistedLayout()
+      this.syncWindowToLayout()
+      this.emitLayoutState()
+    }
+  }
+
+  private ensureSidePanelMountedWhenVisible(): void {
+    if (this.rightCollapsed || this.activeTab !== 'tarou') return
+    this.onBeforeSidePanelExpand?.()
+    if (!this.tarouSidePanelView && this.tarouSidePanelUrl && this.sidePanelSession) {
+      this.mountTarouSidePanel(this.tarouSidePanelUrl, this.sidePanelSession)
+    }
+  }
+
   openSidePanel(): void {
     let changed = false
     if (this.activeTab !== 'tarou') {
@@ -307,9 +384,10 @@ export class WindowManager {
       this.rightCollapsed = false
       changed = true
     }
+    this.ensureSidePanelMountedWhenVisible()
     if (changed) {
       this.savePersistedLayout()
-      this.updateViewBounds()
+      this.syncWindowToLayout()
       this.emitLayoutState()
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -354,12 +432,30 @@ export class WindowManager {
       },
     })
     gameView.setBackgroundColor('#0b0f17')
-    this.mainWindow.contentView.addChildView(gameView)
+    if (!this.gameClipView) {
+      this.gameClipView = new View()
+      this.mainWindow.contentView.addChildView(this.gameClipView, 0)
+    }
+    this.gameClipView.addChildView(gameView)
     this.gameView = gameView
 
     const wc = gameView.webContents
     wc.setAudioMuted(this.isMuted)
     this.configureWindowOpenHandler(wc)
+
+    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      try {
+        const hostname = new URL(url).hostname.toLowerCase()
+        if (!hostname.endsWith('granbluefantasy.jp')) {
+          this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+          this.updateViewBounds()
+        }
+      } catch {
+        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.updateViewBounds()
+      }
+    })
 
     wc.on('did-navigate', (_e, url) => {
       this.currentUrl = url
@@ -385,36 +481,100 @@ export class WindowManager {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
       const template: MenuItemConstructorOptions[] = []
 
-      const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
-        if (item.contexts.includes('image') && !item.contexts.includes('all')) {
-          return params.mediaType === 'image' && Boolean(params.srcURL)
-        }
-        return true
-      })
+      if (params.mediaType === 'image' && params.srcURL) {
+        const imgUrl = params.srcURL
+        template.push(
+          {
+            label: '在新窗口中打开图片',
+            enabled: isAllowedPopupUrl(imgUrl),
+            click: () => this.openUrlInPopup(imgUrl),
+          },
+          {
+            label: '图片另存为...',
+            click: () => wc.downloadURL(imgUrl),
+          },
+          {
+            label: '复制图片',
+            click: () => wc.copyImageAt(params.x, params.y),
+          },
+          {
+            label: '复制图片地址',
+            click: () => clipboard.writeText(imgUrl),
+          },
+          { type: 'separator' },
+        )
+      }
 
-      if (matchingTarouItems.length > 0) {
-        for (const item of matchingTarouItems) {
-          template.push({
-            label: `Tarou: ${item.title}`,
-            click: () => {
-              this.onContextMenuAction?.(item.id, {
-                srcUrl: params.srcURL || undefined,
-                pageUrl: params.pageURL || wc.getURL(),
-              })
-            },
-          })
-        }
-        template.push({ type: 'separator' })
+      if (params.linkURL) {
+        const linkUrl = params.linkURL
+        template.push(
+          {
+            label: '复制链接地址',
+            click: () => clipboard.writeText(linkUrl),
+          },
+          { type: 'separator' },
+        )
       }
 
       template.push(
         { label: '后退', enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack() },
-        { label: '刷新游戏页', click: () => this.reload() },
+        {
+          label: '前进',
+          enabled: wc.navigationHistory.canGoForward(),
+          click: () => wc.navigationHistory.goForward(),
+        },
+        { label: '重新加载', click: () => this.reload() },
         { type: 'separator' },
-        { role: 'copy', label: '复制', enabled: Boolean(params.selectionText) },
-        { role: 'paste', label: '粘贴', enabled: params.isEditable },
+      )
+
+      if (params.isEditable) {
+        template.push(
+          { role: 'cut', label: '剪切', enabled: params.editFlags.canCut },
+          { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
+          { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste },
+        )
+      } else if (params.selectionText) {
+        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+      }
+      template.push({ role: 'selectAll', label: '全选', enabled: params.editFlags.canSelectAll })
+
+      const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
+        if (item.contexts.includes('all') || item.contexts.includes('page')) {
+          return true
+        }
+        if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
+          return true
+        }
+        if (item.contexts.includes('link') && Boolean(params.linkURL)) {
+          return true
+        }
+        if (item.contexts.includes('selection') && Boolean(params.selectionText)) {
+          return true
+        }
+        return false
+      })
+
+      if (matchingTarouItems.length > 0) {
+        template.push(
+          { type: 'separator' },
+          {
+            label: 'Tarou',
+            submenu: matchingTarouItems.map((item) => ({
+              label: item.title,
+              click: () => {
+                this.onContextMenuAction?.(item.id, {
+                  srcUrl: params.srcURL || undefined,
+                  pageUrl: params.pageURL || wc.getURL(),
+                })
+              },
+            })),
+          },
+        )
+      }
+
+      template.push(
         { type: 'separator' },
-        { label: '检查元素 (DevTools)', click: () => wc.inspectElement(params.x, params.y) },
+        { label: '检查', click: () => wc.inspectElement(params.x, params.y) },
       )
 
       Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
@@ -424,12 +584,15 @@ export class WindowManager {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
       if (this.gameView === gameView) {
         try {
-          this.mainWindow.contentView.removeChildView(gameView)
+          this.gameClipView?.removeChildView(gameView)
         } catch {
           // Ignore if already removed
         }
         this.gameView = null
         this.isDevToolsOpen = false
+        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.lastClipBounds = null
+        this.lastGameBounds = null
         this.emitLayoutState()
         setImmediate(() => {
           this.ensureGameView(this.currentUrl || DEFAULT_GAME_URL)
@@ -459,19 +622,17 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return this.getLayoutState()
     }
-    const [cw] = this.mainWindow.getContentSize()
-    const maxAllowed = Math.max(
-      MIN_RIGHT_WIDTH,
-      Math.min(MAX_RIGHT_WIDTH, cw - LEFT_SIDEBAR_WIDTH - SPLITTER_WIDTH - MIN_CENTER_WIDTH),
-    )
-    this.rightWidth = Math.round(Math.min(maxAllowed, Math.max(MIN_RIGHT_WIDTH, width)))
+    this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, width)))
     this.savePersistedLayout()
-    this.updateViewBounds()
+    this.syncWindowToLayout()
     return this.getLayoutState()
   }
 
   setDragging(dragging: boolean): void {
     this.isDragging = dragging
+    if (this.gameClipView) {
+      this.gameClipView.setVisible(!dragging)
+    }
     if (this.gameView && this.getAliveGameWebContents()) {
       this.gameView.setVisible(!dragging)
     }
@@ -481,14 +642,24 @@ export class WindowManager {
       )
     }
     if (!dragging) {
-      this.updateViewBounds()
+      this.syncWindowToLayout()
     }
   }
 
-  setAspectMode(mode: AspectMode): LayoutState {
-    this.aspectMode = mode
-    this.savePersistedLayout()
-    this.updateViewBounds()
+  updateGameMetrics(raw: unknown): void {
+    this.gameMetrics = sanitizeGamePageMetrics(raw)
+    this.syncWindowToLayout()
+  }
+
+  toggleMobageBar(): LayoutState {
+    this.mobageBarVisible = !this.mobageBarVisible
+    this.syncWindowToLayout()
+    return this.getLayoutState()
+  }
+
+  toggleGbfSubmenu(): LayoutState {
+    this.gbfSubmenuVisible = !this.gbfSubmenuVisible
+    this.syncWindowToLayout()
     return this.getLayoutState()
   }
 
@@ -497,15 +668,17 @@ export class WindowManager {
     if (this.rightCollapsed) {
       this.rightCollapsed = false
     }
+    this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
-    this.updateViewBounds()
+    this.syncWindowToLayout()
     return this.getLayoutState()
   }
 
   toggleRightCollapse(): LayoutState {
     this.rightCollapsed = !this.rightCollapsed
+    this.ensureSidePanelMountedWhenVisible()
     this.savePersistedLayout()
-    this.updateViewBounds()
+    this.syncWindowToLayout()
     return this.getLayoutState()
   }
 
@@ -526,6 +699,25 @@ export class WindowManager {
     if (wc?.navigationHistory.canGoBack()) {
       wc.navigationHistory.goBack()
     }
+  }
+
+  private openUrlInPopup(url: string): void {
+    if (!isAllowedPopupUrl(url)) return
+    const popup = new BrowserWindow({
+      width: 680,
+      height: 620,
+      autoHideMenuBar: true,
+      backgroundColor: '#0b0f17',
+      webPreferences: {
+        partition: GAME_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    popup.setMenuBarVisibility(false)
+    this.configureWindowOpenHandler(popup.webContents)
+    void popup.loadURL(url)
   }
 
   reload(): void {
@@ -564,50 +756,168 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  private handleWindowResize(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    if (this.isProgrammaticResize || this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
+      this.updateViewBounds()
+      return
+    }
+
+    if (
+      !this.rightCollapsed &&
+      this.gameMetrics.hasGameColumn &&
+      !this.gameMetrics.hasModalOverlay &&
+      !this.isDragging
+    ) {
+      const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
+      const layout = computeGameViewportLayout({
+        contentWidth,
+        contentHeight,
+        leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
+        rightWidth: this.rightWidth,
+        rightCollapsed: this.rightCollapsed,
+        splitterWidth: SPLITTER_WIDTH,
+        minCenterWidth: MIN_CENTER_WIDTH,
+        mobageBarVisible: this.mobageBarVisible,
+        gbfSubmenuVisible: this.gbfSubmenuVisible,
+        metrics: this.gameMetrics,
+      })
+      const draggedRight = contentWidth - LEFT_SIDEBAR_WIDTH - layout.desiredClipWidth - SPLITTER_WIDTH
+      if (draggedRight >= MIN_RIGHT_WIDTH) {
+        const nextRight = Math.min(MAX_RIGHT_WIDTH, Math.round(draggedRight))
+        if (nextRight !== this.rightWidth) {
+          this.rightWidth = nextRight
+          this.emitLayoutState()
+        }
+      }
+    }
+
+    this.updateViewBounds()
+
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+    }
+    this.resizeSettleTimer = setTimeout(() => {
+      this.resizeSettleTimer = null
+      if (
+        !this.mainWindow ||
+        this.mainWindow.isDestroyed() ||
+        this.mainWindow.isMaximized() ||
+        this.mainWindow.isFullScreen()
+      ) {
+        return
+      }
+      if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+        this.savePersistedLayout()
+        this.syncWindowToLayout()
+      }
+    }, 160)
+  }
+
+  private syncWindowToLayout(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+      this.resizeSettleTimer = null
+    }
+
+    if (!this.mainWindow.isMaximized() && !this.mainWindow.isFullScreen()) {
+      const [outerW] = this.mainWindow.getSize()
+      const [contentW] = this.mainWindow.getContentSize()
+      const frameExtraW = Math.max(0, outerW - contentW)
+      const currentBounds = this.mainWindow.getBounds()
+      const workArea = screen.getDisplayMatching(currentBounds).workArea
+      const maxContentWidth = Math.max(420, workArea.width - frameExtraW)
+
+      const plan = computeWindowFitPlan({
+        currentContentWidth: contentW,
+        maxContentWidth,
+        leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
+        rightWidth: this.rightWidth,
+        minRightWidth: MIN_RIGHT_WIDTH,
+        maxRightWidth: MAX_RIGHT_WIDTH,
+        rightCollapsed: this.rightCollapsed,
+        splitterWidth: SPLITTER_WIDTH,
+        mobageBarVisible: this.mobageBarVisible,
+        gbfSubmenuVisible: this.gbfSubmenuVisible,
+        metrics: this.gameMetrics,
+      })
+
+      this.mainWindow.setMinimumSize(plan.minContentWidth + frameExtraW, 640)
+
+      if (plan.shouldResizeWidth) {
+        const targetOuterWidth = plan.targetContentWidth + frameExtraW
+        let targetX = currentBounds.x
+        if (targetX + targetOuterWidth > workArea.x + workArea.width) {
+          targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
+        }
+        this.isProgrammaticResize = true
+        this.mainWindow.setBounds({
+          x: targetX,
+          y: currentBounds.y,
+          width: targetOuterWidth,
+          height: currentBounds.height,
+        })
+        setImmediate(() => {
+          this.isProgrammaticResize = false
+        })
+      }
+    }
+
+    this.updateViewBounds()
+  }
+
+  private static boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
+    if (!a) return false
+    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  }
+
   updateViewBounds(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isDragging) {
       return
     }
     const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
-    const rightAllocation = this.rightCollapsed ? 0 : this.rightWidth + SPLITTER_WIDTH
-    const availableCenterWidth = Math.max(
-      MIN_CENTER_WIDTH,
-      contentWidth - LEFT_SIDEBAR_WIDTH - rightAllocation,
-    )
-    const centerX = LEFT_SIDEBAR_WIDTH
+    const layout = computeGameViewportLayout({
+      contentWidth,
+      contentHeight,
+      leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
+      rightWidth: this.rightWidth,
+      rightCollapsed: this.rightCollapsed,
+      splitterWidth: SPLITTER_WIDTH,
+      minCenterWidth: MIN_CENTER_WIDTH,
+      mobageBarVisible: this.mobageBarVisible,
+      gbfSubmenuVisible: this.gbfSubmenuVisible,
+      metrics: this.gameMetrics,
+    })
 
-    if (this.gameView && this.getAliveGameWebContents()) {
-      if (this.aspectMode === 'mobile') {
-        const targetWidth = Math.min(
-          availableCenterWidth,
-          Math.max(360, Math.round((contentHeight * 9) / 16)),
-        )
-        const offsetX = centerX + Math.floor((availableCenterWidth - targetWidth) / 2)
-        this.gameView.setBounds({
-          x: offsetX,
-          y: 0,
-          width: targetWidth,
-          height: contentHeight,
-        })
-      } else {
-        this.gameView.setBounds({
-          x: centerX,
-          y: 0,
-          width: availableCenterWidth,
-          height: contentHeight,
-        })
-      }
+    const clipChanged = !WindowManager.boundsEqual(this.lastClipBounds, layout.clipBounds)
+    const gameChanged = !WindowManager.boundsEqual(this.lastGameBounds, layout.gameBounds)
+
+    if (this.gameClipView) {
+      this.gameClipView.setBounds(layout.clipBounds)
     }
+    if (this.gameView && this.getAliveGameWebContents()) {
+      if (clipChanged && !gameChanged) {
+        // Nudge x by 1px and back so NativeViewHostAura refreshes its clipping_window_ without changing width/height
+        this.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
+      }
+      this.gameView.setBounds(layout.gameBounds)
+    }
+    this.lastClipBounds = { ...layout.clipBounds }
+    this.lastGameBounds = { ...layout.gameBounds }
 
     if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
       const shouldShowSidePanel =
-        !this.rightCollapsed && this.activeTab === 'tarou' && Boolean(this.tarouSidePanelUrl)
+        !this.rightCollapsed &&
+        this.activeTab === 'tarou' &&
+        Boolean(this.tarouSidePanelUrl) &&
+        layout.effectiveRightWidth > 0
       if (shouldShowSidePanel) {
         this.tarouSidePanelView.setVisible(true)
         this.tarouSidePanelView.setBounds({
-          x: Math.max(0, contentWidth - this.rightWidth),
+          x: Math.max(0, contentWidth - layout.effectiveRightWidth),
           y: RIGHT_HEADER_HEIGHT,
-          width: this.rightWidth,
+          width: layout.effectiveRightWidth,
           height: Math.max(0, contentHeight - RIGHT_HEADER_HEIGHT),
         })
       } else {

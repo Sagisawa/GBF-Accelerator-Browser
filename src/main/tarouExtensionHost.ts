@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Extension, Session } from 'electron'
 import type { TarouHostStatus } from '@shared/types'
-import type { ExtensionHostBridge } from './extensionHostBridge'
+import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 
 export interface TarouValidationResult {
   valid: boolean
@@ -14,7 +14,14 @@ export interface TarouValidationResult {
 interface PersistedHostConfig {
   sourceDir: string | null
   enabled: boolean
+  contextMenus?: TarouContextMenuItem[]
 }
+
+const DEFAULT_TAROU_CONTEXT_MENUS: TarouContextMenuItem[] = [
+  { id: 'openSidePanel', title: '开启侧边栏', contexts: ['all'] },
+  { id: 'openWindowPanel', title: '开启窗口栏', contexts: ['all'] },
+  { id: 'pushInTargetItem', title: '加入掉落监控', contexts: ['image'] },
+]
 
 const UNSUPPORTED_PERMISSIONS = new Set([
   'notifications',
@@ -344,7 +351,9 @@ export function buildElectronShimScript(params: {
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(String(ev.data || "{}"));
-          if (msg.type === "debugger.onEvent") {
+          if (msg.type === "ping") {
+            try { ws.send('{"type":"pong"}'); } catch {}
+          } else if (msg.type === "debugger.onEvent") {
             dbgOnEvent._emit(msg.source, msg.method, msg.params);
           } else if (msg.type === "debugger.onDetach") {
             dbgOnDetach._emit(msg.source, msg.reason);
@@ -524,6 +533,16 @@ export class TarouExtensionHost {
     this.onStatusChange?.(this.getStatus())
   }
 
+  saveContextMenuItems(items: TarouContextMenuItem[]): void {
+    if (!this.status.loaded || !this.config.enabled) return
+    this.config.contextMenus = items.map((item) => ({
+      id: item.id,
+      title: item.title,
+      contexts: [...item.contexts],
+    }))
+    this.saveConfig()
+  }
+
   getStatus(): TarouHostStatus {
     return { ...this.status }
   }
@@ -644,6 +663,19 @@ export class TarouExtensionHost {
         badgeText: '',
         error: null,
       }
+
+      if (Array.isArray(this.config.contextMenus) && this.config.contextMenus.length > 0) {
+        this.bridge.restoreContextMenuItems(this.config.contextMenus)
+      } else if ((ext.name || staged.name).toLowerCase().includes('tarou')) {
+        // Already-installed extensions do not re-emit chrome.runtime.onInstalled across restarts;
+        // allow a brief window for fresh-install SW registration, then fall back to Tarou defaults.
+        setTimeout(() => {
+          if (this.status.loaded && this.bridge.getContextMenuItems().length === 0) {
+            this.bridge.restoreContextMenuItems(DEFAULT_TAROU_CONTEXT_MENUS)
+            this.saveContextMenuItems(DEFAULT_TAROU_CONTEXT_MENUS)
+          }
+        }, 700)
+      }
     } catch (err) {
       this.status = {
         enabled: true,
@@ -672,6 +704,12 @@ export class TarouExtensionHost {
       }
       if (typeof parsed.enabled === 'boolean') {
         this.config.enabled = parsed.enabled
+      }
+      if (Array.isArray(parsed.contextMenus)) {
+        this.config.contextMenus = parsed.contextMenus.filter(
+          (item): item is TarouContextMenuItem =>
+            Boolean(item) && typeof item.id === 'string' && typeof item.title === 'string',
+        )
       }
     } catch {
       // Ignore corrupt config
