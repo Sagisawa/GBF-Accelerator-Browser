@@ -2,7 +2,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { discoverEngineBootstrapConfig, normalizeCacheDir } from '@main/cacheDiscovery'
+import {
+  clearCacheDiscoveryCache,
+  discoverEngineBootstrapConfig,
+  discoverEngineBootstrapConfigAsync,
+  normalizeCacheDir,
+} from '@main/cacheDiscovery'
 
 const tempDirs: string[] = []
 
@@ -203,5 +208,47 @@ describe('cacheDiscovery', () => {
         drives: [],
       }).binaryPath,
     ).toBe(preferred)
+  })
+
+  it('discovers binary and newest heuristic cache asynchronously and honors skipHeuristicScan', async () => {
+    clearCacheDiscoveryCache()
+    const root = makeTempDir('gbf-async-disc-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', 'Chrome.exe')
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub-chrome')
+
+    const driveOld = path.join(root, 'driveOld')
+    const driveNew = path.join(root, 'driveNew')
+    const oldAssets = path.join(driveOld, 'acgpower', 'cache', 'gbf', 'https', 'assets')
+    const newAssets = path.join(driveNew, 'GBF-Accelerator', 'cache', 'gbf', 'https', 'assets')
+    fs.mkdirSync(oldAssets, { recursive: true })
+    fs.mkdirSync(newAssets, { recursive: true })
+    fs.utimesSync(oldAssets, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
+    fs.utimesSync(newAssets, new Date(1_700_000_100_000), new Date(1_700_000_100_000))
+
+    const discovered = await discoverEngineBootstrapConfigAsync({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [driveOld, driveNew, path.join(root, 'missingDrive')],
+    })
+    expect(discovered.binaryPath).toBe(binPath)
+    expect(discovered.cacheDir).toBe(path.join(driveNew, 'GBF-Accelerator', 'cache', 'gbf', 'https'))
+    expect(discovered.cacheSource).toBe('heuristic-scan')
+
+    const skipped = await discoverEngineBootstrapConfigAsync({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [driveOld, driveNew],
+      skipHeuristicScan: true,
+    })
+    expect(skipped.binaryPath).toBe(binPath)
+    expect(skipped.cacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
+    expect(skipped.cacheSource).toBe('default-userdata')
   })
 })

@@ -25,6 +25,7 @@ import {
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, AppTheme } from '@shared/types'
+import { AtomicJsonWriter } from './atomicFile'
 import type { FloatingBallOverlay } from './floatingBallOverlay'
 
 export type { FloatingBallNavigateResult, FloatingBallSaveResult }
@@ -47,6 +48,7 @@ interface RuntimeFloatingBallContext {
 
 export class FloatingBallManager {
   private readonly storePath: string
+  private readonly writer: AtomicJsonWriter<FloatingBallState>
   private readonly runtimes = new Map<string, RuntimeFloatingBallContext>()
   private readonly getLanguage: () => AppLanguage
   private readonly getTheme: () => AppTheme
@@ -59,8 +61,12 @@ export class FloatingBallManager {
     getLanguage?: () => AppLanguage
     getTheme?: () => AppTheme
     onStateChanged?: (state: FloatingBallState) => void
+    persistDebounceMs?: number
   }) {
     this.storePath = path.join(options.profileDataDir, 'floating-ball.json')
+    this.writer = new AtomicJsonWriter<FloatingBallState>(this.storePath, {
+      debounceMs: options.persistDebounceMs ?? 0,
+    })
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.getTheme = options.getTheme ?? (() => 'dark')
     this.onStateChanged = options.onStateChanged
@@ -108,12 +114,11 @@ export class FloatingBallManager {
   }
 
   private saveState(): void {
-    try {
-      fs.mkdirSync(path.dirname(this.storePath), { recursive: true })
-      fs.writeFileSync(this.storePath, JSON.stringify(this.state, null, 2), 'utf8')
-    } catch {
-      // Ignore write error
-    }
+    this.writer.schedule(() => this.state)
+  }
+
+  flush(): void {
+    this.writer.flush()
   }
 
   private cloneState(): FloatingBallState {
@@ -128,7 +133,21 @@ export class FloatingBallManager {
 
   private broadcastState(): void {
     this.syncOverlay()
-    this.onStateChanged?.(this.cloneState())
+    if (this.onStateChanged) {
+      this.onStateChanged(this.cloneState())
+    }
+  }
+
+  private replaceBallAt(idx: number, updated: FloatingBallItem): FloatingBallState {
+    const balls = [...this.state.balls]
+    balls[idx] = updated
+    this.state = {
+      enabled: this.state.enabled,
+      balls,
+    }
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
   }
 
   private emitFeedback(
@@ -190,8 +209,8 @@ export class FloatingBallManager {
       return this.getState()
     }
     this.state = {
-      ...this.cloneState(),
       enabled: nextEnabled,
+      balls: this.state.balls,
     }
     this.saveState()
     this.broadcastState()
@@ -211,8 +230,8 @@ export class FloatingBallManager {
       position: input?.position ? sanitizeFloatingBallPosition(input.position) : base.position,
     }
     this.state = {
-      ...this.cloneState(),
-      balls: [...this.cloneState().balls, nextBall],
+      enabled: this.state.enabled,
+      balls: [...this.state.balls, nextBall],
     }
     this.saveState()
     this.broadcastState()
@@ -239,24 +258,15 @@ export class FloatingBallManager {
         : {}),
     }
 
-    const balls = this.cloneState().balls
-    balls[idx] = next
-    this.state = {
-      ...this.cloneState(),
-      balls,
-    }
-    this.saveState()
-    this.broadcastState()
-    return this.getState()
+    return this.replaceBallAt(idx, next)
   }
 
   removeBall(ballId: string): FloatingBallState {
     const idx = this.findBallIndex(ballId)
     if (idx < 0) return this.getState()
-    const nextBalls = this.cloneState().balls.filter((b) => b.id !== ballId)
     this.state = {
-      ...this.cloneState(),
-      balls: nextBalls,
+      enabled: this.state.enabled,
+      balls: this.state.balls.filter((b) => b.id !== ballId),
     }
     this.saveState()
     this.broadcastState()
@@ -267,37 +277,23 @@ export class FloatingBallManager {
     const idx = this.findBallIndex(ballId)
     if (idx < 0) return this.getState()
 
-    const balls = this.cloneState().balls
-    balls[idx] = {
-      ...balls[idx],
+    const current = this.state.balls[idx]
+    return this.replaceBallAt(idx, {
+      ...current,
       position: sanitizeFloatingBallPosition(position),
-    }
-    this.state = {
-      ...this.cloneState(),
-      balls,
-    }
-    this.saveState()
-    this.broadcastState()
-    return this.getState()
+    })
   }
 
   resetPosition(ballId: string): FloatingBallState {
     const idx = this.findBallIndex(ballId)
     if (idx < 0) return this.getState()
 
+    const current = this.state.balls[idx]
     const fallback = createDefaultFloatingBallItem(idx + 1)
-    const balls = this.cloneState().balls
-    balls[idx] = {
-      ...balls[idx],
+    return this.replaceBallAt(idx, {
+      ...current,
       position: idx === 0 ? { ...DEFAULT_FLOATING_BALL_POSITION } : fallback.position,
-    }
-    this.state = {
-      ...this.cloneState(),
-      balls,
-    }
-    this.saveState()
-    this.broadcastState()
-    return this.getState()
+    })
   }
 
   saveCurrentUrl(ballId: string, runtimeId?: string): FloatingBallSaveResult {
@@ -313,14 +309,16 @@ export class FloatingBallManager {
       return { ok: false, state: this.getState() }
     }
 
-    const balls = this.cloneState().balls
+    const current = this.state.balls[idx]
+    const balls = [...this.state.balls]
     balls[idx] = {
-      ...balls[idx],
+      ...current,
+      position: { ...current.position },
       savedUrl: cleanUrl,
       savedAt: Date.now(),
     }
     this.state = {
-      ...this.cloneState(),
+      enabled: this.state.enabled,
       balls,
     }
     this.saveState()
@@ -342,19 +340,12 @@ export class FloatingBallManager {
     if (!current.savedUrl && current.savedAt === null) {
       return this.getState()
     }
-    const balls = this.cloneState().balls
-    balls[idx] = {
-      ...balls[idx],
+    return this.replaceBallAt(idx, {
+      ...current,
+      position: { ...current.position },
       savedUrl: null,
       savedAt: null,
-    }
-    this.state = {
-      ...this.cloneState(),
-      balls,
-    }
-    this.saveState()
-    this.broadcastState()
-    return this.getState()
+    })
   }
 
   navigateSaved(ballId: string, runtimeId?: string): FloatingBallNavigateResult {
@@ -479,5 +470,6 @@ export class FloatingBallManager {
 
   dispose(): void {
     this.runtimes.clear()
+    this.writer.dispose()
   }
 }

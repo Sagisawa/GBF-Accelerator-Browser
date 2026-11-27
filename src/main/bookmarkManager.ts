@@ -18,6 +18,7 @@ import {
 } from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
+import { AtomicJsonWriter } from './atomicFile'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
@@ -46,6 +47,7 @@ interface RuntimeBookmarkContext {
 
 export class BookmarkManager {
   private readonly storePath: string
+  private readonly writer: AtomicJsonWriter<BookmarkState>
   private readonly runtimes = new Map<string, RuntimeBookmarkContext>()
   private readonly globalOnStateChanged?: (state: BookmarkState) => void
   private readonly getLanguage: () => AppLanguage
@@ -57,8 +59,12 @@ export class BookmarkManager {
     handlers?: BookmarkActionHandlers
     onStateChanged?: (state: BookmarkState) => void
     getLanguage?: () => AppLanguage
+    persistDebounceMs?: number
   }) {
     this.storePath = path.join(options.userDataDir, 'bookmarks.json')
+    this.writer = new AtomicJsonWriter<BookmarkState>(this.storePath, {
+      debounceMs: options.persistDebounceMs ?? 150,
+    })
     this.globalOnStateChanged = options.onStateChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.state = this.loadState()
@@ -120,11 +126,11 @@ export class BookmarkManager {
   }
 
   private saveState(): void {
-    try {
-      fs.writeFileSync(this.storePath, JSON.stringify(this.state, null, 2), 'utf8')
-    } catch {
-      // Ignore write error
-    }
+    this.writer.schedule(() => this.state)
+  }
+
+  flush(): void {
+    this.writer.flush()
   }
 
   private cloneState(): BookmarkState {
@@ -460,5 +466,6 @@ export class BookmarkManager {
       ctx.hoveredBookmarkIndex = null
     }
     this.runtimes.clear()
+    this.writer.dispose()
   }
 }

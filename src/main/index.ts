@@ -489,6 +489,7 @@ async function shutdown(): Promise<void> {
 
   bookmarkManager?.dispose()
   bookmarkManager = null
+  gestureManager?.dispose()
   gestureManager = null
   tarouNotificationOverlay?.dispose()
   tarouNotificationOverlay = null
@@ -500,31 +501,36 @@ async function shutdown(): Promise<void> {
   managedProxyManager = null
 }
 
-void app.whenReady().then(async () => {
-  void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
-  await bootstrap()
+if (gotLock) {
+  void app.whenReady().then(async () => {
+    if (!gotLock) return
+    void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
+    await bootstrap()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0 && !switchingProfile && profileManager) {
-      void launchProfileRuntime(profileManager.getDefaultProfile().id)
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0 && !switchingProfile && profileManager) {
+        void launchProfileRuntime(profileManager.getDefaultProfile().id)
+      }
+    })
+  })
+
+  app.on('will-quit', () => {
+    appSettingsManager?.dispose()
+    bookmarkManager?.dispose()
+    gestureManager?.dispose()
+  })
+
+  app.on('before-quit', (event) => {
+    if (!isQuitting) {
+      event.preventDefault()
+      void shutdown().finally(() => {
+        app.exit(0)
+      })
     }
   })
-})
 
-app.on('will-quit', () => {
-  appSettingsManager?.dispose()
-})
-
-app.on('before-quit', (event) => {
-  if (!isQuitting) {
-    event.preventDefault()
-    void shutdown().finally(() => {
-      app.exit(0)
-    })
-  }
-})
-
-app.on('window-all-closed', () => {
-  if (switchingProfile) return
-  app.quit()
-})
+  app.on('window-all-closed', () => {
+    if (switchingProfile) return
+    app.quit()
+  })
+}

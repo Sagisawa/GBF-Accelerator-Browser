@@ -16,6 +16,7 @@ import {
 } from '@shared/gestures'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
+import { AtomicJsonWriter } from './atomicFile'
 import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
@@ -49,6 +50,7 @@ interface RuntimeGestureContext {
 
 export class GestureManager {
   private readonly configPath: string
+  private readonly writer: AtomicJsonWriter<GestureConfig>
   private readonly runtimes = new Map<string, RuntimeGestureContext>()
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private readonly getLanguage: () => AppLanguage
@@ -60,8 +62,12 @@ export class GestureManager {
     handlers?: GestureActionHandlers
     onConfigChanged?: (config: GestureConfig) => void
     getLanguage?: () => AppLanguage
+    persistDebounceMs?: number
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
+    this.writer = new AtomicJsonWriter<GestureConfig>(this.configPath, {
+      debounceMs: options.persistDebounceMs ?? 150,
+    })
     this.globalOnConfigChanged = options.onConfigChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.config = this.loadConfig()
@@ -120,11 +126,11 @@ export class GestureManager {
   }
 
   private saveConfig(): void {
-    try {
-      fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf8')
-    } catch {
-      // Ignore config write failure
-    }
+    this.writer.schedule(() => this.config)
+  }
+
+  flush(): void {
+    this.writer.flush()
   }
 
   isTracking(runtimeId?: string): boolean {
@@ -378,5 +384,15 @@ export class GestureManager {
       default:
         break
     }
+  }
+
+  dispose(): void {
+    for (const ctx of this.runtimes.values()) {
+      ctx.recognizer.reset()
+      ctx.activeBounds = null
+      ctx.suppressContextMenuUntil = 0
+    }
+    this.runtimes.clear()
+    this.writer.dispose()
   }
 }

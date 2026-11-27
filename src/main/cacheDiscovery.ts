@@ -31,12 +31,27 @@ export interface DiscoveryOptions {
   fs?: FsLike
   drives?: string[]
   devBinaryPaths?: string[]
+  skipHeuristicScan?: boolean
 }
 
 const DEFAULT_DRIVES = [
   'C:', 'D:', 'E:', 'F:', 'G:', 'H:', 'I:', 'J:', 'K:', 'L:', 'M:',
   'N:', 'O:', 'P:', 'Q:', 'R:', 'S:', 'T:', 'U:', 'V:', 'W:', 'X:', 'Y:', 'Z:',
 ]
+
+const HEURISTIC_CACHE_TTL_MS = 5_000
+let heuristicScanCache: { key: string; value: string | null; expiresAt: number } | null = null
+
+export function clearCacheDiscoveryCache(): void {
+  heuristicScanCache = null
+}
+
+function getHeuristicCacheKey(
+  platform: NodeJS.Platform,
+  env: Record<string, string | undefined>,
+): string {
+  return `${platform}\0${env.APPDATA ?? ''}\0${env.LOCALAPPDATA ?? ''}\0${env.HOME ?? ''}`
+}
 
 function isDir(fsImpl: FsLike, target: string): boolean {
   try {
@@ -51,6 +66,33 @@ function isFile(fsImpl: FsLike, target: string): boolean {
     return fsImpl.existsSync(target) && fsImpl.statSync(target).isFile()
   } catch {
     return false
+  }
+}
+
+async function isDirAsync(target: string): Promise<boolean> {
+  try {
+    const st = await fs.promises.stat(target)
+    return st.isDirectory()
+  } catch {
+    return false
+  }
+}
+
+async function isFileAsync(target: string): Promise<boolean> {
+  try {
+    const st = await fs.promises.stat(target)
+    return st.isFile()
+  } catch {
+    return false
+  }
+}
+
+async function getDirMtimeAsync(target: string): Promise<number | null> {
+  try {
+    const st = await fs.promises.stat(target)
+    return st.isDirectory() ? st.mtimeMs : null
+  } catch {
+    return null
   }
 }
 
@@ -100,6 +142,32 @@ export function normalizeCacheDir(rawPath: string, fsImpl: FsLike = fs): string 
   return abs
 }
 
+async function normalizeCacheDirAsync(rawPath: string): Promise<string> {
+  const trimmed = rawPath.trim()
+  if (!trimmed) {
+    return path.join('cache', 'gbf', 'https')
+  }
+  const abs = path.resolve(trimmed)
+  const base = path.basename(abs).toLowerCase()
+
+  const checks: Array<{ testPath: string; result: string; guard?: boolean }> = [
+    { testPath: abs, result: path.dirname(abs), guard: base === 'assets' },
+    { testPath: path.join(abs, 'assets'), result: abs },
+    { testPath: path.join(abs, 'https', 'assets'), result: path.join(abs, 'https') },
+    { testPath: path.join(abs, 'https'), result: path.join(abs, 'https'), guard: base === 'gbf' },
+    { testPath: path.join(abs, 'gbf', 'https', 'assets'), result: path.join(abs, 'gbf', 'https') },
+    { testPath: path.join(abs, 'gbf', 'https'), result: path.join(abs, 'gbf', 'https'), guard: base === 'cache' },
+    { testPath: path.join(abs, 'cache', 'gbf', 'https', 'assets'), result: path.join(abs, 'cache', 'gbf', 'https') },
+    { testPath: path.join(abs, 'cache', 'gbf', 'https'), result: path.join(abs, 'cache', 'gbf', 'https') },
+    { testPath: path.join(abs, 'cache', 'gbf', 'assets'), result: path.join(abs, 'cache', 'gbf') },
+  ]
+
+  const active = checks.filter((c) => c.guard !== false)
+  const existsFlags = await Promise.all(active.map((c) => isDirAsync(c.testPath)))
+  const idx = existsFlags.indexOf(true)
+  return idx >= 0 ? active[idx].result : abs
+}
+
 function hasValidAssetsRoot(fsImpl: FsLike, cacheRoot: string): boolean {
   return isDir(fsImpl, path.join(cacheRoot, 'assets'))
 }
@@ -119,7 +187,7 @@ function getCandidateBinaryNames(platform: NodeJS.Platform): string[] {
   return ['Chrome', 'chrome', 'Google Chrome', 'GBF_Accelerator']
 }
 
-function findGoBinary(options: DiscoveryOptions, fsImpl: FsLike): string | null {
+function buildBinaryCandidates(options: DiscoveryOptions): string[] {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const exeNames = getCandidateBinaryNames(platform)
@@ -147,13 +215,26 @@ function findGoBinary(options: DiscoveryOptions, fsImpl: FsLike): string | null 
   if (options.devBinaryPaths && options.devBinaryPaths.length > 0) {
     candidates.push(...options.devBinaryPaths)
   }
+  return candidates
+}
 
-  for (const candidate of candidates) {
+function findGoBinary(options: DiscoveryOptions, fsImpl: FsLike): string | null {
+  for (const candidate of buildBinaryCandidates(options)) {
     if (candidate && isFile(fsImpl, candidate)) {
       return path.resolve(candidate)
     }
   }
   return null
+}
+
+async function findGoBinaryAsync(options: DiscoveryOptions): Promise<string | null> {
+  const candidates = buildBinaryCandidates(options)
+  if (candidates.length === 0) return null
+  const results = await Promise.all(
+    candidates.map((candidate) => (candidate ? isFileAsync(candidate) : Promise.resolve(false))),
+  )
+  const idx = results.indexOf(true)
+  return idx >= 0 ? path.resolve(candidates[idx]) : null
 }
 
 interface GoConfigJson {
@@ -169,14 +250,17 @@ interface GoConfigJson {
   ram_warmup_max_items?: number
 }
 
-function readSiblingGoConfig(binaryPath: string | null, fsImpl: FsLike): { path: string; cfg: GoConfigJson } | null {
-  if (!binaryPath) return null
+function getSiblingConfigCandidates(binaryPath: string): string[] {
   const binDir = path.dirname(binaryPath)
-  const candidates = [
+  return [
     path.join(binDir, 'config.json'),
     path.join(path.dirname(binDir), 'config.json'),
   ]
-  for (const cfgPath of candidates) {
+}
+
+function readSiblingGoConfig(binaryPath: string | null, fsImpl: FsLike): { path: string; cfg: GoConfigJson } | null {
+  if (!binaryPath) return null
+  for (const cfgPath of getSiblingConfigCandidates(binaryPath)) {
     if (isFile(fsImpl, cfgPath)) {
       try {
         const parsed = JSON.parse(fsImpl.readFileSync(cfgPath, 'utf8')) as GoConfigJson
@@ -189,21 +273,39 @@ function readSiblingGoConfig(binaryPath: string | null, fsImpl: FsLike): { path:
   return null
 }
 
-function scanHeuristicCacheDirs(options: DiscoveryOptions, fsImpl: FsLike): string | null {
-  const env = options.env ?? process.env
-  const platform = options.platform ?? process.platform
-  const candidates: string[] = []
+async function readSiblingGoConfigAsync(
+  binaryPath: string | null,
+): Promise<{ path: string; cfg: GoConfigJson } | null> {
+  if (!binaryPath) return null
+  const candidates = getSiblingConfigCandidates(binaryPath)
+  const contents = await Promise.all(
+    candidates.map(async (cfgPath) => {
+      try {
+        const raw = await fs.promises.readFile(cfgPath, 'utf8')
+        return { path: cfgPath, cfg: JSON.parse(raw) as GoConfigJson }
+      } catch {
+        return null
+      }
+    }),
+  )
+  return contents.find((entry) => entry !== null) ?? null
+}
 
+function buildDriveSubdirCandidates(drive: string): string[] {
+  const root = drive.endsWith('\\') ? drive : `${drive}\\`
+  return [
+    path.join(root, 'acgpower', 'cache', 'gbf', 'https'),
+    path.join(root, 'ACGPower', 'cache', 'gbf', 'https'),
+    path.join(root, 'GBF-Accelerator', 'cache', 'gbf', 'https'),
+  ]
+}
+
+function buildEnvHeuristicCandidates(
+  platform: NodeJS.Platform,
+  env: Record<string, string | undefined>,
+): string[] {
+  const candidates: string[] = []
   if (platform === 'win32') {
-    const drives = options.drives ?? DEFAULT_DRIVES
-    for (const drive of drives) {
-      const root = drive.endsWith('\\') ? drive : `${drive}\\`
-      candidates.push(
-        path.join(root, 'acgpower', 'cache', 'gbf', 'https'),
-        path.join(root, 'ACGPower', 'cache', 'gbf', 'https'),
-        path.join(root, 'GBF-Accelerator', 'cache', 'gbf', 'https'),
-      )
-    }
     if (env.APPDATA) {
       candidates.push(path.join(env.APPDATA, 'ACGPower', 'cache', 'gbf', 'https'))
     }
@@ -220,6 +322,43 @@ function scanHeuristicCacheDirs(options: DiscoveryOptions, fsImpl: FsLike): stri
       )
     }
   }
+  return candidates
+}
+
+function pickBestMtimePath(candidates: string[], mtimes: Array<number | null>): string | null {
+  let bestPath: string | null = null
+  let bestMtime = -1
+  for (let i = 0; i < candidates.length; i += 1) {
+    const mtime = mtimes[i]
+    if (mtime !== null && (bestPath === null || mtime > bestMtime)) {
+      bestPath = candidates[i]
+      bestMtime = mtime
+    }
+  }
+  return bestPath
+}
+
+function scanHeuristicCacheDirs(options: DiscoveryOptions, fsImpl: FsLike): string | null {
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  const useCache = !options.fs && !options.drives
+  const cacheKey = useCache ? getHeuristicCacheKey(platform, env) : ''
+
+  if (useCache && heuristicScanCache && heuristicScanCache.key === cacheKey && Date.now() < heuristicScanCache.expiresAt) {
+    return heuristicScanCache.value
+  }
+
+  const candidates: string[] = []
+  if (platform === 'win32') {
+    const drives = options.drives ?? DEFAULT_DRIVES
+    for (const drive of drives) {
+      const root = drive.endsWith('\\') ? drive : `${drive}\\`
+      // Skip non-mounted drives before probing subdirectories
+      if (!isDir(fsImpl, root)) continue
+      candidates.push(...buildDriveSubdirCandidates(drive))
+    }
+  }
+  candidates.push(...buildEnvHeuristicCandidates(platform, env))
 
   let bestPath: string | null = null
   let bestMtime = -1
@@ -232,18 +371,70 @@ function scanHeuristicCacheDirs(options: DiscoveryOptions, fsImpl: FsLike): stri
       }
     }
   }
+
+  if (useCache) {
+    heuristicScanCache = {
+      key: cacheKey,
+      value: bestPath,
+      expiresAt: Date.now() + HEURISTIC_CACHE_TTL_MS,
+    }
+  }
   return bestPath
 }
 
-export function discoverEngineBootstrapConfig(options: DiscoveryOptions): EngineBootstrapConfig {
-  const fsImpl = options.fs ?? fs
-  const env = options.env ?? process.env
-  const binaryPath = findGoBinary(options, fsImpl)
-  const sibling = readSiblingGoConfig(binaryPath, fsImpl)
+async function scanHeuristicCacheDirsAsync(options: DiscoveryOptions): Promise<string | null> {
+  if (options.fs) {
+    return scanHeuristicCacheDirs(options, options.fs)
+  }
 
-  const defaults: EngineBootstrapConfig = {
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  const useCache = !options.drives
+  const cacheKey = useCache ? getHeuristicCacheKey(platform, env) : ''
+
+  if (useCache && heuristicScanCache && heuristicScanCache.key === cacheKey && Date.now() < heuristicScanCache.expiresAt) {
+    return heuristicScanCache.value
+  }
+
+  const candidates: string[] = []
+  if (platform === 'win32') {
+    const drives = options.drives ?? DEFAULT_DRIVES
+    if (drives.length > 0) {
+      const mountedFlags = await Promise.all(
+        drives.map((drive) => isDirAsync(drive.endsWith('\\') ? drive : `${drive}\\`)),
+      )
+      for (let i = 0; i < drives.length; i += 1) {
+        if (mountedFlags[i]) {
+          candidates.push(...buildDriveSubdirCandidates(drives[i]))
+        }
+      }
+    }
+  }
+  candidates.push(...buildEnvHeuristicCandidates(platform, env))
+
+  const mtimes = await Promise.all(
+    candidates.map((dir) => getDirMtimeAsync(path.join(dir, 'assets'))),
+  )
+  const bestPath = pickBestMtimePath(candidates, mtimes)
+
+  if (useCache) {
+    heuristicScanCache = {
+      key: cacheKey,
+      value: bestPath,
+      expiresAt: Date.now() + HEURISTIC_CACHE_TTL_MS,
+    }
+  }
+  return bestPath
+}
+
+function buildDefaults(
+  userDataDir: string,
+  binaryPath: string | null,
+  sibling: { path: string; cfg: GoConfigJson } | null,
+): EngineBootstrapConfig {
+  return {
     binaryPath,
-    cacheDir: path.join(options.userDataDir, 'cache', 'gbf', 'https'),
+    cacheDir: path.join(userDataDir, 'cache', 'gbf', 'https'),
     cacheSource: 'default-userdata',
     upstreamProxy: sibling?.cfg.upstream_proxy ?? 'auto',
     directMode: sibling?.cfg.direct_mode ?? false,
@@ -255,6 +446,14 @@ export function discoverEngineBootstrapConfig(options: DiscoveryOptions): Engine
     enableRamWarmup: sibling?.cfg.enable_ram_warmup ?? false,
     ramWarmupMaxItems: sibling?.cfg.ram_warmup_max_items ?? 1500,
   }
+}
+
+export function discoverEngineBootstrapConfig(options: DiscoveryOptions): EngineBootstrapConfig {
+  const fsImpl = options.fs ?? fs
+  const env = options.env ?? process.env
+  const binaryPath = findGoBinary(options, fsImpl)
+  const sibling = readSiblingGoConfig(binaryPath, fsImpl)
+  const defaults = buildDefaults(options.userDataDir, binaryPath, sibling)
 
   // 1. Environment variable override
   const envCache = env.GBF_CACHE_DIR?.trim()
@@ -283,12 +482,72 @@ export function discoverEngineBootstrapConfig(options: DiscoveryOptions): Engine
   }
 
   // 3. Heuristic scan across drives / standard AppData locations
-  const scanned = scanHeuristicCacheDirs(options, fsImpl)
-  if (scanned) {
+  if (!options.skipHeuristicScan) {
+    const scanned = scanHeuristicCacheDirs(options, fsImpl)
+    if (scanned) {
+      return {
+        ...defaults,
+        cacheDir: scanned,
+        cacheSource: 'heuristic-scan',
+      }
+    }
+  }
+
+  // 4. Fallback to isolated userData directory
+  return defaults
+}
+
+/**
+ * Non-blocking async variant of `discoverEngineBootstrapConfig` using parallel
+ * `fs.promises` probes so startup does not block the main thread on drive enumeration.
+ */
+export async function discoverEngineBootstrapConfigAsync(
+  options: DiscoveryOptions,
+): Promise<EngineBootstrapConfig> {
+  if (options.fs) {
+    return discoverEngineBootstrapConfig(options)
+  }
+
+  const env = options.env ?? process.env
+  const binaryPath = await findGoBinaryAsync(options)
+  const sibling = await readSiblingGoConfigAsync(binaryPath)
+  const defaults = buildDefaults(options.userDataDir, binaryPath, sibling)
+
+  // 1. Environment variable override
+  const envCache = env.GBF_CACHE_DIR?.trim()
+  if (envCache) {
     return {
       ...defaults,
-      cacheDir: scanned,
-      cacheSource: 'heuristic-scan',
+      cacheDir: await normalizeCacheDirAsync(envCache),
+      cacheSource: 'env:GBF_CACHE_DIR',
+    }
+  }
+
+  // 2. Sibling Go Accelerator config.json inheritance
+  if (sibling?.cfg.cache_dir) {
+    const baseForRelative = path.dirname(sibling.path)
+    const rawCache = path.isAbsolute(sibling.cfg.cache_dir)
+      ? sibling.cfg.cache_dir
+      : path.resolve(baseForRelative, sibling.cfg.cache_dir)
+    const normalized = await normalizeCacheDirAsync(rawCache)
+    if ((await isDirAsync(path.join(normalized, 'assets'))) || path.isAbsolute(sibling.cfg.cache_dir)) {
+      return {
+        ...defaults,
+        cacheDir: normalized,
+        cacheSource: `inherited:${sibling.path}`,
+      }
+    }
+  }
+
+  // 3. Heuristic scan across mounted drives / standard AppData locations
+  if (!options.skipHeuristicScan) {
+    const scanned = await scanHeuristicCacheDirsAsync(options)
+    if (scanned) {
+      return {
+        ...defaults,
+        cacheDir: scanned,
+        cacheSource: 'heuristic-scan',
+      }
     }
   }
 

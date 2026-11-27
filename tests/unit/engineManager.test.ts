@@ -172,4 +172,81 @@ describe('EngineManager', () => {
     expect(loadCaFn).toHaveBeenCalledTimes(3)
     expect(b5.sha256).toBe('sha256-3')
   })
+
+  it('attaches to running engine instance and preserves persisted cache_dir atomically on spawn', async () => {
+    const root = makeTempDir('gbf-em-attach-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const attachedManager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        probeFn: async (port) =>
+          port === 8125
+            ? {
+                engine: 'go',
+                listen_port: 18124,
+                control_port: 8125,
+                cache: { cache_dir: 'D:\\ExistingCache\\https' },
+              }
+            : null,
+      },
+    })
+
+    const attachedInfo = await attachedManager.start()
+    expect(attachedInfo).toMatchObject({
+      mode: 'attached',
+      proxyPort: 18124,
+      controlPort: 8125,
+      detectedCacheDir: 'D:\\ExistingCache\\https',
+      cacheSource: 'attached-instance',
+    })
+
+    const persistedCacheDir = path.join(root, 'persisted-cache')
+    const engineBaseDir = path.join(userDataDir, 'engine')
+    fs.mkdirSync(engineBaseDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(engineBaseDir, 'config.json'),
+      JSON.stringify({ cache_dir: persistedCacheDir, custom_flag: true }),
+      'utf8',
+    )
+
+    let ready = false
+    const spawnedManager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          port === 8125 && ready ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        spawnFn: (() => {
+          ready = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const spawnedInfo = await spawnedManager.start()
+    expect(spawnedInfo.mode).toBe('spawned')
+    expect(spawnedInfo.detectedCacheDir).toBe(persistedCacheDir)
+    expect(spawnedInfo.cacheSource).toBe('persisted-config')
+
+    const writtenCfg = JSON.parse(
+      fs.readFileSync(path.join(engineBaseDir, 'config.json'), 'utf8'),
+    ) as Record<string, unknown>
+    expect(writtenCfg).toMatchObject({
+      cache_dir: persistedCacheDir,
+      custom_flag: true,
+      listen_port: 8124,
+      control_port: 8125,
+      clean_zombies: false,
+      auto_system_proxy: false,
+      auto_start: false,
+    })
+    expect(fs.readdirSync(engineBaseDir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
 })

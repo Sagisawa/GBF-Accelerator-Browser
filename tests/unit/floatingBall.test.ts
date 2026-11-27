@@ -279,4 +279,40 @@ describe('FloatingBallManager', () => {
       }),
     )
   })
+
+  it('isolates returned snapshots from internal state and flushes debounced writes on dispose', () => {
+    const dir = makeTempDir('fb-atomic-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir, persistDebounceMs: 500 })
+    const { overlay } = createMockOverlay()
+    const { handlers } = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+    mgr.registerRuntime('default', overlay, handlers)
+
+    const initial = mgr.getState()
+    initial.balls[0].position.xRatio = 0.99
+    initial.balls.push({
+      ...initial.balls[0],
+      id: 'tampered',
+    })
+    expect(mgr.getState().balls).toHaveLength(1)
+    expect(mgr.getState().balls[0].position).toEqual(DEFAULT_FLOATING_BALL_POSITION)
+
+    const firstId = mgr.getState().balls[0].id
+    mgr.addBall({ name: 'Extra' })
+    mgr.saveCurrentUrl(firstId, 'default')
+    mgr.commitPosition(firstId, { xRatio: 0.3, yRatio: 0.7 })
+
+    // Not flushed yet during debounce window
+    expect(fs.existsSync(path.join(dir, 'floating-ball.json'))).toBe(false)
+
+    // dispose() flushes synchronously without leaving .tmp files
+    mgr.dispose()
+    expect(fs.readdirSync(dir)).toEqual(['floating-ball.json'])
+
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().balls).toHaveLength(2)
+    expect(reloaded.getState().balls[0]).toMatchObject({
+      savedUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      position: { xRatio: 0.3, yRatio: 0.7 },
+    })
+  })
 })

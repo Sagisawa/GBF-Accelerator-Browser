@@ -12,6 +12,7 @@ import {
   type GameEntryId,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
+import { AtomicJsonWriter } from './atomicFile'
 
 export interface GlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean
@@ -82,6 +83,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
 export class AppSettingsManager {
   private readonly userDataDir: string
   private readonly settingsPath: string
+  private readonly writer: AtomicJsonWriter<PersistedAppSettings>
   private readonly shortcutAdapter: GlobalShortcutAdapter
   private settings: AppSettings
   private registeredAccelerator: string | null = null
@@ -94,9 +96,13 @@ export class AppSettingsManager {
     shortcutAdapter?: GlobalShortcutAdapter
     onBossKeyTriggered?: () => void
     onSettingsChanged?: (settings: AppSettings) => void
+    persistDebounceMs?: number
   }) {
     this.userDataDir = options.userDataDir
     this.settingsPath = path.join(options.userDataDir, 'app-settings.json')
+    this.writer = new AtomicJsonWriter<PersistedAppSettings>(this.settingsPath, {
+      debounceMs: options.persistDebounceMs ?? 0,
+    })
     this.shortcutAdapter = options.shortcutAdapter ?? DEFAULT_SHORTCUT_ADAPTER
     this.onBossKeyTriggered = options.onBossKeyTriggered
     this.onSettingsChanged = options.onSettingsChanged
@@ -133,19 +139,17 @@ export class AppSettingsManager {
   }
 
   private persist(target: AppSettings = this.settings): void {
-    try {
-      fs.mkdirSync(this.userDataDir, { recursive: true })
-      const payload: PersistedAppSettings = {
-        onboardingCompleted: target.onboardingCompleted,
-        gameEntry: target.gameEntry,
-        theme: target.theme,
-        language: target.language,
-        bossKey: { ...target.bossKey },
-      }
-      fs.writeFileSync(this.settingsPath, JSON.stringify(payload, null, 2), 'utf8')
-    } catch {
-      // Ignore write failure
-    }
+    this.writer.schedule(() => ({
+      onboardingCompleted: target.onboardingCompleted,
+      gameEntry: target.gameEntry,
+      theme: target.theme,
+      language: target.language,
+      bossKey: { ...target.bossKey },
+    }))
+  }
+
+  flush(): void {
+    this.writer.flush()
   }
 
   private cloneSettings(): AppSettings {
@@ -379,6 +383,7 @@ export class AppSettingsManager {
   }
 
   dispose(): void {
+    this.writer.dispose()
     this.unregisterCurrentBossKey()
     try {
       this.shortcutAdapter.unregisterAll()

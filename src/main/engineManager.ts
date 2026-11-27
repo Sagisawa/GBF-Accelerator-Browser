@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import type { EngineInfo } from '@shared/types'
-import { discoverEngineBootstrapConfig } from './cacheDiscovery'
+import { writeJsonAtomic } from './atomicFile'
+import { discoverEngineBootstrapConfigAsync } from './cacheDiscovery'
 import { loadAndVerifyLocalCa, type LocalCaBundle } from './certVerifier'
 
 interface GoStatusSnippet {
@@ -164,25 +165,47 @@ export class EngineManager {
     }
   }
 
+  private async readExistingConfig(cfgPath: string): Promise<Record<string, unknown>> {
+    try {
+      const raw = await fs.promises.readFile(cfgPath, 'utf8')
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+      return {}
+    } catch {
+      return {}
+    }
+  }
+
   async start(): Promise<EngineInfo> {
     this.cachedCaBundle = null
     this.caFetchInFlight = null
-    const bootstrap = discoverEngineBootstrapConfig({
-      userDataDir: this.userDataDir,
-      resourcesPath: this.resourcesPath,
-      appRootDir: this.appRootDir,
-    })
+    const engineBaseDir = path.join(this.userDataDir, 'engine')
+    const cfgPath = path.join(engineBaseDir, 'config.json')
+
+    // Probe running instance and read persisted engine config before any drive scan
+    const [running, existingCfg] = await Promise.all([
+      this.probeFn(8125),
+      this.readExistingConfig(cfgPath),
+    ])
 
     // 1. Check if a standalone GBF-Accelerator instance is already running on 8125
-    const running = await this.probeFn(8125)
     if (running && typeof running.listen_port === 'number') {
+      const attachedCacheDir = running.cache?.cache_dir
+      const bootstrap = await discoverEngineBootstrapConfigAsync({
+        userDataDir: this.userDataDir,
+        resourcesPath: this.resourcesPath,
+        appRootDir: this.appRootDir,
+        skipHeuristicScan: Boolean(attachedCacheDir),
+      })
       this.info = {
         mode: 'attached',
         proxyPort: running.listen_port,
         controlPort: running.control_port ?? 8125,
         binaryPath: bootstrap.binaryPath,
-        baseDir: path.join(this.userDataDir, 'engine'),
-        detectedCacheDir: running.cache?.cache_dir ?? bootstrap.cacheDir,
+        baseDir: engineBaseDir,
+        detectedCacheDir: attachedCacheDir ?? bootstrap.cacheDir,
         cacheSource: 'attached-instance',
         caFingerprint256: null,
         error: null,
@@ -190,44 +213,48 @@ export class EngineManager {
       return this.getInfo()
     }
 
+    const persistedCacheDir =
+      typeof existingCfg.cache_dir === 'string' && existingCfg.cache_dir.trim().length > 0
+        ? existingCfg.cache_dir.trim()
+        : null
+
+    const bootstrap = await discoverEngineBootstrapConfigAsync({
+      userDataDir: this.userDataDir,
+      resourcesPath: this.resourcesPath,
+      appRootDir: this.appRootDir,
+      skipHeuristicScan: Boolean(persistedCacheDir),
+    })
+    const effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
+
     // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
     if (!bootstrap.binaryPath) {
       this.info = {
         ...this.info,
         mode: 'unavailable',
-        detectedCacheDir: bootstrap.cacheDir,
-        cacheSource: bootstrap.cacheSource,
+        detectedCacheDir: effectiveCacheDir,
+        cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
         error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
       }
       return this.getInfo()
     }
 
-    const engineBaseDir = path.join(this.userDataDir, 'engine')
     this.info = {
       ...this.info,
       mode: 'unavailable',
       binaryPath: bootstrap.binaryPath,
       baseDir: engineBaseDir,
-      detectedCacheDir: bootstrap.cacheDir,
-      cacheSource: bootstrap.cacheSource,
+      detectedCacheDir: effectiveCacheDir,
+      cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
       error: null,
     }
 
     try {
       const proxyPort = await this.allocateFreePortFn(8124)
       const controlPort = await this.allocateFreePortFn(8125, proxyPort)
-      fs.mkdirSync(engineBaseDir, { recursive: true })
-      fs.mkdirSync(bootstrap.cacheDir, { recursive: true })
-
-      const cfgPath = path.join(engineBaseDir, 'config.json')
-      let existingCfg: Record<string, unknown> = {}
-      if (fs.existsSync(cfgPath)) {
-        try {
-          existingCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, unknown>
-        } catch {
-          existingCfg = {}
-        }
-      }
+      await Promise.all([
+        fs.promises.mkdir(engineBaseDir, { recursive: true }),
+        fs.promises.mkdir(effectiveCacheDir, { recursive: true }),
+      ])
 
       // Seed initial settings on first launch, and ALWAYS disable system-global side effects
       const mergedCfg: Record<string, unknown> = {
@@ -235,7 +262,7 @@ export class EngineManager {
         allow_lan: false,
         upstream_proxy: bootstrap.upstreamProxy,
         direct_mode: bootstrap.directMode,
-        cache_dir: bootstrap.cacheDir,
+        cache_dir: effectiveCacheDir,
         enable_ram_cache: bootstrap.enableRamCache,
         ram_cache_max_mb: bootstrap.ramCacheMaxMb,
         enable_browser_cache: true,
@@ -254,7 +281,7 @@ export class EngineManager {
         auto_system_proxy: false,
         auto_start: false,
       }
-      fs.writeFileSync(cfgPath, JSON.stringify(mergedCfg, null, 2), 'utf8')
+      await writeJsonAtomic(cfgPath, mergedCfg)
 
       let readyStatus: GoStatusSnippet
       try {
@@ -286,8 +313,8 @@ export class EngineManager {
         controlPort,
         binaryPath: bootstrap.binaryPath,
         baseDir: engineBaseDir,
-        detectedCacheDir: readyStatus.cache?.cache_dir ?? bootstrap.cacheDir,
-        cacheSource: bootstrap.cacheSource,
+        detectedCacheDir: readyStatus.cache?.cache_dir ?? effectiveCacheDir,
+        cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
         caFingerprint256: null,
         error: null,
       }
