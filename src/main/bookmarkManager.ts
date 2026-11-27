@@ -16,6 +16,8 @@ import {
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
+import { translate } from '@shared/i18n'
+import type { AppLanguage } from '@shared/types'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
@@ -45,6 +47,7 @@ export class BookmarkManager {
   private readonly storePath: string
   private readonly runtimes = new Map<string, RuntimeBookmarkContext>()
   private readonly globalOnStateChanged?: (state: BookmarkState) => void
+  private readonly getLanguage: () => AppLanguage
   private state: BookmarkState
 
   constructor(options: {
@@ -52,9 +55,11 @@ export class BookmarkManager {
     overlay?: BookmarkOverlay
     handlers?: BookmarkActionHandlers
     onStateChanged?: (state: BookmarkState) => void
+    getLanguage?: () => AppLanguage
   }) {
     this.storePath = path.join(options.userDataDir, 'bookmarks.json')
     this.globalOnStateChanged = options.onStateChanged
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.state = this.loadState()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -382,16 +387,19 @@ export class BookmarkManager {
       index !== null && Number.isInteger(index) && index >= 0 && index < this.state.list.length
     const targetItem = hasValidItem ? this.state.list[index] : null
 
+    const t = (key: string, params?: Record<string, string | number>) =>
+      translate(this.getLanguage(), key, params)
+
     const template: MenuItemConstructorOptions[] = [
       {
-        label: '管理书签与外观设置...',
+        label: t('menus.bookmarkMenu.manageBookmarks'),
         click: () => ctx.handlers.openBookmarkManager(),
       },
     ]
 
     if (targetItem) {
       template.push({
-        label: `编辑「${targetItem.name}」...`,
+        label: t('menus.bookmarkMenu.editItem', { name: targetItem.name }),
         click: () => ctx.handlers.openBookmarkManager(index ?? undefined),
       })
       const resolvedForCompanion = resolveBookmarkNavigationUrl(
@@ -401,7 +409,7 @@ export class BookmarkManager {
       if (resolvedForCompanion?.kind === 'url' && ctx.handlers.openInCompanionWindow) {
         const companionUrl = resolvedForCompanion.url
         template.push({
-          label: '在贴边伴随窗中打开',
+          label: t('menus.bookmarkMenu.openInCompanion'),
           click: () => ctx.handlers.openInCompanionWindow?.(companionUrl),
         })
       }
@@ -410,7 +418,7 @@ export class BookmarkManager {
     template.push(
       { type: 'separator' },
       {
-        label: '启用书签快捷键',
+        label: t('menus.bookmarkMenu.enableKeymap'),
         type: 'checkbox',
         checked: this.state.config.keymapEnabled,
         click: () => {
@@ -418,7 +426,7 @@ export class BookmarkManager {
         },
       },
       {
-        label: '悬停书签直接绑定按键',
+        label: t('menus.bookmarkMenu.hoverBind'),
         type: 'checkbox',
         checked: this.state.config.hoverBindEnabled,
         click: () => {
@@ -427,7 +435,7 @@ export class BookmarkManager {
       },
       { type: 'separator' },
       {
-        label: '隐藏悬浮书签栏',
+        label: t('menus.bookmarkMenu.hideBar'),
         click: () => {
           this.updateConfig({ enabled: false })
         },

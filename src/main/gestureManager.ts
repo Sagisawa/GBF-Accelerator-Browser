@@ -13,6 +13,8 @@ import {
   type GestureOverlayFrame,
   type GesturePoint,
 } from '@shared/gestures'
+import { translate } from '@shared/i18n'
+import type { AppLanguage } from '@shared/types'
 import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
@@ -46,6 +48,7 @@ export class GestureManager {
   private readonly configPath: string
   private readonly runtimes = new Map<string, RuntimeGestureContext>()
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
+  private readonly getLanguage: () => AppLanguage
   private config: GestureConfig
 
   constructor(options: {
@@ -53,9 +56,11 @@ export class GestureManager {
     overlay?: GestureOverlay
     handlers?: GestureActionHandlers
     onConfigChanged?: (config: GestureConfig) => void
+    getLanguage?: () => AppLanguage
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
     this.globalOnConfigChanged = options.onConfigChanged
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.config = this.loadConfig()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -296,13 +301,15 @@ export class GestureManager {
       x: Math.max(0, Math.min(bounds.width, p.x - bounds.x)),
       y: Math.max(0, Math.min(bounds.height, p.y - bounds.y)),
     }))
-    const matchedMeta = resolveGestureAction(this.config.bindings, pattern)
+    const language = this.getLanguage()
+    const matchedMeta = resolveGestureAction(this.config.bindings, pattern, language)
     return {
       visible: true,
       points: localPoints,
       pattern,
       arrowsText: formatGestureArrows(pattern),
       actionLabel: matchedMeta ? matchedMeta.label : null,
+      unmatchedLabel: translate(language, 'gestures.unmatchedHint'),
       matched: Boolean(matchedMeta),
       trailColor: this.config.trailColor,
       trailWidth: this.config.trailWidth,

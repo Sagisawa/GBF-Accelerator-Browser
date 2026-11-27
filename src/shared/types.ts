@@ -158,6 +158,8 @@ export interface ProfileActionResult {
 
 export type AppTheme = 'dark' | 'light'
 
+export type AppLanguage = 'zh' | 'ja' | 'en'
+
 export interface BossKeyConfig {
   enabled: boolean
   accelerator: string
@@ -167,6 +169,7 @@ export interface BossKeyConfig {
 export interface AppSettings {
   onboardingCompleted: boolean
   theme: AppTheme
+  language: AppLanguage
   bossKey: BossKeyConfig
   bossKeyRegistered: boolean
   bossKeyError: string | null
@@ -181,6 +184,7 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   theme: 'dark',
+  language: 'zh',
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,
   bossKeyError: null,

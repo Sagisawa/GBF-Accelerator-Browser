@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
+  AppLanguage,
   AppSettings,
   AppTheme,
   BossKeyConfig,
@@ -56,6 +57,7 @@ export interface GbfShellApi {
   getAppSettings(): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
   setTheme(theme: AppTheme): Promise<AppSettings>
+  setLanguage(language: AppLanguage): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
 
@@ -140,6 +142,7 @@ const api: GbfShellApi = {
   completeOnboarding: (completed = true) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),
   setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
+  setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 

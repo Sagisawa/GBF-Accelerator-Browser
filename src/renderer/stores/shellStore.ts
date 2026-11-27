@@ -10,6 +10,7 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
+  type AppLanguage,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
@@ -36,7 +37,9 @@ import {
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
-import { applyDomTheme } from '../utils/theme'
+import { translate } from '@shared/i18n'
+import { applyDomLanguage, getStoredLanguage } from '../utils/language'
+import { applyDomTheme, getStoredTheme } from '../utils/theme'
 
 export interface GoTelemetrySummary {
   enabled?: boolean
@@ -172,6 +175,8 @@ export const useShellStore = defineStore('shell', () => {
 
   const appSettings = ref<AppSettings>({
     ...DEFAULT_APP_SETTINGS,
+    theme: getStoredTheme(),
+    language: getStoredLanguage(),
     bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   })
   const appSettingsLoaded = ref(false)
@@ -243,6 +248,7 @@ export const useShellStore = defineStore('shell', () => {
     bookmarkState.value = nextBookmarkState
     appSettings.value = nextAppSettings
     applyDomTheme(nextAppSettings.theme)
+    applyDomLanguage(nextAppSettings.language)
     appSettingsLoaded.value = true
     profiles.value = nextProfiles
     dockState.value = nextDockState
@@ -268,6 +274,7 @@ export const useShellStore = defineStore('shell', () => {
       api.onAppSettingsChanged((nextSettings) => {
         appSettings.value = nextSettings
         applyDomTheme(nextSettings.theme)
+        applyDomLanguage(nextSettings.language)
         appSettingsLoaded.value = true
       }),
       api.onProfileListChanged((nextList) => {
@@ -348,6 +355,10 @@ export const useShellStore = defineStore('shell', () => {
     }
   }
 
+  function tr(key: string, params?: Record<string, string | number>): string {
+    return translate(appSettings.value.language, key, params)
+  }
+
   async function applyConfigPatch(patch: Partial<GoConfig>): Promise<boolean> {
     statusMessage.value = null
     const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
@@ -356,10 +367,11 @@ export const useShellStore = defineStore('shell', () => {
       body: patch,
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.message ?? resp.data?.error ?? resp.error ?? '配置应用失败'
+      statusMessage.value =
+        resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('accelerator.configApplyFailed')
       return false
     }
-    statusMessage.value = '配置已保存并生效'
+    statusMessage.value = tr('accelerator.configSaved')
     await refreshEngineState()
     return true
   }
@@ -379,7 +391,7 @@ export const useShellStore = defineStore('shell', () => {
     if (resp.ok && resp.data?.found && resp.data.path) {
       await applyConfigPatch({ cache_dir: resp.data.path })
     } else {
-      statusMessage.value = '未在标准位置检测到 ACGPower 缓存目录'
+      statusMessage.value = tr('accelerator.acgpNotFound')
     }
   }
 
@@ -390,7 +402,8 @@ export const useShellStore = defineStore('shell', () => {
       path: '/api/cache/open-folder',
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.message ?? resp.data?.error ?? resp.error ?? '打开缓存目录失败'
+      statusMessage.value =
+        resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('accelerator.openFolderFailed')
     }
   }
 
@@ -401,10 +414,11 @@ export const useShellStore = defineStore('shell', () => {
       path: `/api/cache/clear?ram_only=${ramOnly ? 'true' : 'false'}`,
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '清空缓存失败'
+      statusMessage.value =
+        resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.clearCacheFailed')
       return false
     }
-    statusMessage.value = ramOnly ? '已清空 RAM 热缓存' : '已清空全部静态资源缓存'
+    statusMessage.value = ramOnly ? tr('accelerator.clearedRam') : tr('accelerator.clearedAll')
     await refreshEngineState()
     return true
   }
@@ -416,10 +430,11 @@ export const useShellStore = defineStore('shell', () => {
       path: '/api/cache/audit',
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '启动缓存体检失败'
+      statusMessage.value =
+        resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.auditFailed')
       return false
     }
-    statusMessage.value = '已启动缓存体检与损坏修复任务'
+    statusMessage.value = tr('accelerator.auditStarted')
     await refreshStatusOnly()
     return true
   }
@@ -431,10 +446,11 @@ export const useShellStore = defineStore('shell', () => {
       path: `/api/cache/slim?keep=${keep}`,
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '启动旧版缓存瘦身失败'
+      statusMessage.value =
+        resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.slimFailed')
       return false
     }
-    statusMessage.value = `已启动旧版本缓存瘦身任务（保留最近 ${keep} 版）`
+    statusMessage.value = tr('accelerator.slimStarted', { keep })
     await refreshStatusOnly()
     return true
   }
@@ -446,10 +462,11 @@ export const useShellStore = defineStore('shell', () => {
       path: '/api/cache/cancel-task',
     })
     if (!resp.ok) {
-      statusMessage.value = resp.data?.error ?? resp.data?.message ?? resp.error ?? '取消缓存任务失败'
+      statusMessage.value =
+        resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.cancelTaskFailed')
       return false
     }
-    statusMessage.value = '已请求取消当前缓存任务'
+    statusMessage.value = tr('accelerator.cancelTaskSent')
     await refreshStatusOnly()
     return true
   }
@@ -471,7 +488,7 @@ export const useShellStore = defineStore('shell', () => {
         found: false,
         primary: '',
         candidates: [],
-        error: resp.data?.error ?? resp.error ?? '探测本地代理失败',
+        error: resp.data?.error ?? resp.error ?? tr('accelerator.detectFailed'),
       }
     }
     const candidates: UpstreamCandidate[] = Array.isArray(resp.data.candidates)
@@ -504,7 +521,7 @@ export const useShellStore = defineStore('shell', () => {
     if (!resp.ok || !resp.data) {
       return {
         ok: false,
-        error: resp.data?.error ?? resp.error ?? '延迟测速请求失败',
+        error: resp.data?.error ?? resp.error ?? tr('accelerator.latencyReqFailed'),
       }
     }
     return {
@@ -614,6 +631,7 @@ export const useShellStore = defineStore('shell', () => {
     const next = await window.gbfShell.completeOnboarding(Boolean(completed))
     appSettings.value = next
     applyDomTheme(next.theme)
+    applyDomLanguage(next.language)
     appSettingsLoaded.value = true
     return next
   }
@@ -629,6 +647,15 @@ export const useShellStore = defineStore('shell', () => {
 
   async function toggleTheme(): Promise<AppSettings> {
     return setTheme(appSettings.value.theme === 'dark' ? 'light' : 'dark')
+  }
+
+  async function setLanguage(language: AppLanguage): Promise<AppSettings> {
+    applyDomLanguage(language)
+    appSettings.value = { ...appSettings.value, language }
+    const next = await window.gbfShell.setLanguage(language)
+    appSettings.value = next
+    applyDomLanguage(next.language)
+    return next
   }
 
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
@@ -874,6 +901,7 @@ export const useShellStore = defineStore('shell', () => {
     completeOnboarding,
     setTheme,
     toggleTheme,
+    setLanguage,
     openEngineConsole,
     updateBossKey,
     refreshProfiles,

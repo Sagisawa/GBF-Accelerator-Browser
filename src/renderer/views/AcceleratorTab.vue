@@ -22,6 +22,7 @@ import {
   type LatencyTestResult,
   type UpstreamCandidate,
 } from '../stores/shellStore'
+import { useI18n } from '../i18n'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -32,6 +33,7 @@ import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
 
 const upstreamInput = ref('')
 const directMode = ref(false)
@@ -83,19 +85,19 @@ const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 const isAttached = computed(() => store.engineInfo.mode === 'attached')
 
 const engineModeLabel = computed(() => {
-  if (store.engineInfo.mode === 'attached') return '已附着运行中实例'
-  if (store.engineInfo.mode === 'spawned') return '托管 Sidecar'
-  return '未连接'
+  if (store.engineInfo.mode === 'attached') return t('accelerator.modeAttached')
+  if (store.engineInfo.mode === 'spawned') return t('accelerator.modeSpawned')
+  return t('accelerator.modeUnavailable')
 })
 
 const caTileTooltip = computed(() => {
   if (store.engineInfo.mode === 'spawned') {
-    return '应用内证书钉扎已生效，无需向 Windows 系统安装根证书'
+    return t('accelerator.caSpawnedTip')
   }
   if (store.engineInfo.caFingerprint256) {
     return `SHA-256: ${store.engineInfo.caFingerprint256}`
   }
-  return '尚未获取本地 CA 指纹'
+  return t('accelerator.caMissingTip')
 })
 
 const ramHits = computed(() => store.runtimeStatus?.requests?.ram_hits ?? 0)
@@ -141,9 +143,9 @@ const isSlimmingCache = computed(() => Boolean(store.runtimeStatus?.is_slimming_
 const isMaintenanceBusy = computed(() => isAuditingCache.value || isSlimmingCache.value)
 
 const activeMaintenanceLabel = computed(() => {
-  if (isAuditingCache.value) return '正在体检修复缓存...'
-  if (isSlimmingCache.value) return '正在瘦身旧版缓存...'
-  return '正在执行缓存维护...'
+  if (isAuditingCache.value) return t('accelerator.auditing')
+  if (isSlimmingCache.value) return t('accelerator.slimming')
+  return t('accelerator.maintaining')
 })
 
 const ramLimitPresetValue = computed(() => {
@@ -190,7 +192,7 @@ async function handleDetectUpstream(): Promise<void> {
     const res = await store.detectUpstreamProxies()
     detectedProxies.value = res.candidates
     if (!res.ok) {
-      detectProxyNote.value = res.error ?? '探测本地代理失败'
+      detectProxyNote.value = res.error ?? t('accelerator.detectProxyFailed')
       return
     }
     if (res.found && res.primary) {
@@ -198,7 +200,7 @@ async function handleDetectUpstream(): Promise<void> {
         upstreamInput.value = res.primary
       }
     } else {
-      detectProxyNote.value = '未检测到本地代理端口，可手动填写或使用 auto'
+      detectProxyNote.value = t('accelerator.detectProxyNone')
     }
   } finally {
     detectingUpstream.value = false
@@ -254,7 +256,7 @@ async function saveNetworkConfig(): Promise<void> {
           <div class="min-w-0 flex flex-col gap-0.5">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[13px] font-bold text-label-primary tracking-tight leading-none">
-                Go 加速引擎
+                {{ t('accelerator.engineTitle') }}
               </span>
               <UiBadge
                 v-if="store.runtimeStatus?.version"
@@ -281,16 +283,16 @@ async function saveNetworkConfig(): Promise<void> {
             v-if="isAttached"
             size="xs"
             variant="desktop"
-            title="在默认浏览器中打开独立 GBF-Accelerator 控制台"
+            :title="t('accelerator.openConsoleTip')"
             @click="store.openEngineConsole()"
           >
             <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
-            完整控制台
+            {{ t('accelerator.openConsole') }}
           </UiButton>
           <button
             type="button"
             class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-            title="刷新引擎状态"
+            :title="t('accelerator.refreshTip')"
             @click="store.refreshEngineState()"
           >
             <RefreshCw class="w-3.5 h-3.5" />
@@ -304,13 +306,13 @@ async function saveNetworkConfig(): Promise<void> {
 
       <div class="grid grid-cols-2 gap-2 text-[11px]">
         <UiInsetPanel>
-          <div class="text-label-tertiary text-[10px]">代理 / 控制端口</div>
+          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.portsLabel') }}</div>
           <div class="font-mono tnum font-semibold mt-0.5 text-label-primary">
             :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
           </div>
         </UiInsetPanel>
         <UiInsetPanel :title="caTileTooltip">
-          <div class="text-label-tertiary text-[10px]">会话 CA Pinning</div>
+          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.caPinningLabel') }}</div>
           <div
             class="flex items-center gap-1 mt-0.5 font-mono tnum font-semibold"
             :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
@@ -320,7 +322,7 @@ async function saveNetworkConfig(): Promise<void> {
               {{
                 store.engineInfo.caFingerprint256
                   ? store.engineInfo.caFingerprint256.slice(0, 14) + '…'
-                  : '未校验'
+                  : t('accelerator.caUnverified')
               }}
             </span>
           </div>
@@ -330,7 +332,7 @@ async function saveNetworkConfig(): Promise<void> {
       <!-- 3-Segment Stacked Cache Ratio Bar -->
       <UiInsetPanel class="space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-semibold text-label-secondary">静态资源命中率</span>
+          <span class="text-[11px] font-semibold text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
           <div class="flex items-baseline gap-2">
             <span class="text-xs font-mono tnum text-label-tertiary">
               RAM {{ store.runtimeStatus?.cache?.ram_mb ?? 0 }} MB
@@ -345,32 +347,32 @@ async function saveNetworkConfig(): Promise<void> {
           <div
             class="h-full bg-emerald-500 transition-all duration-300"
             :style="{ width: `${ramPct}%` }"
-            :title="`RAM 命中: ${ramHits}`"
+            :title="t('accelerator.ramHitTitle', { count: ramHits })"
           />
           <div
             class="h-full bg-sky-500 transition-all duration-300"
             :style="{ width: `${diskPct}%` }"
-            :title="`磁盘命中: ${diskHits}`"
+            :title="t('accelerator.diskHitTitle', { count: diskHits })"
           />
           <div
             class="h-full bg-amber-400/90 transition-all duration-300"
             :style="{ width: `${missPct}%` }"
-            :title="`回源下载: ${cacheMisses}`"
+            :title="t('accelerator.missTitle', { count: cacheMisses })"
           />
         </div>
 
         <div class="flex items-center justify-between text-[10px] text-label-tertiary font-mono tnum pt-0.5">
           <span class="flex items-center gap-1">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            RAM {{ ramHits.toLocaleString() }}
+            {{ t('accelerator.ramLegend', { count: ramHits.toLocaleString() }) }}
           </span>
           <span class="flex items-center gap-1">
             <span class="w-2 h-2 rounded-full bg-sky-500 shrink-0" />
-            磁盘 {{ diskHits.toLocaleString() }}
+            {{ t('accelerator.diskLegend', { count: diskHits.toLocaleString() }) }}
           </span>
           <span class="flex items-center gap-1">
             <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-            下载 {{ cacheMisses.toLocaleString() }}
+            {{ t('accelerator.missLegend', { count: cacheMisses.toLocaleString() }) }}
           </span>
         </div>
       </UiInsetPanel>
@@ -378,19 +380,19 @@ async function saveNetworkConfig(): Promise<void> {
       <!-- Mini Telemetry Strip -->
       <div class="grid grid-cols-3 gap-1.5 text-[11px]">
         <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">API P50</div>
+          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.apiP50') }}</div>
           <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
             {{ apiP50Text }}
           </div>
         </UiInsetPanel>
         <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">连接复用</div>
+          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.connReuse') }}</div>
           <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
             {{ connReuseText }}
           </div>
         </UiInsetPanel>
         <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">API 请求</div>
+          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.apiRequests') }}</div>
           <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
             {{ totalApisText }}
           </div>
@@ -400,7 +402,7 @@ async function saveNetworkConfig(): Promise<void> {
 
     <!-- Cache Directory & Maintenance Card -->
     <UiCard>
-      <UiCardHeader title="静态资源缓存与维护">
+      <UiCardHeader :title="t('accelerator.cacheCardTitle')">
         <template #icon><HardDrive class="w-4 h-4 text-sys-blue" /></template>
         <template #badge>
           <UiBadge variant="neutral" mono>
@@ -416,15 +418,15 @@ async function saveNetworkConfig(): Promise<void> {
       <div class="grid grid-cols-3 gap-1.5">
         <UiButton variant="desktop" :disabled="!isConnected" @click="store.pickAndApplyCacheDir()">
           <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
-          选择目录
+          {{ t('accelerator.selectDir') }}
         </UiButton>
         <UiButton variant="desktop" :disabled="!isConnected" @click="store.detectAndApplyAcgPowerCache()">
           <template #icon><Search class="w-3.5 h-3.5" /></template>
-          自动探测
+          {{ t('accelerator.autoDetect') }}
         </UiButton>
         <UiButton variant="desktop" :disabled="!isConnected" @click="store.openCacheFolder()">
           <template #icon><FolderUp class="w-3.5 h-3.5" /></template>
-          打开目录
+          {{ t('accelerator.openDir') }}
         </UiButton>
       </div>
 
@@ -435,7 +437,7 @@ async function saveNetworkConfig(): Promise<void> {
       >
         <span class="truncate font-medium">{{ activeMaintenanceLabel }}</span>
         <UiButton size="xs" variant="desktop" @click="store.cancelEngineCacheTask()">
-          取消
+          {{ t('accelerator.cancel') }}
         </UiButton>
       </UiInsetPanel>
 
@@ -446,7 +448,7 @@ async function saveNetworkConfig(): Promise<void> {
           @click="runCacheAction(() => store.clearEngineCache(true))"
         >
           <template #icon><Eraser class="w-3.5 h-3.5" /></template>
-          清空内存
+          {{ t('accelerator.clearRam') }}
         </UiButton>
         <UiButton
           variant="desktop"
@@ -454,7 +456,7 @@ async function saveNetworkConfig(): Promise<void> {
           @click="runCacheAction(() => store.auditEngineCache())"
         >
           <template #icon><ShieldCheck class="w-3.5 h-3.5" /></template>
-          体检修复
+          {{ t('accelerator.auditRepair') }}
         </UiButton>
         <UiButton
           variant="desktop"
@@ -462,7 +464,7 @@ async function saveNetworkConfig(): Promise<void> {
           @click="runCacheAction(() => store.slimEngineCache(8))"
         >
           <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
-          瘦身旧版
+          {{ t('accelerator.slimOld') }}
         </UiButton>
         <UiButton
           variant="desktop"
@@ -470,17 +472,17 @@ async function saveNetworkConfig(): Promise<void> {
           @click="confirmClearAll = true"
         >
           <template #icon><Trash2 class="w-3.5 h-3.5 text-sys-red" /></template>
-          清空全部
+          {{ t('accelerator.clearAll') }}
         </UiButton>
       </div>
 
       <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-[11px]">
         <div class="leading-relaxed">
-          将同时清空 RAM 热缓存与磁盘上的全部静态资源缓存，后续需要重新从游戏服务器下载。确认继续？
+          {{ t('accelerator.clearAllConfirm') }}
         </div>
         <div class="flex justify-end gap-1.5">
           <UiButton size="xs" variant="desktop" @click="confirmClearAll = false">
-            取消
+            {{ t('common.cancel') }}
           </UiButton>
           <UiButton
             size="xs"
@@ -488,7 +490,7 @@ async function saveNetworkConfig(): Promise<void> {
             :loading="cacheActionBusy"
             @click="confirmAndClearAll"
           >
-            确认清空
+            {{ t('accelerator.confirmClear') }}
           </UiButton>
         </div>
       </UiInsetPanel>
@@ -496,13 +498,13 @@ async function saveNetworkConfig(): Promise<void> {
 
     <!-- Network & Acceleration Strategy Card -->
     <UiCard>
-      <UiCardHeader title="上游代理与加速策略">
+      <UiCardHeader :title="t('accelerator.strategyTitle')">
         <template #icon><Globe class="w-4 h-4 text-sys-blue" /></template>
       </UiCardHeader>
 
       <div class="flex flex-col gap-1.5">
         <span class="text-[11px] font-medium text-label-secondary">
-          上游代理（如 socks5://127.0.0.1:7897 或 auto）
+          {{ t('accelerator.upstreamLabel') }}
         </span>
         <UiCompoundField>
           <input
@@ -523,7 +525,7 @@ async function saveNetworkConfig(): Promise<void> {
             @click="handleDetectUpstream"
           >
             <template #icon><Search class="w-3 h-3" /></template>
-            探测本地代理
+            {{ t('accelerator.detectProxy') }}
           </UiButton>
           <UiButton
             size="xs"
@@ -533,7 +535,7 @@ async function saveNetworkConfig(): Promise<void> {
             @click="handleTestLatency"
           >
             <template #icon><Gauge class="w-3 h-3" /></template>
-            延迟测速
+            {{ t('accelerator.latencyTest') }}
           </UiButton>
         </div>
 
@@ -561,18 +563,18 @@ async function saveNetworkConfig(): Promise<void> {
           class="text-[11px] space-y-0.5"
         >
           <div class="text-label-tertiary text-[10px] truncate">
-            {{ latencyResult.route_desc || '测速链路' }}
+            {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
           </div>
           <div
             v-if="latencyResult.ok && !latencyResult.error"
             class="font-mono tnum font-semibold"
             :class="latencyBadgeToneClass"
           >
-            冷 {{ Math.round(latencyResult.cold_ms ?? 0) }} ms · 热
+            {{ t('accelerator.coldLabel') }} {{ Math.round(latencyResult.cold_ms ?? 0) }} ms · {{ t('accelerator.warmLabel') }}
             {{ Math.round(latencyResult.warm_mid_ms ?? latencyResult.warm_min_ms ?? 0) }} ms
           </div>
           <div v-else class="text-sys-red break-all">
-            {{ latencyResult.error || '延迟测速失败' }}
+            {{ latencyResult.error || t('accelerator.latencyFailed') }}
           </div>
         </UiInsetPanel>
       </div>
@@ -580,17 +582,17 @@ async function saveNetworkConfig(): Promise<void> {
       <div class="flex flex-col">
         <UiSettingRow
           v-model="directMode"
-          label="直连模式 (Direct Mode)"
-          description="绕过上游代理直接访问游戏服务器"
+          :label="t('accelerator.directModeLabel')"
+          :description="t('accelerator.directModeDesc')"
         />
         <UiSettingRow
           v-model="enableRamCache"
-          label="启用 RAM SLRU 热缓存"
-          description="高频静态资源驻留内存，零磁盘 I/O"
+          :label="t('accelerator.ramCacheLabel')"
+          :description="t('accelerator.ramCacheDesc')"
         >
           <div v-if="enableRamCache" class="pt-1 space-y-1.5">
             <div class="flex items-center justify-between text-[11px]">
-              <span class="text-label-secondary">RAM 缓存上限</span>
+              <span class="text-label-secondary">{{ t('accelerator.ramLimitLabel') }}</span>
               <span class="font-mono tnum font-semibold text-label-primary">
                 {{ ramCacheMaxMb }} MB
               </span>
@@ -605,8 +607,8 @@ async function saveNetworkConfig(): Promise<void> {
         </UiSettingRow>
         <UiSettingRow
           v-model="enablePrefetch"
-          label="启用后台静态资源预取 (Prefetch)"
-          description="空闲时预加载常用脚本与贴图资源"
+          :label="t('accelerator.prefetchLabel')"
+          :description="t('accelerator.prefetchDesc')"
         />
       </div>
 
@@ -615,7 +617,7 @@ async function saveNetworkConfig(): Promise<void> {
         class="flex items-center justify-between w-full px-2 py-1.5 rounded-lg text-[11px] font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
         @click="showAdvanced = !showAdvanced"
       >
-        <span>高级策略</span>
+        <span>{{ t('accelerator.advancedToggle') }}</span>
         <ChevronUp v-if="showAdvanced" class="w-3.5 h-3.5" />
         <ChevronDown v-else class="w-3.5 h-3.5" />
       </button>
@@ -623,18 +625,18 @@ async function saveNetworkConfig(): Promise<void> {
       <div v-if="showAdvanced" class="flex flex-col pl-1">
         <UiSettingRow
           v-model="enableRamWarmup"
-          label="启动时热缓存预热"
-          description="启动引擎后自动预加载近期高频资源进内存"
+          :label="t('accelerator.warmupLabel')"
+          :description="t('accelerator.warmupDesc')"
         />
         <UiSettingRow
           v-model="shimakazeMode"
-          label="岛风 Go 兼容模式"
-          description="仅当上游走岛风 Go 且需兼容其特定证书校验行为时开启"
+          :label="t('accelerator.shimakazeLabel')"
+          :description="t('accelerator.shimakazeDesc')"
         />
         <UiSettingRow
           v-model="verifyUpstreamTls"
-          label="校验上游 TLS 证书"
-          description="默认开启，保护回源链路真实性"
+          :label="t('accelerator.verifyTlsLabel')"
+          :description="t('accelerator.verifyTlsDesc')"
         />
       </div>
 
@@ -646,7 +648,7 @@ async function saveNetworkConfig(): Promise<void> {
         :disabled="!isConnected"
         @click="saveNetworkConfig"
       >
-        {{ saving ? '应用中...' : '保存并应用配置' }}
+        {{ saving ? t('accelerator.applying') : t('accelerator.saveAndApply') }}
       </UiButton>
 
       <UiInsetPanel v-if="store.statusMessage" tone="sky" class="text-[11px]">
@@ -656,7 +658,7 @@ async function saveNetworkConfig(): Promise<void> {
 
     <!-- Live Engine Logs -->
     <UiCard class="min-h-[170px] flex-1">
-      <UiCardHeader title="实时引擎日志">
+      <UiCardHeader :title="t('accelerator.logsTitle')">
         <template #icon><Terminal class="w-4 h-4 text-label-secondary" /></template>
         <template #badge>
           <div class="flex items-center gap-1">
@@ -666,7 +668,7 @@ async function saveNetworkConfig(): Promise<void> {
               :disabled="store.logs.length === 0"
               @click="store.clearLogView()"
             >
-              清屏
+              {{ t('accelerator.clearLogs') }}
             </UiButton>
             <UiBadge variant="blue" mono>SSE</UiBadge>
           </div>
@@ -675,7 +677,7 @@ async function saveNetworkConfig(): Promise<void> {
 
       <UiInsetPanel class="flex-1 min-h-[110px] overflow-y-auto font-mono text-[10px] leading-relaxed space-y-1">
         <div v-if="store.logs.length === 0" class="text-label-tertiary py-3 text-center">
-          暂无实时日志...
+          {{ t('accelerator.noLogs') }}
         </div>
         <div
           v-for="(item, idx) in store.logs.slice(-50)"

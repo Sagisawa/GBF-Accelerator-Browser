@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { Moon, Sun } from 'lucide-vue-next'
 import type { AppTheme } from '@shared/types'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 withDefaults(
   defineProps<{
@@ -22,8 +25,8 @@ const emit = defineEmits<{
     type="button"
     class="rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer group shrink-0"
     :class="size === 'md' ? 'w-8 h-8' : 'w-7 h-7'"
-    :title="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-    :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+    :title="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
+    :aria-label="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
     @click="emit('toggle')"
   >
     <Sun

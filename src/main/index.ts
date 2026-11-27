@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { app, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
   type DockState,
@@ -217,12 +218,13 @@ async function openProfile(profileId: string): Promise<ProfileActionResult> {
   if (!profileManager) {
     return { ok: false, error: 'ProfileManager unavailable' }
   }
+  const lang = appSettingsManager?.getSettings().language ?? 'zh'
   const target = profileManager.getProfile(profileId)
   if (!target) {
     return {
       ok: false,
       profiles: profileManager.listProfiles(),
-      error: '未找到指定账号',
+      error: translate(lang, 'accounts.errNotFound'),
     }
   }
   const runtime = await launchProfileRuntime(profileId)
@@ -230,7 +232,7 @@ async function openProfile(profileId: string): Promise<ProfileActionResult> {
     return {
       ok: false,
       profiles: profileManager.listProfiles(),
-      error: '无法启动账号窗口',
+      error: translate(lang, 'accounts.errLaunchFailed'),
     }
   }
   runtime.focus()
@@ -248,12 +250,13 @@ async function switchProfile(
   if (!profileManager) {
     return { ok: false, error: 'ProfileManager unavailable' }
   }
+  const lang = appSettingsManager?.getSettings().language ?? 'zh'
   const target = profileManager.getProfile(profileId)
   if (!target) {
     return {
       ok: false,
       profiles: profileManager.listProfiles(),
-      error: '未找到指定账号',
+      error: translate(lang, 'accounts.errNotFound'),
     }
   }
 
@@ -285,7 +288,7 @@ async function switchProfile(
       return {
         ok: false,
         profiles: profileManager.listProfiles(),
-        error: '无法启动目标账号窗口',
+        error: translate(lang, 'accounts.errTargetLaunchFailed'),
       }
     }
 
@@ -371,6 +374,7 @@ async function bootstrap(): Promise<void> {
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
         runtime.windowManager.setTheme(settings.theme)
+        runtime.windowManager.setLanguage(settings.language)
       }
     },
   })
@@ -384,8 +388,9 @@ async function bootstrap(): Promise<void> {
     },
   })
 
-  bookmarkManager = new BookmarkManager({ userDataDir })
-  gestureManager = new GestureManager({ userDataDir })
+  const getLanguage = () => appSettingsManager?.getSettings().language ?? 'zh'
+  bookmarkManager = new BookmarkManager({ userDataDir, getLanguage })
+  gestureManager = new GestureManager({ userDataDir, getLanguage })
 
   const coordinator: RuntimeCoordinator = {
     getPrimaryRuntime,

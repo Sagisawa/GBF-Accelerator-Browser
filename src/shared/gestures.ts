@@ -1,3 +1,6 @@
+import type { AppLanguage } from './types'
+import { translate } from './i18n'
+
 export type GestureDirection = 'U' | 'D' | 'L' | 'R'
 
 export type GestureActionId =
@@ -53,6 +56,7 @@ export interface GestureOverlayFrame {
   pattern: string
   arrowsText: string
   actionLabel: string | null
+  unmatchedLabel?: string
   matched: boolean
   trailColor: string
   trailWidth: number
@@ -181,18 +185,18 @@ export function sanitizeCustomUrl(raw: unknown): string | undefined {
   }
 }
 
-export function formatCustomUrlLabel(url: string): string {
+export function formatCustomUrlLabel(url: string, language: AppLanguage = 'zh'): string {
   try {
     const parsed = new URL(url)
     if (parsed.hostname.endsWith('granbluefantasy.jp') && parsed.hash) {
       const hashText = parsed.hash.length > 22 ? `${parsed.hash.slice(0, 21)}…` : parsed.hash
-      return `跳转 ${hashText}`
+      return translate(language, 'gestures.customJumpPrefix', { target: hashText })
     }
     const pathPart = `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.hash}`
     const short = pathPart.length > 24 ? `${pathPart.slice(0, 23)}…` : pathPart
-    return `跳转 ${short}`
+    return translate(language, 'gestures.customJumpPrefix', { target: short })
   } catch {
-    return '跳转指定页面'
+    return translate(language, 'gestures.customJumpFallback')
   }
 }
 
@@ -249,6 +253,7 @@ export function sanitizeGestureConfig(raw: unknown): GestureConfig {
 export function resolveGestureAction(
   bindings: readonly GestureBinding[],
   pattern: string,
+  language: AppLanguage = 'zh',
 ): GestureActionMeta | null {
   const normalized = normalizeGesturePattern(pattern)
   if (!normalized) return null
@@ -256,16 +261,23 @@ export function resolveGestureAction(
   if (!found || found.action === 'none') return null
   const meta = GESTURE_ACTION_MAP.get(found.action)
   if (!meta) return null
+  const label = translate(language, `gestures.actions.${found.action}.label`)
+  const description = translate(language, `gestures.actions.${found.action}.description`)
   if (found.action === 'navCustom') {
     const customUrl = sanitizeCustomUrl(found.customUrl)
     if (!customUrl) return null
     return {
       ...meta,
-      label: formatCustomUrlLabel(customUrl),
+      label: formatCustomUrlLabel(customUrl, language),
+      description,
       url: customUrl,
     }
   }
-  return meta
+  return {
+    ...meta,
+    label,
+    description,
+  }
 }
 
 export interface GestureRecognizerOptions {

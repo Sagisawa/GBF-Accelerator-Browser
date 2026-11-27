@@ -41,6 +41,7 @@ export const IPC_CHANNELS = {
   APP_GET_SETTINGS: 'app:getSettings',
   APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',
   APP_SET_THEME: 'app:setTheme',
+  APP_SET_LANGUAGE: 'app:setLanguage',
   APP_UPDATE_BOSS_KEY: 'app:updateBossKey',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 

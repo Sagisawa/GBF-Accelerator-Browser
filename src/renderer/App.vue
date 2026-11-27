@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-vue-next'
 import type { ActiveRightTab } from '@shared/types'
+import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
 import OnboardingOverlay from './components/OnboardingOverlay.vue'
 import UiBadge from './components/ui/UiBadge.vue'
@@ -29,13 +30,17 @@ import TarouHostPanel from './views/TarouHostPanel.vue'
 import TopToolbar from './views/TopToolbar.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
 
 const effectiveRightWidth = computed(() => store.layout.rightWidth)
 const hasTarouHeaderActions = computed(
   () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
 )
+const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh' ? 390 : 455))
 const isCompactTabs = computed(
-  () => effectiveRightWidth.value < (hasTarouHeaderActions.value ? 475 : 390),
+  () =>
+    effectiveRightWidth.value <
+    (hasTarouHeaderActions.value ? compactBaseThreshold.value + 85 : compactBaseThreshold.value),
 )
 
 const tabNavRef = ref<HTMLElement | null>(null)
@@ -90,7 +95,12 @@ watch(
 )
 
 watch(
-  [() => store.layout.activeTab, isCompactTabs, () => store.tarouStatus.badgeText],
+  [
+    () => store.layout.activeTab,
+    isCompactTabs,
+    () => store.tarouStatus.badgeText,
+    () => store.appSettings.language,
+  ],
   async () => {
     await nextTick()
     updateTabIndicator(true)
@@ -98,19 +108,36 @@ watch(
   { flush: 'post' },
 )
 
-const RIGHT_TABS: ReadonlyArray<{
-  id: ActiveRightTab
-  label: string
-  title: string
-  icon: typeof Puzzle
-}> = [
-  { id: 'tarou', label: '太郎', title: '太郎助手', icon: Puzzle },
-  { id: 'accelerator', label: '加速', title: '加速引擎与状态', icon: Zap },
-  { id: 'bookmarks', label: '书签', title: '悬浮书签与快捷键', icon: Bookmark },
-  { id: 'accounts', label: '账号', title: '多账号管理', icon: Users },
-  { id: 'settings', label: '手势', title: '鼠标手势操作', icon: MousePointer2 },
-  { id: 'experimental', label: '设置', title: '主题、窗口、老板键与实验性设置', icon: SlidersHorizontal },
-]
+const RIGHT_TABS = computed<
+  ReadonlyArray<{
+    id: ActiveRightTab
+    label: string
+    title: string
+    icon: typeof Puzzle
+  }>
+>(() => [
+  { id: 'tarou', label: t('tabs.tarou'), title: t('tabs.tarouTitle'), icon: Puzzle },
+  {
+    id: 'accelerator',
+    label: t('tabs.accelerator'),
+    title: t('tabs.acceleratorTitle'),
+    icon: Zap,
+  },
+  { id: 'bookmarks', label: t('tabs.bookmarks'), title: t('tabs.bookmarksTitle'), icon: Bookmark },
+  { id: 'accounts', label: t('tabs.accounts'), title: t('tabs.accountsTitle'), icon: Users },
+  {
+    id: 'settings',
+    label: t('tabs.gestures'),
+    title: t('tabs.gesturesTitle'),
+    icon: MousePointer2,
+  },
+  {
+    id: 'experimental',
+    label: t('tabs.settings'),
+    title: t('tabs.settingsTitle'),
+    icon: SlidersHorizontal,
+  },
+])
 
 onMounted(() => {
   void store.init()
@@ -141,9 +168,10 @@ onBeforeUnmount(() => {
             <AlertCircle class="w-5 h-5" />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-sm font-bold text-label-primary tracking-tight">游戏页面加载失败</div>
+            <div class="text-sm font-bold text-label-primary tracking-tight">{{ t('gameError.title') }}</div>
             <div class="text-[11px] text-sys-red mt-0.5 break-all leading-relaxed">
-              {{ store.layout.gameLoadError.errorDescription }} (代码 {{ store.layout.gameLoadError.errorCode }})
+              {{ store.layout.gameLoadError.errorDescription || t('gameError.fallbackDesc') }}
+              ({{ t('gameError.code', { code: store.layout.gameLoadError.errorCode }) }})
             </div>
             <div
               v-if="store.layout.gameLoadError.validatedUrl"
@@ -157,7 +185,7 @@ onBeforeUnmount(() => {
 
         <UiInsetPanel class="flex items-center justify-between gap-2 text-[11px]">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="text-label-secondary">加速引擎</span>
+            <span class="text-label-secondary">{{ t('gameError.engineLabel') }}</span>
             <UiBadge
               :variant="store.engineInfo.mode === 'unavailable' ? 'red' : 'green'"
               dot
@@ -165,28 +193,28 @@ onBeforeUnmount(() => {
             >
               {{
                 store.engineInfo.mode === 'unavailable'
-                  ? '未连接'
+                  ? t('gameError.notConnected')
                   : `${store.engineInfo.mode} :${store.engineInfo.proxyPort}`
               }}
             </UiBadge>
           </div>
           <span v-if="store.goConfig" class="font-mono text-[10px] text-label-tertiary truncate max-w-[160px]">
-            {{ store.goConfig.direct_mode ? '直连模式' : store.goConfig.upstream_proxy || 'auto' }}
+            {{ store.goConfig.direct_mode ? t('gameError.directMode') : store.goConfig.upstream_proxy || 'auto' }}
           </span>
         </UiInsetPanel>
 
         <div class="flex flex-wrap items-center gap-2">
           <UiButton variant="primary" size="md" @click="store.reloadGame()">
             <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
-            重试加载
+            {{ t('gameError.retry') }}
           </UiButton>
           <UiButton variant="desktop" size="md" @click="store.navigateGame('https://game.granbluefantasy.jp/')">
             <template #icon><Home class="w-3.5 h-3.5" /></template>
-            返回游戏首页
+            {{ t('gameError.goHome') }}
           </UiButton>
           <UiButton variant="desktop" size="md" @click="store.setActiveTab('accelerator')">
             <template #icon><Zap class="w-3.5 h-3.5 text-sys-blue" /></template>
-            检查代理设置
+            {{ t('gameError.checkProxy') }}
           </UiButton>
         </div>
       </div>
@@ -263,7 +291,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-              title="打开太郎独立战斗窗"
+              :title="t('tabs.openWindowPanel')"
               @click="store.openTarouView('WindowPanel')"
             >
               <ExternalLink class="w-3.5 h-3.5" />
@@ -271,7 +299,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-              title="重载太郎插件"
+              :title="t('tabs.reloadTarou')"
               @click="store.reloadTarou()"
             >
               <RefreshCw class="w-3.5 h-3.5" />
@@ -284,7 +312,7 @@ onBeforeUnmount(() => {
                   ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
                   : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
               "
-              :title="store.layout.tarouManageOpen ? '返回太郎面板' : '太郎插件设置与目录管理'"
+              :title="store.layout.tarouManageOpen ? t('tabs.backToTarou') : t('tabs.manageTarou')"
               @click="store.toggleTarouManage()"
             >
               <Settings class="w-3.5 h-3.5" />
@@ -303,7 +331,7 @@ onBeforeUnmount(() => {
             v-else
             class="h-full flex items-center justify-center text-xs text-label-tertiary"
           >
-            正在显示 Tarou SidePanel...
+            {{ t('tabs.sidePanelPlaceholder') }}
           </div>
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />

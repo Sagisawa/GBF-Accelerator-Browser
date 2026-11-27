@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   ArrowLeftRight,
   Check,
@@ -11,10 +11,12 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  DEFAULT_PROFILE_NAME,
   PROFILE_PRESET_COLORS,
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
+import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -25,12 +27,20 @@ import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
 
-const DOCK_SIDE_OPTIONS: ReadonlyArray<{ value: WindowDockSide; label: string }> = [
-  { value: 'none', label: '自由' },
-  { value: 'left', label: '吸左' },
-  { value: 'right', label: '吸右' },
-]
+const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
+  { value: 'none', label: t('settings.window.dockFree') },
+  { value: 'left', label: t('settings.window.dockLeft') },
+  { value: 'right', label: t('settings.window.dockRight') },
+])
+
+function displayProfileName(profile: ProfileInfo): string {
+  if (profile.isDefault && profile.name === DEFAULT_PROFILE_NAME) {
+    return t('common.defaultAccount')
+  }
+  return profile.name
+}
 
 const newProfileName = ref('')
 const newProfileColor = ref<string>(PROFILE_PRESET_COLORS[0] ?? '#38bdf8')
@@ -57,16 +67,16 @@ function getProfileDockSide(profileId: string): WindowDockSide {
 async function handleCreateProfile(): Promise<void> {
   const name = newProfileName.value.trim()
   if (!name) {
-    setProfileFeedback('err', '请输入账号名称')
+    setProfileFeedback('err', t('accounts.errNameRequired'))
     return
   }
   const res = await store.createProfile({ name, color: newProfileColor.value })
   if (!res.ok) {
-    setProfileFeedback('err', res.error || '新建账号失败')
+    setProfileFeedback('err', res.error || t('accounts.errCreateFailed'))
     return
   }
   newProfileName.value = ''
-  setProfileFeedback('ok', `已创建账号「${res.profile?.name ?? name}」`)
+  setProfileFeedback('ok', t('accounts.createdMsg', { name: res.profile?.name ?? name }))
 }
 
 function startEditProfile(profile: ProfileInfo): void {
@@ -83,7 +93,7 @@ function cancelEditProfile(): void {
 async function commitEditProfile(profileId: string): Promise<void> {
   const name = editProfileName.value.trim()
   if (!name) {
-    setProfileFeedback('err', '账号名称不能为空')
+    setProfileFeedback('err', t('accounts.errNameEmpty'))
     return
   }
   const res = await store.renameProfile({
@@ -92,24 +102,24 @@ async function commitEditProfile(profileId: string): Promise<void> {
     color: editProfileColor.value,
   })
   if (!res.ok) {
-    setProfileFeedback('err', res.error || '更新账号失败')
+    setProfileFeedback('err', res.error || t('accounts.errUpdateFailed'))
     return
   }
   editingProfileId.value = null
-  setProfileFeedback('ok', `已更新账号「${name}」`)
+  setProfileFeedback('ok', t('accounts.updatedMsg', { name }))
 }
 
 async function handleSwitchProfile(profile: ProfileInfo): Promise<void> {
   const res = await store.switchProfile(profile.id)
   if (!res.ok) {
-    setProfileFeedback('err', res.error || '切换账号失败')
+    setProfileFeedback('err', res.error || t('accounts.errSwitchFailed'))
   }
 }
 
 async function handleOpenProfile(profile: ProfileInfo): Promise<void> {
   const res = await store.openProfile(profile.id)
   if (!res.ok) {
-    setProfileFeedback('err', res.error || '打开账号窗口失败')
+    setProfileFeedback('err', res.error || t('accounts.errOpenFailed'))
   }
 }
 
@@ -122,10 +132,10 @@ async function handleDeleteProfile(profile: ProfileInfo): Promise<void> {
   const res = await store.deleteProfile(profile.id)
   confirmDeleteProfileId.value = null
   if (!res.ok) {
-    setProfileFeedback('err', res.error || '删除账号失败')
+    setProfileFeedback('err', res.error || t('accounts.errDeleteFailed'))
     return
   }
-  setProfileFeedback('ok', `已删除账号「${profile.name}」`)
+  setProfileFeedback('ok', t('accounts.deletedMsg', { name: profile.name }))
 }
 
 async function handleProfileDockChange(profileId: string, dockSide: WindowDockSide): Promise<void> {
@@ -136,10 +146,10 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
 <template>
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
     <UiCard>
-      <UiCardHeader title="多账号 Profile 隔离管理">
+      <UiCardHeader :title="t('accounts.title')">
         <template #icon><Users class="w-4 h-4 text-sys-blue" /></template>
         <template #badge>
-          <UiBadge variant="neutral">共用缓存 · 独立登录态</UiBadge>
+          <UiBadge variant="neutral">{{ t('accounts.badge') }}</UiBadge>
         </template>
       </UiCardHeader>
 
@@ -159,10 +169,10 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                 @keydown.enter="commitEditProfile(p.id)"
                 @keydown.esc="cancelEditProfile"
               />
-              <UiButton size="xs" variant="primary" title="保存" @click="commitEditProfile(p.id)">
+              <UiButton size="xs" variant="primary" :title="t('common.save')" @click="commitEditProfile(p.id)">
                 <template #icon><Check class="w-3 h-3" /></template>
               </UiButton>
-              <UiButton size="xs" variant="desktop" title="取消" @click="cancelEditProfile">
+              <UiButton size="xs" variant="desktop" :title="t('common.cancel')" @click="cancelEditProfile">
                 <template #icon><X class="w-3 h-3" /></template>
               </UiButton>
             </UiCompoundField>
@@ -186,17 +196,17 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
                   :style="{ backgroundColor: p.color }"
                 />
-                <span class="font-semibold text-label-primary truncate">{{ p.name }}</span>
-                <UiBadge v-if="p.isDefault" variant="neutral">默认</UiBadge>
-                <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>当前</UiBadge>
-                <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>运行中</UiBadge>
+                <span class="font-semibold text-label-primary truncate">{{ displayProfileName(p) }}</span>
+                <UiBadge v-if="p.isDefault" variant="neutral">{{ t('accounts.defaultBadge') }}</UiBadge>
+                <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
+                <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>
               </div>
 
               <div class="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
-                  title="重命名 / 换色"
+                  :title="t('accounts.renameTip')"
                   @click="startEditProfile(p)"
                 >
                   <Edit3 class="w-3 h-3" />
@@ -207,7 +217,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   variant="danger"
                   @click="handleDeleteProfile(p)"
                 >
-                  确认删除
+                  {{ t('accounts.confirmDelete') }}
                 </UiButton>
                 <UiButton
                   v-if="confirmDeleteProfileId === p.id"
@@ -215,7 +225,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   variant="desktop"
                   @click="confirmDeleteProfileId = null"
                 >
-                  取消
+                  {{ t('common.cancel') }}
                 </UiButton>
                 <button
                   v-else
@@ -229,10 +239,10 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   "
                   :title="
                     p.isDefault
-                      ? '默认主账号受保护，不可删除'
+                      ? t('accounts.protectedDefaultTip')
                       : p.isRunning
-                        ? '请先关闭该账号窗口后再删除'
-                        : '删除该账号配置与独立缓存'
+                        ? t('accounts.closeWindowBeforeDeleteTip')
+                        : t('accounts.deleteTip')
                   "
                   @click="handleDeleteProfile(p)"
                 >
@@ -250,7 +260,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   @click="handleSwitchProfile(p)"
                 >
                   <template #icon><ArrowLeftRight class="w-2.5 h-2.5" /></template>
-                  {{ p.isRunning ? '聚焦' : '切换' }}
+                  {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
                 </UiButton>
                 <UiButton
                   v-if="p.id !== store.layout.profileId"
@@ -259,7 +269,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   @click="handleOpenProfile(p)"
                 >
                   <template #icon><ExternalLink class="w-2.5 h-2.5 text-sys-blue" /></template>
-                  {{ p.isRunning ? '唤醒窗口' : '新窗口' }}
+                  {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
                 </UiButton>
               </div>
 
@@ -267,7 +277,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                 v-if="!p.isDefault"
                 size="xs"
                 :model-value="getProfileDockSide(p.id)"
-                :options="DOCK_SIDE_OPTIONS"
+                :options="dockSideOptions"
                 @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
               />
             </div>
@@ -281,18 +291,18 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
             v-model="newProfileName"
             type="text"
             maxlength="24"
-            placeholder="新账号名称（如：小号1）"
+            :placeholder="t('accounts.newNamePlaceholder')"
             class="flex-1 px-2 py-0.5 text-[11px]"
             @keydown.enter="handleCreateProfile"
           />
           <UiButton variant="primary" size="xs" @click="handleCreateProfile">
             <template #icon><Plus class="w-3 h-3" /></template>
-            新建
+            {{ t('accounts.createBtn') }}
           </UiButton>
         </UiCompoundField>
 
         <div class="flex items-center gap-1.5 px-0.5">
-          <span class="text-[10px] text-label-tertiary">色标:</span>
+          <span class="text-[10px] text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
           <button
             v-for="c in PROFILE_PRESET_COLORS"
             :key="c"

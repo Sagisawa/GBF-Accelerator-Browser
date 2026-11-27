@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { en, getHtmlLangForLanguage, ja, normalizeAppLanguage, translate, zh } from '../../src/shared/i18n'
+
+function collectLeafEntries(obj: Record<string, unknown>, prefix = ''): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  for (const [key, val] of Object.entries(obj)) {
+    const fullKey = prefix ? `${prefix}.${key}` : key
+    if (typeof val === 'string') {
+      out.push([fullKey, val])
+    } else if (val && typeof val === 'object') {
+      out.push(...collectLeafEntries(val as Record<string, unknown>, fullKey))
+    }
+  }
+  return out
+}
+
+function extractPlaceholders(text: string): string[] {
+  return Array.from(text.matchAll(/\{(\w+)\}/g), (m) => m[1]).sort()
+}
+
+describe('i18n dictionaries', () => {
+  it('has complete non-empty translations and matching placeholders across zh, ja, and en', () => {
+    const zhEntries = collectLeafEntries(zh as unknown as Record<string, unknown>)
+    const jaMap = new Map(collectLeafEntries(ja as unknown as Record<string, unknown>))
+    const enMap = new Map(collectLeafEntries(en as unknown as Record<string, unknown>))
+
+    expect(zhEntries.length).toBeGreaterThan(50)
+    expect(jaMap.size).toBe(zhEntries.length)
+    expect(enMap.size).toBe(zhEntries.length)
+
+    for (const [key, zhVal] of zhEntries) {
+      const jaVal = jaMap.get(key)
+      const enVal = enMap.get(key)
+      expect(jaVal, `missing ja key: ${key}`).toBeTruthy()
+      expect(enVal, `missing en key: ${key}`).toBeTruthy()
+
+      const expectedVars = extractPlaceholders(zhVal)
+      expect(extractPlaceholders(jaVal!), `placeholder mismatch in ja: ${key}`).toEqual(expectedVars)
+      expect(extractPlaceholders(enVal!), `placeholder mismatch in en: ${key}`).toEqual(expectedVars)
+    }
+  })
+
+  it('normalizes language codes, maps HTML lang attributes, and interpolates parameters', () => {
+    expect(normalizeAppLanguage('ja')).toBe('ja')
+    expect(normalizeAppLanguage('en')).toBe('en')
+    expect(normalizeAppLanguage('invalid')).toBe('zh')
+
+    expect(getHtmlLangForLanguage('zh')).toBe('zh-CN')
+    expect(getHtmlLangForLanguage('ja')).toBe('ja')
+    expect(getHtmlLangForLanguage('en')).toBe('en')
+
+    expect(translate('zh', 'settings.window.gameZoom', { percent: 120 })).toBe('游戏画面缩放 (120%)')
+    expect(translate('ja', 'settings.window.gameZoom', { percent: 120 })).toBe('ゲーム画面倍率 (120%)')
+    expect(translate('en', 'settings.window.gameZoom', { percent: 120 })).toBe('Game Viewport Zoom (120%)')
+  })
+})

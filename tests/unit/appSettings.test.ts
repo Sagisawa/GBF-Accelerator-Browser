@@ -162,11 +162,13 @@ describe('AppSettingsManager', () => {
       sanitizeAppSettings({
         onboardingCompleted: true,
         theme: 'light',
+        language: 'ja',
         bossKey: { accelerator: 'F9', enabled: true },
       }),
     ).toEqual({
       onboardingCompleted: true,
       theme: 'light',
+      language: 'ja',
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -176,10 +178,12 @@ describe('AppSettingsManager', () => {
       sanitizeAppSettings({
         onboardingCompleted: false,
         theme: 'invalid-theme',
+        language: 'fr',
       }),
     ).toEqual({
       onboardingCompleted: false,
       theme: 'dark',
+      language: 'zh',
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -201,5 +205,22 @@ describe('AppSettingsManager', () => {
 
     reloaded.setTheme('dark')
     expect(new AppSettingsManager({ userDataDir: dir }).getSettings().theme).toBe('dark')
+  })
+
+  it('persists language preference across zh, ja, and en', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().language).toBe('zh')
+
+    const updated = mgr.setLanguage('ja')
+    expect(updated.language).toBe('ja')
+    expect(onSettingsChanged).toHaveBeenCalledWith(expect.objectContaining({ language: 'ja' }))
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().language).toBe('ja')
+
+    reloaded.setLanguage('en')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().language).toBe('en')
   })
 })

@@ -14,6 +14,7 @@ import {
 } from 'electron'
 import type {
   ActiveRightTab,
+  AppLanguage,
   AppTheme,
   GameLoadError,
   GamePageMetrics,
@@ -30,6 +31,7 @@ import {
   DEFAULT_PROFILE_PARTITION,
 } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
@@ -142,6 +144,7 @@ export class WindowManager {
   private isDragging = false
   private onboardingActive = false
   private theme: AppTheme = 'dark'
+  private language: AppLanguage = 'zh'
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
   private isDevToolsOpen = false
@@ -190,6 +193,7 @@ export class WindowManager {
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
     this.theme = options.appSettingsManager?.getSettings().theme ?? 'dark'
+    this.language = options.appSettingsManager?.getSettings().language ?? 'zh'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.loadPersistedLayout()
@@ -538,6 +542,14 @@ export class WindowManager {
     }
   }
 
+  setLanguage(language: AppLanguage): void {
+    this.language = language === 'ja' || language === 'en' ? language : 'zh'
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.language, key, params)
+  }
+
   setGameZoomFactor(rawZoom: number): LayoutState {
     const allowShrink = !this.isWindowSnapped()
     const next = clampGameZoomFactor(rawZoom)
@@ -854,14 +866,14 @@ export class WindowManager {
 
     panelView.webContents.on('context-menu', (_e, params) => {
       const menu = Menu.buildFromTemplate([
-        { label: '刷新太郎面板', click: () => panelView.webContents.reload() },
+        { label: this.t('menus.tarouPanelMenu.reloadPanel'), click: () => panelView.webContents.reload() },
         {
-          label: '打开太郎面板 DevTools',
+          label: this.t('menus.tarouPanelMenu.openDevTools'),
           click: () => panelView.webContents.openDevTools({ mode: 'detach' }),
         },
         { type: 'separator' },
-        { role: 'copy', label: '复制', enabled: Boolean(params.selectionText) },
-        { role: 'paste', label: '粘贴', enabled: params.isEditable },
+        { role: 'copy', label: this.t('menus.tarouPanelMenu.copy'), enabled: Boolean(params.selectionText) },
+        { role: 'paste', label: this.t('menus.tarouPanelMenu.paste'), enabled: params.isEditable },
       ])
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         menu.popup({ window: this.mainWindow })
@@ -1066,7 +1078,7 @@ export class WindowManager {
       if (!isMainFrame || errorCode === -3) return
       this.gameLoadError = {
         errorCode,
-        errorDescription: errorDescription || '页面加载失败',
+        errorDescription: errorDescription || this.t('gameError.fallbackDesc'),
         validatedUrl: validatedURL || this.currentUrl,
         isMainFrame: true,
         timestamp: Date.now(),
@@ -1096,20 +1108,20 @@ export class WindowManager {
         const imgUrl = params.srcURL
         template.push(
           {
-            label: '在新窗口中打开图片',
+            label: this.t('menus.gameMenu.openImage'),
             enabled: isAllowedPopupUrl(imgUrl),
             click: () => this.openUrlInPopup(imgUrl),
           },
           {
-            label: '图片另存为...',
+            label: this.t('menus.gameMenu.saveImage'),
             click: () => wc.downloadURL(imgUrl),
           },
           {
-            label: '复制图片',
+            label: this.t('menus.gameMenu.copyImage'),
             click: () => wc.copyImageAt(params.x, params.y),
           },
           {
-            label: '复制图片地址',
+            label: this.t('menus.gameMenu.copyImageUrl'),
             click: () => clipboard.writeText(imgUrl),
           },
           { type: 'separator' },
@@ -1120,12 +1132,12 @@ export class WindowManager {
         const linkUrl = params.linkURL
         template.push(
           {
-            label: '在贴边伴随窗中打开链接',
+            label: this.t('menus.gameMenu.openInCompanion'),
             enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onCompanionOpenRequested),
             click: () => this.onCompanionOpenRequested?.(linkUrl),
           },
           {
-            label: '复制链接地址',
+            label: this.t('menus.gameMenu.copyLinkUrl'),
             click: () => clipboard.writeText(linkUrl),
           },
           { type: 'separator' },
@@ -1134,7 +1146,7 @@ export class WindowManager {
         const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
         template.push(
           {
-            label: '打开同账号贴边伴随窗',
+            label: this.t('menus.gameMenu.openSameAccountCompanion'),
             click: () => this.onCompanionOpenRequested?.(pageUrl),
           },
           { type: 'separator' },
@@ -1142,26 +1154,26 @@ export class WindowManager {
       }
 
       template.push(
-        { label: '后退', enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack() },
+        { label: this.t('menus.gameMenu.back'), enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack() },
         {
-          label: '前进',
+          label: this.t('menus.gameMenu.forward'),
           enabled: wc.navigationHistory.canGoForward(),
           click: () => wc.navigationHistory.goForward(),
         },
-        { label: '重新加载', click: () => this.reload() },
+        { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
         { type: 'separator' },
       )
 
       if (params.isEditable) {
         template.push(
-          { role: 'cut', label: '剪切', enabled: params.editFlags.canCut },
-          { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
-          { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste },
+          { role: 'cut', label: this.t('menus.gameMenu.cut'), enabled: params.editFlags.canCut },
+          { role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy },
+          { role: 'paste', label: this.t('menus.gameMenu.paste'), enabled: params.editFlags.canPaste },
         )
       } else if (params.selectionText) {
-        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+        template.push({ role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy })
       }
-      template.push({ role: 'selectAll', label: '全选', enabled: params.editFlags.canSelectAll })
+      template.push({ role: 'selectAll', label: this.t('menus.gameMenu.selectAll'), enabled: params.editFlags.canSelectAll })
 
       const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
         if (item.contexts.includes('all') || item.contexts.includes('page')) {
@@ -1199,7 +1211,7 @@ export class WindowManager {
 
       template.push(
         { type: 'separator' },
-        { label: '检查', click: () => wc.inspectElement(params.x, params.y) },
+        { label: this.t('menus.gameMenu.inspect'), click: () => wc.inspectElement(params.x, params.y) },
       )
 
       Menu.buildFromTemplate(template).popup({ window: this.mainWindow })

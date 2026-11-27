@@ -26,6 +26,7 @@ import {
   type BookmarkPosition,
   type BookmarkSize,
 } from '@shared/bookmarks'
+import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -36,6 +37,7 @@ import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
 
 const state = computed(() => store.bookmarkState)
 const config = computed(() => state.value.config)
@@ -203,7 +205,7 @@ function onKeyCaptureKeyDown(event: KeyboardEvent): void {
 async function saveDraft(): Promise<void> {
   const cleanedUrl = sanitizeBookmarkUrl(draft.url)
   if (!cleanedUrl) {
-    showFeedback('error', '网址无效：请填写 #hash（如 #mypage）、http(s):// 链接或 reload/back/forward/back&forward/none')
+    showFeedback('error', t('bookmarks.invalidUrl'))
     return
   }
 
@@ -225,7 +227,7 @@ async function saveDraft(): Promise<void> {
 
   await store.setBookmarkList(nextList)
   closeEditor()
-  showFeedback('info', editorMode.value === 'add' ? '已添加书签' : '已保存书签修改', 2500)
+  showFeedback('info', editorMode.value === 'add' ? t('bookmarks.addedToast') : t('bookmarks.updatedToast'), 2500)
 }
 
 async function removeBookmark(listIndex: number): Promise<void> {
@@ -246,17 +248,20 @@ async function handleImport(): Promise<void> {
   const resp = await store.importBookmarkJson()
   if (resp.canceled || !resp.result) return
   if (!resp.result.ok) {
-    showFeedback('error', `导入失败：${resp.result.error ?? '未知错误'}`, 6000)
+    showFeedback('error', t('bookmarks.importFailed', { error: resp.result.error ?? t('common.unknownError') }), 6000)
     return
   }
   if (resp.result.warnings.length > 0) {
     showFeedback(
       'warn',
-      `导入成功（${resp.result.warnings.length} 项不兼容配置已安全过滤）：${resp.result.warnings.join('；')}`,
+      t('bookmarks.importWarn', {
+        count: resp.result.warnings.length,
+        warnings: resp.result.warnings.join('; '),
+      }),
       8000,
     )
   } else {
-    showFeedback('info', `导入成功，共载入 ${resp.result.state.list.length} 个书签`, 3500)
+    showFeedback('info', t('bookmarks.importSuccess', { count: resp.result.state.list.length }), 3500)
   }
 }
 
@@ -264,16 +269,16 @@ async function handleExport(): Promise<void> {
   const resp = await store.exportBookmarkJson()
   if (resp.canceled) return
   if (resp.error) {
-    showFeedback('error', `导出失败：${resp.error}`, 5000)
+    showFeedback('error', t('bookmarks.exportFailed', { error: resp.error }), 5000)
     return
   }
-  showFeedback('info', '书签配置已导出', 3000)
+  showFeedback('info', t('bookmarks.exportedToast'), 3000)
 }
 
 async function handleResetDefaults(): Promise<void> {
   await store.resetBookmarkDefaults()
   closeEditor()
-  showFeedback('info', '已恢复默认书签与外观设置', 3000)
+  showFeedback('info', t('bookmarks.resetToast'), 3000)
 }
 
 watch(
@@ -301,32 +306,32 @@ onBeforeUnmount(() => {
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
     <!-- Master Toggles -->
     <UiCard>
-      <UiCardHeader title="悬浮书签">
+      <UiCardHeader :title="t('bookmarks.title')">
         <template #icon><Bookmark class="w-4 h-4 text-sys-blue" /></template>
         <template #actions>
           <UiToggleSwitch
             :model-value="config.enabled"
-            aria-label="启用悬浮书签"
+            :aria-label="t('bookmarks.enableAria')"
             @update:model-value="updateConfigPatch({ enabled: $event })"
           />
         </template>
       </UiCardHeader>
 
       <p class="text-[11px] text-label-tertiary leading-relaxed">
-        独立透明悬浮层贴合游戏视口边缘，不向游戏页面注入任何 DOM 或脚本；右键书签条可快速打开本页。
+        {{ t('bookmarks.intro') }}
       </p>
 
       <div class="flex flex-col hairline-t pt-1">
         <UiSettingRow
-          label="启用书签键盘快捷键"
-          description="游戏输入框聚焦时自动避让"
+          :label="t('bookmarks.keymapLabel')"
+          :description="t('bookmarks.keymapDesc')"
           :model-value="config.keymapEnabled"
           @update:model-value="updateConfigPatch({ keymapEnabled: $event })"
         >
           <template #meta><Keyboard class="w-3.5 h-3.5 text-label-tertiary" /></template>
         </UiSettingRow>
         <UiSettingRow
-          label="悬停书签后按键盘直接绑定"
+          :label="t('bookmarks.hoverBindLabel')"
           :model-value="config.hoverBindEnabled"
           @update:model-value="updateConfigPatch({ hoverBindEnabled: $event })"
         />
@@ -351,7 +356,7 @@ onBeforeUnmount(() => {
 
     <!-- Add / Edit Drawer -->
     <UiCard v-if="editorOpen" class="!border-sky-500/40 animate-modal-in">
-      <UiCardHeader :title="editorMode === 'add' ? '添加书签' : '编辑书签'">
+      <UiCardHeader :title="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')">
         <template #actions>
           <button
             type="button"
@@ -363,16 +368,16 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <div class="grid grid-cols-[54px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
-        <span class="text-label-secondary">书签名</span>
+      <div class="grid grid-cols-[62px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
+        <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
         <input
           v-model="draft.name"
           type="text"
-          placeholder="留空则默认取 URL 后缀"
+          :placeholder="t('bookmarks.namePlaceholder')"
           class="ui-input rounded-lg px-2.5 py-1.5 text-[11px]"
         />
 
-        <span class="text-label-secondary">网址</span>
+        <span class="text-label-secondary">{{ t('bookmarks.urlLabel') }}</span>
         <UiCompoundField
           :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
         >
@@ -385,14 +390,14 @@ onBeforeUnmount(() => {
           <UiButton
             size="xs"
             variant="desktop"
-            title="填入当前游戏页 Hash"
+            :title="t('bookmarks.fillCurrentHashTip')"
             @click="draft.url = extractCurrentHashOrUrl()"
           >
             <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
           </UiButton>
         </UiCompoundField>
 
-        <span class="text-label-secondary">快捷指令</span>
+        <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
         <div class="flex flex-wrap gap-1">
           <button
             v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
@@ -405,7 +410,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <span class="text-label-secondary">颜色</span>
+        <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
         <div class="flex items-center gap-1.5">
           <input
             v-model="draft.background"
@@ -414,11 +419,11 @@ onBeforeUnmount(() => {
           />
           <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
             <template #icon><Shuffle class="w-3 h-3" /></template>
-            随机
+            {{ t('bookmarks.randomColor') }}
           </UiButton>
         </div>
 
-        <span class="text-label-secondary">序号</span>
+        <span class="text-label-secondary">{{ t('bookmarks.indexLabel') }}</span>
         <div class="flex items-center gap-2">
           <input
             v-model.number="draft.index"
@@ -427,7 +432,7 @@ onBeforeUnmount(() => {
             max="100"
             class="ui-input w-20 rounded-lg px-2 py-1 font-mono tnum text-[11px]"
           />
-          <span class="text-label-secondary">父书签</span>
+          <span class="text-label-secondary">{{ t('bookmarks.parentLabel') }}</span>
           <input
             v-model.number="draft.parent"
             type="number"
@@ -437,27 +442,31 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <span class="text-label-secondary">快捷键</span>
+        <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
         <UiCompoundField>
           <input
             ref="keyInputRef"
             type="text"
             readonly
-            :value="awaitingKeyCapture ? '请按下键盘按键...' : draft.keymap"
-            placeholder="点击后按键"
+            :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : draft.keymap"
+            :placeholder="t('bookmarks.clickToBindPlaceholder')"
             class="flex-1 px-2 py-0.5 text-center font-mono text-[11px] cursor-pointer"
             :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
             @click="startKeyCapture"
             @blur="awaitingKeyCapture = false"
             @keydown="onKeyCaptureKeyDown"
           />
-          <UiButton size="xs" variant="desktop" @click="clearCapturedKey">清空</UiButton>
+          <UiButton size="xs" variant="desktop" @click="clearCapturedKey">{{
+            t('bookmarks.clearKey')
+          }}</UiButton>
         </UiCompoundField>
       </div>
 
       <div class="flex justify-end gap-2 pt-1 hairline-t">
-        <UiButton variant="desktop" @click="closeEditor">取消</UiButton>
-        <UiButton variant="primary" :disabled="!draftUrlValid" @click="saveDraft">保存</UiButton>
+        <UiButton variant="desktop" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
+        <UiButton variant="primary" :disabled="!draftUrlValid" @click="saveDraft">{{
+          t('common.save')
+        }}</UiButton>
       </div>
     </UiCard>
 
@@ -466,21 +475,21 @@ onBeforeUnmount(() => {
       <div class="flex items-center justify-between gap-1.5 flex-wrap">
         <UiButton variant="success" @click="openAddModal">
           <template #icon><Plus class="w-3.5 h-3.5" /></template>
-          添加
+          {{ t('bookmarks.addBtn') }}
         </UiButton>
 
         <div class="flex items-center gap-1.5">
-          <UiButton variant="desktop" title="导入 GBF-Bookmark-Config.json" @click="handleImport">
+          <UiButton variant="desktop" :title="t('bookmarks.importTip')" @click="handleImport">
             <template #icon><Upload class="w-3 h-3" /></template>
-            导入
+            {{ t('bookmarks.importBtn') }}
           </UiButton>
-          <UiButton variant="desktop" title="导出 GBF-Bookmark-Config.json" @click="handleExport">
+          <UiButton variant="desktop" :title="t('bookmarks.exportTip')" @click="handleExport">
             <template #icon><Download class="w-3 h-3" /></template>
-            导出
+            {{ t('bookmarks.exportBtn') }}
           </UiButton>
-          <UiButton variant="desktop" title="恢复默认书签与设置" @click="handleResetDefaults">
+          <UiButton variant="desktop" :title="t('bookmarks.defaultsTip')" @click="handleResetDefaults">
             <template #icon><RotateCcw class="w-3 h-3" /></template>
-            默认
+            {{ t('bookmarks.defaultsBtn') }}
           </UiButton>
         </div>
       </div>
@@ -491,7 +500,7 @@ onBeforeUnmount(() => {
           v-if="groupedBookmarks.topLevel.length === 0"
           class="w-full text-center text-[11px] text-label-tertiary py-2"
         >
-          暂无顶级书签
+          {{ t('bookmarks.emptyTopLevel') }}
         </div>
         <div
           v-for="entry in groupedBookmarks.topLevel"
@@ -515,7 +524,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
-              title="编辑"
+              :title="t('bookmarks.editTip')"
               @click="openEditModal(entry.listIndex)"
             >
               <Edit3 class="w-2.5 h-2.5" />
@@ -523,7 +532,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
-              title="删除"
+              :title="t('bookmarks.deleteTip')"
               @click="removeBookmark(entry.listIndex)"
             >
               <Trash2 class="w-2.5 h-2.5" />
@@ -546,7 +555,7 @@ onBeforeUnmount(() => {
             color: getBookmarkFontColor(group.parentColor),
           }"
         >
-          父 #{{ group.parentId }}
+          {{ t('bookmarks.parentTag', { id: group.parentId }) }}
         </span>
         <div
           v-for="entry in group.items"
@@ -570,7 +579,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
-              title="编辑"
+              :title="t('bookmarks.editTip')"
               @click="openEditModal(entry.listIndex)"
             >
               <Edit3 class="w-2.5 h-2.5" />
@@ -578,7 +587,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
-              title="删除"
+              :title="t('bookmarks.deleteTip')"
               @click="removeBookmark(entry.listIndex)"
             >
               <Trash2 class="w-2.5 h-2.5" />
@@ -590,10 +599,10 @@ onBeforeUnmount(() => {
 
     <!-- Appearance & Behavior Settings -->
     <UiCard>
-      <UiCardHeader title="外观与行为选项" />
+      <UiCardHeader :title="t('bookmarks.appearanceTitle')" />
 
-      <div class="grid grid-cols-[72px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
-        <span class="text-label-secondary">停靠位置</span>
+      <div class="grid grid-cols-[84px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
+        <span class="text-label-secondary">{{ t('bookmarks.positionLabel') }}</span>
         <select
           :value="config.position"
           class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
@@ -603,11 +612,11 @@ onBeforeUnmount(() => {
             })
           "
         >
-          <option value="left">游戏视口左边</option>
-          <option value="right">游戏视口右边</option>
+          <option value="left">{{ t('bookmarks.posLeft') }}</option>
+          <option value="right">{{ t('bookmarks.posRight') }}</option>
         </select>
 
-        <span class="text-label-secondary">露边边距</span>
+        <span class="text-label-secondary">{{ t('bookmarks.marginLabel') }}</span>
         <div class="flex items-center gap-2">
           <input
             type="number"
@@ -621,10 +630,10 @@ onBeforeUnmount(() => {
               })
             "
           />
-          <span class="text-label-tertiary">px (0~100)</span>
+          <span class="text-label-tertiary">{{ t('bookmarks.marginUnit') }}</span>
         </div>
 
-        <span class="text-label-secondary">文字对齐</span>
+        <span class="text-label-secondary">{{ t('bookmarks.alignLabel') }}</span>
         <select
           :value="config.align"
           class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
@@ -634,12 +643,12 @@ onBeforeUnmount(() => {
             })
           "
         >
-          <option value="left">左对齐</option>
-          <option value="center">居中</option>
-          <option value="right">右对齐</option>
+          <option value="left">{{ t('bookmarks.alignLeft') }}</option>
+          <option value="center">{{ t('bookmarks.alignCenter') }}</option>
+          <option value="right">{{ t('bookmarks.alignRight') }}</option>
         </select>
 
-        <span class="text-label-secondary">滑出动画</span>
+        <span class="text-label-secondary">{{ t('bookmarks.animationLabel') }}</span>
         <select
           :value="config.animation ? 'open' : 'close'"
           class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
@@ -649,11 +658,11 @@ onBeforeUnmount(() => {
             })
           "
         >
-          <option value="open">启用</option>
-          <option value="close">禁用</option>
+          <option value="open">{{ t('bookmarks.animEnabled') }}</option>
+          <option value="close">{{ t('bookmarks.animDisabled') }}</option>
         </select>
 
-        <span class="text-label-secondary">标签尺寸</span>
+        <span class="text-label-secondary">{{ t('bookmarks.sizeLabel') }}</span>
         <select
           :value="config.size"
           class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
@@ -663,12 +672,12 @@ onBeforeUnmount(() => {
             })
           "
         >
-          <option :value="1">大 (74×28 / 12px)</option>
-          <option :value="2">中 (62×24 / 11px)</option>
-          <option :value="3">小 (56×21 / 10px)</option>
+          <option :value="1">{{ t('bookmarks.sizeLarge') }}</option>
+          <option :value="2">{{ t('bookmarks.sizeMedium') }}</option>
+          <option :value="3">{{ t('bookmarks.sizeSmall') }}</option>
         </select>
 
-        <span class="text-label-secondary">对齐书签</span>
+        <span class="text-label-secondary">{{ t('bookmarks.mixedLabel') }}</span>
         <select
           :value="config.mixed"
           class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
@@ -678,11 +687,11 @@ onBeforeUnmount(() => {
             })
           "
         >
-          <option value="no">是（齐平）</option>
-          <option value="yes">否（交错凸出）</option>
+          <option value="no">{{ t('bookmarks.mixedAligned') }}</option>
+          <option value="yes">{{ t('bookmarks.mixedStaggered') }}</option>
         </select>
 
-        <span class="text-label-secondary">静置透明度</span>
+        <span class="text-label-secondary">{{ t('bookmarks.opacityLabel') }}</span>
         <div class="flex items-center gap-2">
           <input
             type="range"
@@ -702,7 +711,7 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <span class="text-label-secondary">自动隐藏</span>
+        <span class="text-label-secondary">{{ t('bookmarks.hideDelayLabel') }}</span>
         <div class="flex items-center gap-2">
           <input
             type="number"
@@ -716,12 +725,12 @@ onBeforeUnmount(() => {
               })
             "
           />
-          <span class="text-label-tertiary">秒 (-2~60)</span>
+          <span class="text-label-tertiary">{{ t('bookmarks.hideDelayUnit') }}</span>
         </div>
       </div>
 
       <p class="text-[10px] text-label-tertiary leading-relaxed pt-1 hairline-t">
-        自动隐藏：&gt;0 等待指定秒数后淡出；0 直接隐藏仅悬停显露；-1 始终显示露边；-2 始终完全展开（建议配合静置透明度 75%~85% 防遮挡，悬停自动恢复 100%）。
+        {{ t('bookmarks.hideDelayNote') }}
       </p>
     </UiCard>
   </div>

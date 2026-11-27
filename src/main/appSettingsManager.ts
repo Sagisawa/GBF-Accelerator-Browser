@@ -4,10 +4,12 @@ import { globalShortcut } from 'electron'
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
+  type AppLanguage,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
 } from '@shared/types'
+import { normalizeAppLanguage, translate } from '@shared/i18n'
 
 export interface GlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean
@@ -24,11 +26,16 @@ const DEFAULT_SHORTCUT_ADAPTER: GlobalShortcutAdapter = {
 interface PersistedAppSettings {
   onboardingCompleted: boolean
   theme?: AppTheme
+  language?: AppLanguage
   bossKey: BossKeyConfig
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
   return raw === 'light' ? 'light' : 'dark'
+}
+
+export function sanitizeAppLanguage(raw: unknown): AppLanguage {
+  return normalizeAppLanguage(raw)
 }
 
 export function sanitizeBossKeyConfig(raw: unknown): BossKeyConfig {
@@ -61,6 +68,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         ? obj.onboardingCompleted
         : DEFAULT_APP_SETTINGS.onboardingCompleted,
     theme: sanitizeAppTheme(obj.theme),
+    language: sanitizeAppLanguage(obj.language),
     bossKey: sanitizeBossKeyConfig(obj.bossKey),
     bossKeyRegistered: false,
     bossKeyError: null,
@@ -108,6 +116,7 @@ export class AppSettingsManager {
       ...DEFAULT_APP_SETTINGS,
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
       theme: DEFAULT_APP_SETTINGS.theme,
+      language: DEFAULT_APP_SETTINGS.language,
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -124,6 +133,7 @@ export class AppSettingsManager {
       const payload: PersistedAppSettings = {
         onboardingCompleted: target.onboardingCompleted,
         theme: target.theme,
+        language: target.language,
         bossKey: { ...target.bossKey },
       }
       fs.writeFileSync(this.settingsPath, JSON.stringify(payload, null, 2), 'utf8')
@@ -136,6 +146,7 @@ export class AppSettingsManager {
     return {
       onboardingCompleted: this.settings.onboardingCompleted,
       theme: this.settings.theme,
+      language: this.settings.language,
       bossKey: { ...this.settings.bossKey },
       bossKeyRegistered: this.settings.bossKeyRegistered,
       bossKeyError: this.settings.bossKeyError,
@@ -194,6 +205,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setLanguage(language: AppLanguage): AppSettings {
+    const next = sanitizeAppLanguage(language)
+    if (this.settings.language === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      language: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   /**
    * Registers the persisted boss key once Electron `app` is ready.
    */
@@ -225,7 +250,7 @@ export class AppSettingsManager {
       this.settings = {
         ...this.settings,
         bossKeyRegistered: Boolean(this.registeredAccelerator),
-        bossKeyError: '快捷键不能为空且长度不能超过 64 个字符',
+        bossKeyError: translate(this.settings.language, 'settings.bossKey.errorEmptyOrTooLong'),
       }
       this.emitChanged()
       return this.getSettings()
@@ -258,7 +283,9 @@ export class AppSettingsManager {
       if (!ok) {
         return {
           ok: false,
-          error: `快捷键 "${accelerator}" 注册失败，可能已被其他程序占用`,
+          error: translate(this.settings.language, 'settings.bossKey.errorRegisterFailed', {
+            accelerator,
+          }),
         }
       }
       return { ok: true, error: null }
@@ -266,7 +293,10 @@ export class AppSettingsManager {
       const reason = err instanceof Error ? err.message : String(err)
       return {
         ok: false,
-        error: `快捷键 "${accelerator}" 注册失败: ${reason}`,
+        error: translate(this.settings.language, 'settings.bossKey.errorRegisterFailedWithReason', {
+          accelerator,
+          reason,
+        }),
       }
     }
   }

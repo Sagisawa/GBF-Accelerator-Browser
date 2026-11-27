@@ -11,6 +11,7 @@ import {
   type GestureDirection,
   type GesturePoint,
 } from '@shared/gestures'
+import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -22,6 +23,15 @@ import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
+
+const localizedGestureActions = computed(() =>
+  GESTURE_ACTIONS.map((act) => ({
+    ...act,
+    label: t(`gestures.actions.${act.id}.label`),
+    description: t(`gestures.actions.${act.id}.description`),
+  })),
+)
 
 const PRESET_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#f87171']
 
@@ -268,35 +278,35 @@ onBeforeUnmount(() => {
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
     <!-- General & Visual Options -->
     <UiCard>
-      <UiCardHeader title="鼠标手势">
+      <UiCardHeader :title="t('gestures.title')">
         <template #icon><MousePointer2 class="w-4 h-4 text-sys-blue" /></template>
         <template #actions>
           <UiToggleSwitch
             :model-value="config.enabled"
-            aria-label="启用鼠标手势"
+            :aria-label="t('gestures.enableAria')"
             @update:model-value="updatePatch({ enabled: $event })"
           />
         </template>
       </UiCardHeader>
 
       <p class="text-[11px] text-label-tertiary leading-relaxed">
-        在游戏区域按住鼠标右键滑动触发方向手势；轨迹浮层独立渲染，不修改游戏页面任何 DOM 或样式。
+        {{ t('gestures.intro') }}
       </p>
 
       <div class="flex flex-col hairline-t pt-1">
         <UiSettingRow
-          label="显示鼠标轨迹线"
+          :label="t('gestures.showTrail')"
           :model-value="config.showTrail"
           @update:model-value="updatePatch({ showTrail: $event })"
         />
         <UiSettingRow
-          label="显示方向与动作提示框"
+          :label="t('gestures.showHint')"
           :model-value="config.showHint"
           @update:model-value="updatePatch({ showHint: $event })"
         />
 
         <div class="flex items-center justify-between gap-2 py-2 hairline-b text-[11px] text-label-primary">
-          <span class="font-medium">轨迹颜色</span>
+          <span class="font-medium">{{ t('gestures.trailColor') }}</span>
           <div class="flex items-center gap-1.5">
             <button
               v-for="color in PRESET_COLORS"
@@ -316,14 +326,14 @@ onBeforeUnmount(() => {
               type="color"
               :value="config.trailColor"
               class="w-5 h-5 rounded bg-transparent border-0 p-0 cursor-pointer"
-              title="自定义颜色"
+              :title="t('gestures.customColorTip')"
               @input="updatePatch({ trailColor: ($event.target as HTMLInputElement).value })"
             />
           </div>
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-2 text-[11px] text-label-primary">
-          <span class="font-medium tnum">轨迹粗细 ({{ config.trailWidth }}px)</span>
+          <span class="font-medium tnum">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
           <input
             type="range"
             min="1"
@@ -339,17 +349,17 @@ onBeforeUnmount(() => {
 
     <!-- Existing Bindings -->
     <UiCard>
-      <UiCardHeader title="手势动作映射">
+      <UiCardHeader :title="t('gestures.bindingsTitle')">
         <template #actions>
-          <UiButton size="xs" variant="desktop" title="恢复默认手势配置" @click="resetDefaults">
+          <UiButton size="xs" variant="desktop" :title="t('gestures.resetTip')" @click="resetDefaults">
             <template #icon><RotateCcw class="w-3 h-3" /></template>
-            恢复默认
+            {{ t('gestures.resetBtn') }}
           </UiButton>
         </template>
       </UiCardHeader>
 
       <div v-if="config.bindings.length === 0" class="text-[11px] text-label-tertiary py-3 text-center">
-        暂无手势绑定，可在下方添加或点击“恢复默认”。
+        {{ t('gestures.emptyBindings') }}
       </div>
 
       <div v-else class="flex flex-col gap-2">
@@ -373,7 +383,7 @@ onBeforeUnmount(() => {
                 )
               "
             >
-              <option v-for="act in GESTURE_ACTIONS" :key="act.id" :value="act.id">
+              <option v-for="act in localizedGestureActions" :key="act.id" :value="act.id">
                 {{ act.label }}
               </option>
             </select>
@@ -381,7 +391,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-red hover:bg-sys-redBg transition-colors cursor-pointer shrink-0"
-              title="删除该手势"
+              :title="t('gestures.deleteTip')"
               @click="removeBinding(binding.pattern)"
             >
               <Trash2 class="w-3.5 h-3.5" />
@@ -403,18 +413,18 @@ onBeforeUnmount(() => {
             <UiButton
               size="xs"
               variant="desktop"
-              :title="`设为当前页: ${store.layout.currentUrl}`"
+              :title="t('gestures.setCurrentPageTip', { url: store.layout.currentUrl })"
               @click="useCurrentUrlForBinding(binding.pattern)"
             >
               <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
-              设为当前页
+              {{ t('gestures.setCurrentPage') }}
             </UiButton>
           </UiCompoundField>
           <div
             v-if="binding.action === 'navCustom' && isBindingDraftInvalid(binding.pattern)"
             class="pl-1 text-[10px] text-sys-red"
           >
-            请输入有效的 http:// 或 https:// 网址
+            {{ t('gestures.invalidUrl') }}
           </div>
         </UiInsetPanel>
       </div>
@@ -422,7 +432,7 @@ onBeforeUnmount(() => {
 
     <!-- Add / Record Custom Binding -->
     <UiCard>
-      <UiCardHeader title="新增 / 修改手势">
+      <UiCardHeader :title="t('gestures.addTitle')">
         <template #badge>
           <UiBadge v-if="newPattern" variant="blue" mono>
             {{ formatGestureArrows(newPattern) }}
@@ -446,10 +456,10 @@ onBeforeUnmount(() => {
         >
           {{ dir.arrow }}
         </button>
-        <UiButton size="sm" variant="desktop" title="退格" @click="backspacePattern">
+        <UiButton size="sm" variant="desktop" :title="t('gestures.backspaceTip')" @click="backspacePattern">
           <template #icon><Delete class="w-3.5 h-3.5" /></template>
         </UiButton>
-        <UiButton size="sm" variant="desktop" @click="clearPattern">清空</UiButton>
+        <UiButton size="sm" variant="desktop" @click="clearPattern">{{ t('gestures.clearBtn') }}</UiButton>
       </div>
 
       <!-- Live Right-Button Recording Pad -->
@@ -468,8 +478,8 @@ onBeforeUnmount(() => {
         <span class="pointer-events-none text-[11px] text-label-tertiary text-center px-3">
           {{
             newPattern
-              ? `已录制：${formatGestureArrows(newPattern)}`
-              : '按住鼠标右键在此区域划动可直接录制方向（如 ↓ →）'
+              ? t('gestures.recordedLabel', { arrows: formatGestureArrows(newPattern) })
+              : t('gestures.padPlaceholder')
           }}
         </span>
       </div>
@@ -479,14 +489,14 @@ onBeforeUnmount(() => {
           v-model="newAction"
           class="ui-select flex-1 min-w-0 rounded-lg px-2 py-1.5 text-[11px] cursor-pointer"
         >
-          <option v-for="act in GESTURE_ACTIONS" :key="act.id" :value="act.id">
+          <option v-for="act in localizedGestureActions" :key="act.id" :value="act.id">
             {{ act.label }} — {{ act.description }}
           </option>
         </select>
 
         <UiButton variant="primary" :disabled="!canSaveNew" @click="saveNewBinding">
           <template #icon><Plus class="w-3.5 h-3.5" /></template>
-          {{ existingBindingForNew ? '覆盖更新' : '添加' }}
+          {{ existingBindingForNew ? t('gestures.overwriteBtn') : t('gestures.addBtn') }}
         </UiButton>
       </div>
 
@@ -501,15 +511,15 @@ onBeforeUnmount(() => {
           <UiButton
             size="xs"
             variant="desktop"
-            :title="`填入当前页: ${store.layout.currentUrl}`"
+            :title="t('gestures.fillCurrentPageTip', { url: store.layout.currentUrl })"
             @click="useCurrentUrlForNew"
           >
             <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
-            设为当前页
+            {{ t('gestures.setCurrentPage') }}
           </UiButton>
         </UiCompoundField>
         <div class="text-[10px] text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
-          当前页：{{ store.layout.currentUrl }}
+          {{ t('gestures.currentPageLabel', { url: store.layout.currentUrl }) }}
         </div>
       </div>
     </UiCard>

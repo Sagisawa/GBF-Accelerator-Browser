@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   ArrowLeft,
   ChevronDown,
@@ -9,9 +10,20 @@ import {
   Puzzle,
   RefreshCw,
 } from 'lucide-vue-next'
+import { DEFAULT_PROFILE_NAME } from '@shared/types'
+import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 
 const store = useShellStore()
+const { t } = useI18n()
+
+const displayProfileName = computed(() => {
+  const raw = store.layout.profileName
+  if (!raw || (store.layout.profileId === 'default' && raw === DEFAULT_PROFILE_NAME)) {
+    return t('common.defaultAccount')
+  }
+  return raw
+})
 
 function goBack(): void {
   window.gbfShell.goBack()
@@ -71,7 +83,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        title="后退"
+        :title="t('toolbar.back')"
         @click="goBack"
       >
         <ArrowLeft class="w-3.5 h-3.5" />
@@ -80,7 +92,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        title="刷新游戏页"
+        :title="t('toolbar.reload')"
         @click="reload"
       >
         <RefreshCw class="w-3.5 h-3.5" />
@@ -89,7 +101,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        title="返回游戏主页 (#mypage)"
+        :title="t('toolbar.home')"
         @click="goHome"
       >
         <Home class="w-3.5 h-3.5" />
@@ -98,7 +110,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        title="打开同账号伴随窗（双开）"
+        :title="t('toolbar.companion')"
         @click="openCompanionWindow"
       >
         <Columns2 class="w-3.5 h-3.5" />
@@ -113,16 +125,14 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag liquid-pill h-6 px-2 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1 text-[11px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[104px]"
-        :title="`当前账号：${store.layout.profileName || '主账号'}（点击切换或管理多账号）`"
+        :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"
       >
         <span
           class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
           :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
         />
-        <span class="truncate font-medium">{{
-          store.layout.profileName || '主账号'
-        }}</span>
+        <span class="truncate font-medium">{{ displayProfileName }}</span>
         <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
       </button>
 
@@ -131,7 +141,7 @@ function openMoreMenu(event: MouseEvent): void {
         v-if="store.layout.alwaysOnTop"
         type="button"
         class="titlebar-no-drag hidden min-[420px]:flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
-        title="当前已置顶（点击取消置顶）"
+        :title="t('toolbar.alwaysOnTopTip')"
         @click="toggleAlwaysOnTop"
       >
         <Pin class="w-3.5 h-3.5" />
@@ -140,7 +150,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         type="button"
         class="titlebar-no-drag relative w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
-        title="更多工具（切换账号 / 复制当前网址 / 置顶 / 游戏侧栏显示）"
+        :title="t('toolbar.moreToolsTip')"
         @click="openMoreMenu"
       >
         <Ellipsis class="w-3.5 h-3.5" />
@@ -163,11 +173,13 @@ function openMoreMenu(event: MouseEvent): void {
             ? 'bg-sys-blueBg text-sys-blue border-sky-500/20'
             : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
         "
-        :title="store.layout.rightCollapsed ? '展开右侧功能面板' : '收起右侧功能面板'"
+        :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
         @click="toggleRightCollapse"
       >
         <Puzzle class="w-3.5 h-3.5 shrink-0" />
-        <span class="hidden min-[460px]:inline text-[11px] font-medium whitespace-nowrap">面板</span>
+        <span class="hidden min-[460px]:inline text-[11px] font-medium whitespace-nowrap">{{
+          t('toolbar.panelLabel')
+        }}</span>
       </button>
     </div>
   </header>

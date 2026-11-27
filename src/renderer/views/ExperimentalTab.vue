@@ -13,9 +13,11 @@ import {
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
+  type AppLanguage,
   type AppTheme,
   type WindowDockSide,
 } from '@shared/types'
+import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -27,17 +29,24 @@ import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
+const { t } = useI18n()
 
-const THEME_OPTIONS: ReadonlyArray<{ value: AppTheme; label: string }> = [
-  { value: 'dark', label: '深色模式' },
-  { value: 'light', label: '浅色模式' },
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
+  { value: 'zh', label: '简中' },
+  { value: 'ja', label: '日本語' },
+  { value: 'en', label: 'EN' },
 ]
 
-const DOCK_SIDE_OPTIONS: ReadonlyArray<{ value: WindowDockSide; label: string }> = [
-  { value: 'none', label: '自由' },
-  { value: 'left', label: '吸左' },
-  { value: 'right', label: '吸右' },
-]
+const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>(() => [
+  { value: 'dark', label: t('settings.appearance.themeDark') },
+  { value: 'light', label: t('settings.appearance.themeLight') },
+])
+
+const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
+  { value: 'none', label: t('settings.window.dockFree') },
+  { value: 'left', label: t('settings.window.dockLeft') },
+  { value: 'right', label: t('settings.window.dockRight') },
+])
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const recordingBossKey = ref(false)
@@ -104,7 +113,7 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
   if (!mainKey) return null
   const isFunctionKey = /^F([1-9]|1[0-2])$/.test(mainKey)
   if (!isFunctionKey && mods.length === 0) {
-    bossKeyHint.value = '请至少搭配 Ctrl / Alt / Shift 等修饰键（或使用 F1-F12）'
+    bossKeyHint.value = t('settings.bossKey.hintNeedModifier')
     return null
   }
   return [...mods, mainKey].join('+')
@@ -155,35 +164,48 @@ function cancelEnableSkipRaidAnim(): void {
 
 <template>
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
-    <!-- Appearance Theme Card -->
+    <!-- Appearance Theme & Language Card -->
     <UiCard>
-      <UiCardHeader title="外观与主题">
+      <UiCardHeader :title="t('settings.appearance.title')">
         <template #icon><Palette class="w-4 h-4 text-sys-blue" /></template>
         <template #badge>
           <UiBadge variant="neutral">Liquid Glass</UiBadge>
         </template>
       </UiCardHeader>
 
-      <div class="flex items-center justify-between gap-2 text-[11px]">
-        <span class="text-label-secondary">界面配色方案</span>
-        <UiSegmentedControl
-          size="xs"
-          :model-value="store.appSettings.theme"
-          :options="THEME_OPTIONS"
-          @update:model-value="store.setTheme($event as AppTheme)"
-        />
+      <div class="flex flex-col gap-2.5 text-[11px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary shrink-0">{{ t('settings.appearance.themeLabel') }}</span>
+          <UiSegmentedControl
+            size="xs"
+            :model-value="store.appSettings.theme"
+            :options="themeOptions"
+            @update:model-value="store.setTheme($event as AppTheme)"
+          />
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary shrink-0">{{ t('settings.appearance.languageLabel') }}</span>
+          <UiSegmentedControl
+            size="xs"
+            :model-value="store.appSettings.language"
+            :options="LANGUAGE_OPTIONS"
+            @update:model-value="store.setLanguage($event as AppLanguage)"
+          />
+        </div>
       </div>
     </UiCard>
 
     <!-- Window Card -->
     <UiCard>
-      <UiCardHeader title="窗口">
+      <UiCardHeader :title="t('settings.window.title')">
         <template #icon><Monitor class="w-4 h-4 text-sys-blue" /></template>
       </UiCardHeader>
 
       <div class="flex flex-col gap-2.5 text-[11px]">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-label-secondary font-medium tnum">游戏画面缩放 ({{ zoomPercent }}%)</span>
+          <span class="text-label-secondary font-medium tnum">{{
+            t('settings.window.gameZoom', { percent: zoomPercent })
+          }}</span>
           <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5">
             <button
               type="button"
@@ -210,7 +232,7 @@ function cancelEnableSkipRaidAnim(): void {
         </div>
 
         <UiSettingRow
-          label="主窗口始终置顶 (Pin)"
+          :label="t('settings.window.alwaysOnTop')"
           :model-value="store.layout.alwaysOnTop"
           @update:model-value="store.toggleAlwaysOnTop()"
         >
@@ -218,21 +240,23 @@ function cancelEnableSkipRaidAnim(): void {
         </UiSettingRow>
 
         <div class="flex items-center justify-between gap-2 pt-0.5">
-          <span class="text-label-secondary font-medium shrink-0">伴随窗默认吸附</span>
+          <span class="text-label-secondary font-medium shrink-0">{{
+            t('settings.window.companionDock')
+          }}</span>
           <div class="flex items-center gap-1.5">
             <UiSegmentedControl
               size="xs"
               :model-value="store.dockState.companionMode"
-              :options="DOCK_SIDE_OPTIONS"
+              :options="dockSideOptions"
               @update:model-value="store.setCompanionDockMode($event as WindowDockSide)"
             />
             <UiButton
               size="xs"
               variant="desktop"
-              title="关闭所有已打开的伴随窗"
+              :title="t('settings.window.closeAllCompanionsTip')"
               @click="store.closeAllCompanions()"
             >
-              全部关闭
+              {{ t('settings.window.closeAllCompanions') }}
             </UiButton>
           </div>
         </div>
@@ -241,12 +265,12 @@ function cancelEnableSkipRaidAnim(): void {
 
     <!-- Boss Key Card -->
     <UiCard>
-      <UiCardHeader title="老板键">
+      <UiCardHeader :title="t('settings.bossKey.title')">
         <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
         <template #actions>
           <UiToggleSwitch
             :model-value="store.appSettings.bossKey.enabled"
-            aria-label="启用老板键"
+            :aria-label="t('settings.bossKey.ariaLabel')"
             @update:model-value="store.updateBossKey({ enabled: $event })"
           />
         </template>
@@ -267,8 +291,8 @@ function cancelEnableSkipRaidAnim(): void {
           >
             {{
               recordingBossKey
-                ? '请按下组合键（Esc 取消）...'
-                : store.appSettings.bossKey.accelerator || '未设置'
+                ? t('settings.bossKey.pressCombo')
+                : store.appSettings.bossKey.accelerator || t('settings.bossKey.unset')
             }}
           </button>
           <UiButton
@@ -287,18 +311,22 @@ function cancelEnableSkipRaidAnim(): void {
           {{ bossKeyHint }}
         </div>
         <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[11px]">
-          热键冲突 / 注册失败：{{ store.appSettings.bossKeyError }}
+          {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
         </UiInsetPanel>
         <UiInsetPanel
           v-else-if="store.appSettings.bossKey.enabled && store.appSettings.bossKeyRegistered"
           tone="emerald"
           class="text-[10px] font-mono"
         >
-          已全局注册热键：{{ store.appSettings.bossKey.accelerator }}
+          {{
+            t('settings.bossKey.registeredPrefix', {
+              accelerator: store.appSettings.bossKey.accelerator,
+            })
+          }}
         </UiInsetPanel>
 
         <UiSettingRow
-          label="隐藏时自动静音游戏，恢复时还原"
+          :label="t('settings.bossKey.muteOnHide')"
           :model-value="store.appSettings.bossKey.muteOnHide"
           @update:model-value="store.updateBossKey({ muteOnHide: $event })"
         />
@@ -307,36 +335,36 @@ function cancelEnableSkipRaidAnim(): void {
 
     <!-- Onboarding Card -->
     <UiCard>
-      <UiCardHeader title="引导">
+      <UiCardHeader :title="t('settings.onboarding.title')">
         <template #icon><Sparkles class="w-4 h-4 text-sys-blue" /></template>
         <template #actions>
           <UiButton size="xs" variant="desktop" @click="store.completeOnboarding(false)">
             <template #icon><Sparkles class="w-3 h-3 text-sys-blue" /></template>
-            重开首次引导
+            {{ t('settings.onboarding.reopen') }}
           </UiButton>
         </template>
       </UiCardHeader>
       <p class="text-[11px] text-label-tertiary leading-relaxed">
-        快速确认加速缓存目录、上游代理模式与 Tarou 扩展解包目录。
+        {{ t('settings.onboarding.description') }}
       </p>
     </UiCard>
 
     <!-- Experimental Raid Animation CSS Card -->
     <UiCard>
-      <UiCardHeader title="关闭展开动画">
+      <UiCardHeader :title="t('settings.raidAnim.title')">
         <template #icon><FlaskConical class="w-4 h-4 text-sys-amber" /></template>
-        <template #badge><UiBadge variant="amber">实验性</UiBadge></template>
+        <template #badge><UiBadge variant="amber">{{ t('settings.raidAnim.badge') }}</UiBadge></template>
         <template #actions>
           <UiToggleSwitch
             :model-value="store.layout.skipRaidAnimCss"
-            aria-label="关闭展开动画"
+            :aria-label="t('settings.raidAnim.ariaLabel')"
             @update:model-value="onSkipRaidAnimSwitch"
           />
         </template>
       </UiCardHeader>
 
       <p class="text-[11px] text-label-tertiary leading-relaxed">
-        默认关闭。用于模仿旧版 Chrome 跳过指令栏展开过渡的界面效果：仅对 <code class="font-mono text-label-secondary">game.granbluefantasy.jp</code> / <code class="font-mono text-label-secondary">gbf.game.mbga.jp</code> 通过 Chromium 用户样式层（<code class="font-mono text-label-secondary">cssOrigin: 'user'</code>）将指令栏（<code class="font-mono text-label-secondary">.cnt-raid .prt-command*</code>）展开过渡设为 <code class="font-mono text-label-secondary">0.001s</code>，不参与游戏逻辑或任何自动化操作。
+        {{ t('settings.raidAnim.descriptionPrefix') }}<code class="font-mono text-label-secondary">game.granbluefantasy.jp</code> / <code class="font-mono text-label-secondary">gbf.game.mbga.jp</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="font-mono text-label-secondary">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="font-mono text-label-secondary">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
       </p>
 
       <UiInsetPanel
@@ -344,13 +372,17 @@ function cancelEnableSkipRaidAnim(): void {
         tone="amber"
         class="flex flex-col gap-2 text-[11px] animate-fade-soft"
       >
-        <div class="font-semibold">提示：确认开启关闭展开动画？</div>
+        <div class="font-semibold">{{ t('settings.raidAnim.confirmTitle') }}</div>
         <p class="opacity-90 leading-relaxed">
-          该选项仅模仿旧版 Chrome 关闭指令栏展开过渡的界面效果，不插入 DOM <code class="font-mono">&lt;style&gt;</code> 节点、不执行任何 JS，实际风险极低；但与旧版 Chrome 渲染特性不同，本方式会改写指令栏元素的 <code class="font-mono">getComputedStyle</code> 过渡时长与 <code class="font-mono">transitionend</code> 耗时，属于对页面样式层的干预，请确认理解并自行决定是否开启。
+          {{ t('settings.raidAnim.confirmBodyPrefix') }}<code class="font-mono">&lt;style&gt;</code>{{ t('settings.raidAnim.confirmBodyMid') }}<code class="font-mono">getComputedStyle</code>{{ t('settings.raidAnim.confirmBodyMid2') }}<code class="font-mono">transitionend</code>{{ t('settings.raidAnim.confirmBodySuffix') }}
         </p>
         <div class="flex items-center justify-end gap-2">
-          <UiButton size="xs" variant="desktop" @click="cancelEnableSkipRaidAnim">取消</UiButton>
-          <UiButton size="xs" variant="primary" @click="confirmEnableSkipRaidAnim">确认开启</UiButton>
+          <UiButton size="xs" variant="desktop" @click="cancelEnableSkipRaidAnim">{{
+            t('settings.raidAnim.confirmCancel')
+          }}</UiButton>
+          <UiButton size="xs" variant="primary" @click="confirmEnableSkipRaidAnim">{{
+            t('settings.raidAnim.confirmEnable')
+          }}</UiButton>
         </div>
       </UiInsetPanel>
 
@@ -359,7 +391,7 @@ function cancelEnableSkipRaidAnim(): void {
         tone="amber"
         class="text-[11px]"
       >
-        当前已开启模仿旧版 Chrome 关闭展开动画（仅影响指令栏展开过渡样式，风险极低；可随时关闭恢复）。
+        {{ t('settings.raidAnim.enabledNote') }}
       </UiInsetPanel>
     </UiCard>
   </div>

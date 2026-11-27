@@ -88,7 +88,10 @@ function renderFrame(frame: GestureOverlayFrame): void {
     hud.classList.toggle('unmatched', !frame.matched)
     hud.style.borderColor = frame.matched ? frame.trailColor : 'rgba(148, 163, 184, 0.35)'
     arrowsEl.textContent = frame.arrowsText
-    labelEl.textContent = frame.matched && frame.actionLabel ? frame.actionLabel : '未绑定手势'
+    labelEl.textContent =
+      frame.matched && frame.actionLabel
+        ? frame.actionLabel
+        : frame.unmatchedLabel || '未绑定手势'
   } else {
     hud.style.display = 'none'
   }

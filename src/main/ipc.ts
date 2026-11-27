@@ -4,7 +4,9 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
 import {
   DEFAULT_DOCK_STATE,
+  DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
+  type AppLanguage,
   type AppTheme,
   type BossKeyConfig,
   type CreateProfileInput,
@@ -18,6 +20,7 @@ import {
   type TarouViewTarget,
   type WindowDockSide,
 } from '@shared/types'
+import { translate } from '@shared/i18n'
 import type { GestureConfig } from '@shared/gestures'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -74,6 +77,10 @@ export class IpcBridge {
     return this.coordinator.resolveRuntimeBySender(sender)
   }
 
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.appSettingsManager.getSettings().language, key, params)
+  }
+
   registerHandlers(): void {
     ipcMain.handle(IPC_CHANNELS.ENGINE_GET_INFO, () => this.engineManager.getInfo())
 
@@ -127,13 +134,14 @@ export class IpcBridge {
 
     ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async (event) => {
       const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+      const title = this.t('menus.selectCacheDirTitle')
       const result = win
         ? await dialog.showOpenDialog(win, {
-            title: '选择 GBF 静态资源缓存目录',
+            title,
             properties: ['openDirectory', 'createDirectory'],
           })
         : await dialog.showOpenDialog({
-            title: '选择 GBF 静态资源缓存目录',
+            title,
             properties: ['openDirectory', 'createDirectory'],
           })
 
@@ -146,10 +154,10 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async () => {
       const info = this.engineManager.getInfo()
       if (info.mode === 'spawned') {
-        return { ok: false, error: '托管引擎请直接使用内置加速面板' }
+        return { ok: false, error: this.t('accelerator.consoleSpawnedOnly') }
       }
       if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
-        return { ok: false, error: '加速引擎未连接' }
+        return { ok: false, error: this.t('accelerator.consoleNotConnected') }
       }
       try {
         await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
@@ -256,10 +264,15 @@ export class IpcBridge {
       const layout = runtime.windowManager.getLayoutState()
       const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
       const template: MenuItemConstructorOptions[] = []
+      const profileName =
+        !layout.profileName ||
+        (layout.profileId === 'default' && layout.profileName === DEFAULT_PROFILE_NAME)
+          ? this.t('common.defaultAccount')
+          : layout.profileName
       if (contentWidth > 0 && contentWidth < 420) {
         template.push(
           {
-            label: `当前账号：${layout.profileName || '主账号'}`,
+            label: this.t('menus.toolbar.currentAccount', { name: profileName }),
             submenu: this.buildProfileMenuTemplate(runtime),
           },
           { type: 'separator' },
@@ -267,13 +280,13 @@ export class IpcBridge {
       }
       template.push(
         {
-          label: '复制当前网址',
+          label: this.t('menus.toolbar.copyUrl'),
           click: () => {
             runtime.windowManager.copyCurrentUrl()
           },
         },
         {
-          label: '窗口始终置顶',
+          label: this.t('menus.toolbar.alwaysOnTop'),
           type: 'checkbox',
           checked: layout.alwaysOnTop,
           click: () => {
@@ -282,7 +295,7 @@ export class IpcBridge {
         },
         { type: 'separator' },
         {
-          label: '显示 Mobage 左侧栏',
+          label: this.t('menus.toolbar.showMobageBar'),
           type: 'checkbox',
           checked: layout.mobageBarVisible,
           click: () => {
@@ -290,7 +303,7 @@ export class IpcBridge {
           },
         },
         {
-          label: '显示游戏右侧菜单',
+          label: this.t('menus.toolbar.showGbfSubmenu'),
           type: 'checkbox',
           checked: layout.gbfSubmenuVisible,
           click: () => {
@@ -332,6 +345,9 @@ export class IpcBridge {
     })
     ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) =>
       this.appSettingsManager.setTheme(theme),
+    )
+    ipcMain.handle(IPC_CHANNELS.APP_SET_LANGUAGE, (_event, language: AppLanguage) =>
+      this.appSettingsManager.setLanguage(language),
     )
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
@@ -393,7 +409,7 @@ export class IpcBridge {
       if (!runtime) throw new Error('No active profile runtime')
       const win = runtime.getMainWindow()
       const dialogOpts: Electron.OpenDialogOptions = {
-        title: '选择 Tarou 扩展解包目录（包含 manifest.json）',
+        title: this.t('menus.selectTarouDirTitle'),
         properties: ['openDirectory'],
       }
       const result = win
@@ -486,9 +502,9 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async (event) => {
       const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
       const opts: Electron.OpenDialogOptions = {
-        title: '导入书签配置文件（兼容 GBF-Bookmark-Config.json）',
+        title: this.t('menus.importBookmarkTitle'),
         properties: ['openFile'],
-        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+        filters: [{ name: this.t('menus.jsonFilterName'), extensions: ['json'] }],
       }
       const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
       if (result.canceled || result.filePaths.length === 0) {
@@ -512,9 +528,9 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async (event) => {
       const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
       const opts: Electron.SaveDialogOptions = {
-        title: '导出书签配置文件',
+        title: this.t('menus.exportBookmarkTitle'),
         defaultPath: 'GBF-Bookmark-Config.json',
-        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+        filters: [{ name: this.t('menus.jsonFilterName'), extensions: ['json'] }],
       }
       const result = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
       if (result.canceled || !result.filePath) {
@@ -650,18 +666,23 @@ export class IpcBridge {
     const layout = runtime.windowManager.getLayoutState()
     const profiles = this.profileManager.listProfiles()
     const dockState = this.coordinator.getEffectiveDockState(runtime)
+    const displayName = (p: { isDefault: boolean; name: string }) =>
+      p.isDefault && p.name === DEFAULT_PROFILE_NAME ? this.t('common.defaultAccount') : p.name
 
     const template: MenuItemConstructorOptions[] = profiles.map((p) => {
+      const name = displayName(p)
       if (p.id === layout.profileId) {
         return {
-          label: `${p.name}（当前）`,
+          label: this.t('menus.profileMenu.currentSuffix', { name }),
           type: 'radio',
           checked: true,
           enabled: false,
         }
       }
       return {
-        label: p.isRunning ? `${p.name}（聚焦窗口）` : `切换为 ${p.name}`,
+        label: p.isRunning
+          ? this.t('menus.profileMenu.focusSuffix', { name })
+          : this.t('menus.profileMenu.switchPrefix', { name }),
         click: () => {
           if (p.isRunning) {
             void this.coordinator.openProfile(p.id)
@@ -677,9 +698,9 @@ export class IpcBridge {
       template.push(
         { type: 'separator' },
         {
-          label: '在新窗口打开',
+          label: this.t('menus.profileMenu.openInNewWindow'),
           submenu: inactiveOthers.map((p) => ({
-            label: p.name,
+            label: displayName(p),
             click: () => {
               void this.coordinator.openProfile(p.id)
             },
@@ -697,14 +718,14 @@ export class IpcBridge {
         dockState.profileWindowMode ??
         'none'
       const dockOptions: Array<{ value: WindowDockSide; label: string }> = [
-        { value: 'none', label: '自由' },
-        { value: 'left', label: '吸附左侧' },
-        { value: 'right', label: '吸附右侧' },
+        { value: 'none', label: this.t('menus.profileMenu.dockFree') },
+        { value: 'left', label: this.t('menus.profileMenu.dockLeft') },
+        { value: 'right', label: this.t('menus.profileMenu.dockRight') },
       ]
       template.push(
         { type: 'separator' },
         {
-          label: '窗口贴靠方向',
+          label: this.t('menus.profileMenu.dockDirection'),
           submenu: dockOptions.map((opt) => ({
             label: opt.label,
             type: 'radio',
@@ -723,7 +744,7 @@ export class IpcBridge {
     template.push(
       { type: 'separator' },
       {
-        label: '管理多账号...',
+        label: this.t('menus.profileMenu.manageProfiles'),
         click: () => {
           runtime.windowManager.setActiveTab('accounts')
         },
