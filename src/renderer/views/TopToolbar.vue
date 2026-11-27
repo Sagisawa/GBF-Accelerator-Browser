@@ -8,6 +8,7 @@ import {
   Home,
   Pin,
   RefreshCw,
+  VolumeX,
 } from 'lucide-vue-next'
 import { DEFAULT_PROFILE_NAME, getGameEntryUrl } from '@shared/types'
 import { useI18n } from '../i18n'
@@ -43,6 +44,10 @@ function openCompanionWindow(): void {
 
 function toggleAlwaysOnTop(): void {
   void store.toggleAlwaysOnTop()
+}
+
+function toggleMute(): void {
+  void store.toggleMute()
 }
 
 function toggleRightCollapse(): void {
@@ -134,6 +139,17 @@ function openMoreMenu(event: MouseEvent): void {
         />
         <span class="truncate font-medium">{{ displayProfileName }}</span>
         <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
+      </button>
+
+      <!-- Shown when game audio is muted so user can see state and unmute in one click -->
+      <button
+        v-if="store.layout.isMuted"
+        type="button"
+        class="titlebar-no-drag flex w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        :title="t('toolbar.mutedTip')"
+        @click="toggleMute"
+      >
+        <VolumeX class="w-3.5 h-3.5" />
       </button>
 
       <!-- Shown on wide windows when Always-on-top is active so user never forgets -->

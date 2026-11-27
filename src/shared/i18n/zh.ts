@@ -41,7 +41,8 @@ export const zh = {
     companion: '打开同账号伴随窗（双开）',
     profileTitle: '当前账号：{name}（点击切换或管理多账号）',
     alwaysOnTopTip: '当前已置顶（点击取消置顶）',
-    moreToolsTip: '更多工具（切换账号 / 复制当前网址 / 置顶 / 游戏侧栏显示）',
+    mutedTip: '当前已静音（点击取消静音）',
+    moreToolsTip: '更多工具（切换账号 / 复制当前网址 / 静音 / 置顶 / 游戏侧栏显示）',
     expandPanelTip: '展开右侧功能面板',
     collapsePanelTip: '收起右侧功能面板',
     panelLabel: '面板',
@@ -490,6 +491,7 @@ export const zh = {
     toolbar: {
       currentAccount: '当前账号：{name}',
       copyUrl: '复制当前网址',
+      mute: '静音',
       alwaysOnTop: '窗口始终置顶',
       showMobageBar: '显示 Mobage 左侧栏',
       showGbfSubmenu: '显示游戏右侧菜单',

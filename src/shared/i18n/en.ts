@@ -43,7 +43,8 @@ export const en: TranslationSchema = {
     companion: 'Open Companion Window (Dual-Box)',
     profileTitle: 'Active Account: {name} (Click to switch or manage)',
     alwaysOnTopTip: 'Always on Top enabled (Click to unpin)',
-    moreToolsTip: 'More Tools (Accounts / Copy URL / Pin / Game Sidebars)',
+    mutedTip: 'Game audio muted (Click to unmute)',
+    moreToolsTip: 'More Tools (Accounts / Copy URL / Mute / Pin / Game Sidebars)',
     expandPanelTip: 'Expand Side Panel',
     collapsePanelTip: 'Collapse Side Panel',
     panelLabel: 'Panel',
@@ -492,6 +493,7 @@ export const en: TranslationSchema = {
     toolbar: {
       currentAccount: 'Account: {name}',
       copyUrl: 'Copy Current URL',
+      mute: 'Mute',
       alwaysOnTop: 'Always on Top',
       showMobageBar: 'Show Mobage Left Sidebar',
       showGbfSubmenu: 'Show Game Right Submenu',

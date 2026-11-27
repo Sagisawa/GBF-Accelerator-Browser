@@ -345,6 +345,14 @@ export class IpcBridge {
           },
         },
         {
+          label: this.t('menus.toolbar.mute'),
+          type: 'checkbox',
+          checked: layout.isMuted,
+          click: () => {
+            runtime.windowManager.toggleMute()
+          },
+        },
+        {
           label: this.t('menus.toolbar.alwaysOnTop'),
           type: 'checkbox',
           checked: layout.alwaysOnTop,

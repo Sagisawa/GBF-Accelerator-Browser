@@ -43,7 +43,8 @@ export const ja: TranslationSchema = {
     companion: '同アカウントのコンパニオンウィンドウを開く（2窓）',
     profileTitle: '現在のアカウント：{name}（クリックで切替・管理）',
     alwaysOnTopTip: '常に手前に表示中（クリックで解除）',
-    moreToolsTip: 'その他のツール（アカウント切替 / URLコピー / 最前面固定 / ゲーム側欄表示）',
+    mutedTip: 'ミュート中（クリックで解除）',
+    moreToolsTip: 'その他のツール（アカウント切替 / URLコピー / ミュート / 最前面固定 / ゲーム側欄表示）',
     expandPanelTip: '右側の機能パネルを展開',
     collapsePanelTip: '右側の機能パネルを折りたたむ',
     panelLabel: 'パネル',
@@ -492,6 +493,7 @@ export const ja: TranslationSchema = {
     toolbar: {
       currentAccount: '現在のアカウント：{name}',
       copyUrl: '現在の URL をコピー',
+      mute: 'ミュート',
       alwaysOnTop: 'ウィンドウを常に手前に表示',
       showMobageBar: 'Mobage 左側バーを表示',
       showGbfSubmenu: 'ゲーム右側メニューを表示',
