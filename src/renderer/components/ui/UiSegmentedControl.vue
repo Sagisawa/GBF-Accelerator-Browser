@@ -39,7 +39,7 @@ const activeIndex = computed(() => props.options.findIndex((opt) => opt.value ==
       :disabled="disabled"
       class="relative z-10 min-w-0 rounded-[10px] transition-colors duration-150 cursor-pointer whitespace-nowrap text-center disabled:opacity-50"
       :class="[
-        size === 'xs' ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]',
+        size === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-[12px]',
         props.modelValue === opt.value
           ? 'text-sys-blue font-semibold'
           : 'text-label-secondary hover:text-label-primary font-medium',

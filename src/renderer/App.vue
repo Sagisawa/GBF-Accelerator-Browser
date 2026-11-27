@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compon
 import {
   AlertCircle,
   Bookmark,
+  CircleDot,
   ExternalLink,
   Home,
   MousePointer2,
@@ -25,6 +26,7 @@ import AcceleratorTab from './views/AcceleratorTab.vue'
 import AccountsTab from './views/AccountsTab.vue'
 import BookmarksTab from './views/BookmarksTab.vue'
 import ExperimentalTab from './views/ExperimentalTab.vue'
+import FloatingBallSettingsPanel from './views/FloatingBallSettingsPanel.vue'
 import SettingsTab from './views/SettingsTab.vue'
 import TarouHostPanel from './views/TarouHostPanel.vue'
 import TopToolbar from './views/TopToolbar.vue'
@@ -36,7 +38,7 @@ const effectiveRightWidth = computed(() => store.layout.rightWidth)
 const hasTarouHeaderActions = computed(
   () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
 )
-const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh' ? 390 : 455))
+const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh' ? 485 : 560))
 const isCompactTabs = computed(
   () =>
     effectiveRightWidth.value <
@@ -124,13 +126,19 @@ const RIGHT_TABS = computed<
     icon: Zap,
   },
   { id: 'bookmarks', label: t('tabs.bookmarks'), title: t('tabs.bookmarksTitle'), icon: Bookmark },
-  { id: 'accounts', label: t('tabs.accounts'), title: t('tabs.accountsTitle'), icon: Users },
+  {
+    id: 'floatingBall',
+    label: t('tabs.floatingBall'),
+    title: t('tabs.floatingBallTitle'),
+    icon: CircleDot,
+  },
   {
     id: 'settings',
     label: t('tabs.gestures'),
     title: t('tabs.gesturesTitle'),
     icon: MousePointer2,
   },
+  { id: 'accounts', label: t('tabs.accounts'), title: t('tabs.accountsTitle'), icon: Users },
   {
     id: 'experimental',
     label: t('tabs.settings'),
@@ -168,14 +176,14 @@ onBeforeUnmount(() => {
             <AlertCircle class="w-5 h-5" />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="text-sm font-bold text-label-primary tracking-tight">{{ t('gameError.title') }}</div>
-            <div class="text-[11px] text-sys-red mt-0.5 break-all leading-relaxed">
+            <div class="text-[14px] font-semibold text-label-primary tracking-tight">{{ t('gameError.title') }}</div>
+            <div class="text-[12px] text-sys-red mt-1 break-all leading-relaxed">
               {{ store.layout.gameLoadError.errorDescription || t('gameError.fallbackDesc') }}
               ({{ t('gameError.code', { code: store.layout.gameLoadError.errorCode }) }})
             </div>
             <div
               v-if="store.layout.gameLoadError.validatedUrl"
-              class="font-mono text-[10px] text-label-tertiary mt-1 truncate"
+              class="font-mono text-[11px] text-label-tertiary mt-1 truncate"
               :title="store.layout.gameLoadError.validatedUrl"
             >
               {{ store.layout.gameLoadError.validatedUrl }}
@@ -183,7 +191,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <UiInsetPanel class="flex items-center justify-between gap-2 text-[11px]">
+        <UiInsetPanel borderless class="flex items-center justify-between gap-2 text-[12px]">
           <div class="flex items-center gap-2 min-w-0">
             <span class="text-label-secondary">{{ t('gameError.engineLabel') }}</span>
             <UiBadge
@@ -198,7 +206,7 @@ onBeforeUnmount(() => {
               }}
             </UiBadge>
           </div>
-          <span v-if="store.goConfig" class="font-mono text-[10px] text-label-tertiary truncate max-w-[160px]">
+          <span v-if="store.goConfig" class="font-mono text-[11px] text-label-tertiary truncate max-w-[160px]">
             {{ store.goConfig.direct_mode ? t('gameError.directMode') : store.goConfig.upstream_proxy || 'auto' }}
           </span>
         </UiInsetPanel>
@@ -262,7 +270,7 @@ onBeforeUnmount(() => {
             :key="tab.id"
             :ref="(el) => setTabButtonRef(tab.id, el)"
             type="button"
-            class="relative z-10 h-7 rounded-[10px] text-[11px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
+            class="relative z-10 h-7 rounded-[10px] text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
             :class="[
               !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2' : 'w-7 px-0',
               store.layout.activeTab === tab.id
@@ -279,7 +287,7 @@ onBeforeUnmount(() => {
             </span>
             <span
               v-if="tab.id === 'tarou' && store.tarouStatus.badgeText"
-              class="px-1 py-0.5 rounded-full bg-sys-blueBg text-sys-blue border border-sky-500/20 font-mono tnum text-[9px] leading-none"
+              class="px-1.5 py-0.5 rounded-full bg-sys-blueBg text-sys-blue border border-sky-500/20 font-mono tnum text-[10px] leading-none"
             >
               {{ store.tarouStatus.badgeText }}
             </span>
@@ -336,6 +344,7 @@ onBeforeUnmount(() => {
         </template>
         <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
         <BookmarksTab v-else-if="store.layout.activeTab === 'bookmarks'" />
+        <FloatingBallSettingsPanel v-else-if="store.layout.activeTab === 'floatingBall'" />
         <AccountsTab v-else-if="store.layout.activeTab === 'accounts'" />
         <ExperimentalTab v-else-if="store.layout.activeTab === 'experimental'" />
         <SettingsTab v-else />

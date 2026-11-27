@@ -43,7 +43,7 @@ const scanSourceLabel = computed(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <UiCard>
       <UiCardHeader :title="t('tarou.title')">
         <template #icon><TarouDogIcon class="w-4 h-4 text-sys-blue" /></template>
@@ -71,40 +71,40 @@ const scanSourceLabel = computed(() => {
       <UiInsetPanel
         v-if="!store.tarouStatus.loaded"
         tone="amber"
-        class="flex flex-col gap-2"
+        class="flex flex-col gap-2.5"
       >
         <div class="flex items-start gap-2">
           <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
           <div class="flex flex-col gap-0.5 min-w-0">
-            <div class="font-semibold">
+            <div class="text-[13px] font-semibold">
               {{ store.tarouStatus.enabled ? t('tarou.notDetectedTitle') : t('tarou.disabledTitle') }}
             </div>
-            <div class="text-[11px] opacity-85">
+            <div class="text-[12px] opacity-85">
               {{ t('tarou.probeSource') }}<span class="font-mono">{{ scanSourceLabel }}</span>
             </div>
           </div>
         </div>
 
-        <UiInsetPanel class="flex flex-col gap-1 text-[11px] text-label-secondary">
+        <UiInsetPanel borderless class="flex flex-col gap-1.5 text-[12px] text-label-secondary px-3 py-2.5">
           <div class="flex items-center gap-1.5 font-semibold text-label-primary">
             <FileCode2 class="w-3.5 h-3.5 text-sys-blue shrink-0" />
             <span>{{ t('tarou.dirReqTitle') }}</span>
           </div>
-          <ul class="list-disc list-inside text-label-tertiary space-y-0.5 pl-0.5">
+          <ul class="list-disc list-inside text-label-tertiary space-y-1 pl-0.5 leading-relaxed">
             <li>
-              {{ t('tarou.dirReq1Prefix') }}<code class="font-mono text-label-primary">manifest.json</code>{{ t('tarou.dirReq1Mid') }}<code class="font-mono text-label-primary">background.js</code>
+              {{ t('tarou.dirReq1Prefix') }}<code class="code-chip">manifest.json</code>{{ t('tarou.dirReq1Mid') }}<code class="code-chip">background.js</code>
             </li>
-            <li>{{ t('tarou.dirReq2Prefix') }}<code class="font-mono text-label-secondary">.zip</code>{{ t('tarou.dirReq2Suffix') }}</li>
-            <li>{{ t('tarou.dirReq3Prefix') }}<code class="font-mono text-label-secondary">D:\Chrome-Extension-Tarou</code></li>
+            <li>{{ t('tarou.dirReq2Prefix') }}<code class="code-chip">.zip</code>{{ t('tarou.dirReq2Suffix') }}</li>
+            <li>{{ t('tarou.dirReq3Prefix') }}<code class="code-chip">D:\Chrome-Extension-Tarou</code></li>
           </ul>
         </UiInsetPanel>
       </UiInsetPanel>
 
-      <UiInsetPanel v-if="store.tarouStatus.error" tone="rose" class="text-[11px]">
+      <UiInsetPanel v-if="store.tarouStatus.error" tone="rose" class="text-[12px]">
         {{ store.tarouStatus.error }}
       </UiInsetPanel>
 
-      <UiInsetPanel class="font-mono text-[11px] text-label-primary break-all">
+      <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">
         {{ store.tarouStatus.sourceDir || t('tarou.notDetectedDir') }}
       </UiInsetPanel>
 
@@ -123,7 +123,7 @@ const scanSourceLabel = computed(() => {
         </UiButton>
       </div>
 
-      <div v-if="store.tarouStatus.loaded" class="grid grid-cols-3 gap-1.5 pt-0.5">
+      <div v-if="store.tarouStatus.loaded" class="grid grid-cols-3 gap-2 pt-0.5">
         <UiButton size="xs" variant="desktop" @click="store.openTarouView('WindowPanel')">
           <template #icon><ExternalLink class="w-3 h-3" /></template>
           {{ t('tarou.windowPanel') }}
@@ -141,9 +141,9 @@ const scanSourceLabel = computed(() => {
       <!-- WindowPanel Dock Mode Selector when loaded -->
       <div
         v-if="store.tarouStatus.loaded"
-        class="hairline-t pt-2.5 flex flex-col gap-2"
+        class="hairline-t pt-3 flex flex-col gap-2"
       >
-        <div class="flex items-center gap-1.5 text-[11px] text-label-primary font-medium">
+        <div class="flex items-center gap-1.5 text-[12px] text-label-primary font-medium">
           <PanelLeft class="w-3.5 h-3.5 text-sys-blue" />
           <span>{{ t('tarou.windowPanelDock') }}</span>
         </div>

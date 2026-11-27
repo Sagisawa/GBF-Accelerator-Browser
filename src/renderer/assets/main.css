@@ -1,6 +1,47 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ==========================================================================
+   Local Variable Fonts (100% offline, CSP 'self'-compatible)
+   Only latin + latin-ext woff2 subsets are bundled so CJK falls back cleanly
+   to native OS fonts while Latin & numerals render with razor-sharp geometry.
+   ========================================================================== */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 @theme {
   --color-canvas: var(--bg-canvas);
   --color-surface-active: var(--control-bg);
@@ -17,62 +58,62 @@
   --color-sys-red: var(--sys-red);
   --color-sys-redBg: var(--sys-red-bg);
   --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", "Yu Gothic UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --font-sans: "Inter Variable", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
 }
 
 /* ==========================================================================
-   Design Tokens (aligned with GBF-Accelerator Liquid Glass System)
+   Design Tokens (Skyline Cockpit Material System)
    Three-layer material model:
-     1. Canvas      — tinted ambient background (gives glass something to refract)
-     2. Glass       — floating / navigation chrome (header, toolbar, modal, toast)
-     3. Card/Inset  — semi-solid content surfaces keeping dense data legible
+     1. Canvas      — calm tinted ambient background
+     2. Glass       — true floating overlays (modal, onboarding, toast)
+     3. Card/Inset  — crisp solid-tinted content surfaces for sharp typography
    ========================================================================== */
 @layer base {
   :root {
     color-scheme: light;
 
-    --bg-canvas: #eef2f7;
-    --mesh-1: rgba(56, 189, 248, 0.16);
-    --mesh-2: rgba(129, 140, 248, 0.13);
-    --mesh-3: rgba(52, 211, 153, 0.08);
+    --bg-canvas: #e6edf5;
+    --mesh-1: rgba(14, 165, 233, 0.13);
+    --mesh-2: rgba(99, 102, 241, 0.1);
+    --mesh-3: rgba(16, 185, 129, 0.06);
 
-    --glass-bg: rgba(255, 255, 255, 0.58);
-    --glass-bg-solid: #fafcff;
-    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 46%);
-    --glass-border: rgba(255, 255, 255, 0.78);
-    --glass-edge: rgba(15, 23, 42, 0.07);
-    --glass-highlight: rgba(255, 255, 255, 0.95);
-    --glass-shadow: 0 12px 32px -14px rgba(15, 23, 42, 0.22), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+    --glass-bg: rgba(255, 255, 255, 0.78);
+    --glass-bg-solid: #f4f7fb;
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 48%);
+    --glass-border: rgba(255, 255, 255, 0.9);
+    --glass-edge: rgba(15, 23, 42, 0.09);
+    --glass-highlight: rgba(255, 255, 255, 0.98);
+    --glass-shadow: 0 14px 36px -14px rgba(15, 23, 42, 0.2), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
 
-    --pill-bg: rgba(255, 255, 255, 0.92);
-    --pill-border: rgba(255, 255, 255, 1);
-    --pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 4px 12px -4px rgba(15, 23, 42, 0.14);
+    --pill-bg: #ffffff;
+    --pill-border: rgba(15, 23, 42, 0.08);
+    --pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.1), 0 4px 10px -4px rgba(15, 23, 42, 0.12);
 
-    --card-bg: rgba(255, 255, 255, 0.84);
-    --card-border: rgba(15, 23, 42, 0.07);
-    --card-highlight: rgba(255, 255, 255, 0.9);
-    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.16);
+    --card-bg: rgba(255, 255, 255, 0.96);
+    --card-border: rgba(15, 23, 42, 0.08);
+    --card-highlight: rgba(255, 255, 255, 1);
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 24px -16px rgba(15, 23, 42, 0.14);
 
-    --inset-bg: rgba(241, 245, 249, 0.72);
+    --inset-bg: rgba(226, 232, 240, 0.72);
     --inset-border: rgba(15, 23, 42, 0.06);
 
-    --control-bg: rgba(255, 255, 255, 0.9);
-    --control-bg-hover: rgba(241, 245, 249, 1);
-    --control-border: rgba(15, 23, 42, 0.11);
-    --control-text: #334155;
-    --input-bg: rgba(255, 255, 255, 0.78);
-    --input-bg-focus: rgba(255, 255, 255, 1);
+    --control-bg: rgba(255, 255, 255, 0.94);
+    --control-bg-hover: #f1f5f9;
+    --control-border: rgba(15, 23, 42, 0.12);
+    --control-text: #1e293b;
+    --input-bg: rgba(255, 255, 255, 0.88);
+    --input-bg-focus: #ffffff;
 
     --hairline: rgba(15, 23, 42, 0.08);
     --text-primary: #0f172a;
     --text-secondary: #334155;
-    --text-muted: #64748b;
+    --text-muted: #526277;
 
     --sys-green: #047857;
-    --sys-green-bg: rgba(16, 185, 129, 0.1);
-    --sys-blue: #0369a1;
-    --sys-blue-bg: rgba(14, 165, 233, 0.1);
+    --sys-green-bg: rgba(16, 185, 129, 0.11);
+    --sys-blue: #0284c7;
+    --sys-blue-bg: rgba(14, 165, 233, 0.11);
     --sys-amber: #b45309;
     --sys-amber-bg: rgba(245, 158, 11, 0.12);
     --sys-red: #be123c;
@@ -85,54 +126,62 @@
   html.dark {
     color-scheme: dark;
 
-    --bg-canvas: #0a101c;
-    --mesh-1: rgba(14, 165, 233, 0.17);
-    --mesh-2: rgba(99, 102, 241, 0.16);
-    --mesh-3: rgba(16, 185, 129, 0.07);
+    --bg-canvas: #090e18;
+    --mesh-1: rgba(56, 189, 248, 0.11);
+    --mesh-2: rgba(99, 102, 241, 0.1);
+    --mesh-3: rgba(16, 185, 129, 0.05);
 
-    --glass-bg: rgba(17, 25, 42, 0.56);
-    --glass-bg-solid: #11192a;
-    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 42%);
-    --glass-border: rgba(255, 255, 255, 0.09);
-    --glass-edge: rgba(0, 0, 0, 0.35);
-    --glass-highlight: rgba(255, 255, 255, 0.12);
-    --glass-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.6), 0 2px 8px -2px rgba(0, 0, 0, 0.35);
+    --glass-bg: rgba(14, 21, 35, 0.72);
+    --glass-bg-solid: #0e1523;
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 44%);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-edge: rgba(0, 0, 0, 0.42);
+    --glass-highlight: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.68), 0 2px 8px -2px rgba(0, 0, 0, 0.4);
 
-    --pill-bg: rgba(255, 255, 255, 0.1);
-    --pill-border: rgba(255, 255, 255, 0.14);
-    --pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+    --pill-bg: rgba(255, 255, 255, 0.14);
+    --pill-border: rgba(255, 255, 255, 0.18);
+    --pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.42), 0 6px 16px -6px rgba(0, 0, 0, 0.52);
 
-    --card-bg: rgba(22, 32, 51, 0.8);
-    --card-border: rgba(255, 255, 255, 0.07);
-    --card-highlight: rgba(255, 255, 255, 0.05);
-    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 28px -18px rgba(0, 0, 0, 0.7);
+    --card-bg: linear-gradient(180deg, rgba(23, 33, 53, 0.94) 0%, rgba(17, 25, 41, 0.94) 100%);
+    --card-border: rgba(148, 163, 184, 0.12);
+    --card-highlight: rgba(255, 255, 255, 0.06);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 28px -18px rgba(0, 0, 0, 0.72);
 
-    --inset-bg: rgba(10, 16, 28, 0.5);
-    --inset-border: rgba(255, 255, 255, 0.06);
+    --inset-bg: rgba(8, 13, 24, 0.56);
+    --inset-border: rgba(148, 163, 184, 0.08);
 
-    --control-bg: rgba(255, 255, 255, 0.09);
-    --control-bg-hover: rgba(255, 255, 255, 0.15);
-    --control-border: rgba(255, 255, 255, 0.17);
+    --control-bg: rgba(255, 255, 255, 0.08);
+    --control-bg-hover: rgba(255, 255, 255, 0.14);
+    --control-border: rgba(148, 163, 184, 0.18);
     --control-text: #f1f5f9;
-    --input-bg: rgba(8, 13, 24, 0.6);
-    --input-bg-focus: rgba(8, 13, 24, 0.85);
+    --input-bg: rgba(7, 11, 20, 0.66);
+    --input-bg-focus: rgba(7, 11, 20, 0.92);
 
-    --hairline: rgba(255, 255, 255, 0.08);
+    --hairline: rgba(148, 163, 184, 0.1);
     --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
+    --text-secondary: #d1dbe8;
+    --text-muted: #9fb0c6;
 
     --sys-green: #6ee7b7;
-    --sys-green-bg: rgba(16, 185, 129, 0.16);
+    --sys-green-bg: rgba(16, 185, 129, 0.15);
     --sys-blue: #7dd3fc;
-    --sys-blue-bg: rgba(14, 165, 233, 0.16);
+    --sys-blue-bg: rgba(56, 189, 248, 0.15);
     --sys-amber: #fcd34d;
-    --sys-amber-bg: rgba(245, 158, 11, 0.16);
+    --sys-amber-bg: rgba(245, 158, 11, 0.15);
     --sys-red: #fda4af;
     --sys-red-bg: rgba(244, 63, 94, 0.16);
 
     --spark-stroke: #38bdf8;
     --spark-fill: rgba(56, 189, 248, 0.18);
+  }
+
+  html[lang="ja"] {
+    --font-sans: "Inter Variable", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo UI", "Microsoft YaHei UI", sans-serif;
+  }
+
+  html[lang="en"] {
+    --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
   }
 
   html,
@@ -145,7 +194,17 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: subpixel-antialiased;
+  }
+
+  /* macOS uses grayscale CoreText smoothing; Windows keeps crisp ClearType subpixel rendering */
+  html.platform-mac,
+  html.platform-mac body,
+  html.platform-mac #app {
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   .tnum {
@@ -161,9 +220,9 @@
   .app-canvas {
     background-color: var(--bg-canvas);
     background-image:
-      radial-gradient(42rem 28rem at -10% -10%, var(--mesh-1), transparent 60%),
-      radial-gradient(36rem 28rem at 115% 110%, var(--mesh-2), transparent 62%),
-      radial-gradient(28rem 22rem at 75% -15%, var(--mesh-3), transparent 65%);
+      radial-gradient(38rem 24rem at -12% -12%, var(--mesh-1), transparent 62%),
+      radial-gradient(32rem 24rem at 112% 112%, var(--mesh-2), transparent 64%),
+      radial-gradient(24rem 18rem at 78% -12%, var(--mesh-3), transparent 66%);
   }
 
   .liquid-glass {
@@ -199,8 +258,6 @@
 
   .frosted-card {
     background: var(--card-bg);
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
-    backdrop-filter: blur(12px) saturate(140%);
     border: 1px solid var(--card-border);
     box-shadow: inset 0 1px 0 var(--card-highlight), var(--card-shadow);
   }
@@ -208,6 +265,29 @@
   .inset-panel {
     background: var(--inset-bg);
     border: 1px solid var(--inset-border);
+  }
+
+  .soft-tile {
+    background: var(--inset-bg);
+  }
+
+  .panel-scroll > * {
+    width: 100%;
+    max-width: 580px;
+    margin-inline: auto;
+  }
+
+  .code-chip {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(100, 116, 139, 0.12);
+    color: var(--text-primary);
+  }
+
+  html.dark .code-chip {
+    background: rgba(148, 163, 184, 0.15);
   }
 
   .hairline-b {
@@ -241,8 +321,8 @@
   .ui-input:focus {
     outline: none;
     background: var(--input-bg-focus);
-    border-color: rgba(14, 165, 233, 0.7);
-    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+    border-color: rgba(14, 165, 233, 0.72);
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
   }
 
   .ui-input:disabled {
@@ -264,8 +344,8 @@
   .ui-select:focus {
     outline: none;
     background: var(--input-bg-focus);
-    border-color: rgba(14, 165, 233, 0.7);
-    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+    border-color: rgba(14, 165, 233, 0.72);
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
   }
 
   .ui-select option {
@@ -281,8 +361,8 @@
 
   .ui-field:focus-within {
     background: var(--input-bg-focus);
-    border-color: rgba(14, 165, 233, 0.7);
-    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+    border-color: rgba(14, 165, 233, 0.72);
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
   }
 
   .ui-field > input {
@@ -312,11 +392,6 @@
 @media (prefers-reduced-transparency: reduce) {
   .liquid-glass {
     background: var(--glass-bg-solid);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  .frosted-card {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -358,8 +433,8 @@
 }
 
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -367,26 +442,26 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.32);
+  background: rgba(100, 116, 139, 0.3);
   border-radius: 999px;
-  border: 2.5px solid transparent;
+  border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
-  border: 2.5px solid transparent;
+  background: rgba(100, 116, 139, 0.5);
+  border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
-  border: 2.5px solid transparent;
+  background: rgba(148, 163, 184, 0.25);
+  border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
-  border: 2.5px solid transparent;
+  background: rgba(148, 163, 184, 0.42);
+  border: 2px solid transparent;
   background-clip: padding-box;
 }

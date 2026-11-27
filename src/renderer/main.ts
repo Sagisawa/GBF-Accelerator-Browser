@@ -5,6 +5,10 @@ import { initDomLanguageSync } from './utils/language'
 import App from './App.vue'
 import './assets/main.css'
 
+if (typeof document !== 'undefined' && /Mac|Darwin/i.test(navigator.platform || navigator.userAgent)) {
+  document.documentElement.classList.add('platform-mac')
+}
+
 initDomThemeSync()
 initDomLanguageSync()
 

@@ -72,7 +72,7 @@ function openMoreMenu(event: MouseEvent): void {
       class="pointer-events-none absolute inset-y-1 left-1.5 right-[140px] z-30 flex items-center justify-center"
     >
       <div
-        class="liquid-pill px-2.5 py-0.5 rounded-full text-[11px] text-label-primary max-w-full truncate"
+        class="liquid-pill px-3 py-0.5 rounded-full text-[11.5px] text-label-primary max-w-full truncate"
       >
         <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
         <span>{{ store.tarouToast.message }}</span>
@@ -124,7 +124,7 @@ function openMoreMenu(event: MouseEvent): void {
     <div class="flex items-center gap-0.5 min-[420px]:gap-1 shrink-0">
       <button
         type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1 text-[11px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[104px]"
+        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px]"
         :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"
       >
@@ -176,8 +176,8 @@ function openMoreMenu(event: MouseEvent): void {
         :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
         @click="toggleRightCollapse"
       >
-        <ExtensionIcon class="w-3.5 h-3.5 shrink-0" />
-        <span class="hidden min-[460px]:inline text-[11px] font-medium whitespace-nowrap">{{
+        <ExtensionIcon class="w-4 h-4 shrink-0" :stroke-width="1.85" />
+        <span class="hidden min-[460px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
           t('toolbar.panelLabel')
         }}</span>
       </button>

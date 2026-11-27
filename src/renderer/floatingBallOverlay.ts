@@ -1,0 +1,444 @@
+import {
+  FLOATING_BALL_DRAG_THRESHOLD_PX,
+  FLOATING_BALL_LONG_PRESS_MS,
+  FLOATING_BALL_MARGIN_PX,
+  FLOATING_BALL_SIZE_PX,
+  formatFloatingBallUrlLabel,
+  hexToRgb,
+  pixelPosToFloatingBallRatio,
+  type FloatingBallItem,
+  type FloatingBallNavigateResult,
+  type FloatingBallOverlaySnapshot,
+  type FloatingBallPosition,
+  type FloatingBallSaveResult,
+} from '@shared/floatingBall'
+import { translate } from '@shared/i18n'
+
+declare global {
+  interface Window {
+    floatingBallOverlay?: {
+      getSnapshot(): Promise<FloatingBallOverlaySnapshot | null>
+      onSnapshot(cb: (snapshot: FloatingBallOverlaySnapshot) => void): () => void
+      saveCurrentUrl(ballId: string): Promise<FloatingBallSaveResult>
+      navigateSaved(ballId: string): Promise<FloatingBallNavigateResult>
+      commitPosition(ballId: string, position: FloatingBallPosition): void
+      setInteractive(interactive: boolean): void
+      openContextMenu(ballId: string): void
+    }
+  }
+}
+
+interface BallDomEntry {
+  id: string
+  btn: HTMLButtonElement
+  progressRect: SVGRectElement
+  item: FloatingBallItem
+  pixelPos: { x: number; y: number }
+}
+
+const rootEl = document.getElementById('floating-ball-root') as HTMLDivElement | null
+const layerEl = document.getElementById('floating-ball-layer') as HTMLDivElement | null
+const toastEl = document.getElementById('floating-ball-toast') as HTMLDivElement | null
+
+const ballEntries = new Map<string, BallDomEntry>()
+let currentSnapshot: FloatingBallOverlaySnapshot | null = null
+let lastInteractive = false
+
+let activeBallId: string | null = null
+let activePointerId: number | null = null
+let isDragging = false
+let longPressFired = false
+let dragStartScreenX = 0
+let dragStartScreenY = 0
+let dragStartBallX = 0
+let dragStartBallY = 0
+let liveBallX = 0
+let liveBallY = 0
+let longPressStartMs = 0
+let longPressTimer: number | null = null
+let ringRafId: number | null = null
+
+function setInteractiveSafe(interactive: boolean): void {
+  if (lastInteractive === interactive) return
+  lastInteractive = interactive
+  window.floatingBallOverlay?.setInteractive(interactive)
+}
+
+function clearLongPressTimers(): void {
+  if (longPressTimer !== null) {
+    window.clearTimeout(longPressTimer)
+    longPressTimer = null
+  }
+  if (ringRafId !== null) {
+    window.cancelAnimationFrame(ringRafId)
+    ringRafId = null
+  }
+  for (const entry of ballEntries.values()) {
+    entry.btn.classList.remove('is-pressing')
+    entry.progressRect.style.strokeDashoffset = '100'
+  }
+}
+
+function clampBallPos(
+  x: number,
+  y: number,
+  viewportW: number,
+  viewportH: number,
+): { x: number; y: number } {
+  const minX =
+    viewportW > FLOATING_BALL_SIZE_PX + FLOATING_BALL_MARGIN_PX * 2
+      ? FLOATING_BALL_MARGIN_PX
+      : Math.max(0, Math.floor((viewportW - FLOATING_BALL_SIZE_PX) / 2))
+  const minY =
+    viewportH > FLOATING_BALL_SIZE_PX + FLOATING_BALL_MARGIN_PX * 2
+      ? FLOATING_BALL_MARGIN_PX
+      : Math.max(0, Math.floor((viewportH - FLOATING_BALL_SIZE_PX) / 2))
+  const maxX = Math.max(minX, viewportW - FLOATING_BALL_SIZE_PX - FLOATING_BALL_MARGIN_PX)
+  const maxY = Math.max(minY, viewportH - FLOATING_BALL_SIZE_PX - FLOATING_BALL_MARGIN_PX)
+  return {
+    x: Math.round(Math.min(maxX, Math.max(minX, x))),
+    y: Math.round(Math.min(maxY, Math.max(minY, y))),
+  }
+}
+
+function applyEntryTransform(entry: BallDomEntry): void {
+  const isActive = activeBallId === entry.id
+  const posX = isActive && isDragging ? liveBallX : entry.pixelPos.x
+  const posY = isActive && isDragging ? liveBallY : entry.pixelPos.y
+  const scale = entry.btn.classList.contains('is-pressing')
+    ? ' scale(0.94)'
+    : isActive && isDragging
+      ? ' scale(1.04)'
+      : ''
+  entry.btn.style.transform = `translate3d(${posX}px, ${posY}px, 0)${scale}`
+}
+
+function createBallDom(id: string): BallDomEntry {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'floating-ball-btn'
+  btn.dataset.ballId = id
+
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(svgNs, 'svg')
+  svg.setAttribute('class', 'ball-progress-svg')
+  svg.setAttribute('viewBox', '0 0 46 46')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const rect = document.createElementNS(svgNs, 'rect')
+  rect.setAttribute('class', 'ball-progress-rect')
+  rect.setAttribute('x', '2')
+  rect.setAttribute('y', '2')
+  rect.setAttribute('width', '42')
+  rect.setAttribute('height', '42')
+  rect.setAttribute('rx', '12')
+  rect.setAttribute('ry', '12')
+  rect.setAttribute('pathLength', '100')
+  svg.appendChild(rect)
+
+  const outerRing = document.createElement('div')
+  outerRing.className = 'ios-ring-outer'
+  const midRing = document.createElement('div')
+  midRing.className = 'ios-ring-mid'
+  const core = document.createElement('div')
+  core.className = 'ios-core'
+  midRing.appendChild(core)
+  outerRing.appendChild(midRing)
+
+  btn.appendChild(svg)
+  btn.appendChild(outerRing)
+
+  btn.addEventListener('pointerdown', (e) => handleBallPointerDown(id, e))
+  btn.addEventListener('pointermove', (e) => handleBallPointerMove(id, e))
+  btn.addEventListener('pointerup', (e) => finishPointerInteraction(id, e, false))
+  btn.addEventListener('pointercancel', (e) => finishPointerInteraction(id, e, true))
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    if (isDragging) return
+    clearLongPressTimers()
+    activeBallId = null
+    activePointerId = null
+    window.floatingBallOverlay?.openContextMenu(id)
+  })
+
+  layerEl?.appendChild(btn)
+
+  return {
+    id,
+    btn,
+    progressRect: rect,
+    item: {
+      id,
+      name: id,
+      enabled: true,
+      color: '#64748b',
+      opacity: 0.78,
+      savedUrl: null,
+      savedAt: null,
+      position: { xRatio: 0.96, yRatio: 0.72 },
+    },
+    pixelPos: { x: 0, y: 0 },
+  }
+}
+
+function renderToast(): void {
+  if (!toastEl || !currentSnapshot) return
+  const feedback = currentSnapshot.feedback
+  if (!feedback || isDragging) {
+    toastEl.classList.remove('is-visible')
+    return
+  }
+
+  const anchorEntry = ballEntries.get(feedback.ballId)
+  if (!anchorEntry) {
+    toastEl.classList.remove('is-visible')
+    return
+  }
+
+  toastEl.textContent = feedback.text
+  toastEl.dataset.kind = feedback.kind
+  toastEl.classList.add('is-visible')
+
+  const winW = currentSnapshot.viewportWidth || window.innerWidth || 480
+  const winH = currentSnapshot.viewportHeight || window.innerHeight || 600
+  const ballX = anchorEntry.pixelPos.x
+  const ballY = anchorEntry.pixelPos.y
+  const toastW = Math.min(winW - 12, toastEl.offsetWidth || 180)
+  const toastH = toastEl.offsetHeight || 26
+
+  const centerX = ballX + Math.floor(FLOATING_BALL_SIZE_PX / 2)
+  const toastX = Math.max(6, Math.min(winW - toastW - 6, centerX - Math.floor(toastW / 2)))
+  const placeAbove =
+    ballY >= toastH + 12 || ballY + FLOATING_BALL_SIZE_PX + toastH + 12 > winH
+  const toastY = placeAbove
+    ? Math.max(6, ballY - toastH - 8)
+    : Math.min(winH - toastH - 6, ballY + FLOATING_BALL_SIZE_PX + 8)
+
+  toastEl.style.transform = `translate3d(${toastX}px, ${toastY}px, 0)`
+}
+
+function applySnapshot(snapshot: FloatingBallOverlaySnapshot): void {
+  currentSnapshot = snapshot
+  if (!rootEl || !layerEl) return
+
+  rootEl.dataset.theme = snapshot.theme
+  const activeIds = new Set(snapshot.balls.map((b) => b.item.id))
+
+  for (const [id, entry] of ballEntries.entries()) {
+    if (!activeIds.has(id)) {
+      if (activeBallId === id) {
+        clearLongPressTimers()
+        activeBallId = null
+        activePointerId = null
+        isDragging = false
+        longPressFired = false
+      }
+      entry.btn.remove()
+      ballEntries.delete(id)
+    }
+  }
+
+  for (const b of snapshot.balls) {
+    let entry = ballEntries.get(b.item.id)
+    if (!entry) {
+      entry = createBallDom(b.item.id)
+      ballEntries.set(b.item.id, entry)
+    }
+    entry.item = b.item
+    entry.pixelPos = { ...b.pixelPos }
+
+    const { r, g, b: blue } = hexToRgb(b.item.color)
+    entry.btn.style.setProperty('--ball-r', String(r))
+    entry.btn.style.setProperty('--ball-g', String(g))
+    entry.btn.style.setProperty('--ball-b', String(blue))
+    entry.btn.style.setProperty('--ball-alpha', String(b.item.opacity))
+    entry.btn.dataset.saved = b.item.savedUrl ? 'true' : 'false'
+    entry.btn.setAttribute('aria-label', b.item.name)
+
+    const target = formatFloatingBallUrlLabel(b.item.savedUrl)
+    entry.btn.title = b.item.savedUrl
+      ? translate(snapshot.language, 'settings.floatingBall.hoverSavedTip', {
+          name: b.item.name,
+          target,
+        })
+      : translate(snapshot.language, 'settings.floatingBall.hoverEmptyTip', {
+          name: b.item.name,
+        })
+
+    applyEntryTransform(entry)
+  }
+
+  renderToast()
+}
+
+function updateRingAnimation(): void {
+  if (!activeBallId || isDragging || longPressFired) {
+    ringRafId = null
+    return
+  }
+  const entry = ballEntries.get(activeBallId)
+  if (!entry) {
+    ringRafId = null
+    return
+  }
+  const elapsed = performance.now() - longPressStartMs
+  const progress = Math.min(1, Math.max(0, elapsed / FLOATING_BALL_LONG_PRESS_MS))
+  entry.progressRect.style.strokeDashoffset = String(100 * (1 - progress))
+  if (progress < 1) {
+    ringRafId = window.requestAnimationFrame(updateRingAnimation)
+  } else {
+    ringRafId = null
+  }
+}
+
+function hitTestBall(clientX: number, clientY: number): boolean {
+  const el = document.elementFromPoint(clientX, clientY)
+  return Boolean(el && el.closest('.floating-ball-btn'))
+}
+
+function handleBallPointerDown(ballId: string, e: PointerEvent): void {
+  if (e.button !== 0 || !currentSnapshot) return
+  const entry = ballEntries.get(ballId)
+  if (!entry) return
+  e.preventDefault()
+
+  activeBallId = ballId
+  activePointerId = e.pointerId
+  isDragging = false
+  longPressFired = false
+  dragStartScreenX = e.screenX
+  dragStartScreenY = e.screenY
+  dragStartBallX = entry.pixelPos.x
+  dragStartBallY = entry.pixelPos.y
+  liveBallX = dragStartBallX
+  liveBallY = dragStartBallY
+
+  setInteractiveSafe(true)
+  try {
+    entry.btn.setPointerCapture(e.pointerId)
+  } catch {
+    // Ignore pointer capture errors
+  }
+
+  clearLongPressTimers()
+  longPressStartMs = performance.now()
+  entry.btn.classList.add('is-pressing')
+  applyEntryTransform(entry)
+  ringRafId = window.requestAnimationFrame(updateRingAnimation)
+
+  longPressTimer = window.setTimeout(() => {
+    longPressTimer = null
+    if (activeBallId !== ballId || isDragging) return
+    longPressFired = true
+    clearLongPressTimers()
+    applyEntryTransform(entry)
+    void window.floatingBallOverlay?.saveCurrentUrl(ballId)
+  }, FLOATING_BALL_LONG_PRESS_MS)
+}
+
+function handleBallPointerMove(ballId: string, e: PointerEvent): void {
+  if (activeBallId !== ballId || e.pointerId !== activePointerId || !currentSnapshot) return
+  const entry = ballEntries.get(ballId)
+  if (!entry) return
+
+  const dx = e.screenX - dragStartScreenX
+  const dy = e.screenY - dragStartScreenY
+
+  if (!isDragging && !longPressFired && Math.hypot(dx, dy) > FLOATING_BALL_DRAG_THRESHOLD_PX) {
+    isDragging = true
+    clearLongPressTimers()
+    entry.btn.classList.add('is-dragging')
+    if (toastEl) {
+      toastEl.classList.remove('is-visible')
+    }
+  }
+
+  if (isDragging) {
+    const clamped = clampBallPos(
+      dragStartBallX + dx,
+      dragStartBallY + dy,
+      currentSnapshot.viewportWidth,
+      currentSnapshot.viewportHeight,
+    )
+    liveBallX = clamped.x
+    liveBallY = clamped.y
+    applyEntryTransform(entry)
+  }
+}
+
+function finishPointerInteraction(ballId: string, e: PointerEvent, canceled: boolean): void {
+  if (activeBallId !== ballId || (activePointerId !== null && e.pointerId !== activePointerId)) {
+    return
+  }
+  const entry = ballEntries.get(ballId)
+  const wasDragging = isDragging
+  const wasLongPress = longPressFired
+
+  activeBallId = null
+  activePointerId = null
+  isDragging = false
+  longPressFired = false
+  clearLongPressTimers()
+  entry?.btn.classList.remove('is-dragging')
+
+  if (entry) {
+    try {
+      if (entry.btn.hasPointerCapture(e.pointerId)) {
+        entry.btn.releasePointerCapture(e.pointerId)
+      }
+    } catch {
+      // Ignore release errors
+    }
+  }
+
+  if (wasDragging && currentSnapshot && entry) {
+    entry.pixelPos = { x: liveBallX, y: liveBallY }
+    const nextRatio = pixelPosToFloatingBallRatio(
+      {
+        width: currentSnapshot.viewportWidth,
+        height: currentSnapshot.viewportHeight,
+      },
+      liveBallX,
+      liveBallY,
+    )
+    window.floatingBallOverlay?.commitPosition(ballId, nextRatio)
+  } else if (!canceled && !wasLongPress) {
+    void window.floatingBallOverlay?.navigateSaved(ballId)
+  }
+
+  if (entry) {
+    applyEntryTransform(entry)
+  }
+  setInteractiveSafe(hitTestBall(e.clientX, e.clientY))
+}
+
+document.addEventListener(
+  'mousemove',
+  (e) => {
+    if (activeBallId !== null || isDragging) {
+      setInteractiveSafe(true)
+      return
+    }
+    setInteractiveSafe(hitTestBall(e.clientX, e.clientY))
+  },
+  { passive: true },
+)
+
+document.documentElement.addEventListener('mouseleave', () => {
+  if (activeBallId === null && !isDragging) {
+    setInteractiveSafe(false)
+  }
+})
+
+window.addEventListener('blur', () => {
+  if (activeBallId === null && !isDragging) {
+    setInteractiveSafe(false)
+  }
+})
+
+window.floatingBallOverlay?.onSnapshot(applySnapshot)
+void window.floatingBallOverlay?.getSnapshot().then((snapshot) => {
+  if (snapshot) {
+    applySnapshot(snapshot)
+  }
+})

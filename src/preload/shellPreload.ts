@@ -29,6 +29,13 @@ import type {
   BookmarkItem,
   BookmarkState,
 } from '@shared/bookmarks'
+import type {
+  FloatingBallCreateInput,
+  FloatingBallItemPatch,
+  FloatingBallNavigateResult,
+  FloatingBallSaveResult,
+  FloatingBallState,
+} from '@shared/floatingBall'
 
 export interface GbfShellApi {
   getEngineInfo(): Promise<EngineInfo>
@@ -105,6 +112,17 @@ export interface GbfShellApi {
   exportBookmarkJson(): Promise<{ canceled: boolean; filePath?: string; error?: string }>
   onBookmarkStateChanged(cb: (state: BookmarkState) => void): () => void
   onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
+
+  getFloatingBallState(): Promise<FloatingBallState>
+  updateFloatingBallConfig(patch: Partial<Pick<FloatingBallState, 'enabled'>>): Promise<FloatingBallState>
+  addFloatingBall(input?: FloatingBallCreateInput): Promise<FloatingBallState>
+  updateFloatingBall(ballId: string, patch: FloatingBallItemPatch): Promise<FloatingBallState>
+  removeFloatingBall(ballId: string): Promise<FloatingBallState>
+  saveCurrentFloatingBallUrl(ballId: string): Promise<FloatingBallSaveResult>
+  navigateFloatingBall(ballId: string): Promise<FloatingBallNavigateResult>
+  clearFloatingBallUrl(ballId: string): Promise<FloatingBallState>
+  resetFloatingBallPosition(ballId: string): Promise<FloatingBallState>
+  onFloatingBallStateChanged(cb: (state: FloatingBallState) => void): () => void
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -193,6 +211,23 @@ const api: GbfShellApi = {
   exportBookmarkJson: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_EXPORT_JSON),
   onBookmarkStateChanged: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, cb),
   onOpenBookmarkManager: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, cb),
+
+  getFloatingBallState: () => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_GET_STATE),
+  updateFloatingBallConfig: (patch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG, patch),
+  addFloatingBall: (input) => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_ADD_BALL, input),
+  updateFloatingBall: (ballId, patch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL, ballId, patch),
+  removeFloatingBall: (ballId) => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, ballId),
+  saveCurrentFloatingBallUrl: (ballId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, ballId),
+  navigateFloatingBall: (ballId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED, ballId),
+  clearFloatingBallUrl: (ballId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, ballId),
+  resetFloatingBallPosition: (ballId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, ballId),
+  onFloatingBallStateChanged: (cb) => subscribe(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, cb),
 }
 
 contextBridge.exposeInMainWorld('gbfShell', api)

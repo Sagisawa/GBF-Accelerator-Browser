@@ -25,7 +25,14 @@ export interface EngineControlResponse<T = unknown> {
   error?: string
 }
 
-export type ActiveRightTab = 'tarou' | 'accelerator' | 'bookmarks' | 'accounts' | 'settings' | 'experimental'
+export type ActiveRightTab =
+  | 'tarou'
+  | 'accelerator'
+  | 'bookmarks'
+  | 'floatingBall'
+  | 'accounts'
+  | 'settings'
+  | 'experimental'
 
 export interface GamePageMetrics {
   hasGameColumn: boolean

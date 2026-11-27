@@ -37,6 +37,14 @@ import {
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
+import {
+  createDefaultFloatingBallState,
+  type FloatingBallCreateInput,
+  type FloatingBallItemPatch,
+  type FloatingBallNavigateResult,
+  type FloatingBallSaveResult,
+  type FloatingBallState,
+} from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { applyDomTheme, getStoredTheme } from '../utils/theme'
@@ -197,6 +205,7 @@ export const useShellStore = defineStore('shell', () => {
     config: { ...DEFAULT_BOOKMARK_CONFIG },
   })
   const pendingBookmarkEditIndex = ref<number | null>(null)
+  const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
@@ -231,6 +240,7 @@ export const useShellStore = defineStore('shell', () => {
       nextAppSettings,
       nextProfiles,
       nextDockState,
+      nextFloatingBallState,
     ] = await Promise.all([
       api.getEngineInfo(),
       api.getLayoutState(),
@@ -240,6 +250,7 @@ export const useShellStore = defineStore('shell', () => {
       api.getAppSettings(),
       api.listProfiles(),
       api.getDockState(),
+      api.getFloatingBallState(),
     ])
     engineInfo.value = info
     layout.value = layoutState
@@ -252,6 +263,7 @@ export const useShellStore = defineStore('shell', () => {
     appSettingsLoaded.value = true
     profiles.value = nextProfiles
     dockState.value = nextDockState
+    floatingBallState.value = nextFloatingBallState
 
     await refreshEngineState()
 
@@ -288,6 +300,9 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onBookmarkStateChanged((nextBookmark) => {
         bookmarkState.value = nextBookmark
+      }),
+      api.onFloatingBallStateChanged((nextFloatingBall) => {
+        floatingBallState.value = nextFloatingBall
       }),
       api.onOpenBookmarkManager((editIndex) => {
         if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
@@ -846,6 +861,69 @@ export const useShellStore = defineStore('shell', () => {
     return idx
   }
 
+  async function setFloatingBallEnabled(enabled: boolean): Promise<FloatingBallState> {
+    const next = await window.gbfShell.updateFloatingBallConfig({ enabled: Boolean(enabled) })
+    floatingBallState.value = next
+    return next
+  }
+
+  async function addFloatingBall(input?: FloatingBallCreateInput): Promise<FloatingBallState> {
+    const plainInput: FloatingBallCreateInput | undefined = input
+      ? {
+          ...(input.name !== undefined ? { name: String(input.name) } : {}),
+          ...(input.color !== undefined ? { color: String(input.color) } : {}),
+          ...(input.opacity !== undefined ? { opacity: Number(input.opacity) } : {}),
+          ...(input.position !== undefined ? { position: { ...input.position } } : {}),
+        }
+      : undefined
+    const next = await window.gbfShell.addFloatingBall(plainInput)
+    floatingBallState.value = next
+    return next
+  }
+
+  async function updateFloatingBall(
+    ballId: string,
+    patch: FloatingBallItemPatch,
+  ): Promise<FloatingBallState> {
+    const plainPatch: FloatingBallItemPatch = {
+      ...(patch.name !== undefined ? { name: String(patch.name) } : {}),
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.color !== undefined ? { color: String(patch.color) } : {}),
+      ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
+    }
+    const next = await window.gbfShell.updateFloatingBall(String(ballId), plainPatch)
+    floatingBallState.value = next
+    return next
+  }
+
+  async function removeFloatingBall(ballId: string): Promise<FloatingBallState> {
+    const next = await window.gbfShell.removeFloatingBall(String(ballId))
+    floatingBallState.value = next
+    return next
+  }
+
+  async function saveCurrentFloatingBallUrl(ballId: string): Promise<FloatingBallSaveResult> {
+    const res = await window.gbfShell.saveCurrentFloatingBallUrl(String(ballId))
+    floatingBallState.value = res.state
+    return res
+  }
+
+  async function navigateFloatingBall(ballId: string): Promise<FloatingBallNavigateResult> {
+    return window.gbfShell.navigateFloatingBall(String(ballId))
+  }
+
+  async function clearFloatingBallUrl(ballId: string): Promise<FloatingBallState> {
+    const next = await window.gbfShell.clearFloatingBallUrl(String(ballId))
+    floatingBallState.value = next
+    return next
+  }
+
+  async function resetFloatingBallPosition(ballId: string): Promise<FloatingBallState> {
+    const next = await window.gbfShell.resetFloatingBallPosition(String(ballId))
+    floatingBallState.value = next
+    return next
+  }
+
   return {
     engineInfo,
     runtimeStatus,
@@ -860,6 +938,7 @@ export const useShellStore = defineStore('shell', () => {
     gestureConfig,
     bookmarkState,
     pendingBookmarkEditIndex,
+    floatingBallState,
     isDraggingSplitter,
     statusMessage,
     tarouToast,
@@ -921,5 +1000,13 @@ export const useShellStore = defineStore('shell', () => {
     importBookmarkJson,
     exportBookmarkJson,
     consumePendingBookmarkEditIndex,
+    setFloatingBallEnabled,
+    addFloatingBall,
+    updateFloatingBall,
+    removeFloatingBall,
+    saveCurrentFloatingBallUrl,
+    navigateFloatingBall,
+    clearFloatingBallUrl,
+    resetFloatingBallPosition,
   }
 })

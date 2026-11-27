@@ -6,9 +6,11 @@ export type InsetTone = 'neutral' | 'sky' | 'amber' | 'rose' | 'emerald'
 const props = withDefaults(
   defineProps<{
     tone?: InsetTone
+    borderless?: boolean
   }>(),
   {
     tone: 'neutral',
+    borderless: false,
   },
 )
 
@@ -23,7 +25,7 @@ const toneClass = computed(() => {
     case 'emerald':
       return 'bg-sys-greenBg border border-emerald-500/25 text-sys-green'
     default:
-      return 'inset-panel'
+      return props.borderless ? 'soft-tile' : 'inset-panel'
   }
 })
 </script>

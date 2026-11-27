@@ -1,0 +1,279 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+}))
+
+import { FloatingBallManager, type FloatingBallRuntimeHandlers } from '../../src/main/floatingBallManager'
+import type { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import {
+  computeFloatingBallPixelPos,
+  createDefaultFloatingBallState,
+  DEFAULT_FLOATING_BALL_COLOR,
+  DEFAULT_FLOATING_BALL_OPACITY,
+  DEFAULT_FLOATING_BALL_POSITION,
+  FLOATING_BALL_MAX_COUNT,
+  formatFloatingBallUrlLabel,
+  hexToRgb,
+  pixelPosToFloatingBallRatio,
+  sanitizeFloatingBallColor,
+  sanitizeFloatingBallOpacity,
+  sanitizeFloatingBallPosition,
+  sanitizeFloatingBallState,
+  sanitizeFloatingBallUrl,
+  type FloatingBallFeedback,
+} from '../../src/shared/floatingBall'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'floating-ball-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+function createMockOverlay() {
+  const feedbacks: FloatingBallFeedback[] = []
+  return {
+    feedbacks,
+    overlay: {
+      syncLayout: vi.fn(),
+      setInteractive: vi.fn(),
+      showFeedback: vi.fn((fb: FloatingBallFeedback) => {
+        feedbacks.push(fb)
+      }),
+      getCurrentSnapshot: vi.fn(() => null),
+      hideImmediate: vi.fn(),
+    } as unknown as FloatingBallOverlay,
+  }
+}
+
+function createMockHandlers(initialUrl = 'https://game.granbluefantasy.jp/#mypage') {
+  let currentUrl = initialUrl
+  const navigated: string[] = []
+  const handlers: FloatingBallRuntimeHandlers = {
+    getHostWindow: () => null,
+    getOverlayBounds: () => ({ x: 0, y: 34, width: 480, height: 800 }),
+    shouldShowOverlay: () => true,
+    getCurrentGameUrl: () => currentUrl,
+    navigate: (url) => {
+      navigated.push(url)
+      currentUrl = url
+    },
+  }
+  return {
+    handlers,
+    navigated,
+    setUrl(url: string) {
+      currentUrl = url
+    },
+  }
+}
+
+describe('floatingBall shared helpers', () => {
+  it('validates http/https URLs and rejects unsafe schemes', () => {
+    expect(sanitizeFloatingBallUrl('https://game.granbluefantasy.jp/#quest/assist')).toBe(
+      'https://game.granbluefantasy.jp/#quest/assist',
+    )
+    expect(sanitizeFloatingBallUrl('http://localhost:8125/')).toBe('http://localhost:8125/')
+    expect(sanitizeFloatingBallUrl('javascript:alert(1)')).toBeNull()
+    expect(sanitizeFloatingBallUrl('file:///C:/test.html')).toBeNull()
+    expect(sanitizeFloatingBallUrl('   ')).toBeNull()
+  })
+
+  it('normalizes hex glass colors, RGB channels, and opacity bounds', () => {
+    expect(sanitizeFloatingBallColor('#38BDF8')).toBe('#38bdf8')
+    expect(sanitizeFloatingBallColor('#abc')).toBe('#aabbcc')
+    expect(sanitizeFloatingBallColor('red')).toBe(DEFAULT_FLOATING_BALL_COLOR)
+    expect(hexToRgb('#38bdf8')).toEqual({ r: 56, g: 189, b: 248 })
+
+    expect(sanitizeFloatingBallOpacity(0.1)).toBe(0.45)
+    expect(sanitizeFloatingBallOpacity(1.5)).toBe(0.95)
+    expect(sanitizeFloatingBallOpacity(0.76)).toBe(0.76)
+    expect(sanitizeFloatingBallOpacity(Number.NaN)).toBe(DEFAULT_FLOATING_BALL_OPACITY)
+  })
+
+  it('formats GBF hash routes concisely and converts relative coordinates cleanly', () => {
+    expect(formatFloatingBallUrlLabel('https://game.granbluefantasy.jp/#quest/supporter/1/1')).toBe(
+      '#quest/supporter/1/1',
+    )
+    expect(formatFloatingBallUrlLabel('https://gbf.wiki/Main_Page')).toBe('gbf.wiki/Main_Page')
+    expect(formatFloatingBallUrlLabel(null)).toBe('')
+
+    const viewport = { width: 480, height: 800 }
+    const topLeft = computeFloatingBallPixelPos(viewport, { xRatio: 0, yRatio: 0 }, 46, 10)
+    expect(topLeft).toEqual({ x: 10, y: 10 })
+
+    const bottomRight = computeFloatingBallPixelPos(viewport, { xRatio: 1, yRatio: 1 }, 46, 10)
+    expect(bottomRight).toEqual({ x: 424, y: 744 })
+
+    const ratio = pixelPosToFloatingBallRatio(viewport, 424, 744, 46, 10)
+    expect(ratio).toEqual({ xRatio: 1, yRatio: 1 })
+
+    expect(sanitizeFloatingBallPosition({ xRatio: 2.5, yRatio: -1 })).toEqual({
+      xRatio: 1,
+      yRatio: 0,
+    })
+  })
+
+  it('migrates legacy v1 single-ball JSON and sanitizes multi-ball arrays', () => {
+    expect(sanitizeFloatingBallState(null)).toEqual(createDefaultFloatingBallState())
+
+    const migrated = sanitizeFloatingBallState({
+      enabled: true,
+      savedUrl: 'https://game.granbluefantasy.jp/#coopraid',
+      savedAt: 1000,
+      position: { xRatio: 0.2, yRatio: 0.8 },
+    })
+    expect(migrated.balls).toHaveLength(1)
+    expect(migrated.balls[0]).toMatchObject({
+      id: 'ball-1',
+      savedUrl: 'https://game.granbluefantasy.jp/#coopraid',
+      savedAt: 1000,
+      position: { xRatio: 0.2, yRatio: 0.8 },
+    })
+
+    const deduped = sanitizeFloatingBallState({
+      enabled: false,
+      balls: [
+        { id: 'b1', name: 'A', color: '#34d399', opacity: 0.65, savedUrl: 'javascript:bad()' },
+        { id: 'b1', name: 'B', color: '#fb7185', opacity: 0.85, savedUrl: 'https://game.granbluefantasy.jp/#mypage' },
+      ],
+    })
+    expect(deduped.enabled).toBe(false)
+    expect(deduped.balls.map((b) => b.id)).toEqual(['b1', 'b1-2'])
+    expect(deduped.balls[0].savedUrl).toBeNull()
+    expect(deduped.balls[1].savedUrl).toBe('https://game.granbluefantasy.jp/#mypage')
+  })
+})
+
+describe('FloatingBallManager', () => {
+  it('supports adding, customizing color/opacity, saving independently per profile, and removing balls', () => {
+    const dirA = makeTempDir('fb-a-')
+    const dirB = makeTempDir('fb-b-')
+
+    const mgrA = new FloatingBallManager({ profileDataDir: dirA })
+    const mgrB = new FloatingBallManager({ profileDataDir: dirB })
+
+    expect(mgrA.getState().balls).toHaveLength(1)
+    const firstId = mgrA.getState().balls[0].id
+
+    const { overlay: ovA } = createMockOverlay()
+    const { handlers: hA } = createMockHandlers('https://game.granbluefantasy.jp/#quest/supporter/99/1')
+    mgrA.registerRuntime('default', ovA, hA)
+
+    mgrA.addBall({ name: 'Co-op', color: '#38bdf8', opacity: 0.68 })
+    expect(mgrA.getState().balls).toHaveLength(2)
+    const secondId = mgrA.getState().balls[1].id
+
+    mgrA.saveCurrentUrl(firstId, 'default')
+    mgrA.updateBall(firstId, { color: '#fb7185', opacity: 0.82 })
+    mgrA.commitPosition(secondId, { xRatio: 0.15, yRatio: 0.4 })
+
+    // Profile B stays untouched
+    expect(mgrB.getState().balls).toHaveLength(1)
+    expect(mgrB.getState().balls[0].savedUrl).toBeNull()
+
+    // Reloading Profile A preserves both balls & customizations
+    const reloadedA = new FloatingBallManager({ profileDataDir: dirA })
+    expect(reloadedA.getState().balls).toHaveLength(2)
+    expect(reloadedA.getState().balls[0]).toMatchObject({
+      color: '#fb7185',
+      opacity: 0.82,
+      savedUrl: 'https://game.granbluefantasy.jp/#quest/supporter/99/1',
+    })
+    expect(reloadedA.getState().balls[1]).toMatchObject({
+      name: 'Co-op',
+      color: '#38bdf8',
+      opacity: 0.68,
+      position: { xRatio: 0.15, yRatio: 0.4 },
+    })
+
+    reloadedA.removeBall(secondId)
+    expect(reloadedA.getState().balls).toHaveLength(1)
+  })
+
+  it('shares multi-ball state across main and companion windows while navigating only the caller', () => {
+    const dir = makeTempDir()
+    const onStateChanged = vi.fn()
+    const mgr = new FloatingBallManager({
+      profileDataDir: dir,
+      onStateChanged,
+    })
+
+    const mainOv = createMockOverlay()
+    const compOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#mypage')
+    const compHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+
+    mgr.registerRuntime('default', mainOv.overlay, mainHandlers.handlers)
+    mgr.registerRuntime('default::companion:1', compOv.overlay, compHandlers.handlers)
+
+    mgr.addBall({ name: 'Second' })
+    const [ball1, ball2] = mgr.getState().balls
+
+    const emptyNav = mgr.navigateSaved(ball1.id, 'default')
+    expect(emptyNav).toEqual({ ok: false, navigated: false, reason: 'empty' })
+    expect(mainOv.feedbacks.at(-1)).toMatchObject({ ballId: ball1.id, kind: 'empty' })
+
+    // Save from companion into ball2 -> main window shares it
+    mgr.saveCurrentUrl(ball2.id, 'default::companion:1')
+    expect(mgr.getState().balls[1].savedUrl).toBe('https://game.granbluefantasy.jp/#quest/assist')
+    expect(compOv.feedbacks.at(-1)).toMatchObject({ ballId: ball2.id, kind: 'saved' })
+    expect(onStateChanged).toHaveBeenCalled()
+
+    // Clicking ball2 from companion (already on saved URL) avoids redundant reload
+    const sameNav = mgr.navigateSaved(ball2.id, 'default::companion:1')
+    expect(sameNav).toEqual({ ok: true, navigated: false, reason: 'sameUrl' })
+    expect(compHandlers.navigated).toHaveLength(0)
+
+    // Clicking ball2 from main navigates only main
+    const mainNav = mgr.navigateSaved(ball2.id, 'default')
+    expect(mainNav).toEqual({ ok: true, navigated: true })
+    expect(mainHandlers.navigated).toEqual(['https://game.granbluefantasy.jp/#quest/assist'])
+    expect(compHandlers.navigated).toHaveLength(0)
+
+    mgr.clearSavedUrl(ball2.id)
+    expect(mgr.getState().balls[1].savedUrl).toBeNull()
+    mgr.commitPosition(ball1.id, { xRatio: 0.2, yRatio: 0.3 })
+    mgr.resetPosition(ball1.id)
+    expect(mgr.getState().balls[0].position).toEqual(DEFAULT_FLOATING_BALL_POSITION)
+  })
+
+  it('caps max ball count, hides overlays when disabled, and recovers from corrupt JSON', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'floating-ball.json'), '{not-valid-json', 'utf8')
+
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+    expect(mgr.getState()).toEqual(createDefaultFloatingBallState())
+
+    for (let i = 0; i < FLOATING_BALL_MAX_COUNT + 5; i += 1) {
+      mgr.addBall()
+    }
+    expect(mgr.getState().balls).toHaveLength(FLOATING_BALL_MAX_COUNT)
+
+    const { overlay } = createMockOverlay()
+    const { handlers } = createMockHandlers()
+    mgr.registerRuntime('default', overlay, handlers)
+
+    mgr.updateConfig({ enabled: false })
+    expect(mgr.getState().enabled).toBe(false)
+    expect(overlay.syncLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        visible: false,
+        clipBounds: null,
+      }),
+    )
+  })
+})

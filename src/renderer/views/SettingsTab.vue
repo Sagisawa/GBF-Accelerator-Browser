@@ -275,7 +275,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <!-- General & Visual Options -->
     <UiCard>
       <UiCardHeader :title="t('gestures.title')">
@@ -289,7 +289,7 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <p class="text-[11px] text-label-tertiary leading-relaxed">
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
         {{ t('gestures.intro') }}
       </p>
 
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
           @update:model-value="updatePatch({ showHint: $event })"
         />
 
-        <div class="flex items-center justify-between gap-2 py-2 hairline-b text-[11px] text-label-primary">
+        <div class="flex items-center justify-between gap-2 py-2.5 hairline-b text-[12.5px] text-label-primary">
           <span class="font-medium">{{ t('gestures.trailColor') }}</span>
           <div class="flex items-center gap-1.5">
             <button
@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-3 pt-2 text-[11px] text-label-primary">
+        <div class="flex items-center justify-between gap-3 pt-2.5 text-[12.5px] text-label-primary">
           <span class="font-medium tnum">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
           <input
             type="range"
@@ -352,13 +352,13 @@ onBeforeUnmount(() => {
       <UiCardHeader :title="t('gestures.bindingsTitle')">
         <template #actions>
           <UiButton size="xs" variant="desktop" :title="t('gestures.resetTip')" @click="resetDefaults">
-            <template #icon><RotateCcw class="w-3 h-3" /></template>
+            <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
             {{ t('gestures.resetBtn') }}
           </UiButton>
         </template>
       </UiCardHeader>
 
-      <div v-if="config.bindings.length === 0" class="text-[11px] text-label-tertiary py-3 text-center">
+      <div v-if="config.bindings.length === 0" class="text-[12px] text-label-tertiary py-3 text-center">
         {{ t('gestures.emptyBindings') }}
       </div>
 
@@ -366,16 +366,17 @@ onBeforeUnmount(() => {
         <UiInsetPanel
           v-for="binding in config.bindings"
           :key="binding.pattern"
-          class="flex flex-col gap-1.5"
+          borderless
+          class="flex flex-col gap-2 px-3 py-2.5"
         >
           <div class="flex items-center gap-2">
-            <UiBadge variant="blue" mono class="min-w-[62px] justify-center tracking-wider" :title="binding.pattern">
+            <UiBadge variant="blue" mono class="min-w-[66px] justify-center tracking-wider" :title="binding.pattern">
               {{ formatGestureArrows(binding.pattern) }}
             </UiBadge>
 
             <select
               :value="binding.action"
-              class="ui-select flex-1 min-w-0 rounded-lg px-2 py-1 text-[11px] cursor-pointer"
+              class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1 text-[12px] cursor-pointer"
               @change="
                 changeBindingAction(
                   binding.pattern,
@@ -406,7 +407,7 @@ onBeforeUnmount(() => {
               v-model="urlDrafts[binding.pattern]"
               type="text"
               placeholder="https://game.granbluefantasy.jp/#..."
-              class="flex-1 px-2 py-0.5 font-mono text-[11px]"
+              class="flex-1 px-2 py-0.5 font-mono text-[12px]"
               @blur="commitBindingUrl(binding.pattern)"
               @keydown.enter="commitBindingUrl(binding.pattern)"
             />
@@ -422,7 +423,7 @@ onBeforeUnmount(() => {
           </UiCompoundField>
           <div
             v-if="binding.action === 'navCustom' && isBindingDraftInvalid(binding.pattern)"
-            class="pl-1 text-[10px] text-sys-red"
+            class="pl-1 text-[11px] text-sys-red"
           >
             {{ t('gestures.invalidUrl') }}
           </div>
@@ -475,7 +476,7 @@ onBeforeUnmount(() => {
           @pointerup="onPadPointerEnd"
           @pointercancel="onPadPointerEnd"
         />
-        <span class="pointer-events-none text-[11px] text-label-tertiary text-center px-3">
+        <span class="pointer-events-none text-[12px] text-label-tertiary text-center px-3">
           {{
             newPattern
               ? t('gestures.recordedLabel', { arrows: formatGestureArrows(newPattern) })
@@ -487,7 +488,7 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2">
         <select
           v-model="newAction"
-          class="ui-select flex-1 min-w-0 rounded-lg px-2 py-1.5 text-[11px] cursor-pointer"
+          class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-[12px] cursor-pointer"
         >
           <option v-for="act in localizedGestureActions" :key="act.id" :value="act.id">
             {{ act.label }} — {{ act.description }}
@@ -506,7 +507,7 @@ onBeforeUnmount(() => {
             v-model="newCustomUrl"
             type="text"
             placeholder="https://game.granbluefantasy.jp/#..."
-            class="flex-1 px-2 py-0.5 font-mono text-[11px]"
+            class="flex-1 px-2 py-0.5 font-mono text-[12px]"
           />
           <UiButton
             size="xs"
@@ -518,7 +519,7 @@ onBeforeUnmount(() => {
             {{ t('gestures.setCurrentPage') }}
           </UiButton>
         </UiCompoundField>
-        <div class="text-[10px] text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
+        <div class="text-[11px] text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
           {{ t('gestures.currentPageLabel', { url: store.layout.currentUrl }) }}
         </div>
       </div>

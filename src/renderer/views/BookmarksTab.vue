@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <!-- Master Toggles -->
     <UiCard>
       <UiCardHeader :title="t('bookmarks.title')">
@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <p class="text-[11px] text-label-tertiary leading-relaxed">
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
         {{ t('bookmarks.intro') }}
       </p>
 
@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="feedback"
       :tone="feedback.type === 'error' ? 'rose' : feedback.type === 'warn' ? 'amber' : 'emerald'"
-      class="text-[11px] leading-relaxed flex items-start justify-between gap-2 animate-fade-soft"
+      class="text-[12px] leading-relaxed flex items-start justify-between gap-2 animate-fade-soft"
     >
       <span>{{ feedback.text }}</span>
       <button
@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
         class="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
         @click="feedback = null"
       >
-        <X class="w-3 h-3" />
+        <X class="w-3.5 h-3.5" />
       </button>
     </UiInsetPanel>
 
@@ -368,13 +368,13 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <div class="grid grid-cols-[62px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
+      <div class="grid grid-cols-[68px_1fr] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
         <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
         <input
           v-model="draft.name"
           type="text"
           :placeholder="t('bookmarks.namePlaceholder')"
-          class="ui-input rounded-lg px-2.5 py-1.5 text-[11px]"
+          class="ui-input rounded-lg px-2.5 py-1.5 text-[12px]"
         />
 
         <span class="text-label-secondary">{{ t('bookmarks.urlLabel') }}</span>
@@ -385,7 +385,7 @@ onBeforeUnmount(() => {
             v-model="draft.url"
             type="text"
             placeholder="#mypage / https://... / reload"
-            class="flex-1 px-2 py-0.5 font-mono text-[11px]"
+            class="flex-1 px-2 py-0.5 font-mono text-[12px]"
           />
           <UiButton
             size="xs"
@@ -393,17 +393,17 @@ onBeforeUnmount(() => {
             :title="t('bookmarks.fillCurrentHashTip')"
             @click="draft.url = extractCurrentHashOrUrl()"
           >
-            <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
+            <template #icon><MapPin class="w-3.5 h-3.5 text-sys-blue" /></template>
           </UiButton>
         </UiCompoundField>
 
         <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
-        <div class="flex flex-wrap gap-1">
+        <div class="flex flex-wrap gap-1.5">
           <button
             v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
             :key="cmd"
             type="button"
-            class="ui-control px-2 py-0.5 rounded-full text-[10px] font-mono cursor-pointer"
+            class="ui-control px-2 py-0.5 rounded-full text-[11px] font-mono cursor-pointer"
             @click="draft.url = cmd"
           >
             {{ cmd }}
@@ -411,14 +411,14 @@ onBeforeUnmount(() => {
         </div>
 
         <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-2">
           <input
             v-model="draft.background"
             type="color"
             class="w-7 h-6 rounded-md bg-transparent border-0 p-0 cursor-pointer"
           />
           <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
-            <template #icon><Shuffle class="w-3 h-3" /></template>
+            <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.randomColor') }}
           </UiButton>
         </div>
@@ -430,7 +430,7 @@ onBeforeUnmount(() => {
             type="number"
             min="1"
             max="100"
-            class="ui-input w-20 rounded-lg px-2 py-1 font-mono tnum text-[11px]"
+            class="ui-input w-20 rounded-lg px-2.5 py-1 font-mono tnum text-[12px]"
           />
           <span class="text-label-secondary">{{ t('bookmarks.parentLabel') }}</span>
           <input
@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
             type="number"
             min="0"
             max="100"
-            class="ui-input w-20 rounded-lg px-2 py-1 font-mono tnum text-[11px]"
+            class="ui-input w-20 rounded-lg px-2.5 py-1 font-mono tnum text-[12px]"
           />
         </div>
 
@@ -450,7 +450,7 @@ onBeforeUnmount(() => {
             readonly
             :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : draft.keymap"
             :placeholder="t('bookmarks.clickToBindPlaceholder')"
-            class="flex-1 px-2 py-0.5 text-center font-mono text-[11px] cursor-pointer"
+            class="flex-1 px-2 py-0.5 text-center font-mono text-[12px] cursor-pointer"
             :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
             @click="startKeyCapture"
             @blur="awaitingKeyCapture = false"
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
         </UiCompoundField>
       </div>
 
-      <div class="flex justify-end gap-2 pt-1 hairline-t">
+      <div class="flex justify-end gap-2 pt-2 hairline-t">
         <UiButton variant="desktop" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" :disabled="!draftUrlValid" @click="saveDraft">{{
           t('common.save')
@@ -472,7 +472,7 @@ onBeforeUnmount(() => {
 
     <!-- Bookmark List & Import/Export -->
     <UiCard>
-      <div class="flex items-center justify-between gap-1.5 flex-wrap">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
         <UiButton variant="success" @click="openAddModal">
           <template #icon><Plus class="w-3.5 h-3.5" /></template>
           {{ t('bookmarks.addBtn') }}
@@ -480,43 +480,43 @@ onBeforeUnmount(() => {
 
         <div class="flex items-center gap-1.5">
           <UiButton variant="desktop" :title="t('bookmarks.importTip')" @click="handleImport">
-            <template #icon><Upload class="w-3 h-3" /></template>
+            <template #icon><Upload class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.importBtn') }}
           </UiButton>
           <UiButton variant="desktop" :title="t('bookmarks.exportTip')" @click="handleExport">
-            <template #icon><Download class="w-3 h-3" /></template>
+            <template #icon><Download class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.exportBtn') }}
           </UiButton>
           <UiButton variant="desktop" :title="t('bookmarks.defaultsTip')" @click="handleResetDefaults">
-            <template #icon><RotateCcw class="w-3 h-3" /></template>
+            <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.defaultsBtn') }}
           </UiButton>
         </div>
       </div>
 
       <!-- Top-level tags -->
-      <UiInsetPanel class="flex flex-wrap gap-1.5">
+      <UiInsetPanel borderless class="flex flex-wrap gap-1.5">
         <div
           v-if="groupedBookmarks.topLevel.length === 0"
-          class="w-full text-center text-[11px] text-label-tertiary py-2"
+          class="w-full text-center text-[12px] text-label-tertiary py-2"
         >
           {{ t('bookmarks.emptyTopLevel') }}
         </div>
         <div
           v-for="entry in groupedBookmarks.topLevel"
           :key="`top-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] shadow-xs border border-black/15"
+          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15"
           :style="{
             backgroundColor: entry.item.background,
             color: getBookmarkFontColor(entry.item.background),
           }"
           :title="`${entry.item.name} (${entry.item.url})`"
         >
-          <span class="opacity-70 font-mono tnum text-[9px]">#{{ entry.item.index }}</span>
+          <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
           <span class="font-medium">{{ entry.item.name }}</span>
           <span
             v-if="entry.item.keymap"
-            class="px-1 rounded bg-black/25 text-[9px] font-mono font-bold"
+            class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
           >
             {{ entry.item.keymap }}
           </span>
@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
         :style="{ borderColor: group.parentColor }"
       >
         <span
-          class="absolute -top-2 right-2.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono tnum font-bold shadow-xs leading-none"
+          class="absolute -top-2 right-2.5 px-2 py-0.5 rounded-full text-[10.5px] font-mono tnum font-bold shadow-xs leading-none"
           :style="{
             backgroundColor: group.parentColor,
             color: getBookmarkFontColor(group.parentColor),
@@ -560,18 +560,18 @@ onBeforeUnmount(() => {
         <div
           v-for="entry in group.items"
           :key="`sub-item-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] shadow-xs border border-black/15"
+          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15"
           :style="{
             backgroundColor: entry.item.background,
             color: getBookmarkFontColor(entry.item.background),
           }"
           :title="`${entry.item.name} (${entry.item.url})`"
         >
-          <span class="opacity-70 font-mono tnum text-[9px]">#{{ entry.item.index }}</span>
+          <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
           <span class="font-medium">{{ entry.item.name }}</span>
           <span
             v-if="entry.item.keymap"
-            class="px-1 rounded bg-black/25 text-[9px] font-mono font-bold"
+            class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
           >
             {{ entry.item.keymap }}
           </span>
@@ -601,7 +601,7 @@ onBeforeUnmount(() => {
     <UiCard>
       <UiCardHeader :title="t('bookmarks.appearanceTitle')" />
 
-      <div class="grid grid-cols-[84px_1fr] items-center gap-x-2 gap-y-2 text-[11px]">
+      <div class="grid grid-cols-[88px_1fr] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
         <span class="text-label-secondary">{{ t('bookmarks.positionLabel') }}</span>
         <select
           :value="config.position"
@@ -729,7 +729,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <p class="text-[10px] text-label-tertiary leading-relaxed pt-1 hairline-t">
+      <p class="text-[11.5px] text-label-tertiary leading-relaxed pt-2 hairline-t">
         {{ t('bookmarks.hideDelayNote') }}
       </p>
     </UiCard>

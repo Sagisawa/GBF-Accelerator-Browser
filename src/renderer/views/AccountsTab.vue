@@ -144,7 +144,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <UiCard>
       <UiCardHeader :title="t('accounts.title')">
         <template #icon><Users class="w-4 h-4 text-sys-blue" /></template>
@@ -153,11 +153,12 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
         </template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2.5">
         <UiInsetPanel
           v-for="p in store.profiles"
           :key="p.id"
-          class="flex flex-col gap-2"
+          borderless
+          class="flex flex-col gap-2.5 px-3 py-2.5"
         >
           <template v-if="editingProfileId === p.id">
             <UiCompoundField>
@@ -165,15 +166,15 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                 v-model="editProfileName"
                 type="text"
                 maxlength="24"
-                class="flex-1 px-2 py-0.5 text-[11px]"
+                class="flex-1 px-2 py-0.5 text-[12px]"
                 @keydown.enter="commitEditProfile(p.id)"
                 @keydown.esc="cancelEditProfile"
               />
               <UiButton size="xs" variant="primary" :title="t('common.save')" @click="commitEditProfile(p.id)">
-                <template #icon><Check class="w-3 h-3" /></template>
+                <template #icon><Check class="w-3.5 h-3.5" /></template>
               </UiButton>
               <UiButton size="xs" variant="desktop" :title="t('common.cancel')" @click="cancelEditProfile">
-                <template #icon><X class="w-3 h-3" /></template>
+                <template #icon><X class="w-3.5 h-3.5" /></template>
               </UiButton>
             </UiCompoundField>
             <div class="flex items-center gap-1.5 pt-0.5">
@@ -191,12 +192,12 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
 
           <template v-else>
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 min-w-0">
+              <div class="flex items-center gap-2 min-w-0">
                 <span
                   class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
                   :style="{ backgroundColor: p.color }"
                 />
-                <span class="font-semibold text-label-primary truncate">{{ displayProfileName(p) }}</span>
+                <span class="text-[13px] font-semibold text-label-primary truncate">{{ displayProfileName(p) }}</span>
                 <UiBadge v-if="p.isDefault" variant="neutral">{{ t('accounts.defaultBadge') }}</UiBadge>
                 <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
                 <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>
@@ -209,7 +210,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   :title="t('accounts.renameTip')"
                   @click="startEditProfile(p)"
                 >
-                  <Edit3 class="w-3 h-3" />
+                  <Edit3 class="w-3.5 h-3.5" />
                 </button>
                 <UiButton
                   v-if="confirmDeleteProfileId === p.id"
@@ -246,12 +247,12 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   "
                   @click="handleDeleteProfile(p)"
                 >
-                  <Trash2 class="w-3 h-3" />
+                  <Trash2 class="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            <div class="flex items-center justify-between gap-1.5 text-[10px]">
+            <div class="flex items-center justify-between gap-2 text-[11px]">
               <div class="flex items-center gap-1.5">
                 <UiButton
                   v-if="p.id !== store.layout.profileId"
@@ -259,7 +260,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   variant="desktop"
                   @click="handleSwitchProfile(p)"
                 >
-                  <template #icon><ArrowLeftRight class="w-2.5 h-2.5" /></template>
+                  <template #icon><ArrowLeftRight class="w-3 h-3" /></template>
                   {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
                 </UiButton>
                 <UiButton
@@ -268,7 +269,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                   variant="desktop"
                   @click="handleOpenProfile(p)"
                 >
-                  <template #icon><ExternalLink class="w-2.5 h-2.5 text-sys-blue" /></template>
+                  <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
                   {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
                 </UiButton>
               </div>
@@ -285,24 +286,24 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
         </UiInsetPanel>
       </div>
 
-      <div class="hairline-t pt-2.5 flex flex-col gap-2">
+      <div class="hairline-t pt-3 flex flex-col gap-2.5">
         <UiCompoundField>
           <input
             v-model="newProfileName"
             type="text"
             maxlength="24"
             :placeholder="t('accounts.newNamePlaceholder')"
-            class="flex-1 px-2 py-0.5 text-[11px]"
+            class="flex-1 px-2.5 py-1 text-[12px]"
             @keydown.enter="handleCreateProfile"
           />
           <UiButton variant="primary" size="xs" @click="handleCreateProfile">
-            <template #icon><Plus class="w-3 h-3" /></template>
+            <template #icon><Plus class="w-3.5 h-3.5" /></template>
             {{ t('accounts.createBtn') }}
           </UiButton>
         </UiCompoundField>
 
         <div class="flex items-center gap-1.5 px-0.5">
-          <span class="text-[10px] text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
+          <span class="text-[11px] text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
           <button
             v-for="c in PROFILE_PRESET_COLORS"
             :key="c"
@@ -318,7 +319,7 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
       <UiInsetPanel
         v-if="profileFeedback"
         :tone="profileFeedback.type === 'err' ? 'rose' : 'sky'"
-        class="text-[11px] animate-fade-soft"
+        class="text-[12px] animate-fade-soft"
       >
         {{ profileFeedback.text }}
       </UiInsetPanel>

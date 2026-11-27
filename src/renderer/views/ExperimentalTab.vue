@@ -163,17 +163,14 @@ function cancelEnableSkipRaidAnim(): void {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <!-- Appearance Theme & Language Card -->
     <UiCard>
       <UiCardHeader :title="t('settings.appearance.title')">
         <template #icon><Palette class="w-4 h-4 text-sys-blue" /></template>
-        <template #badge>
-          <UiBadge variant="neutral">Liquid Glass</UiBadge>
-        </template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-2.5 text-[11px]">
+      <div class="flex flex-col gap-3 text-[12px]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-label-secondary shrink-0">{{ t('settings.appearance.themeLabel') }}</span>
           <UiSegmentedControl
@@ -201,7 +198,7 @@ function cancelEnableSkipRaidAnim(): void {
         <template #icon><Monitor class="w-4 h-4 text-sys-blue" /></template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-2.5 text-[11px]">
+      <div class="flex flex-col gap-3 text-[12px]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-label-secondary font-medium tnum">{{
             t('settings.window.gameZoom', { percent: zoomPercent })
@@ -216,7 +213,7 @@ function cancelEnableSkipRaidAnim(): void {
             </button>
             <button
               type="button"
-              class="px-2 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+              class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
               @click="store.setGameZoom(DEFAULT_GAME_ZOOM_FACTOR)"
             >
               100%
@@ -276,7 +273,7 @@ function cancelEnableSkipRaidAnim(): void {
         </template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-2 text-[11px]">
+      <div class="flex flex-col gap-2.5 text-[12px]">
         <div class="flex items-center gap-1.5">
           <button
             type="button"
@@ -307,16 +304,16 @@ function cancelEnableSkipRaidAnim(): void {
           </UiButton>
         </div>
 
-        <div v-if="bossKeyHint" class="text-[10px] text-sys-amber">
+        <div v-if="bossKeyHint" class="text-[11.5px] text-sys-amber">
           {{ bossKeyHint }}
         </div>
-        <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[11px]">
+        <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[12px]">
           {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
         </UiInsetPanel>
         <UiInsetPanel
           v-else-if="store.appSettings.bossKey.enabled && store.appSettings.bossKeyRegistered"
           tone="emerald"
-          class="text-[10px] font-mono"
+          class="text-[11.5px] font-mono"
         >
           {{
             t('settings.bossKey.registeredPrefix', {
@@ -339,12 +336,12 @@ function cancelEnableSkipRaidAnim(): void {
         <template #icon><Sparkles class="w-4 h-4 text-sys-blue" /></template>
         <template #actions>
           <UiButton size="xs" variant="desktop" @click="store.completeOnboarding(false)">
-            <template #icon><Sparkles class="w-3 h-3 text-sys-blue" /></template>
+            <template #icon><Sparkles class="w-3.5 h-3.5 text-sys-blue" /></template>
             {{ t('settings.onboarding.reopen') }}
           </UiButton>
         </template>
       </UiCardHeader>
-      <p class="text-[11px] text-label-tertiary leading-relaxed">
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
         {{ t('settings.onboarding.description') }}
       </p>
     </UiCard>
@@ -363,18 +360,18 @@ function cancelEnableSkipRaidAnim(): void {
         </template>
       </UiCardHeader>
 
-      <p class="text-[11px] text-label-tertiary leading-relaxed">
-        {{ t('settings.raidAnim.descriptionPrefix') }}<code class="font-mono text-label-secondary">game.granbluefantasy.jp</code> / <code class="font-mono text-label-secondary">gbf.game.mbga.jp</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="font-mono text-label-secondary">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="font-mono text-label-secondary">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
+        {{ t('settings.raidAnim.descriptionPrefix') }}<code class="code-chip">game.granbluefantasy.jp</code> / <code class="code-chip">gbf.game.mbga.jp</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="code-chip">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="code-chip">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
       </p>
 
       <UiInsetPanel
         v-if="pendingAnimRiskConfirm && !store.layout.skipRaidAnimCss"
         tone="amber"
-        class="flex flex-col gap-2 text-[11px] animate-fade-soft"
+        class="flex flex-col gap-2 text-[12px] animate-fade-soft"
       >
         <div class="font-semibold">{{ t('settings.raidAnim.confirmTitle') }}</div>
         <p class="opacity-90 leading-relaxed">
-          {{ t('settings.raidAnim.confirmBodyPrefix') }}<code class="font-mono">&lt;style&gt;</code>{{ t('settings.raidAnim.confirmBodyMid') }}<code class="font-mono">getComputedStyle</code>{{ t('settings.raidAnim.confirmBodyMid2') }}<code class="font-mono">transitionend</code>{{ t('settings.raidAnim.confirmBodySuffix') }}
+          {{ t('settings.raidAnim.confirmBodyPrefix') }}<code class="code-chip">&lt;style&gt;</code>{{ t('settings.raidAnim.confirmBodyMid') }}<code class="code-chip">getComputedStyle</code>{{ t('settings.raidAnim.confirmBodyMid2') }}<code class="code-chip">transitionend</code>{{ t('settings.raidAnim.confirmBodySuffix') }}
         </p>
         <div class="flex items-center justify-end gap-2">
           <UiButton size="xs" variant="desktop" @click="cancelEnableSkipRaidAnim">{{
@@ -389,7 +386,7 @@ function cancelEnableSkipRaidAnim(): void {
       <UiInsetPanel
         v-else-if="store.layout.skipRaidAnimCss"
         tone="amber"
-        class="text-[11px]"
+        class="text-[12px]"
       >
         {{ t('settings.raidAnim.enabledNote') }}
       </UiInsetPanel>

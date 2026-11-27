@@ -271,6 +271,7 @@ export class WindowManager {
           data.activeTab === 'tarou' ||
           data.activeTab === 'accelerator' ||
           data.activeTab === 'bookmarks' ||
+          data.activeTab === 'floatingBall' ||
           data.activeTab === 'accounts' ||
           data.activeTab === 'settings' ||
           data.activeTab === 'experimental'
@@ -446,6 +447,22 @@ export class WindowManager {
     return this.getGameClipScreenBounds() !== null
   }
 
+  shouldShowFloatingBallOverlay(): boolean {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      !this.mainWindow.isVisible() ||
+      !this.mainWindow.isFocused() ||
+      this.isDragging ||
+      this.onboardingActive ||
+      this.gameLoadError !== null
+    ) {
+      return false
+    }
+    return this.getGameClipScreenBounds() !== null
+  }
+
   openBookmarkManager(editIndex?: number): void {
     this.setActiveTab('bookmarks')
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -454,6 +471,16 @@ export class WindowManager {
       }
       this.mainWindow.focus()
       this.mainWindow.webContents.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
+    }
+  }
+
+  openFloatingBallSettings(): void {
+    this.setActiveTab('floatingBall')
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      if (this.mainWindow.isMinimized()) {
+        this.mainWindow.restore()
+      }
+      this.mainWindow.focus()
     }
   }
 

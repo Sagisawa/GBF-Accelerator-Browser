@@ -2,6 +2,12 @@ import fs from 'node:fs'
 import { dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
+import type {
+  FloatingBallCreateInput,
+  FloatingBallItemPatch,
+  FloatingBallPosition,
+  FloatingBallState,
+} from '@shared/floatingBall'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_PROFILE_NAME,
@@ -343,12 +349,20 @@ export class IpcBridge {
       }
       return next
     })
-    ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) =>
-      this.appSettingsManager.setTheme(theme),
-    )
-    ipcMain.handle(IPC_CHANNELS.APP_SET_LANGUAGE, (_event, language: AppLanguage) =>
-      this.appSettingsManager.setLanguage(language),
-    )
+    ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) => {
+      const next = this.appSettingsManager.setTheme(theme)
+      for (const runtime of this.coordinator.listRuntimes()) {
+        runtime.floatingBallManager.syncOverlay()
+      }
+      return next
+    })
+    ipcMain.handle(IPC_CHANNELS.APP_SET_LANGUAGE, (_event, language: AppLanguage) => {
+      const next = this.appSettingsManager.setLanguage(language)
+      for (const runtime of this.coordinator.listRuntimes()) {
+        runtime.floatingBallManager.syncOverlay()
+      }
+      return next
+    })
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
     )
@@ -583,6 +597,99 @@ export class IpcBridge {
       if (!isMainGame && !isCompanionGame) return
       this.bookmarkManager.setGameInputFocused(
         Boolean(focused),
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
+
+    // Floating Ball (per-profile state, shared across main & companion windows of same profile)
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_STATE, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.floatingBallManager.getState()
+    })
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return null
+      return runtime.floatingBallManager.getOverlaySnapshot(
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
+    ipcMain.handle(
+      IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG,
+      (event, patch: Partial<Pick<FloatingBallState, 'enabled'>>) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.floatingBallManager.updateConfig(patch)
+      },
+    )
+    ipcMain.handle(
+      IPC_CHANNELS.FLOATING_BALL_ADD_BALL,
+      (event, input?: FloatingBallCreateInput) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.floatingBallManager.addBall(input)
+      },
+    )
+    ipcMain.handle(
+      IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL,
+      (event, ballId: string, patch: FloatingBallItemPatch) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.floatingBallManager.updateBall(ballId, patch)
+      },
+    )
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.floatingBallManager.removeBall(ballId)
+    })
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.floatingBallManager.saveCurrentUrl(
+        ballId,
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return { ok: false, navigated: false, reason: 'noRuntime' }
+      return runtime.floatingBallManager.navigateSaved(
+        ballId,
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.floatingBallManager.clearSavedUrl(ballId)
+    })
+    ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.floatingBallManager.resetPosition(ballId)
+    })
+    ipcMain.on(
+      IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION,
+      (event, ballId: string, position: FloatingBallPosition) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) return
+        runtime.floatingBallManager.commitPosition(ballId, position)
+      },
+    )
+    ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, (event, interactive: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      runtime.floatingBallManager.setOverlayInteractive(
+        Boolean(interactive),
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
+    ipcMain.on(IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, (event, ballId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      runtime.floatingBallManager.showContextMenu(
+        ballId,
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     })

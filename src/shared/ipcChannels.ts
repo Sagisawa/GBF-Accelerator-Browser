@@ -92,4 +92,22 @@ export const IPC_CHANNELS = {
   BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',
   BOOKMARK_OPEN_MANAGER: 'bookmark:openManager',
   GAME_INPUT_FOCUS_CHANGED: 'game:inputFocusChanged',
+
+  // Floating Ball (Quick Save & Return)
+  FLOATING_BALL_GET_STATE: 'floatingBall:getState',
+  FLOATING_BALL_GET_OVERLAY_SNAPSHOT: 'floatingBall:getOverlaySnapshot',
+  FLOATING_BALL_UPDATE_CONFIG: 'floatingBall:updateConfig',
+  FLOATING_BALL_ADD_BALL: 'floatingBall:addBall',
+  FLOATING_BALL_UPDATE_BALL: 'floatingBall:updateBall',
+  FLOATING_BALL_REMOVE_BALL: 'floatingBall:removeBall',
+  FLOATING_BALL_SAVE_CURRENT_URL: 'floatingBall:saveCurrentUrl',
+  FLOATING_BALL_NAVIGATE_SAVED: 'floatingBall:navigateSaved',
+  FLOATING_BALL_CLEAR_SAVED_URL: 'floatingBall:clearSavedUrl',
+  FLOATING_BALL_RESET_POSITION: 'floatingBall:resetPosition',
+  FLOATING_BALL_COMMIT_POSITION: 'floatingBall:commitPosition',
+  FLOATING_BALL_SET_INTERACTIVE: 'floatingBall:overlaySetInteractive',
+  FLOATING_BALL_SET_DRAG_MODE: 'floatingBall:overlaySetDragMode',
+  FLOATING_BALL_CONTEXT_MENU: 'floatingBall:overlayContextMenu',
+  FLOATING_BALL_STATE_CHANGED: 'floatingBall:stateChanged',
+  FLOATING_BALL_OVERLAY_SNAPSHOT: 'floatingBall:overlaySnapshot',
 } as const

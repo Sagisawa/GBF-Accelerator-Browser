@@ -238,10 +238,10 @@ async function saveNetworkConfig(): Promise<void> {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
+  <div class="panel-scroll h-full flex flex-col gap-3.5 p-3.5 overflow-y-auto text-[12.5px]">
     <!-- Mini Cockpit Card -->
     <UiCard>
-      <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
+      <div class="flex items-center justify-between gap-2 pb-3 hairline-b">
         <div class="flex items-center gap-2.5 min-w-0">
           <div
             class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all duration-200"
@@ -253,9 +253,9 @@ async function saveNetworkConfig(): Promise<void> {
           >
             <Zap class="w-4 h-4 fill-current" />
           </div>
-          <div class="min-w-0 flex flex-col gap-0.5">
+          <div class="min-w-0 flex flex-col gap-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[13px] font-bold text-label-primary tracking-tight leading-none">
+              <span class="text-[14px] font-semibold text-label-primary tracking-[-0.01em] leading-none">
                 {{ t('accelerator.engineTitle') }}
               </span>
               <UiBadge
@@ -286,7 +286,7 @@ async function saveNetworkConfig(): Promise<void> {
             :title="t('accelerator.openConsoleTip')"
             @click="store.openEngineConsole()"
           >
-            <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
+            <template #icon><ExternalLink class="w-3.5 h-3.5 text-sys-blue" /></template>
             {{ t('accelerator.openConsole') }}
           </UiButton>
           <button
@@ -300,47 +300,22 @@ async function saveNetworkConfig(): Promise<void> {
         </div>
       </div>
 
-      <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[11px] leading-relaxed">
+      <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[12px] leading-relaxed">
         {{ store.engineInfo.error }}
       </UiInsetPanel>
 
-      <div class="grid grid-cols-2 gap-2 text-[11px]">
-        <UiInsetPanel>
-          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.portsLabel') }}</div>
-          <div class="font-mono tnum font-semibold mt-0.5 text-label-primary">
-            :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
-          </div>
-        </UiInsetPanel>
-        <UiInsetPanel :title="caTileTooltip">
-          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.caPinningLabel') }}</div>
-          <div
-            class="flex items-center gap-1 mt-0.5 font-mono tnum font-semibold"
-            :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
-          >
-            <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
-            <span class="truncate">
-              {{
-                store.engineInfo.caFingerprint256
-                  ? store.engineInfo.caFingerprint256.slice(0, 14) + '…'
-                  : t('accelerator.caUnverified')
-              }}
-            </span>
-          </div>
-        </UiInsetPanel>
-      </div>
-
-      <!-- 3-Segment Stacked Cache Ratio Bar -->
-      <UiInsetPanel class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-semibold text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
-          <div class="flex items-baseline gap-2">
-            <span class="text-xs font-mono tnum text-label-tertiary">
+      <!-- Hero Cache Hit Rate & Distribution -->
+      <UiInsetPanel borderless class="space-y-2.5 p-3">
+        <div class="flex items-baseline justify-between gap-2">
+          <div class="flex flex-col gap-0.5">
+            <span class="text-[12px] font-medium text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
+            <span class="text-[11.5px] font-mono tnum text-label-tertiary">
               RAM {{ store.runtimeStatus?.cache?.ram_mb ?? 0 }} MB
             </span>
-            <span class="text-sm font-bold font-mono tnum text-sys-green">
-              {{ store.hitRatePercent }}%
-            </span>
           </div>
+          <span class="text-[22px] leading-none font-bold font-mono tnum tracking-tight text-sys-green">
+            {{ store.hitRatePercent }}%
+          </span>
         </div>
 
         <div class="w-full h-2.5 bg-slate-500/15 rounded-full overflow-hidden flex shadow-inner">
@@ -361,39 +336,65 @@ async function saveNetworkConfig(): Promise<void> {
           />
         </div>
 
-        <div class="flex items-center justify-between text-[10px] text-label-tertiary font-mono tnum pt-0.5">
-          <span class="flex items-center gap-1">
+        <div class="flex items-center justify-between text-[11px] text-label-secondary font-mono tnum pt-0.5">
+          <span class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             {{ t('accelerator.ramLegend', { count: ramHits.toLocaleString() }) }}
           </span>
-          <span class="flex items-center gap-1">
+          <span class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-sky-500 shrink-0" />
             {{ t('accelerator.diskLegend', { count: diskHits.toLocaleString() }) }}
           </span>
-          <span class="flex items-center gap-1">
+          <span class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
             {{ t('accelerator.missLegend', { count: cacheMisses.toLocaleString() }) }}
           </span>
         </div>
       </UiInsetPanel>
 
-      <!-- Mini Telemetry Strip -->
-      <div class="grid grid-cols-3 gap-1.5 text-[11px]">
-        <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.apiP50') }}</div>
-          <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
+      <!-- Ports & CA Pinning (Borderless Soft Tiles) -->
+      <div class="grid grid-cols-2 gap-2">
+        <UiInsetPanel borderless class="px-3 py-2">
+          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.portsLabel') }}</div>
+          <div class="font-mono tnum text-[12.5px] font-semibold mt-0.5 text-label-primary">
+            :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
+          </div>
+        </UiInsetPanel>
+        <UiInsetPanel borderless :title="caTileTooltip" class="px-3 py-2">
+          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.caPinningLabel') }}</div>
+          <div
+            class="flex items-center gap-1 mt-0.5 font-mono tnum text-[12.5px] font-semibold"
+            :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
+          >
+            <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
+            <span class="truncate">
+              {{
+                store.engineInfo.caFingerprint256
+                  ? store.engineInfo.caFingerprint256.slice(0, 14) + '…'
+                  : t('accelerator.caUnverified')
+              }}
+            </span>
+          </div>
+        </UiInsetPanel>
+      </div>
+
+      <!-- Mini Telemetry Strip (Borderless Soft Tiles) -->
+      <div class="grid grid-cols-3 gap-2">
+        <UiInsetPanel borderless class="px-2.5 py-2">
+          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiP50') }}</div>
+          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
             {{ apiP50Text }}
           </div>
         </UiInsetPanel>
-        <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.connReuse') }}</div>
-          <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
+        <UiInsetPanel borderless class="px-2.5 py-2">
+          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.connReuse') }}</div>
+          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
             {{ connReuseText }}
           </div>
         </UiInsetPanel>
-        <UiInsetPanel class="px-2 py-1.5">
-          <div class="text-label-tertiary text-[10px]">{{ t('accelerator.apiRequests') }}</div>
-          <div class="font-mono tnum font-semibold mt-0.5 text-label-primary truncate">
+        <UiInsetPanel borderless class="px-2.5 py-2">
+          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiRequests') }}</div>
+          <div class="font-mono tnum text-[13px] font-semibold mt-0.5 text-label-primary truncate">
             {{ totalApisText }}
           </div>
         </UiInsetPanel>
@@ -411,11 +412,11 @@ async function saveNetworkConfig(): Promise<void> {
         </template>
       </UiCardHeader>
 
-      <UiInsetPanel class="font-mono text-[11px] text-label-primary break-all leading-relaxed">
+      <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all leading-relaxed px-3 py-2">
         {{ store.runtimeStatus?.cache?.cache_dir || store.goConfig?.cache_dir || store.engineInfo.detectedCacheDir || '-' }}
       </UiInsetPanel>
 
-      <div class="grid grid-cols-3 gap-1.5">
+      <div class="grid grid-cols-3 gap-2">
         <UiButton variant="desktop" :disabled="!isConnected" @click="store.pickAndApplyCacheDir()">
           <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.selectDir') }}
@@ -433,7 +434,7 @@ async function saveNetworkConfig(): Promise<void> {
       <UiInsetPanel
         v-if="isMaintenanceBusy"
         tone="sky"
-        class="flex items-center justify-between gap-2 text-[11px]"
+        class="flex items-center justify-between gap-2 text-[12px]"
       >
         <span class="truncate font-medium">{{ activeMaintenanceLabel }}</span>
         <UiButton size="xs" variant="desktop" @click="store.cancelEngineCacheTask()">
@@ -441,7 +442,7 @@ async function saveNetworkConfig(): Promise<void> {
         </UiButton>
       </UiInsetPanel>
 
-      <div class="grid grid-cols-2 gap-1.5">
+      <div class="grid grid-cols-2 gap-2">
         <UiButton
           variant="desktop"
           :disabled="!isConnected || isMaintenanceBusy || cacheActionBusy"
@@ -476,11 +477,11 @@ async function saveNetworkConfig(): Promise<void> {
         </UiButton>
       </div>
 
-      <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-[11px]">
+      <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-[12px]">
         <div class="leading-relaxed">
           {{ t('accelerator.clearAllConfirm') }}
         </div>
-        <div class="flex justify-end gap-1.5">
+        <div class="flex justify-end gap-2">
           <UiButton size="xs" variant="desktop" @click="confirmClearAll = false">
             {{ t('common.cancel') }}
           </UiButton>
@@ -502,8 +503,8 @@ async function saveNetworkConfig(): Promise<void> {
         <template #icon><Globe class="w-4 h-4 text-sys-blue" /></template>
       </UiCardHeader>
 
-      <div class="flex flex-col gap-1.5">
-        <span class="text-[11px] font-medium text-label-secondary">
+      <div class="flex flex-col gap-2">
+        <span class="text-[12px] font-medium text-label-secondary">
           {{ t('accelerator.upstreamLabel') }}
         </span>
         <UiCompoundField>
@@ -512,40 +513,40 @@ async function saveNetworkConfig(): Promise<void> {
             type="text"
             :disabled="directMode"
             placeholder="socks5://127.0.0.1:7897"
-            class="flex-1 px-2 py-1 font-mono text-[11px]"
+            class="flex-1 px-2.5 py-1 font-mono text-[12px]"
           />
         </UiCompoundField>
 
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
           <UiButton
-            size="xs"
+            size="sm"
             variant="desktop"
             :disabled="!isConnected"
             :loading="detectingUpstream"
             @click="handleDetectUpstream"
           >
-            <template #icon><Search class="w-3 h-3" /></template>
+            <template #icon><Search class="w-3.5 h-3.5" /></template>
             {{ t('accelerator.detectProxy') }}
           </UiButton>
           <UiButton
-            size="xs"
+            size="sm"
             variant="desktop"
             :disabled="!isConnected"
             :loading="testingLatency"
             @click="handleTestLatency"
           >
-            <template #icon><Gauge class="w-3 h-3" /></template>
+            <template #icon><Gauge class="w-3.5 h-3.5" /></template>
             {{ t('accelerator.latencyTest') }}
           </UiButton>
         </div>
 
-        <div v-if="detectedProxies.length > 0" class="flex flex-wrap gap-1 pt-0.5">
+        <div v-if="detectedProxies.length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
           <button
             v-for="cand in detectedProxies"
             :key="cand.url"
             type="button"
             :disabled="directMode"
-            class="px-2 py-0.5 rounded-full text-[10px] font-mono border border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary transition-colors cursor-pointer disabled:opacity-50"
+            class="px-2.5 py-1 rounded-full text-[11px] font-mono border border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary transition-colors cursor-pointer disabled:opacity-50"
             :title="cand.url"
             @click="upstreamInput = cand.url"
           >
@@ -553,16 +554,17 @@ async function saveNetworkConfig(): Promise<void> {
           </button>
         </div>
 
-        <div v-else-if="detectProxyNote" class="text-[10px] text-label-tertiary leading-relaxed">
+        <div v-else-if="detectProxyNote" class="text-[12px] text-label-tertiary leading-relaxed">
           {{ detectProxyNote }}
         </div>
 
         <UiInsetPanel
           v-if="latencyResult"
           :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
-          class="text-[11px] space-y-0.5"
+          borderless
+          class="text-[12px] space-y-1 px-3 py-2"
         >
-          <div class="text-label-tertiary text-[10px] truncate">
+          <div class="text-label-tertiary text-[11px] truncate">
             {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
           </div>
           <div
@@ -590,8 +592,8 @@ async function saveNetworkConfig(): Promise<void> {
           :label="t('accelerator.ramCacheLabel')"
           :description="t('accelerator.ramCacheDesc')"
         >
-          <div v-if="enableRamCache" class="pt-1 space-y-1.5">
-            <div class="flex items-center justify-between text-[11px]">
+          <div v-if="enableRamCache" class="pt-1 space-y-2">
+            <div class="flex items-center justify-between text-[12px]">
               <span class="text-label-secondary">{{ t('accelerator.ramLimitLabel') }}</span>
               <span class="font-mono tnum font-semibold text-label-primary">
                 {{ ramCacheMaxMb }} MB
@@ -614,12 +616,12 @@ async function saveNetworkConfig(): Promise<void> {
 
       <button
         type="button"
-        class="flex items-center justify-between w-full px-2 py-1.5 rounded-lg text-[11px] font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
+        class="flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-[12px] font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
         @click="showAdvanced = !showAdvanced"
       >
         <span>{{ t('accelerator.advancedToggle') }}</span>
-        <ChevronUp v-if="showAdvanced" class="w-3.5 h-3.5" />
-        <ChevronDown v-else class="w-3.5 h-3.5" />
+        <ChevronUp v-if="showAdvanced" class="w-4 h-4" />
+        <ChevronDown v-else class="w-4 h-4" />
       </button>
 
       <div v-if="showAdvanced" class="flex flex-col pl-1">
@@ -651,13 +653,13 @@ async function saveNetworkConfig(): Promise<void> {
         {{ saving ? t('accelerator.applying') : t('accelerator.saveAndApply') }}
       </UiButton>
 
-      <UiInsetPanel v-if="store.statusMessage" tone="sky" class="text-[11px]">
+      <UiInsetPanel v-if="store.statusMessage" tone="sky" class="text-[12px]">
         {{ store.statusMessage }}
       </UiInsetPanel>
     </UiCard>
 
     <!-- Live Engine Logs -->
-    <UiCard class="min-h-[170px] flex-1">
+    <UiCard class="min-h-[180px] flex-1">
       <UiCardHeader :title="t('accelerator.logsTitle')">
         <template #icon><Terminal class="w-4 h-4 text-label-secondary" /></template>
         <template #badge>
@@ -675,19 +677,19 @@ async function saveNetworkConfig(): Promise<void> {
         </template>
       </UiCardHeader>
 
-      <UiInsetPanel class="flex-1 min-h-[110px] overflow-y-auto font-mono text-[10px] leading-relaxed space-y-1">
-        <div v-if="store.logs.length === 0" class="text-label-tertiary py-3 text-center">
+      <UiInsetPanel borderless class="flex-1 min-h-[116px] overflow-y-auto font-mono text-[11px] leading-relaxed space-y-1.5 px-3 py-2.5">
+        <div v-if="store.logs.length === 0" class="text-label-tertiary py-3 text-center text-[12px] font-sans">
           {{ t('accelerator.noLogs') }}
         </div>
         <div
           v-for="(item, idx) in store.logs.slice(-50)"
           :key="idx"
-          class="break-all flex items-start gap-1.5"
+          class="break-all flex items-start gap-2"
         >
           <span v-if="item.time" class="text-label-tertiary tnum shrink-0">[{{ item.time }}]</span>
           <span
             v-if="item.level"
-            class="px-1 rounded text-[9px] font-semibold shrink-0"
+            class="px-1.5 py-0.5 rounded text-[10px] leading-none font-semibold shrink-0 mt-0.5"
             :class="
               item.level === 'ERROR'
                 ? 'bg-sys-redBg text-sys-red'

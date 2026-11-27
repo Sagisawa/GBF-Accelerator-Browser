@@ -20,6 +20,8 @@ import {
 import type { BookmarkManager } from './bookmarkManager'
 import { resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
+import type { FloatingBallManager } from './floatingBallManager'
+import { FloatingBallOverlay } from './floatingBallOverlay'
 import {
   computeGameViewportLayout,
   computeWindowFitPlan,
@@ -45,12 +47,14 @@ export interface CompanionWindowManagerOptions {
   rendererDir: string
   dockManager: WindowDockManager
   bookmarkManager?: BookmarkManager
+  floatingBallManager?: FloatingBallManager
   gestureManager?: GestureManager
   getAnchorWindow?: () => BrowserWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
+  onOpenFloatingBallSettings?: () => void
   onOpenTarouWindowPanel?: () => void
 }
 
@@ -76,6 +80,7 @@ interface CompanionWindowEntry {
   gameClipView: View
   gameView: WebContentsView
   bookmarkOverlay: BookmarkOverlay
+  floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
   metrics: GamePageMetrics
   lastClipBounds: Rectangle | null
@@ -113,12 +118,14 @@ export class CompanionWindowManager {
   private readonly rendererDir: string
   private readonly dockManager: WindowDockManager
   private readonly bookmarkManager?: BookmarkManager
+  private readonly floatingBallManager?: FloatingBallManager
   private readonly gestureManager?: GestureManager
   private readonly getAnchorWindow?: () => BrowserWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
+  private readonly onOpenFloatingBallSettings?: () => void
   private readonly onOpenTarouWindowPanel?: () => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
@@ -130,12 +137,14 @@ export class CompanionWindowManager {
     this.rendererDir = options.rendererDir
     this.dockManager = options.dockManager
     this.bookmarkManager = options.bookmarkManager
+    this.floatingBallManager = options.floatingBallManager
     this.gestureManager = options.gestureManager
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
+    this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
     this.onOpenTarouWindowPanel = options.onOpenTarouWindowPanel
   }
 
@@ -223,6 +232,10 @@ export class CompanionWindowManager {
       topSafeInsetPx: 0,
       onInteractiveReset: () => this.bookmarkManager?.setHoveredIndex(null, runtimeKey),
     })
+    const floatingBallOverlay = new FloatingBallOverlay({
+      preloadDir: this.preloadDir,
+      rendererDir: this.rendererDir,
+    })
     const gestureOverlay = new GestureOverlay({
       preloadDir: this.preloadDir,
       rendererDir: this.rendererDir,
@@ -239,6 +252,7 @@ export class CompanionWindowManager {
       gameClipView,
       gameView,
       bookmarkOverlay,
+      floatingBallOverlay,
       gestureOverlay,
       metrics: { ...DEFAULT_GAME_METRICS },
       lastClipBounds: null,
@@ -259,6 +273,7 @@ export class CompanionWindowManager {
 
     gestureOverlay.init(win)
     bookmarkOverlay.init(win)
+    floatingBallOverlay.init(win)
     this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
 
     this.registerOverlayManagers(entry)
@@ -269,26 +284,43 @@ export class CompanionWindowManager {
     win.on('resize', () => this.updateEntryViewBounds(entry))
     win.on('maximize', () => this.updateEntryViewBounds(entry))
     win.on('unmaximize', () => this.syncWindowFitWidth(entry, { allowShrink: false }))
-    win.on('move', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
-    win.on('restore', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
-    win.on('show', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
-    win.on('focus', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
+    win.on('move', () => {
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('restore', () => {
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('show', () => {
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('focus', () => {
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    })
     win.on('minimize', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('hide', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('blur', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('closed', () => {
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
+      this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)
       entry.bookmarkOverlay.dispose()
+      entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
       this.wcToKey.delete(wcId)
       this.windows.delete(windowKey)
@@ -307,6 +339,7 @@ export class CompanionWindowManager {
 
     this.updateEntryViewBounds(entry)
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     void wc.loadURL(targetUrl)
 
     return this.toSummary(entry)
@@ -314,6 +347,7 @@ export class CompanionWindowManager {
 
   private syncEntryChildAlwaysOnTop(entry: CompanionWindowEntry, alwaysOnTop: boolean): void {
     entry.bookmarkOverlay.syncAlwaysOnTop(alwaysOnTop)
+    entry.floatingBallOverlay.syncAlwaysOnTop(alwaysOnTop)
     if (entry.win.isDestroyed()) return
     for (const child of entry.win.getChildWindows()) {
       if (!child.isDestroyed()) {
@@ -349,6 +383,18 @@ export class CompanionWindowManager {
       return false
     }
     if (!entry.metrics.hasGameColumn || entry.metrics.hasModalOverlay) {
+      return false
+    }
+    return this.getEntryClipScreenBounds(entry) !== null
+  }
+
+  private shouldShowEntryFloatingBallOverlay(entry: CompanionWindowEntry): boolean {
+    if (
+      entry.win.isDestroyed() ||
+      entry.win.isMinimized() ||
+      !entry.win.isVisible() ||
+      !entry.win.isFocused()
+    ) {
       return false
     }
     return this.getEntryClipScreenBounds(entry) !== null
@@ -404,6 +450,18 @@ export class CompanionWindowManager {
       openInCompanionWindow: (url) => {
         this.open({ url })
       },
+    })
+
+    this.floatingBallManager?.registerRuntime(entry.runtimeKey, entry.floatingBallOverlay, {
+      getHostWindow: () => (entry.win.isDestroyed() ? null : entry.win),
+      getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
+      shouldShowOverlay: () => this.shouldShowEntryFloatingBallOverlay(entry),
+      getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
+      navigate: (url) => this.navigateEntry(entry, url),
+      openInCompanionWindow: (url) => {
+        this.open({ url })
+      },
+      openFloatingBallSettings: () => this.onOpenFloatingBallSettings?.(),
     })
 
     this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gestureOverlay, {
@@ -496,6 +554,7 @@ export class CompanionWindowManager {
         this.updateEntryViewBounds(entry)
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
 
     wc.on('did-navigate', (_e, url) => {
@@ -849,6 +908,7 @@ export class CompanionWindowManager {
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    this.floatingBallManager?.syncOverlay(entry.runtimeKey)
   }
 
   handleGameMetrics(sender: WebContents, rawMetrics: unknown): boolean {
@@ -888,7 +948,10 @@ export class CompanionWindowManager {
   ownsWebContents(wc: WebContents): boolean {
     if (this.isAliveGameWebContents(wc)) return true
     for (const entry of this.windows.values()) {
-      if (!entry.win.isDestroyed() && entry.bookmarkOverlay.ownsWebContents(wc)) {
+      if (
+        !entry.win.isDestroyed() &&
+        (entry.bookmarkOverlay.ownsWebContents(wc) || entry.floatingBallOverlay.ownsWebContents(wc))
+      ) {
         return true
       }
     }
@@ -900,7 +963,8 @@ export class CompanionWindowManager {
       if (entry.win.isDestroyed()) continue
       if (
         (!entry.gameView.webContents.isDestroyed() && entry.gameView.webContents === wc) ||
-        entry.bookmarkOverlay.ownsWebContents(wc)
+        entry.bookmarkOverlay.ownsWebContents(wc) ||
+        entry.floatingBallOverlay.ownsWebContents(wc)
       ) {
         return entry.runtimeKey
       }
@@ -953,6 +1017,7 @@ export class CompanionWindowManager {
       if (entry.win.isDestroyed()) continue
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       entry.bookmarkOverlay.hideImmediate()
+      entry.floatingBallOverlay.hideImmediate()
       entry.wasVisibleBeforeBossKey = entry.win.isVisible()
       const wc = entry.gameView.webContents
       entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : entry.isMuted
@@ -980,6 +1045,7 @@ export class CompanionWindowManager {
       }
       entry.wasVisibleBeforeBossKey = false
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     }
     this.dockManager.syncAllDockedWindows()
   }
@@ -988,7 +1054,9 @@ export class CompanionWindowManager {
     for (const entry of Array.from(this.windows.values())) {
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
+      this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)
       entry.bookmarkOverlay.dispose()
+      entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
       if (!entry.win.isDestroyed()) {
         entry.win.close()

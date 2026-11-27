@@ -8,6 +8,8 @@ import { BookmarkOverlay } from './bookmarkOverlay'
 import { CompanionWindowManager } from './companionWindow'
 import type { EngineManager } from './engineManager'
 import { ExtensionHostBridge } from './extensionHostBridge'
+import { FloatingBallManager } from './floatingBallManager'
+import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
@@ -38,8 +40,10 @@ export class ProfileRuntime {
   readonly companionWindows: CompanionWindowManager
   readonly extensionBridge: ExtensionHostBridge
   readonly tarouHost: TarouExtensionHost
+  readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
   readonly bookmarkOverlay: BookmarkOverlay
+  readonly floatingBallOverlay: FloatingBallOverlay
 
   private readonly engineManager: EngineManager
   private readonly appSettingsManager: AppSettingsManager
@@ -83,6 +87,15 @@ export class ProfileRuntime {
       },
     })
 
+    this.floatingBallManager = new FloatingBallManager({
+      profileDataDir: this.profileDataDir,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
+      getTheme: () => this.appSettingsManager.getSettings().theme,
+      onStateChanged: (state) => {
+        this.sendToMainWindow(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
+      },
+    })
+
     this.companionWindows = new CompanionWindowManager({
       profile: this.profile,
       partition: this.profile.partition,
@@ -90,12 +103,14 @@ export class ProfileRuntime {
       rendererDir: options.rendererDir,
       dockManager: this.windowDockManager,
       bookmarkManager: this.bookmarkManager,
+      floatingBallManager: this.floatingBallManager,
       gestureManager: this.gestureManager,
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
+      onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
       onOpenTarouWindowPanel: () => {
         const status = this.tarouHost.getStatus()
         if (!status.loaded) return
@@ -141,6 +156,10 @@ export class ProfileRuntime {
       rendererDir: options.rendererDir,
       onInteractiveReset: () => this.bookmarkManager.setHoveredIndex(null, this.profileId),
     })
+    this.floatingBallOverlay = new FloatingBallOverlay({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+    })
   }
 
   async start(): Promise<void> {
@@ -176,9 +195,10 @@ export class ProfileRuntime {
     this.windowManager.setOnGestureCancel(() =>
       this.gestureManager.cancelActiveGesture(this.profileId),
     )
-    this.windowManager.setOnOverlayBoundsChanged(() =>
-      this.bookmarkManager.syncOverlay(this.profileId),
-    )
+    this.windowManager.setOnOverlayBoundsChanged(() => {
+      this.bookmarkManager.syncOverlay(this.profileId)
+      this.floatingBallManager.syncOverlay(this.profileId)
+    })
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
     )
@@ -202,6 +222,7 @@ export class ProfileRuntime {
 
     this.gestureOverlay.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
+    this.floatingBallOverlay.init(mainWindow)
     if (this.windowManager.getLayoutState().alwaysOnTop) {
       this.windowManager.syncOverlaysAlwaysOnTop()
     }
@@ -222,6 +243,18 @@ export class ProfileRuntime {
       onStateChanged: (state) => {
         this.sendToMainWindow(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
       },
+    })
+
+    this.floatingBallManager.registerRuntime(this.profileId, this.floatingBallOverlay, {
+      getHostWindow: () => this.windowManager.getMainWindow(),
+      getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
+      shouldShowOverlay: () => this.windowManager.shouldShowFloatingBallOverlay(),
+      getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
+      navigate: (url) => this.windowManager.navigate(url),
+      openInCompanionWindow: (url) => {
+        this.companionWindows.open({ url })
+      },
+      openFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
     })
 
     this.gestureManager.registerRuntime(this.profileId, this.gestureOverlay, {
@@ -261,6 +294,7 @@ export class ProfileRuntime {
     })
 
     this.bookmarkManager.syncOverlay(this.profileId)
+    this.floatingBallManager.syncOverlay(this.profileId)
     this.extensionBridge.attachToGameWebContents(gameView.webContents)
 
     mainWindow.once('closed', () => {
@@ -307,6 +341,7 @@ export class ProfileRuntime {
     return (
       this.windowManager.ownsWebContents(wc) ||
       this.bookmarkOverlay.ownsWebContents(wc) ||
+      this.floatingBallOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
     )
   }
@@ -314,7 +349,9 @@ export class ProfileRuntime {
   resolveInteractionRuntimeId(sender: WebContents): string | null {
     return (
       this.companionWindows.getInteractionKeyBySender(sender) ??
-      (this.windowManager.ownsWebContents(sender) || this.bookmarkOverlay.ownsWebContents(sender)
+      (this.windowManager.ownsWebContents(sender) ||
+      this.bookmarkOverlay.ownsWebContents(sender) ||
+      this.floatingBallOverlay.ownsWebContents(sender)
         ? this.profileId
         : null)
     )
@@ -335,6 +372,7 @@ export class ProfileRuntime {
     // Capture docked popup & companion visibility BEFORE mainWindow.hide() triggers dock hide sync
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
+    this.floatingBallOverlay.hideImmediate()
     this.windowManager.hideForBossKey(muteOnHide)
   }
 
@@ -344,6 +382,7 @@ export class ProfileRuntime {
     this.extensionBridge.restorePopupsFromBossKey()
     this.windowDockManager.syncAllDockedWindows()
     this.bookmarkManager.syncOverlay()
+    this.floatingBallManager.syncOverlay()
   }
 
   async refreshPinnedCa(proxyPort: number, controlPort: number): Promise<void> {
@@ -358,8 +397,11 @@ export class ProfileRuntime {
     this.disposed = true
 
     this.bookmarkManager.unregisterRuntime(this.profileId)
+    this.floatingBallManager.unregisterRuntime(this.profileId)
     this.gestureManager.unregisterRuntime(this.profileId)
     this.bookmarkOverlay.dispose()
+    this.floatingBallOverlay.dispose()
+    this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
     this.companionWindows.dispose()
     this.windowDockManager.dispose()

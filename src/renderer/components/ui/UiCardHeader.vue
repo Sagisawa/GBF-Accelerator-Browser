@@ -11,7 +11,7 @@ defineProps<{
         <slot name="icon" />
       </span>
       <h2
-        class="text-[13px] font-bold text-label-primary tracking-tight leading-snug truncate"
+        class="text-[14px] font-semibold text-label-primary tracking-[-0.01em] leading-snug truncate"
         :title="title"
       >
         {{ title }}
