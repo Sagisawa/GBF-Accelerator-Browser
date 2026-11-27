@@ -27,32 +27,73 @@ export interface GestureActionHandlers {
   toggleRightCollapse: () => void
   toggleMobageBar: () => void
   toggleGbfSubmenu: () => void
+  toggleAlwaysOnTop?: () => void
   openTarouWindowPanel: () => void
+  openCompanionWindow?: () => void
   onConfigChanged?: (config: GestureConfig) => void
+}
+
+interface RuntimeGestureContext {
+  runtimeId: string
+  overlay: GestureOverlay
+  handlers: GestureActionHandlers
+  recognizer: GestureRecognizer
+  activeBounds: Rectangle | null
+  suppressContextMenuUntil: number
 }
 
 export class GestureManager {
   private readonly configPath: string
-  private readonly overlay: GestureOverlay
-  private readonly handlers: GestureActionHandlers
-  private readonly recognizer = new GestureRecognizer({
-    activationDistancePx: 12,
-    stepDistancePx: 24,
-  })
-
+  private readonly runtimes = new Map<string, RuntimeGestureContext>()
+  private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private config: GestureConfig
-  private activeBounds: Rectangle | null = null
-  private suppressContextMenuUntil = 0
 
   constructor(options: {
     userDataDir: string
-    overlay: GestureOverlay
-    handlers: GestureActionHandlers
+    overlay?: GestureOverlay
+    handlers?: GestureActionHandlers
+    onConfigChanged?: (config: GestureConfig) => void
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
-    this.overlay = options.overlay
-    this.handlers = options.handlers
+    this.globalOnConfigChanged = options.onConfigChanged
     this.config = this.loadConfig()
+    if (options.overlay && options.handlers) {
+      this.registerRuntime('default', options.overlay, options.handlers)
+    }
+  }
+
+  registerRuntime(
+    runtimeId: string,
+    overlay: GestureOverlay,
+    handlers: GestureActionHandlers,
+  ): void {
+    this.runtimes.set(runtimeId, {
+      runtimeId,
+      overlay,
+      handlers,
+      recognizer: new GestureRecognizer({
+        activationDistancePx: 12,
+        stepDistancePx: 24,
+      }),
+      activeBounds: null,
+      suppressContextMenuUntil: 0,
+    })
+  }
+
+  unregisterRuntime(runtimeId: string): void {
+    const ctx = this.runtimes.get(runtimeId)
+    if (!ctx) return
+    ctx.recognizer.reset()
+    ctx.activeBounds = null
+    ctx.suppressContextMenuUntil = 0
+    this.runtimes.delete(runtimeId)
+  }
+
+  private resolveContext(runtimeId?: string): RuntimeGestureContext | null {
+    if (runtimeId) {
+      return this.runtimes.get(runtimeId) ?? null
+    }
+    return this.runtimes.get('default') ?? this.runtimes.values().next().value ?? null
   }
 
   private loadConfig(): GestureConfig {
@@ -78,14 +119,27 @@ export class GestureManager {
     }
   }
 
-  isTracking(): boolean {
-    return this.recognizer.isTracking()
+  isTracking(runtimeId?: string): boolean {
+    if (runtimeId) {
+      return this.runtimes.get(runtimeId)?.recognizer.isTracking() ?? false
+    }
+    for (const ctx of this.runtimes.values()) {
+      if (ctx.recognizer.isTracking()) return true
+    }
+    return false
   }
 
   getConfig(): GestureConfig {
     return {
       ...this.config,
       bindings: this.config.bindings.map((b) => ({ ...b })),
+    }
+  }
+
+  private emitConfigChanged(): void {
+    this.globalOnConfigChanged?.(this.getConfig())
+    for (const ctx of this.runtimes.values()) {
+      ctx.handlers.onConfigChanged?.(this.getConfig())
     }
   }
 
@@ -99,9 +153,8 @@ export class GestureManager {
       this.cancelActiveGesture()
     }
     this.saveConfig()
-    const next = this.getConfig()
-    this.handlers.onConfigChanged?.(next)
-    return next
+    this.emitConfigChanged()
+    return this.getConfig()
   }
 
   resetConfig(): GestureConfig {
@@ -110,122 +163,135 @@ export class GestureManager {
       bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
     }
     this.saveConfig()
-    const next = this.getConfig()
-    this.handlers.onConfigChanged?.(next)
-    return next
+    this.emitConfigChanged()
+    return this.getConfig()
   }
 
-  handlePointerEvent(phase: GesturePointerPhase): void {
+  handlePointerEvent(phase: GesturePointerPhase, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+
     if (!this.config.enabled) {
-      if (this.recognizer.isTracking()) {
-        this.cancelActiveGesture()
+      if (ctx.recognizer.isTracking()) {
+        this.cancelActiveGesture(ctx.runtimeId)
       }
       return
     }
 
     if (phase === 'cancel') {
-      this.cancelActiveGesture()
+      this.cancelActiveGesture(ctx.runtimeId)
       return
     }
 
     const cursor = screen.getCursorScreenPoint()
 
     if (phase === 'down') {
-      this.suppressContextMenuUntil = 0
-      this.activeBounds = this.handlers.getOverlayBounds()
-      this.recognizer.start(cursor)
+      ctx.suppressContextMenuUntil = 0
+      ctx.activeBounds = ctx.handlers.getOverlayBounds()
+      ctx.recognizer.start(cursor)
       return
     }
 
     if (phase === 'move') {
-      if (!this.recognizer.isTracking()) return
-      const res = this.recognizer.move(cursor)
+      if (!ctx.recognizer.isTracking()) return
+      const res = ctx.recognizer.move(cursor)
       if (!res.active) return
 
-      this.suppressContextMenuUntil = Date.now() + 600
-      this.renderOverlay(res.pattern, res.points)
+      ctx.suppressContextMenuUntil = Date.now() + 600
+      this.renderOverlay(ctx, res.pattern, res.points)
       return
     }
 
     if (phase === 'up') {
-      if (!this.recognizer.isTracking()) return
-      this.finishGestureAt(cursor)
+      if (!ctx.recognizer.isTracking()) return
+      this.finishGestureAt(ctx, cursor)
     }
   }
 
-  shouldSuppressContextMenu(): boolean {
-    if (!this.config.enabled) {
+  shouldSuppressContextMenu(runtimeId?: string): boolean {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx || !this.config.enabled) {
       return false
     }
 
-    if (this.recognizer.isTracking()) {
+    if (ctx.recognizer.isTracking()) {
       const cursor = screen.getCursorScreenPoint()
-      const res = this.recognizer.move(cursor)
+      const res = ctx.recognizer.move(cursor)
       if (res.active) {
-        this.finishGestureAt(cursor)
-        this.suppressContextMenuUntil = 0
+        this.finishGestureAt(ctx, cursor)
+        ctx.suppressContextMenuUntil = 0
         return true
       }
-      this.cancelActiveGesture()
+      this.cancelActiveGesture(ctx.runtimeId)
       return false
     }
 
-    if (Date.now() <= this.suppressContextMenuUntil) {
-      this.suppressContextMenuUntil = 0
+    if (Date.now() <= ctx.suppressContextMenuUntil) {
+      ctx.suppressContextMenuUntil = 0
       return true
     }
     return false
   }
 
-  cancelActiveGesture(): void {
-    this.recognizer.reset()
-    this.activeBounds = null
-    this.suppressContextMenuUntil = 0
-    this.overlay.hideImmediate()
+  cancelActiveGesture(runtimeId?: string): void {
+    const targets = runtimeId
+      ? [this.runtimes.get(runtimeId)].filter((c): c is RuntimeGestureContext => Boolean(c))
+      : Array.from(this.runtimes.values())
+    for (const ctx of targets) {
+      ctx.recognizer.reset()
+      ctx.activeBounds = null
+      ctx.suppressContextMenuUntil = 0
+      ctx.overlay.hideImmediate()
+    }
   }
 
-  private finishGestureAt(cursor: GesturePoint): void {
-    const res = this.recognizer.finish(cursor)
-    const frameForFade = this.buildOverlayFrame(res.pattern, res.points)
-    this.activeBounds = null
+  private finishGestureAt(ctx: RuntimeGestureContext, cursor: GesturePoint): void {
+    const res = ctx.recognizer.finish(cursor)
+    const frameForFade = this.buildOverlayFrame(ctx, res.pattern, res.points)
+    ctx.activeBounds = null
 
     if (!res.active) {
-      this.overlay.hideImmediate()
+      ctx.overlay.hideImmediate()
       return
     }
 
-    this.suppressContextMenuUntil = Date.now() + 450
+    ctx.suppressContextMenuUntil = Date.now() + 450
     if (this.config.showTrail || this.config.showHint) {
-      this.overlay.fadeOut(frameForFade)
+      ctx.overlay.fadeOut(frameForFade)
     } else {
-      this.overlay.hideImmediate()
+      ctx.overlay.hideImmediate()
     }
 
     const meta = resolveGestureAction(this.config.bindings, res.pattern)
     if (meta) {
-      this.executeAction(meta.id, meta.url)
+      this.executeAction(ctx, meta.id, meta.url)
     }
   }
 
-  private renderOverlay(pattern: string, screenPoints: readonly GesturePoint[]): void {
-    const bounds = this.activeBounds ?? this.handlers.getOverlayBounds()
+  private renderOverlay(
+    ctx: RuntimeGestureContext,
+    pattern: string,
+    screenPoints: readonly GesturePoint[],
+  ): void {
+    const bounds = ctx.activeBounds ?? ctx.handlers.getOverlayBounds()
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
-    this.activeBounds = bounds
+    ctx.activeBounds = bounds
 
     if (!this.config.showTrail && !this.config.showHint) {
       return
     }
 
-    const frame = this.buildOverlayFrame(pattern, screenPoints, bounds)
-    this.overlay.showFrame(bounds, frame)
+    const frame = this.buildOverlayFrame(ctx, pattern, screenPoints, bounds)
+    ctx.overlay.showFrame(bounds, frame)
   }
 
   private buildOverlayFrame(
+    ctx: RuntimeGestureContext,
     pattern: string,
     screenPoints: readonly GesturePoint[],
     boundsOverride?: Rectangle | null,
   ): GestureOverlayFrame {
-    const bounds = boundsOverride ?? this.activeBounds ?? { x: 0, y: 0, width: 0, height: 0 }
+    const bounds = boundsOverride ?? ctx.activeBounds ?? { x: 0, y: 0, width: 0, height: 0 }
     const localPoints = screenPoints.map((p) => ({
       x: Math.max(0, Math.min(bounds.width, p.x - bounds.x)),
       y: Math.max(0, Math.min(bounds.height, p.y - bounds.y)),
@@ -245,16 +311,20 @@ export class GestureManager {
     }
   }
 
-  private executeAction(actionId: GestureActionId, url?: string): void {
+  private executeAction(
+    ctx: RuntimeGestureContext,
+    actionId: GestureActionId,
+    url?: string,
+  ): void {
     switch (actionId) {
       case 'goBack':
-        this.handlers.goBack()
+        ctx.handlers.goBack()
         break
       case 'goForward':
-        this.handlers.goForward()
+        ctx.handlers.goForward()
         break
       case 'reload':
-        this.handlers.reload()
+        ctx.handlers.reload()
         break
       case 'navHome':
       case 'navAssist':
@@ -262,22 +332,28 @@ export class GestureManager {
       case 'navCoop':
       case 'navList':
       case 'navCustom':
-        if (url) this.handlers.navigate(url)
+        if (url) ctx.handlers.navigate(url)
         break
       case 'toggleMute':
-        this.handlers.toggleMute()
+        ctx.handlers.toggleMute()
         break
       case 'toggleRightCollapse':
-        this.handlers.toggleRightCollapse()
+        ctx.handlers.toggleRightCollapse()
         break
       case 'toggleMobageBar':
-        this.handlers.toggleMobageBar()
+        ctx.handlers.toggleMobageBar()
         break
       case 'toggleGbfSubmenu':
-        this.handlers.toggleGbfSubmenu()
+        ctx.handlers.toggleGbfSubmenu()
+        break
+      case 'toggleAlwaysOnTop':
+        ctx.handlers.toggleAlwaysOnTop?.()
         break
       case 'openTarouWindowPanel':
-        this.handlers.openTarouWindowPanel()
+        ctx.handlers.openTarouWindowPanel()
+        break
+      case 'openCompanionWindow':
+        ctx.handlers.openCompanionWindow?.()
         break
       case 'none':
       default:

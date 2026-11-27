@@ -17,6 +17,7 @@ const store = useShellStore()
 
 const PRESET_COLORS = ['#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24', '#f87171']
 
+// Mouse Gestures state
 const newPattern = ref('')
 const newAction = ref<GestureActionId>('navCustom')
 const newCustomUrl = ref('')
@@ -33,8 +34,8 @@ const config = computed(() => store.gestureConfig)
 const existingBindingForNew = computed(() =>
   config.value.bindings.find((b) => b.pattern === newPattern.value),
 )
-const newCustomUrlValid = computed(() =>
-  newAction.value !== 'navCustom' || Boolean(sanitizeCustomUrl(newCustomUrl.value)),
+const newCustomUrlValid = computed(
+  () => newAction.value !== 'navCustom' || Boolean(sanitizeCustomUrl(newCustomUrl.value)),
 )
 const canSaveNew = computed(() => Boolean(newPattern.value) && newCustomUrlValid.value)
 
@@ -258,7 +259,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="h-full flex flex-col gap-3 p-3 overflow-y-auto text-xs">
-    <!-- General & Visual Options -->
+    <!-- General & Visual Options (Mouse Gestures) -->
     <section class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 flex flex-col gap-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 font-semibold text-slate-100">

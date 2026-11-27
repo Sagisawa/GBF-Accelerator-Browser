@@ -26,7 +26,35 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_GBF_SUBMENU: 'layout:toggleGbfSubmenu',
   LAYOUT_SET_TAROU_MANAGE: 'layout:setTarouManage',
   LAYOUT_SET_SKIP_RAID_ANIM_CSS: 'layout:setSkipRaidAnimCss',
+  LAYOUT_SET_GAME_ZOOM: 'layout:setGameZoom',
+  LAYOUT_TOGGLE_ALWAYS_ON_TOP: 'layout:toggleAlwaysOnTop',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
+
+  // Companion Window
+  COMPANION_OPEN_URL: 'companion:openUrl',
+  COMPANION_CLOSE_ALL: 'companion:closeAll',
+
+  // App Settings, Onboarding & Global Boss Key
+  APP_GET_SETTINGS: 'app:getSettings',
+  APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',
+  APP_UPDATE_BOSS_KEY: 'app:updateBossKey',
+  APP_SETTINGS_CHANGED: 'app:settingsChanged',
+
+  // Multi-Profile Management
+  PROFILE_LIST: 'profile:list',
+  PROFILE_CREATE: 'profile:create',
+  PROFILE_RENAME: 'profile:rename',
+  PROFILE_DELETE: 'profile:delete',
+  PROFILE_OPEN: 'profile:open',
+  PROFILE_SWITCH: 'profile:switch',
+  PROFILE_LIST_CHANGED: 'profile:listChanged',
+
+  // Unified Window Docking
+  DOCK_GET_STATE: 'dock:getState',
+  DOCK_SET_TAROU_POPUP_MODE: 'dock:setTarouPopupMode',
+  DOCK_SET_PROFILE_WINDOW_MODE: 'dock:setProfileWindowMode',
+  DOCK_SET_COMPANION_MODE: 'dock:setCompanionMode',
+  DOCK_STATE_CHANGED: 'dock:stateChanged',
 
   // Tarou Extension Compatibility Host
   TAROU_GET_STATUS: 'tarou:getStatus',

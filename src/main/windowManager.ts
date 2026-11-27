@@ -12,11 +12,28 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import type { ActiveRightTab, GamePageMetrics, LayoutState } from '@shared/types'
+import type {
+  ActiveRightTab,
+  GameLoadError,
+  GamePageMetrics,
+  LayoutState,
+  PersistedWindowBounds,
+  ProfileInfo,
+} from '@shared/types'
+import {
+  clampGameZoomFactor,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_PROFILE_PARTITION,
+} from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { AppSettingsManager } from './appSettingsManager'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
+  clampWindowBoundsToWorkArea,
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
@@ -42,6 +59,46 @@ interface PersistedLayout {
   activeTab: ActiveRightTab
   rightCollapsed: boolean
   skipRaidAnimCss?: boolean
+  windowBounds?: PersistedWindowBounds
+  gameZoomFactor?: number
+  alwaysOnTop?: boolean
+}
+
+export interface WindowManagerOptions {
+  userDataDir?: string
+  profileDataDir?: string
+  preloadDir: string
+  rendererDir: string
+  profile?: ProfileInfo
+  partition?: string
+  appSettingsManager?: AppSettingsManager
+  onCompanionOpenRequested?: (url?: string) => void
+  onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+}
+
+function sanitizePersistedWindowBounds(raw: unknown): PersistedWindowBounds | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  if (
+    typeof obj.x !== 'number' ||
+    !Number.isFinite(obj.x) ||
+    typeof obj.y !== 'number' ||
+    !Number.isFinite(obj.y) ||
+    typeof obj.width !== 'number' ||
+    !Number.isFinite(obj.width) ||
+    typeof obj.height !== 'number' ||
+    !Number.isFinite(obj.height)
+  ) {
+    return undefined
+  }
+  if (obj.width < 200 || obj.height < 200) return undefined
+  return {
+    x: Math.round(obj.x),
+    y: Math.round(obj.y),
+    width: Math.round(obj.width),
+    height: Math.round(obj.height),
+    isMaximized: Boolean(obj.isMaximized),
+  }
 }
 
 export class WindowManager {
@@ -52,11 +109,14 @@ export class WindowManager {
   private topToolbarView: WebContentsView | null = null
   private topToolbarVisible = false
   private topToolbarWatchTimer: NodeJS.Timeout | null = null
+  private readonly profileDataDir: string
   private readonly layoutPath: string
   private readonly preloadDir: string
   private readonly rendererDir: string
+  private readonly partition: string
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
 
+  private profile: ProfileInfo
   private rightWidth = 400
   private activeTab: ActiveRightTab = 'tarou'
   private rightCollapsed = false
@@ -68,7 +128,11 @@ export class WindowManager {
   private lastGameBounds: Rectangle | null = null
   private isProgrammaticResize = false
   private resizeSettleTimer: NodeJS.Timeout | null = null
+  private boundsSaveTimer: NodeJS.Timeout | null = null
+  private isClosing = false
   private isDragging = false
+  private onboardingActive = false
+  private gameLoadError: GameLoadError | null = null
   private isMuted = false
   private isDevToolsOpen = false
   private currentUrl = DEFAULT_GAME_URL
@@ -77,6 +141,12 @@ export class WindowManager {
   private tarouSidePanelUrl: string | null = null
   private sidePanelSession: Session | null = null
   private tarouContextMenuItems: TarouContextMenuItem[] = []
+  private persistedWindowBounds: PersistedWindowBounds | undefined
+  private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
+  private alwaysOnTop = false
+  private wasVisibleBeforeBossKey = false
+  private wasMinimizedBeforeBossKey = false
+  private wasMutedBeforeBossKey = false
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onBeforeSidePanelExpand?: () => void
   private onShouldSuppressContextMenu?: () => boolean
@@ -89,11 +159,29 @@ export class WindowManager {
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
   ) => void
+  private onCompanionOpenRequested?: (url?: string) => void
+  private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
 
-  constructor(options: { userDataDir: string; preloadDir: string; rendererDir: string }) {
-    this.layoutPath = path.join(options.userDataDir, 'layout.json')
+  constructor(options: WindowManagerOptions) {
+    this.profileDataDir = options.profileDataDir ?? options.userDataDir ?? ''
+    this.layoutPath = path.join(this.profileDataDir, 'layout.json')
     this.preloadDir = options.preloadDir
     this.rendererDir = options.rendererDir
+    this.profile = options.profile ?? {
+      id: DEFAULT_PROFILE_ID,
+      name: DEFAULT_PROFILE_NAME,
+      partition: DEFAULT_PROFILE_PARTITION,
+      color: DEFAULT_PROFILE_COLOR,
+      isDefault: true,
+      isRunning: true,
+      createdAt: 0,
+    }
+    this.partition = options.partition ?? this.profile.partition ?? GAME_PARTITION
+    this.onboardingActive = options.appSettingsManager
+      ? !options.appSettingsManager.getSettings().onboardingCompleted
+      : false
+    this.onCompanionOpenRequested = options.onCompanionOpenRequested
+    this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.loadPersistedLayout()
   }
 
@@ -135,8 +223,30 @@ export class WindowManager {
     this.onContextMenuAction = cb
   }
 
+  setOnCompanionOpenRequested(cb: (url?: string) => void): void {
+    this.onCompanionOpenRequested = cb
+  }
+
+  setOnAlwaysOnTopChanged(cb: (alwaysOnTop: boolean) => void): void {
+    this.onAlwaysOnTopChanged = cb
+  }
+
   setTarouContextMenuItems(items: TarouContextMenuItem[]): void {
     this.tarouContextMenuItems = items
+  }
+
+  private buildWindowTitle(): string {
+    return this.profile.isDefault
+      ? 'GBF Dedicated Browser'
+      : `GBF Dedicated Browser · ${this.profile.name}`
+  }
+
+  setProfile(profile: ProfileInfo): void {
+    this.profile = { ...profile }
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.setTitle(this.buildWindowTitle())
+    }
+    this.emitLayoutState()
   }
 
   private loadPersistedLayout(): void {
@@ -161,6 +271,9 @@ export class WindowManager {
         if (typeof data.skipRaidAnimCss === 'boolean') {
           void this.raidNoAnimCtrl.setEnabled(data.skipRaidAnimCss, null)
         }
+        this.persistedWindowBounds = sanitizePersistedWindowBounds(data.windowBounds)
+        this.gameZoomFactor = clampGameZoomFactor(data.gameZoomFactor)
+        this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
       }
     } catch {
       // Ignore corrupt layout file
@@ -169,16 +282,67 @@ export class WindowManager {
 
   private savePersistedLayout(): void {
     try {
+      fs.mkdirSync(this.profileDataDir, { recursive: true })
       const payload: PersistedLayout = {
         rightWidth: this.rightWidth,
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
         skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
+        gameZoomFactor: this.gameZoomFactor,
+        alwaysOnTop: this.alwaysOnTop,
+        ...(this.persistedWindowBounds ? { windowBounds: this.persistedWindowBounds } : {}),
       }
       fs.writeFileSync(this.layoutPath, JSON.stringify(payload, null, 2), 'utf8')
     } catch {
       // Ignore write error
     }
+  }
+
+  private captureCurrentWindowBounds(saveNow = false): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isProgrammaticResize) {
+      return
+    }
+    if (this.mainWindow.isMinimized() || this.mainWindow.isFullScreen()) {
+      return
+    }
+    if (this.mainWindow.isMaximized()) {
+      this.persistedWindowBounds = {
+        ...(this.persistedWindowBounds ?? this.mainWindow.getBounds()),
+        isMaximized: true,
+      }
+    } else {
+      const b = this.mainWindow.getBounds()
+      this.persistedWindowBounds = {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        isMaximized: false,
+      }
+    }
+    if (saveNow) {
+      this.savePersistedLayout()
+    }
+  }
+
+  private scheduleBoundsPersist(): void {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.isProgrammaticResize ||
+      this.mainWindow.isMaximized() ||
+      this.mainWindow.isMinimized() ||
+      this.mainWindow.isFullScreen()
+    ) {
+      return
+    }
+    if (this.boundsSaveTimer) {
+      clearTimeout(this.boundsSaveTimer)
+    }
+    this.boundsSaveTimer = setTimeout(() => {
+      this.boundsSaveTimer = null
+      this.captureCurrentWindowBounds(true)
+    }, 250)
   }
 
   getMainWindow(): BrowserWindow | null {
@@ -187,6 +351,36 @@ export class WindowManager {
 
   getGameView(): WebContentsView | null {
     return this.gameView
+  }
+
+  getTopToolbarWebContents(): WebContents | null {
+    const wc = this.topToolbarView?.webContents
+    return wc && !wc.isDestroyed() ? wc : null
+  }
+
+  getTarouSidePanelWebContents(): WebContents | null {
+    const wc = this.tarouSidePanelView?.webContents
+    return wc && !wc.isDestroyed() ? wc : null
+  }
+
+  ownsWebContents(wc: WebContents): boolean {
+    if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents === wc) {
+      return true
+    }
+    if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed() && this.topToolbarView.webContents === wc) {
+      return true
+    }
+    if (this.gameView && !this.gameView.webContents.isDestroyed() && this.gameView.webContents === wc) {
+      return true
+    }
+    if (
+      this.tarouSidePanelView &&
+      !this.tarouSidePanelView.webContents.isDestroyed() &&
+      this.tarouSidePanelView.webContents === wc
+    ) {
+      return true
+    }
+    return false
   }
 
   getAliveGameWebContents(): WebContents | null {
@@ -208,7 +402,12 @@ export class WindowManager {
   }
 
   getGameClipScreenBounds(): Rectangle | null {
-    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.mainWindow.isMinimized()) {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      !this.mainWindow.isVisible()
+    ) {
       return null
     }
     const contentBounds = this.mainWindow.getContentBounds()
@@ -231,7 +430,9 @@ export class WindowManager {
       this.mainWindow.isMinimized() ||
       !this.mainWindow.isVisible() ||
       !this.mainWindow.isFocused() ||
-      this.isDragging
+      this.isDragging ||
+      this.onboardingActive ||
+      this.gameLoadError !== null
     ) {
       return false
     }
@@ -287,6 +488,12 @@ export class WindowManager {
       currentUrl: this.currentUrl,
       tarouManageOpen: this.tarouManageOpen,
       skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
+      gameZoomFactor: this.gameZoomFactor,
+      alwaysOnTop: this.alwaysOnTop,
+      profileId: this.profile.id,
+      profileName: this.profile.name,
+      profileColor: this.profile.color,
+      gameLoadError: this.gameLoadError ? { ...this.gameLoadError } : null,
     }
   }
 
@@ -297,6 +504,141 @@ export class WindowManager {
     }
     if (this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
       this.topToolbarView.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
+    }
+  }
+
+  syncOverlaysAlwaysOnTop(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    for (const child of this.mainWindow.getChildWindows()) {
+      if (!child.isDestroyed()) {
+        child.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+      }
+    }
+  }
+
+  setOnboardingActive(active: boolean): void {
+    const next = Boolean(active)
+    if (this.onboardingActive === next) return
+    this.onboardingActive = next
+    if (next) {
+      this.onGestureCancel?.()
+      this.hideTopToolbar()
+    }
+    this.syncCenterSlotVisibility()
+    if (!next) {
+      this.updateViewBounds()
+    }
+    this.onOverlayBoundsChanged?.()
+  }
+
+  setGameZoomFactor(rawZoom: number): LayoutState {
+    const next = clampGameZoomFactor(rawZoom)
+    this.gameZoomFactor = next
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      wc.setZoomFactor(next)
+    }
+    this.savePersistedLayout()
+    this.syncWindowToLayout()
+    this.emitLayoutState()
+    this.onOverlayBoundsChanged?.()
+    return this.getLayoutState()
+  }
+
+  toggleAlwaysOnTop(): LayoutState {
+    this.alwaysOnTop = !this.alwaysOnTop
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+    }
+    this.syncOverlaysAlwaysOnTop()
+    this.onAlwaysOnTopChanged?.(this.alwaysOnTop)
+    this.savePersistedLayout()
+    this.emitLayoutState()
+    return this.getLayoutState()
+  }
+
+  hideForBossKey(muteOnHide = true): void {
+    this.wasVisibleBeforeBossKey = Boolean(
+      this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible(),
+    )
+    this.wasMinimizedBeforeBossKey = Boolean(
+      this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isMinimized(),
+    )
+    const wc = this.getAliveGameWebContents()
+    this.wasMutedBeforeBossKey = wc ? wc.isAudioMuted() : this.isMuted
+
+    if (muteOnHide) {
+      this.isMuted = true
+      if (wc) wc.setAudioMuted(true)
+      const sideWc = this.getTarouSidePanelWebContents()
+      if (sideWc) sideWc.setAudioMuted(true)
+      this.emitLayoutState()
+    }
+
+    this.onGestureCancel?.()
+    this.hideTopToolbar()
+    if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
+      this.mainWindow.hide()
+    }
+    this.onOverlayBoundsChanged?.()
+  }
+
+  restoreFromBossKey(): void {
+    this.isMuted = this.wasMutedBeforeBossKey
+    const wc = this.getAliveGameWebContents()
+    if (wc) wc.setAudioMuted(this.wasMutedBeforeBossKey)
+    const sideWc = this.getTarouSidePanelWebContents()
+    if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey)
+    this.emitLayoutState()
+
+    if (this.mainWindow && !this.mainWindow.isDestroyed() && this.wasVisibleBeforeBossKey) {
+      if (this.wasMinimizedBeforeBossKey) {
+        this.mainWindow.showInactive()
+      } else {
+        this.mainWindow.show()
+      }
+      if (this.alwaysOnTop) {
+        this.mainWindow.setAlwaysOnTop(true, 'floating')
+        this.syncOverlaysAlwaysOnTop()
+      }
+    }
+    this.wasVisibleBeforeBossKey = false
+    this.wasMinimizedBeforeBossKey = false
+    this.updateViewBounds()
+  }
+
+  private syncCenterSlotVisibility(): void {
+    const hideCenter = this.isDragging || this.onboardingActive || this.gameLoadError !== null
+    if (this.gameClipView) {
+      this.gameClipView.setVisible(!hideCenter)
+    }
+    if (this.gameView && this.getAliveGameWebContents()) {
+      this.gameView.setVisible(!hideCenter)
+    }
+    if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
+      this.tarouSidePanelView.setVisible(
+        !this.isDragging &&
+          !this.onboardingActive &&
+          !this.tarouManageOpen &&
+          !this.rightCollapsed &&
+          this.activeTab === 'tarou' &&
+          Boolean(this.tarouSidePanelUrl),
+      )
+    }
+  }
+
+  dispose(): void {
+    if (this.topToolbarWatchTimer) {
+      clearInterval(this.topToolbarWatchTimer)
+      this.topToolbarWatchTimer = null
+    }
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+      this.resizeSettleTimer = null
+    }
+    if (this.boundsSaveTimer) {
+      clearTimeout(this.boundsSaveTimer)
+      this.boundsSaveTimer = null
     }
   }
 
@@ -314,6 +656,7 @@ export class WindowManager {
       this.mainWindow.isDestroyed() ||
       this.mainWindow.isMinimized() ||
       this.isDragging ||
+      this.onboardingActive ||
       this.isGestureActiveCb?.()
     ) {
       return
@@ -431,14 +774,33 @@ export class WindowManager {
       DEFAULT_GAME_COLUMN_ESTIMATE +
       (this.rightCollapsed ? 0 : SPLITTER_WIDTH + this.rightWidth)
 
+    const savedBounds = this.persistedWindowBounds
+    const restoredBounds = savedBounds
+      ? clampWindowBoundsToWorkArea(
+          savedBounds,
+          screen.getDisplayMatching(savedBounds).workArea,
+          { width: 420, height: 640 },
+        )
+      : null
+
     const mainWindow = new BrowserWindow({
-      width: initialContentWidth,
-      height: 920,
-      useContentSize: true,
+      ...(restoredBounds
+        ? {
+            x: restoredBounds.x,
+            y: restoredBounds.y,
+            width: restoredBounds.width,
+            height: restoredBounds.height,
+            useContentSize: false,
+          }
+        : {
+            width: initialContentWidth,
+            height: 920,
+            useContentSize: true,
+          }),
       minWidth: 420,
       minHeight: 640,
       backgroundColor: '#0b0f17',
-      title: 'GBF Dedicated Browser',
+      title: this.buildWindowTitle(),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(this.preloadDir, 'shellPreload.js'),
@@ -450,13 +812,41 @@ export class WindowManager {
 
     this.mainWindow = mainWindow
 
-    mainWindow.on('resize', () => this.handleWindowResize())
-    mainWindow.on('move', () => this.onOverlayBoundsChanged?.())
-    mainWindow.on('maximize', () => this.updateViewBounds())
-    mainWindow.on('unmaximize', () => this.syncWindowToLayout())
+    if (savedBounds?.isMaximized) {
+      mainWindow.maximize()
+    }
+    if (this.alwaysOnTop) {
+      mainWindow.setAlwaysOnTop(true, 'floating')
+    }
+
+    mainWindow.on('resize', () => {
+      this.handleWindowResize()
+      this.scheduleBoundsPersist()
+    })
+    mainWindow.on('move', () => {
+      this.onOverlayBoundsChanged?.()
+      this.scheduleBoundsPersist()
+    })
+    mainWindow.on('maximize', () => {
+      this.captureCurrentWindowBounds(true)
+      this.updateViewBounds()
+    })
+    mainWindow.on('unmaximize', () => {
+      this.captureCurrentWindowBounds(true)
+      this.syncWindowToLayout()
+    })
     mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('focus', () => this.onOverlayBoundsChanged?.())
+    mainWindow.on('always-on-top-changed', (_e, isOnTop) => {
+      if (this.alwaysOnTop !== isOnTop) {
+        this.alwaysOnTop = isOnTop
+        this.savePersistedLayout()
+        this.emitLayoutState()
+      }
+      this.syncOverlaysAlwaysOnTop()
+      this.onAlwaysOnTopChanged?.(isOnTop)
+    })
     mainWindow.on('minimize', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
@@ -472,14 +862,19 @@ export class WindowManager {
       this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
     })
+    mainWindow.on('close', () => {
+      this.isClosing = true
+      if (this.boundsSaveTimer) {
+        clearTimeout(this.boundsSaveTimer)
+        this.boundsSaveTimer = null
+      }
+      this.captureCurrentWindowBounds(true)
+    })
     mainWindow.on('closed', () => {
       this.onGestureCancel?.()
       this.hideTopToolbar()
       this.onOverlayBoundsChanged?.()
-      if (this.resizeSettleTimer) {
-        clearTimeout(this.resizeSettleTimer)
-        this.resizeSettleTimer = null
-      }
+      this.dispose()
     })
 
     mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -499,6 +894,7 @@ export class WindowManager {
 
     const gameView = this.mountGameView(DEFAULT_GAME_URL)
     this.mountTopToolbarView()
+    this.syncCenterSlotVisibility()
     return { mainWindow, gameView }
   }
 
@@ -688,7 +1084,7 @@ export class WindowManager {
 
     const gameView = new WebContentsView({
       webPreferences: {
-        partition: GAME_PARTITION,
+        partition: this.partition,
         preload: path.join(this.preloadDir, 'gamePreload.js'),
         contextIsolation: true,
         nodeIntegration: false,
@@ -705,18 +1101,40 @@ export class WindowManager {
 
     const wc = gameView.webContents
     wc.setAudioMuted(this.isMuted)
+    wc.setZoomFactor(this.gameZoomFactor)
     this.configureWindowOpenHandler(wc)
     this.attachTopHoverListener(wc)
     this.ensureTopToolbarZOrder()
 
     wc.on('before-input-event', (event, input) => {
+      if (this.handleGameZoomKeyInput(input)) {
+        event.preventDefault()
+        return
+      }
       if (this.onBeforeInputEvent?.(input, 'game')) {
         event.preventDefault()
       }
     })
 
+    wc.on('input-event', (event, inputEvent) => {
+      if (inputEvent.type !== 'mouseWheel') return
+      const mods = inputEvent.modifiers ?? []
+      const hasCtrl = mods.includes('control') || mods.includes('ctrl') || mods.includes('meta')
+      if (!hasCtrl || mods.includes('alt')) return
+      const wheel = inputEvent as Electron.MouseWheelInputEvent
+      if (typeof wheel.deltaY === 'number' && wheel.deltaY !== 0) {
+        event.preventDefault()
+        this.setGameZoomFactor(this.gameZoomFactor + (wheel.deltaY > 0 ? 0.1 : -0.1))
+      }
+    })
+
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      if (this.gameLoadError) {
+        this.gameLoadError = null
+        this.syncCenterSlotVisibility()
+        this.emitLayoutState()
+      }
       this.raidNoAnimCtrl.onMainFrameNavigationStart()
       this.onGestureCancel?.()
       this.onGameInputFocusReset?.()
@@ -742,7 +1160,34 @@ export class WindowManager {
       this.emitLayoutState()
     })
     wc.on('dom-ready', () => {
-      void this.raidNoAnimCtrl.sync(wc)
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(this.gameZoomFactor)
+        void this.raidNoAnimCtrl.sync(wc)
+      }
+    })
+    wc.on('did-finish-load', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(this.gameZoomFactor)
+      }
+      if (this.gameLoadError) {
+        this.gameLoadError = null
+        this.syncCenterSlotVisibility()
+        this.onOverlayBoundsChanged?.()
+        this.emitLayoutState()
+      }
+    })
+    wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return
+      this.gameLoadError = {
+        errorCode,
+        errorDescription: errorDescription || '页面加载失败',
+        validatedUrl: validatedURL || this.currentUrl,
+        isMainFrame: true,
+        timestamp: Date.now(),
+      }
+      this.syncCenterSlotVisibility()
+      this.onOverlayBoundsChanged?.()
+      this.emitLayoutState()
     })
     wc.on('page-title-updated', (_e, title) => {
       if (title) this.currentTitle = title
@@ -789,8 +1234,22 @@ export class WindowManager {
         const linkUrl = params.linkURL
         template.push(
           {
+            label: '在贴边伴随窗中打开链接',
+            enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onCompanionOpenRequested),
+            click: () => this.onCompanionOpenRequested?.(linkUrl),
+          },
+          {
             label: '复制链接地址',
             click: () => clipboard.writeText(linkUrl),
+          },
+          { type: 'separator' },
+        )
+      } else if (this.onCompanionOpenRequested) {
+        const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
+        template.push(
+          {
+            label: '打开同账号贴边伴随窗',
+            click: () => this.onCompanionOpenRequested?.(pageUrl),
           },
           { type: 'separator' },
         )
@@ -861,7 +1320,7 @@ export class WindowManager {
     })
 
     wc.on('destroyed', () => {
-      if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+      if (this.isClosing || !this.mainWindow || this.mainWindow.isDestroyed()) return
       if (this.gameView === gameView) {
         try {
           this.gameClipView?.removeChildView(gameView)
@@ -898,6 +1357,24 @@ export class WindowManager {
     return newView.webContents
   }
 
+  private handleGameZoomKeyInput(input: Electron.Input): boolean {
+    if (input.type !== 'keyDown') return false
+    if (!(input.control || input.meta) || input.alt) return false
+    if (input.key === '=' || input.key === '+') {
+      this.setGameZoomFactor(this.gameZoomFactor + 0.1)
+      return true
+    }
+    if (input.key === '-' || input.key === '_') {
+      this.setGameZoomFactor(this.gameZoomFactor - 0.1)
+      return true
+    }
+    if (input.key === '0') {
+      this.setGameZoomFactor(DEFAULT_GAME_ZOOM_FACTOR)
+      return true
+    }
+    return false
+  }
+
   setRightWidth(width: number): LayoutState {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return this.getLayoutState()
@@ -915,21 +1392,7 @@ export class WindowManager {
       this.onGestureCancel?.()
       this.hideTopToolbar()
     }
-    if (this.gameClipView) {
-      this.gameClipView.setVisible(!dragging)
-    }
-    if (this.gameView && this.getAliveGameWebContents()) {
-      this.gameView.setVisible(!dragging)
-    }
-    if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
-      this.tarouSidePanelView.setVisible(
-        !dragging &&
-          !this.tarouManageOpen &&
-          !this.rightCollapsed &&
-          this.activeTab === 'tarou' &&
-          Boolean(this.tarouSidePanelUrl),
-      )
-    }
+    this.syncCenterSlotVisibility()
     if (!dragging) {
       this.syncWindowToLayout()
     }
@@ -1002,6 +1465,11 @@ export class WindowManager {
     if (!url.startsWith('https://') && !url.startsWith('http://')) {
       return
     }
+    if (this.gameLoadError) {
+      this.gameLoadError = null
+      this.syncCenterSlotVisibility()
+      this.emitLayoutState()
+    }
     const wc = this.getAliveGameWebContents()
     if (!wc) {
       this.ensureGameView(url)
@@ -1040,7 +1508,7 @@ export class WindowManager {
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
       webPreferences: {
-        partition: GAME_PARTITION,
+        partition: this.partition,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -1052,6 +1520,11 @@ export class WindowManager {
   }
 
   reload(): void {
+    if (this.gameLoadError) {
+      this.gameLoadError = null
+      this.syncCenterSlotVisibility()
+      this.emitLayoutState()
+    }
     const wc = this.getAliveGameWebContents()
     if (!wc) {
       this.ensureGameView(this.currentUrl || DEFAULT_GAME_URL)
@@ -1113,6 +1586,7 @@ export class WindowManager {
         minCenterWidth: MIN_CENTER_WIDTH,
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
+        webZoomFactor: this.gameZoomFactor,
         metrics: this.gameMetrics,
       })
       const draggedRight = contentWidth - LEFT_SIDEBAR_WIDTH - layout.desiredClipWidth - SPLITTER_WIDTH
@@ -1173,6 +1647,7 @@ export class WindowManager {
         splitterWidth: SPLITTER_WIDTH,
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
+        webZoomFactor: this.gameZoomFactor,
         metrics: this.gameMetrics,
       })
 
@@ -1193,6 +1668,7 @@ export class WindowManager {
         })
         setImmediate(() => {
           this.isProgrammaticResize = false
+          this.captureCurrentWindowBounds(true)
         })
       }
     }
@@ -1220,6 +1696,7 @@ export class WindowManager {
       minCenterWidth: MIN_CENTER_WIDTH,
       mobageBarVisible: this.mobageBarVisible,
       gbfSubmenuVisible: this.gbfSubmenuVisible,
+      webZoomFactor: this.gameZoomFactor,
       metrics: this.gameMetrics,
     })
 
@@ -1241,6 +1718,7 @@ export class WindowManager {
 
     if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
       const shouldShowSidePanel =
+        !this.onboardingActive &&
         !this.rightCollapsed &&
         !this.tarouManageOpen &&
         this.activeTab === 'tarou' &&
@@ -1258,6 +1736,8 @@ export class WindowManager {
         this.tarouSidePanelView.setVisible(false)
       }
     }
+
+    this.syncCenterSlotVisibility()
 
     if (this.topToolbarVisible && this.topToolbarView && !this.topToolbarView.webContents.isDestroyed()) {
       this.topToolbarView.setBounds({

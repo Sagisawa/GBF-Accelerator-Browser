@@ -1,0 +1,318 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { globalShortcut } from 'electron'
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_BOSS_KEY_CONFIG,
+  type AppSettings,
+  type BossKeyConfig,
+} from '@shared/types'
+
+export interface GlobalShortcutAdapter {
+  register(accelerator: string, callback: () => void): boolean
+  unregister(accelerator: string): void
+  unregisterAll(): void
+}
+
+const DEFAULT_SHORTCUT_ADAPTER: GlobalShortcutAdapter = {
+  register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
+  unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  unregisterAll: () => globalShortcut.unregisterAll(),
+}
+
+interface PersistedAppSettings {
+  onboardingCompleted: boolean
+  bossKey: BossKeyConfig
+}
+
+export function sanitizeBossKeyConfig(raw: unknown): BossKeyConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_BOSS_KEY_CONFIG }
+  }
+  const obj = raw as Record<string, unknown>
+  const rawAccel = typeof obj.accelerator === 'string' ? obj.accelerator.trim() : ''
+  const accelerator =
+    rawAccel.length > 0 && rawAccel.length <= 64 ? rawAccel : DEFAULT_BOSS_KEY_CONFIG.accelerator
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_BOSS_KEY_CONFIG.enabled,
+    accelerator,
+    muteOnHide:
+      typeof obj.muteOnHide === 'boolean' ? obj.muteOnHide : DEFAULT_BOSS_KEY_CONFIG.muteOnHide,
+  }
+}
+
+export function sanitizeAppSettings(raw: unknown): AppSettings {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+    }
+  }
+  const obj = raw as Record<string, unknown>
+  return {
+    onboardingCompleted:
+      typeof obj.onboardingCompleted === 'boolean'
+        ? obj.onboardingCompleted
+        : DEFAULT_APP_SETTINGS.onboardingCompleted,
+    bossKey: sanitizeBossKeyConfig(obj.bossKey),
+    bossKeyRegistered: false,
+    bossKeyError: null,
+  }
+}
+
+export class AppSettingsManager {
+  private readonly userDataDir: string
+  private readonly settingsPath: string
+  private readonly shortcutAdapter: GlobalShortcutAdapter
+  private settings: AppSettings
+  private registeredAccelerator: string | null = null
+  private bossKeyHidden = false
+  private onBossKeyTriggered?: () => void
+  private onSettingsChanged?: (settings: AppSettings) => void
+
+  constructor(options: {
+    userDataDir: string
+    shortcutAdapter?: GlobalShortcutAdapter
+    onBossKeyTriggered?: () => void
+    onSettingsChanged?: (settings: AppSettings) => void
+  }) {
+    this.userDataDir = options.userDataDir
+    this.settingsPath = path.join(options.userDataDir, 'app-settings.json')
+    this.shortcutAdapter = options.shortcutAdapter ?? DEFAULT_SHORTCUT_ADAPTER
+    this.onBossKeyTriggered = options.onBossKeyTriggered
+    this.onSettingsChanged = options.onSettingsChanged
+    this.settings = this.loadInitialSettings()
+  }
+
+  private loadInitialSettings(): AppSettings {
+    if (fs.existsSync(this.settingsPath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8')) as unknown
+        return sanitizeAppSettings(raw)
+      } catch {
+        // Corrupt file falls back cleanly
+      }
+    }
+
+    // Smooth migration for existing users who already have layout.json or tarou-host.json
+    const hasLegacyLayout = fs.existsSync(path.join(this.userDataDir, 'layout.json'))
+    const hasLegacyTarou = fs.existsSync(path.join(this.userDataDir, 'tarou-host.json'))
+    const migrated: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
+      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+      bossKeyRegistered: false,
+      bossKeyError: null,
+    }
+    if (migrated.onboardingCompleted) {
+      this.persist(migrated)
+    }
+    return migrated
+  }
+
+  private persist(target: AppSettings = this.settings): void {
+    try {
+      fs.mkdirSync(this.userDataDir, { recursive: true })
+      const payload: PersistedAppSettings = {
+        onboardingCompleted: target.onboardingCompleted,
+        bossKey: { ...target.bossKey },
+      }
+      fs.writeFileSync(this.settingsPath, JSON.stringify(payload, null, 2), 'utf8')
+    } catch {
+      // Ignore write failure
+    }
+  }
+
+  private cloneSettings(): AppSettings {
+    return {
+      onboardingCompleted: this.settings.onboardingCompleted,
+      bossKey: { ...this.settings.bossKey },
+      bossKeyRegistered: this.settings.bossKeyRegistered,
+      bossKeyError: this.settings.bossKeyError,
+    }
+  }
+
+  private emitChanged(): void {
+    this.onSettingsChanged?.(this.getSettings())
+  }
+
+  setOnBossKeyTriggered(cb: () => void): void {
+    this.onBossKeyTriggered = cb
+  }
+
+  setOnSettingsChanged(cb: (settings: AppSettings) => void): void {
+    this.onSettingsChanged = cb
+  }
+
+  getSettings(): AppSettings {
+    return this.cloneSettings()
+  }
+
+  isBossKeyHidden(): boolean {
+    return this.bossKeyHidden
+  }
+
+  setBossKeyHidden(hidden: boolean): void {
+    this.bossKeyHidden = Boolean(hidden)
+  }
+
+  completeOnboarding(completed = true): AppSettings {
+    const next = Boolean(completed)
+    if (this.settings.onboardingCompleted === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      onboardingCompleted: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  /**
+   * Registers the persisted boss key once Electron `app` is ready.
+   */
+  initBossKey(): AppSettings {
+    if (!this.settings.bossKey.enabled) {
+      this.unregisterCurrentBossKey()
+      this.settings = {
+        ...this.settings,
+        bossKeyRegistered: false,
+        bossKeyError: null,
+      }
+      return this.getSettings()
+    }
+    return this.applyBossKeyConfig(this.settings.bossKey, false)
+  }
+
+  updateBossKey(patch: Partial<BossKeyConfig>): AppSettings {
+    const rawAccel =
+      typeof patch.accelerator === 'string'
+        ? patch.accelerator.trim()
+        : this.settings.bossKey.accelerator
+
+    const nextEnabled =
+      typeof patch.enabled === 'boolean' ? patch.enabled : this.settings.bossKey.enabled
+    const nextMuteOnHide =
+      typeof patch.muteOnHide === 'boolean' ? patch.muteOnHide : this.settings.bossKey.muteOnHide
+
+    if (nextEnabled && (!rawAccel || rawAccel.length > 64)) {
+      this.settings = {
+        ...this.settings,
+        bossKeyRegistered: Boolean(this.registeredAccelerator),
+        bossKeyError: '快捷键不能为空且长度不能超过 64 个字符',
+      }
+      this.emitChanged()
+      return this.getSettings()
+    }
+
+    const nextConfig: BossKeyConfig = {
+      enabled: nextEnabled,
+      accelerator: rawAccel || this.settings.bossKey.accelerator,
+      muteOnHide: nextMuteOnHide,
+    }
+
+    return this.applyBossKeyConfig(nextConfig, true)
+  }
+
+  private unregisterCurrentBossKey(): void {
+    if (!this.registeredAccelerator) return
+    try {
+      this.shortcutAdapter.unregister(this.registeredAccelerator)
+    } catch {
+      // Ignore unregister errors
+    }
+    this.registeredAccelerator = null
+  }
+
+  private tryRegister(accelerator: string): { ok: boolean; error: string | null } {
+    try {
+      const ok = this.shortcutAdapter.register(accelerator, () => {
+        this.onBossKeyTriggered?.()
+      })
+      if (!ok) {
+        return {
+          ok: false,
+          error: `快捷键 "${accelerator}" 注册失败，可能已被其他程序占用`,
+        }
+      }
+      return { ok: true, error: null }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        error: `快捷键 "${accelerator}" 注册失败: ${reason}`,
+      }
+    }
+  }
+
+  private applyBossKeyConfig(nextConfig: BossKeyConfig, persistOnSuccess: boolean): AppSettings {
+    const prevConfig: BossKeyConfig = { ...this.settings.bossKey }
+    const prevRegisteredAccel = this.registeredAccelerator
+
+    this.unregisterCurrentBossKey()
+
+    if (!nextConfig.enabled) {
+      this.settings = {
+        ...this.settings,
+        bossKey: nextConfig,
+        bossKeyRegistered: false,
+        bossKeyError: null,
+      }
+      if (persistOnSuccess) {
+        this.persist()
+      }
+      this.emitChanged()
+      return this.getSettings()
+    }
+
+    const reg = this.tryRegister(nextConfig.accelerator)
+    if (reg.ok) {
+      this.registeredAccelerator = nextConfig.accelerator
+      this.settings = {
+        ...this.settings,
+        bossKey: nextConfig,
+        bossKeyRegistered: true,
+        bossKeyError: null,
+      }
+      if (persistOnSuccess) {
+        this.persist()
+      }
+      this.emitChanged()
+      return this.getSettings()
+    }
+
+    // Roll back to previous active shortcut if registration failed
+    let rolledBackRegistered = false
+    if (prevConfig.enabled && prevRegisteredAccel) {
+      const rollback = this.tryRegister(prevRegisteredAccel)
+      if (rollback.ok) {
+        this.registeredAccelerator = prevRegisteredAccel
+        rolledBackRegistered = true
+      }
+    }
+
+    this.settings = {
+      ...this.settings,
+      bossKey: prevConfig,
+      bossKeyRegistered: rolledBackRegistered,
+      bossKeyError: reg.error,
+    }
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  dispose(): void {
+    this.unregisterCurrentBossKey()
+    try {
+      this.shortcutAdapter.unregisterAll()
+    } catch {
+      // Ignore cleanup error
+    }
+    this.settings = {
+      ...this.settings,
+      bossKeyRegistered: false,
+    }
+  }
+}

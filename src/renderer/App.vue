@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ExternalLink, RefreshCw, Settings } from 'lucide-vue-next'
+import { AlertCircle, ExternalLink, Home, RefreshCw, Settings, Zap } from 'lucide-vue-next'
 import { useShellStore } from './stores/shellStore'
+import OnboardingOverlay from './components/OnboardingOverlay.vue'
 import AcceleratorTab from './views/AcceleratorTab.vue'
 import BookmarksTab from './views/BookmarksTab.vue'
 import ExperimentalTab from './views/ExperimentalTab.vue'
@@ -49,14 +50,78 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="w-full h-full flex bg-[#0b0f17] text-slate-100 overflow-hidden">
-    <!-- Center Slot: Occupied by native WebContentsView; shown only while dragging splitter -->
-    <main class="relative flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px]">
+    <!-- Center Slot: Occupied by native WebContentsView; shown while dragging splitter or load failure -->
+    <main class="relative flex-1 h-full flex items-center justify-center bg-[#080c13] min-w-[320px] p-4">
       <div
         v-if="store.isDraggingSplitter"
         class="text-xs text-slate-400 border border-slate-700/80 bg-slate-900/90 rounded-lg px-4 py-2"
       >
         正在调整侧边栏宽度 ({{ dragWidth }}px)...
       </div>
+
+      <!-- Non-invasive gameLoadError recovery banner -->
+      <div
+        v-else-if="store.layout.gameLoadError"
+        class="w-full max-w-[440px] rounded-xl bg-[#0f1623] border border-rose-500/40 shadow-xl p-4 flex flex-col gap-3 text-xs"
+      >
+        <div class="flex items-start gap-2.5">
+          <AlertCircle class="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <div class="min-w-0 flex-1">
+            <div class="font-semibold text-slate-100">游戏页面加载失败</div>
+            <div class="text-[11px] text-rose-300 mt-0.5 break-all">
+              {{ store.layout.gameLoadError.errorDescription }} (代码 {{ store.layout.gameLoadError.errorCode }})
+            </div>
+            <div
+              v-if="store.layout.gameLoadError.validatedUrl"
+              class="font-mono text-[10px] text-slate-400 mt-1 truncate"
+              :title="store.layout.gameLoadError.validatedUrl"
+            >
+              {{ store.layout.gameLoadError.validatedUrl }}
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded bg-slate-950/80 border border-slate-800 px-2.5 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
+          <span>
+            加速引擎：{{
+              store.engineInfo.mode === 'unavailable'
+                ? '未连接'
+                : `${store.engineInfo.mode} (:${store.engineInfo.proxyPort})`
+            }}
+          </span>
+          <span v-if="store.goConfig" class="font-mono text-[10px] text-slate-400 truncate max-w-[180px]">
+            {{ store.goConfig.direct_mode ? '直连模式' : store.goConfig.upstream_proxy || 'auto' }}
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+            @click="store.reloadGame()"
+          >
+            <RefreshCw class="w-3.5 h-3.5" />
+            <span>重试加载</span>
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            @click="store.navigateGame('https://game.granbluefantasy.jp/')"
+          >
+            <Home class="w-3.5 h-3.5" />
+            <span>返回游戏首页</span>
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 flex items-center gap-1.5 cursor-pointer"
+            @click="store.setActiveTab('accelerator')"
+          >
+            <Zap class="w-3.5 h-3.5" />
+            <span>检查代理设置</span>
+          </button>
+        </div>
+      </div>
+
       <div
         v-if="store.tarouToast"
         class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-md bg-slate-900/95 border border-sky-500/40 text-xs text-slate-100 shadow-lg whitespace-nowrap"
@@ -152,13 +217,13 @@ onBeforeUnmount(() => {
             class="px-1.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer shrink-0"
             :class="
               store.layout.activeTab === 'experimental'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                ? 'bg-sky-600/20 text-sky-300 border border-sky-500/30'
                 : 'text-slate-400 hover:text-slate-200'
             "
-            title="实验性功能"
+            title="账号、窗口、老板键与实验性设置"
             @click="store.setActiveTab('experimental')"
           >
-            实验
+            设置
           </button>
 
           <span
@@ -223,5 +288,8 @@ onBeforeUnmount(() => {
         <SettingsTab v-else />
       </div>
     </aside>
+
+    <!-- Single-screen Onboarding Card (unmounted once completed) -->
+    <OnboardingOverlay v-if="store.appSettingsLoaded && !store.appSettings.onboardingCompleted" />
   </div>
 </template>

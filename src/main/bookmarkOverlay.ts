@@ -1,14 +1,15 @@
 import path from 'node:path'
-import { BrowserWindow, type Rectangle } from 'electron'
+import { BrowserWindow, type Rectangle, type WebContents } from 'electron'
 import type { BookmarkState } from '@shared/bookmarks'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 
 const OVERLAY_STRIP_WIDTH = 150
-const TOP_SAFE_INSET_PX = 34
+const DEFAULT_TOP_SAFE_INSET_PX = 34
 
 export class BookmarkOverlay {
   private readonly preloadDir: string
   private readonly rendererDir: string
+  private readonly topSafeInsetPx: number
   private overlayWindow: BrowserWindow | null = null
   private ready = false
   private lastBounds: Rectangle | null = null
@@ -20,10 +21,15 @@ export class BookmarkOverlay {
   constructor(options: {
     preloadDir: string
     rendererDir: string
+    topSafeInsetPx?: number
     onInteractiveReset?: () => void
   }) {
     this.preloadDir = options.preloadDir
     this.rendererDir = options.rendererDir
+    this.topSafeInsetPx =
+      typeof options.topSafeInsetPx === 'number' && Number.isFinite(options.topSafeInsetPx)
+        ? Math.max(0, Math.round(options.topSafeInsetPx))
+        : DEFAULT_TOP_SAFE_INSET_PX
     this.onInteractiveBlurOrHide = options.onInteractiveReset
   }
 
@@ -86,6 +92,23 @@ export class BookmarkOverlay {
     this.overlayWindow = overlay
   }
 
+  ownsWebContents(wc: WebContents): boolean {
+    return Boolean(
+      this.overlayWindow &&
+        !this.overlayWindow.isDestroyed() &&
+        this.overlayWindow.webContents === wc,
+    )
+  }
+
+  syncAlwaysOnTop(alwaysOnTop: boolean): void {
+    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (alwaysOnTop) {
+      this.overlayWindow.setAlwaysOnTop(true, 'floating')
+    } else {
+      this.overlayWindow.setAlwaysOnTop(false)
+    }
+  }
+
   setInteractive(interactive: boolean): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     if (this.interactive === interactive) return
@@ -110,19 +133,19 @@ export class BookmarkOverlay {
       !state.config.enabled ||
       !clipBounds ||
       clipBounds.width <= 0 ||
-      clipBounds.height <= TOP_SAFE_INSET_PX + 10
+      clipBounds.height <= this.topSafeInsetPx + 10
     ) {
       this.hideImmediate()
       return
     }
 
     const width = Math.min(clipBounds.width, OVERLAY_STRIP_WIDTH)
-    const height = Math.max(1, clipBounds.height - TOP_SAFE_INSET_PX)
+    const height = Math.max(1, clipBounds.height - this.topSafeInsetPx)
     const x =
       state.config.position === 'right'
         ? clipBounds.x + clipBounds.width - width
         : clipBounds.x
-    const y = clipBounds.y + TOP_SAFE_INSET_PX
+    const y = clipBounds.y + this.topSafeInsetPx
     const targetBounds: Rectangle = { x, y, width, height }
 
     if (

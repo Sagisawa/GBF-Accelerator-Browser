@@ -1,0 +1,395 @@
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WindowBounds } from '../../src/shared/types'
+
+const WORK_AREA: WindowBounds = { x: 0, y: 0, width: 1920, height: 1040 }
+
+vi.mock('electron', () => ({
+  screen: {
+    getDisplayMatching: vi.fn(() => ({ workArea: WORK_AREA })),
+    getPrimaryDisplay: vi.fn(() => ({ workArea: WORK_AREA })),
+  },
+}))
+
+import {
+  computeDockedWindowBounds,
+  detectSnapTarget,
+  getWindowFrameInsets,
+  WindowDockManager,
+} from '../../src/main/windowDockManager'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'dock-mgr-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+class MockBrowserWindow extends EventEmitter {
+  private bounds: WindowBounds
+  private readonly frameInsets: { left: number; right: number }
+  private destroyed = false
+  private minimized = false
+  private visible = true
+  private onTop = false
+
+  constructor(initialBounds: WindowBounds, frameInsets: { left: number; right: number } = { left: 0, right: 0 }) {
+    super()
+    this.bounds = { ...initialBounds }
+    this.frameInsets = frameInsets
+  }
+
+  isDestroyed = (): boolean => this.destroyed
+  isMinimized = (): boolean => this.minimized
+  isVisible = (): boolean => this.visible
+  isAlwaysOnTop = (): boolean => this.onTop
+
+  getBounds = (): WindowBounds => ({ ...this.bounds })
+
+  getContentBounds = (): WindowBounds => ({
+    x: this.bounds.x + this.frameInsets.left,
+    y: this.bounds.y,
+    width: Math.max(0, this.bounds.width - this.frameInsets.left - this.frameInsets.right),
+    height: this.bounds.height,
+  })
+
+  setBounds = vi.fn((next: WindowBounds) => {
+    this.bounds = { ...next }
+    // Simulate Electron emitting 'move' during programmatic setBounds to test reentrancy guard
+    this.emit('move')
+  })
+
+  setAlwaysOnTop = vi.fn((flag: boolean) => {
+    this.onTop = flag
+  })
+
+  minimize = vi.fn(() => {
+    this.minimized = true
+    this.emit('minimize')
+  })
+
+  restore = vi.fn(() => {
+    this.minimized = false
+    this.emit('restore')
+  })
+
+  showInactive = vi.fn(() => {
+    this.visible = true
+    this.emit('show')
+  })
+
+  hide = vi.fn(() => {
+    this.visible = false
+    this.emit('hide')
+  })
+
+  closeMock(): void {
+    this.destroyed = true
+    this.emit('closed')
+  }
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('windowDockManager pure geometry', () => {
+  const anchor: WindowBounds = { x: 400, y: 100, width: 900, height: 800 }
+
+  it('computes left and right docked window bounds with stacking offset', () => {
+    const rightFirst = computeDockedWindowBounds({
+      anchorBounds: anchor,
+      childSize: { width: 360, height: 700 },
+      dockSide: 'right',
+      stackOffsetPx: 0,
+      workArea: WORK_AREA,
+    })
+    expect(rightFirst).toEqual({ x: 1300, y: 100, width: 360, height: 700 })
+
+    const rightSecond = computeDockedWindowBounds({
+      anchorBounds: anchor,
+      childSize: { width: 240, height: 600 },
+      dockSide: 'right',
+      stackOffsetPx: 360,
+      workArea: WORK_AREA,
+    })
+    expect(rightSecond).toEqual({ x: 1660, y: 100, width: 240, height: 600 })
+
+    const leftFirst = computeDockedWindowBounds({
+      anchorBounds: anchor,
+      childSize: { width: 320, height: 700 },
+      dockSide: 'left',
+      stackOffsetPx: 0,
+      workArea: WORK_AREA,
+    })
+    expect(leftFirst).toEqual({ x: 80, y: 100, width: 320, height: 700 })
+  })
+
+  it('clamps docked bounds when target side exceeds monitor workArea', () => {
+    const nearRightEdge: WindowBounds = { x: 1000, y: 800, width: 850, height: 600 }
+    const docked = computeDockedWindowBounds({
+      anchorBounds: nearRightEdge,
+      childSize: { width: 400, height: 500 },
+      dockSide: 'right',
+      workArea: WORK_AREA,
+    })
+    expect(docked.x).toBe(1920 - 400)
+    expect(docked.y).toBe(1040 - 500)
+  })
+
+  it('detects snap within 24px, detaches beyond 40px, and ignores non-overlapping vertical bands', () => {
+    // Within 24px on right edge -> snaps right
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 1324, y: 150, width: 360, height: 600 },
+        currentDockSide: 'none',
+      }),
+    ).toBe('right')
+
+    // 25px away when undocked -> stays none
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 1325, y: 150, width: 360, height: 600 },
+        currentDockSide: 'none',
+      }),
+    ).toBe('none')
+
+    // Within 24px on left edge -> snaps left
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 20, y: 150, width: 360, height: 600 },
+        currentDockSide: 'none',
+      }),
+    ).toBe('left')
+
+    // Hysteresis: already docked right, 35px away (<= 40px) -> stays right
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 1335, y: 150, width: 360, height: 600 },
+        currentDockSide: 'right',
+      }),
+    ).toBe('right')
+
+    // Dragged > 40px away -> detaches to none
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 1341, y: 150, width: 360, height: 600 },
+        currentDockSide: 'right',
+      }),
+    ).toBe('none')
+
+    // Vertically disjoint -> never snaps
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchor,
+        childBounds: { x: 1300, y: 920, width: 360, height: 200 },
+        currentDockSide: 'none',
+      }),
+    ).toBe('none')
+  })
+
+  it('compensates for Windows DWM invisible frame insets on left/right docking, edge clamp, and snap detection', () => {
+    // Framed anchor: visible [400, 1300] with 7px invisible left/right DWM borders
+    const framedAnchor: WindowBounds = { x: 393, y: 100, width: 914, height: 800 }
+
+    // Right dock with 14px combined border overlap (7 + 7) -> child visible left edge aligns at 1300 (x = 1293)
+    const rightFlush = computeDockedWindowBounds({
+      anchorBounds: framedAnchor,
+      childSize: { width: 374, height: 700 },
+      dockSide: 'right',
+      overlapPx: 14,
+      workArea: WORK_AREA,
+      workAreaInset: { left: 7, right: 7 },
+    })
+    expect(rightFlush).toEqual({ x: 1293, y: 100, width: 374, height: 700 })
+
+    // Left dock near left edge of monitor -> workAreaInset.left allows invisible 7px border at x = -7
+    const anchorNearLeft: WindowBounds = { x: 393, y: 100, width: 914, height: 800 }
+    const leftFlushAtEdge = computeDockedWindowBounds({
+      anchorBounds: anchorNearLeft,
+      childSize: { width: 414, height: 700 },
+      dockSide: 'left',
+      overlapPx: 14,
+      workArea: WORK_AREA,
+      workAreaInset: { left: 7, right: 7 },
+    })
+    expect(leftFlushAtEdge).toEqual({ x: -7, y: 100, width: 414, height: 700 })
+
+    // Right dock near right edge of monitor -> workAreaInset.right allows invisible 7px border at 1920 + 7 - 414
+    const anchorNearRight: WindowBounds = { x: 1000, y: 100, width: 828, height: 800 }
+    const rightFlushAtEdge = computeDockedWindowBounds({
+      anchorBounds: anchorNearRight,
+      childSize: { width: 414, height: 700 },
+      dockSide: 'right',
+      overlapPx: 14,
+      workArea: WORK_AREA,
+      workAreaInset: { left: 7, right: 7 },
+    })
+    expect(rightFlushAtEdge).toEqual({ x: 1920 - 414 + 7, y: 100, width: 414, height: 700 })
+
+    // detectSnapTarget measures between visible edges when overlap is supplied
+    // Visible right edge of framedAnchor is 1300; child at x=1293 has visible left at 1300 -> 0px visible gap (snaps right)
+    expect(
+      detectSnapTarget({
+        anchorBounds: framedAnchor,
+        childBounds: { x: 1293, y: 150, width: 374, height: 600 },
+        currentDockSide: 'none',
+        rightOverlapPx: 14,
+        leftOverlapPx: 14,
+      }),
+    ).toBe('right')
+
+    // Visible gap = 41px beyond 1300 (child visible left at 1341 -> x = 1334) -> detaches from right
+    expect(
+      detectSnapTarget({
+        anchorBounds: framedAnchor,
+        childBounds: { x: 1334, y: 150, width: 374, height: 600 },
+        currentDockSide: 'right',
+        rightOverlapPx: 14,
+        leftOverlapPx: 14,
+      }),
+    ).toBe('none')
+  })
+})
+
+describe('WindowDockManager anchor sync and persistence', () => {
+  it('syncs docked children on anchor move without reentrancy loops and persists dock-state.json', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 800, height: 700 })
+    const companionWin = new MockBrowserWindow({ x: 0, y: 0, width: 380, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:main',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    // Immediately docked to right edge of anchorWin (300 + 800 = 1100)
+    expect(companionWin.getBounds()).toEqual({ x: 1100, y: 100, width: 380, height: 700 })
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+
+    // Moving anchorWin moves docked companionWin synchronously without infinite loop
+    anchorWin.setBounds({ x: 350, y: 120, width: 800, height: 700 })
+    expect(companionWin.getBounds()).toEqual({ x: 1150, y: 120, width: 380, height: 700 })
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(2)
+
+    // Always-on-top sync propagates
+    anchorWin.setAlwaysOnTop(true)
+    anchorWin.emit('always-on-top-changed', {}, true)
+    expect(companionWin.isAlwaysOnTop()).toBe(true)
+
+    // Switch dock side to left
+    mgr.setCompanionMode('left')
+    expect(companionWin.getBounds()).toEqual({ x: 0, y: 120, width: 380, height: 700 })
+
+    mgr.dispose()
+
+    // Reloaded manager retains dock mode and last placement
+    const reloaded = new WindowDockManager({ profileDataDir: dir })
+    expect(reloaded.getState().companionMode).toBe('left')
+    expect(reloaded.getPlacement('companion:main')?.dockSide).toBe('left')
+    reloaded.dispose()
+  })
+
+  it('persists per-profile dock side for closed profile windows without overwriting fallback mode', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 800, height: 700 })
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+
+    // Configure dock mode for a currently closed secondary profile
+    const state = mgr.setProfileWindowMode('right', 'profile:alt1')
+    expect(state.profileWindowMode).toBe('none')
+    expect(state.placements['profile:alt1']?.dockSide).toBe('right')
+    expect(state.placements['profile:alt1']?.kind).toBe('profileWindow')
+
+    // Opening that profile later picks up its persisted placement automatically
+    const altWin = new MockBrowserWindow({ x: 50, y: 50, width: 500, height: 700 })
+    mgr.registerWindow({
+      windowKey: 'profile:alt1',
+      kind: 'profileWindow',
+      win: altWin as unknown as Electron.BrowserWindow,
+    })
+    expect(altWin.getBounds()).toEqual({ x: 1100, y: 100, width: 500, height: 700 })
+
+    // Global fallback update (without key) updates profileWindowMode
+    const globalState = mgr.setProfileWindowMode('left')
+    expect(globalState.profileWindowMode).toBe('left')
+    expect(altWin.getBounds()).toEqual({ x: 0, y: 100, width: 500, height: 700 })
+
+    mgr.dispose()
+  })
+
+  it('measures DWM frame insets dynamically across anchor, single child, and stacked windows', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+
+    // Anchor visible [300, 1100], bounds [293, 1107] (7px left & right invisible borders)
+    const anchorWin = new MockBrowserWindow(
+      { x: 293, y: 100, width: 814, height: 700 },
+      { left: 7, right: 7 },
+    )
+    expect(getWindowFrameInsets(anchorWin as unknown as Electron.BrowserWindow)).toEqual({
+      left: 7,
+      right: 7,
+    })
+    expect(getWindowFrameInsets(null)).toEqual({ left: 0, right: 0 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+
+    // Initial bounds resolution before child BrowserWindow exists falls back to anchorInsets
+    const initial = mgr.resolveInitialBounds({
+      windowKey: 'companion:main',
+      kind: 'companion',
+      defaultSize: { width: 394, height: 700 },
+      preferredDockSide: 'right',
+    })
+    // Visible left of companion = 1093 + 7 = 1100 (flush with anchor visible right 1100)
+    expect(initial.bounds).toEqual({ x: 1093, y: 100, width: 394, height: 700 })
+
+    // Register first companion (visible [1100, 1480]) and second stacked popup (visible [1480, 1780])
+    const companionWin = new MockBrowserWindow(
+      { x: 0, y: 0, width: 394, height: 700 },
+      { left: 7, right: 7 },
+    )
+    const popupWin = new MockBrowserWindow(
+      { x: 0, y: 0, width: 314, height: 700 },
+      { left: 7, right: 7 },
+    )
+
+    mgr.registerWindow({
+      windowKey: 'companion:main',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    mgr.registerWindow({
+      windowKey: 'tarouPopup:WindowPanel',
+      kind: 'tarouPopup',
+      win: popupWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    expect(companionWin.getBounds()).toEqual({ x: 1093, y: 100, width: 394, height: 700 })
+    expect(companionWin.getContentBounds()).toEqual({ x: 1100, y: 100, width: 380, height: 700 })
+    expect(popupWin.getBounds()).toEqual({ x: 1473, y: 100, width: 314, height: 700 })
+    expect(popupWin.getContentBounds()).toEqual({ x: 1480, y: 100, width: 300, height: 700 })
+
+    mgr.dispose()
+  })
+})

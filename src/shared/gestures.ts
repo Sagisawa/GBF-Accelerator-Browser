@@ -15,7 +15,9 @@ export type GestureActionId =
   | 'toggleRightCollapse'
   | 'toggleMobageBar'
   | 'toggleGbfSubmenu'
+  | 'toggleAlwaysOnTop'
   | 'openTarouWindowPanel'
+  | 'openCompanionWindow'
 
 export interface GestureBinding {
   pattern: string
@@ -108,7 +110,9 @@ export const GESTURE_ACTIONS: GestureActionMeta[] = [
   { id: 'toggleRightCollapse', label: '展开/收起右侧栏', description: '切换太郎/加速/设置侧栏' },
   { id: 'toggleMobageBar', label: '显示/隐藏 M栏', description: '切换 Mobage 左侧栏视口裁切' },
   { id: 'toggleGbfSubmenu', label: '显示/隐藏子栏', description: '切换 GBF 右侧 #submenu 裁切' },
+  { id: 'toggleAlwaysOnTop', label: '窗口置顶切换', description: '切换主窗口始终置顶状态' },
   { id: 'openTarouWindowPanel', label: '打开太郎战斗窗', description: '弹出 Tarou WindowPanel 独立窗口' },
+  { id: 'openCompanionWindow', label: '打开贴边伴随窗', description: '在同账号贴边伴随窗中打开当前页/多人战' },
   { id: 'none', label: '无操作', description: '仅识别手势但不执行动作' },
 ]
 

@@ -1,0 +1,997 @@
+import path from 'node:path'
+import {
+  BrowserWindow,
+  clipboard,
+  Menu,
+  screen,
+  View,
+  WebContentsView,
+  type MenuItemConstructorOptions,
+  type Rectangle,
+  type WebContents,
+} from 'electron'
+import {
+  clampGameZoomFactor,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  type GamePageMetrics,
+  type ProfileInfo,
+  type WindowDockSide,
+} from '@shared/types'
+import type { BookmarkManager } from './bookmarkManager'
+import { BookmarkOverlay } from './bookmarkOverlay'
+import {
+  computeGameViewportLayout,
+  computeWindowFitPlan,
+  DEFAULT_GAME_METRICS,
+  sanitizeGamePageMetrics,
+} from './gameViewport'
+import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import type { GestureManager } from './gestureManager'
+import { GestureOverlay } from './gestureOverlay'
+import type { WindowDockManager } from './windowDockManager'
+
+const DEFAULT_COMPANION_URL = 'https://game.granbluefantasy.jp/#quest/assist'
+const DEFAULT_COMPANION_WIDTH = 360
+const DEFAULT_COMPANION_HEIGHT = 780
+const MIN_COMPANION_WIDTH = 320
+const MIN_COMPANION_HEIGHT = 480
+const ZOOM_PRESETS = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5] as const
+
+export interface CompanionWindowManagerOptions {
+  profile: ProfileInfo
+  partition: string
+  preloadDir: string
+  rendererDir: string
+  dockManager: WindowDockManager
+  bookmarkManager?: BookmarkManager
+  gestureManager?: GestureManager
+  getAnchorWindow?: () => BrowserWindow | null
+  getDefaultZoomFactor?: () => number
+  getDefaultAlwaysOnTop?: () => boolean
+  onNavigateMainWindow?: (url: string) => void
+  onOpenBookmarkManager?: (editIndex?: number) => void
+  onOpenTarouWindowPanel?: () => void
+}
+
+export interface OpenCompanionWindowOptions {
+  url?: string
+  dockSide?: WindowDockSide
+  zoomFactor?: number
+}
+
+export interface CompanionWindowSummary {
+  id: number
+  windowKey: string
+  url: string
+  dockSide: WindowDockSide
+  zoomFactor: number
+  isMuted: boolean
+}
+
+interface CompanionWindowEntry {
+  windowKey: string
+  runtimeKey: string
+  win: BrowserWindow
+  gameClipView: View
+  gameView: WebContentsView
+  bookmarkOverlay: BookmarkOverlay
+  gestureOverlay: GestureOverlay
+  metrics: GamePageMetrics
+  lastClipBounds: Rectangle | null
+  lastGameBounds: Rectangle | null
+  dockSide: WindowDockSide
+  zoomFactor: number
+  isMuted: boolean
+  mobageBarVisible: boolean
+  gbfSubmenuVisible: boolean
+  currentUrl: string
+  isProgrammaticResize: boolean
+  wasVisibleBeforeBossKey: boolean
+  wasMutedBeforeBossKey: boolean
+}
+
+function normalizeCompanionUrl(rawUrl?: string): string {
+  if (typeof rawUrl === 'string') {
+    const trimmed = rawUrl.trim()
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed
+    }
+  }
+  return DEFAULT_COMPANION_URL
+}
+
+function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
+  if (!a) return false
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+export class CompanionWindowManager {
+  private profile: ProfileInfo
+  private readonly partition: string
+  private readonly preloadDir: string
+  private readonly rendererDir: string
+  private readonly dockManager: WindowDockManager
+  private readonly bookmarkManager?: BookmarkManager
+  private readonly gestureManager?: GestureManager
+  private readonly getAnchorWindow?: () => BrowserWindow | null
+  private readonly getDefaultZoomFactor?: () => number
+  private readonly getDefaultAlwaysOnTop?: () => boolean
+  private readonly onNavigateMainWindow?: (url: string) => void
+  private readonly onOpenBookmarkManager?: (editIndex?: number) => void
+  private readonly onOpenTarouWindowPanel?: () => void
+  private readonly windows = new Map<string, CompanionWindowEntry>()
+  private readonly wcToKey = new Map<number, string>()
+
+  constructor(options: CompanionWindowManagerOptions) {
+    this.profile = options.profile
+    this.partition = options.partition
+    this.preloadDir = options.preloadDir
+    this.rendererDir = options.rendererDir
+    this.dockManager = options.dockManager
+    this.bookmarkManager = options.bookmarkManager
+    this.gestureManager = options.gestureManager
+    this.getAnchorWindow = options.getAnchorWindow
+    this.getDefaultZoomFactor = options.getDefaultZoomFactor
+    this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
+    this.onNavigateMainWindow = options.onNavigateMainWindow
+    this.onOpenBookmarkManager = options.onOpenBookmarkManager
+    this.onOpenTarouWindowPanel = options.onOpenTarouWindowPanel
+  }
+
+  setProfile(profile: ProfileInfo): void {
+    this.profile = profile
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.setTitle(`GBF 伴随窗 · ${this.profile.name}`)
+      }
+    }
+  }
+
+  private allocateWindowKey(): string {
+    let idx = 1
+    while (this.windows.has(`companion:${idx}`)) {
+      idx += 1
+    }
+    return `companion:${idx}`
+  }
+
+  open(options?: OpenCompanionWindowOptions): CompanionWindowSummary | null {
+    const targetUrl = normalizeCompanionUrl(options?.url)
+    const windowKey = this.allocateWindowKey()
+    const runtimeKey = `${this.profile.id}::${windowKey}`
+    const initial = this.dockManager.resolveInitialBounds({
+      windowKey,
+      kind: 'companion',
+      defaultSize: {
+        width: DEFAULT_COMPANION_WIDTH,
+        height: DEFAULT_COMPANION_HEIGHT,
+      },
+      preferredDockSide: options?.dockSide,
+    })
+
+    const initialZoom = clampGameZoomFactor(
+      options?.zoomFactor ?? this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR,
+    )
+
+    const win = new BrowserWindow({
+      x: initial.bounds.x,
+      y: initial.bounds.y,
+      width: initial.bounds.width,
+      height: initial.bounds.height,
+      minWidth: MIN_COMPANION_WIDTH,
+      minHeight: MIN_COMPANION_HEIGHT,
+      autoHideMenuBar: true,
+      backgroundColor: '#0b0f17',
+      title: `GBF 伴随窗 · ${this.profile.name}`,
+      webPreferences: {
+        partition: this.partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+
+    const anchorWin = this.getAnchorWindow?.()
+    const alwaysOnTop =
+      this.getDefaultAlwaysOnTop?.() ??
+      Boolean(anchorWin && !anchorWin.isDestroyed() && anchorWin.isAlwaysOnTop())
+    if (alwaysOnTop) {
+      win.setAlwaysOnTop(true, 'floating')
+    }
+
+    const gameClipView = new View()
+    win.contentView.addChildView(gameClipView, 0)
+
+    const gameView = new WebContentsView({
+      webPreferences: {
+        partition: this.partition,
+        preload: path.join(this.preloadDir, 'gamePreload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    gameView.setBackgroundColor('#0b0f17')
+    gameClipView.addChildView(gameView)
+
+    const bookmarkOverlay = new BookmarkOverlay({
+      preloadDir: this.preloadDir,
+      rendererDir: this.rendererDir,
+      topSafeInsetPx: 0,
+      onInteractiveReset: () => this.bookmarkManager?.setHoveredIndex(null, runtimeKey),
+    })
+    const gestureOverlay = new GestureOverlay({
+      preloadDir: this.preloadDir,
+      rendererDir: this.rendererDir,
+    })
+
+    const wc = gameView.webContents
+    const wcId = wc.id
+    wc.setZoomFactor(initialZoom)
+
+    const entry: CompanionWindowEntry = {
+      windowKey,
+      runtimeKey,
+      win,
+      gameClipView,
+      gameView,
+      bookmarkOverlay,
+      gestureOverlay,
+      metrics: { ...DEFAULT_GAME_METRICS },
+      lastClipBounds: null,
+      lastGameBounds: null,
+      dockSide: initial.dockSide,
+      zoomFactor: initialZoom,
+      isMuted: false,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      currentUrl: targetUrl,
+      isProgrammaticResize: false,
+      wasVisibleBeforeBossKey: false,
+      wasMutedBeforeBossKey: false,
+    }
+
+    this.windows.set(windowKey, entry)
+    this.wcToKey.set(wcId, windowKey)
+
+    gestureOverlay.init(win)
+    bookmarkOverlay.init(win)
+    this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
+
+    this.registerOverlayManagers(entry)
+    this.configureWindowOpenHandler(wc, entry)
+    this.attachWebContentsListeners(entry)
+    this.applyWindowMenu(entry)
+
+    win.on('resize', () => this.updateEntryViewBounds(entry))
+    win.on('maximize', () => this.updateEntryViewBounds(entry))
+    win.on('unmaximize', () => this.syncWindowFitWidth(entry))
+    win.on('move', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
+    win.on('restore', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
+    win.on('show', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
+    win.on('focus', () => this.bookmarkManager?.syncOverlay(entry.runtimeKey))
+    win.on('minimize', () => {
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('hide', () => {
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('blur', () => {
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    })
+    win.on('closed', () => {
+      this.gestureManager?.unregisterRuntime(entry.runtimeKey)
+      this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
+      entry.bookmarkOverlay.dispose()
+      entry.gestureOverlay.dispose()
+      this.wcToKey.delete(wcId)
+      this.windows.delete(windowKey)
+    })
+
+    this.dockManager.registerWindow({
+      windowKey,
+      kind: 'companion',
+      win,
+      defaultDockSide: initial.dockSide,
+      onDockSideChanged: (side) => {
+        entry.dockSide = side
+        this.applyWindowMenu(entry)
+      },
+    })
+
+    this.updateEntryViewBounds(entry)
+    this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    void wc.loadURL(targetUrl)
+
+    return this.toSummary(entry)
+  }
+
+  private syncEntryChildAlwaysOnTop(entry: CompanionWindowEntry, alwaysOnTop: boolean): void {
+    entry.bookmarkOverlay.syncAlwaysOnTop(alwaysOnTop)
+    if (entry.win.isDestroyed()) return
+    for (const child of entry.win.getChildWindows()) {
+      if (!child.isDestroyed()) {
+        child.setAlwaysOnTop(alwaysOnTop, 'floating')
+      }
+    }
+  }
+
+  private getEntryClipScreenBounds(entry: CompanionWindowEntry): Rectangle | null {
+    if (entry.win.isDestroyed() || entry.win.isMinimized() || !entry.win.isVisible()) {
+      return null
+    }
+    const contentBounds = entry.win.getContentBounds()
+    const clip = entry.gameClipView.getBounds() ?? entry.lastClipBounds
+    if (!clip || clip.width <= 0 || clip.height <= 0) {
+      return null
+    }
+    return {
+      x: contentBounds.x + clip.x,
+      y: contentBounds.y + clip.y,
+      width: clip.width,
+      height: clip.height,
+    }
+  }
+
+  private shouldShowEntryOverlay(entry: CompanionWindowEntry): boolean {
+    if (
+      entry.win.isDestroyed() ||
+      entry.win.isMinimized() ||
+      !entry.win.isVisible() ||
+      !entry.win.isFocused()
+    ) {
+      return false
+    }
+    if (!entry.metrics.hasGameColumn || entry.metrics.hasModalOverlay) {
+      return false
+    }
+    return this.getEntryClipScreenBounds(entry) !== null
+  }
+
+  private getEntryCurrentUrl(entry: CompanionWindowEntry): string {
+    const wc = entry.gameView.webContents
+    return !wc.isDestroyed() ? wc.getURL() || entry.currentUrl : entry.currentUrl
+  }
+
+  private navigateEntry(entry: CompanionWindowEntry, url: string): void {
+    if (!url.startsWith('https://') && !url.startsWith('http://')) {
+      return
+    }
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed()) {
+      void wc.loadURL(url)
+    }
+  }
+
+  private goBackEntry(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed() && wc.navigationHistory.canGoBack()) {
+      wc.navigationHistory.goBack()
+    }
+  }
+
+  private goForwardEntry(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed() && wc.navigationHistory.canGoForward()) {
+      wc.navigationHistory.goForward()
+    }
+  }
+
+  private reloadEntry(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed()) {
+      wc.reload()
+    }
+  }
+
+  private registerOverlayManagers(entry: CompanionWindowEntry): void {
+    this.bookmarkManager?.registerRuntime(entry.runtimeKey, entry.bookmarkOverlay, {
+      getMainWindow: () => (entry.win.isDestroyed() ? null : entry.win),
+      getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
+      shouldShowOverlay: () => this.shouldShowEntryOverlay(entry),
+      getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
+      navigate: (url) => this.navigateEntry(entry, url),
+      goBack: () => this.goBackEntry(entry),
+      goForward: () => this.goForwardEntry(entry),
+      reload: () => this.reloadEntry(entry),
+      openBookmarkManager: (editIndex) => this.onOpenBookmarkManager?.(editIndex),
+      openInCompanionWindow: (url) => {
+        this.open({ url })
+      },
+    })
+
+    this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gestureOverlay, {
+      getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
+      goBack: () => this.goBackEntry(entry),
+      goForward: () => this.goForwardEntry(entry),
+      reload: () => this.reloadEntry(entry),
+      navigate: (url) => this.navigateEntry(entry, url),
+      toggleMute: () => {
+        this.toggleEntryMute(entry)
+      },
+      toggleRightCollapse: () => {},
+      toggleMobageBar: () => {
+        entry.mobageBarVisible = !entry.mobageBarVisible
+        this.syncWindowFitWidth(entry)
+      },
+      toggleGbfSubmenu: () => {
+        entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
+        this.syncWindowFitWidth(entry)
+      },
+      toggleAlwaysOnTop: () => {
+        if (entry.win.isDestroyed()) return
+        const next = !entry.win.isAlwaysOnTop()
+        entry.win.setAlwaysOnTop(next, 'floating')
+        this.syncEntryChildAlwaysOnTop(entry, next)
+      },
+      openTarouWindowPanel: () => {
+        this.onOpenTarouWindowPanel?.()
+      },
+      openCompanionWindow: () => {
+        this.open({ url: this.getEntryCurrentUrl(entry) })
+      },
+    })
+  }
+
+  private configureWindowOpenHandler(wc: WebContents, entry: CompanionWindowEntry): void {
+    wc.setWindowOpenHandler(({ url }) => {
+      if (!isAllowedPopupUrl(url)) {
+        return { action: 'deny' }
+      }
+      try {
+        const parsed = new URL(url)
+        if (isGBFGameApiHost(parsed.hostname)) {
+          if (!entry.gameView.webContents.isDestroyed()) {
+            void entry.gameView.webContents.loadURL(url)
+          }
+          return { action: 'deny' }
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 540,
+          height: 740,
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0f17',
+          webPreferences: {
+            partition: this.partition,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      }
+    })
+
+    wc.on('did-create-window', (childWin) => {
+      childWin.setMenuBarVisibility(false)
+      this.configureWindowOpenHandler(childWin.webContents, entry)
+    })
+  }
+
+  private attachWebContentsListeners(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+
+    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
+      try {
+        const hostname = new URL(url).hostname.toLowerCase()
+        if (!hostname.endsWith('granbluefantasy.jp')) {
+          entry.metrics = { ...DEFAULT_GAME_METRICS }
+          this.updateEntryViewBounds(entry)
+        }
+      } catch {
+        entry.metrics = { ...DEFAULT_GAME_METRICS }
+        this.updateEntryViewBounds(entry)
+      }
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    })
+
+    wc.on('did-navigate', (_e, url) => {
+      entry.currentUrl = url
+    })
+    wc.on('did-navigate-in-page', (_e, url) => {
+      entry.currentUrl = url
+    })
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(entry.zoomFactor)
+      }
+    })
+    wc.on('did-finish-load', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(entry.zoomFactor)
+      }
+    })
+
+    wc.on('before-input-event', (event, input) => {
+      if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
+        event.preventDefault()
+        return
+      }
+      if (input.type !== 'keyDown') return
+      if (!(input.control || input.meta) || input.alt) return
+      if (input.key === '=' || input.key === '+') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
+      } else if (input.key === '-' || input.key === '_') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+      } else if (input.key === '0') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
+      }
+    })
+
+    wc.on('context-menu', (_e, params) => {
+      if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
+      if (entry.win.isDestroyed() || wc.isDestroyed()) return
+      const template: MenuItemConstructorOptions[] = []
+
+      if (params.linkURL) {
+        const linkUrl = params.linkURL
+        template.push(
+          {
+            label: '在主窗口中打开链接',
+            enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onNavigateMainWindow),
+            click: () => this.onNavigateMainWindow?.(linkUrl),
+          },
+          {
+            label: '复制链接地址',
+            click: () => clipboard.writeText(linkUrl),
+          },
+          { type: 'separator' },
+        )
+      }
+
+      template.push(
+        {
+          label: '后退',
+          enabled: wc.navigationHistory.canGoBack(),
+          click: () => this.goBackEntry(entry),
+        },
+        {
+          label: '前进',
+          enabled: wc.navigationHistory.canGoForward(),
+          click: () => this.goForwardEntry(entry),
+        },
+        { label: '重新加载', click: () => this.reloadEntry(entry) },
+        {
+          label: entry.isMuted ? '取消静音' : '静音',
+          type: 'checkbox',
+          checked: entry.isMuted,
+          click: () => this.toggleEntryMute(entry),
+        },
+        { type: 'separator' },
+        {
+          label: `缩放 (${Math.round(entry.zoomFactor * 100)}%)`,
+          submenu: [
+            {
+              label: '放大 (+10%)',
+              click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
+            },
+            {
+              label: '缩小 (-10%)',
+              click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
+            },
+            {
+              label: '重置为 100%',
+              click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
+            },
+            { type: 'separator' },
+            ...ZOOM_PRESETS.map((preset) => ({
+              label: `${Math.round(preset * 100)}%`,
+              type: 'radio' as const,
+              checked: Math.abs(entry.zoomFactor - preset) < 0.01,
+              click: () => this.setEntryZoomFactor(entry, preset),
+            })),
+          ],
+        },
+        {
+          label: '窗口吸附',
+          submenu: [
+            {
+              label: '吸附到主窗口左侧',
+              type: 'radio',
+              checked: entry.dockSide === 'left',
+              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
+            },
+            {
+              label: '吸附到主窗口右侧',
+              type: 'radio',
+              checked: entry.dockSide === 'right',
+              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
+            },
+            {
+              label: '自由窗口',
+              type: 'radio',
+              checked: entry.dockSide === 'none',
+              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
+            },
+          ],
+        },
+        {
+          label: '页面栏显示',
+          submenu: [
+            {
+              label: '显示 Mobage 左侧栏',
+              type: 'checkbox',
+              checked: entry.mobageBarVisible,
+              click: () => {
+                entry.mobageBarVisible = !entry.mobageBarVisible
+                this.syncWindowFitWidth(entry)
+              },
+            },
+            {
+              label: '显示 GBF 右侧菜单',
+              type: 'checkbox',
+              checked: entry.gbfSubmenuVisible,
+              click: () => {
+                entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
+                this.syncWindowFitWidth(entry)
+              },
+            },
+          ],
+        },
+        { type: 'separator' },
+      )
+
+      if (this.onNavigateMainWindow) {
+        template.push({
+          label: '在主窗口中打开当前页',
+          click: () => {
+            const url = this.getEntryCurrentUrl(entry)
+            if (url) this.onNavigateMainWindow?.(url)
+          },
+        })
+      }
+
+      if (params.selectionText) {
+        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+      }
+      template.push(
+        { label: '复制当前地址', click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)) },
+        { label: '检查', click: () => wc.inspectElement(params.x, params.y) },
+      )
+
+      Menu.buildFromTemplate(template).popup({ window: entry.win })
+    })
+  }
+
+  private applyWindowMenu(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: '导航',
+        submenu: [
+          {
+            label: '后退',
+            click: () => this.goBackEntry(entry),
+          },
+          {
+            label: '重新加载',
+            click: () => this.reloadEntry(entry),
+          },
+          {
+            label: entry.isMuted ? '取消静音' : '静音',
+            click: () => this.toggleEntryMute(entry),
+          },
+          { type: 'separator' },
+          {
+            label: '关闭伴随窗',
+            click: () => {
+              if (!entry.win.isDestroyed()) entry.win.close()
+            },
+          },
+        ],
+      },
+      {
+        label: `缩放 (${Math.round(entry.zoomFactor * 100)}%)`,
+        submenu: [
+          { label: '放大', click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1) },
+          { label: '缩小', click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1) },
+          {
+            label: '重置 100%',
+            click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
+          },
+        ],
+      },
+      {
+        label: '吸附',
+        submenu: [
+          {
+            label: '吸附左侧',
+            type: 'radio',
+            checked: entry.dockSide === 'left',
+            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
+          },
+          {
+            label: '吸附右侧',
+            type: 'radio',
+            checked: entry.dockSide === 'right',
+            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
+          },
+          {
+            label: '自由窗口',
+            type: 'radio',
+            checked: entry.dockSide === 'none',
+            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
+          },
+        ],
+      },
+    ]
+    const menu = Menu.buildFromTemplate(template)
+    entry.win.setMenu(menu)
+    entry.win.setMenuBarVisibility(false)
+  }
+
+  private toggleEntryMute(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed()) {
+      entry.isMuted = !wc.isAudioMuted()
+      wc.setAudioMuted(entry.isMuted)
+    } else {
+      entry.isMuted = !entry.isMuted
+    }
+    this.applyWindowMenu(entry)
+  }
+
+  private setEntryZoomFactor(entry: CompanionWindowEntry, rawZoom: number): void {
+    const nextZoom = clampGameZoomFactor(rawZoom)
+    entry.zoomFactor = nextZoom
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed()) {
+      wc.setZoomFactor(nextZoom)
+    }
+    this.syncWindowFitWidth(entry)
+    this.applyWindowMenu(entry)
+  }
+
+  private syncWindowFitWidth(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+
+    if (!entry.win.isMaximized() && !entry.win.isFullScreen()) {
+      const [outerW] = entry.win.getSize()
+      const [contentW] = entry.win.getContentSize()
+      const frameExtraW = Math.max(0, outerW - contentW)
+      const currentBounds = entry.win.getBounds()
+      const workArea = screen.getDisplayMatching(currentBounds).workArea
+      const maxContentWidth = Math.max(MIN_COMPANION_WIDTH - frameExtraW, workArea.width - frameExtraW)
+
+      const plan = computeWindowFitPlan({
+        currentContentWidth: contentW,
+        maxContentWidth,
+        leftSidebarWidth: 0,
+        rightWidth: 0,
+        minRightWidth: 0,
+        maxRightWidth: 0,
+        rightCollapsed: true,
+        splitterWidth: 0,
+        mobageBarVisible: entry.mobageBarVisible,
+        gbfSubmenuVisible: entry.gbfSubmenuVisible,
+        webZoomFactor: entry.zoomFactor,
+        metrics: entry.metrics,
+      })
+
+      if (plan.shouldResizeWidth) {
+        const targetOuterWidth = Math.max(
+          MIN_COMPANION_WIDTH,
+          Math.min(workArea.width, plan.targetContentWidth + frameExtraW),
+        )
+        let targetX = currentBounds.x
+        if (targetX + targetOuterWidth > workArea.x + workArea.width) {
+          targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
+        }
+        entry.isProgrammaticResize = true
+        entry.win.setBounds({
+          x: targetX,
+          y: currentBounds.y,
+          width: targetOuterWidth,
+          height: currentBounds.height,
+        })
+        setImmediate(() => {
+          entry.isProgrammaticResize = false
+        })
+        if (entry.dockSide !== 'none') {
+          this.dockManager.syncAllDockedWindows()
+        }
+      }
+    }
+
+    this.updateEntryViewBounds(entry)
+  }
+
+  private updateEntryViewBounds(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.gameView.webContents
+    if (wc.isDestroyed()) return
+
+    const [contentWidth, contentHeight] = entry.win.getContentSize()
+    const layout = computeGameViewportLayout({
+      contentWidth,
+      contentHeight,
+      topBarHeight: 0,
+      leftSidebarWidth: 0,
+      rightWidth: 0,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      minCenterWidth: 1,
+      mobageBarVisible: entry.mobageBarVisible,
+      gbfSubmenuVisible: entry.gbfSubmenuVisible,
+      webZoomFactor: entry.zoomFactor,
+      metrics: entry.metrics,
+    })
+
+    const clipChanged = !boundsEqual(entry.lastClipBounds, layout.clipBounds)
+    const gameChanged = !boundsEqual(entry.lastGameBounds, layout.gameBounds)
+
+    entry.gameClipView.setBounds(layout.clipBounds)
+    if (clipChanged && !gameChanged) {
+      entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
+    }
+    entry.gameView.setBounds(layout.gameBounds)
+
+    entry.lastClipBounds = { ...layout.clipBounds }
+    entry.lastGameBounds = { ...layout.gameBounds }
+    this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+  }
+
+  handleGameMetrics(sender: WebContents, rawMetrics: unknown): boolean {
+    const windowKey = this.wcToKey.get(sender.id)
+    if (!windowKey) return false
+    const entry = this.windows.get(windowKey)
+    if (!entry || entry.win.isDestroyed() || entry.gameView.webContents !== sender) {
+      return false
+    }
+
+    const prevHasGameColumn = entry.metrics.hasGameColumn
+    entry.metrics = sanitizeGamePageMetrics(rawMetrics)
+    if (!prevHasGameColumn && entry.metrics.hasGameColumn) {
+      this.syncWindowFitWidth(entry)
+    } else {
+      this.updateEntryViewBounds(entry)
+    }
+    return true
+  }
+
+  isAliveGameWebContents(wc: WebContents): boolean {
+    const key = this.wcToKey.get(wc.id)
+    if (!key) return false
+    const entry = this.windows.get(key)
+    return Boolean(
+      entry &&
+        !entry.win.isDestroyed() &&
+        !entry.gameView.webContents.isDestroyed() &&
+        entry.gameView.webContents === wc,
+    )
+  }
+
+  hasGameWebContents(wc: WebContents): boolean {
+    return this.isAliveGameWebContents(wc)
+  }
+
+  ownsWebContents(wc: WebContents): boolean {
+    if (this.isAliveGameWebContents(wc)) return true
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed() && entry.bookmarkOverlay.ownsWebContents(wc)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  getInteractionKeyBySender(wc: WebContents): string | null {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      if (
+        (!entry.gameView.webContents.isDestroyed() && entry.gameView.webContents === wc) ||
+        entry.bookmarkOverlay.ownsWebContents(wc)
+      ) {
+        return entry.runtimeKey
+      }
+    }
+    return null
+  }
+
+  getOpenWindows(): BrowserWindow[] {
+    const out: BrowserWindow[] = []
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed()) {
+        out.push(entry.win)
+      }
+    }
+    return out
+  }
+
+  listOpenWindows(): CompanionWindowSummary[] {
+    const out: CompanionWindowSummary[] = []
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed()) {
+        out.push(this.toSummary(entry))
+      }
+    }
+    return out
+  }
+
+  private toSummary(entry: CompanionWindowEntry): CompanionWindowSummary {
+    return {
+      id: entry.win.id,
+      windowKey: entry.windowKey,
+      url: this.getEntryCurrentUrl(entry),
+      dockSide: entry.dockSide,
+      zoomFactor: entry.zoomFactor,
+      isMuted: entry.isMuted,
+    }
+  }
+
+  syncAlwaysOnTop(alwaysOnTop: boolean): void {
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
+        this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
+      }
+    }
+  }
+
+  hideForBossKey(muteOnHide = true): void {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      entry.bookmarkOverlay.hideImmediate()
+      entry.wasVisibleBeforeBossKey = entry.win.isVisible()
+      const wc = entry.gameView.webContents
+      entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : entry.isMuted
+      if (muteOnHide && !wc.isDestroyed()) {
+        wc.setAudioMuted(true)
+        entry.isMuted = true
+      }
+      if (entry.wasVisibleBeforeBossKey) {
+        entry.win.hide()
+      }
+    }
+  }
+
+  restoreFromBossKey(): void {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      const wc = entry.gameView.webContents
+      if (!wc.isDestroyed()) {
+        wc.setAudioMuted(entry.wasMutedBeforeBossKey)
+      }
+      entry.isMuted = entry.wasMutedBeforeBossKey
+      if (entry.wasVisibleBeforeBossKey) {
+        entry.win.showInactive()
+        this.syncEntryChildAlwaysOnTop(entry, entry.win.isAlwaysOnTop())
+      }
+      entry.wasVisibleBeforeBossKey = false
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+    }
+    this.dockManager.syncAllDockedWindows()
+  }
+
+  closeAll(): void {
+    for (const entry of Array.from(this.windows.values())) {
+      this.gestureManager?.unregisterRuntime(entry.runtimeKey)
+      this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
+      entry.bookmarkOverlay.dispose()
+      entry.gestureOverlay.dispose()
+      if (!entry.win.isDestroyed()) {
+        entry.win.close()
+      }
+    }
+    this.windows.clear()
+    this.wcToKey.clear()
+  }
+
+  dispose(): void {
+    this.closeAll()
+  }
+}

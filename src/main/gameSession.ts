@@ -11,13 +11,19 @@ import {
 export const GAME_PARTITION = 'persist:gbf-game'
 
 export class GameSessionController {
+  private readonly partition: string
   private readonly gameSession: Session
   private pinnedCa: crypto.X509Certificate | null = null
   private pinnedSha256: string | null = null
   private handlersRegistered = false
 
-  constructor() {
-    this.gameSession = session.fromPartition(GAME_PARTITION)
+  constructor(partition: string = GAME_PARTITION) {
+    this.partition = partition.trim() || GAME_PARTITION
+    this.gameSession = session.fromPartition(this.partition)
+  }
+
+  getPartition(): string {
+    return this.partition
   }
 
   getSession(): Session {

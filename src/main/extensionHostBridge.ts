@@ -1,8 +1,16 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
 import type { Socket } from 'node:net'
-import { Notification, type BrowserWindow, type Session, type WebContents } from 'electron'
+import {
+  Notification,
+  type BrowserWindow,
+  type MenuItemConstructorOptions,
+  type Session,
+  type WebContents,
+} from 'electron'
+import type { WindowDockSide } from '@shared/types'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import type { WindowDockManager } from './windowDockManager'
 
 export interface TarouContextMenuItem {
   id: string
@@ -20,6 +28,7 @@ export interface BridgeHostAdapter {
   openSidePanel(): void
   onWindowPanelOpening?(): void
   playAudioInExtension(audioUrl: string): void
+  getDockManager?(): WindowDockManager | null
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
   onNotification?(payload: { title: string; message: string }): void
@@ -28,6 +37,9 @@ export interface BridgeHostAdapter {
 interface PopupWindowEntry {
   win: BrowserWindow
   metaUrl: string
+  dockKey: string
+  wasVisibleBeforeBossKey: boolean
+  wasMutedBeforeBossKey: boolean
 }
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -98,10 +110,19 @@ export class ExtensionHostBridge {
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
   private logicalDebuggerAttached = false
+  private dockManager: WindowDockManager | null = null
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
     this.token = crypto.randomBytes(24).toString('hex')
+  }
+
+  setDockManager(dockManager: WindowDockManager | null): void {
+    this.dockManager = dockManager
+  }
+
+  private resolveDockManager(): WindowDockManager | null {
+    return this.dockManager ?? this.adapter.getDockManager?.() ?? null
   }
 
   getPort(): number {
@@ -195,6 +216,59 @@ export class ExtensionHostBridge {
       }
     }
     this.popupWindows.clear()
+  }
+
+  getPopupWindows(): BrowserWindow[] {
+    const out: BrowserWindow[] = []
+    for (const entry of this.popupWindows.values()) {
+      if (!entry.win.isDestroyed()) {
+        out.push(entry.win)
+      }
+    }
+    return out
+  }
+
+  syncPopupsAlwaysOnTop(alwaysOnTop: boolean): void {
+    for (const entry of this.popupWindows.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
+      }
+    }
+  }
+
+  hidePopupsForBossKey(muteOnHide = true): void {
+    for (const entry of this.popupWindows.values()) {
+      if (entry.win.isDestroyed()) continue
+      entry.wasVisibleBeforeBossKey = entry.win.isVisible()
+      const wc = entry.win.webContents
+      entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : false
+      if (muteOnHide && !wc.isDestroyed()) {
+        wc.setAudioMuted(true)
+      }
+      if (entry.wasVisibleBeforeBossKey) {
+        entry.win.hide()
+      }
+    }
+  }
+
+  restorePopupsFromBossKey(): void {
+    const mainWin = this.adapter.getMainWindow()
+    const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
+    for (const entry of this.popupWindows.values()) {
+      if (entry.win.isDestroyed()) continue
+      const wc = entry.win.webContents
+      if (!wc.isDestroyed()) {
+        wc.setAudioMuted(entry.wasMutedBeforeBossKey)
+      }
+      if (entry.wasVisibleBeforeBossKey) {
+        entry.win.showInactive()
+        if (parentAlwaysOnTop) {
+          entry.win.setAlwaysOnTop(true, 'floating')
+        }
+      }
+      entry.wasVisibleBeforeBossKey = false
+    }
+    this.resolveDockManager()?.syncAllDockedWindows()
   }
 
   private isWindowPanelPopup(entry: PopupWindowEntry): boolean {
@@ -317,95 +391,8 @@ export class ExtensionHostBridge {
   }
 
   openExtensionPopup(pathAndQuery: string): { id: number; url: string } {
-    const normalizedPath = pathAndQuery.startsWith('/') ? pathAndQuery.slice(1) : pathAndQuery
-    const fullUrl =
-      normalizedPath.startsWith('http://') ||
-      normalizedPath.startsWith('https://') ||
-      normalizedPath.startsWith('chrome-extension://')
-        ? normalizedPath
-        : `${this.extBaseUrl}${normalizedPath}`
-
-    const key = this.extractPopupKey(fullUrl)
-    if (key.includes('WindowPanel')) {
-      this.adapter.onWindowPanelOpening?.()
-    }
-    const size = this.getPopupDefaultBounds(key)
-
-    // Reuse existing popup if same key (e.g. WindowPanel or ArtifactBox)
-    for (const [id, entry] of this.popupWindows.entries()) {
-      if (!entry.win.isDestroyed() && this.extractPopupKey(entry.metaUrl) === key) {
-        entry.win.show()
-        entry.win.focus()
-        return { id, url: entry.metaUrl }
-      }
-    }
-
-    const { BrowserWindow } = require('electron') as typeof import('electron')
-    const win = new BrowserWindow({
-      width: size.width,
-      height: size.height,
-      x: size.left,
-      y: size.top,
-      autoHideMenuBar: true,
-      backgroundColor: '#0b0f17',
-      title: 'Tarou',
-      webPreferences: {
-        session: this.adapter.getGameSession(),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-
-    const winId = win.id
-    this.popupWindows.set(winId, { win, metaUrl: fullUrl })
-
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (!isAllowedPopupUrl(url)) {
-        return { action: 'deny' }
-      }
-      try {
-        const parsed = new URL(url)
-        if (isGBFGameApiHost(parsed.hostname)) {
-          this.adapter.navigateGame(url)
-          this.adapter.getMainWindow()?.focus()
-          return { action: 'deny' }
-        }
-      } catch {
-        // Ignore malformed URL
-      }
-      return { action: 'allow' }
-    })
-
-    const emitBounds = () => {
-      if (win.isDestroyed()) return
-      const b = win.getBounds()
-      this.broadcastEvent({
-        type: 'windows.onBoundsChanged',
-        window: {
-          id: winId,
-          left: b.x,
-          top: b.y,
-          width: b.width,
-          height: b.height,
-          focused: win.isFocused(),
-          type: 'popup',
-        },
-      })
-    }
-
-    win.on('moved', emitBounds)
-    win.on('resized', emitBounds)
-    win.on('closed', () => {
-      const closedWcId = !win.isDestroyed() ? win.webContents.id : undefined
-      this.popupWindows.delete(winId)
-      if (closedWcId !== undefined) {
-        this.broadcastEvent({ type: 'tabs.onRemoved', tabId: closedWcId })
-      }
-    })
-
-    void win.loadURL(fullUrl)
-    return { id: winId, url: fullUrl }
+    const created = this.createOrFocusPopupWindow({ url: pathAndQuery })
+    return { id: created.id, url: created.url }
   }
 
   broadcastEvent(eventPayload: Record<string, unknown>): void {
@@ -919,6 +906,27 @@ export class ExtensionHostBridge {
     left?: number
     top?: number
   }): Record<string, unknown> {
+    const { url: _unusedUrl, ...winObj } = this.createOrFocusPopupWindow(opts)
+    return winObj
+  }
+
+  private createOrFocusPopupWindow(opts: {
+    url?: string
+    width?: number
+    height?: number
+    left?: number
+    top?: number
+  }): {
+    id: number
+    url: string
+    left: number
+    top: number
+    width: number
+    height: number
+    focused: boolean
+    type: 'popup'
+    tabs: Array<{ id: number; windowId: number; active: boolean; url: string }>
+  } {
     const rawUrl = opts.url || 'src/views/popup/main.html'
     const normalizedPath = rawUrl.startsWith('/') ? rawUrl.slice(1) : rawUrl
     const fullUrl =
@@ -929,28 +937,78 @@ export class ExtensionHostBridge {
         : `${this.extBaseUrl}${normalizedPath}`
 
     const key = this.extractPopupKey(fullUrl)
-    if (key.includes('WindowPanel')) {
+    const dockKey = this.getPopupDockKey(key)
+    const isWindowPanel = key.includes('WindowPanel')
+    if (isWindowPanel) {
       this.adapter.onWindowPanelOpening?.()
     }
-    const defaults = this.getPopupDefaultBounds(key)
-    const width = opts.width ?? defaults.width
-    const height = opts.height ?? defaults.height
 
+    const mainWin = this.adapter.getMainWindow()
+    const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
+
+    // Reuse existing popup if same key within this bridge/profile (e.g. WindowPanel or ArtifactBox)
     for (const [id, entry] of this.popupWindows.entries()) {
-      if (!entry.win.isDestroyed() && this.extractPopupKey(entry.metaUrl) === key) {
+      if (entry.win.isDestroyed()) continue
+      const sameKey =
+        this.extractPopupKey(entry.metaUrl) === key ||
+        (isWindowPanel && this.isWindowPanelPopup(entry))
+      if (sameKey) {
+        if (entry.win.isMinimized()) {
+          entry.win.restore()
+        }
+        entry.win.setAlwaysOnTop(parentAlwaysOnTop, 'floating')
         entry.win.show()
         entry.win.focus()
         const b = entry.win.getBounds()
-        return { id, left: b.x, top: b.y, width: b.width, height: b.height, focused: true, type: 'popup' }
+        return {
+          id,
+          url: entry.metaUrl,
+          left: b.x,
+          top: b.y,
+          width: b.width,
+          height: b.height,
+          focused: true,
+          type: 'popup',
+          tabs: [
+            {
+              id: entry.win.webContents.id,
+              windowId: id,
+              active: true,
+              url: entry.win.webContents.getURL() || entry.metaUrl,
+            },
+          ],
+        }
       }
     }
 
-    const { BrowserWindow } = require('electron') as typeof import('electron')
+    const defaults = this.getPopupDefaultBounds(key)
+    const reqWidth = opts.width ?? defaults.width
+    const reqHeight = opts.height ?? defaults.height
+    const dockManager = this.resolveDockManager()
+    const resolved = dockManager?.resolveInitialBounds({
+      windowKey: dockKey,
+      kind: 'tarouPopup',
+      defaultSize: { width: reqWidth, height: reqHeight },
+    })
+
+    const hasExplicitPos = typeof opts.left === 'number' && typeof opts.top === 'number'
+    const hasSavedPlacement = Boolean(dockManager?.getPlacement(dockKey))
+    const initialBounds =
+      resolved && (hasSavedPlacement || resolved.dockSide !== 'none' || !hasExplicitPos)
+        ? resolved.bounds
+        : {
+            x: opts.left,
+            y: opts.top,
+            width: reqWidth,
+            height: reqHeight,
+          }
+
+    const { BrowserWindow, Menu } = require('electron') as typeof import('electron')
     const win = new BrowserWindow({
-      width,
-      height,
-      x: opts.left,
-      y: opts.top,
+      width: initialBounds.width,
+      height: initialBounds.height,
+      x: initialBounds.x,
+      y: initialBounds.y,
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
       title: 'Tarou',
@@ -962,8 +1020,26 @@ export class ExtensionHostBridge {
       },
     })
 
+    if (parentAlwaysOnTop) {
+      win.setAlwaysOnTop(true, 'floating')
+    }
+
     const winId = win.id
-    this.popupWindows.set(winId, { win, metaUrl: fullUrl })
+    const popupWcId = win.webContents.id
+    this.popupWindows.set(winId, {
+      win,
+      metaUrl: fullUrl,
+      dockKey,
+      wasVisibleBeforeBossKey: false,
+      wasMutedBeforeBossKey: false,
+    })
+
+    dockManager?.registerWindow({
+      windowKey: dockKey,
+      kind: 'tarouPopup',
+      win,
+      defaultDockSide: resolved?.dockSide,
+    })
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
@@ -978,6 +1054,66 @@ export class ExtensionHostBridge {
         // Ignore
       }
       return { action: 'allow' }
+    })
+
+    win.webContents.on('context-menu', (_e, params) => {
+      if (win.isDestroyed()) return
+      const activeDockManager = this.resolveDockManager()
+      const currentSide: WindowDockSide =
+        activeDockManager?.getPlacement(dockKey)?.dockSide ??
+        activeDockManager?.getState().tarouPopupMode ??
+        'none'
+
+      const setDockSide = (side: WindowDockSide) => {
+        activeDockManager?.setWindowDockSide(dockKey, side)
+      }
+
+      const template: MenuItemConstructorOptions[] = [
+        {
+          label: '窗口吸附',
+          enabled: Boolean(activeDockManager),
+          submenu: [
+            {
+              label: '吸附到主窗口左侧',
+              type: 'radio',
+              checked: currentSide === 'left',
+              click: () => setDockSide('left'),
+            },
+            {
+              label: '吸附到主窗口右侧',
+              type: 'radio',
+              checked: currentSide === 'right',
+              click: () => setDockSide('right'),
+            },
+            {
+              label: '自由窗口',
+              type: 'radio',
+              checked: currentSide === 'none',
+              click: () => setDockSide('none'),
+            },
+          ],
+        },
+        { type: 'separator' },
+        { label: '重新加载', click: () => win.webContents.reload() },
+        {
+          label: '打开 DevTools',
+          click: () => win.webContents.openDevTools({ mode: 'detach' }),
+        },
+        { type: 'separator' },
+      ]
+
+      if (params.isEditable) {
+        template.push(
+          { role: 'cut', label: '剪切', enabled: params.editFlags.canCut },
+          { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
+          { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste },
+        )
+      } else if (params.selectionText) {
+        template.push({ role: 'copy', label: '复制', enabled: params.editFlags.canCopy })
+      }
+      template.push({ role: 'selectAll', label: '全选', enabled: params.editFlags.canSelectAll })
+
+      Menu.buildFromTemplate(template).popup({ window: win })
     })
 
     const emitBounds = () => {
@@ -1000,25 +1136,32 @@ export class ExtensionHostBridge {
     win.on('moved', emitBounds)
     win.on('resized', emitBounds)
     win.on('closed', () => {
-      const closedWcId = !win.isDestroyed() ? win.webContents.id : undefined
       this.popupWindows.delete(winId)
-      if (closedWcId !== undefined) {
-        this.broadcastEvent({ type: 'tabs.onRemoved', tabId: closedWcId })
-      }
+      this.broadcastEvent({ type: 'tabs.onRemoved', tabId: popupWcId })
     })
 
     void win.loadURL(fullUrl)
     const b = win.getBounds()
     return {
       id: winId,
+      url: fullUrl,
       left: b.x,
       top: b.y,
       width: b.width,
       height: b.height,
       focused: true,
       type: 'popup',
-      tabs: [{ id: win.webContents.id, windowId: winId, active: true, url: fullUrl }],
+      tabs: [{ id: popupWcId, windowId: winId, active: true, url: fullUrl }],
     }
+  }
+
+  private getPopupDockKey(popupKey: string): string {
+    if (popupKey.includes('WindowPanel')) return 'tarouPopup:WindowPanel'
+    if (popupKey.includes('ArtifactBox')) return 'tarouPopup:ArtifactBox'
+    if (popupKey.includes('BuildCompare')) return 'tarouPopup:BuildCompare'
+    if (popupKey.includes('/views/options/')) return 'tarouPopup:options'
+    if (popupKey.includes('/views/panel/')) return 'tarouPopup:panel'
+    return `tarouPopup:${popupKey}`
   }
 
   private findPopupBySenderHref(senderHref: string): PopupWindowEntry | null {

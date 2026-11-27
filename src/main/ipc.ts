@@ -1,50 +1,76 @@
 import fs from 'node:fs'
-import { dialog, ipcMain } from 'electron'
+import { dialog, ipcMain, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
-import type {
-  ActiveRightTab,
-  EngineControlRequest,
-  EngineControlResponse,
-  TarouViewTarget,
+import {
+  DEFAULT_DOCK_STATE,
+  type ActiveRightTab,
+  type BossKeyConfig,
+  type CreateProfileInput,
+  type DockState,
+  type EngineControlRequest,
+  type EngineControlResponse,
+  type OpenCompanionInput,
+  type ProfileActionResult,
+  type RenameProfileInput,
+  type SetProfileDockModeInput,
+  type TarouViewTarget,
+  type WindowDockSide,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
-import { normalizeCacheDir } from './cacheDiscovery'
+import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
+import { normalizeCacheDir } from './cacheDiscovery'
 import type { EngineManager } from './engineManager'
-import type { ExtensionHostBridge } from './extensionHostBridge'
-import type { GameSessionController } from './gameSession'
 import type { GestureManager, GesturePointerPhase } from './gestureManager'
-import type { TarouExtensionHost } from './tarouExtensionHost'
-import type { WindowManager } from './windowManager'
+import type { ProfileManager } from './profileManager'
+import type { ProfileRuntime } from './profileRuntime'
+
+export interface RuntimeCoordinator {
+  getPrimaryRuntime: () => ProfileRuntime | null
+  getRuntime: (profileId: string) => ProfileRuntime | null
+  listRuntimes: () => ProfileRuntime[]
+  resolveRuntimeBySender: (sender: WebContents) => ProfileRuntime | null
+  openProfile: (profileId: string) => Promise<ProfileActionResult>
+  switchProfile: (
+    profileId: string,
+    senderRuntime: ProfileRuntime | null,
+  ) => Promise<ProfileActionResult>
+  setProfileDockMode: (
+    input: SetProfileDockModeInput,
+    senderRuntime: ProfileRuntime | null,
+  ) => DockState
+  getEffectiveDockState: (senderRuntime: ProfileRuntime | null) => DockState
+}
 
 export class IpcBridge {
   private readonly engineManager: EngineManager
-  private readonly sessionCtrl: GameSessionController
-  private readonly windowManager: WindowManager
-  private readonly tarouHost: TarouExtensionHost
-  private readonly extensionBridge: ExtensionHostBridge
-  private readonly gestureManager: GestureManager
+  private readonly appSettingsManager: AppSettingsManager
+  private readonly profileManager: ProfileManager
   private readonly bookmarkManager: BookmarkManager
+  private readonly gestureManager: GestureManager
+  private readonly coordinator: RuntimeCoordinator
   private sseAbort: AbortController | null = null
   private disposed = false
 
   constructor(deps: {
     engineManager: EngineManager
-    sessionCtrl: GameSessionController
-    windowManager: WindowManager
-    tarouHost: TarouExtensionHost
-    extensionBridge: ExtensionHostBridge
-    gestureManager: GestureManager
+    appSettingsManager: AppSettingsManager
+    profileManager: ProfileManager
     bookmarkManager: BookmarkManager
+    gestureManager: GestureManager
+    coordinator: RuntimeCoordinator
   }) {
     this.engineManager = deps.engineManager
-    this.sessionCtrl = deps.sessionCtrl
-    this.windowManager = deps.windowManager
-    this.tarouHost = deps.tarouHost
-    this.extensionBridge = deps.extensionBridge
-    this.gestureManager = deps.gestureManager
+    this.appSettingsManager = deps.appSettingsManager
+    this.profileManager = deps.profileManager
     this.bookmarkManager = deps.bookmarkManager
+    this.gestureManager = deps.gestureManager
+    this.coordinator = deps.coordinator
+  }
+
+  private resolveRuntime(sender: WebContents): ProfileRuntime | null {
+    return this.coordinator.resolveRuntimeBySender(sender)
   }
 
   registerHandlers(): void {
@@ -74,7 +100,13 @@ export class IpcBridge {
             parsed = text
           }
           if (safePath === '/api/health/repair' && resp.ok) {
-            await this.sessionCtrl.refreshPinnedCa(info.proxyPort, info.controlPort).catch(() => {})
+            await Promise.all(
+              this.coordinator
+                .listRuntimes()
+                .map((runtime) =>
+                  runtime.refreshPinnedCa(info.proxyPort, info.controlPort).catch(() => {}),
+                ),
+            )
           }
           return { ok: resp.ok, status: resp.status, data: parsed }
         } catch (err) {
@@ -88,8 +120,8 @@ export class IpcBridge {
       },
     )
 
-    ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async () => {
-      const win = this.windowManager.getMainWindow()
+    ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async (event) => {
+      const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
       const result = win
         ? await dialog.showOpenDialog(win, {
             title: '选择 GBF 静态资源缓存目录',
@@ -106,49 +138,176 @@ export class IpcBridge {
       return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
     })
 
-    // Navigation & Layout
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, () => this.windowManager.getLayoutState())
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, (_e, width: number) =>
-      this.windowManager.setRightWidth(width),
-    )
-    ipcMain.on(IPC_CHANNELS.LAYOUT_SET_DRAGGING, (_e, dragging: boolean) =>
-      this.windowManager.setDragging(Boolean(dragging)),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (_e, tab: ActiveRightTab) =>
-      this.windowManager.setActiveTab(tab),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, () =>
-      this.windowManager.toggleRightCollapse(),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, () =>
-      this.windowManager.toggleMobageBar(),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, () =>
-      this.windowManager.toggleGbfSubmenu(),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (_e, open: boolean) =>
-      this.windowManager.setTarouManageOpen(open),
-    )
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, (_e, enabled: boolean) =>
-      this.windowManager.setSkipRaidAnimCss(Boolean(enabled)),
-    )
+    // Navigation & Layout (per ProfileRuntime)
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.getLayoutState()
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, (event, width: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setRightWidth(width)
+    })
+    ipcMain.on(IPC_CHANNELS.LAYOUT_SET_DRAGGING, (event, dragging: boolean) => {
+      this.resolveRuntime(event.sender)?.windowManager.setDragging(Boolean(dragging))
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (event, tab: ActiveRightTab) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setActiveTab(tab)
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleRightCollapse()
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleMobageBar()
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleGbfSubmenu()
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (event, open: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setTarouManageOpen(open)
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, (event, enabled: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setSkipRaidAnimCss(Boolean(enabled))
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setGameZoomFactor(zoomFactor)
+    })
+    ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleAlwaysOnTop()
+    })
+
     ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
-      if (event.sender === this.windowManager.getAliveGameWebContents()) {
-        this.windowManager.updateGameMetrics(rawMetrics)
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      if (event.sender === runtime.windowManager.getAliveGameWebContents()) {
+        runtime.windowManager.updateGameMetrics(rawMetrics)
+      } else {
+        runtime.companionWindows.handleGameMetrics(event.sender, rawMetrics)
       }
     })
-    ipcMain.on(IPC_CHANNELS.NAV_GO, (_e, url: string) => this.windowManager.navigate(url))
-    ipcMain.on(IPC_CHANNELS.NAV_BACK, () => this.windowManager.goBack())
-    ipcMain.on(IPC_CHANNELS.NAV_RELOAD, () => this.windowManager.reload())
-    ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, () => this.windowManager.toggleMute())
-    ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, () => this.windowManager.toggleDevTools())
-    ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, () => this.windowManager.copyCurrentUrl())
 
-    // Tarou Extension Compatibility Host
-    ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, () => this.tarouHost.getStatus())
+    ipcMain.on(IPC_CHANNELS.NAV_GO, (event, url: string) => {
+      this.resolveRuntime(event.sender)?.windowManager.navigate(url)
+    })
+    ipcMain.on(IPC_CHANNELS.NAV_BACK, (event) => {
+      this.resolveRuntime(event.sender)?.windowManager.goBack()
+    })
+    ipcMain.on(IPC_CHANNELS.NAV_RELOAD, (event) => {
+      this.resolveRuntime(event.sender)?.windowManager.reload()
+    })
+    ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleMute()
+    })
+    ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.toggleDevTools()
+    })
+    ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, (event) => {
+      return this.resolveRuntime(event.sender)?.windowManager.copyCurrentUrl() ?? ''
+    })
 
-    ipcMain.handle(IPC_CHANNELS.TAROU_SELECT_DIR, async () => {
-      const win = this.windowManager.getMainWindow()
+    // Companion Window
+    ipcMain.handle(IPC_CHANNELS.COMPANION_OPEN_URL, (event, input?: OpenCompanionInput) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const targetUrl = input?.url ?? runtime.windowManager.getGameTabInfo().url
+      runtime.companionWindows.open({
+        url: targetUrl,
+        dockSide: input?.dockSide,
+      })
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPANION_CLOSE_ALL, (event) => {
+      this.resolveRuntime(event.sender)?.companionWindows.closeAll()
+    })
+
+    // App Settings, Onboarding & Global Boss Key
+    ipcMain.handle(IPC_CHANNELS.APP_GET_SETTINGS, () => this.appSettingsManager.getSettings())
+    ipcMain.handle(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (_event, completed = true) => {
+      const next = this.appSettingsManager.completeOnboarding(completed)
+      for (const runtime of this.coordinator.listRuntimes()) {
+        runtime.windowManager.setOnboardingActive(!next.onboardingCompleted)
+      }
+      return next
+    })
+    ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
+      this.appSettingsManager.updateBossKey(patch),
+    )
+
+    // Multi-Profile Management
+    ipcMain.handle(IPC_CHANNELS.PROFILE_LIST, () => this.profileManager.listProfiles())
+    ipcMain.handle(IPC_CHANNELS.PROFILE_CREATE, (_event, input: CreateProfileInput) =>
+      this.profileManager.createProfile(input),
+    )
+    ipcMain.handle(IPC_CHANNELS.PROFILE_RENAME, (_event, input: RenameProfileInput) => {
+      const res = this.profileManager.renameProfile(input)
+      if (res.ok && res.profile) {
+        this.coordinator.getRuntime(res.profile.id)?.updateProfileInfo(res.profile)
+      }
+      return res
+    })
+    ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, (_event, id: string) =>
+      this.profileManager.deleteProfile(id),
+    )
+    ipcMain.handle(IPC_CHANNELS.PROFILE_OPEN, (_event, id: string) =>
+      this.coordinator.openProfile(id),
+    )
+    ipcMain.handle(IPC_CHANNELS.PROFILE_SWITCH, (event, id: string) =>
+      this.coordinator.switchProfile(id, this.resolveRuntime(event.sender)),
+    )
+
+    // Unified Window Docking
+    ipcMain.handle(IPC_CHANNELS.DOCK_GET_STATE, (event) =>
+      this.coordinator.getEffectiveDockState(this.resolveRuntime(event.sender)),
+    )
+    ipcMain.handle(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, (event, mode: WindowDockSide) => {
+      const runtime = this.resolveRuntime(event.sender)
+      return runtime
+        ? runtime.windowDockManager.setTarouPopupMode(mode)
+        : { ...DEFAULT_DOCK_STATE, placements: {} }
+    })
+    ipcMain.handle(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, (event, mode: WindowDockSide) => {
+      const runtime = this.resolveRuntime(event.sender)
+      return runtime
+        ? runtime.windowDockManager.setCompanionMode(mode)
+        : { ...DEFAULT_DOCK_STATE, placements: {} }
+    })
+    ipcMain.handle(
+      IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE,
+      (event, input: SetProfileDockModeInput) =>
+        this.coordinator.setProfileDockMode(input, this.resolveRuntime(event.sender)),
+    )
+
+    // Tarou Extension Compatibility Host (per ProfileRuntime)
+    ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.tarouHost.getStatus()
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_SELECT_DIR, async (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      const win = runtime.getMainWindow()
       const dialogOpts: Electron.OpenDialogOptions = {
         title: '选择 Tarou 扩展解包目录（包含 manifest.json）',
         properties: ['openDirectory'],
@@ -158,32 +317,47 @@ export class IpcBridge {
         : await dialog.showOpenDialog(dialogOpts)
 
       if (result.canceled || result.filePaths.length === 0) {
-        return { canceled: true, status: this.tarouHost.getStatus() }
+        return { canceled: true, status: runtime.tarouHost.getStatus() }
       }
-      const gameTabId = this.windowManager.getGameTabInfo().id
-      const status = await this.tarouHost.setSourceDir(result.filePaths[0], gameTabId)
-      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      const status = await runtime.tarouHost.setSourceDir(result.filePaths[0], gameTabId)
+      runtime.windowManager.mountTarouSidePanel(
+        status.sidePanelUrl,
+        runtime.sessionCtrl.getSession(),
+      )
       return { canceled: false, status }
     })
 
-    ipcMain.handle(IPC_CHANNELS.TAROU_SET_ENABLED, async (_e, enabled: boolean) => {
-      const gameTabId = this.windowManager.getGameTabInfo().id
-      const status = await this.tarouHost.setEnabled(enabled, gameTabId)
-      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+    ipcMain.handle(IPC_CHANNELS.TAROU_SET_ENABLED, async (event, enabled: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      const status = await runtime.tarouHost.setEnabled(enabled, gameTabId)
+      runtime.windowManager.mountTarouSidePanel(
+        status.sidePanelUrl,
+        runtime.sessionCtrl.getSession(),
+      )
       return status
     })
 
-    ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async () => {
-      const gameTabId = this.windowManager.getGameTabInfo().id
-      const status = await this.tarouHost.reload(gameTabId)
-      this.windowManager.mountTarouSidePanel(status.sidePanelUrl, this.sessionCtrl.getSession())
+    ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      const status = await runtime.tarouHost.reload(gameTabId)
+      runtime.windowManager.mountTarouSidePanel(
+        status.sidePanelUrl,
+        runtime.sessionCtrl.getSession(),
+      )
       return status
     })
 
-    ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (_e, target: TarouViewTarget) => {
-      const status = this.tarouHost.getStatus()
+    ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (event, target: TarouViewTarget) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const status = runtime.tarouHost.getStatus()
       if (!status.loaded) return
-      const gameTabId = this.windowManager.getGameTabInfo().id
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
       const pathMap: Record<TarouViewTarget, string> = {
         WindowPanel: `src/views/popup/main.html?WindowPanel${gameTabId}`,
         ArtifactBox: 'src/views/popup/main.html?ArtifactBox',
@@ -191,23 +365,30 @@ export class IpcBridge {
         options: 'src/views/options/main.html',
         panel: 'src/views/panel/main.html',
       }
-      this.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
+      runtime.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
     })
 
-    // Mouse Gestures
+    // Mouse Gestures (global config, per-runtime pointer execution)
     ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => this.gestureManager.getConfig())
     ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (_e, patch: Partial<GestureConfig>) =>
       this.gestureManager.updateConfig(patch),
     )
     ipcMain.handle(IPC_CHANNELS.GESTURE_RESET_CONFIG, () => this.gestureManager.resetConfig())
     ipcMain.on(IPC_CHANNELS.GESTURE_POINTER_EVENT, (event, phase: GesturePointerPhase) => {
-      if (event.sender !== this.windowManager.getAliveGameWebContents()) return
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
+      const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
+      if (!isMainGame && !isCompanionGame) return
       if (phase === 'down' || phase === 'move' || phase === 'up' || phase === 'cancel') {
-        this.gestureManager.handlePointerEvent(phase)
+        this.gestureManager.handlePointerEvent(
+          phase,
+          runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+        )
       }
     })
 
-    // Floating Bookmarks
+    // Floating Bookmarks (global config/list, per-runtime activation/overlay)
     ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, () => this.bookmarkManager.getState())
     ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (_e, patch: Partial<BookmarkConfig>) =>
       this.bookmarkManager.updateConfig(patch),
@@ -218,8 +399,8 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, () =>
       this.bookmarkManager.resetDefaults(),
     )
-    ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async () => {
-      const win = this.windowManager.getMainWindow()
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async (event) => {
+      const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
       const opts: Electron.OpenDialogOptions = {
         title: '导入书签配置文件（兼容 GBF-Bookmark-Config.json）',
         properties: ['openFile'],
@@ -244,8 +425,8 @@ export class IpcBridge {
         }
       }
     })
-    ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async () => {
-      const win = this.windowManager.getMainWindow()
+    ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async (event) => {
+      const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
       const opts: Electron.SaveDialogOptions = {
         title: '导出书签配置文件',
         defaultPath: 'GBF-Bookmark-Config.json',
@@ -266,21 +447,44 @@ export class IpcBridge {
         }
       }
     })
-    ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (_e, index: number) => {
-      this.bookmarkManager.activateBookmarkByIndex(index)
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      this.bookmarkManager.activateBookmarkByIndex(
+        index,
+        runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      )
     })
-    ipcMain.on(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (_e, index: number | null) => {
-      this.bookmarkManager.setHoveredIndex(index)
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (event, index: number | null) => {
+      const runtime = this.resolveRuntime(event.sender)
+      this.bookmarkManager.setHoveredIndex(
+        index,
+        runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      )
     })
-    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (_e, interactive: boolean) => {
-      this.bookmarkManager.setOverlayInteractive(Boolean(interactive))
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (event, interactive: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      this.bookmarkManager.setOverlayInteractive(
+        Boolean(interactive),
+        runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      )
     })
-    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (_e, index: number | null) => {
-      this.bookmarkManager.showOverlayContextMenu(index)
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (event, index: number | null) => {
+      const runtime = this.resolveRuntime(event.sender)
+      this.bookmarkManager.showOverlayContextMenu(
+        index,
+        runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      )
     })
     ipcMain.on(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused: boolean) => {
-      if (event.sender !== this.windowManager.getAliveGameWebContents()) return
-      this.bookmarkManager.setGameInputFocused(Boolean(focused))
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
+      const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
+      if (!isMainGame && !isCompanionGame) return
+      this.bookmarkManager.setGameInputFocused(
+        Boolean(focused),
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
     })
   }
 
@@ -328,8 +532,8 @@ export class IpcBridge {
   }
 
   private dispatchSseFrame(frame: string): void {
-    const win = this.windowManager.getMainWindow()
-    if (!win || win.isDestroyed()) return
+    const runtimes = this.coordinator.listRuntimes()
+    if (runtimes.length === 0) return
 
     let eventType = 'message'
     const dataLines: string[] = []
@@ -345,9 +549,13 @@ export class IpcBridge {
     try {
       const parsed = JSON.parse(rawData) as unknown
       if (eventType === 'status') {
-        win.webContents.send(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
+        for (const runtime of runtimes) {
+          runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
+        }
       } else if (eventType === 'log') {
-        win.webContents.send(IPC_CHANNELS.ENGINE_SSE_LOG, parsed)
+        for (const runtime of runtimes) {
+          runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOG, parsed)
+        }
       }
     } catch {
       // Ignore malformed SSE JSON payload

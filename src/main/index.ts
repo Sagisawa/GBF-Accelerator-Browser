@@ -1,17 +1,20 @@
 import path from 'node:path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import { EngineManager } from './engineManager'
-import { ExtensionHostBridge } from './extensionHostBridge'
-import { GameSessionController } from './gameSession'
-import { buildCleanChromeUserAgent } from './gbfDomains'
+import {
+  DEFAULT_DOCK_STATE,
+  type DockState,
+  type ProfileActionResult,
+  type SetProfileDockModeInput,
+} from '@shared/types'
+import { AppSettingsManager } from './appSettingsManager'
 import { BookmarkManager } from './bookmarkManager'
-import { BookmarkOverlay } from './bookmarkOverlay'
+import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
-import { GestureOverlay } from './gestureOverlay'
-import { IpcBridge } from './ipc'
-import { TarouExtensionHost } from './tarouExtensionHost'
-import { WindowManager } from './windowManager'
+import { buildCleanChromeUserAgent } from './gbfDomains'
+import { IpcBridge, type RuntimeCoordinator } from './ipc'
+import { ProfileManager } from './profileManager'
+import { ProfileRuntime } from './profileRuntime'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.gbf.dedicated-browser')
@@ -29,12 +32,315 @@ if (!gotLock) {
 }
 
 let engineManager: EngineManager | null = null
-let ipcBridge: IpcBridge | null = null
-let extensionBridge: ExtensionHostBridge | null = null
-let gestureOverlay: GestureOverlay | null = null
-let bookmarkOverlay: BookmarkOverlay | null = null
+let appSettingsManager: AppSettingsManager | null = null
+let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
+let gestureManager: GestureManager | null = null
+let ipcBridge: IpcBridge | null = null
+
+const runtimes = new Map<string, ProfileRuntime>()
+let primaryProfileId: string | null = null
+let switchingProfile = false
 let isQuitting = false
+
+function getPrimaryRuntime(): ProfileRuntime | null {
+  if (primaryProfileId) {
+    const found = runtimes.get(primaryProfileId)
+    if (found) return found
+  }
+  const first = runtimes.values().next().value ?? null
+  primaryProfileId = first ? first.profileId : null
+  return first
+}
+
+function broadcastToAllShells(channel: string, payload: unknown): void {
+  for (const runtime of runtimes.values()) {
+    runtime.sendToShell(channel, payload)
+  }
+}
+
+function registerSecondaryWindowDock(runtime: ProfileRuntime): void {
+  const primary = getPrimaryRuntime()
+  if (!primary || primary === runtime) return
+  const secondaryWin = runtime.getMainWindow()
+  if (!secondaryWin || secondaryWin.isDestroyed()) return
+  const windowKey = `profile:${runtime.profileId}`
+
+  primary.windowDockManager.registerWindow({
+    windowKey,
+    kind: 'profileWindow',
+    win: secondaryWin,
+    onDockSideChanged: () => {
+      runtime.sendToShell(IPC_CHANNELS.DOCK_STATE_CHANGED, getEffectiveDockState(runtime))
+    },
+  })
+}
+
+function promoteNextPrimaryAndRedock(): void {
+  const nextPrimary = runtimes.values().next().value ?? null
+  primaryProfileId = nextPrimary ? nextPrimary.profileId : null
+  if (!nextPrimary) return
+  for (const runtime of runtimes.values()) {
+    if (runtime !== nextPrimary) {
+      registerSecondaryWindowDock(runtime)
+    }
+  }
+}
+
+function getEffectiveDockState(senderRuntime: ProfileRuntime | null): DockState {
+  const primary = getPrimaryRuntime()
+  const base =
+    senderRuntime?.windowDockManager.getState() ??
+    primary?.windowDockManager.getState() ?? {
+      ...DEFAULT_DOCK_STATE,
+      placements: {},
+    }
+  if (!primary || !senderRuntime || senderRuntime === primary) {
+    return base
+  }
+  const primaryState = primary.windowDockManager.getState()
+  const mergedPlacements = { ...base.placements }
+  for (const [k, v] of Object.entries(primaryState.placements)) {
+    if (v.kind === 'profileWindow') {
+      mergedPlacements[k] = { ...v, ...(v.bounds ? { bounds: { ...v.bounds } } : {}) }
+    }
+  }
+  return {
+    ...base,
+    profileWindowMode: primaryState.profileWindowMode,
+    placements: mergedPlacements,
+  }
+}
+
+function resolveRuntimeBySender(sender: WebContents): ProfileRuntime | null {
+  for (const runtime of runtimes.values()) {
+    if (runtime.ownsWebContents(sender)) {
+      return runtime
+    }
+  }
+  const win = BrowserWindow.fromWebContents(sender)
+  if (win && !win.isDestroyed()) {
+    const parent = win.getParentWindow()
+    for (const runtime of runtimes.values()) {
+      const mainWin = runtime.getMainWindow()
+      if (mainWin && (win === mainWin || parent === mainWin)) {
+        return runtime
+      }
+    }
+  }
+  return getPrimaryRuntime()
+}
+
+async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime | null> {
+  if (!engineManager || !appSettingsManager || !profileManager || !bookmarkManager || !gestureManager) {
+    return null
+  }
+  const existing = runtimes.get(profileId)
+  if (existing) {
+    existing.focus()
+    return existing
+  }
+
+  const profile = profileManager.getProfile(profileId)
+  if (!profile) return null
+
+  const profileDataDir = profileManager.ensureProfileDataDir(profile.id)
+  const preloadDir = path.join(__dirname, '../preload')
+  const rendererDir = path.join(__dirname, '../renderer')
+
+  const runtime = new ProfileRuntime({
+    profile,
+    profileDataDir,
+    appRootDir: app.getAppPath(),
+    preloadDir,
+    rendererDir,
+    engineManager,
+    appSettingsManager,
+    bookmarkManager,
+    gestureManager,
+    onClosed: (closedId) => {
+      runtimes.delete(closedId)
+      if (primaryProfileId === closedId) {
+        primaryProfileId = null
+        promoteNextPrimaryAndRedock()
+      } else {
+        getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${closedId}`)
+      }
+      profileManager?.notifyProfilesChanged()
+    },
+  })
+
+  runtimes.set(profile.id, runtime)
+  if (!primaryProfileId) {
+    primaryProfileId = profile.id
+  }
+
+  try {
+    await runtime.start()
+  } catch (err) {
+    runtimes.delete(profile.id)
+    if (primaryProfileId === profile.id) {
+      primaryProfileId = null
+      promoteNextPrimaryAndRedock()
+    }
+    await runtime.dispose().catch(() => {})
+    throw err
+  }
+
+  if (primaryProfileId !== runtime.profileId) {
+    registerSecondaryWindowDock(runtime)
+  }
+
+  profileManager.notifyProfilesChanged()
+  return runtime
+}
+
+function handleBossKeyTriggered(): void {
+  if (!appSettingsManager) return
+  const settings = appSettingsManager.getSettings()
+  const muteOnHide = settings.bossKey.muteOnHide
+  const shouldHide = !appSettingsManager.isBossKeyHidden()
+  appSettingsManager.setBossKeyHidden(shouldHide)
+
+  if (shouldHide) {
+    for (const runtime of runtimes.values()) {
+      runtime.hideForBossKey(muteOnHide)
+    }
+  } else {
+    for (const runtime of runtimes.values()) {
+      runtime.restoreFromBossKey()
+    }
+  }
+}
+
+async function openProfile(profileId: string): Promise<ProfileActionResult> {
+  if (!profileManager) {
+    return { ok: false, error: 'ProfileManager unavailable' }
+  }
+  const target = profileManager.getProfile(profileId)
+  if (!target) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: '未找到指定账号',
+    }
+  }
+  const runtime = await launchProfileRuntime(profileId)
+  if (!runtime) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: '无法启动账号窗口',
+    }
+  }
+  runtime.focus()
+  return {
+    ok: true,
+    profile: profileManager.getProfile(profileId) ?? target,
+    profiles: profileManager.listProfiles(),
+  }
+}
+
+async function switchProfile(
+  profileId: string,
+  senderRuntime: ProfileRuntime | null,
+): Promise<ProfileActionResult> {
+  if (!profileManager) {
+    return { ok: false, error: 'ProfileManager unavailable' }
+  }
+  const target = profileManager.getProfile(profileId)
+  if (!target) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: '未找到指定账号',
+    }
+  }
+
+  const current = senderRuntime ?? getPrimaryRuntime()
+  if (current && current.profileId === profileId) {
+    current.focus()
+    return {
+      ok: true,
+      profile: profileManager.getProfile(profileId) ?? target,
+      profiles: profileManager.listProfiles(),
+    }
+  }
+
+  const alreadyRunning = runtimes.get(profileId)
+  if (alreadyRunning) {
+    alreadyRunning.focus()
+    return {
+      ok: true,
+      profile: profileManager.getProfile(profileId) ?? target,
+      profiles: profileManager.listProfiles(),
+    }
+  }
+
+  const wasPrimary = Boolean(current && primaryProfileId === current.profileId)
+  switchingProfile = true
+  try {
+    const nextRuntime = await launchProfileRuntime(profileId)
+    if (!nextRuntime) {
+      return {
+        ok: false,
+        profiles: profileManager.listProfiles(),
+        error: '无法启动目标账号窗口',
+      }
+    }
+
+    if (current) {
+      const oldId = current.profileId
+      if (wasPrimary) {
+        for (const rt of runtimes.values()) {
+          if (rt !== current && rt !== nextRuntime) {
+            current.windowDockManager.unregisterWindow(`profile:${rt.profileId}`)
+          }
+        }
+        primaryProfileId = nextRuntime.profileId
+        for (const rt of runtimes.values()) {
+          if (rt !== nextRuntime && rt !== current) {
+            registerSecondaryWindowDock(rt)
+          }
+        }
+      } else {
+        getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${oldId}`)
+      }
+      runtimes.delete(oldId)
+      await current.dispose()
+    }
+
+    nextRuntime.focus()
+    profileManager.notifyProfilesChanged()
+    return {
+      ok: true,
+      profile: profileManager.getProfile(profileId) ?? target,
+      profiles: profileManager.listProfiles(),
+    }
+  } finally {
+    switchingProfile = false
+  }
+}
+
+function setProfileDockMode(
+  input: SetProfileDockModeInput,
+  senderRuntime: ProfileRuntime | null,
+): DockState {
+  const primary = getPrimaryRuntime()
+  if (!primary) {
+    return { ...DEFAULT_DOCK_STATE, placements: {} }
+  }
+  const targetId = input.profileId ?? senderRuntime?.profileId
+  const state =
+    targetId && targetId !== primary.profileId
+      ? primary.windowDockManager.setProfileWindowMode(input.dockSide, `profile:${targetId}`)
+      : primary.windowDockManager.setProfileWindowMode(input.dockSide)
+
+  for (const runtime of runtimes.values()) {
+    runtime.sendToShell(IPC_CHANNELS.DOCK_STATE_CHANGED, getEffectiveDockState(runtime))
+  }
+  return getEffectiveDockState(senderRuntime) ?? state
+}
 
 async function bootstrap(): Promise<void> {
   const cleanFallbackUa = buildCleanChromeUserAgent(app.userAgentFallback)
@@ -50,196 +356,91 @@ async function bootstrap(): Promise<void> {
     resourcesPath: process.resourcesPath,
     appRootDir,
   })
-  const sessionCtrl = new GameSessionController()
-  const windowManager = new WindowManager({
-    userDataDir,
-    preloadDir: path.join(__dirname, '../preload'),
-    rendererDir: path.join(__dirname, '../renderer'),
-  })
-
   try {
-    const engineInfo = await engineManager.start()
-    if (engineInfo.mode !== 'unavailable') {
-      const sha256 = await sessionCtrl.configure(engineInfo.proxyPort, engineInfo.controlPort)
-      engineManager.setCaFingerprint(sha256)
-    }
+    await engineManager.start()
   } catch (err) {
     // Allow shell UI to launch so user can inspect engine diagnostics
     console.error('[EngineBootstrap] Failed:', err)
   }
 
-  let tarouHost: TarouExtensionHost | null = null
-
-  extensionBridge = new ExtensionHostBridge({
-    getMainWindow: () => windowManager.getMainWindow(),
-    getGameSession: () => sessionCtrl.getSession(),
-    getGameWebContents: () => windowManager.getAliveGameWebContents(),
-    getGameTabInfo: () => windowManager.getGameTabInfo(),
-    navigateGame: (url) => windowManager.navigate(url),
-    getSidePanelInfo: () => windowManager.getSidePanelInfo(),
-    openSidePanel: () => windowManager.openSidePanel(),
-    onWindowPanelOpening: () => windowManager.closeSidePanelForWindowPanel(),
-    playAudioInExtension: (audioUrl) => windowManager.playAudioInSidePanel(audioUrl),
-    onBadgeChanged: (badgeText) => tarouHost?.setBadgeText(badgeText),
-    onContextMenuItemsChanged: (items) => {
-      windowManager.setTarouContextMenuItems(items)
-      tarouHost?.saveContextMenuItems(items)
-    },
-    onNotification: (payload) => {
-      const mainWin = windowManager.getMainWindow()
-      if (mainWin && !mainWin.isDestroyed()) {
-        mainWin.webContents.send(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+  appSettingsManager = new AppSettingsManager({
+    userDataDir,
+    onBossKeyTriggered: handleBossKeyTriggered,
+    onSettingsChanged: (settings) => {
+      broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
+      for (const runtime of runtimes.values()) {
+        runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
       }
     },
   })
-  await extensionBridge.start()
+  appSettingsManager.initBossKey()
 
-  windowManager.setOnBeforeSidePanelExpand(() => {
-    extensionBridge?.closeWindowPanelPopups()
-  })
-
-  tarouHost = new TarouExtensionHost({
+  profileManager = new ProfileManager({
     userDataDir,
-    appRootDir,
-    bridge: extensionBridge,
-  })
-
-  tarouHost.setOnStatusChange((status) => {
-    const mainWin = windowManager.getMainWindow()
-    if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
-    }
-  })
-
-  windowManager.setOnContextMenuAction((menuItemId, extra) => {
-    extensionBridge?.dispatchContextMenuClick(menuItemId, extra)
-  })
-
-  const preloadDir = path.join(__dirname, '../preload')
-  const rendererDir = path.join(__dirname, '../renderer')
-  gestureOverlay = new GestureOverlay({ preloadDir, rendererDir })
-  bookmarkOverlay = new BookmarkOverlay({
-    preloadDir,
-    rendererDir,
-    onInteractiveReset: () => bookmarkManager?.setHoveredIndex(null),
-  })
-
-  bookmarkManager = new BookmarkManager({
-    userDataDir,
-    overlay: bookmarkOverlay,
-    handlers: {
-      getMainWindow: () => windowManager.getMainWindow(),
-      getOverlayBounds: () => windowManager.getGameClipScreenBounds(),
-      shouldShowOverlay: () => windowManager.shouldShowGameOverlay(),
-      getCurrentGameUrl: () => windowManager.getGameTabInfo().url,
-      navigate: (url) => windowManager.navigate(url),
-      goBack: () => windowManager.goBack(),
-      goForward: () => windowManager.goForward(),
-      reload: () => windowManager.reload(),
-      openBookmarkManager: (editIndex) => windowManager.openBookmarkManager(editIndex),
-      onStateChanged: (state) => {
-        const mainWin = windowManager.getMainWindow()
-        if (mainWin && !mainWin.isDestroyed()) {
-          mainWin.webContents.send(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
-        }
-      },
+    isRunningChecker: (id) => runtimes.has(id),
+    onProfilesChanged: (profiles) => {
+      broadcastToAllShells(IPC_CHANNELS.PROFILE_LIST_CHANGED, profiles)
     },
   })
 
-  const gestureManager = new GestureManager({
-    userDataDir,
-    overlay: gestureOverlay,
-    handlers: {
-      getOverlayBounds: () => windowManager.getGameClipScreenBounds(),
-      goBack: () => windowManager.goBack(),
-      goForward: () => windowManager.goForward(),
-      reload: () => windowManager.reload(),
-      navigate: (url) => windowManager.navigate(url),
-      toggleMute: () => {
-        windowManager.toggleMute()
-      },
-      toggleRightCollapse: () => {
-        windowManager.toggleRightCollapse()
-      },
-      toggleMobageBar: () => {
-        windowManager.toggleMobageBar()
-      },
-      toggleGbfSubmenu: () => {
-        windowManager.toggleGbfSubmenu()
-      },
-      openTarouWindowPanel: () => {
-        const status = tarouHost?.getStatus()
-        if (!status?.loaded) return
-        const gameTabId = windowManager.getGameTabInfo().id
-        extensionBridge?.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
-      },
-      onConfigChanged: (config) => {
-        const mainWin = windowManager.getMainWindow()
-        if (mainWin && !mainWin.isDestroyed()) {
-          mainWin.webContents.send(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
-        }
-      },
-    },
-  })
+  bookmarkManager = new BookmarkManager({ userDataDir })
+  gestureManager = new GestureManager({ userDataDir })
 
-  windowManager.setOnShouldSuppressContextMenu(() => gestureManager.shouldSuppressContextMenu())
-  windowManager.setOnGestureCancel(() => gestureManager.cancelActiveGesture())
-  windowManager.setIsGestureActive(() => gestureManager.isTracking())
-  windowManager.setOnOverlayBoundsChanged(() => bookmarkManager?.syncOverlay())
-  windowManager.setOnBeforeInputEvent((input, source) =>
-    bookmarkManager ? bookmarkManager.handleBeforeInputEvent(input, source) : false,
-  )
-  windowManager.setOnGameInputFocusReset(() => bookmarkManager?.setGameInputFocused(false))
+  const coordinator: RuntimeCoordinator = {
+    getPrimaryRuntime,
+    getRuntime: (id) => runtimes.get(id) ?? null,
+    listRuntimes: () => Array.from(runtimes.values()),
+    resolveRuntimeBySender,
+    openProfile,
+    switchProfile,
+    setProfileDockMode,
+    getEffectiveDockState,
+  }
 
   ipcBridge = new IpcBridge({
     engineManager,
-    sessionCtrl,
-    windowManager,
-    tarouHost,
-    extensionBridge,
-    gestureManager,
+    appSettingsManager,
+    profileManager,
     bookmarkManager,
+    gestureManager,
+    coordinator,
   })
   ipcBridge.registerHandlers()
-
-  const { mainWindow, gameView } = windowManager.createWindows()
-  gestureOverlay.init(mainWindow)
-  bookmarkOverlay.init(mainWindow)
-  bookmarkManager.syncOverlay()
-  extensionBridge.attachToGameWebContents(gameView.webContents)
-
-  windowManager.setOnGameWebContentsCreated((wc) => {
-    extensionBridge?.attachToGameWebContents(wc)
-  })
-
-  const tarouStatus = await tarouHost.init(sessionCtrl.getSession(), gameView.webContents.id)
-  if (tarouStatus.sidePanelUrl) {
-    windowManager.mountTarouSidePanel(tarouStatus.sidePanelUrl, sessionCtrl.getSession())
-  }
-
   ipcBridge.startSseBridge()
 
+  const defaultProfile = profileManager.getDefaultProfile()
+  await launchProfileRuntime(defaultProfile.id)
+
   app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+    const primary = getPrimaryRuntime()
+    primary?.focus()
   })
 }
 
 async function shutdown(): Promise<void> {
   if (isQuitting) return
   isQuitting = true
+
+  appSettingsManager?.dispose()
+  appSettingsManager = null
+
+  ipcBridge?.dispose()
+  ipcBridge = null
+
+  const activeRuntimes = Array.from(runtimes.values())
+  runtimes.clear()
+  primaryProfileId = null
+  for (const runtime of activeRuntimes) {
+    await runtime.dispose().catch(() => {})
+  }
+
   bookmarkManager?.dispose()
   bookmarkManager = null
-  bookmarkOverlay?.dispose()
-  bookmarkOverlay = null
-  gestureOverlay?.dispose()
-  gestureOverlay = null
-  ipcBridge?.dispose()
-  await extensionBridge?.stop()
+  gestureManager = null
+
   if (engineManager) {
     await engineManager.stop()
+    engineManager = null
   }
 }
 
@@ -247,10 +448,14 @@ void app.whenReady().then(async () => {
   await bootstrap()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      void bootstrap()
+    if (BrowserWindow.getAllWindows().length === 0 && !switchingProfile && profileManager) {
+      void launchProfileRuntime(profileManager.getDefaultProfile().id)
     }
   })
+})
+
+app.on('will-quit', () => {
+  appSettingsManager?.dispose()
 })
 
 app.on('before-quit', (event) => {
@@ -263,5 +468,6 @@ app.on('before-quit', (event) => {
 })
 
 app.on('window-all-closed', () => {
+  if (switchingProfile) return
   app.quit()
 })

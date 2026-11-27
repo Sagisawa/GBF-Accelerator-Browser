@@ -2,13 +2,23 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
+  AppSettings,
+  BossKeyConfig,
+  CreateProfileInput,
+  DockState,
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
   LayoutState,
   LogEntry,
+  OpenCompanionInput,
+  ProfileActionResult,
+  ProfileInfo,
+  RenameProfileInput,
+  SetProfileDockModeInput,
   TarouHostStatus,
   TarouViewTarget,
+  WindowDockSide,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
 import type {
@@ -34,7 +44,31 @@ export interface GbfShellApi {
   toggleGbfSubmenu(): Promise<LayoutState>
   setTarouManageOpen(open: boolean): Promise<LayoutState>
   setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState>
+  setGameZoom(zoomFactor: number): Promise<LayoutState>
+  toggleAlwaysOnTop(): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
+
+  openCompanionUrl(input?: OpenCompanionInput): Promise<void>
+  closeAllCompanions(): Promise<void>
+
+  getAppSettings(): Promise<AppSettings>
+  completeOnboarding(completed?: boolean): Promise<AppSettings>
+  updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
+  onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
+
+  listProfiles(): Promise<ProfileInfo[]>
+  createProfile(input: CreateProfileInput): Promise<ProfileActionResult>
+  renameProfile(input: RenameProfileInput): Promise<ProfileActionResult>
+  deleteProfile(id: string): Promise<ProfileActionResult>
+  openProfile(id: string): Promise<ProfileActionResult>
+  switchProfile(id: string): Promise<ProfileActionResult>
+  onProfileListChanged(cb: (profiles: ProfileInfo[]) => void): () => void
+
+  getDockState(): Promise<DockState>
+  setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState>
+  setProfileWindowDockMode(input: SetProfileDockModeInput): Promise<DockState>
+  setCompanionDockMode(mode: WindowDockSide): Promise<DockState>
+  onDockStateChanged(cb: (state: DockState) => void): () => void
 
   navigate(url: string): void
   goBack(): void
@@ -89,7 +123,33 @@ const api: GbfShellApi = {
   setTarouManageOpen: (open) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, open),
   setSkipRaidAnimCss: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, enabled),
+  setGameZoom: (zoomFactor) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, zoomFactor),
+  toggleAlwaysOnTop: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
+
+  openCompanionUrl: (input) => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_OPEN_URL, input),
+  closeAllCompanions: () => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_CLOSE_ALL),
+
+  getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
+  completeOnboarding: (completed = true) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),
+  updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
+  onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
+
+  listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST),
+  createProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CREATE, input),
+  renameProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_RENAME, input),
+  deleteProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_DELETE, id),
+  openProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_OPEN, id),
+  switchProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SWITCH, id),
+  onProfileListChanged: (cb) => subscribe(IPC_CHANNELS.PROFILE_LIST_CHANGED, cb),
+
+  getDockState: () => ipcRenderer.invoke(IPC_CHANNELS.DOCK_GET_STATE),
+  setTarouPopupDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, mode),
+  setProfileWindowDockMode: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE, input),
+  setCompanionDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, mode),
+  onDockStateChanged: (cb) => subscribe(IPC_CHANNELS.DOCK_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
   goBack: () => ipcRenderer.send(IPC_CHANNELS.NAV_BACK),

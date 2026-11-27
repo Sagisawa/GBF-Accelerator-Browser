@@ -1,12 +1,30 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type {
-  ActiveRightTab,
-  EngineInfo,
-  LayoutState,
-  LogEntry,
-  TarouHostStatus,
-  TarouViewTarget,
+import {
+  clampGameZoomFactor,
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_BOSS_KEY_CONFIG,
+  DEFAULT_DOCK_STATE,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  type ActiveRightTab,
+  type AppSettings,
+  type BossKeyConfig,
+  type CreateProfileInput,
+  type DockState,
+  type EngineInfo,
+  type LayoutState,
+  type LogEntry,
+  type OpenCompanionInput,
+  type ProfileActionResult,
+  type ProfileInfo,
+  type RenameProfileInput,
+  type SetProfileDockModeInput,
+  type TarouHostStatus,
+  type TarouViewTarget,
+  type WindowDockSide,
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
 import {
@@ -83,6 +101,12 @@ export const useShellStore = defineStore('shell', () => {
     currentUrl: 'https://game.granbluefantasy.jp/',
     tarouManageOpen: false,
     skipRaidAnimCss: false,
+    gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
+    alwaysOnTop: false,
+    profileId: DEFAULT_PROFILE_ID,
+    profileName: DEFAULT_PROFILE_NAME,
+    profileColor: DEFAULT_PROFILE_COLOR,
+    gameLoadError: null,
   })
 
   const tarouStatus = ref<TarouHostStatus>({
@@ -96,6 +120,18 @@ export const useShellStore = defineStore('shell', () => {
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+  })
+
+  const appSettings = ref<AppSettings>({
+    ...DEFAULT_APP_SETTINGS,
+    bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+  })
+  const appSettingsLoaded = ref(false)
+
+  const profiles = ref<ProfileInfo[]>([])
+  const dockState = ref<DockState>({
+    ...DEFAULT_DOCK_STATE,
+    placements: {},
   })
 
   const gestureConfig = ref<GestureConfig>({
@@ -133,18 +169,34 @@ export const useShellStore = defineStore('shell', () => {
     initialized = true
 
     const api = window.gbfShell
-    const [info, layoutState, tarouState, nextGestureConfig, nextBookmarkState] = await Promise.all([
+    const [
+      info,
+      layoutState,
+      tarouState,
+      nextGestureConfig,
+      nextBookmarkState,
+      nextAppSettings,
+      nextProfiles,
+      nextDockState,
+    ] = await Promise.all([
       api.getEngineInfo(),
       api.getLayoutState(),
       api.getTarouStatus(),
       api.getGestureConfig(),
       api.getBookmarkState(),
+      api.getAppSettings(),
+      api.listProfiles(),
+      api.getDockState(),
     ])
     engineInfo.value = info
     layout.value = layoutState
     tarouStatus.value = tarouState
     gestureConfig.value = nextGestureConfig
     bookmarkState.value = nextBookmarkState
+    appSettings.value = nextAppSettings
+    appSettingsLoaded.value = true
+    profiles.value = nextProfiles
+    dockState.value = nextDockState
 
     await refreshEngineState()
 
@@ -163,6 +215,16 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
+      }),
+      api.onAppSettingsChanged((nextSettings) => {
+        appSettings.value = nextSettings
+        appSettingsLoaded.value = true
+      }),
+      api.onProfileListChanged((nextList) => {
+        profiles.value = nextList
+      }),
+      api.onDockStateChanged((nextDock) => {
+        dockState.value = nextDock
       }),
       api.onGestureConfigChanged((nextGesture) => {
         gestureConfig.value = nextGesture
@@ -303,6 +365,36 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.setSkipRaidAnimCss(Boolean(enabled))
   }
 
+  async function setGameZoom(zoomFactor: number): Promise<void> {
+    layout.value = await window.gbfShell.setGameZoom(clampGameZoomFactor(zoomFactor))
+  }
+
+  async function toggleAlwaysOnTop(): Promise<void> {
+    layout.value = await window.gbfShell.toggleAlwaysOnTop()
+  }
+
+  async function openCompanionUrl(input?: OpenCompanionInput): Promise<void> {
+    const plainInput: OpenCompanionInput | undefined = input
+      ? {
+          ...(input.url !== undefined ? { url: String(input.url) } : {}),
+          ...(input.dockSide !== undefined ? { dockSide: input.dockSide } : {}),
+        }
+      : undefined
+    await window.gbfShell.openCompanionUrl(plainInput)
+  }
+
+  async function closeAllCompanions(): Promise<void> {
+    await window.gbfShell.closeAllCompanions()
+  }
+
+  function reloadGame(): void {
+    window.gbfShell.reload()
+  }
+
+  function navigateGame(url: string): void {
+    window.gbfShell.navigate(url)
+  }
+
   async function toggleMute(): Promise<void> {
     layout.value = await window.gbfShell.toggleMute()
   }
@@ -326,6 +418,101 @@ export const useShellStore = defineStore('shell', () => {
 
   async function openTarouView(target: TarouViewTarget): Promise<void> {
     await window.gbfShell.openTarouView(target)
+  }
+
+  async function completeOnboarding(completed = true): Promise<AppSettings> {
+    const next = await window.gbfShell.completeOnboarding(Boolean(completed))
+    appSettings.value = next
+    appSettingsLoaded.value = true
+    return next
+  }
+
+  async function updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings> {
+    const plainPatch: Partial<BossKeyConfig> = {
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.accelerator !== undefined ? { accelerator: String(patch.accelerator) } : {}),
+      ...(patch.muteOnHide !== undefined ? { muteOnHide: Boolean(patch.muteOnHide) } : {}),
+    }
+    const next = await window.gbfShell.updateBossKey(plainPatch)
+    appSettings.value = next
+    return next
+  }
+
+  async function refreshProfiles(): Promise<ProfileInfo[]> {
+    const next = await window.gbfShell.listProfiles()
+    profiles.value = next
+    return next
+  }
+
+  async function createProfile(input: CreateProfileInput): Promise<ProfileActionResult> {
+    const plainInput: CreateProfileInput = {
+      name: String(input.name),
+      ...(input.color !== undefined ? { color: String(input.color) } : {}),
+    }
+    const res = await window.gbfShell.createProfile(plainInput)
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function renameProfile(input: RenameProfileInput): Promise<ProfileActionResult> {
+    const plainInput: RenameProfileInput = {
+      id: String(input.id),
+      name: String(input.name),
+      ...(input.color !== undefined ? { color: String(input.color) } : {}),
+    }
+    const res = await window.gbfShell.renameProfile(plainInput)
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function deleteProfile(id: string): Promise<ProfileActionResult> {
+    const res = await window.gbfShell.deleteProfile(String(id))
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function openProfile(id: string): Promise<ProfileActionResult> {
+    const res = await window.gbfShell.openProfile(String(id))
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function switchProfile(id: string): Promise<ProfileActionResult> {
+    const res = await window.gbfShell.switchProfile(String(id))
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState> {
+    const next = await window.gbfShell.setTarouPopupDockMode(mode)
+    dockState.value = next
+    return next
+  }
+
+  async function setProfileWindowDockMode(input: SetProfileDockModeInput): Promise<DockState> {
+    const plainInput: SetProfileDockModeInput = {
+      ...(input.profileId !== undefined ? { profileId: String(input.profileId) } : {}),
+      dockSide: input.dockSide,
+    }
+    const next = await window.gbfShell.setProfileWindowDockMode(plainInput)
+    dockState.value = next
+    return next
+  }
+
+  async function setCompanionDockMode(mode: WindowDockSide): Promise<DockState> {
+    const next = await window.gbfShell.setCompanionDockMode(mode)
+    dockState.value = next
+    return next
   }
 
   async function updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig> {
@@ -427,6 +614,10 @@ export const useShellStore = defineStore('shell', () => {
     logs,
     layout,
     tarouStatus,
+    appSettings,
+    appSettingsLoaded,
+    profiles,
+    dockState,
     gestureConfig,
     bookmarkState,
     pendingBookmarkEditIndex,
@@ -448,12 +639,29 @@ export const useShellStore = defineStore('shell', () => {
     setTarouManageOpen,
     toggleTarouManage,
     setSkipRaidAnimCss,
+    setGameZoom,
+    toggleAlwaysOnTop,
+    openCompanionUrl,
+    closeAllCompanions,
+    reloadGame,
+    navigateGame,
     toggleMute,
     toggleDevTools,
     selectTarouDir,
     setTarouEnabled,
     reloadTarou,
     openTarouView,
+    completeOnboarding,
+    updateBossKey,
+    refreshProfiles,
+    createProfile,
+    renameProfile,
+    deleteProfile,
+    openProfile,
+    switchProfile,
+    setTarouPopupDockMode,
+    setProfileWindowDockMode,
+    setCompanionDockMode,
     updateGestureConfig,
     resetGestureConfig,
     updateBookmarkConfig,

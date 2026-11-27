@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyWebZoomToMetrics,
+  clampWindowBoundsToWorkArea,
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
@@ -270,5 +272,81 @@ describe('gameViewport', () => {
     })
     expect(nonGbf.clipBounds).toEqual({ x: 0, y: 34, width: 480, height: 700 })
     expect(nonGbf.gameBounds).toEqual({ x: 0, y: 0, width: 480, height: 700 })
+  })
+
+  it('scales CSS metrics cleanly by webZoomFactor while preserving stable gameBounds.width', () => {
+    expect(applyWebZoomToMetrics(BASE_METRICS, 1.0)).toEqual(BASE_METRICS)
+    expect(applyWebZoomToMetrics(BASE_METRICS, 0.75)).toEqual({
+      ...BASE_METRICS,
+      leftOffsetPx: 48,
+      gameWidthPx: 360,
+      submenuWidthPx: 72,
+      zoom: 1.125,
+    })
+    expect(applyWebZoomToMetrics(BASE_METRICS, 1.25)).toEqual({
+      ...BASE_METRICS,
+      leftOffsetPx: 80,
+      gameWidthPx: 600,
+      submenuWidthPx: 120,
+      zoom: 1.875,
+    })
+    expect(applyWebZoomToMetrics(BASE_METRICS, 1.5)).toEqual({
+      ...BASE_METRICS,
+      leftOffsetPx: 96,
+      gameWidthPx: 720,
+      submenuWidthPx: 144,
+      zoom: 2.25,
+    })
+
+    // At 1.25x native zoom, clipWidth scales to 600 DIP and left crop shifts to -80 DIP
+    const zoomedOpen = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentWidth: 56 + 600 + 6 + 400,
+      webZoomFactor: 1.25,
+    })
+    const zoomedCollapsed = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentWidth: 56 + 600,
+      rightCollapsed: true,
+      webZoomFactor: 1.25,
+    })
+    expect(zoomedOpen.clipBounds.width).toBe(600)
+    expect(zoomedOpen.gameBounds.x).toBe(-80)
+    expect(zoomedCollapsed.clipBounds.width).toBe(600)
+    expect(zoomedCollapsed.gameBounds.x).toBe(-80)
+    // Stable width remains identical between open and collapsed so resizeCount === 0
+    expect(zoomedOpen.gameBounds.width).toBe(zoomedCollapsed.gameBounds.width)
+    expect(zoomedOpen.gameBounds.width).toBe(80 + 600 + 720)
+  })
+
+  it('clamps persisted window bounds into workArea after monitor disconnect or shrinkage', () => {
+    const primaryWorkArea = { x: 0, y: 0, width: 1920, height: 1040 }
+
+    // Disconnected monitor to the right (x=2500) -> pulled back inside primary workArea
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 2500, y: 1200, width: 1000, height: 800 },
+        primaryWorkArea,
+        { width: 420, height: 360 },
+      ),
+    ).toEqual({ x: 920, y: 240, width: 1000, height: 800 })
+
+    // Oversized saved window on a smaller laptop screen -> shrunk to workArea and clamped to origin
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: -120, y: -50, width: 2200, height: 1400 },
+        { x: 0, y: 0, width: 1366, height: 728 },
+        { width: 420, height: 360 },
+      ),
+    ).toEqual({ x: 0, y: 0, width: 1366, height: 728 })
+
+    // Tiny saved window respects minSize
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 100, y: 100, width: 150, height: 120 },
+        primaryWorkArea,
+        { width: 420, height: 360 },
+      ),
+    ).toEqual({ x: 100, y: 100, width: 420, height: 360 })
   })
 })

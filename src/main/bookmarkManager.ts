@@ -28,27 +28,74 @@ export interface BookmarkActionHandlers {
   goForward: () => void
   reload: () => void
   openBookmarkManager: (editIndex?: number) => void
+  openInCompanionWindow?: (url: string) => void
   onStateChanged?: (state: BookmarkState) => void
+}
+
+interface RuntimeBookmarkContext {
+  runtimeId: string
+  overlay: BookmarkOverlay
+  handlers: BookmarkActionHandlers
+  hoveredBookmarkIndex: number | null
+  gameInputFocused: boolean
+  backForwardTimer: NodeJS.Timeout | null
 }
 
 export class BookmarkManager {
   private readonly storePath: string
-  private readonly overlay: BookmarkOverlay
-  private readonly handlers: BookmarkActionHandlers
+  private readonly runtimes = new Map<string, RuntimeBookmarkContext>()
+  private readonly globalOnStateChanged?: (state: BookmarkState) => void
   private state: BookmarkState
-  private hoveredBookmarkIndex: number | null = null
-  private gameInputFocused = false
-  private backForwardTimer: NodeJS.Timeout | null = null
 
   constructor(options: {
     userDataDir: string
-    overlay: BookmarkOverlay
-    handlers: BookmarkActionHandlers
+    overlay?: BookmarkOverlay
+    handlers?: BookmarkActionHandlers
+    onStateChanged?: (state: BookmarkState) => void
   }) {
     this.storePath = path.join(options.userDataDir, 'bookmarks.json')
-    this.overlay = options.overlay
-    this.handlers = options.handlers
+    this.globalOnStateChanged = options.onStateChanged
     this.state = this.loadState()
+    if (options.overlay && options.handlers) {
+      this.registerRuntime('default', options.overlay, options.handlers)
+    }
+  }
+
+  registerRuntime(
+    runtimeId: string,
+    overlay: BookmarkOverlay,
+    handlers: BookmarkActionHandlers,
+  ): void {
+    const existing = this.runtimes.get(runtimeId)
+    if (existing?.backForwardTimer) {
+      clearTimeout(existing.backForwardTimer)
+    }
+    this.runtimes.set(runtimeId, {
+      runtimeId,
+      overlay,
+      handlers,
+      hoveredBookmarkIndex: null,
+      gameInputFocused: false,
+      backForwardTimer: null,
+    })
+    this.syncOverlay(runtimeId)
+  }
+
+  unregisterRuntime(runtimeId: string): void {
+    const ctx = this.runtimes.get(runtimeId)
+    if (!ctx) return
+    if (ctx.backForwardTimer) {
+      clearTimeout(ctx.backForwardTimer)
+      ctx.backForwardTimer = null
+    }
+    this.runtimes.delete(runtimeId)
+  }
+
+  private resolveContext(runtimeId?: string): RuntimeBookmarkContext | null {
+    if (runtimeId) {
+      return this.runtimes.get(runtimeId) ?? null
+    }
+    return this.runtimes.get('default') ?? this.runtimes.values().next().value ?? null
   }
 
   private loadState(): BookmarkState {
@@ -84,7 +131,10 @@ export class BookmarkManager {
   private broadcastState(): void {
     const next = this.cloneState()
     this.syncOverlay()
-    this.handlers.onStateChanged?.(next)
+    this.globalOnStateChanged?.(next)
+    for (const ctx of this.runtimes.values()) {
+      ctx.handlers.onStateChanged?.(this.cloneState())
+    }
   }
 
   getState(): BookmarkState {
@@ -115,7 +165,9 @@ export class BookmarkManager {
       list: sortBookmarkList(sanitized),
       config: { ...this.state.config },
     }
-    this.hoveredBookmarkIndex = null
+    for (const ctx of this.runtimes.values()) {
+      ctx.hoveredBookmarkIndex = null
+    }
     this.saveState()
     this.broadcastState()
     return this.getState()
@@ -126,7 +178,9 @@ export class BookmarkManager {
       list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
       config: { ...DEFAULT_BOOKMARK_CONFIG },
     }
-    this.hoveredBookmarkIndex = null
+    for (const ctx of this.runtimes.values()) {
+      ctx.hoveredBookmarkIndex = null
+    }
     this.saveState()
     this.broadcastState()
     return this.getState()
@@ -161,7 +215,9 @@ export class BookmarkManager {
       })
 
       this.state = nextState
-      this.hoveredBookmarkIndex = null
+      for (const ctx of this.runtimes.values()) {
+        ctx.hoveredBookmarkIndex = null
+      }
       this.saveState()
       this.broadcastState()
 
@@ -188,65 +244,77 @@ export class BookmarkManager {
     }
   }
 
-  syncOverlay(): void {
-    const visible = this.state.config.enabled && this.handlers.shouldShowOverlay()
-    const clipBounds = visible ? this.handlers.getOverlayBounds() : null
-    this.overlay.syncLayout({
-      visible,
-      clipBounds,
-      state: this.cloneState(),
-    })
+  syncOverlay(runtimeId?: string): void {
+    const targets = runtimeId
+      ? [this.runtimes.get(runtimeId)].filter((c): c is RuntimeBookmarkContext => Boolean(c))
+      : Array.from(this.runtimes.values())
+    for (const ctx of targets) {
+      const visible = this.state.config.enabled && ctx.handlers.shouldShowOverlay()
+      const clipBounds = visible ? ctx.handlers.getOverlayBounds() : null
+      ctx.overlay.syncLayout({
+        visible,
+        clipBounds,
+        state: this.cloneState(),
+      })
+    }
   }
 
-  setOverlayInteractive(interactive: boolean): void {
-    this.overlay.setInteractive(interactive)
+  setOverlayInteractive(interactive: boolean, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    ctx?.overlay.setInteractive(interactive)
   }
 
-  setHoveredIndex(index: number | null): void {
+  setHoveredIndex(index: number | null, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
     if (index === null || !Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
-      this.hoveredBookmarkIndex = null
+      ctx.hoveredBookmarkIndex = null
       return
     }
-    this.hoveredBookmarkIndex = index
+    ctx.hoveredBookmarkIndex = index
   }
 
-  setGameInputFocused(focused: boolean): void {
-    this.gameInputFocused = focused
+  setGameInputFocused(focused: boolean, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    ctx.gameInputFocused = focused
   }
 
-  activateBookmarkByIndex(index: number): void {
+  activateBookmarkByIndex(index: number, runtimeId?: string): void {
     if (!Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
       return
     }
     const item = this.state.list[index]
     if (!item) return
-    this.activateBookmarkItem(item)
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    this.activateBookmarkItem(item, ctx)
   }
 
-  private activateBookmarkItem(item: BookmarkItem): void {
-    const currentUrl = this.handlers.getCurrentGameUrl()
+  private activateBookmarkItem(item: BookmarkItem, ctx: RuntimeBookmarkContext): void {
+    const currentUrl = ctx.handlers.getCurrentGameUrl()
     const resolved = resolveBookmarkNavigationUrl(item.url, currentUrl)
     if (!resolved) return
 
     if (resolved.kind === 'action') {
       switch (resolved.action) {
         case 'reload':
-          this.handlers.reload()
+          ctx.handlers.reload()
           break
         case 'back':
-          this.handlers.goBack()
+          ctx.handlers.goBack()
           break
         case 'forward':
-          this.handlers.goForward()
+          ctx.handlers.goForward()
           break
         case 'back&forward':
-          this.handlers.goBack()
-          if (this.backForwardTimer) {
-            clearTimeout(this.backForwardTimer)
+          ctx.handlers.goBack()
+          if (ctx.backForwardTimer) {
+            clearTimeout(ctx.backForwardTimer)
           }
-          this.backForwardTimer = setTimeout(() => {
-            this.backForwardTimer = null
-            this.handlers.goForward()
+          ctx.backForwardTimer = setTimeout(() => {
+            ctx.backForwardTimer = null
+            ctx.handlers.goForward()
           }, 100)
           break
         case 'none':
@@ -258,13 +326,15 @@ export class BookmarkManager {
     if (resolved.url === currentUrl) {
       return
     }
-    this.handlers.navigate(resolved.url)
+    ctx.handlers.navigate(resolved.url)
   }
 
-  handleBeforeInputEvent(input: Input, source: 'game' | 'shell'): boolean {
+  handleBeforeInputEvent(input: Input, source: 'game' | 'shell', runtimeId?: string): boolean {
     if (input.type !== 'keyDown' || input.isAutoRepeat) {
       return false
     }
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
 
     const keyText = describeKeyboardKey({
       key: input.key,
@@ -276,8 +346,8 @@ export class BookmarkManager {
     })
     if (!keyText) return false
 
-    if (this.state.config.hoverBindEnabled && this.hoveredBookmarkIndex !== null) {
-      const targetIndex = this.hoveredBookmarkIndex
+    if (this.state.config.hoverBindEnabled && ctx.hoveredBookmarkIndex !== null) {
+      const targetIndex = ctx.hoveredBookmarkIndex
       const target = this.state.list[targetIndex]
       if (target) {
         this.state.list[targetIndex] = { ...target, keymap: keyText }
@@ -287,7 +357,7 @@ export class BookmarkManager {
       }
     }
 
-    if (source !== 'game' || !this.state.config.keymapEnabled || this.gameInputFocused) {
+    if (source !== 'game' || !this.state.config.keymapEnabled || ctx.gameInputFocused) {
       return false
     }
 
@@ -298,12 +368,14 @@ export class BookmarkManager {
       return false
     }
 
-    this.activateBookmarkItem(matched)
+    this.activateBookmarkItem(matched, ctx)
     return true
   }
 
-  showOverlayContextMenu(index: number | null): void {
-    const win = this.handlers.getMainWindow()
+  showOverlayContextMenu(index: number | null, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    const win = ctx.handlers.getMainWindow()
     if (!win || win.isDestroyed()) return
 
     const hasValidItem =
@@ -313,15 +385,26 @@ export class BookmarkManager {
     const template: MenuItemConstructorOptions[] = [
       {
         label: '管理书签与外观设置...',
-        click: () => this.handlers.openBookmarkManager(),
+        click: () => ctx.handlers.openBookmarkManager(),
       },
     ]
 
     if (targetItem) {
       template.push({
         label: `编辑「${targetItem.name}」...`,
-        click: () => this.handlers.openBookmarkManager(index ?? undefined),
+        click: () => ctx.handlers.openBookmarkManager(index ?? undefined),
       })
+      const resolvedForCompanion = resolveBookmarkNavigationUrl(
+        targetItem.url,
+        ctx.handlers.getCurrentGameUrl(),
+      )
+      if (resolvedForCompanion?.kind === 'url' && ctx.handlers.openInCompanionWindow) {
+        const companionUrl = resolvedForCompanion.url
+        template.push({
+          label: '在贴边伴随窗中打开',
+          click: () => ctx.handlers.openInCompanionWindow?.(companionUrl),
+        })
+      }
     }
 
     template.push(
@@ -355,10 +438,13 @@ export class BookmarkManager {
   }
 
   dispose(): void {
-    if (this.backForwardTimer) {
-      clearTimeout(this.backForwardTimer)
-      this.backForwardTimer = null
+    for (const ctx of this.runtimes.values()) {
+      if (ctx.backForwardTimer) {
+        clearTimeout(ctx.backForwardTimer)
+        ctx.backForwardTimer = null
+      }
+      ctx.hoveredBookmarkIndex = null
     }
-    this.hoveredBookmarkIndex = null
+    this.runtimes.clear()
   }
 }

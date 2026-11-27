@@ -39,6 +39,37 @@ export interface GamePageMetrics {
   zoom: number
 }
 
+export interface WindowBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PersistedWindowBounds extends WindowBounds {
+  isMaximized: boolean
+}
+
+export interface GameLoadError {
+  errorCode: number
+  errorDescription: string
+  validatedUrl: string
+  isMainFrame: boolean
+  timestamp: number
+}
+
+export const DEFAULT_GAME_ZOOM_FACTOR = 1.0
+export const MIN_GAME_ZOOM_FACTOR = 0.5
+export const MAX_GAME_ZOOM_FACTOR = 2.0
+
+export function clampGameZoomFactor(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_GAME_ZOOM_FACTOR
+  }
+  const clamped = Math.min(MAX_GAME_ZOOM_FACTOR, Math.max(MIN_GAME_ZOOM_FACTOR, raw))
+  return Math.round(clamped * 100) / 100
+}
+
 export interface LayoutState {
   rightWidth: number
   activeTab: ActiveRightTab
@@ -50,6 +81,12 @@ export interface LayoutState {
   currentUrl: string
   tarouManageOpen: boolean
   skipRaidAnimCss: boolean
+  gameZoomFactor: number
+  alwaysOnTop: boolean
+  profileId: string
+  profileName: string
+  profileColor: string
+  gameLoadError: GameLoadError | null
 }
 
 export interface LogEntry {
@@ -73,4 +110,110 @@ export interface TarouHostStatus {
   sidePanelUrl: string | null
   badgeText: string
   error: string | null
+}
+
+export const DEFAULT_PROFILE_ID = 'default'
+export const DEFAULT_PROFILE_NAME = '主账号'
+export const DEFAULT_PROFILE_PARTITION = 'persist:gbf-game'
+export const DEFAULT_PROFILE_COLOR = '#38bdf8'
+
+export const PROFILE_PRESET_COLORS: readonly string[] = [
+  '#38bdf8',
+  '#34d399',
+  '#fbbf24',
+  '#f472b6',
+  '#a78bfa',
+  '#fb7185',
+  '#2dd4bf',
+  '#f97316',
+]
+
+export interface ProfileInfo {
+  id: string
+  name: string
+  partition: string
+  color: string
+  isDefault: boolean
+  isRunning: boolean
+  createdAt: number
+}
+
+export interface CreateProfileInput {
+  name: string
+  color?: string
+}
+
+export interface RenameProfileInput {
+  id: string
+  name: string
+  color?: string
+}
+
+export interface ProfileActionResult {
+  ok: boolean
+  profile?: ProfileInfo
+  profiles?: ProfileInfo[]
+  error?: string
+}
+
+export interface BossKeyConfig {
+  enabled: boolean
+  accelerator: string
+  muteOnHide: boolean
+}
+
+export interface AppSettings {
+  onboardingCompleted: boolean
+  bossKey: BossKeyConfig
+  bossKeyRegistered: boolean
+  bossKeyError: string | null
+}
+
+export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
+  enabled: false,
+  accelerator: 'Alt+Q',
+  muteOnHide: true,
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  onboardingCompleted: false,
+  bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+  bossKeyRegistered: false,
+  bossKeyError: null,
+}
+
+export type WindowDockSide = 'none' | 'left' | 'right'
+
+export type DockWindowKind = 'tarouPopup' | 'companion' | 'profileWindow'
+
+export interface WindowDockPlacement {
+  windowKey: string
+  kind: DockWindowKind
+  dockSide: WindowDockSide
+  bounds?: WindowBounds
+  updatedAt?: number
+}
+
+export interface DockState {
+  tarouPopupMode: WindowDockSide
+  profileWindowMode: WindowDockSide
+  companionMode: WindowDockSide
+  placements: Record<string, WindowDockPlacement>
+}
+
+export const DEFAULT_DOCK_STATE: DockState = {
+  tarouPopupMode: 'none',
+  profileWindowMode: 'none',
+  companionMode: 'right',
+  placements: {},
+}
+
+export interface SetProfileDockModeInput {
+  profileId?: string
+  dockSide: WindowDockSide
+}
+
+export interface OpenCompanionInput {
+  url?: string
+  dockSide?: WindowDockSide
 }

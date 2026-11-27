@@ -1,0 +1,151 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  session: {
+    fromPartition: vi.fn(() => ({
+      clearStorageData: vi.fn(async () => {}),
+    })),
+  },
+}))
+
+import { buildProfilePartition, ProfileManager } from '../../src/main/profileManager'
+import { stageTarouExtension } from '../../src/main/tarouExtensionHost'
+import {
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_PROFILE_PARTITION,
+} from '../../src/shared/types'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'profile-mgr-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('ProfileManager', () => {
+  it('preserves default profile using persist:gbf-game and root userData dir', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+
+    const def = mgr.getDefaultProfile()
+    expect(def.id).toBe(DEFAULT_PROFILE_ID)
+    expect(def.name).toBe(DEFAULT_PROFILE_NAME)
+    expect(def.partition).toBe(DEFAULT_PROFILE_PARTITION)
+    expect(def.color).toBe(DEFAULT_PROFILE_COLOR)
+    expect(def.isDefault).toBe(true)
+    expect(mgr.resolveProfileDataDir(DEFAULT_PROFILE_ID)).toBe(path.resolve(dir))
+    expect(fs.existsSync(path.join(dir, 'profiles.json'))).toBe(true)
+  })
+
+  it('creates isolated profiles with persist:gbf-profile-<id> and userData/profiles/<id>/', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+
+    const created = mgr.createProfile({ name: '  古战场小号  ', color: '#34D399' })
+    expect(created.ok).toBe(true)
+    expect(created.profile).toBeDefined()
+    const profile = created.profile!
+
+    expect(profile.id).toMatch(/^profile_[a-zA-Z0-9_-]+$/)
+    expect(profile.name).toBe('古战场小号')
+    expect(profile.color).toBe('#34d399')
+    expect(profile.isDefault).toBe(false)
+    expect(profile.partition).toBe(buildProfilePartition(profile.id))
+    expect(profile.partition).toBe(`persist:gbf-profile-${profile.id}`)
+
+    const profileDir = mgr.resolveProfileDataDir(profile.id)
+    expect(profileDir).toBe(path.join(path.resolve(dir), 'profiles', profile.id))
+    expect(fs.existsSync(profileDir)).toBe(true)
+
+    // Persists across reload
+    const reloaded = new ProfileManager({ userDataDir: dir })
+    expect(reloaded.listProfiles()).toHaveLength(2)
+    expect(reloaded.getProfile(profile.id)?.name).toBe('古战场小号')
+  })
+
+  it('rejects empty names and allows renaming existing profiles', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+
+    expect(mgr.createProfile({ name: '   ' }).ok).toBe(false)
+    const created = mgr.createProfile({ name: '小号A' }).profile!
+
+    const renamed = mgr.renameProfile({ id: created.id, name: '转世号', color: '#fbbf24' })
+    expect(renamed.ok).toBe(true)
+    expect(renamed.profile?.name).toBe('转世号')
+    expect(renamed.profile?.color).toBe('#fbbf24')
+  })
+
+  it('protects default and running profiles on delete', async () => {
+    const dir = makeTempDir()
+    const runningIds = new Set<string>()
+    const clearedPartitions: string[] = []
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      isRunningChecker: (id) => runningIds.has(id),
+      clearPartitionStorage: async (partition) => {
+        clearedPartitions.push(partition)
+      },
+    })
+
+    const sub = mgr.createProfile({ name: '小号1' }).profile!
+
+    // Default profile is always protected
+    const delDefault = await mgr.deleteProfile(DEFAULT_PROFILE_ID)
+    expect(delDefault.ok).toBe(false)
+    expect(delDefault.error).toBeTruthy()
+    expect(mgr.getProfile(DEFAULT_PROFILE_ID)).not.toBeNull()
+
+    // Running profile is protected
+    runningIds.add(sub.id)
+    expect(mgr.getProfile(sub.id)?.isRunning).toBe(true)
+    const delRunning = await mgr.deleteProfile(sub.id)
+    expect(delRunning.ok).toBe(false)
+    expect(delRunning.error).toBeTruthy()
+    expect(mgr.getProfile(sub.id)).not.toBeNull()
+
+    // Stopped non-default profile can be deleted and safely cleans tarou-staged junction
+    runningIds.delete(sub.id)
+    const srcTarou = path.join(dir, 'source-tarou')
+    fs.mkdirSync(path.join(srcTarou, 'assets'), { recursive: true })
+    fs.writeFileSync(path.join(srcTarou, 'assets', 'keep.txt'), 'SAFE_SOURCE_ASSET', 'utf8')
+    fs.writeFileSync(path.join(srcTarou, 'background.js'), 'console.log(1);', 'utf8')
+    fs.writeFileSync(
+      path.join(srcTarou, 'manifest.json'),
+      JSON.stringify({ manifest_version: 3, name: 'Tarou', version: '1.0.0' }),
+      'utf8',
+    )
+
+    const profileDir = mgr.resolveProfileDataDir(sub.id)
+    const stagedDir = path.join(profileDir, 'tarou-staged')
+    stageTarouExtension({
+      sourceDir: srcTarou,
+      stagedDir,
+      bridgePort: 12345,
+      bridgeToken: 'tok',
+      initialGameTabId: 1,
+    })
+
+    const delOk = await mgr.deleteProfile(sub.id)
+    expect(delOk.ok).toBe(true)
+    expect(mgr.getProfile(sub.id)).toBeNull()
+    expect(fs.existsSync(profileDir)).toBe(false)
+    expect(clearedPartitions).toEqual([sub.partition])
+    // Source assets MUST remain untouched after junction cleanup
+    expect(fs.readFileSync(path.join(srcTarou, 'assets', 'keep.txt'), 'utf8')).toBe(
+      'SAFE_SOURCE_ASSET',
+    )
+  })
+})

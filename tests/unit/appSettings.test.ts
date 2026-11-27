@@ -1,0 +1,168 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  globalShortcut: {
+    register: vi.fn(() => true),
+    unregister: vi.fn(),
+    unregisterAll: vi.fn(),
+  },
+}))
+
+import {
+  AppSettingsManager,
+  sanitizeAppSettings,
+  sanitizeBossKeyConfig,
+  type GlobalShortcutAdapter,
+} from '../../src/main/appSettingsManager'
+import { DEFAULT_APP_SETTINGS, DEFAULT_BOSS_KEY_CONFIG } from '../../src/shared/types'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'app-settings-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('AppSettingsManager', () => {
+  it('starts with onboardingCompleted=false on a clean userData directory', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+
+    expect(mgr.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+    expect(fs.existsSync(path.join(dir, 'app-settings.json'))).toBe(false)
+  })
+
+  it('auto-skips onboarding for existing users with layout.json or tarou-host.json', () => {
+    const dirWithLayout = makeTempDir()
+    fs.writeFileSync(path.join(dirWithLayout, 'layout.json'), '{}', 'utf8')
+    const mgr1 = new AppSettingsManager({ userDataDir: dirWithLayout })
+    expect(mgr1.getSettings().onboardingCompleted).toBe(true)
+    expect(fs.existsSync(path.join(dirWithLayout, 'app-settings.json'))).toBe(true)
+
+    const dirWithTarou = makeTempDir()
+    fs.writeFileSync(path.join(dirWithTarou, 'tarou-host.json'), '{}', 'utf8')
+    const mgr2 = new AppSettingsManager({ userDataDir: dirWithTarou })
+    expect(mgr2.getSettings().onboardingCompleted).toBe(true)
+  })
+
+  it('persists onboarding completion and allows reopening onboarding', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+    expect(mgr.getSettings().onboardingCompleted).toBe(false)
+
+    mgr.completeOnboarding(true)
+    expect(mgr.getSettings().onboardingCompleted).toBe(true)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().onboardingCompleted).toBe(true)
+
+    reloaded.completeOnboarding(false)
+    expect(reloaded.getSettings().onboardingCompleted).toBe(false)
+
+    const reopened = new AppSettingsManager({ userDataDir: dir })
+    expect(reopened.getSettings().onboardingCompleted).toBe(false)
+  })
+
+  it('registers, updates, unregisters, and rolls back conflicting boss keys cleanly', () => {
+    const dir = makeTempDir()
+    const registered = new Map<string, () => void>()
+    let failOnAccel: string | null = null
+
+    const adapter: GlobalShortcutAdapter = {
+      register: vi.fn((accel, cb) => {
+        if (accel === failOnAccel || registered.has(accel)) return false
+        registered.set(accel, cb)
+        return true
+      }),
+      unregister: vi.fn((accel) => {
+        registered.delete(accel)
+      }),
+      unregisterAll: vi.fn(() => {
+        registered.clear()
+      }),
+    }
+
+    const onTriggered = vi.fn()
+    const mgr = new AppSettingsManager({
+      userDataDir: dir,
+      shortcutAdapter: adapter,
+      onBossKeyTriggered: onTriggered,
+    })
+
+    // Enable Alt+Q successfully
+    const s1 = mgr.updateBossKey({ enabled: true, accelerator: 'Alt+Q', muteOnHide: true })
+    expect(s1.bossKey).toEqual({ enabled: true, accelerator: 'Alt+Q', muteOnHide: true })
+    expect(s1.bossKeyRegistered).toBe(true)
+    expect(s1.bossKeyError).toBeNull()
+    expect(registered.has('Alt+Q')).toBe(true)
+
+    // Simulate triggering registered callback
+    registered.get('Alt+Q')?.()
+    expect(onTriggered).toHaveBeenCalledTimes(1)
+
+    // Attempt to switch to a conflicting shortcut -> rolls back to Alt+Q with error reported
+    failOnAccel = 'Ctrl+Shift+H'
+    const s2 = mgr.updateBossKey({ enabled: true, accelerator: 'Ctrl+Shift+H' })
+    expect(s2.bossKey.accelerator).toBe('Alt+Q')
+    expect(s2.bossKey.enabled).toBe(true)
+    expect(s2.bossKeyRegistered).toBe(true)
+    expect(s2.bossKeyError).toContain('Ctrl+Shift+H')
+    expect(registered.has('Alt+Q')).toBe(true)
+
+    // Disable boss key -> unregisters cleanly and clears error
+    const s3 = mgr.updateBossKey({ enabled: false })
+    expect(s3.bossKey.enabled).toBe(false)
+    expect(s3.bossKeyRegistered).toBe(false)
+    expect(s3.bossKeyError).toBeNull()
+    expect(registered.size).toBe(0)
+
+    // Re-enable on clean reload via initBossKey()
+    failOnAccel = null
+    mgr.updateBossKey({ enabled: true, accelerator: 'Alt+W' })
+    registered.clear()
+    const mgrReloaded = new AppSettingsManager({
+      userDataDir: dir,
+      shortcutAdapter: adapter,
+      onBossKeyTriggered: onTriggered,
+    })
+    const initState = mgrReloaded.initBossKey()
+    expect(initState.bossKeyRegistered).toBe(true)
+    expect(initState.bossKey.accelerator).toBe('Alt+W')
+
+    mgrReloaded.dispose()
+    expect(adapter.unregisterAll).toHaveBeenCalled()
+    expect(mgrReloaded.getSettings().bossKeyRegistered).toBe(false)
+  })
+
+  it('sanitizes malformed bossKey and appSettings payloads', () => {
+    expect(sanitizeBossKeyConfig(null)).toEqual(DEFAULT_BOSS_KEY_CONFIG)
+    expect(
+      sanitizeBossKeyConfig({
+        enabled: 'yes',
+        accelerator: '   ',
+        muteOnHide: false,
+      }),
+    ).toEqual({
+      enabled: false,
+      accelerator: 'Alt+Q',
+      muteOnHide: false,
+    })
+
+    expect(sanitizeAppSettings({ onboardingCompleted: true, bossKey: { accelerator: 'F9', enabled: true } })).toEqual({
+      onboardingCompleted: true,
+      bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
+      bossKeyRegistered: false,
+      bossKeyError: null,
+    })
+  })
+})

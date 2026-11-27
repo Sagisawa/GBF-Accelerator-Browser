@@ -1,0 +1,380 @@
+import fs from 'node:fs'
+import type { BrowserWindow, WebContents } from 'electron'
+import type { ProfileInfo } from '@shared/types'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { AppSettingsManager } from './appSettingsManager'
+import type { BookmarkManager } from './bookmarkManager'
+import { BookmarkOverlay } from './bookmarkOverlay'
+import { CompanionWindowManager } from './companionWindow'
+import type { EngineManager } from './engineManager'
+import { ExtensionHostBridge } from './extensionHostBridge'
+import { GameSessionController } from './gameSession'
+import type { GestureManager } from './gestureManager'
+import { GestureOverlay } from './gestureOverlay'
+import { TarouExtensionHost } from './tarouExtensionHost'
+import { WindowDockManager } from './windowDockManager'
+import { WindowManager } from './windowManager'
+
+export interface ProfileRuntimeOptions {
+  profile: ProfileInfo
+  profileDataDir: string
+  appRootDir: string
+  preloadDir: string
+  rendererDir: string
+  engineManager: EngineManager
+  appSettingsManager: AppSettingsManager
+  bookmarkManager: BookmarkManager
+  gestureManager: GestureManager
+  onClosed?: (profileId: string) => void
+}
+
+export class ProfileRuntime {
+  readonly profileId: string
+  profile: ProfileInfo
+  readonly profileDataDir: string
+  readonly sessionCtrl: GameSessionController
+  readonly windowDockManager: WindowDockManager
+  readonly windowManager: WindowManager
+  readonly companionWindows: CompanionWindowManager
+  readonly extensionBridge: ExtensionHostBridge
+  readonly tarouHost: TarouExtensionHost
+  readonly gestureOverlay: GestureOverlay
+  readonly bookmarkOverlay: BookmarkOverlay
+
+  private readonly engineManager: EngineManager
+  private readonly appSettingsManager: AppSettingsManager
+  private readonly bookmarkManager: BookmarkManager
+  private readonly gestureManager: GestureManager
+  private readonly onClosed?: (profileId: string) => void
+  private started = false
+  private disposed = false
+
+  constructor(options: ProfileRuntimeOptions) {
+    this.profile = { ...options.profile }
+    this.profileId = options.profile.id
+    this.profileDataDir = options.profileDataDir
+    this.engineManager = options.engineManager
+    this.appSettingsManager = options.appSettingsManager
+    this.bookmarkManager = options.bookmarkManager
+    this.gestureManager = options.gestureManager
+    this.onClosed = options.onClosed
+
+    fs.mkdirSync(this.profileDataDir, { recursive: true })
+
+    this.sessionCtrl = new GameSessionController(this.profile.partition)
+    this.windowDockManager = new WindowDockManager({
+      profileDataDir: this.profileDataDir,
+    })
+
+    this.windowManager = new WindowManager({
+      profileDataDir: this.profileDataDir,
+      profile: this.profile,
+      partition: this.profile.partition,
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      appSettingsManager: this.appSettingsManager,
+      onCompanionOpenRequested: (url) => {
+        this.companionWindows.open({ url })
+      },
+      onAlwaysOnTopChanged: (alwaysOnTop) => {
+        this.windowDockManager.syncAlwaysOnTop(alwaysOnTop)
+        this.extensionBridge.syncPopupsAlwaysOnTop(alwaysOnTop)
+        this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
+      },
+    })
+
+    this.companionWindows = new CompanionWindowManager({
+      profile: this.profile,
+      partition: this.profile.partition,
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      dockManager: this.windowDockManager,
+      bookmarkManager: this.bookmarkManager,
+      gestureManager: this.gestureManager,
+      getAnchorWindow: () => this.windowManager.getMainWindow(),
+      getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
+      getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
+      onNavigateMainWindow: (url) => this.windowManager.navigate(url),
+      onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
+      onOpenTarouWindowPanel: () => {
+        const status = this.tarouHost.getStatus()
+        if (!status.loaded) return
+        const gameTabId = this.windowManager.getGameTabInfo().id
+        this.extensionBridge.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
+      },
+    })
+
+    this.extensionBridge = new ExtensionHostBridge({
+      getMainWindow: () => this.windowManager.getMainWindow(),
+      getGameSession: () => this.sessionCtrl.getSession(),
+      getGameWebContents: () => this.windowManager.getAliveGameWebContents(),
+      getGameTabInfo: () => this.windowManager.getGameTabInfo(),
+      navigateGame: (url) => this.windowManager.navigate(url),
+      getSidePanelInfo: () => this.windowManager.getSidePanelInfo(),
+      openSidePanel: () => this.windowManager.openSidePanel(),
+      onWindowPanelOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
+      playAudioInExtension: (audioUrl) => this.windowManager.playAudioInSidePanel(audioUrl),
+      getDockManager: () => this.windowDockManager,
+      onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
+      onContextMenuItemsChanged: (items) => {
+        this.windowManager.setTarouContextMenuItems(items)
+        this.tarouHost.saveContextMenuItems(items)
+      },
+      onNotification: (payload) => {
+        this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+      },
+    })
+    this.extensionBridge.setDockManager(this.windowDockManager)
+
+    this.tarouHost = new TarouExtensionHost({
+      userDataDir: this.profileDataDir,
+      appRootDir: options.appRootDir,
+      bridge: this.extensionBridge,
+    })
+
+    this.gestureOverlay = new GestureOverlay({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+    })
+    this.bookmarkOverlay = new BookmarkOverlay({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      onInteractiveReset: () => this.bookmarkManager.setHoveredIndex(null, this.profileId),
+    })
+  }
+
+  async start(): Promise<void> {
+    if (this.started || this.disposed) return
+    this.started = true
+
+    try {
+      const engineInfo = this.engineManager.getInfo()
+      if (engineInfo.mode !== 'unavailable') {
+        const sha256 = await this.sessionCtrl.configure(
+          engineInfo.proxyPort,
+          engineInfo.controlPort,
+        )
+        if (sha256) {
+          this.engineManager.setCaFingerprint(sha256)
+        }
+      }
+    } catch (err) {
+      console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
+    }
+
+    await this.extensionBridge.start()
+
+    this.windowManager.setOnBeforeSidePanelExpand(() => {
+      this.extensionBridge.closeWindowPanelPopups()
+    })
+    this.windowManager.setOnContextMenuAction((menuItemId, extra) => {
+      this.extensionBridge.dispatchContextMenuClick(menuItemId, extra)
+    })
+    this.windowManager.setOnShouldSuppressContextMenu(() =>
+      this.gestureManager.shouldSuppressContextMenu(this.profileId),
+    )
+    this.windowManager.setOnGestureCancel(() =>
+      this.gestureManager.cancelActiveGesture(this.profileId),
+    )
+    this.windowManager.setIsGestureActive(() => this.gestureManager.isTracking(this.profileId))
+    this.windowManager.setOnOverlayBoundsChanged(() =>
+      this.bookmarkManager.syncOverlay(this.profileId),
+    )
+    this.windowManager.setOnBeforeInputEvent((input, source) =>
+      this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
+    )
+    this.windowManager.setOnGameInputFocusReset(() =>
+      this.bookmarkManager.setGameInputFocused(false, this.profileId),
+    )
+    this.windowManager.setOnGameWebContentsCreated((wc) => {
+      this.extensionBridge.attachToGameWebContents(wc)
+    })
+
+    this.tarouHost.setOnStatusChange((status) => {
+      this.sendToMainWindow(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+    })
+
+    this.windowDockManager.setOnStateChanged((dockState) => {
+      this.sendToShell(IPC_CHANNELS.DOCK_STATE_CHANGED, dockState)
+    })
+
+    const { mainWindow, gameView } = this.windowManager.createWindows()
+    this.windowDockManager.setAnchorWindow(mainWindow)
+
+    this.gestureOverlay.init(mainWindow)
+    this.bookmarkOverlay.init(mainWindow)
+    if (this.windowManager.getLayoutState().alwaysOnTop) {
+      this.windowManager.syncOverlaysAlwaysOnTop()
+    }
+
+    this.bookmarkManager.registerRuntime(this.profileId, this.bookmarkOverlay, {
+      getMainWindow: () => this.windowManager.getMainWindow(),
+      getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
+      shouldShowOverlay: () => this.windowManager.shouldShowGameOverlay(),
+      getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
+      navigate: (url) => this.windowManager.navigate(url),
+      goBack: () => this.windowManager.goBack(),
+      goForward: () => this.windowManager.goForward(),
+      reload: () => this.windowManager.reload(),
+      openBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
+      openInCompanionWindow: (url) => {
+        this.companionWindows.open({ url })
+      },
+      onStateChanged: (state) => {
+        this.sendToMainWindow(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
+      },
+    })
+
+    this.gestureManager.registerRuntime(this.profileId, this.gestureOverlay, {
+      getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
+      goBack: () => this.windowManager.goBack(),
+      goForward: () => this.windowManager.goForward(),
+      reload: () => this.windowManager.reload(),
+      navigate: (url) => this.windowManager.navigate(url),
+      toggleMute: () => {
+        this.windowManager.toggleMute()
+      },
+      toggleRightCollapse: () => {
+        this.windowManager.toggleRightCollapse()
+      },
+      toggleMobageBar: () => {
+        this.windowManager.toggleMobageBar()
+      },
+      toggleGbfSubmenu: () => {
+        this.windowManager.toggleGbfSubmenu()
+      },
+      toggleAlwaysOnTop: () => {
+        this.windowManager.toggleAlwaysOnTop()
+      },
+      openTarouWindowPanel: () => {
+        const status = this.tarouHost.getStatus()
+        if (!status.loaded) return
+        const gameTabId = this.windowManager.getGameTabInfo().id
+        this.extensionBridge.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
+      },
+      openCompanionWindow: () => {
+        const currentUrl = this.windowManager.getGameTabInfo().url
+        this.companionWindows.open({ url: currentUrl })
+      },
+      onConfigChanged: (config) => {
+        this.sendToMainWindow(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
+      },
+    })
+
+    this.bookmarkManager.syncOverlay(this.profileId)
+    this.extensionBridge.attachToGameWebContents(gameView.webContents)
+
+    mainWindow.once('closed', () => {
+      void this.dispose().finally(() => {
+        this.onClosed?.(this.profileId)
+      })
+    })
+
+    const tarouStatus = await this.tarouHost.init(
+      this.sessionCtrl.getSession(),
+      gameView.webContents.id,
+    )
+    if (!this.disposed && tarouStatus.sidePanelUrl) {
+      this.windowManager.mountTarouSidePanel(
+        tarouStatus.sidePanelUrl,
+        this.sessionCtrl.getSession(),
+      )
+    }
+  }
+
+  getMainWindow(): BrowserWindow | null {
+    return this.windowManager.getMainWindow()
+  }
+
+  focus(): void {
+    const win = this.windowManager.getMainWindow()
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) {
+      win.restore()
+    }
+    if (!win.isVisible()) {
+      win.show()
+    }
+    win.focus()
+  }
+
+  updateProfileInfo(profile: ProfileInfo): void {
+    this.profile = { ...profile }
+    this.windowManager.setProfile(this.profile)
+    this.companionWindows.setProfile(this.profile)
+  }
+
+  ownsWebContents(wc: WebContents): boolean {
+    return (
+      this.windowManager.ownsWebContents(wc) ||
+      this.bookmarkOverlay.ownsWebContents(wc) ||
+      this.companionWindows.ownsWebContents(wc)
+    )
+  }
+
+  resolveInteractionRuntimeId(sender: WebContents): string | null {
+    return (
+      this.companionWindows.getInteractionKeyBySender(sender) ??
+      (this.windowManager.ownsWebContents(sender) || this.bookmarkOverlay.ownsWebContents(sender)
+        ? this.profileId
+        : null)
+    )
+  }
+
+  sendToMainWindow(channel: string, payload: unknown): void {
+    const win = this.windowManager.getMainWindow()
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload)
+    }
+  }
+
+  sendToShell(channel: string, payload: unknown): void {
+    this.sendToMainWindow(channel, payload)
+    const toolbarWc = this.windowManager.getTopToolbarWebContents()
+    if (toolbarWc && !toolbarWc.isDestroyed()) {
+      toolbarWc.send(channel, payload)
+    }
+  }
+
+  hideForBossKey(muteOnHide: boolean): void {
+    // Capture docked popup & companion visibility BEFORE mainWindow.hide() triggers dock hide sync
+    this.extensionBridge.hidePopupsForBossKey(muteOnHide)
+    this.companionWindows.hideForBossKey(muteOnHide)
+    this.windowManager.hideForBossKey(muteOnHide)
+  }
+
+  restoreFromBossKey(): void {
+    this.windowManager.restoreFromBossKey()
+    this.companionWindows.restoreFromBossKey()
+    this.extensionBridge.restorePopupsFromBossKey()
+    this.windowDockManager.syncAllDockedWindows()
+    this.bookmarkManager.syncOverlay()
+  }
+
+  async refreshPinnedCa(proxyPort: number, controlPort: number): Promise<void> {
+    const sha256 = await this.sessionCtrl.refreshPinnedCa(proxyPort, controlPort)
+    if (sha256) {
+      this.engineManager.setCaFingerprint(sha256)
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+
+    this.bookmarkManager.unregisterRuntime(this.profileId)
+    this.gestureManager.unregisterRuntime(this.profileId)
+    this.bookmarkOverlay.dispose()
+    this.gestureOverlay.dispose()
+    this.companionWindows.dispose()
+    this.windowDockManager.dispose()
+    this.windowManager.dispose()
+
+    await this.extensionBridge.stop().catch(() => {})
+
+    const win = this.windowManager.getMainWindow()
+    if (win && !win.isDestroyed()) {
+      win.close()
+    }
+  }
+}

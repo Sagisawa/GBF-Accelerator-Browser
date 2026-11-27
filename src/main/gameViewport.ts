@@ -1,5 +1,5 @@
 import type { Rectangle } from 'electron'
-import type { GamePageMetrics } from '@shared/types'
+import { clampGameZoomFactor, type GamePageMetrics, type WindowBounds } from '@shared/types'
 
 export const DEFAULT_GAME_METRICS: GamePageMetrics = {
   hasGameColumn: false,
@@ -27,6 +27,7 @@ export interface GameViewportInput {
   minCenterWidth: number
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
+  webZoomFactor?: number
   metrics: GamePageMetrics
 }
 
@@ -48,6 +49,7 @@ export interface WindowFitInput {
   splitterWidth: number
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
+  webZoomFactor?: number
   metrics: GamePageMetrics
 }
 
@@ -84,11 +86,63 @@ export function sanitizeGamePageMetrics(raw: unknown): GamePageMetrics {
   }
 }
 
+/**
+ * Scales CSS-pixel measurements reported by gamePreload by Chromium's native webContents
+ * zoom factor into Electron DIP coordinates for compositor clipping.
+ */
+export function applyWebZoomToMetrics(
+  metrics: GamePageMetrics,
+  webZoomFactor: number,
+): GamePageMetrics {
+  const z = clampGameZoomFactor(webZoomFactor)
+  if (z === 1) {
+    return { ...metrics }
+  }
+  return {
+    ...metrics,
+    leftOffsetPx: Math.round(metrics.leftOffsetPx * z),
+    gameWidthPx: Math.round(metrics.gameWidthPx * z),
+    submenuWidthPx: Math.round(metrics.submenuWidthPx * z),
+    zoom: Math.round(metrics.zoom * z * 10000) / 10000,
+  }
+}
+
+/**
+ * Clamps persisted window bounds into an active display workArea so windows restored
+ * after monitor disconnection or resolution shrinkage remain visible and usable.
+ */
+export function clampWindowBoundsToWorkArea(
+  savedBounds: WindowBounds,
+  workArea: WindowBounds,
+  minSize: { width: number; height: number } = { width: 420, height: 360 },
+): WindowBounds {
+  const workWidth = Math.max(1, Math.round(workArea.width))
+  const workHeight = Math.max(1, Math.round(workArea.height))
+  const minW = Math.min(workWidth, Math.max(1, Math.round(minSize.width)))
+  const minH = Math.min(workHeight, Math.max(1, Math.round(minSize.height)))
+
+  const width = Math.round(
+    clampNumber(savedBounds.width, minW, workWidth, Math.min(workWidth, 1080)),
+  )
+  const height = Math.round(
+    clampNumber(savedBounds.height, minH, workHeight, Math.min(workHeight, 840)),
+  )
+
+  const maxX = workArea.x + Math.max(0, workWidth - width)
+  const maxY = workArea.y + Math.max(0, workHeight - height)
+  const x = Math.round(clampNumber(savedBounds.x, workArea.x, maxX, workArea.x))
+  const y = Math.round(clampNumber(savedBounds.y, workArea.y, maxY, workArea.y))
+
+  return { x, y, width, height }
+}
+
 export function computeDesiredClipWidth(
   mobageBarVisible: boolean,
   gbfSubmenuVisible: boolean,
-  m: GamePageMetrics,
+  metrics: GamePageMetrics,
+  webZoomFactor = 1,
 ): number {
+  const m = applyWebZoomToMetrics(metrics, webZoomFactor)
   if (!m.hasGameColumn) {
     return LOGIN_FALLBACK_CENTER_WIDTH
   }
@@ -106,7 +160,7 @@ export function computeDesiredClipWidth(
 }
 
 export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
-  const m = input.metrics
+  const m = applyWebZoomToMetrics(input.metrics, input.webZoomFactor ?? 1)
   const desiredClipWidth = computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
 
   if (!m.hasGameColumn || m.hasModalOverlay) {
@@ -162,7 +216,7 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
 }
 
 export function computeGameViewportLayout(input: GameViewportInput): GameViewportLayout {
-  const m = input.metrics
+  const m = applyWebZoomToMetrics(input.metrics, input.webZoomFactor ?? 1)
   const desiredClipWidth = computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
   const effectiveMinCenter = m.hasGameColumn
     ? Math.max(1, Math.min(desiredClipWidth, input.contentWidth - input.leftSidebarWidth))
