@@ -248,6 +248,7 @@ export class ExtensionHostBridge {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
     }
+    this.broadcastEvent({ type: 'bridge.shutdown' })
     for (const waiter of this.swWaiters) {
       waiter(false)
     }

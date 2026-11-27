@@ -104,6 +104,19 @@ export function isGBFGameApiHost(rawHost: string): boolean {
 }
 
 /**
+ * Returns true once a committed main-frame navigation leaves GBF game hosts
+ * (e.g. Steam/DMM/Yahoo OAuth pages) so viewport clipping can be relaxed.
+ */
+export function shouldResetGameMetricsForUrl(rawUrl: string): boolean {
+  try {
+    const hostname = new URL(rawUrl).hostname.toLowerCase()
+    return !isGBFGameApiHost(hostname)
+  } catch {
+    return true
+  }
+}
+
+/**
  * Allows OAuth / Mobage popups (HTTP/HTTPS or initial about:blank) while
  * rejecting non-web schemes such as javascript:, file:, or data:.
  */

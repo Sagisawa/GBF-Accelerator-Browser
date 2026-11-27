@@ -8,10 +8,13 @@ import {
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
   PROFILE_PRESET_COLORS,
+  sanitizeOptionalGameEntry,
   type CreateProfileInput,
+  type GameEntryId,
   type ProfileActionResult,
   type ProfileInfo,
   type RenameProfileInput,
+  type SetProfileGameEntryInput,
 } from '@shared/types'
 import { cleanStagedDirectorySafely } from './tarouExtensionHost'
 
@@ -24,6 +27,7 @@ interface PersistedProfileEntry {
   name: string
   partition: string
   color: string
+  gameEntry?: GameEntryId
   isDefault: boolean
   createdAt: number
 }
@@ -106,11 +110,20 @@ export class ProfileManager {
             const name = sanitizeName(item.name) || (isDefault ? DEFAULT_PROFILE_NAME : id)
             const partition = isDefault ? DEFAULT_PROFILE_PARTITION : buildProfilePartition(id)
             const color = sanitizeColor(item.color, DEFAULT_PROFILE_COLOR)
+            const gameEntry = sanitizeOptionalGameEntry(item.gameEntry)
             const createdAt =
               typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
                 ? item.createdAt
                 : Date.now()
-            loaded.push({ id, name, partition, color, isDefault, createdAt })
+            loaded.push({
+              id,
+              name,
+              partition,
+              color,
+              ...(gameEntry ? { gameEntry } : {}),
+              isDefault,
+              createdAt,
+            })
           }
         }
       } catch {
@@ -218,11 +231,13 @@ export class ProfileManager {
     const fallbackColor =
       PROFILE_PRESET_COLORS[this.profiles.length % PROFILE_PRESET_COLORS.length] ??
       DEFAULT_PROFILE_COLOR
+    const gameEntry = sanitizeOptionalGameEntry(input?.gameEntry)
     const entry: PersistedProfileEntry = {
       id,
       name,
       partition: buildProfilePartition(id),
       color: sanitizeColor(input?.color, fallbackColor),
+      ...(gameEntry ? { gameEntry } : {}),
       isDefault: false,
       createdAt: Date.now(),
     }
@@ -261,6 +276,33 @@ export class ProfileManager {
     entry.name = name
     if (input.color !== undefined) {
       entry.color = sanitizeColor(input.color, entry.color)
+    }
+
+    this.saveProfiles()
+    this.emitChanged()
+
+    return {
+      ok: true,
+      profile: this.toProfileInfo(entry),
+      profiles: this.listProfiles(),
+    }
+  }
+
+  setProfileGameEntry(input: SetProfileGameEntryInput): ProfileActionResult {
+    const entry = this.profiles.find((p) => p.id === input?.id)
+    if (!entry) {
+      return {
+        ok: false,
+        profiles: this.listProfiles(),
+        error: '未找到指定账号',
+      }
+    }
+
+    const next = sanitizeOptionalGameEntry(input?.gameEntry)
+    if (next) {
+      entry.gameEntry = next
+    } else {
+      delete entry.gameEntry
     }
 
     this.saveProfiles()

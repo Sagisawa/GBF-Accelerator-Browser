@@ -13,7 +13,7 @@ import {
   Users,
   Zap,
 } from 'lucide-vue-next'
-import type { ActiveRightTab } from '@shared/types'
+import { getGameEntryUrl, type ActiveRightTab } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
 import OnboardingOverlay from './components/OnboardingOverlay.vue'
@@ -216,7 +216,7 @@ onBeforeUnmount(() => {
             <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
             {{ t('gameError.retry') }}
           </UiButton>
-          <UiButton variant="desktop" size="md" @click="store.navigateGame('https://game.granbluefantasy.jp/')">
+          <UiButton variant="desktop" size="md" @click="store.navigateGame(getGameEntryUrl(store.layout.gameEntry))">
             <template #icon><Home class="w-3.5 h-3.5" /></template>
             {{ t('gameError.goHome') }}
           </UiButton>

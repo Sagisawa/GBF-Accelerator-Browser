@@ -48,6 +48,7 @@ describe('isRaidNoAnimTargetUrl', () => {
     expect(isRaidNoAnimTargetUrl('https://game.granbluefantasy.jp/')).toBe(true)
     expect(isRaidNoAnimTargetUrl('https://game.granbluefantasy.jp/#raid/999')).toBe(true)
     expect(isRaidNoAnimTargetUrl('https://gbf.game.mbga.jp/')).toBe(true)
+    expect(isRaidNoAnimTargetUrl('https://steam.granbluefantasy.com/#raid/999')).toBe(true)
     expect(isRaidNoAnimTargetUrl('https://connect.mobage.jp/login')).toBe(false)
     expect(isRaidNoAnimTargetUrl('https://example.com/')).toBe(false)
     expect(isRaidNoAnimTargetUrl('file:///D:/test.html')).toBe(false)

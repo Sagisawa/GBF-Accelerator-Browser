@@ -4,10 +4,12 @@ import { globalShortcut } from 'electron'
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
+  sanitizeGameEntry,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
+  type GameEntryId,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
 
@@ -25,6 +27,7 @@ const DEFAULT_SHORTCUT_ADAPTER: GlobalShortcutAdapter = {
 
 interface PersistedAppSettings {
   onboardingCompleted: boolean
+  gameEntry?: GameEntryId
   theme?: AppTheme
   language?: AppLanguage
   bossKey: BossKeyConfig
@@ -67,6 +70,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.onboardingCompleted === 'boolean'
         ? obj.onboardingCompleted
         : DEFAULT_APP_SETTINGS.onboardingCompleted,
+    gameEntry: sanitizeGameEntry(obj.gameEntry),
     theme: sanitizeAppTheme(obj.theme),
     language: sanitizeAppLanguage(obj.language),
     bossKey: sanitizeBossKeyConfig(obj.bossKey),
@@ -115,6 +119,7 @@ export class AppSettingsManager {
     const migrated: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
+      gameEntry: DEFAULT_APP_SETTINGS.gameEntry,
       theme: DEFAULT_APP_SETTINGS.theme,
       language: DEFAULT_APP_SETTINGS.language,
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
@@ -132,6 +137,7 @@ export class AppSettingsManager {
       fs.mkdirSync(this.userDataDir, { recursive: true })
       const payload: PersistedAppSettings = {
         onboardingCompleted: target.onboardingCompleted,
+        gameEntry: target.gameEntry,
         theme: target.theme,
         language: target.language,
         bossKey: { ...target.bossKey },
@@ -145,6 +151,7 @@ export class AppSettingsManager {
   private cloneSettings(): AppSettings {
     return {
       onboardingCompleted: this.settings.onboardingCompleted,
+      gameEntry: this.settings.gameEntry,
       theme: this.settings.theme,
       language: this.settings.language,
       bossKey: { ...this.settings.bossKey },
@@ -213,6 +220,20 @@ export class AppSettingsManager {
     this.settings = {
       ...this.settings,
       language: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setGameEntry(entry: GameEntryId): AppSettings {
+    const next = sanitizeGameEntry(entry)
+    if (this.settings.gameEntry === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      gameEntry: next,
     }
     this.persist()
     this.emitChanged()

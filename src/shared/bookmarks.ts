@@ -1,3 +1,5 @@
+import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type GameEntryId } from './types'
+
 export type BookmarkPosition = 'left' | 'right'
 export type BookmarkAlign = 'left' | 'center' | 'right'
 export type BookmarkMixed = 'yes' | 'no'
@@ -379,6 +381,7 @@ export function sanitizeBookmarkState(
 export function resolveBookmarkNavigationUrl(
   bookmarkUrl: string,
   currentPageUrl: string,
+  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
 ): { kind: 'action'; action: 'reload' | 'back' | 'forward' | 'back&forward' | 'none' } | { kind: 'url'; url: string } | null {
   const cleaned = sanitizeBookmarkUrl(bookmarkUrl)
   if (!cleaned) return null
@@ -394,21 +397,7 @@ export function resolveBookmarkNavigationUrl(
   }
 
   if (cleaned.startsWith('#')) {
-    let origin = 'https://game.granbluefantasy.jp'
-    try {
-      const parsed = new URL(currentPageUrl)
-      const host = parsed.hostname.toLowerCase()
-      if (
-        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-        (host === 'game.granbluefantasy.jp' ||
-          host.endsWith('.granbluefantasy.jp') ||
-          host === 'gbf.game.mbga.jp')
-      ) {
-        origin = parsed.origin
-      }
-    } catch {
-      // Fall back to default GBF origin
-    }
+    const origin = resolveGBFGameOrigin(currentPageUrl, fallbackEntry)
     return { kind: 'url', url: `${origin}/${cleaned}` }
   }
 

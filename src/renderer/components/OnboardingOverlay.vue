@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   CheckCircle2,
+  Compass,
   FolderOpen,
   Globe,
   HardDrive,
@@ -9,7 +10,7 @@ import {
   Search,
   Zap,
 } from 'lucide-vue-next'
-import type { AppLanguage } from '@shared/types'
+import { GAME_ENTRY_ORIGINS, type AppLanguage, type GameEntryId } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import TarouDogIcon from './ui/TarouDogIcon.vue'
@@ -46,9 +47,43 @@ const proxyModeOptions = computed(() => {
 
 const proxyMode = ref<ProxyModeChoice>('auto')
 const customProxy = ref('')
+const selectedGameEntry = ref<GameEntryId>(store.appSettings.gameEntry)
 const finishing = ref(false)
 const refreshingSystemProxy = ref(false)
 const proxyFeedback = ref<string | null>(null)
+
+const gameEntryOptions = computed<
+  ReadonlyArray<{
+    id: GameEntryId
+    title: string
+    badge: string
+    url: string
+    desc: string
+  }>
+>(() => [
+  {
+    id: 'web',
+    title: t('onboarding.entryWebTitle'),
+    badge: t('onboarding.entryBadgeWeb'),
+    url: `${GAME_ENTRY_ORIGINS.web}/`,
+    desc: t('onboarding.entryWebDesc'),
+  },
+  {
+    id: 'steam',
+    title: t('onboarding.entrySteamTitle'),
+    badge: t('onboarding.entryBadgeSteam'),
+    url: `${GAME_ENTRY_ORIGINS.steam}/`,
+    desc: t('onboarding.entrySteamDesc'),
+  },
+])
+
+watch(
+  () => store.appSettings.gameEntry,
+  (entry) => {
+    selectedGameEntry.value = entry
+  },
+  { immediate: true },
+)
 
 const systemProxyStatusText = computed(() => {
   const mp = store.managedProxyState
@@ -179,6 +214,9 @@ async function finishOnboarding(): Promise<void> {
   try {
     const ok = await saveProxySettingsIfNeeded()
     if (!ok) return
+    if (selectedGameEntry.value !== store.appSettings.gameEntry) {
+      await store.setGameEntry(selectedGameEntry.value)
+    }
     await store.completeOnboarding(true)
   } finally {
     finishing.value = false
@@ -192,6 +230,9 @@ async function skipTarouAndEnter(): Promise<void> {
     if (store.tarouStatus.enabled && !store.tarouStatus.loaded) {
       await store.setTarouEnabled(false)
     }
+    if (selectedGameEntry.value !== store.appSettings.gameEntry) {
+      await store.setGameEntry(selectedGameEntry.value)
+    }
     await store.completeOnboarding(true)
   } finally {
     finishing.value = false
@@ -202,6 +243,9 @@ async function skipOnboardingOnly(): Promise<void> {
   if (finishing.value) return
   finishing.value = true
   try {
+    if (selectedGameEntry.value !== store.appSettings.gameEntry) {
+      await store.setGameEntry(selectedGameEntry.value)
+    }
     await store.completeOnboarding(true)
   } finally {
     finishing.value = false
@@ -250,7 +294,49 @@ async function skipOnboardingOnly(): Promise<void> {
         </div>
       </div>
 
-      <!-- 1. Go Engine, Cache & Upstream Proxy -->
+      <!-- 1. Game Entry Platform Selection -->
+      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
+          <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
+            <Compass class="w-4 h-4 text-sys-blue" />
+            <span>{{ t('onboarding.entrySection') }}</span>
+          </div>
+          <UiBadge variant="blue" mono>
+            {{
+              selectedGameEntry === 'steam'
+                ? t('onboarding.entryBadgeSteam')
+                : t('onboarding.entryBadgeWeb')
+            }}
+          </UiBadge>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            v-for="opt in gameEntryOptions"
+            :key="opt.id"
+            type="button"
+            class="text-left rounded-xl p-3 border transition-all cursor-pointer flex flex-col gap-1.5"
+            :class="
+              selectedGameEntry === opt.id
+                ? 'bg-sys-blueBg/70 border-sky-500/60 ring-1 ring-sky-500/30'
+                : 'inset-panel border-hairline hover:border-sky-500/35'
+            "
+            @click="selectedGameEntry = opt.id"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-[12.5px] text-label-primary">{{ opt.title }}</span>
+              <CheckCircle2
+                v-if="selectedGameEntry === opt.id"
+                class="w-4 h-4 text-sys-blue shrink-0"
+              />
+            </div>
+            <div class="font-mono text-[11px] text-sys-blue truncate">{{ opt.url }}</div>
+            <p class="text-[11.5px] text-label-secondary leading-snug">{{ opt.desc }}</p>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. Go Engine, Cache & Upstream Proxy -->
       <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
           <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">

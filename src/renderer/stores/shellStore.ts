@@ -9,10 +9,12 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   DEFAULT_DOCK_STATE,
+  DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
+  getGameEntryUrl,
   type ActiveRightTab,
   type AppLanguage,
   type AppMeta,
@@ -22,6 +24,7 @@ import {
   type CreateProfileInput,
   type DockState,
   type EngineInfo,
+  type GameEntryId,
   type LayoutState,
   type LogEntry,
   type ManagedProxyState,
@@ -30,6 +33,7 @@ import {
   type ProfileInfo,
   type RenameProfileInput,
   type SetProfileDockModeInput,
+  type SetProfileGameEntryInput,
   type TarouHostStatus,
   type TarouViewTarget,
   type WindowDockSide,
@@ -174,11 +178,12 @@ export const useShellStore = defineStore('shell', () => {
     gbfSubmenuVisible: false,
     isMuted: false,
     isDevToolsOpen: false,
-    currentUrl: 'https://game.granbluefantasy.jp/',
+    currentUrl: getGameEntryUrl(DEFAULT_GAME_ENTRY),
     tarouManageOpen: false,
     skipRaidAnimCss: false,
     gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
     alwaysOnTop: false,
+    gameEntry: DEFAULT_GAME_ENTRY,
     profileId: DEFAULT_PROFILE_ID,
     profileName: DEFAULT_PROFILE_NAME,
     profileColor: DEFAULT_PROFILE_COLOR,
@@ -727,6 +732,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setGameEntry(entry: GameEntryId): Promise<AppSettings> {
+    const next = await window.gbfShell.setGameEntry(entry)
+    appSettings.value = next
+    return next
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -760,8 +771,20 @@ export const useShellStore = defineStore('shell', () => {
     const plainInput: CreateProfileInput = {
       name: String(input.name),
       ...(input.color !== undefined ? { color: String(input.color) } : {}),
+      ...(input.gameEntry !== undefined ? { gameEntry: input.gameEntry } : {}),
     }
     const res = await window.gbfShell.createProfile(plainInput)
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
+  async function setProfileGameEntry(input: SetProfileGameEntryInput): Promise<ProfileActionResult> {
+    const res = await window.gbfShell.setProfileGameEntry({
+      id: String(input.id),
+      gameEntry: input.gameEntry,
+    })
     if (res.profiles) {
       profiles.value = res.profiles
     }
@@ -1040,6 +1063,7 @@ export const useShellStore = defineStore('shell', () => {
     reloadTarou,
     openTarouView,
     completeOnboarding,
+    setGameEntry,
     setTheme,
     toggleTheme,
     setLanguage,
@@ -1049,6 +1073,7 @@ export const useShellStore = defineStore('shell', () => {
     refreshProfiles,
     createProfile,
     renameProfile,
+    setProfileGameEntry,
     deleteProfile,
     openProfile,
     switchProfile,

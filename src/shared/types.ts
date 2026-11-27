@@ -93,6 +93,68 @@ export function clampGameZoomFactor(raw: unknown): number {
   return Math.round(clamped * 100) / 100
 }
 
+export type GameEntryId = 'web' | 'steam'
+
+export const DEFAULT_GAME_ENTRY: GameEntryId = 'web'
+
+export const GAME_ENTRY_ORIGINS: Record<GameEntryId, string> = {
+  web: 'https://game.granbluefantasy.jp',
+  steam: 'https://steam.granbluefantasy.com',
+}
+
+export function sanitizeGameEntry(raw: unknown): GameEntryId {
+  return raw === 'steam' ? 'steam' : 'web'
+}
+
+export function sanitizeOptionalGameEntry(raw: unknown): GameEntryId | undefined {
+  if (raw === 'steam') return 'steam'
+  if (raw === 'web') return 'web'
+  return undefined
+}
+
+export function getGameEntryOrigin(entry: GameEntryId = DEFAULT_GAME_ENTRY): string {
+  return GAME_ENTRY_ORIGINS[sanitizeGameEntry(entry)]
+}
+
+export function getGameEntryUrl(entry: GameEntryId = DEFAULT_GAME_ENTRY, hashPath = ''): string {
+  const origin = getGameEntryOrigin(entry)
+  if (!hashPath) {
+    return `${origin}/`
+  }
+  const normalizedHash = hashPath.startsWith('#') ? hashPath : `#${hashPath}`
+  return `${origin}/${normalizedHash}`
+}
+
+export function isGBFGamePageHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase()
+  if (!host) return false
+  return (
+    host === 'granbluefantasy.jp' ||
+    host.endsWith('.granbluefantasy.jp') ||
+    host === 'gbf.game.mbga.jp' ||
+    host === 'steam.granbluefantasy.com'
+  )
+}
+
+export function resolveGBFGameOrigin(
+  currentPageUrl: string,
+  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
+): string {
+  const fallbackOrigin = getGameEntryOrigin(fallbackEntry)
+  try {
+    const parsed = new URL(currentPageUrl)
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      isGBFGamePageHost(parsed.hostname)
+    ) {
+      return parsed.origin
+    }
+  } catch {
+    // Fall back to configured game entry origin
+  }
+  return fallbackOrigin
+}
+
 export interface LayoutState {
   rightWidth: number
   activeTab: ActiveRightTab
@@ -106,6 +168,7 @@ export interface LayoutState {
   skipRaidAnimCss: boolean
   gameZoomFactor: number
   alwaysOnTop: boolean
+  gameEntry: GameEntryId
   profileId: string
   profileName: string
   profileColor: string
@@ -156,6 +219,7 @@ export interface ProfileInfo {
   name: string
   partition: string
   color: string
+  gameEntry?: GameEntryId
   isDefault: boolean
   isRunning: boolean
   createdAt: number
@@ -164,12 +228,18 @@ export interface ProfileInfo {
 export interface CreateProfileInput {
   name: string
   color?: string
+  gameEntry?: GameEntryId
 }
 
 export interface RenameProfileInput {
   id: string
   name: string
   color?: string
+}
+
+export interface SetProfileGameEntryInput {
+  id: string
+  gameEntry: GameEntryId | null
 }
 
 export interface ProfileActionResult {
@@ -191,6 +261,7 @@ export interface BossKeyConfig {
 
 export interface AppSettings {
   onboardingCompleted: boolean
+  gameEntry: GameEntryId
   theme: AppTheme
   language: AppLanguage
   bossKey: BossKeyConfig
@@ -206,6 +277,7 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingCompleted: false,
+  gameEntry: DEFAULT_GAME_ENTRY,
   theme: 'dark',
   language: 'zh',
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },

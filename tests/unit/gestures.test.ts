@@ -6,6 +6,7 @@ import {
   GestureRecognizer,
   normalizeGesturePattern,
   resolveGestureAction,
+  resolveGestureActionTargetUrl,
   sanitizeCustomUrl,
   sanitizeGestureConfig,
 } from '../../src/shared/gestures'
@@ -161,6 +162,25 @@ describe('gestures', () => {
 
     // Missing/invalid custom URL does not resolve to an executable navigation action
     expect(resolveGestureAction(clean.bindings, 'DL')).toBeNull()
+    expect(formatCustomUrlLabel('https://steam.granbluefantasy.com/#quest/assist')).toBe(
+      '跳转 #quest/assist',
+    )
     expect(formatCustomUrlLabel('https://example.com/foo/bar')).toBe('跳转 example.com/foo/bar')
+
+    expect(
+      resolveGestureActionTargetUrl(
+        'navHome',
+        'https://game.granbluefantasy.jp/#mypage',
+        'https://steam.granbluefantasy.com/#quest/assist',
+      ),
+    ).toBe('https://steam.granbluefantasy.com/#mypage')
+    expect(
+      resolveGestureActionTargetUrl(
+        'navAssist',
+        'https://game.granbluefantasy.jp/#quest/assist',
+        'https://connect.mobage.jp/login',
+        'steam',
+      ),
+    ).toBe('https://steam.granbluefantasy.com/#quest/assist')
   })
 })

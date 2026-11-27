@@ -12,9 +12,12 @@ import {
 } from 'electron'
 import {
   clampGameZoomFactor,
+  DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_NAME,
+  getGameEntryUrl,
   type AppLanguage,
+  type GameEntryId,
   type GamePageMetrics,
   type ProfileInfo,
   type WindowDockSide,
@@ -31,12 +34,12 @@ import {
   DEFAULT_GAME_METRICS,
   sanitizeGamePageMetrics,
 } from './gameViewport'
-import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import type { WindowDockManager } from './windowDockManager'
 
-const DEFAULT_COMPANION_URL = 'https://game.granbluefantasy.jp/#quest/assist'
+const DEFAULT_COMPANION_HASH = '#quest/assist'
 const DEFAULT_COMPANION_WIDTH = 360
 const DEFAULT_COMPANION_HEIGHT = 780
 const MIN_COMPANION_WIDTH = 320
@@ -53,6 +56,7 @@ export interface CompanionWindowManagerOptions {
   floatingBallManager?: FloatingBallManager
   gestureManager?: GestureManager
   getLanguage?: () => AppLanguage
+  getDefaultGameEntry?: () => GameEntryId
   getAnchorWindow?: () => BrowserWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
@@ -100,14 +104,17 @@ interface CompanionWindowEntry {
   wasMutedBeforeBossKey: boolean
 }
 
-function normalizeCompanionUrl(rawUrl?: string): string {
+function normalizeCompanionUrl(
+  rawUrl?: string,
+  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
+): string {
   if (typeof rawUrl === 'string') {
     const trimmed = rawUrl.trim()
     if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
       return trimmed
     }
   }
-  return DEFAULT_COMPANION_URL
+  return getGameEntryUrl(fallbackEntry, DEFAULT_COMPANION_HASH)
 }
 
 function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
@@ -125,6 +132,7 @@ export class CompanionWindowManager {
   private readonly floatingBallManager?: FloatingBallManager
   private readonly gestureManager?: GestureManager
   private readonly getLanguage: () => AppLanguage
+  private readonly getDefaultGameEntry: () => GameEntryId
   private readonly getAnchorWindow?: () => BrowserWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
@@ -145,6 +153,7 @@ export class CompanionWindowManager {
     this.floatingBallManager = options.floatingBallManager
     this.gestureManager = options.gestureManager
     this.getLanguage = options.getLanguage ?? (() => 'zh')
+    this.getDefaultGameEntry = options.getDefaultGameEntry ?? (() => DEFAULT_GAME_ENTRY)
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
@@ -190,7 +199,7 @@ export class CompanionWindowManager {
   }
 
   open(options?: OpenCompanionWindowOptions): CompanionWindowSummary | null {
-    const targetUrl = normalizeCompanionUrl(options?.url)
+    const targetUrl = normalizeCompanionUrl(options?.url, this.getDefaultGameEntry())
     const windowKey = this.allocateWindowKey()
     const runtimeKey = `${this.profile.id}::${windowKey}`
     const initial = this.dockManager.resolveInitialBounds({
@@ -466,6 +475,7 @@ export class CompanionWindowManager {
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
       shouldShowOverlay: () => this.shouldShowEntryOverlay(entry),
       getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
+      getFallbackGameEntry: () => this.getDefaultGameEntry(),
       navigate: (url) => this.navigateEntry(entry, url),
       goBack: () => this.goBackEntry(entry),
       goForward: () => this.goForwardEntry(entry),
@@ -490,6 +500,8 @@ export class CompanionWindowManager {
 
     this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gestureOverlay, {
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
+      getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
+      getFallbackGameEntry: () => this.getDefaultGameEntry(),
       goBack: () => this.goBackEntry(entry),
       goForward: () => this.goForwardEntry(entry),
       reload: () => this.reloadEntry(entry),
@@ -563,26 +575,24 @@ export class CompanionWindowManager {
   private attachWebContentsListeners(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
 
-    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
-      try {
-        const hostname = new URL(url).hostname.toLowerCase()
-        if (!hostname.endsWith('granbluefantasy.jp')) {
-          entry.metrics = { ...DEFAULT_GAME_METRICS }
-          this.updateEntryViewBounds(entry)
-        }
-      } catch {
-        entry.metrics = { ...DEFAULT_GAME_METRICS }
-        this.updateEntryViewBounds(entry)
-      }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
 
     wc.on('did-navigate', (_e, url) => {
       entry.currentUrl = url
+      // Reset game viewport clipping only AFTER navigation commits so resizing
+      // gameView never triggers GBF's outgoing window.onresize reload handler.
+      if (shouldResetGameMetricsForUrl(url)) {
+        entry.metrics = { ...DEFAULT_GAME_METRICS }
+        this.updateEntryViewBounds(entry)
+      }
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     wc.on('did-navigate-in-page', (_e, url) => {
       entry.currentUrl = url

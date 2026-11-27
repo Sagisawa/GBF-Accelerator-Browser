@@ -446,7 +446,32 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(parsed.tab.id).toBe(77)
     expect(viewClient.received.some((msg) => msg.includes('contextMenus.onClicked'))).toBe(false)
 
+    // 3. bridge.stop() broadcasts bridge.shutdown before closing sockets so shim stops reconnecting
+    await bridge.stop()
+    await vi.waitFor(() => {
+      expect(swClient!.received.some((msg) => msg.includes('"type":"bridge.shutdown"'))).toBe(true)
+    })
+
     viewClient.sock.destroy()
     swClient!.sock.destroy()
+  })
+
+  it('includes bridge.shutdown handling and bounded WS failure guard in electron_shim.js', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-shim-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(tmp)
+    const stagedDir = path.join(tmp, 'staged')
+    stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 19999,
+      bridgeToken: 'tok-xyz',
+      initialGameTabId: 12,
+    })
+
+    const shim = fs.readFileSync(path.join(stagedDir, 'electron_shim.js'), 'utf8')
+    expect(shim).toContain('bridge.shutdown')
+    expect(shim).toContain('consecutiveFailures >= 3')
   })
 })

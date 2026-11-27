@@ -1,4 +1,10 @@
-import type { AppLanguage } from './types'
+import {
+  DEFAULT_GAME_ENTRY,
+  isGBFGamePageHost,
+  resolveGBFGameOrigin,
+  type AppLanguage,
+  type GameEntryId,
+} from './types'
 import { translate } from './i18n'
 
 export type GestureDirection = 'U' | 'D' | 'L' | 'R'
@@ -188,7 +194,7 @@ export function sanitizeCustomUrl(raw: unknown): string | undefined {
 export function formatCustomUrlLabel(url: string, language: AppLanguage = 'zh'): string {
   try {
     const parsed = new URL(url)
-    if (parsed.hostname.endsWith('granbluefantasy.jp') && parsed.hash) {
+    if (isGBFGamePageHost(parsed.hostname) && parsed.hash) {
       const hashText = parsed.hash.length > 22 ? `${parsed.hash.slice(0, 21)}…` : parsed.hash
       return translate(language, 'gestures.customJumpPrefix', { target: hashText })
     }
@@ -278,6 +284,28 @@ export function resolveGestureAction(
     label,
     description,
   }
+}
+
+export function resolveGestureActionTargetUrl(
+  actionId: GestureActionId,
+  actionUrl: string | undefined,
+  currentPageUrl: string,
+  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
+): string | undefined {
+  if (!actionUrl) return undefined
+  if (actionId === 'navCustom') {
+    return actionUrl
+  }
+  try {
+    const parsed = new URL(actionUrl)
+    if (parsed.hash) {
+      const origin = resolveGBFGameOrigin(currentPageUrl, fallbackEntry)
+      return `${origin}/${parsed.hash}`
+    }
+  } catch {
+    // Fall back to static actionUrl
+  }
+  return actionUrl
 }
 
 export interface GestureRecognizerOptions {

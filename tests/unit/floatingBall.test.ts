@@ -108,6 +108,9 @@ describe('floatingBall shared helpers', () => {
     expect(formatFloatingBallUrlLabel('https://game.granbluefantasy.jp/#quest/supporter/1/1')).toBe(
       '#quest/supporter/1/1',
     )
+    expect(
+      formatFloatingBallUrlLabel('https://steam.granbluefantasy.com/#quest/supporter/1/1'),
+    ).toBe('#quest/supporter/1/1')
     expect(formatFloatingBallUrlLabel('https://gbf.wiki/Main_Page')).toBe('gbf.wiki/Main_Page')
     expect(formatFloatingBallUrlLabel(null)).toBe('')
 

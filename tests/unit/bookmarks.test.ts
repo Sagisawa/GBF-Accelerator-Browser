@@ -178,6 +178,14 @@ describe('bookmarks', () => {
     ).toEqual({ kind: 'url', url: 'https://gbf.game.mbga.jp/#coopraid' })
 
     expect(
+      resolveBookmarkNavigationUrl('#coopraid', 'https://steam.granbluefantasy.com/#mypage'),
+    ).toEqual({ kind: 'url', url: 'https://steam.granbluefantasy.com/#coopraid' })
+
+    expect(
+      resolveBookmarkNavigationUrl('#mypage', 'https://connect.mobage.jp/login', 'steam'),
+    ).toEqual({ kind: 'url', url: 'https://steam.granbluefantasy.com/#mypage' })
+
+    expect(
       resolveBookmarkNavigationUrl('#mypage', 'https://connect.mobage.jp/login'),
     ).toEqual({ kind: 'url', url: 'https://game.granbluefantasy.jp/#mypage' })
 

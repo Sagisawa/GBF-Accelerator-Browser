@@ -26,6 +26,7 @@ import {
   type BookmarkPosition,
   type BookmarkSize,
 } from '@shared/bookmarks'
+import { isGBFGamePageHost } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
@@ -130,10 +131,7 @@ function extractCurrentHashOrUrl(): string {
   const raw = store.layout.currentUrl || ''
   try {
     const parsed = new URL(raw)
-    if (
-      parsed.hostname.endsWith('granbluefantasy.jp') ||
-      parsed.hostname === 'gbf.game.mbga.jp'
-    ) {
+    if (isGBFGamePageHost(parsed.hostname)) {
       return parsed.hash || '#mypage'
     }
   } catch {

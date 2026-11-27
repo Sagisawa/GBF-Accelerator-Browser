@@ -7,6 +7,7 @@ import {
   formatGestureArrows,
   GestureRecognizer,
   resolveGestureAction,
+  resolveGestureActionTargetUrl,
   sanitizeGestureConfig,
   type GestureActionId,
   type GestureConfig,
@@ -14,13 +15,15 @@ import {
   type GesturePoint,
 } from '@shared/gestures'
 import { translate } from '@shared/i18n'
-import type { AppLanguage } from '@shared/types'
+import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
 import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
 
 export interface GestureActionHandlers {
   getOverlayBounds: () => Rectangle | null
+  getCurrentGameUrl?: () => string
+  getFallbackGameEntry?: () => GameEntryId
   goBack: () => void
   goForward: () => void
   reload: () => void
@@ -337,7 +340,16 @@ export class GestureManager {
       case 'navAssist':
       case 'navParty':
       case 'navCoop':
-      case 'navList':
+      case 'navList': {
+        const targetUrl = resolveGestureActionTargetUrl(
+          actionId,
+          url,
+          ctx.handlers.getCurrentGameUrl?.() ?? '',
+          ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+        )
+        if (targetUrl) ctx.handlers.navigate(targetUrl)
+        break
+      }
       case 'navCustom':
         if (url) ctx.handlers.navigate(url)
         break

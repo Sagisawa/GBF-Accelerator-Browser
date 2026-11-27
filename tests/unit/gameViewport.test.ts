@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
@@ -470,5 +471,18 @@ describe('gameViewport', () => {
         workArea,
       }),
     ).toBe(false)
+  })
+
+  it('resets game metrics only for committed non-GBF navigations (e.g. Steam/DMM/Yahoo OAuth)', () => {
+    expect(shouldResetGameMetricsForUrl('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+    expect(shouldResetGameMetricsForUrl('https://steam.granbluefantasy.com/#authentication')).toBe(
+      false,
+    )
+    expect(shouldResetGameMetricsForUrl('https://gbf.game.mbga.jp/')).toBe(false)
+    expect(shouldResetGameMetricsForUrl('https://steamcommunity.com/openid/login')).toBe(true)
+    expect(shouldResetGameMetricsForUrl('https://accounts.dmm.com/service/login/password/')).toBe(
+      true,
+    )
+    expect(shouldResetGameMetricsForUrl('not-a-valid-url')).toBe(true)
   })
 })

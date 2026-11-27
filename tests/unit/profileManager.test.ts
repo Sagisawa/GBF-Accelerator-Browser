@@ -148,4 +148,26 @@ describe('ProfileManager', () => {
       'SAFE_SOURCE_ASSET',
     )
   })
+
+  it('persists optional per-profile gameEntry override and clears back to global', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+
+    const steamAlt = mgr.createProfile({ name: 'Steam小号', gameEntry: 'steam' })
+    expect(steamAlt.ok).toBe(true)
+    expect(steamAlt.profile?.gameEntry).toBe('steam')
+
+    const updatedDefault = mgr.setProfileGameEntry({ id: DEFAULT_PROFILE_ID, gameEntry: 'steam' })
+    expect(updatedDefault.ok).toBe(true)
+    expect(updatedDefault.profile?.gameEntry).toBe('steam')
+
+    const reloaded = new ProfileManager({ userDataDir: dir })
+    expect(reloaded.getDefaultProfile().gameEntry).toBe('steam')
+    expect(reloaded.getProfile(steamAlt.profile!.id)?.gameEntry).toBe('steam')
+
+    const cleared = reloaded.setProfileGameEntry({ id: DEFAULT_PROFILE_ID, gameEntry: null })
+    expect(cleared.ok).toBe(true)
+    expect(cleared.profile?.gameEntry).toBeUndefined()
+    expect(new ProfileManager({ userDataDir: dir }).getDefaultProfile().gameEntry).toBeUndefined()
+  })
 })

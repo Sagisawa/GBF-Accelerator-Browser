@@ -161,12 +161,14 @@ describe('AppSettingsManager', () => {
     expect(
       sanitizeAppSettings({
         onboardingCompleted: true,
+        gameEntry: 'steam',
         theme: 'light',
         language: 'ja',
         bossKey: { accelerator: 'F9', enabled: true },
       }),
     ).toEqual({
       onboardingCompleted: true,
+      gameEntry: 'steam',
       theme: 'light',
       language: 'ja',
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
@@ -177,11 +179,13 @@ describe('AppSettingsManager', () => {
     expect(
       sanitizeAppSettings({
         onboardingCompleted: false,
+        gameEntry: 'invalid-entry',
         theme: 'invalid-theme',
         language: 'fr',
       }),
     ).toEqual({
       onboardingCompleted: false,
+      gameEntry: 'web',
       theme: 'dark',
       language: 'zh',
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
@@ -222,5 +226,22 @@ describe('AppSettingsManager', () => {
 
     reloaded.setLanguage('en')
     expect(new AppSettingsManager({ userDataDir: dir }).getSettings().language).toBe('en')
+  })
+
+  it('persists default gameEntry preference across web and steam', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().gameEntry).toBe('web')
+
+    const updated = mgr.setGameEntry('steam')
+    expect(updated.gameEntry).toBe('steam')
+    expect(onSettingsChanged).toHaveBeenCalledWith(expect.objectContaining({ gameEntry: 'steam' }))
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().gameEntry).toBe('steam')
+
+    reloaded.setGameEntry('web')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().gameEntry).toBe('web')
   })
 })

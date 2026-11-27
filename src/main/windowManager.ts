@@ -16,6 +16,7 @@ import type {
   ActiveRightTab,
   AppLanguage,
   AppTheme,
+  GameEntryId,
   GameLoadError,
   GamePageMetrics,
   LayoutState,
@@ -24,11 +25,14 @@ import type {
 } from '@shared/types'
 import {
   clampGameZoomFactor,
+  DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
+  getGameEntryUrl,
+  sanitizeGameEntry,
 } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
@@ -44,7 +48,7 @@ import {
   isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
 } from './gameViewport'
-import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 
@@ -56,7 +60,6 @@ const MIN_RIGHT_WIDTH = 280
 const MAX_RIGHT_WIDTH = 760
 const MIN_CENTER_WIDTH = 320
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
-const DEFAULT_GAME_URL = 'https://game.granbluefantasy.jp/'
 
 function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
@@ -87,6 +90,7 @@ export interface WindowManagerOptions {
   rendererDir: string
   profile?: ProfileInfo
   partition?: string
+  gameEntry?: GameEntryId
   appSettingsManager?: AppSettingsManager
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
@@ -150,7 +154,8 @@ export class WindowManager {
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
   private isDevToolsOpen = false
-  private currentUrl = DEFAULT_GAME_URL
+  private gameEntry: GameEntryId = DEFAULT_GAME_ENTRY
+  private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
   private currentTitle = 'Granblue Fantasy'
   private tarouManageOpen = false
   private tarouSidePanelUrl: string | null = null
@@ -191,6 +196,12 @@ export class WindowManager {
       createdAt: 0,
     }
     this.partition = options.partition ?? this.profile.partition ?? GAME_PARTITION
+    this.gameEntry = sanitizeGameEntry(
+      options.gameEntry ??
+        this.profile.gameEntry ??
+        options.appSettingsManager?.getSettings().gameEntry,
+    )
+    this.currentUrl = getGameEntryUrl(this.gameEntry)
     this.onboardingActive = options.appSettingsManager
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
@@ -508,6 +519,10 @@ export class WindowManager {
       .catch(() => {})
   }
 
+  private getDefaultEntryUrl(): string {
+    return getGameEntryUrl(this.gameEntry)
+  }
+
   getLayoutState(): LayoutState {
     return {
       rightWidth: this.rightWidth,
@@ -522,6 +537,7 @@ export class WindowManager {
       skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
       gameZoomFactor: this.gameZoomFactor,
       alwaysOnTop: this.alwaysOnTop,
+      gameEntry: this.gameEntry,
       profileId: this.profile.id,
       profileName: this.profile.name,
       profileColor: this.profile.color,
@@ -573,6 +589,18 @@ export class WindowManager {
 
   setLanguage(language: AppLanguage): void {
     this.language = language === 'ja' || language === 'en' ? language : 'zh'
+  }
+
+  setGameEntry(entry: GameEntryId, options?: { navigateIfChanged?: boolean }): void {
+    const next = sanitizeGameEntry(entry)
+    const changed = this.gameEntry !== next
+    this.gameEntry = next
+    if (changed) {
+      this.emitLayoutState()
+      if (options?.navigateIfChanged) {
+        this.navigate(getGameEntryUrl(next))
+      }
+    }
   }
 
   private t(key: string, params?: Record<string, string | number>): string {
@@ -824,7 +852,7 @@ export class WindowManager {
       void mainWindow.loadFile(path.join(this.rendererDir, 'index.html'))
     }
 
-    const gameView = this.mountGameView(DEFAULT_GAME_URL)
+    const gameView = this.mountGameView(this.getDefaultEntryUrl())
     this.syncCenterSlotVisibility()
     return { mainWindow, gameView }
   }
@@ -1058,7 +1086,7 @@ export class WindowManager {
       }
     })
 
-    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       if (this.gameLoadError) {
         this.gameLoadError = null
@@ -1068,21 +1096,18 @@ export class WindowManager {
       this.raidNoAnimCtrl.onMainFrameNavigationStart()
       this.onGestureCancel?.()
       this.onGameInputFocusReset?.()
-      try {
-        const hostname = new URL(url).hostname.toLowerCase()
-        if (!hostname.endsWith('granbluefantasy.jp')) {
-          this.gameMetrics = { ...DEFAULT_GAME_METRICS }
-          this.updateViewBounds()
-        }
-      } catch {
-        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
-        this.updateViewBounds()
-      }
       this.onOverlayBoundsChanged?.()
     })
 
     wc.on('did-navigate', (_e, url) => {
       this.currentUrl = url
+      // Reset game viewport clipping only AFTER navigation commits so resizing
+      // gameView never triggers GBF's outgoing window.onresize reload handler.
+      if (shouldResetGameMetricsForUrl(url)) {
+        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.updateViewBounds()
+      }
+      this.onOverlayBoundsChanged?.()
       this.emitLayoutState()
     })
     wc.on('did-navigate-in-page', (_e, url) => {
@@ -1264,7 +1289,7 @@ export class WindowManager {
         this.lastGameBounds = null
         this.emitLayoutState()
         setImmediate(() => {
-          this.ensureGameView(this.currentUrl || DEFAULT_GAME_URL)
+          this.ensureGameView(this.currentUrl || this.getDefaultEntryUrl())
         })
       }
     })
@@ -1274,7 +1299,7 @@ export class WindowManager {
     return gameView
   }
 
-  private ensureGameView(initialUrl: string = DEFAULT_GAME_URL): WebContents | null {
+  private ensureGameView(initialUrl: string = this.getDefaultEntryUrl()): WebContents | null {
     const alive = this.getAliveGameWebContents()
     if (alive) {
       return alive
@@ -1467,7 +1492,7 @@ export class WindowManager {
     }
     const wc = this.getAliveGameWebContents()
     if (!wc) {
-      this.ensureGameView(this.currentUrl || DEFAULT_GAME_URL)
+      this.ensureGameView(this.currentUrl || this.getDefaultEntryUrl())
       return
     }
     wc.reload()

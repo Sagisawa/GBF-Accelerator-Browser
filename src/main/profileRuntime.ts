@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import type { BrowserWindow, WebContents } from 'electron'
-import type { ProfileInfo } from '@shared/types'
+import type { GameEntryId, ProfileInfo } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -74,6 +74,7 @@ export class ProfileRuntime {
       profileDataDir: this.profileDataDir,
       profile: this.profile,
       partition: this.profile.partition,
+      gameEntry: this.getEffectiveGameEntry(),
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       appSettingsManager: this.appSettingsManager,
@@ -106,6 +107,7 @@ export class ProfileRuntime {
       floatingBallManager: this.floatingBallManager,
       gestureManager: this.gestureManager,
       getLanguage: () => this.appSettingsManager.getSettings().language,
+      getDefaultGameEntry: () => this.getEffectiveGameEntry(),
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
@@ -233,6 +235,7 @@ export class ProfileRuntime {
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
       shouldShowOverlay: () => this.windowManager.shouldShowGameOverlay(),
       getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
+      getFallbackGameEntry: () => this.getEffectiveGameEntry(),
       navigate: (url) => this.windowManager.navigate(url),
       goBack: () => this.windowManager.goBack(),
       goForward: () => this.windowManager.goForward(),
@@ -260,6 +263,8 @@ export class ProfileRuntime {
 
     this.gestureManager.registerRuntime(this.profileId, this.gestureOverlay, {
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
+      getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
+      getFallbackGameEntry: () => this.getEffectiveGameEntry(),
       goBack: () => this.windowManager.goBack(),
       goForward: () => this.windowManager.goForward(),
       reload: () => this.windowManager.reload(),
@@ -332,10 +337,22 @@ export class ProfileRuntime {
     win.focus()
   }
 
-  updateProfileInfo(profile: ProfileInfo): void {
+  getEffectiveGameEntry(): GameEntryId {
+    return this.profile.gameEntry ?? this.appSettingsManager.getSettings().gameEntry
+  }
+
+  syncGameEntry(options?: { navigateIfChanged?: boolean }): void {
+    this.windowManager.setGameEntry(this.getEffectiveGameEntry(), options)
+  }
+
+  updateProfileInfo(
+    profile: ProfileInfo,
+    options?: { navigateIfEntryChanged?: boolean },
+  ): void {
     this.profile = { ...profile }
     this.windowManager.setProfile(this.profile)
     this.companionWindows.setProfile(this.profile)
+    this.syncGameEntry({ navigateIfChanged: options?.navigateIfEntryChanged })
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -407,6 +424,7 @@ export class ProfileRuntime {
     this.companionWindows.dispose()
     this.windowDockManager.dispose()
     this.windowManager.dispose()
+    this.tarouHost.dispose()
 
     await this.extensionBridge.stop().catch(() => {})
 

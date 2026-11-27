@@ -9,7 +9,7 @@ import {
   Pin,
   RefreshCw,
 } from 'lucide-vue-next'
-import { DEFAULT_PROFILE_NAME } from '@shared/types'
+import { DEFAULT_PROFILE_NAME, getGameEntryUrl } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
@@ -34,7 +34,7 @@ function reload(): void {
 }
 
 function goHome(): void {
-  window.gbfShell.navigate('https://game.granbluefantasy.jp/#mypage')
+  window.gbfShell.navigate(getGameEntryUrl(store.layout.gameEntry, '#mypage'))
 }
 
 function openCompanionWindow(): void {

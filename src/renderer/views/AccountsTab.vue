@@ -13,6 +13,7 @@ import {
 import {
   DEFAULT_PROFILE_NAME,
   PROFILE_PRESET_COLORS,
+  type GameEntryId,
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
@@ -29,10 +30,18 @@ import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
+type AccountEntryChoice = 'inherit' | GameEntryId
+
 const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
   { value: 'none', label: t('settings.window.dockFree') },
   { value: 'left', label: t('settings.window.dockLeft') },
   { value: 'right', label: t('settings.window.dockRight') },
+])
+
+const entryChoiceOptions = computed<ReadonlyArray<{ value: AccountEntryChoice; label: string }>>(() => [
+  { value: 'inherit', label: t('accounts.entryFollowGlobal') },
+  { value: 'web', label: t('accounts.entryWeb') },
+  { value: 'steam', label: t('accounts.entrySteam') },
 ])
 
 function displayProfileName(profile: ProfileInfo): string {
@@ -141,6 +150,16 @@ async function handleDeleteProfile(profile: ProfileInfo): Promise<void> {
 async function handleProfileDockChange(profileId: string, dockSide: WindowDockSide): Promise<void> {
   await store.setProfileWindowDockMode({ profileId, dockSide })
 }
+
+async function handleProfileEntryChange(profileId: string, choice: AccountEntryChoice): Promise<void> {
+  const res = await store.setProfileGameEntry({
+    id: profileId,
+    gameEntry: choice === 'inherit' ? null : choice,
+  })
+  if (!res.ok) {
+    setProfileFeedback('err', res.error || t('accounts.errUpdateFailed'))
+  }
+}
 </script>
 
 <template>
@@ -199,6 +218,9 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                 />
                 <span class="text-[13px] font-semibold text-label-primary truncate">{{ displayProfileName(p) }}</span>
                 <UiBadge v-if="p.isDefault" variant="neutral">{{ t('accounts.defaultBadge') }}</UiBadge>
+                <UiBadge v-if="p.gameEntry" variant="neutral" mono>
+                  {{ p.gameEntry === 'steam' ? t('accounts.entryBadgeSteam') : t('accounts.entryBadgeWeb') }}
+                </UiBadge>
                 <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
                 <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>
               </div>
@@ -280,6 +302,16 @@ async function handleProfileDockChange(profileId: string, dockSide: WindowDockSi
                 :model-value="getProfileDockSide(p.id)"
                 :options="dockSideOptions"
                 @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <span class="text-label-tertiary shrink-0">{{ t('accounts.entryLabel') }}</span>
+              <UiSegmentedControl
+                size="xs"
+                :model-value="p.gameEntry ?? 'inherit'"
+                :options="entryChoiceOptions"
+                @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
               />
             </div>
           </template>

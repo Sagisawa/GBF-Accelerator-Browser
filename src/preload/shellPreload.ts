@@ -12,6 +12,7 @@ import type {
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
+  GameEntryId,
   LayoutState,
   LogEntry,
   ManagedProxyState,
@@ -20,6 +21,7 @@ import type {
   ProfileInfo,
   RenameProfileInput,
   SetProfileDockModeInput,
+  SetProfileGameEntryInput,
   TarouHostStatus,
   TarouViewTarget,
   WindowDockSide,
@@ -71,6 +73,7 @@ export interface GbfShellApi {
   openAppRepo(): Promise<{ ok: boolean; error?: string }>
   getAppSettings(): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
+  setGameEntry(entry: GameEntryId): Promise<AppSettings>
   setTheme(theme: AppTheme): Promise<AppSettings>
   setLanguage(language: AppLanguage): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
@@ -79,6 +82,7 @@ export interface GbfShellApi {
   listProfiles(): Promise<ProfileInfo[]>
   createProfile(input: CreateProfileInput): Promise<ProfileActionResult>
   renameProfile(input: RenameProfileInput): Promise<ProfileActionResult>
+  setProfileGameEntry(input: SetProfileGameEntryInput): Promise<ProfileActionResult>
   deleteProfile(id: string): Promise<ProfileActionResult>
   openProfile(id: string): Promise<ProfileActionResult>
   switchProfile(id: string): Promise<ProfileActionResult>
@@ -174,6 +178,7 @@ const api: GbfShellApi = {
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
   completeOnboarding: (completed = true) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),
+  setGameEntry: (entry) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_GAME_ENTRY, entry),
   setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
   setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
@@ -182,6 +187,7 @@ const api: GbfShellApi = {
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST),
   createProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CREATE, input),
   renameProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_RENAME, input),
+  setProfileGameEntry: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SET_GAME_ENTRY, input),
   deleteProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_DELETE, id),
   openProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_OPEN, id),
   switchProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SWITCH, id),

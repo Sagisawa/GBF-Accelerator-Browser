@@ -20,6 +20,8 @@ export const FLOATING_BALL_PRESET_COLORS: readonly string[] = [
   '#a78bfa',
 ]
 
+import { isGBFGamePageHost } from './types'
+
 export interface FloatingBallPosition {
   xRatio: number
   yRatio: number
@@ -294,7 +296,7 @@ export function formatFloatingBallUrlLabel(url: string | null): string {
     const parsed = new URL(url)
     const host = parsed.hostname.toLowerCase()
     if (
-      (host.endsWith('granbluefantasy.jp') || host === 'gbf.game.mbga.jp') &&
+      isGBFGamePageHost(host) &&
       parsed.hash &&
       parsed.hash.length > 1
     ) {

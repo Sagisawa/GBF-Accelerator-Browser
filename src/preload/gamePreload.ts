@@ -16,7 +16,10 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return
   }
   const isTargetDomain =
-    host.endsWith('granbluefantasy.jp') || host.endsWith('mbga.jp') || host.endsWith('mobage.jp')
+    host.endsWith('granbluefantasy.jp') ||
+    host.endsWith('granbluefantasy.com') ||
+    host.endsWith('mbga.jp') ||
+    host.endsWith('mobage.jp')
   if (!isTargetDomain) {
     return
   }

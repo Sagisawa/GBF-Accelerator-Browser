@@ -16,6 +16,7 @@ import {
   DEFAULT_GAME_ZOOM_FACTOR,
   type AppLanguage,
   type AppTheme,
+  type GameEntryId,
   type WindowDockSide,
 } from '@shared/types'
 import { useI18n } from '../i18n'
@@ -48,6 +49,11 @@ const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: s
   { value: 'none', label: t('settings.window.dockFree') },
   { value: 'left', label: t('settings.window.dockLeft') },
   { value: 'right', label: t('settings.window.dockRight') },
+])
+
+const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
+  { value: 'web', label: t('settings.window.gameEntryShortWeb') },
+  { value: 'steam', label: t('settings.window.gameEntryShortSteam') },
 ])
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
@@ -284,6 +290,23 @@ function cancelEnableSkipRaidAnim(): void {
             </UiButton>
           </div>
         </div>
+
+        <div class="hairline-t pt-2.5 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-label-secondary font-medium shrink-0">{{
+              t('settings.window.gameEntry')
+            }}</span>
+            <UiSegmentedControl
+              size="xs"
+              :model-value="store.appSettings.gameEntry"
+              :options="gameEntryOptions"
+              @update:model-value="store.setGameEntry($event as GameEntryId)"
+            />
+          </div>
+          <p class="text-[11px] text-label-tertiary leading-snug">
+            {{ t('settings.window.gameEntryHint') }}
+          </p>
+        </div>
       </div>
     </UiCard>
 
@@ -387,7 +410,7 @@ function cancelEnableSkipRaidAnim(): void {
       </UiCardHeader>
 
       <p class="text-[12px] text-label-tertiary leading-relaxed">
-        {{ t('settings.raidAnim.descriptionPrefix') }}<code class="code-chip">game.granbluefantasy.jp</code> / <code class="code-chip">gbf.game.mbga.jp</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="code-chip">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="code-chip">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
+        {{ t('settings.raidAnim.descriptionPrefix') }}<code class="code-chip">game.granbluefantasy.jp</code> / <code class="code-chip">gbf.game.mbga.jp</code> / <code class="code-chip">steam.granbluefantasy.com</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="code-chip">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="code-chip">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
       </p>
 
       <UiInsetPanel

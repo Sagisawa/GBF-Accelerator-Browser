@@ -17,7 +17,7 @@ import {
   type BookmarkState,
 } from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
-import type { AppLanguage } from '@shared/types'
+import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
@@ -25,6 +25,7 @@ export interface BookmarkActionHandlers {
   getOverlayBounds: () => Rectangle | null
   shouldShowOverlay: () => boolean
   getCurrentGameUrl: () => string
+  getFallbackGameEntry?: () => GameEntryId
   navigate: (url: string) => void
   goBack: () => void
   goForward: () => void
@@ -298,7 +299,11 @@ export class BookmarkManager {
 
   private activateBookmarkItem(item: BookmarkItem, ctx: RuntimeBookmarkContext): void {
     const currentUrl = ctx.handlers.getCurrentGameUrl()
-    const resolved = resolveBookmarkNavigationUrl(item.url, currentUrl)
+    const resolved = resolveBookmarkNavigationUrl(
+      item.url,
+      currentUrl,
+      ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+    )
     if (!resolved) return
 
     if (resolved.kind === 'action') {
@@ -405,6 +410,7 @@ export class BookmarkManager {
       const resolvedForCompanion = resolveBookmarkNavigationUrl(
         targetItem.url,
         ctx.handlers.getCurrentGameUrl(),
+        ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
       )
       if (resolvedForCompanion?.kind === 'url' && ctx.handlers.openInCompanionWindow) {
         const companionUrl = resolvedForCompanion.url

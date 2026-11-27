@@ -4,7 +4,7 @@ import type { Extension, Session } from 'electron'
 import type { TarouHostStatus } from '@shared/types'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 
-export const TAROU_SHIM_VERSION = 2
+export const TAROU_SHIM_VERSION = 3
 
 export interface TarouValidationResult {
   valid: boolean
@@ -407,10 +407,35 @@ export function buildElectronShimScript(params: {
 
   // Connect WS event channel only in background SW and extension UI pages (not content script if injected there)
   if (typeof WebSocket === "function") {
-    const connectWs = async () => {
+    let bridgeShutdown = false;
+    let consecutiveFailures = 0;
+    let lastFailedKey = "";
+    let reconnectTimer = null;
+
+    const scheduleReconnect = (delayMs, failedKey) => {
+      if (bridgeShutdown || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connectWs(failedKey);
+      }, delayMs);
+    };
+
+    const connectWs = async (prevFailedKey = "") => {
+      if (bridgeShutdown) return;
       let ws;
+      let cfg;
+      let cfgKey = "";
+      let opened = false;
       try {
-        const cfg = await loadBridgeConfig(true);
+        cfg = await loadBridgeConfig(true);
+        cfgKey = cfg.port + ":" + cfg.token;
+        if (prevFailedKey && cfgKey === prevFailedKey && consecutiveFailures >= 3) {
+          return;
+        }
+        if (cfgKey !== lastFailedKey) {
+          consecutiveFailures = 0;
+          lastFailedKey = "";
+        }
         const wsUrl =
           "ws://127.0.0.1:" +
           cfg.port +
@@ -420,13 +445,29 @@ export function buildElectronShimScript(params: {
           CLIENT_ROLE;
         ws = new WebSocket(wsUrl);
       } catch {
-        setTimeout(() => { void connectWs(); }, 2000);
+        consecutiveFailures += 1;
+        lastFailedKey = cfgKey || prevFailedKey;
+        if (consecutiveFailures < 3) {
+          scheduleReconnect(2000, lastFailedKey);
+        }
         return;
       }
+      ws.addEventListener("open", () => {
+        opened = true;
+        consecutiveFailures = 0;
+        lastFailedKey = "";
+      });
       ws.addEventListener("message", (ev) => {
         try {
           const msg = JSON.parse(String(ev.data || "{}"));
-          if (msg.type === "ping") {
+          if (msg.type === "bridge.shutdown") {
+            bridgeShutdown = true;
+            if (reconnectTimer) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = null;
+            }
+            try { ws.close(); } catch {}
+          } else if (msg.type === "ping") {
             try { ws.send('{"type":"pong"}'); } catch {}
           } else if (msg.type === "debugger.onEvent") {
             dbgOnEvent._emit(msg.source, msg.method, msg.params);
@@ -450,7 +491,16 @@ export function buildElectronShimScript(params: {
         } catch {}
       });
       ws.addEventListener("close", () => {
-        setTimeout(() => { void connectWs(); }, 1500);
+        if (bridgeShutdown) return;
+        if (!opened) {
+          consecutiveFailures += 1;
+          lastFailedKey = cfgKey;
+          if (consecutiveFailures >= 3) {
+            scheduleReconnect(2000, cfgKey);
+            return;
+          }
+        }
+        scheduleReconnect(1500, "");
       });
       ws.addEventListener("error", () => {
         try { ws.close(); } catch {}
@@ -680,6 +730,22 @@ export class TarouExtensionHost {
 
   async reload(initialGameTabId: number): Promise<TarouHostStatus> {
     return this.loadOrReload(initialGameTabId)
+  }
+
+  dispose(): void {
+    if (this.gameSession && this.loadedExtension) {
+      try {
+        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
+      } catch {
+        // Ignore removal error during shutdown
+      }
+    }
+    this.loadedExtension = null
+    this.gameSession = null
+    this.bridge.setWakeExtensionWorker(null)
+    this.bridge.closeAllPopups()
+    this.bridge.clearExtensionRegistrationState()
+    this.bridge.setExtensionMeta(null)
   }
 
   private async loadOrReload(initialGameTabId: number): Promise<TarouHostStatus> {

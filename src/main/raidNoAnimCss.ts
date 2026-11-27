@@ -17,7 +17,11 @@ export const RAID_NO_ANIM_CSS = `.cnt-raid .prt-command,
 }
 `
 
-const RAID_NO_ANIM_HOSTS = new Set(['game.granbluefantasy.jp', 'gbf.game.mbga.jp'])
+const RAID_NO_ANIM_HOSTS = new Set([
+  'game.granbluefantasy.jp',
+  'gbf.game.mbga.jp',
+  'steam.granbluefantasy.com',
+])
 
 export interface CssInjectableWebContents {
   isDestroyed(): boolean

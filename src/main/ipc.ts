@@ -25,10 +25,12 @@ import {
   type DockState,
   type EngineControlRequest,
   type EngineControlResponse,
+  type GameEntryId,
   type OpenCompanionInput,
   type ProfileActionResult,
   type RenameProfileInput,
   type SetProfileDockModeInput,
+  type SetProfileGameEntryInput,
   type TarouViewTarget,
   type WindowDockSide,
 } from '@shared/types'
@@ -421,6 +423,9 @@ export class IpcBridge {
       }
       return next
     })
+    ipcMain.handle(IPC_CHANNELS.APP_SET_GAME_ENTRY, (_event, entry: GameEntryId) =>
+      this.appSettingsManager.setGameEntry(entry),
+    )
     ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) => {
       const next = this.appSettingsManager.setTheme(theme)
       for (const runtime of this.coordinator.listRuntimes()) {
@@ -451,6 +456,18 @@ export class IpcBridge {
       }
       return res
     })
+    ipcMain.handle(
+      IPC_CHANNELS.PROFILE_SET_GAME_ENTRY,
+      (_event, input: SetProfileGameEntryInput) => {
+        const res = this.profileManager.setProfileGameEntry(input)
+        if (res.ok && res.profile) {
+          this.coordinator
+            .getRuntime(res.profile.id)
+            ?.updateProfileInfo(res.profile, { navigateIfEntryChanged: true })
+        }
+        return res
+      },
+    )
     ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, (_event, id: string) =>
       this.profileManager.deleteProfile(id),
     )
