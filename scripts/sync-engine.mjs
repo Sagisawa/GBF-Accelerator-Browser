@@ -1,0 +1,415 @@
+import crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, '..')
+const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'resources', 'engine')
+const GITHUB_REPO = 'Sagisawa/GBF-Accelerator'
+
+function loadLocalEnvFiles() {
+  for (const fileName of ['.env', '.env.local']) {
+    const envPath = path.join(REPO_ROOT, fileName)
+    if (!fs.existsSync(envPath)) continue
+    let content = ''
+    try {
+      content = fs.readFileSync(envPath, 'utf8')
+    } catch {
+      continue
+    }
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#')) continue
+      const eqIdx = line.indexOf('=')
+      if (eqIdx <= 0) continue
+      const key = line.slice(0, eqIdx).trim()
+      let val = line.slice(eqIdx + 1).trim()
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1)
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val
+      }
+    }
+  }
+}
+
+loadLocalEnvFiles()
+
+function printHelp() {
+  console.log(`Usage: node scripts/sync-engine.mjs [options]
+
+Synchronizes the GBF_Accelerator native Go binary into resources/engine/
+for local development and electron-builder packaging.
+
+Options:
+  --source <auto|local|release>  Sync source (default: auto)
+  --local-path <path>            Explicit local engine binary path (or set GBF_ACCELERATOR_BIN)
+  --tag <tag>                    GitHub Release tag when using release source (default: latest)
+  --platform <win32|darwin>      Target platform binary (default: current process.platform)
+  --out <dir>                    Destination directory (default: resources/engine)
+  --force                        Overwrite existing binary even if hash matches
+  -h, --help                     Show this help message
+`)
+}
+
+function parseArgs(argv) {
+  const opts = {
+    source: (process.env.GBF_ENGINE_SOURCE || 'auto').toLowerCase(),
+    localPath: process.env.GBF_ACCELERATOR_BIN || '',
+    tag: process.env.GBF_ACCELERATOR_TAG || 'latest',
+    platform: process.platform,
+    outDir: DEFAULT_OUT_DIR,
+    force: false,
+  }
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '-h' || arg === '--help') {
+      printHelp()
+      process.exit(0)
+    } else if (arg === '--force') {
+      opts.force = true
+    } else if (arg === '--source') {
+      opts.source = (argv[++i] || '').toLowerCase()
+    } else if (arg === '--local-path') {
+      opts.localPath = argv[++i] || ''
+    } else if (arg === '--tag') {
+      opts.tag = argv[++i] || 'latest'
+    } else if (arg === '--platform') {
+      opts.platform = argv[++i] || process.platform
+    } else if (arg === '--out') {
+      opts.outDir = path.resolve(argv[++i] || DEFAULT_OUT_DIR)
+    } else {
+      throw new Error(`Unknown argument: ${arg}`)
+    }
+  }
+
+  if (!['auto', 'local', 'release'].includes(opts.source)) {
+    throw new Error(`Invalid --source "${opts.source}". Expected auto, local, or release.`)
+  }
+  if (!['win32', 'darwin', 'linux'].includes(opts.platform)) {
+    throw new Error(`Unsupported --platform "${opts.platform}".`)
+  }
+
+  return opts
+}
+
+function getBinaryName(platform) {
+  return platform === 'win32' ? 'GBF_Accelerator.exe' : 'GBF_Accelerator'
+}
+
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256')
+  hash.update(fs.readFileSync(filePath))
+  return hash.digest('hex').toLowerCase()
+}
+
+function isFile(targetPath) {
+  try {
+    return fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()
+  } catch {
+    return false
+  }
+}
+
+function copyAtomic(srcPath, destPath, platform) {
+  fs.mkdirSync(path.dirname(destPath), { recursive: true })
+  const tmpPath = `${destPath}.tmp-${process.pid}`
+  fs.copyFileSync(srcPath, tmpPath)
+  if (platform !== 'win32' && process.platform !== 'win32') {
+    fs.chmodSync(tmpPath, 0o755)
+  }
+  fs.renameSync(tmpPath, destPath)
+  if (platform !== 'win32' && process.platform !== 'win32') {
+    fs.chmodSync(destPath, 0o755)
+  }
+}
+
+function readMeta(metaPath) {
+  if (!isFile(metaPath)) return null
+  try {
+    return JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function writeMeta(metaPath, meta) {
+  fs.writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+}
+
+function findLocalCandidate(platform, explicitLocalPath) {
+  const exeName = getBinaryName(platform)
+  if (explicitLocalPath) {
+    const resolved = path.resolve(explicitLocalPath)
+    if (!isFile(resolved)) {
+      throw new Error(`Configured local engine binary not found: ${resolved}`)
+    }
+    return resolved
+  }
+
+  const candidates = []
+  if (platform === 'win32') {
+    candidates.push(path.resolve(REPO_ROOT, '..', 'go-Accelerator', 'bin', 'GBF_Accelerator.exe'))
+  } else if (platform === 'darwin') {
+    candidates.push(
+      path.resolve(REPO_ROOT, '..', 'go-Accelerator', 'bin', 'GBF_Accelerator_darwin_universal'),
+      path.resolve(REPO_ROOT, '..', 'go-Accelerator', 'bin', 'GBF_Accelerator'),
+      '/Applications/GBF_Accelerator.app/Contents/MacOS/GBF_Accelerator',
+    )
+  } else {
+    candidates.push(path.resolve(REPO_ROOT, '..', 'go-Accelerator', 'bin', exeName))
+  }
+
+  for (const candidate of candidates) {
+    if (candidate && isFile(candidate)) {
+      return path.resolve(candidate)
+    }
+  }
+  return null
+}
+
+function syncFromLocal(candidatePath, destPath, metaPath, opts) {
+  const srcHash = sha256File(candidatePath)
+  if (!opts.force && isFile(destPath)) {
+    const destHash = sha256File(destPath)
+    if (destHash === srcHash) {
+      console.log(`[sync-engine] Up to date (local): ${destPath} (${srcHash.slice(0, 12)})`)
+      return
+    }
+  }
+
+  copyAtomic(candidatePath, destPath, opts.platform)
+  writeMeta(metaPath, {
+    source: 'local',
+    originPath: candidatePath,
+    platform: opts.platform,
+    binarySha256: srcHash,
+    syncedAt: new Date().toISOString(),
+  })
+  console.log(`[sync-engine] Copied local engine: ${candidatePath} -> ${destPath}`)
+}
+
+function buildGithubHeaders(accept = 'application/vnd.github+json') {
+  const headers = {
+    'User-Agent': 'gbf-accelerator-browser-sync-engine',
+    Accept: accept,
+  }
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  return headers
+}
+
+async function fetchJsonWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs)
+  try {
+    const resp = await fetch(url, { ...options, signal: controller.signal })
+    if (!resp.ok) {
+      const body = await resp.text().catch(() => '')
+      throw new Error(`HTTP ${resp.status} for ${url}: ${body.slice(0, 300)}`)
+    }
+    return await resp.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchBufferWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error(`Download timed out after ${timeoutMs}ms`)), timeoutMs)
+  try {
+    const resp = await fetch(url, { ...options, signal: controller.signal })
+    if (!resp.ok) {
+      throw new Error(`Failed to download ${url}: HTTP ${resp.status}`)
+    }
+    return Buffer.from(await resp.arrayBuffer())
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchReleaseMetadata(tag) {
+  const endpoint =
+    tag === 'latest'
+      ? `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`
+      : `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${encodeURIComponent(tag)}`
+
+  return fetchJsonWithTimeout(endpoint, { headers: buildGithubHeaders() }, 20_000)
+}
+
+function selectReleaseAsset(release, platform) {
+  const assets = Array.isArray(release.assets) ? release.assets : []
+  if (platform === 'win32') {
+    return assets.find((a) => /^GBF_Accelerator_.*_GUI\.zip$/i.test(a.name || ''))
+  }
+  if (platform === 'darwin') {
+    return assets.find((a) => /^GBF_Accelerator_.*_macOS_universal2\.zip$/i.test(a.name || ''))
+  }
+  return null
+}
+
+function extractZip(zipPath, extractDir) {
+  fs.mkdirSync(extractDir, { recursive: true })
+  if (process.platform === 'win32') {
+    const escapedZip = zipPath.replace(/'/g, "''")
+    const escapedDest = extractDir.replace(/'/g, "''")
+    const psCmd = `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${escapedZip}', '${escapedDest}')`
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+      stdio: 'inherit',
+    })
+  } else {
+    execFileSync('unzip', ['-q', '-o', zipPath, '-d', extractDir], { stdio: 'inherit' })
+  }
+}
+
+function findFileRecursive(rootDir, targetFileName) {
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true })
+  for (const entry of entries) {
+    const fullPath = path.join(rootDir, entry.name)
+    if (entry.isFile() && entry.name.toLowerCase() === targetFileName.toLowerCase()) {
+      return fullPath
+    }
+    if (entry.isDirectory()) {
+      const found = findFileRecursive(fullPath, targetFileName)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function findExtractedBinary(extractDir, platform) {
+  const exeName = getBinaryName(platform)
+  if (platform === 'darwin') {
+    const appBin = path.join(extractDir, 'GBF_Accelerator.app', 'Contents', 'MacOS', exeName)
+    if (isFile(appBin)) return appBin
+  }
+  return findFileRecursive(extractDir, exeName)
+}
+
+async function syncFromRelease(destPath, metaPath, opts) {
+  console.log(`[sync-engine] Querying ${GITHUB_REPO} release (${opts.tag}) for ${opts.platform}...`)
+  const release = await fetchReleaseMetadata(opts.tag)
+  const asset = selectReleaseAsset(release, opts.platform)
+  if (!asset || !asset.browser_download_url) {
+    throw new Error(
+      `No matching release asset for platform "${opts.platform}" in release "${release.tag_name}"`,
+    )
+  }
+
+  const assetDigest = typeof asset.digest === 'string' ? asset.digest.toLowerCase() : null
+  const existingMeta = readMeta(metaPath)
+  if (
+    !opts.force &&
+    isFile(destPath) &&
+    existingMeta &&
+    existingMeta.source === 'release' &&
+    existingMeta.tag === release.tag_name &&
+    existingMeta.assetName === asset.name &&
+    (!assetDigest || existingMeta.assetDigest === assetDigest) &&
+    existingMeta.binarySha256 &&
+    sha256File(destPath) === existingMeta.binarySha256
+  ) {
+    console.log(
+      `[sync-engine] Up to date (release ${release.tag_name}): ${destPath} (${existingMeta.binarySha256.slice(0, 12)})`,
+    )
+    return
+  }
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-engine-sync-'))
+  try {
+    const zipPath = path.join(tempDir, asset.name)
+    const extractDir = path.join(tempDir, 'extracted')
+
+    console.log(`[sync-engine] Downloading ${asset.name} (${asset.size ?? '?'} bytes)...`)
+    let buffer = null
+    let lastErr = null
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        buffer = await fetchBufferWithTimeout(
+          asset.browser_download_url,
+          { headers: buildGithubHeaders('application/octet-stream') },
+          60_000,
+        )
+        break
+      } catch (err) {
+        lastErr = err
+        if (attempt < 2) {
+          console.warn(
+            `[sync-engine] Download attempt ${attempt} failed (${err instanceof Error ? err.message : String(err)}), retrying...`,
+          )
+        }
+      }
+    }
+    if (!buffer) {
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+    }
+    fs.writeFileSync(zipPath, buffer)
+
+    if (assetDigest && assetDigest.startsWith('sha256:')) {
+      const expected = assetDigest.slice('sha256:'.length)
+      const actual = sha256File(zipPath)
+      if (actual !== expected) {
+        throw new Error(`Zip SHA-256 mismatch: expected ${expected}, got ${actual}`)
+      }
+    }
+
+    extractZip(zipPath, extractDir)
+    const extractedBin = findExtractedBinary(extractDir, opts.platform)
+    if (!extractedBin) {
+      throw new Error(`Could not find ${getBinaryName(opts.platform)} inside ${asset.name}`)
+    }
+
+    const binHash = sha256File(extractedBin)
+    copyAtomic(extractedBin, destPath, opts.platform)
+    writeMeta(metaPath, {
+      source: 'release',
+      repo: GITHUB_REPO,
+      tag: release.tag_name,
+      assetName: asset.name,
+      assetDigest,
+      platform: opts.platform,
+      binarySha256: binHash,
+      syncedAt: new Date().toISOString(),
+    })
+    console.log(`[sync-engine] Installed ${release.tag_name} -> ${destPath} (${binHash.slice(0, 12)})`)
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2))
+  const exeName = getBinaryName(opts.platform)
+  const destPath = path.join(opts.outDir, exeName)
+  const metaPath = path.join(opts.outDir, '.engine-meta.json')
+
+  if (opts.source === 'local' || opts.source === 'auto') {
+    const candidate = findLocalCandidate(opts.platform, opts.localPath)
+    if (candidate) {
+      syncFromLocal(candidate, destPath, metaPath, opts)
+      return
+    }
+    if (opts.source === 'local') {
+      throw new Error(
+        `No local ${exeName} binary found (checked --local-path, GBF_ACCELERATOR_BIN, and ../go-Accelerator/bin).`,
+      )
+    }
+  }
+
+  await syncFromRelease(destPath, metaPath, opts)
+}
+
+main().catch((err) => {
+  console.error(`[sync-engine] Error: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
+})

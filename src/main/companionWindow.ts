@@ -18,6 +18,7 @@ import {
   type WindowDockSide,
 } from '@shared/types'
 import type { BookmarkManager } from './bookmarkManager'
+import { resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import {
   computeGameViewportLayout,
@@ -173,6 +174,7 @@ export class CompanionWindowManager {
       options?.zoomFactor ?? this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR,
     )
 
+    const iconPath = resolveAppIconPath()
     const win = new BrowserWindow({
       x: initial.bounds.x,
       y: initial.bounds.y,
@@ -180,6 +182,7 @@ export class CompanionWindowManager {
       height: initial.bounds.height,
       minWidth: MIN_COMPANION_WIDTH,
       minHeight: MIN_COMPANION_HEIGHT,
+      ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
       title: `GBF 伴随窗 · ${this.profile.name}`,

@@ -1,0 +1,48 @@
+appId: com.sagisawa.gbf-accelerator-browser
+productName: GBF Accelerator Browser
+copyright: Copyright © 2026 GBF Accelerator Browser
+
+directories:
+  output: release
+  buildResources: build
+
+asar: true
+
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/.bin"
+
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/engine
+    to: engine
+    filter:
+      - GBF_Accelerator
+      - GBF_Accelerator.exe
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+
+mac:
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch:
+        - universal
+    - target: zip
+      arch:
+        - universal

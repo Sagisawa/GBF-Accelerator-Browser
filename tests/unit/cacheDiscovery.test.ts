@@ -117,4 +117,37 @@ describe('cacheDiscovery', () => {
     expect(result.cacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
     expect(result.cacheSource).toBe('default-userdata')
   })
+
+  it('discovers bundled binary from resourcesPath or appRootDir/resources/engine without hardcoded paths', () => {
+    const root = makeTempDir('gbf-bundled-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const devEngineBin = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    fs.mkdirSync(path.dirname(devEngineBin), { recursive: true })
+    fs.writeFileSync(devEngineBin, 'stub-dev')
+
+    const devResult = discoverEngineBootstrapConfig({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+    })
+    expect(devResult.binaryPath).toBe(devEngineBin)
+
+    const resourcesPath = path.join(root, 'packaged-resources')
+    const pkgEngineBin = path.join(resourcesPath, 'engine', 'GBF_Accelerator.exe')
+    fs.mkdirSync(path.dirname(pkgEngineBin), { recursive: true })
+    fs.writeFileSync(pkgEngineBin, 'stub-pkg')
+
+    const pkgResult = discoverEngineBootstrapConfig({
+      userDataDir,
+      resourcesPath,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+    })
+    expect(pkgResult.binaryPath).toBe(pkgEngineBin)
+  })
 })

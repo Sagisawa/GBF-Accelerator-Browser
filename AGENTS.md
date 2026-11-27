@@ -1,4 +1,4 @@
-# GBF Dedicated Browser 核心规范 (AGENTS.md)
+# GBF Accelerator Browser 核心规范 (AGENTS.md)
 
 > **优先级**: **P0 安全与页面零侵入 > P1 极致速度与低延迟 > P2 反向克制**。违反 P0 或测试诚信法则必须立即回滚。
 

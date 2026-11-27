@@ -118,6 +118,8 @@ export function isAllowedPopupUrl(rawUrl: string): boolean {
 
 export function buildCleanChromeUserAgent(rawUa: string): string {
   return rawUa
+    .replace(/\s*gbf-accelerator-browser\/[^\s]+/gi, '')
+    .replace(/\s*GBFAcceleratorBrowser\/[^\s]+/gi, '')
     .replace(/\s*gbf-dedicated-browser\/[^\s]+/gi, '')
     .replace(/\s*Electron\/[^\s]+/gi, '')
     .replace(/\s{2,}/g, ' ')

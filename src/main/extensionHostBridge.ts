@@ -9,6 +9,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { WindowDockSide } from '@shared/types'
+import { resolveAppIconPath } from './appIcon'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
 import type { WindowDockManager } from './windowDockManager'
 
@@ -1157,11 +1158,13 @@ export class ExtensionHostBridge {
           }
 
     const { BrowserWindow, Menu } = require('electron') as typeof import('electron')
+    const iconPath = resolveAppIconPath()
     const win = new BrowserWindow({
       width: initialBounds.width,
       height: initialBounds.height,
       x: initialBounds.x,
       y: initialBounds.y,
+      ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
       title: 'Tarou',

@@ -115,7 +115,7 @@ export const ja: TranslationSchema = {
     },
   },
   onboarding: {
-    title: 'GBF Dedicated Browser へようこそ',
+    title: 'GBF Accelerator Browser へようこそ',
     subtitle: '初回セットアップ：キャッシュ先・上流回線・Tarou 拡張を確認します（ページ非改変・後から設定で再表示可）',
     skip: 'スキップ',
     proxyAuto: '自動 (auto)',

@@ -33,6 +33,7 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
+import { resolveAppIconPath } from './appIcon'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
@@ -247,8 +248,8 @@ export class WindowManager {
 
   private buildWindowTitle(): string {
     return this.profile.isDefault
-      ? 'GBF Dedicated Browser'
-      : `GBF Dedicated Browser · ${this.profile.name}`
+      ? 'GBF Accelerator Browser'
+      : `GBF Accel Browser · ${this.profile.name}`
   }
 
   setProfile(profile: ProfileInfo): void {
@@ -686,6 +687,7 @@ export class WindowManager {
         )
       : null
 
+    const iconPath = resolveAppIconPath()
     const mainWindow = new BrowserWindow({
       ...(restoredBounds
         ? {
@@ -702,6 +704,7 @@ export class WindowManager {
           }),
       minWidth: 420,
       minHeight: 640,
+      ...(iconPath ? { icon: iconPath } : {}),
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
       titleBarStyle: 'hidden',
@@ -1408,9 +1411,11 @@ export class WindowManager {
 
   private openUrlInPopup(url: string): void {
     if (!isAllowedPopupUrl(url)) return
+    const iconPath = resolveAppIconPath()
     const popup = new BrowserWindow({
       width: 680,
       height: 620,
+      ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
       webPreferences: {

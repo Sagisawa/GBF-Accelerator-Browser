@@ -115,7 +115,7 @@ export const en: TranslationSchema = {
     },
   },
   onboarding: {
-    title: 'Welcome to GBF Dedicated Browser',
+    title: 'Welcome to GBF Accelerator Browser',
     subtitle: 'Quick first-launch check: asset cache, upstream routing & Tarou extension (zero page injection; reopen anytime in Settings)',
     skip: 'Skip',
     proxyAuto: 'Auto',

@@ -1,15 +1,20 @@
 {
-  "name": "gbf-dedicated-browser",
+  "name": "gbf-accelerator-browser",
   "version": "0.1.0",
   "private": true,
-  "description": "Clean-room Electron + Vue 3 dedicated browser integrated with GBF-Accelerator",
+  "description": "Clean-room Electron + Vue 3 browser integrated with GBF-Accelerator",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "engine:sync": "node scripts/sync-engine.mjs",
+    "engine:sync:release": "node scripts/sync-engine.mjs --source release",
+    "dist:dir": "pnpm engine:sync && pnpm build && electron-builder --dir",
+    "dist:win": "pnpm engine:sync && pnpm build && electron-builder --win --x64",
+    "dist:mac": "pnpm engine:sync && pnpm build && electron-builder --mac --universal"
   },
   "dependencies": {
     "lucide-vue-next": "^0.475.0",
@@ -21,6 +26,7 @@
     "@types/node": "^22.13.5",
     "@vitejs/plugin-vue": "^5.2.1",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",

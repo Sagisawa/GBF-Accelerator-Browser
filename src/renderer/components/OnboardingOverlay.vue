@@ -13,6 +13,7 @@ import type { AppLanguage } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiBadge from './ui/UiBadge.vue'
+import BrandLogo from './ui/BrandLogo.vue'
 import UiButton from './ui/UiButton.vue'
 import UiInsetPanel from './ui/UiInsetPanel.vue'
 import UiSegmentedControl from './ui/UiSegmentedControl.vue'
@@ -168,11 +169,7 @@ async function skipOnboardingOnly(): Promise<void> {
       <!-- Brand Header -->
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div
-            class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_-4px_rgba(16,185,129,0.55)]"
-          >
-            <Zap class="w-5 h-5 fill-current" />
-          </div>
+          <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)]" />
           <div>
             <div class="flex items-center gap-2 flex-wrap">
               <h1 class="text-base font-bold text-label-primary tracking-tight">

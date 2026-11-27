@@ -113,7 +113,7 @@ export const zh = {
     },
   },
   onboarding: {
-    title: '欢迎使用 GBF Dedicated Browser',
+    title: '欢迎使用 GBF Accelerator Browser',
     subtitle: '首次启动快速确认：加速缓存、上游网络与太郎扩展（零页面注入，随时可在设置中重开）',
     skip: '跳过',
     proxyAuto: '自动 (auto)',

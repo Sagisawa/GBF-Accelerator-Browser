@@ -18,7 +18,7 @@ import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.gbf.dedicated-browser')
+  app.setAppUserModelId('com.sagisawa.gbf-accelerator-browser')
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')

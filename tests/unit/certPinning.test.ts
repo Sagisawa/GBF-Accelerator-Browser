@@ -51,9 +51,21 @@ describe('gbfDomains (aligned with Go proxy.go)', () => {
   })
 
   it('strips Electron and app tokens from User-Agent while keeping standard Chrome version', () => {
-    const raw =
+    const rawLegacy =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) gbf-dedicated-browser/0.1.0 Chrome/132.0.6834.210 Electron/34.5.8 Safari/537.36'
-    expect(buildCleanChromeUserAgent(raw)).toBe(
+    expect(buildCleanChromeUserAgent(rawLegacy)).toBe(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.6834.210 Safari/537.36',
+    )
+
+    const rawCurrent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) gbf-accelerator-browser/0.1.0 Chrome/132.0.6834.210 Electron/34.5.8 Safari/537.36'
+    expect(buildCleanChromeUserAgent(rawCurrent)).toBe(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.6834.210 Safari/537.36',
+    )
+
+    const rawPackaged =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) GBFAcceleratorBrowser/0.1.0 Chrome/132.0.6834.210 Electron/34.5.8 Safari/537.36'
+    expect(buildCleanChromeUserAgent(rawPackaged)).toBe(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.6834.210 Safari/537.36',
     )
   })

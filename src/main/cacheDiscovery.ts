@@ -129,9 +129,8 @@ function findGoBinary(options: DiscoveryOptions, fsImpl: FsLike): string | null 
     candidates.push(path.join(options.appRootDir, 'resources', 'engine', exeName))
     candidates.push(path.join(options.appRootDir, 'engine', exeName))
   }
-  if (platform === 'win32') {
-    const devPaths = options.devBinaryPaths ?? [path.join('d:\\gbf_proxy\\go-Accelerator\\bin', exeName)]
-    candidates.push(...devPaths)
+  if (options.devBinaryPaths && options.devBinaryPaths.length > 0) {
+    candidates.push(...options.devBinaryPaths)
   }
 
   for (const candidate of candidates) {
