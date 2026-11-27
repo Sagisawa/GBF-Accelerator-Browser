@@ -832,7 +832,10 @@ export class TarouExtensionHost {
         this.saveConfig()
       }
       this.loadedExtension = ext
-      this.bridge.setExtensionMeta(ext.url)
+      this.bridge.setExtensionMeta(ext.url, {
+        extensionDir: staged.stagedDir,
+        extensionName: ext.name || staged.name,
+      })
       this.bridge.setWakeExtensionWorker(() => this.wakeServiceWorker())
 
       const sidePanelUrl = `${ext.url}src/views/sidePanel/main.html`

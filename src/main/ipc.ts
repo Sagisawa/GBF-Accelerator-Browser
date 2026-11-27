@@ -44,6 +44,7 @@ import type { GestureManager, GesturePointerPhase } from './gestureManager'
 import type { ManagedProxyManager } from './managedProxyManager'
 import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
+import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 
 export interface RuntimeCoordinator {
   getPrimaryRuntime: () => ProfileRuntime | null
@@ -69,6 +70,7 @@ export class IpcBridge {
   private readonly profileManager: ProfileManager
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
+  private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
   private readonly coordinator: RuntimeCoordinator
   private sseAbort: AbortController | null = null
   private disposed = false
@@ -80,6 +82,7 @@ export class IpcBridge {
     profileManager: ProfileManager
     bookmarkManager: BookmarkManager
     gestureManager: GestureManager
+    tarouNotificationOverlay?: TarouNotificationOverlay | null
     coordinator: RuntimeCoordinator
   }) {
     this.engineManager = deps.engineManager
@@ -88,6 +91,7 @@ export class IpcBridge {
     this.profileManager = deps.profileManager
     this.bookmarkManager = deps.bookmarkManager
     this.gestureManager = deps.gestureManager
+    this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
     this.coordinator = deps.coordinator
   }
 
@@ -789,6 +793,31 @@ export class IpcBridge {
         ballId,
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
+    })
+
+    ipcMain.handle(IPC_CHANNELS.TAROU_NOTIFICATION_GET_SNAPSHOT, (event) => {
+      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return null
+      return this.tarouNotificationOverlay.getSnapshot()
+    })
+    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_DISMISS, (event, id: string) => {
+      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+      if (typeof id === 'string' && id) {
+        this.tarouNotificationOverlay.dismiss(id)
+      }
+    })
+    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_CLICK, (event, id: string) => {
+      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+      if (typeof id === 'string' && id) {
+        this.tarouNotificationOverlay.click(id)
+      }
+    })
+    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_SET_HOVER, (event, id: string | null) => {
+      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+      this.tarouNotificationOverlay.setHover(typeof id === 'string' ? id : null)
+    })
+    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_SET_INTERACTIVE, (event, interactive: boolean) => {
+      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+      this.tarouNotificationOverlay.setInteractive(Boolean(interactive))
     })
   }
 

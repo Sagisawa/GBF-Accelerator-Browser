@@ -14,6 +14,7 @@ import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
+import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 
@@ -27,6 +28,7 @@ export interface ProfileRuntimeOptions {
   appSettingsManager: AppSettingsManager
   bookmarkManager: BookmarkManager
   gestureManager: GestureManager
+  tarouNotificationOverlay?: TarouNotificationOverlay
   onClosed?: (profileId: string) => void
 }
 
@@ -49,6 +51,7 @@ export class ProfileRuntime {
   private readonly appSettingsManager: AppSettingsManager
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
+  private readonly tarouNotificationOverlay?: TarouNotificationOverlay
   private readonly onClosed?: (profileId: string) => void
   private started = false
   private disposed = false
@@ -61,6 +64,7 @@ export class ProfileRuntime {
     this.appSettingsManager = options.appSettingsManager
     this.bookmarkManager = options.bookmarkManager
     this.gestureManager = options.gestureManager
+    this.tarouNotificationOverlay = options.tarouNotificationOverlay
     this.onClosed = options.onClosed
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
@@ -140,6 +144,12 @@ export class ProfileRuntime {
       },
       onNotification: (payload) => {
         this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+      },
+      showDesktopNotification: (payload) => {
+        this.tarouNotificationOverlay?.push({
+          ...payload,
+          profileId: this.profileId,
+        })
       },
     })
     this.extensionBridge.setDockManager(this.windowDockManager)

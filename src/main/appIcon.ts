@@ -24,14 +24,16 @@ export function resolveAppIconPath(): string | undefined {
     return cachedIconPath ?? undefined
   }
 
+  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
+  const resourcesDir = typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
-  const found = firstExistingPath([
-    path.join(process.resourcesPath, 'icon.png'),
-    path.join(app.getAppPath(), 'build', iconFile),
-    path.join(app.getAppPath(), 'resources', 'icon.png'),
-    path.join(__dirname, '../../build', iconFile),
-    path.join(__dirname, '../../resources/icon.png'),
-  ])
+  const candidates: string[] = []
+  if (resourcesDir) candidates.push(path.join(resourcesDir, 'icon.png'))
+  if (appPath) {
+    candidates.push(path.join(appPath, 'build', iconFile), path.join(appPath, 'resources', 'icon.png'))
+  }
+  candidates.push(path.join(__dirname, '../../build', iconFile), path.join(__dirname, '../../resources/icon.png'))
+  const found = firstExistingPath(candidates)
 
   cachedIconPath = found ?? null
   return found
@@ -46,14 +48,15 @@ export function resolveAppNotificationIconPath(): string | undefined {
     return cachedPngIconPath ?? undefined
   }
 
-  const found =
-    firstExistingPath([
-      path.join(process.resourcesPath, 'icon.png'),
-      path.join(app.getAppPath(), 'resources', 'icon.png'),
-      path.join(__dirname, '../../resources/icon.png'),
-      path.join(app.getAppPath(), 'build', 'icon.png'),
-      path.join(__dirname, '../../build/icon.png'),
-    ]) ?? resolveAppIconPath()
+  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
+  const resourcesDir = typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
+  const candidates: string[] = []
+  if (resourcesDir) candidates.push(path.join(resourcesDir, 'icon.png'))
+  if (appPath) {
+    candidates.push(path.join(appPath, 'resources', 'icon.png'), path.join(appPath, 'build', 'icon.png'))
+  }
+  candidates.push(path.join(__dirname, '../../resources/icon.png'), path.join(__dirname, '../../build/icon.png'))
+  const found = firstExistingPath(candidates) ?? resolveAppIconPath()
 
   cachedPngIconPath = found ?? null
   return found

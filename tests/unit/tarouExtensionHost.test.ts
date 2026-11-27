@@ -474,4 +474,124 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(shim).toContain('bridge.shutdown')
     expect(shim).toContain('consecutiveFailures >= 3')
   })
+
+  it('resolves drop item iconUrl and Tarou badge icon for notifications.create', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-notif-'))
+    tempDirs.push(tmp)
+
+    const extDir = path.join(tmp, 'ext')
+    fs.mkdirSync(path.join(extDir, 'assets'), { recursive: true })
+    const badgePngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])
+    fs.writeFileSync(path.join(extDir, 'assets', 'icon-48.png'), badgePngBytes)
+
+    const outsideSecret = path.join(tmp, 'secret.png')
+    fs.writeFileSync(outsideSecret, Buffer.from([9, 9, 9, 9]))
+
+    const dropJpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+    const sessionFetch = vi.fn(async () => ({
+      ok: true,
+      headers: {
+        get: (name: string) => (name.toLowerCase() === 'content-type' ? 'image/jpeg' : null),
+      },
+      arrayBuffer: async () =>
+        dropJpgBytes.buffer.slice(dropJpgBytes.byteOffset, dropJpgBytes.byteOffset + dropJpgBytes.byteLength),
+    }))
+
+    const desktopPayloads: Array<{
+      id: string
+      sourceName: string
+      title: string
+      message: string
+      iconDataUrl?: string
+      badgeIconDataUrl?: string
+    }> = []
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({ fetch: sessionFetch }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 77,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/#result_multi/123',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      showDesktopNotification: (payload) => {
+        desktopPayloads.push(payload)
+      },
+    })
+    bridge.setExtensionMeta('chrome-extension://abcdef/', {
+      extensionDir: extDir,
+      extensionName: 'Tarou',
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const dropUrl = 'https://prd-game-a-granbluefantasy.akamaized.net/assets/sp/assets/item/article/s/203.jpg'
+    const res1 = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: [
+          '',
+          {
+            type: 'basic',
+            title: '通知',
+            message: 'Geeeeeeeet☆Daze!',
+            iconUrl: dropUrl,
+            silent: true,
+          },
+        ],
+      }),
+    })
+    expect(res1.status).toBe(200)
+
+    await vi.waitFor(() => {
+      expect(desktopPayloads.length).toBe(1)
+    })
+
+    const expectedBadge = `data:image/png;base64,${badgePngBytes.toString('base64')}`
+    const expectedDrop = `data:image/jpeg;base64,${dropJpgBytes.toString('base64')}`
+    expect(desktopPayloads[0]).toMatchObject({
+      sourceName: 'Tarou',
+      title: '通知',
+      message: 'Geeeeeeeet☆Daze!',
+      iconDataUrl: expectedDrop,
+      badgeIconDataUrl: expectedBadge,
+    })
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+
+    // Repeat same drop URL -> served from cache without extra fetch
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: ['', { title: '通知', message: 'Geeeeet☆Daze!', iconUrl: dropUrl }],
+      }),
+    })
+    await vi.waitFor(() => {
+      expect(desktopPayloads.length).toBe(2)
+    })
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+
+    // Path traversal must fall back to Tarou badge icon rather than reading outside extDir
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: ['', { title: '通知', message: 'Hell提醒', iconUrl: '/../secret.png' }],
+      }),
+    })
+    await vi.waitFor(() => {
+      expect(desktopPayloads.length).toBe(3)
+    })
+    expect(desktopPayloads[2].iconDataUrl).toBe(expectedBadge)
+  })
 })

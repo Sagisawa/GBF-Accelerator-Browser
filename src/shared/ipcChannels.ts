@@ -77,6 +77,12 @@ export const IPC_CHANNELS = {
   TAROU_OPEN_VIEW: 'tarou:openView',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
   TAROU_NOTIFICATION: 'tarou:notification',
+  TAROU_NOTIFICATION_GET_SNAPSHOT: 'tarouNotification:getSnapshot',
+  TAROU_NOTIFICATION_SNAPSHOT: 'tarouNotification:snapshot',
+  TAROU_NOTIFICATION_DISMISS: 'tarouNotification:dismiss',
+  TAROU_NOTIFICATION_CLICK: 'tarouNotification:click',
+  TAROU_NOTIFICATION_SET_HOVER: 'tarouNotification:setHover',
+  TAROU_NOTIFICATION_SET_INTERACTIVE: 'tarouNotification:setInteractive',
 
   // Mouse Gestures
   GESTURE_GET_CONFIG: 'gesture:getConfig',

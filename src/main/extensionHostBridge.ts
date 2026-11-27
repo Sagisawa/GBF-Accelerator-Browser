@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
 import type { Socket } from 'node:net'
+import path from 'node:path'
 import {
   Notification,
   type BrowserWindow,
@@ -8,6 +10,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
+import type { TarouNotificationItem } from '@shared/tarouNotification'
 import type { WindowDockSide } from '@shared/types'
 import { resolveAppIconPath, resolveAppNotificationIconPath } from './appIcon'
 import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
@@ -34,6 +37,7 @@ export interface BridgeHostAdapter {
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
   onNotification?(payload: { title: string; message: string }): void
+  showDesktopNotification?(payload: Omit<TarouNotificationItem, 'profileId'>): void
 }
 
 interface PopupWindowEntry {
@@ -47,6 +51,34 @@ interface PopupWindowEntry {
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
 const MAX_RESOURCE_BUFFER_BYTES = 4 * 1024 * 1024
+const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
+const MAX_NOTIFICATION_ICON_CACHE = 64
+
+function inferImageMimeFromPathOrUrl(raw: string): string {
+  const clean = raw.split(/[?#]/)[0].toLowerCase()
+  if (clean.endsWith('.png')) return 'image/png'
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg'
+  if (clean.endsWith('.webp')) return 'image/webp'
+  if (clean.endsWith('.gif')) return 'image/gif'
+  if (clean.endsWith('.svg')) return 'image/svg+xml'
+  if (clean.endsWith('.ico')) return 'image/x-icon'
+  return 'image/png'
+}
+
+function readImageFileAsDataUrl(filePath: string): string | undefined {
+  try {
+    if (!fs.existsSync(filePath)) return undefined
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_NOTIFICATION_ICON_BYTES) {
+      return undefined
+    }
+    const buf = fs.readFileSync(filePath)
+    const mime = inferImageMimeFromPathOrUrl(filePath)
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return undefined
+  }
+}
 
 export function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
   const len = payload.length
@@ -105,6 +137,10 @@ export class ExtensionHostBridge {
   private port = 0
   private extBaseUrl = ''
   private extOrigin = ''
+  private extDir: string | null = null
+  private extName = 'Tarou'
+  private badgeIconDataUrl: string | null | undefined = undefined
+  private notificationIconCache = new Map<string, string>()
   private badgeText = ''
   private menuItems = new Map<string, TarouContextMenuItem>()
   private popupWindows = new Map<number, PopupWindowEntry>()
@@ -198,14 +234,22 @@ export class ExtensionHostBridge {
     return Array.from(this.menuItems.values())
   }
 
-  setExtensionMeta(extUrl: string | null): void {
+  setExtensionMeta(
+    extUrl: string | null,
+    options?: { extensionDir?: string | null; extensionName?: string | null },
+  ): void {
+    this.badgeIconDataUrl = undefined
     if (!extUrl) {
       this.extBaseUrl = ''
       this.extOrigin = ''
+      this.extDir = null
+      this.extName = 'Tarou'
       return
     }
     this.extBaseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
     this.extOrigin = new URL(this.extBaseUrl).origin
+    this.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
+    this.extName = options?.extensionName?.trim() || 'Tarou'
   }
 
   async start(): Promise<{ port: number; token: string }> {
@@ -262,6 +306,8 @@ export class ExtensionHostBridge {
       }
     }
     this.wsClients.clear()
+    this.notificationIconCache.clear()
+    this.badgeIconDataUrl = undefined
     this.closeAllPopups()
 
     if (this.server) {
@@ -436,13 +482,148 @@ export class ExtensionHostBridge {
     void this.ensureCdpAttached(wc).catch(() => {})
   }
 
-  private emitNotification(title: string, message: string, silent = true): void {
-    this.adapter.onNotification?.({ title, message })
+  private getExtensionBadgeIconDataUrl(): string | undefined {
+    if (this.badgeIconDataUrl !== undefined) {
+      return this.badgeIconDataUrl ?? undefined
+    }
+    const candidates: string[] = []
+    if (this.extDir) {
+      candidates.push(
+        path.join(this.extDir, 'assets', 'icon-48.png'),
+        path.join(this.extDir, 'assets', 'icon-128.png'),
+        path.join(this.extDir, 'assets', 'icon-16.png'),
+      )
+    }
+    let resolved: string | undefined
+    for (const candidate of candidates) {
+      resolved = readImageFileAsDataUrl(candidate)
+      if (resolved) break
+    }
+    if (!resolved) {
+      try {
+        const appIcon = resolveAppNotificationIconPath()
+        if (appIcon) {
+          resolved = readImageFileAsDataUrl(appIcon)
+        }
+      } catch {
+        // Ignore app icon lookup errors in headless/mocked test environments
+      }
+    }
+    this.badgeIconDataUrl = resolved ?? null
+    return resolved
+  }
+
+  private resolveExtensionRelativeIconDataUrl(rawUrl: string): string | undefined {
+    if (!this.extDir) return undefined
+    let relPath = rawUrl.trim()
+    if (!relPath) return undefined
+    if (relPath.startsWith('chrome-extension://')) {
+      try {
+        relPath = new URL(relPath).pathname
+      } catch {
+        return undefined
+      }
+    }
+    relPath = relPath.replace(/^[./\\]+/, '').split(/[?#]/)[0]
+    if (!relPath) return undefined
+
+    const baseResolved = path.resolve(this.extDir)
+    const targetPath = path.resolve(baseResolved, relPath)
+    if (targetPath !== baseResolved && !targetPath.startsWith(baseResolved + path.sep)) {
+      return undefined
+    }
+    return readImageFileAsDataUrl(targetPath)
+  }
+
+  private async resolveNotificationIconDataUrl(rawIconUrl?: string): Promise<string | undefined> {
+    const trimmed = typeof rawIconUrl === 'string' ? rawIconUrl.trim() : ''
+    if (trimmed.startsWith('data:image/') && trimmed.length <= MAX_NOTIFICATION_ICON_BYTES) {
+      return trimmed
+    }
+
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://127.0.0.1')) {
+      const cached = this.notificationIconCache.get(trimmed)
+      if (cached) {
+        this.notificationIconCache.delete(trimmed)
+        this.notificationIconCache.set(trimmed, cached)
+        return cached
+      }
+
+      const session = this.adapter.getGameSession()
+      if (session && typeof session.fetch === 'function') {
+        try {
+          const resp = await session.fetch(trimmed, {
+            signal: AbortSignal.timeout(2500),
+          })
+          if (resp.ok) {
+            const contentTypeHeader = resp.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
+            const arrBuf = await resp.arrayBuffer()
+            if (arrBuf.byteLength > 0 && arrBuf.byteLength <= MAX_NOTIFICATION_ICON_BYTES) {
+              const mime = contentTypeHeader.startsWith('image/')
+                ? contentTypeHeader
+                : inferImageMimeFromPathOrUrl(trimmed)
+              const dataUrl = `data:${mime};base64,${Buffer.from(arrBuf).toString('base64')}`
+              if (this.notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
+                const oldestKey = this.notificationIconCache.keys().next().value
+                if (oldestKey !== undefined) {
+                  this.notificationIconCache.delete(oldestKey)
+                }
+              }
+              this.notificationIconCache.set(trimmed, dataUrl)
+              return dataUrl
+            }
+          }
+        } catch {
+          // Fall back to extension icon when remote fetch fails or times out
+        }
+      }
+      return this.getExtensionBadgeIconDataUrl()
+    }
+
+    if (trimmed) {
+      const localExtIcon = this.resolveExtensionRelativeIconDataUrl(trimmed)
+      if (localExtIcon) {
+        return localExtIcon
+      }
+    }
+
+    return this.getExtensionBadgeIconDataUrl()
+  }
+
+  private async emitNotificationAsync(params: {
+    id?: string
+    title: string
+    message: string
+    iconUrl?: string
+    silent?: boolean
+  }): Promise<void> {
+    const title = params.title || this.extName || 'Tarou'
+    const silent = params.silent ?? true
+    this.adapter.onNotification?.({ title, message: params.message })
+
+    if (this.adapter.showDesktopNotification) {
+      const [iconDataUrl, badgeIconDataUrl] = await Promise.all([
+        this.resolveNotificationIconDataUrl(params.iconUrl),
+        Promise.resolve(this.getExtensionBadgeIconDataUrl()),
+      ])
+      this.adapter.showDesktopNotification({
+        id: params.id || `tarou-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sourceName: this.extName || 'Tarou',
+        title,
+        message: params.message,
+        iconDataUrl,
+        badgeIconDataUrl,
+        silent,
+        createdAt: Date.now(),
+      })
+      return
+    }
+
     if (Notification.isSupported()) {
       const iconPath = resolveAppNotificationIconPath()
       new Notification({
         title,
-        body: message,
+        body: params.message,
         silent,
         ...(iconPath ? { icon: iconPath } : {}),
       }).show()
@@ -480,7 +661,11 @@ export class ExtensionHostBridge {
       onGameHost = false
     }
     if (!onGameHost) {
-      this.emitNotification('通知', '请在游戏页面进行操作', true)
+      void this.emitNotificationAsync({
+        title: '通知',
+        message: '请在游戏页面进行操作',
+        silent: true,
+      })
       return
     }
 
@@ -1018,12 +1203,21 @@ export class ExtensionHostBridge {
 
       case 'notifications.create': {
         const opts = (typeof args[0] === 'string' ? args[1] : args[0]) as
-          | { title?: string; message?: string; silent?: boolean }
+          | { title?: string; message?: string; iconUrl?: string; silent?: boolean }
           | undefined
-        const notifId = typeof args[0] === 'string' ? args[0] : `tarou-${Date.now()}`
+        const notifId =
+          typeof args[0] === 'string' && args[0]
+            ? args[0]
+            : `tarou-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         if (opts?.message) {
-          const title = opts.title || 'Tarou'
-          this.emitNotification(title, opts.message, Boolean(opts.silent))
+          const title = opts.title || this.extName || 'Tarou'
+          void this.emitNotificationAsync({
+            id: notifId,
+            title,
+            message: opts.message,
+            iconUrl: opts.iconUrl,
+            silent: Boolean(opts.silent),
+          })
         }
         return notifId
       }

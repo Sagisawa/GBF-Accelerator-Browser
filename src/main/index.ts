@@ -18,6 +18,7 @@ import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
+import { TarouNotificationOverlay } from './tarouNotificationOverlay'
 
 const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
 const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
@@ -43,6 +44,7 @@ let appSettingsManager: AppSettingsManager | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
+let tarouNotificationOverlay: TarouNotificationOverlay | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
@@ -165,6 +167,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
     appSettingsManager,
     bookmarkManager,
     gestureManager,
+    tarouNotificationOverlay: tarouNotificationOverlay ?? undefined,
     onClosed: (closedId) => {
       runtimes.delete(closedId)
       if (primaryProfileId === closedId) {
@@ -208,6 +211,7 @@ function handleBossKeyTriggered(): void {
   const muteOnHide = settings.bossKey.muteOnHide
   const shouldHide = !appSettingsManager.isBossKeyHidden()
   appSettingsManager.setBossKeyHidden(shouldHide)
+  tarouNotificationOverlay?.setBossKeyHidden(shouldHide)
 
   if (shouldHide) {
     for (const runtime of runtimes.values()) {
@@ -388,6 +392,10 @@ async function bootstrap(): Promise<void> {
     onBossKeyTriggered: handleBossKeyTriggered,
     onSettingsChanged: (settings) => {
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
+      tarouNotificationOverlay?.setAppearance({
+        theme: settings.theme,
+        language: settings.language,
+      })
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
         runtime.windowManager.setTheme(settings.theme)
@@ -398,6 +406,18 @@ async function bootstrap(): Promise<void> {
     },
   })
   appSettingsManager.initBossKey()
+
+  const initialSettings = appSettingsManager.getSettings()
+  tarouNotificationOverlay = new TarouNotificationOverlay({
+    preloadDir: path.join(__dirname, '../preload'),
+    rendererDir: path.join(__dirname, '../renderer'),
+    getAnchorWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    onFocusProfile: (profileId) => {
+      runtimes.get(profileId)?.focus()
+    },
+    theme: initialSettings.theme,
+    language: initialSettings.language,
+  })
 
   profileManager = new ProfileManager({
     userDataDir,
@@ -429,6 +449,7 @@ async function bootstrap(): Promise<void> {
     profileManager,
     bookmarkManager,
     gestureManager,
+    tarouNotificationOverlay,
     coordinator,
   })
   ipcBridge.registerHandlers()
@@ -467,6 +488,8 @@ async function shutdown(): Promise<void> {
   bookmarkManager?.dispose()
   bookmarkManager = null
   gestureManager = null
+  tarouNotificationOverlay?.dispose()
+  tarouNotificationOverlay = null
 
   if (engineManager) {
     await engineManager.stop()

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <title>Tarou Notification</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+        text-rendering: optimizeLegibility;
+      }
+
+      #toast-root {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: flex-end;
+        gap: 10px;
+        padding: 12px;
+        box-sizing: border-box;
+        pointer-events: none;
+      }
+
+      .toast-card {
+        width: 360px;
+        box-sizing: border-box;
+        border-radius: 10px;
+        overflow: hidden;
+        pointer-events: auto;
+        cursor: pointer;
+        border: 1px solid rgba(15, 23, 42, 0.11);
+        background: #ffffff;
+        color: #1f2937;
+        box-shadow:
+          0 10px 26px -6px rgba(15, 23, 42, 0.24),
+          0 2px 8px rgba(15, 23, 42, 0.08);
+        transition:
+          transform 0.16s ease,
+          box-shadow 0.16s ease,
+          border-color 0.16s ease;
+        animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .toast-card:hover {
+        border-color: rgba(15, 23, 42, 0.2);
+        box-shadow:
+          0 12px 30px -6px rgba(15, 23, 42, 0.3),
+          0 4px 10px rgba(15, 23, 42, 0.1);
+      }
+
+      :root[data-theme='dark'] .toast-card {
+        background: #1b2029;
+        color: #f1f5f9;
+        border-color: rgba(255, 255, 255, 0.13);
+        box-shadow:
+          0 12px 28px -6px rgba(0, 0, 0, 0.56),
+          0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+
+      :root[data-theme='dark'] .toast-card:hover {
+        border-color: rgba(255, 255, 255, 0.24);
+      }
+
+      @keyframes toast-in {
+        from {
+          opacity: 0;
+          transform: translate3d(14px, 0, 0);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0);
+        }
+      }
+
+      .toast-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px 6px 12px;
+        background: #f3f4f6;
+        border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+      }
+
+      :root[data-theme='dark'] .toast-header {
+        background: rgba(255, 255, 255, 0.04);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+      }
+
+      .toast-source {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        font-size: 12px;
+        line-height: 16px;
+        color: #4b5563;
+      }
+
+      :root[data-theme='dark'] .toast-source {
+        color: #cbd5e1;
+      }
+
+      .toast-badge-icon {
+        width: 15px;
+        height: 15px;
+        border-radius: 3px;
+        object-fit: contain;
+        flex-shrink: 0;
+      }
+
+      .toast-source-name {
+        font-weight: 600;
+        color: #1f2937;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :root[data-theme='dark'] .toast-source-name {
+        color: #f8fafc;
+      }
+
+      .toast-time {
+        color: #6b7280;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      :root[data-theme='dark'] .toast-time {
+        color: #94a3b8;
+      }
+
+      .toast-close {
+        width: 22px;
+        height: 22px;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: #6b7280;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        flex-shrink: 0;
+        transition: background-color 0.14s ease, color 0.14s ease;
+      }
+
+      .toast-close:hover {
+        background: rgba(15, 23, 42, 0.08);
+        color: #111827;
+      }
+
+      :root[data-theme='dark'] .toast-close {
+        color: #94a3b8;
+      }
+
+      :root[data-theme='dark'] .toast-close:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: #ffffff;
+      }
+
+      .toast-body {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 12px 12px 12px;
+      }
+
+      .toast-text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .toast-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        line-height: 19px;
+        color: #111827;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :root[data-theme='dark'] .toast-title {
+        color: #f8fafc;
+      }
+
+      .toast-message {
+        font-size: 12.5px;
+        line-height: 18px;
+        color: #4b5563;
+        word-break: break-word;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      :root[data-theme='dark'] .toast-message {
+        color: #cbd5e1;
+      }
+
+      .toast-thumb-wrap {
+        width: 60px;
+        height: 60px;
+        border-radius: 6px;
+        overflow: hidden;
+        flex-shrink: 0;
+        background: rgba(15, 23, 42, 0.04);
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      :root[data-theme='dark'] .toast-thumb-wrap {
+        background: rgba(255, 255, 255, 0.05);
+        border-color: rgba(255, 255, 255, 0.14);
+      }
+
+      .toast-thumb {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="toast-root"></div>
+    <script type="module" src="./tarouNotification.ts"></script>
+  </body>
+</html>
