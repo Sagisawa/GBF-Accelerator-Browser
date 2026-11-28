@@ -1,4 +1,4 @@
-# <img src="build/icon.png" alt="GBF Accelerator Browser" width="34" height="34" align="absmiddle" /> GBF Accelerator Browser
+# <img src="build/icon.png" alt="GBF Accelerator Browser" width="48" height="48" align="absmiddle" /> GBF Accelerator Browser
 
 <p align="center">
   <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <b>日本語</b>
