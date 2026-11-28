@@ -121,12 +121,26 @@ export function scheduleDevNotificationShortcutCleanup(appId = APP_USER_MODEL_ID
 }
 
 /**
+ * Resolves the macOS-specific Dock icon (squircle with Apple HIG margins) for
+ * unpackaged dev runs so it matches native macOS Dock icons.
+ */
+export function resolveMacDockIconPath(): string | undefined {
+  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
+  const candidates: string[] = []
+  if (appPath) {
+    candidates.push(path.join(appPath, 'build', 'icon-mac.png'))
+  }
+  candidates.push(path.join(__dirname, '../../build/icon-mac.png'))
+  return firstExistingPath(candidates)
+}
+
+/**
  * Sets the macOS Dock icon in unpackaged dev runs so it shows our brand icon
  * instead of the default Electron atom icon.
  */
 export function applyMacDockIcon(): void {
   if (process.platform !== 'darwin' || app?.isPackaged) return
-  const iconPath = resolveAppNotificationIconPath()
+  const iconPath = resolveMacDockIconPath() ?? resolveAppNotificationIconPath()
   if (iconPath && typeof app?.dock?.setIcon === 'function') {
     app.dock.setIcon(iconPath)
   }
