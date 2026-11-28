@@ -68,6 +68,7 @@ import type {
   ResetBrowserSettingsResult,
 } from '@shared/dataManagement'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
+import { resolveInitialPlatform } from '@shared/platform'
 import { applyDomTheme, getStoredTheme } from '../utils/theme'
 
 export interface GoTelemetrySummary {
@@ -222,6 +223,7 @@ export const useShellStore = defineStore('shell', () => {
     version: '0.1.0',
     repoSlug: APP_REPO_SLUG,
     repoUrl: APP_REPO_URL,
+    platform: resolveInitialPlatform(),
   })
 
   const appSettings = ref<AppSettings>({

@@ -53,6 +53,7 @@ import type {
 } from '@shared/dataManagement'
 
 export interface GbfShellApi {
+  readonly platform?: NodeJS.Platform
   getEngineInfo(): Promise<EngineInfo>
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
@@ -171,6 +172,7 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 }
 
 const api: GbfShellApi = {
+  platform: process.platform,
   getEngineInfo: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_INFO),
   controlRequest: (req) => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CONTROL_REQUEST, req),
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),

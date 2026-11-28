@@ -2,10 +2,11 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { initDomThemeSync } from './utils/theme'
 import { initDomLanguageSync } from './utils/language'
+import { resolveInitialPlatform } from '@shared/platform'
 import App from './App.vue'
 import './assets/main.css'
 
-if (typeof document !== 'undefined' && /Mac|Darwin/i.test(navigator.platform || navigator.userAgent)) {
+if (typeof document !== 'undefined' && resolveInitialPlatform() === 'darwin') {
   document.documentElement.classList.add('platform-mac')
 }
 
