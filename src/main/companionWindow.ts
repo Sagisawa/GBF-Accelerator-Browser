@@ -62,6 +62,7 @@ export interface CompanionWindowManagerOptions {
   getAnchorWindow?: () => BaseWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
+  getKeepRunningInBackground?: () => boolean
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
   onOpenFloatingBallSettings?: () => void
@@ -143,6 +144,7 @@ export class CompanionWindowManager {
   private readonly getAnchorWindow?: () => BaseWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
+  private readonly getKeepRunningInBackground?: () => boolean
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
   private readonly onOpenFloatingBallSettings?: () => void
@@ -164,6 +166,7 @@ export class CompanionWindowManager {
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
+    this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
@@ -254,6 +257,7 @@ export class CompanionWindowManager {
     const gameClipView = new View()
     win.contentView.addChildView(gameClipView, 0)
 
+    const keepRunningInBackground = this.getKeepRunningInBackground?.() ?? true
     const gameView = new WebContentsView({
       webPreferences: {
         partition: this.partition,
@@ -261,6 +265,7 @@ export class CompanionWindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: !keepRunningInBackground,
       },
     })
     gameView.setBackgroundColor('#0b0f17')
@@ -298,6 +303,7 @@ export class CompanionWindowManager {
 
     const wc = gameView.webContents
     const wcId = wc.id
+    wc.setBackgroundThrottling(!keepRunningInBackground)
     wc.setZoomFactor(initialZoom)
 
     const entry: CompanionWindowEntry = {
@@ -633,6 +639,7 @@ export class CompanionWindowManager {
 
     wc.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
+      childWin.webContents.setBackgroundThrottling(!(this.getKeepRunningInBackground?.() ?? true))
       this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
     })
@@ -1189,6 +1196,20 @@ export class CompanionWindowManager {
       if (!entry.win.isDestroyed()) {
         entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
         this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
+      }
+    }
+  }
+
+  setKeepRunningInBackground(enabled: boolean): void {
+    const allowThrottling = !Boolean(enabled)
+    for (const entry of this.windows.values()) {
+      if (!entry.gameView.webContents.isDestroyed()) {
+        entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
+      }
+      for (const popup of entry.childPopups.keys()) {
+        if (!popup.isDestroyed() && !popup.webContents.isDestroyed()) {
+          popup.webContents.setBackgroundThrottling(allowThrottling)
+        }
       }
     }
   }

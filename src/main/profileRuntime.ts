@@ -116,6 +116,7 @@ export class ProfileRuntime {
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
+      getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
@@ -374,6 +375,11 @@ export class ProfileRuntime {
 
   syncGameEntry(options?: { navigateIfChanged?: boolean }): void {
     this.windowManager.setGameEntry(this.getEffectiveGameEntry(), options)
+  }
+
+  syncKeepRunningInBackground(enabled: boolean): void {
+    this.windowManager.setKeepRunningInBackground(enabled)
+    this.companionWindows.setKeepRunningInBackground(enabled)
   }
 
   updateProfileInfo(

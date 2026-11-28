@@ -87,6 +87,7 @@ export interface GbfShellApi {
   setGameEntry(entry: GameEntryId): Promise<AppSettings>
   setTheme(theme: AppTheme): Promise<AppSettings>
   setLanguage(language: AppLanguage): Promise<AppSettings>
+  setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
@@ -209,6 +210,8 @@ const api: GbfShellApi = {
   setGameEntry: (entry) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_GAME_ENTRY, entry),
   setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
   setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
+  setKeepRunningInBackground: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, Boolean(enabled)),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),

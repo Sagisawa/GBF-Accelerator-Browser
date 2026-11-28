@@ -80,6 +80,8 @@ export const en: TranslationSchema = {
       title: 'Window',
       gameZoom: 'Game Viewport Zoom ({percent}%)',
       alwaysOnTop: 'Always on Top (Pin)',
+      keepRunningInBackground: 'Keep Running in Background',
+      keepRunningInBackgroundHint: 'Disable background timer and animation throttling when minimized, occluded, or hidden by Boss Key (e.g. Full Auto); turn off to save power.',
       companionDock: 'Companion Window Dock',
       dockFree: 'Free',
       dockLeft: 'Dock Left',

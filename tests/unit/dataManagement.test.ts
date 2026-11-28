@@ -325,6 +325,7 @@ describe('DataManagementService', () => {
     h.appSettingsManager.setTheme('dark')
     h.appSettingsManager.setLanguage('en')
     h.appSettingsManager.setGameEntry('steam')
+    h.appSettingsManager.setKeepRunningInBackground(false)
     h.gestureManager.updateConfig({ trailWidth: 6 })
 
     const exported = await h.service.exportBrowserConfig()
@@ -333,6 +334,7 @@ describe('DataManagementService', () => {
     expect(exported.appSettings.theme).toBe('dark')
     expect(exported.appSettings.language).toBe('en')
     expect(exported.appSettings.gameEntry).toBe('steam')
+    expect(exported.appSettings.keepRunningInBackground).toBe(false)
     expect(exported.gestures.trailWidth).toBe(6)
     expect(exported.enginePolicy?.ram_limit_mb).toBe(1024)
     expect((exported.enginePolicy as Record<string, unknown>)?.cache_dir).toBeUndefined()
@@ -343,6 +345,7 @@ describe('DataManagementService', () => {
     expect(resetRes.backupPath && fs.existsSync(resetRes.backupPath)).toBe(true)
     expect(h.appSettingsManager.getSettings().theme).toBe('light')
     expect(h.appSettingsManager.getSettings().language).toBe('zh')
+    expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(true)
     expect(h.gestureManager.getConfig().trailWidth).toBe(3)
     expect(h.profileManager.getProfile(alt.id)?.name).toBe('保留小号')
 
@@ -351,6 +354,7 @@ describe('DataManagementService', () => {
     expect(importRes.ok).toBe(true)
     expect(h.appSettingsManager.getSettings().theme).toBe('dark')
     expect(h.appSettingsManager.getSettings().language).toBe('en')
+    expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(false)
     expect(h.gestureManager.getConfig().trailWidth).toBe(6)
 
     // Reject unknown bundle format

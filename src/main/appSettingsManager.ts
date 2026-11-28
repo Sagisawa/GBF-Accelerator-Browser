@@ -31,6 +31,7 @@ interface PersistedAppSettings {
   gameEntry?: GameEntryId
   theme?: AppTheme
   language?: AppLanguage
+  keepRunningInBackground?: boolean
   bossKey: BossKeyConfig
   autoCheckUpdates?: boolean
   ignoredUpdateVersion?: string | null
@@ -83,6 +84,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     gameEntry: sanitizeGameEntry(obj.gameEntry),
     theme: sanitizeAppTheme(obj.theme),
     language: sanitizeAppLanguage(obj.language),
+    keepRunningInBackground:
+      typeof obj.keepRunningInBackground === 'boolean'
+        ? obj.keepRunningInBackground
+        : DEFAULT_APP_SETTINGS.keepRunningInBackground,
     bossKey: sanitizeBossKeyConfig(obj.bossKey),
     bossKeyRegistered: false,
     bossKeyError: null,
@@ -158,6 +163,7 @@ export class AppSettingsManager {
       gameEntry: target.gameEntry,
       theme: target.theme,
       language: target.language,
+      keepRunningInBackground: target.keepRunningInBackground,
       bossKey: { ...target.bossKey },
       autoCheckUpdates: target.autoCheckUpdates,
       ignoredUpdateVersion: target.ignoredUpdateVersion,
@@ -174,6 +180,7 @@ export class AppSettingsManager {
       gameEntry: this.settings.gameEntry,
       theme: this.settings.theme,
       language: this.settings.language,
+      keepRunningInBackground: this.settings.keepRunningInBackground,
       bossKey: { ...this.settings.bossKey },
       bossKeyRegistered: this.settings.bossKeyRegistered,
       bossKeyError: this.settings.bossKeyError,
@@ -276,6 +283,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setKeepRunningInBackground(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.keepRunningInBackground === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      keepRunningInBackground: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setIgnoredUpdateVersion(version: string | null): AppSettings {
     const next = sanitizeIgnoredUpdateVersion(version)
     if (this.settings.ignoredUpdateVersion === next) {
@@ -295,6 +316,7 @@ export class AppSettingsManager {
     gameEntry?: GameEntryId
     theme?: AppTheme
     language?: AppLanguage
+    keepRunningInBackground?: boolean
     bossKey?: Partial<BossKeyConfig>
     autoCheckUpdates?: boolean
   }): AppSettings {
@@ -309,6 +331,10 @@ export class AppSettingsManager {
       theme: input.theme !== undefined ? sanitizeAppTheme(input.theme) : this.settings.theme,
       language:
         input.language !== undefined ? sanitizeAppLanguage(input.language) : this.settings.language,
+      keepRunningInBackground:
+        typeof input.keepRunningInBackground === 'boolean'
+          ? input.keepRunningInBackground
+          : this.settings.keepRunningInBackground,
       autoCheckUpdates:
         typeof input.autoCheckUpdates === 'boolean'
           ? input.autoCheckUpdates

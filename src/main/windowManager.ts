@@ -181,6 +181,7 @@ export class WindowManager {
   private persistedWindowBounds: PersistedWindowBounds | undefined
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
   private alwaysOnTop = false
+  private keepRunningInBackground = true
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
   private wasFullScreenHideViaAppBeforeBossKey = false
@@ -227,6 +228,8 @@ export class WindowManager {
       : false
     this.theme = options.appSettingsManager?.getSettings().theme ?? 'light'
     this.language = options.appSettingsManager?.getSettings().language ?? 'zh'
+    this.keepRunningInBackground =
+      options.appSettingsManager?.getSettings().keepRunningInBackground ?? true
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.loadPersistedLayout()
@@ -1240,9 +1243,25 @@ export class WindowManager {
 
     wc.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
+      childWin.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
       this.trackPopupWindow(childWin)
       this.configureWindowOpenHandler(childWin.webContents)
     })
+  }
+
+  setKeepRunningInBackground(enabled: boolean): void {
+    const next = Boolean(enabled)
+    this.keepRunningInBackground = next
+    const allowThrottling = !next
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      wc.setBackgroundThrottling(allowThrottling)
+    }
+    for (const popup of this.popupWindows.keys()) {
+      if (!popup.isDestroyed() && !popup.webContents.isDestroyed()) {
+        popup.webContents.setBackgroundThrottling(allowThrottling)
+      }
+    }
   }
 
   private mountGameView(initialUrl: string): WebContentsView {
@@ -1257,6 +1276,7 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: !this.keepRunningInBackground,
       },
     })
     gameView.setBackgroundColor('#0a101c')
@@ -1269,6 +1289,7 @@ export class WindowManager {
     this.gameView = gameView
 
     const wc = gameView.webContents
+    wc.setBackgroundThrottling(!this.keepRunningInBackground)
     wc.setAudioMuted(this.isMuted)
     wc.setZoomFactor(this.gameZoomFactor)
     this.configureWindowOpenHandler(wc)

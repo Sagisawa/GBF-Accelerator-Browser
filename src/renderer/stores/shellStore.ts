@@ -851,6 +851,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setKeepRunningInBackground(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setKeepRunningInBackground(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -1286,6 +1292,7 @@ export const useShellStore = defineStore('shell', () => {
     setTheme,
     toggleTheme,
     setLanguage,
+    setKeepRunningInBackground,
     openEngineConsole,
     openAppRepo,
     updateBossKey,

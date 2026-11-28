@@ -164,6 +164,7 @@ describe('AppSettingsManager', () => {
         gameEntry: 'steam',
         theme: 'light',
         language: 'ja',
+        keepRunningInBackground: false,
         bossKey: { accelerator: 'F9', enabled: true },
         autoCheckUpdates: false,
         ignoredUpdateVersion: 'v1.2.3',
@@ -173,6 +174,7 @@ describe('AppSettingsManager', () => {
       gameEntry: 'steam',
       theme: 'light',
       language: 'ja',
+      keepRunningInBackground: false,
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -186,6 +188,7 @@ describe('AppSettingsManager', () => {
         gameEntry: 'invalid-entry',
         theme: 'invalid-theme',
         language: 'fr',
+        keepRunningInBackground: 'nope',
         autoCheckUpdates: 'invalid',
         ignoredUpdateVersion: '   ',
       }),
@@ -194,6 +197,7 @@ describe('AppSettingsManager', () => {
       gameEntry: 'web',
       theme: 'light',
       language: 'zh',
+      keepRunningInBackground: true,
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -278,5 +282,26 @@ describe('AppSettingsManager', () => {
 
     reloaded.setGameEntry('web')
     expect(new AppSettingsManager({ userDataDir: dir }).getSettings().gameEntry).toBe('web')
+  })
+
+  it('defaults keepRunningInBackground to true and persists updates', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().keepRunningInBackground).toBe(true)
+
+    const disabled = mgr.setKeepRunningInBackground(false)
+    expect(disabled.keepRunningInBackground).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ keepRunningInBackground: false }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().keepRunningInBackground).toBe(false)
+
+    reloaded.setKeepRunningInBackground(true)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().keepRunningInBackground,
+    ).toBe(true)
   })
 })

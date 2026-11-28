@@ -475,6 +475,7 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
         runtime.windowManager.setTheme(settings.theme)
         runtime.windowManager.setLanguage(settings.language)
+        runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
       }

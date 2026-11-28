@@ -529,6 +529,10 @@ export class IpcBridge {
       }
       return next
     })
+    ipcMain.handle(
+      IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND,
+      (_event, enabled: boolean) => this.appSettingsManager.setKeepRunningInBackground(Boolean(enabled)),
+    )
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
     )

@@ -521,6 +521,7 @@ export class DataManagementService {
         gameEntry: settings.gameEntry,
         theme: settings.theme,
         language: settings.language,
+        keepRunningInBackground: settings.keepRunningInBackground,
         bossKey: { ...settings.bossKey },
         autoCheckUpdates: settings.autoCheckUpdates,
       },
@@ -596,6 +597,9 @@ export class DataManagementService {
         ...(s.gameEntry !== undefined ? { gameEntry: sanitizeGameEntry(s.gameEntry) } : {}),
         ...(theme ? { theme } : {}),
         ...(language ? { language } : {}),
+        ...(typeof s.keepRunningInBackground === 'boolean'
+          ? { keepRunningInBackground: s.keepRunningInBackground }
+          : {}),
         ...(typeof s.autoCheckUpdates === 'boolean'
           ? { autoCheckUpdates: s.autoCheckUpdates }
           : {}),

@@ -47,6 +47,7 @@ export const IPC_CHANNELS = {
   APP_SET_GAME_ENTRY: 'app:setGameEntry',
   APP_SET_THEME: 'app:setTheme',
   APP_SET_LANGUAGE: 'app:setLanguage',
+  APP_SET_KEEP_RUNNING_IN_BACKGROUND: 'app:setKeepRunningInBackground',
   APP_UPDATE_BOSS_KEY: 'app:updateBossKey',
   APP_SET_AUTO_CHECK_UPDATES: 'app:setAutoCheckUpdates',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',

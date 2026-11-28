@@ -578,6 +578,13 @@ async function handleConfirmClearAllData(): Promise<void> {
           <template #meta><Pin class="w-3.5 h-3.5 text-sys-blue" /></template>
         </UiSettingRow>
 
+        <UiSettingRow
+          :label="t('settings.window.keepRunningInBackground')"
+          :description="t('settings.window.keepRunningInBackgroundHint')"
+          :model-value="store.appSettings.keepRunningInBackground"
+          @update:model-value="store.setKeepRunningInBackground($event)"
+        />
+
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <span class="text-label-secondary font-medium shrink-0">{{
             t('settings.window.companionDock')

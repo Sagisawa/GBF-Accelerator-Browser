@@ -268,6 +268,7 @@ export interface AppSettings {
   gameEntry: GameEntryId
   theme: AppTheme
   language: AppLanguage
+  keepRunningInBackground: boolean
   bossKey: BossKeyConfig
   bossKeyRegistered: boolean
   bossKeyError: string | null
@@ -286,6 +287,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   gameEntry: DEFAULT_GAME_ENTRY,
   theme: 'light',
   language: 'zh',
+  keepRunningInBackground: true,
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,
   bossKeyError: null,

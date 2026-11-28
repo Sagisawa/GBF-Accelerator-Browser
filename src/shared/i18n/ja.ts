@@ -80,6 +80,8 @@ export const ja: TranslationSchema = {
       title: 'ウィンドウ',
       gameZoom: 'ゲーム画面倍率 ({percent}%)',
       alwaysOnTop: 'メインウィンドウを常に手前に表示',
+      keepRunningInBackground: 'バックグラウンド動作を維持（スロットリング無効）',
+      keepRunningInBackgroundHint: '最小化・他ウィンドウの背面・ボスキー非表示中でもゲームの描画更新とタイマーを止めずに進行します（フルオート等）。オフで省電力になります。',
       companionDock: 'コンパニオン窓の既定ドック',
       dockFree: '自由',
       dockLeft: '左吸着',

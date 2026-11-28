@@ -78,6 +78,8 @@ export const zh = {
       title: '窗口',
       gameZoom: '游戏画面缩放 ({percent}%)',
       alwaysOnTop: '主窗口始终置顶 (Pin)',
+      keepRunningInBackground: '后台保持运行（禁用节流）',
+      keepRunningInBackgroundHint: '最小化、被遮挡或老板键隐藏时，仍保持游戏动画与定时器运行（如 FA 战斗），关闭可降低后台功耗。',
       companionDock: '伴随窗默认吸附',
       dockFree: '自由',
       dockLeft: '吸左',
