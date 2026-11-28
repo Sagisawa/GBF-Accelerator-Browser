@@ -28,6 +28,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout Go Accelerator engine source
+        uses: actions/checkout@v4
+        with:
+          repository: Sagisawa/GBF-Accelerator
+          ref: main
+          path: .ci-go-accelerator
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: .ci-go-accelerator/engine/go.mod
+          cache: true
+          cache-dependency-path: .ci-go-accelerator/engine/go.sum
+
+      - name: Build Go Accelerator engine (Windows)
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "go-accelerator-bin"
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          $outBin = Join-Path $outDir "GBF_Accelerator.exe"
+          $env:CGO_ENABLED = "0"
+          Push-Location ".ci-go-accelerator/engine"
+          try {
+            go build -ldflags "-s -w -H=windowsgui" -o $outBin .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          Remove-Item -Path ".ci-go-accelerator" -Recurse -Force
+          "GBF_ACCELERATOR_BIN=$outBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build Go Accelerator engine (macOS Universal 2)
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/go-accelerator-bin"
+          mkdir -p "${OUT_DIR}"
+          ARM_BIN="${OUT_DIR}/GBF_Accelerator_darwin_arm64"
+          AMD_BIN="${OUT_DIR}/GBF_Accelerator_darwin_amd64"
+          UNI_BIN="${OUT_DIR}/GBF_Accelerator_darwin_universal"
+          (
+            cd .ci-go-accelerator/engine
+            CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o "${ARM_BIN}" .
+            CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w" -o "${AMD_BIN}" .
+          )
+          lipo -create -output "${UNI_BIN}" "${ARM_BIN}" "${AMD_BIN}"
+          chmod +x "${UNI_BIN}"
+          rm -rf .ci-go-accelerator
+          echo "GBF_ACCELERATOR_BIN=${UNI_BIN}" >> "${GITHUB_ENV}"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -42,10 +94,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Sync Go Accelerator engine from release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/sync-engine.mjs --source release --platform ${{ matrix.platform }}
+      - name: Sync Go Accelerator engine
+        run: node scripts/sync-engine.mjs --source local --platform ${{ matrix.platform }}
 
       - name: Typecheck
         run: pnpm typecheck
