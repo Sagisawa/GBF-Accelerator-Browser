@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="build/icon.png" alt="GBF Accelerator Browser" width="96" height="96" />
+  <img src="build/icon.png" alt="GBF Accelerator Browser" width="72" height="72" />
 </p>
 
 <h1 align="center">GBF Accelerator Browser</h1>
