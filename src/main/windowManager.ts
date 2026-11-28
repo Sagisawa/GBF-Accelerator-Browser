@@ -165,7 +165,7 @@ export class WindowManager {
     { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }
   >()
   private onboardingActive = false
-  private theme: AppTheme = 'dark'
+  private theme: AppTheme = 'light'
   private language: AppLanguage = 'zh'
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
@@ -225,7 +225,7 @@ export class WindowManager {
     this.onboardingActive = options.appSettingsManager
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
-    this.theme = options.appSettingsManager?.getSettings().theme ?? 'dark'
+    this.theme = options.appSettingsManager?.getSettings().theme ?? 'light'
     this.language = options.appSettingsManager?.getSettings().language ?? 'zh'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged

@@ -27,7 +27,7 @@ export class TarouNotificationOverlay {
 
   private bossKeyHidden = false
   private disposed = false
-  private theme: AppTheme = 'dark'
+  private theme: AppTheme = 'light'
   private language: AppLanguage = 'zh'
   private hoveredId: string | null = null
   private entries: ActiveNotificationEntry[] = []

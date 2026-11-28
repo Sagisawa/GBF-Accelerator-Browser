@@ -37,7 +37,7 @@ interface PersistedAppSettings {
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
-  return raw === 'light' ? 'light' : 'dark'
+  return raw === 'dark' ? 'dark' : 'light'
 }
 
 export function sanitizeAppLanguage(raw: unknown): AppLanguage {

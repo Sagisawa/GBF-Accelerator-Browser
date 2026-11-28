@@ -284,7 +284,7 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   gameEntry: DEFAULT_GAME_ENTRY,
-  theme: 'dark',
+  theme: 'light',
   language: 'zh',
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,

@@ -192,7 +192,7 @@ describe('AppSettingsManager', () => {
     ).toEqual({
       onboardingCompleted: false,
       gameEntry: 'web',
-      theme: 'dark',
+      theme: 'light',
       language: 'zh',
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
       bossKeyRegistered: false,
@@ -229,21 +229,21 @@ describe('AppSettingsManager', () => {
     expect(reloadedAgain.getSettings().ignoredUpdateVersion).toBeNull()
   })
 
-  it('persists theme preference and allows switching between dark and light', () => {
+  it('persists theme preference and allows switching between light and dark', () => {
     const dir = makeTempDir()
     const onSettingsChanged = vi.fn()
     const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
-    expect(mgr.getSettings().theme).toBe('dark')
+    expect(mgr.getSettings().theme).toBe('light')
 
-    const updated = mgr.setTheme('light')
-    expect(updated.theme).toBe('light')
-    expect(onSettingsChanged).toHaveBeenCalledWith(expect.objectContaining({ theme: 'light' }))
+    const updated = mgr.setTheme('dark')
+    expect(updated.theme).toBe('dark')
+    expect(onSettingsChanged).toHaveBeenCalledWith(expect.objectContaining({ theme: 'dark' }))
 
     const reloaded = new AppSettingsManager({ userDataDir: dir })
-    expect(reloaded.getSettings().theme).toBe('light')
+    expect(reloaded.getSettings().theme).toBe('dark')
 
-    reloaded.setTheme('dark')
-    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().theme).toBe('dark')
+    reloaded.setTheme('light')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().theme).toBe('light')
   })
 
   it('persists language preference across zh, ja, and en', () => {

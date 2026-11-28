@@ -322,7 +322,7 @@ describe('DataManagementService', () => {
     h.runtimes.set(defaultProfile.id, h.makeMockRuntime(defaultProfile))
     const alt = h.profileManager.createProfile({ name: '保留小号', color: '#34d399' }).profile!
 
-    h.appSettingsManager.setTheme('light')
+    h.appSettingsManager.setTheme('dark')
     h.appSettingsManager.setLanguage('en')
     h.appSettingsManager.setGameEntry('steam')
     h.gestureManager.updateConfig({ trailWidth: 6 })
@@ -330,7 +330,7 @@ describe('DataManagementService', () => {
     const exported = await h.service.exportBrowserConfig()
     expect(exported.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
     expect(exported.version).toBe(DATA_BUNDLE_VERSION)
-    expect(exported.appSettings.theme).toBe('light')
+    expect(exported.appSettings.theme).toBe('dark')
     expect(exported.appSettings.language).toBe('en')
     expect(exported.appSettings.gameEntry).toBe('steam')
     expect(exported.gestures.trailWidth).toBe(6)
@@ -341,7 +341,7 @@ describe('DataManagementService', () => {
     const resetRes = await h.service.resetBrowserSettings()
     expect(resetRes.ok).toBe(true)
     expect(resetRes.backupPath && fs.existsSync(resetRes.backupPath)).toBe(true)
-    expect(h.appSettingsManager.getSettings().theme).toBe('dark')
+    expect(h.appSettingsManager.getSettings().theme).toBe('light')
     expect(h.appSettingsManager.getSettings().language).toBe('zh')
     expect(h.gestureManager.getConfig().trailWidth).toBe(3)
     expect(h.profileManager.getProfile(alt.id)?.name).toBe('保留小号')
@@ -349,7 +349,7 @@ describe('DataManagementService', () => {
     // Import back
     const importRes = await h.service.importBrowserConfigFromJsonText(JSON.stringify(exported))
     expect(importRes.ok).toBe(true)
-    expect(h.appSettingsManager.getSettings().theme).toBe('light')
+    expect(h.appSettingsManager.getSettings().theme).toBe('dark')
     expect(h.appSettingsManager.getSettings().language).toBe('en')
     expect(h.gestureManager.getConfig().trailWidth).toBe(6)
 

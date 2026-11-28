@@ -68,7 +68,7 @@ export class FloatingBallManager {
       debounceMs: options.persistDebounceMs ?? 0,
     })
     this.getLanguage = options.getLanguage ?? (() => 'zh')
-    this.getTheme = options.getTheme ?? (() => 'dark')
+    this.getTheme = options.getTheme ?? (() => 'light')
     this.onStateChanged = options.onStateChanged
     this.state = this.loadState()
   }

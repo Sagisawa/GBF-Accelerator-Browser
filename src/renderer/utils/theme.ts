@@ -5,12 +5,12 @@ export const THEME_STORAGE_KEY = 'gbf_browser_theme'
 export function getStoredTheme(): AppTheme {
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light'
     } catch {
       // Ignore storage access errors
     }
   }
-  return 'dark'
+  return 'light'
 }
 
 export function applyDomTheme(theme: AppTheme): void {
