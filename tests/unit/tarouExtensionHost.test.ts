@@ -867,6 +867,28 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     const asyncMissing = await discoverTarouSourceDirAsync({ appRootDir: tmp, drives: [] })
     expect(syncMissing).toEqual({ path: null, source: 'not-found' })
     expect(asyncMissing).toEqual(syncMissing)
+
+    const macHome = path.join(tmp, 'mac-home')
+    const macDownloadsTarou = makeSyntheticTarouSource(path.join(macHome, 'Downloads', 'tmp-src'))
+    const macDownloadsDest = path.join(macHome, 'Downloads', 'Chrome-Extension-Tarou')
+    fs.mkdirSync(path.dirname(macDownloadsDest), { recursive: true })
+    fs.renameSync(macDownloadsTarou, macDownloadsDest)
+
+    const syncMacDownloads = discoverTarouSourceDir({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const asyncMacDownloads = await discoverTarouSourceDirAsync({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(syncMacDownloads).toEqual({
+      path: path.resolve(macDownloadsDest),
+      source: 'mac-downloads',
+    })
+    expect(asyncMacDownloads).toEqual(syncMacDownloads)
   })
 
   it('localizes validation and host error messages while preserving zh defaults', async () => {

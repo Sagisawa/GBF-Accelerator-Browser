@@ -30,12 +30,20 @@ const dockModeOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: s
   { value: 'right', label: t('tarou.dockRight') },
 ])
 
+const defaultTarouPathExample = computed(() =>
+  store.appMeta.platform === 'darwin' ? '~/Chrome-Extension-Tarou' : 'D:\\Chrome-Extension-Tarou',
+)
+
 const scanSourceLabel = computed(() => {
   const src = store.tarouStatus.sourceSource
   if (!src || src === 'not-found') return t('tarou.srcNotFound')
   if (src === 'saved-config') return t('tarou.srcSaved')
   if (src === 'env:TAROU_EXTENSION_DIR') return t('tarou.srcEnv')
   if (src === 'default-drive-d') return t('tarou.srcDefaultD')
+  if (src === 'default-mac-home') return '~/Chrome-Extension-Tarou'
+  if (src === 'mac-downloads') return '~/Downloads/Chrome-Extension-Tarou'
+  if (src === 'mac-documents') return '~/Documents/Chrome-Extension-Tarou'
+  if (src === 'mac-app-support') return '~/Library/Application Support/.../tarou'
   if (src === 'bundled-extensions') return t('tarou.srcBundled')
   if (src.startsWith('scan:')) return `${src.slice(5)}:\\Chrome-Extension-Tarou`
   return src
@@ -95,7 +103,7 @@ const scanSourceLabel = computed(() => {
               {{ t('tarou.dirReq1Prefix') }}<code class="code-chip">manifest.json</code>{{ t('tarou.dirReq1Mid') }}<code class="code-chip">background.js</code>
             </li>
             <li>{{ t('tarou.dirReq2Prefix') }}<code class="code-chip">.zip</code>{{ t('tarou.dirReq2Suffix') }}</li>
-            <li>{{ t('tarou.dirReq3Prefix') }}<code class="code-chip">D:\Chrome-Extension-Tarou</code></li>
+            <li>{{ t('tarou.dirReq3Prefix') }}<code class="code-chip">{{ defaultTarouPathExample }}</code></li>
           </ul>
         </UiInsetPanel>
       </UiInsetPanel>

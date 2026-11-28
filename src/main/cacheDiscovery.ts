@@ -291,8 +291,15 @@ async function readSiblingGoConfigAsync(
   return contents.find((entry) => entry !== null) ?? null
 }
 
+function normalizeDriveRoot(drive: string): string {
+  if (/^[A-Za-z]:$/.test(drive)) {
+    return `${drive}\\`
+  }
+  return drive
+}
+
 function buildDriveSubdirCandidates(drive: string): string[] {
-  const root = drive.endsWith('\\') ? drive : `${drive}\\`
+  const root = normalizeDriveRoot(drive)
   return [
     path.join(root, 'acgpower', 'cache', 'gbf', 'https'),
     path.join(root, 'ACGPower', 'cache', 'gbf', 'https'),
@@ -317,6 +324,7 @@ function buildEnvHeuristicCandidates(
     if (home) {
       candidates.push(
         path.join(home, 'Library', 'Application Support', 'GBF-Accelerator', 'cache', 'gbf', 'https'),
+        path.join(home, 'Library', 'Application Support', 'GBF_Accelerator', 'cache', 'gbf', 'https'),
         path.join(home, 'Library', 'Application Support', 'ACGPower', 'cache', 'gbf'),
         path.join(home, '.local', 'share', 'GBF-Accelerator', 'cache', 'gbf', 'https'),
       )
@@ -352,7 +360,7 @@ function scanHeuristicCacheDirs(options: DiscoveryOptions, fsImpl: FsLike): stri
   if (platform === 'win32') {
     const drives = options.drives ?? DEFAULT_DRIVES
     for (const drive of drives) {
-      const root = drive.endsWith('\\') ? drive : `${drive}\\`
+      const root = normalizeDriveRoot(drive)
       // Skip non-mounted drives before probing subdirectories
       if (!isDir(fsImpl, root)) continue
       candidates.push(...buildDriveSubdirCandidates(drive))
@@ -401,7 +409,7 @@ async function scanHeuristicCacheDirsAsync(options: DiscoveryOptions): Promise<s
     const drives = options.drives ?? DEFAULT_DRIVES
     if (drives.length > 0) {
       const mountedFlags = await Promise.all(
-        drives.map((drive) => isDirAsync(drive.endsWith('\\') ? drive : `${drive}\\`)),
+        drives.map((drive) => isDirAsync(normalizeDriveRoot(drive))),
       )
       for (let i = 0; i < drives.length; i += 1) {
         if (mountedFlags[i]) {

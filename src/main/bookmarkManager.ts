@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Menu, type BrowserWindow, type Input, type MenuItemConstructorOptions, type Rectangle } from 'electron'
+import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type Rectangle } from 'electron'
 import {
   DEFAULT_BOOKMARK_CONFIG,
-  DEFAULT_BOOKMARK_LIST,
   describeKeyboardKey,
+  getDefaultBookmarkList,
+  localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
@@ -22,7 +23,7 @@ import { AtomicJsonWriter } from './atomicFile'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: () => BaseWindow | null
   getOverlayBounds: () => Rectangle | null
   shouldShowOverlay: () => boolean
   getCurrentGameUrl: () => string
@@ -111,16 +112,17 @@ export class BookmarkManager {
   }
 
   private loadState(): BookmarkState {
+    const language = this.getLanguage()
     try {
       if (fs.existsSync(this.storePath)) {
         const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as unknown
-        return sanitizeBookmarkState(raw, { fallbackToDefaultsOnEmpty: true })
+        return sanitizeBookmarkState(raw, { fallbackToDefaultsOnEmpty: true, language })
       }
     } catch {
       // Ignore corrupt bookmarks file
     }
     return {
-      list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+      list: getDefaultBookmarkList(language),
       config: { ...DEFAULT_BOOKMARK_CONFIG },
     }
   }
@@ -187,7 +189,7 @@ export class BookmarkManager {
 
   resetDefaults(): BookmarkState {
     this.state = {
-      list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+      list: getDefaultBookmarkList(this.getLanguage()),
       config: { ...DEFAULT_BOOKMARK_CONFIG },
     }
     for (const ctx of this.runtimes.values()) {
@@ -196,6 +198,18 @@ export class BookmarkManager {
     this.saveState()
     this.broadcastState()
     return this.getState()
+  }
+
+  syncLanguage(): boolean {
+    const { list, changed } = localizeDefaultBookmarks(this.state.list, this.getLanguage())
+    if (!changed) return false
+    this.state = {
+      list,
+      config: { ...this.state.config },
+    }
+    this.saveState()
+    this.broadcastState()
+    return true
   }
 
   importFromJsonText(jsonText: string): BookmarkImportResult {

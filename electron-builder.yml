@@ -22,6 +22,10 @@ files:
 extraResources:
   - from: resources/icon.png
     to: icon.png
+  - from: resources/native
+    to: native
+    filter:
+      - "*.node"
   - from: resources/engine
     to: engine
     filter:
@@ -49,7 +53,10 @@ nsis:
   allowToChangeInstallationDirectory: true
 
 mac:
+  icon: build/icon.icns
   category: public.app-category.utilities
+  hardenedRuntime: false
+  gatekeeperAssess: false
   target:
     - target: dmg
       arch:

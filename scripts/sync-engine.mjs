@@ -155,6 +155,22 @@ function copyAtomic(srcPath, destPath, platform) {
   if (platform !== 'win32' && process.platform !== 'win32') {
     fs.chmodSync(destPath, 0o755)
   }
+  if (platform === 'darwin' && process.platform === 'darwin') {
+    try {
+      execFileSync('xattr', ['-d', 'com.apple.quarantine', destPath], { stdio: 'ignore' })
+    } catch {
+      // Attribute absent or xattr unavailable
+    }
+    try {
+      execFileSync('codesign', ['--verify', '--strict', destPath], { stdio: 'ignore' })
+    } catch {
+      try {
+        execFileSync('codesign', ['--force', '--sign', '-', destPath], { stdio: 'ignore' })
+      } catch {
+        // Ignore codesign errors when Command Line Tools are unavailable
+      }
+    }
+  }
 }
 
 function readMeta(metaPath) {
@@ -327,7 +343,10 @@ function selectReleaseAsset(release, platform) {
     return assets.find((a) => /^GBF_Accelerator_.*_GUI\.zip$/i.test(a.name || ''))
   }
   if (platform === 'darwin') {
-    return assets.find((a) => /^GBF_Accelerator_.*_macOS_universal2\.zip$/i.test(a.name || ''))
+    return (
+      assets.find((a) => /^GBF_Accelerator_.*_macOS_universal2\.zip$/i.test(a.name || '')) ??
+      assets.find((a) => /^GBF_Accelerator_.*_(?:macOS|darwin).*\.zip$/i.test(a.name || ''))
+    )
   }
   return null
 }

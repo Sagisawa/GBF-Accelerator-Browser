@@ -70,9 +70,16 @@ const updateBusy = computed(
 const updateProgressPercent = computed(() =>
   Math.max(0, Math.min(100, Math.round(store.updateState.progress?.percent ?? 0))),
 )
+const isMac = computed(() => store.appMeta.platform === 'darwin')
 const recordingBossKey = ref(false)
 const bossKeyHint = ref<string | null>(null)
-const BOSS_KEY_PRESETS = ['Alt+Q', 'Ctrl+Shift+H', 'F9']
+const BOSS_KEY_PRESETS = computed(() =>
+  isMac.value ? ['Option+Q', 'Command+Shift+H', 'F9'] : ['Alt+Q', 'Ctrl+Shift+H', 'F9'],
+)
+
+function formatBossKeyLabel(acc: string): string {
+  return isMac.value ? acc.replace(/\bAlt\b/g, 'Option') : acc
+}
 
 function eventToAccelerator(e: KeyboardEvent): string | null {
   const modifierCodes = new Set([
@@ -89,9 +96,9 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
 
   const mods: string[] = []
   if (e.ctrlKey) mods.push('Ctrl')
-  if (e.altKey) mods.push('Alt')
+  if (e.altKey) mods.push(isMac.value ? 'Option' : 'Alt')
   if (e.shiftKey) mods.push('Shift')
-  if (e.metaKey) mods.push('Super')
+  if (e.metaKey) mods.push(isMac.value ? 'Command' : 'Super')
 
   let mainKey = ''
   if (/^Key([A-Z])$/.test(e.code)) {
@@ -134,7 +141,9 @@ function eventToAccelerator(e: KeyboardEvent): string | null {
   if (!mainKey) return null
   const isFunctionKey = /^F([1-9]|1[0-2])$/.test(mainKey)
   if (!isFunctionKey && mods.length === 0) {
-    bossKeyHint.value = t('settings.bossKey.hintNeedModifier')
+    bossKeyHint.value = t(
+      isMac.value ? 'settings.bossKey.hintNeedModifierMac' : 'settings.bossKey.hintNeedModifier',
+    )
     return null
   }
   return [...mods, mainKey].join('+')
@@ -621,7 +630,7 @@ async function handleConfirmClearAllData(): Promise<void> {
             dot
             mono
           >
-            {{ store.appSettings.bossKey.accelerator }}
+            {{ formatBossKeyLabel(store.appSettings.bossKey.accelerator) }}
           </UiBadge>
         </template>
         <template #actions>
@@ -649,7 +658,9 @@ async function handleConfirmClearAllData(): Promise<void> {
             {{
               recordingBossKey
                 ? t('settings.bossKey.pressCombo')
-                : store.appSettings.bossKey.accelerator || t('settings.bossKey.unset')
+                : store.appSettings.bossKey.accelerator
+                  ? formatBossKeyLabel(store.appSettings.bossKey.accelerator)
+                  : t('settings.bossKey.unset')
             }}
           </button>
           <UiButton

@@ -46,6 +46,7 @@ interface RuntimeGestureContext {
   recognizer: GestureRecognizer
   activeBounds: Rectangle | null
   suppressContextMenuUntil: number
+  pendingContextMenu: (() => void) | null
 }
 
 export class GestureManager {
@@ -54,6 +55,7 @@ export class GestureManager {
   private readonly runtimes = new Map<string, RuntimeGestureContext>()
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private readonly getLanguage: () => AppLanguage
+  private readonly platform: NodeJS.Platform
   private config: GestureConfig
 
   constructor(options: {
@@ -63,6 +65,7 @@ export class GestureManager {
     onConfigChanged?: (config: GestureConfig) => void
     getLanguage?: () => AppLanguage
     persistDebounceMs?: number
+    platform?: NodeJS.Platform
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
     this.writer = new AtomicJsonWriter<GestureConfig>(this.configPath, {
@@ -70,6 +73,7 @@ export class GestureManager {
     })
     this.globalOnConfigChanged = options.onConfigChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
+    this.platform = options.platform ?? process.platform
     this.config = this.loadConfig()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -91,6 +95,7 @@ export class GestureManager {
       }),
       activeBounds: null,
       suppressContextMenuUntil: 0,
+      pendingContextMenu: null,
     })
   }
 
@@ -100,6 +105,7 @@ export class GestureManager {
     ctx.recognizer.reset()
     ctx.activeBounds = null
     ctx.suppressContextMenuUntil = 0
+    ctx.pendingContextMenu = null
     this.runtimes.delete(runtimeId)
   }
 
@@ -201,6 +207,7 @@ export class GestureManager {
 
     if (phase === 'down') {
       ctx.suppressContextMenuUntil = 0
+      ctx.pendingContextMenu = null
       ctx.activeBounds = ctx.handlers.getOverlayBounds()
       ctx.recognizer.start(cursor)
       return
@@ -211,6 +218,7 @@ export class GestureManager {
       const res = ctx.recognizer.move(cursor)
       if (!res.active) return
 
+      ctx.pendingContextMenu = null
       ctx.suppressContextMenuUntil = Date.now() + 600
       this.renderOverlay(ctx, res.pattern, res.points)
       return
@@ -220,6 +228,25 @@ export class GestureManager {
       if (!ctx.recognizer.isTracking()) return
       this.finishGestureAt(ctx, cursor)
     }
+  }
+
+  /**
+   * On macOS, Chromium dispatches `context-menu` on right-button `mousedown` before
+   * dragging begins. Deferring the menu callback until `up` prevents cancelling gestures.
+   */
+  deferContextMenuIfTracking(cb: () => void, runtimeId?: string): boolean {
+    if (this.platform !== 'darwin') {
+      return false
+    }
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx || !this.config.enabled) {
+      return false
+    }
+    if (ctx.recognizer.isTracking() && !ctx.recognizer.isActive()) {
+      ctx.pendingContextMenu = cb
+      return true
+    }
+    return false
   }
 
   shouldSuppressContextMenu(runtimeId?: string): boolean {
@@ -255,6 +282,7 @@ export class GestureManager {
       ctx.recognizer.reset()
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0
+      ctx.pendingContextMenu = null
       ctx.overlay.hideImmediate()
     }
   }
@@ -262,10 +290,13 @@ export class GestureManager {
   private finishGestureAt(ctx: RuntimeGestureContext, cursor: GesturePoint): void {
     const res = ctx.recognizer.finish(cursor)
     const frameForFade = this.buildOverlayFrame(ctx, res.pattern, res.points)
+    const deferredPopup = ctx.pendingContextMenu
+    ctx.pendingContextMenu = null
     ctx.activeBounds = null
 
     if (!res.active) {
       ctx.overlay.hideImmediate()
+      deferredPopup?.()
       return
     }
 

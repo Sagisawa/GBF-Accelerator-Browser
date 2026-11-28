@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BaseWindow, dialog, shell } from 'electron'
 import { translate } from '@shared/i18n'
 import {
   APP_REPO_SLUG,
@@ -36,12 +36,12 @@ export interface UpdaterManagerOptions {
   getIgnoredVersion: () => string | null
   setIgnoredVersion: (version: string | null) => void
   getLanguage: () => AppLanguage
-  getParentWindow?: () => BrowserWindow | null
+  getParentWindow?: () => BaseWindow | null
   onStateChanged?: (state: UpdateStatusState) => void
   onBeforeInstallShutdown?: () => Promise<void>
   openExternalFn?: (url: string) => Promise<void>
   showPromptDialogFn?: (options: {
-    parentWindow: BrowserWindow | null
+    parentWindow: BaseWindow | null
     version: string
     currentVersion: string
     releaseNotes: string | null
@@ -152,7 +152,7 @@ function loadDefaultAutoUpdater(): AutoUpdaterLike {
 }
 
 async function defaultPromptDialog(options: {
-  parentWindow: BrowserWindow | null
+  parentWindow: BaseWindow | null
   version: string
   currentVersion: string
   releaseNotes: string | null
@@ -210,7 +210,7 @@ export class UpdaterManager {
   private readonly getIgnoredVersion: () => string | null
   private readonly setIgnoredVersion: (version: string | null) => void
   private readonly getLanguage: () => AppLanguage
-  private readonly getParentWindow?: () => BrowserWindow | null
+  private readonly getParentWindow?: () => BaseWindow | null
   private readonly onStateChanged?: (state: UpdateStatusState) => void
   private readonly onBeforeInstallShutdown?: () => Promise<void>
   private readonly openExternalFn: (url: string) => Promise<void>

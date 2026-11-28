@@ -79,7 +79,7 @@
     --mesh-3: rgba(52, 211, 153, 0.08);
 
     --glass-bg: rgba(255, 255, 255, 0.68);
-    --glass-bg-solid: rgba(250, 252, 255, 0.97);
+    --glass-bg-solid: #fafcff;
     --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0) 46%);
     --glass-border: rgba(255, 255, 255, 0.86);
     --glass-edge: rgba(15, 23, 42, 0.07);
@@ -196,6 +196,12 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.mac-overlay,
+  html.mac-overlay body,
+  html.mac-overlay #app {
+    background-color: transparent;
   }
 
   .tnum {

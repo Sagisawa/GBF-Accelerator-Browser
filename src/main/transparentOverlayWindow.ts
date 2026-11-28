@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { BaseWindow, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import { registerMacMouseMoveListener, setMacWindowAcceptsMouseMoved } from './macClipHelper'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
@@ -14,6 +15,7 @@ export interface TransparentOverlayWindowOptions {
   forwardMouseEvents?: boolean
   alwaysOnTop?: boolean
   alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
+  visibleOnAllWorkspaces?: boolean
   onReady?: () => void
   onClosed?: () => void
 }
@@ -26,6 +28,7 @@ export class TransparentOverlayWindow {
   private readonly forwardMouseEvents: boolean
   private readonly alwaysOnTop: boolean
   private readonly alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
+  private readonly visibleOnAllWorkspaces: boolean
   private readonly onReady?: () => void
   private readonly onClosed?: () => void
 
@@ -33,6 +36,9 @@ export class TransparentOverlayWindow {
   private ready = false
   private lastBounds: Rectangle | null = null
   private interactive = false
+  private macCursorWasInside = false
+  private lastMacForwardedLocal: { x: number; y: number } | null = null
+  private unregisterMacMouseListener: (() => void) | null = null
 
   constructor(options: TransparentOverlayWindowOptions) {
     this.preloadDir = options.preloadDir
@@ -42,11 +48,12 @@ export class TransparentOverlayWindow {
     this.forwardMouseEvents = options.forwardMouseEvents ?? true
     this.alwaysOnTop = options.alwaysOnTop ?? false
     this.alwaysOnTopLevel = options.alwaysOnTopLevel
+    this.visibleOnAllWorkspaces = options.visibleOnAllWorkspaces ?? false
     this.onReady = options.onReady
     this.onClosed = options.onClosed
   }
 
-  init(parent?: BrowserWindow): void {
+  init(parent?: BaseWindow): void {
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       return
     }
@@ -62,6 +69,7 @@ export class TransparentOverlayWindow {
       maximizable: false,
       closable: false,
       focusable: false,
+      ...(process.platform === 'darwin' ? { acceptFirstMouse: true } : {}),
       skipTaskbar: true,
       hasShadow: false,
       ...(this.alwaysOnTop ? { alwaysOnTop: true } : {}),
@@ -77,6 +85,9 @@ export class TransparentOverlayWindow {
     if (this.alwaysOnTop) {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
     }
+    if (this.visibleOnAllWorkspaces && process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
+      overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    }
     this.applyIgnoreMouseEvents(overlay, false)
     overlay.setMenuBarVisibility(false)
 
@@ -86,6 +97,10 @@ export class TransparentOverlayWindow {
     })
 
     overlay.on('closed', () => {
+      this.unregisterMacMouseListener?.()
+      this.unregisterMacMouseListener = null
+      this.macCursorWasInside = false
+      this.lastMacForwardedLocal = null
       this.overlayWindow = null
       this.ready = false
       this.lastBounds = null
@@ -102,6 +117,16 @@ export class TransparentOverlayWindow {
     }
 
     this.overlayWindow = overlay
+    if (process.platform === 'darwin' && this.forwardMouseEvents) {
+      if (parent && !parent.isDestroyed()) {
+        setMacWindowAcceptsMouseMoved(parent, true)
+      }
+      setMacWindowAcceptsMouseMoved(overlay, true)
+      this.unregisterMacMouseListener?.()
+      this.unregisterMacMouseListener = registerMacMouseMoveListener(() => {
+        this.forwardMacCursorAtScreenPoint(screen.getCursorScreenPoint())
+      })
+    }
   }
 
   isAlive(): boolean {
@@ -163,6 +188,8 @@ export class TransparentOverlayWindow {
   }
 
   hide(): void {
+    this.macCursorWasInside = false
+    this.lastMacForwardedLocal = null
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     if (this.overlayWindow.isVisible()) {
       this.overlayWindow.hide()
@@ -176,6 +203,10 @@ export class TransparentOverlayWindow {
   }
 
   dispose(): void {
+    this.unregisterMacMouseListener?.()
+    this.unregisterMacMouseListener = null
+    this.macCursorWasInside = false
+    this.lastMacForwardedLocal = null
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.destroy()
     }
@@ -183,6 +214,45 @@ export class TransparentOverlayWindow {
     this.ready = false
     this.lastBounds = null
     this.interactive = false
+  }
+
+  private forwardMacCursorAtScreenPoint(pt: Electron.Point): void {
+    if (!this.isReady() || !this.isVisible() || !this.overlayWindow || this.overlayWindow.isDestroyed()) {
+      this.macCursorWasInside = false
+      this.lastMacForwardedLocal = null
+      return
+    }
+    const wc = this.overlayWindow.webContents
+    if (wc.isDestroyed()) return
+    const bounds = this.lastBounds ?? this.overlayWindow.getBounds()
+    const inside =
+      pt.x >= bounds.x &&
+      pt.x < bounds.x + bounds.width &&
+      pt.y >= bounds.y &&
+      pt.y < bounds.y + bounds.height
+
+    if (inside) {
+      this.macCursorWasInside = true
+      const localX = Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x)))
+      const localY = Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y)))
+      if (
+        this.lastMacForwardedLocal &&
+        this.lastMacForwardedLocal.x === localX &&
+        this.lastMacForwardedLocal.y === localY
+      ) {
+        return
+      }
+      this.lastMacForwardedLocal = { x: localX, y: localY }
+      wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+      return
+    }
+
+    if (this.macCursorWasInside) {
+      this.macCursorWasInside = false
+      this.lastMacForwardedLocal = null
+      wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+      wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+    }
   }
 
   private applyIgnoreMouseEvents(overlay: BrowserWindow, interactive: boolean): void {

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { BrowserWindow, type Extension, type Session } from 'electron'
 import { translate } from '@shared/i18n'
@@ -145,8 +146,12 @@ function buildTarouSourceCandidates(options: {
   envDir?: string | null
   appRootDir: string
   drives?: string[]
+  platform?: NodeJS.Platform
+  homeDir?: string
 }): Array<{ resolved: string; label: string; isDriveScan: boolean }> {
   const candidates: Array<{ dir: string; label: string; isDriveScan: boolean }> = []
+  const platform = options.platform ?? process.platform
+  const homeDir = options.homeDir ?? os.homedir()
 
   if (options.persistedDir) {
     candidates.push({ dir: options.persistedDir, label: 'saved-config', isDriveScan: false })
@@ -165,15 +170,24 @@ function buildTarouSourceCandidates(options: {
         isDriveScan: true,
       })
     }
-  } else {
+  } else if (platform === 'win32') {
     candidates.push({ dir: 'D:\\Chrome-Extension-Tarou', label: 'default-drive-d', isDriveScan: false })
-    if (process.platform === 'win32') {
-      for (let code = 67; code <= 90; code++) {
-        const drive = String.fromCharCode(code)
-        if (drive === 'D') continue
-        candidates.push({ dir: `${drive}:\\Chrome-Extension-Tarou`, label: `scan:${drive}`, isDriveScan: true })
-      }
+    for (let code = 67; code <= 90; code++) {
+      const drive = String.fromCharCode(code)
+      if (drive === 'D') continue
+      candidates.push({ dir: `${drive}:\\Chrome-Extension-Tarou`, label: `scan:${drive}`, isDriveScan: true })
     }
+  } else if (platform === 'darwin' && homeDir) {
+    candidates.push(
+      { dir: path.join(homeDir, 'Chrome-Extension-Tarou'), label: 'default-mac-home', isDriveScan: false },
+      { dir: path.join(homeDir, 'Downloads', 'Chrome-Extension-Tarou'), label: 'mac-downloads', isDriveScan: false },
+      { dir: path.join(homeDir, 'Documents', 'Chrome-Extension-Tarou'), label: 'mac-documents', isDriveScan: false },
+      {
+        dir: path.join(homeDir, 'Library', 'Application Support', 'GBF Accelerator Browser', 'extensions', 'tarou'),
+        label: 'mac-app-support',
+        isDriveScan: false,
+      },
+    )
   }
   candidates.push({
     dir: path.join(options.appRootDir, 'extensions', 'tarou'),
@@ -197,6 +211,8 @@ export function discoverTarouSourceDir(options: {
   envDir?: string | null
   appRootDir: string
   drives?: string[]
+  platform?: NodeJS.Platform
+  homeDir?: string
 }): { path: string | null; source: string } {
   const candidates = buildTarouSourceCandidates(options)
   for (const item of candidates) {
@@ -213,6 +229,8 @@ export async function discoverTarouSourceDirAsync(options: {
   envDir?: string | null
   appRootDir: string
   drives?: string[]
+  platform?: NodeJS.Platform
+  homeDir?: string
 }): Promise<{ path: string | null; source: string }> {
   const candidates = buildTarouSourceCandidates(options)
   const priorityEnd = candidates.findIndex((item) => item.isDriveScan)

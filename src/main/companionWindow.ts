@@ -1,5 +1,6 @@
 import path from 'node:path'
 import {
+  BaseWindow,
   BrowserWindow,
   clipboard,
   Menu,
@@ -37,6 +38,7 @@ import {
 import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
+import { MacViewClipper } from './macClipHelper'
 import type { WindowDockManager } from './windowDockManager'
 
 const DEFAULT_COMPANION_HASH = '#quest/assist'
@@ -57,7 +59,7 @@ export interface CompanionWindowManagerOptions {
   gestureManager?: GestureManager
   getLanguage?: () => AppLanguage
   getDefaultGameEntry?: () => GameEntryId
-  getAnchorWindow?: () => BrowserWindow | null
+  getAnchorWindow?: () => BaseWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
   onNavigateMainWindow?: (url: string) => void
@@ -87,6 +89,9 @@ interface CompanionWindowEntry {
   win: BrowserWindow
   gameClipView: View
   gameView: WebContentsView
+  leftMaskView: View | null
+  rightMaskView: View | null
+  macClipper: MacViewClipper
   bookmarkOverlay: BookmarkOverlay
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
@@ -135,7 +140,7 @@ export class CompanionWindowManager {
   private readonly gestureManager?: GestureManager
   private readonly getLanguage: () => AppLanguage
   private readonly getDefaultGameEntry: () => GameEntryId
-  private readonly getAnchorWindow?: () => BrowserWindow | null
+  private readonly getAnchorWindow?: () => BaseWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
   private readonly onNavigateMainWindow?: (url: string) => void
@@ -259,7 +264,22 @@ export class CompanionWindowManager {
       },
     })
     gameView.setBackgroundColor('#0b0f17')
+    const macClipper = new MacViewClipper(`companion:${windowKey}`)
+    macClipper.captureBeforeMount(win)
     gameClipView.addChildView(gameView)
+
+    let leftMaskView: View | null = null
+    let rightMaskView: View | null = null
+    if (process.platform === 'darwin') {
+      leftMaskView = new View()
+      leftMaskView.setBackgroundColor('#0b0f17')
+      leftMaskView.setVisible(false)
+      rightMaskView = new View()
+      rightMaskView.setBackgroundColor('#0b0f17')
+      rightMaskView.setVisible(false)
+      win.contentView.addChildView(leftMaskView)
+      win.contentView.addChildView(rightMaskView)
+    }
 
     const bookmarkOverlay = new BookmarkOverlay({
       preloadDir: this.preloadDir,
@@ -286,6 +306,9 @@ export class CompanionWindowManager {
       win,
       gameClipView,
       gameView,
+      leftMaskView,
+      rightMaskView,
+      macClipper,
       bookmarkOverlay,
       floatingBallOverlay,
       gestureOverlay,
@@ -353,6 +376,7 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('closed', () => {
+      entry.macClipper.reset(entry.win)
       if (entry.programmaticResizeImmediate) {
         clearImmediate(entry.programmaticResizeImmediate)
         entry.programmaticResizeImmediate = null
@@ -670,156 +694,161 @@ export class CompanionWindowManager {
     })
 
     wc.on('context-menu', (_e, params) => {
-      if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
-      if (entry.win.isDestroyed() || wc.isDestroyed()) return
-      const template: MenuItemConstructorOptions[] = []
+      const showMenu = () => {
+        if (entry.win.isDestroyed() || wc.isDestroyed()) return
+        const template: MenuItemConstructorOptions[] = []
 
-      if (params.linkURL) {
-        const linkUrl = params.linkURL
+        if (params.linkURL) {
+          const linkUrl = params.linkURL
+          template.push(
+            {
+              label: this.t('menus.companionWindow.openLinkInMain'),
+              enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onNavigateMainWindow),
+              click: () => this.onNavigateMainWindow?.(linkUrl),
+            },
+            {
+              label: this.t('menus.companionWindow.copyLinkUrl'),
+              click: () => clipboard.writeText(linkUrl),
+            },
+            { type: 'separator' },
+          )
+        }
+
         template.push(
           {
-            label: this.t('menus.companionWindow.openLinkInMain'),
-            enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onNavigateMainWindow),
-            click: () => this.onNavigateMainWindow?.(linkUrl),
+            label: this.t('menus.companionWindow.back'),
+            enabled: wc.navigationHistory.canGoBack(),
+            click: () => this.goBackEntry(entry),
           },
           {
-            label: this.t('menus.companionWindow.copyLinkUrl'),
-            click: () => clipboard.writeText(linkUrl),
+            label: this.t('menus.companionWindow.forward'),
+            enabled: wc.navigationHistory.canGoForward(),
+            click: () => this.goForwardEntry(entry),
+          },
+          { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
+          {
+            label: entry.isMuted
+              ? this.t('menus.companionWindow.unmute')
+              : this.t('menus.companionWindow.mute'),
+            type: 'checkbox',
+            checked: entry.isMuted,
+            click: () => this.toggleEntryMute(entry),
+          },
+          { type: 'separator' },
+          {
+            label: this.t('menus.companionWindow.zoomLabel', {
+              percent: Math.round(entry.zoomFactor * 100),
+            }),
+            submenu: [
+              {
+                label: this.t('menus.companionWindow.zoomIn'),
+                click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
+              },
+              {
+                label: this.t('menus.companionWindow.zoomOut'),
+                click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
+              },
+              {
+                label: this.t('menus.companionWindow.resetZoom'),
+                click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
+              },
+              { type: 'separator' },
+              ...ZOOM_PRESETS.map((preset) => ({
+                label: `${Math.round(preset * 100)}%`,
+                type: 'radio' as const,
+                checked: Math.abs(entry.zoomFactor - preset) < 0.01,
+                click: () => this.setEntryZoomFactor(entry, preset),
+              })),
+            ],
+          },
+          {
+            label: this.t('menus.companionWindow.dock'),
+            submenu: [
+              {
+                label: this.t('menus.companionWindow.dockLeft'),
+                type: 'radio',
+                checked: entry.dockSide === 'left',
+                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
+              },
+              {
+                label: this.t('menus.companionWindow.dockRight'),
+                type: 'radio',
+                checked: entry.dockSide === 'right',
+                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
+              },
+              {
+                label: this.t('menus.companionWindow.dockFree'),
+                type: 'radio',
+                checked: entry.dockSide === 'none',
+                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
+              },
+            ],
+          },
+          {
+            label: this.t('menus.companionWindow.pageBars'),
+            submenu: [
+              {
+                label: this.t('menus.companionWindow.showMobageBar'),
+                type: 'checkbox',
+                checked: entry.mobageBarVisible,
+                click: () => {
+                  entry.mobageBarVisible = !entry.mobageBarVisible
+                  this.syncWindowFitWidth(entry)
+                },
+              },
+              {
+                label: this.t('menus.companionWindow.showGbfSubmenu'),
+                type: 'checkbox',
+                checked: entry.gbfSubmenuVisible,
+                click: () => {
+                  entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
+                  this.syncWindowFitWidth(entry)
+                },
+              },
+            ],
           },
           { type: 'separator' },
         )
-      }
 
-      template.push(
-        {
-          label: this.t('menus.companionWindow.back'),
-          enabled: wc.navigationHistory.canGoBack(),
-          click: () => this.goBackEntry(entry),
-        },
-        {
-          label: this.t('menus.companionWindow.forward'),
-          enabled: wc.navigationHistory.canGoForward(),
-          click: () => this.goForwardEntry(entry),
-        },
-        { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
-        {
-          label: entry.isMuted
-            ? this.t('menus.companionWindow.unmute')
-            : this.t('menus.companionWindow.mute'),
-          type: 'checkbox',
-          checked: entry.isMuted,
-          click: () => this.toggleEntryMute(entry),
-        },
-        { type: 'separator' },
-        {
-          label: this.t('menus.companionWindow.zoomLabel', {
-            percent: Math.round(entry.zoomFactor * 100),
-          }),
-          submenu: [
-            {
-              label: this.t('menus.companionWindow.zoomIn'),
-              click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
+        if (this.onNavigateMainWindow) {
+          template.push({
+            label: this.t('menus.companionWindow.openCurrentInMain'),
+            click: () => {
+              const url = this.getEntryCurrentUrl(entry)
+              if (url) this.onNavigateMainWindow?.(url)
             },
-            {
-              label: this.t('menus.companionWindow.zoomOut'),
-              click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
-            },
-            {
-              label: this.t('menus.companionWindow.resetZoom'),
-              click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
-            },
-            { type: 'separator' },
-            ...ZOOM_PRESETS.map((preset) => ({
-              label: `${Math.round(preset * 100)}%`,
-              type: 'radio' as const,
-              checked: Math.abs(entry.zoomFactor - preset) < 0.01,
-              click: () => this.setEntryZoomFactor(entry, preset),
-            })),
-          ],
-        },
-        {
-          label: this.t('menus.companionWindow.dock'),
-          submenu: [
-            {
-              label: this.t('menus.companionWindow.dockLeft'),
-              type: 'radio',
-              checked: entry.dockSide === 'left',
-              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
-            },
-            {
-              label: this.t('menus.companionWindow.dockRight'),
-              type: 'radio',
-              checked: entry.dockSide === 'right',
-              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
-            },
-            {
-              label: this.t('menus.companionWindow.dockFree'),
-              type: 'radio',
-              checked: entry.dockSide === 'none',
-              click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
-            },
-          ],
-        },
-        {
-          label: this.t('menus.companionWindow.pageBars'),
-          submenu: [
-            {
-              label: this.t('menus.companionWindow.showMobageBar'),
-              type: 'checkbox',
-              checked: entry.mobageBarVisible,
-              click: () => {
-                entry.mobageBarVisible = !entry.mobageBarVisible
-                this.syncWindowFitWidth(entry)
-              },
-            },
-            {
-              label: this.t('menus.companionWindow.showGbfSubmenu'),
-              type: 'checkbox',
-              checked: entry.gbfSubmenuVisible,
-              click: () => {
-                entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
-                this.syncWindowFitWidth(entry)
-              },
-            },
-          ],
-        },
-        { type: 'separator' },
-      )
+          })
+        }
 
-      if (this.onNavigateMainWindow) {
-        template.push({
-          label: this.t('menus.companionWindow.openCurrentInMain'),
-          click: () => {
-            const url = this.getEntryCurrentUrl(entry)
-            if (url) this.onNavigateMainWindow?.(url)
+        if (params.selectionText) {
+          template.push({
+            role: 'copy',
+            label: this.t('menus.companionWindow.copy'),
+            enabled: params.editFlags.canCopy,
+          })
+        }
+        template.push(
+          {
+            label: this.t('menus.companionWindow.copyCurrentUrl'),
+            click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
           },
-        })
+          {
+            label: this.t('menus.companionWindow.inspect'),
+            click: () => wc.inspectElement(params.x, params.y),
+          },
+        )
+
+        Menu.buildFromTemplate(template).popup({ window: entry.win })
       }
 
-      if (params.selectionText) {
-        template.push({
-          role: 'copy',
-          label: this.t('menus.companionWindow.copy'),
-          enabled: params.editFlags.canCopy,
-        })
-      }
-      template.push(
-        {
-          label: this.t('menus.companionWindow.copyCurrentUrl'),
-          click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
-        },
-        {
-          label: this.t('menus.companionWindow.inspect'),
-          click: () => wc.inspectElement(params.x, params.y),
-        },
-      )
-
-      Menu.buildFromTemplate(template).popup({ window: entry.win })
+      if (this.gestureManager?.deferContextMenuIfTracking(showMenu, entry.runtimeKey)) return
+      if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
+      showMenu()
     })
   }
 
   private applyWindowMenu(entry: CompanionWindowEntry): void {
-    if (entry.win.isDestroyed()) return
+    if (entry.win.isDestroyed() || process.platform === 'darwin') return
     const template: MenuItemConstructorOptions[] = [
       {
         label: this.t('menus.companionWindow.nav'),
@@ -1014,13 +1043,29 @@ export class CompanionWindowManager {
     }
     if (gameChanged) {
       entry.gameView.setBounds(layout.gameBounds)
-    } else if (clipSizeChanged) {
+    } else if (clipSizeChanged && process.platform !== 'darwin') {
       entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
       entry.gameView.setBounds(layout.gameBounds)
     }
 
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
+    entry.macClipper.sync(entry.win, layout.clipBounds, true)
+    if (entry.leftMaskView) {
+      const lw = Math.max(0, layout.clipBounds.x)
+      entry.leftMaskView.setVisible(lw > 0)
+      if (lw > 0) {
+        entry.leftMaskView.setBounds({ x: 0, y: 0, width: lw, height: contentHeight })
+      }
+    }
+    if (entry.rightMaskView) {
+      const rx = layout.clipBounds.x + layout.clipBounds.width
+      const rw = Math.max(0, contentWidth - rx)
+      entry.rightMaskView.setVisible(rw > 0)
+      if (rw > 0) {
+        entry.rightMaskView.setBounds({ x: rx, y: 0, width: rw, height: contentHeight })
+      }
+    }
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
     this.floatingBallManager?.syncOverlay(entry.runtimeKey)
   }
@@ -1084,6 +1129,28 @@ export class CompanionWindowManager {
       }
     }
     return null
+  }
+
+  handleFocusedWindowCommand(
+    win: BrowserWindow,
+    cmd: 'back' | 'forward' | 'reload' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleDevTools',
+  ): boolean {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed() || entry.win !== win) continue
+      const wc = entry.gameView.webContents
+      if (cmd === 'back') this.goBackEntry(entry)
+      else if (cmd === 'forward') this.goForwardEntry(entry)
+      else if (cmd === 'reload') this.reloadEntry(entry)
+      else if (cmd === 'zoomIn') this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
+      else if (cmd === 'zoomOut') this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+      else if (cmd === 'zoomReset') this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
+      else if (cmd === 'toggleDevTools' && !wc.isDestroyed()) {
+        if (wc.isDevToolsOpened()) wc.closeDevTools()
+        else wc.openDevTools({ mode: 'detach' })
+      }
+      return true
+    }
+    return false
   }
 
   getOpenWindows(): BrowserWindow[] {

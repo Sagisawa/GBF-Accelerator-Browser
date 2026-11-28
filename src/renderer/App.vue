@@ -48,6 +48,64 @@ const OnboardingOverlay = defineAsyncComponent(() => import('./components/Onboar
 const store = useShellStore()
 const { t } = useI18n()
 
+const isMacOverlay = computed(() => store.appMeta.platform === 'darwin')
+const isCenterCovered = computed(
+  () =>
+    Boolean(store.layout.gameLoadError) ||
+    (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) ||
+    Boolean(store.layout.isDragging),
+)
+const mainSlotRef = ref<HTMLElement | null>(null)
+const mainSlotWidth = ref(0)
+let mainSlotResizeObserver: ResizeObserver | null = null
+
+const leftGutterPx = computed(() => {
+  const holeW = store.layout.gameHoleWidth
+  if (typeof holeW !== 'number' || holeW <= 0 || mainSlotWidth.value <= 0) {
+    return 0
+  }
+  const clipW = Math.max(1, Math.min(mainSlotWidth.value, holeW))
+  return Math.max(0, Math.floor((mainSlotWidth.value - clipW) / 2))
+})
+
+const centerHoleStyle = computed<Record<string, string>>(() => {
+  const holeW = store.layout.gameHoleWidth
+  if (typeof holeW !== 'number' || holeW <= 0) {
+    return { flex: '1 1 0%' } as Record<string, string>
+  }
+  const clipW =
+    mainSlotWidth.value > 0 ? Math.max(1, Math.min(mainSlotWidth.value, holeW)) : holeW
+  return { width: `${clipW}px` } as Record<string, string>
+})
+
+watch(
+  isMacOverlay,
+  (enabled) => {
+    document.documentElement.classList.toggle('mac-overlay', enabled)
+  },
+  { immediate: true },
+)
+
+watch(
+  mainSlotRef,
+  (el) => {
+    mainSlotResizeObserver?.disconnect()
+    mainSlotResizeObserver = null
+    if (!el) {
+      mainSlotWidth.value = 0
+      return
+    }
+    mainSlotWidth.value = el.clientWidth
+    if (typeof ResizeObserver !== 'undefined') {
+      mainSlotResizeObserver = new ResizeObserver(() => {
+        mainSlotWidth.value = el.clientWidth
+      })
+      mainSlotResizeObserver.observe(el)
+    }
+  },
+  { flush: 'post' },
+)
+
 const effectiveRightWidth = computed(() => store.layout.rightWidth)
 const hasTarouHeaderActions = computed(
   () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
@@ -166,6 +224,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.documentElement.classList.remove('mac-overlay')
+  mainSlotResizeObserver?.disconnect()
+  mainSlotResizeObserver = null
   tabResizeObserver?.disconnect()
   tabResizeObserver = null
   store.dispose()
@@ -173,13 +234,37 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full h-full flex flex-col bg-canvas overflow-hidden">
+  <div
+    class="w-full h-full flex flex-col overflow-hidden"
+    :class="isMacOverlay ? 'bg-transparent' : 'bg-canvas'"
+  >
     <!-- Integrated 34px Titlebar Toolbar -->
     <TopToolbar />
 
     <div class="flex-1 min-h-0 flex overflow-hidden">
       <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
-      <main class="relative flex-1 h-full flex items-center justify-center bg-canvas min-w-[320px] p-4">
+      <main
+        ref="mainSlotRef"
+        class="relative flex-1 h-full flex min-w-[320px]"
+        :class="
+          isMacOverlay && !isCenterCovered
+            ? 'bg-transparent'
+            : 'items-center justify-center bg-canvas p-4'
+        "
+      >
+      <template v-if="isMacOverlay && !isCenterCovered">
+        <div
+          v-if="leftGutterPx > 0"
+          class="h-full bg-canvas shrink-0"
+          :style="{ width: `${leftGutterPx}px` }"
+        />
+        <div class="h-full bg-transparent shrink-0" :style="centerHoleStyle" />
+        <div
+          v-if="typeof store.layout.gameHoleWidth === 'number' && store.layout.gameHoleWidth > 0"
+          class="flex-1 h-full bg-canvas"
+        />
+      </template>
+
       <!-- Non-invasive gameLoadError recovery banner -->
       <div
         v-if="store.layout.gameLoadError"

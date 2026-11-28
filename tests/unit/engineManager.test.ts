@@ -6,6 +6,8 @@ import type { ChildProcess } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EngineManager, isUnsupportedWatchStdinStderr } from '@main/engineManager'
 
+const TEST_ENGINE_BIN_NAME = process.platform === 'win32' ? 'GBF_Accelerator.exe' : 'GBF_Accelerator'
+
 const tempDirs: string[] = []
 
 function makeTempDir(prefix: string): string {
@@ -46,7 +48,7 @@ describe('EngineManager', () => {
     const root = makeTempDir('gbf-em-retry-')
     const userDataDir = path.join(root, 'userdata')
     const appRootDir = path.join(root, 'app')
-    const binPath = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
     fs.mkdirSync(path.dirname(binPath), { recursive: true })
     fs.writeFileSync(binPath, 'stub')
 
@@ -93,7 +95,7 @@ describe('EngineManager', () => {
     const root = makeTempDir('gbf-em-err-')
     const userDataDir = path.join(root, 'userdata')
     const appRootDir = path.join(root, 'app')
-    const binPath = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
     fs.mkdirSync(path.dirname(binPath), { recursive: true })
     fs.writeFileSync(binPath, 'stub')
 
@@ -177,7 +179,7 @@ describe('EngineManager', () => {
     const root = makeTempDir('gbf-em-attach-')
     const userDataDir = path.join(root, 'userdata')
     const appRootDir = path.join(root, 'app')
-    const binPath = path.join(appRootDir, 'resources', 'engine', 'GBF_Accelerator.exe')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
     fs.mkdirSync(path.dirname(binPath), { recursive: true })
     fs.writeFileSync(binPath, 'stub')
 

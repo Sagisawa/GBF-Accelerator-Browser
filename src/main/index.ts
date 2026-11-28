@@ -1,10 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, type WebContents } from 'electron'
+import { app, BaseWindow, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  type AppLanguage,
   type DockState,
   type ProfileActionResult,
   type SetProfileDockModeInput,
@@ -13,8 +15,10 @@ import { AppSettingsManager } from './appSettingsManager'
 import {
   APP_DISPLAY_NAME,
   APP_USER_MODEL_ID,
+  applyMacDockIcon,
   ensureWindowsAppUserModelRegistration,
 } from './appIcon'
+import { installMacApplicationMenu } from './appMenu'
 import { BookmarkManager } from './bookmarkManager'
 import { DataManagementService } from './dataManagementService'
 import { EngineManager } from './engineManager'
@@ -385,6 +389,59 @@ function resolveAppVersion(appRootDir: string): string {
   return app.getVersion()
 }
 
+function resolveFocusedOrPrimaryRuntime(): ProfileRuntime | null {
+  const focusedWin = BaseWindow.getFocusedWindow()
+  if (focusedWin && !focusedWin.isDestroyed()) {
+    for (const runtime of runtimes.values()) {
+      if (runtime.getMainWindow() === focusedWin) {
+        return runtime
+      }
+    }
+  }
+  return getPrimaryRuntime()
+}
+
+function syncMacApplicationMenu(language: AppLanguage): void {
+  const dispatchMenuCommand = (
+    cmd: 'back' | 'forward' | 'reload' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleDevTools',
+  ): void => {
+    const focusedWin = BaseWindow.getFocusedWindow()
+    if (focusedWin && !focusedWin.isDestroyed() && focusedWin instanceof BrowserWindow) {
+      for (const runtime of runtimes.values()) {
+        if (runtime.companionWindows.handleFocusedWindowCommand(focusedWin, cmd)) {
+          return
+        }
+      }
+    }
+    const rt = resolveFocusedOrPrimaryRuntime()
+    if (!rt) return
+    if (cmd === 'back') rt.windowManager.goBack()
+    else if (cmd === 'forward') rt.windowManager.goForward()
+    else if (cmd === 'reload') rt.windowManager.reload()
+    else if (cmd === 'zoomIn') {
+      rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor + 0.1)
+    } else if (cmd === 'zoomOut') {
+      rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor - 0.1)
+    } else if (cmd === 'zoomReset') {
+      rt.windowManager.setGameZoomFactor(DEFAULT_GAME_ZOOM_FACTOR)
+    } else if (cmd === 'toggleDevTools') {
+      rt.windowManager.toggleDevTools()
+    }
+  }
+
+  installMacApplicationMenu({
+    appName: APP_DISPLAY_NAME,
+    language,
+    onNavigateBack: () => dispatchMenuCommand('back'),
+    onNavigateForward: () => dispatchMenuCommand('forward'),
+    onReloadGame: () => dispatchMenuCommand('reload'),
+    onZoomIn: () => dispatchMenuCommand('zoomIn'),
+    onZoomOut: () => dispatchMenuCommand('zoomOut'),
+    onZoomReset: () => dispatchMenuCommand('zoomReset'),
+    onToggleDevTools: () => dispatchMenuCommand('toggleDevTools'),
+  })
+}
+
 async function bootstrap(): Promise<void> {
   const cleanFallbackUa = buildCleanChromeUserAgent(app.userAgentFallback)
   if (cleanFallbackUa) {
@@ -421,11 +478,14 @@ async function bootstrap(): Promise<void> {
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
       }
+      bookmarkManager?.syncLanguage()
+      syncMacApplicationMenu(settings.language)
     },
   })
   appSettingsManager.initBossKey()
 
   const initialSettings = appSettingsManager.getSettings()
+  syncMacApplicationMenu(initialSettings.language)
   tarouNotificationOverlay = new TarouNotificationOverlay({
     preloadDir: path.join(__dirname, '../preload'),
     rendererDir: path.join(__dirname, '../renderer'),
@@ -575,12 +635,15 @@ async function shutdown(): Promise<void> {
 if (gotLock) {
   void app.whenReady().then(async () => {
     if (!gotLock) return
+    applyMacDockIcon()
     void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
     await bootstrap()
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0 && !switchingProfile && profileManager) {
+      if (runtimes.size === 0 && !switchingProfile && profileManager) {
         void launchProfileRuntime(profileManager.getDefaultProfile().id)
+      } else if (runtimes.size > 0 && !appSettingsManager?.isBossKeyHidden()) {
+        getPrimaryRuntime()?.focus()
       }
     })
   })
@@ -602,6 +665,8 @@ if (gotLock) {
 
   app.on('window-all-closed', () => {
     if (switchingProfile) return
-    app.quit()
+    if (process.platform !== 'darwin') {
+      app.quit()
+    }
   })
 }

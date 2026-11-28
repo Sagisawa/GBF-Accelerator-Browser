@@ -1,4 +1,4 @@
-import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type GameEntryId } from './types'
+import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type AppLanguage, type GameEntryId } from './types'
 
 export type BookmarkPosition = 'left' | 'right'
 export type BookmarkAlign = 'left' | 'center' | 'right'
@@ -84,23 +84,199 @@ export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   hoverBindEnabled: true,
 }
 
-export const DEFAULT_BOOKMARK_LIST: BookmarkItem[] = [
-  { url: '#mypage', name: '首页', index: 3, parent: 0, background: '#297fc8', keymap: '' },
-  { url: '#coopraid/offer/null/0/1', name: '共斗', index: 4, parent: 0, background: '#ffeb3b', keymap: '' },
-  { url: '#quest/assist/unclaimed', name: '未确认', index: 5, parent: 0, background: '#8dc3dd', keymap: '' },
-  { url: '#quest/assist', name: '副本列表', index: 7, parent: 0, background: '#c96883', keymap: 'Z' },
-  { url: '#quest/assist_entry_id/0', name: '输入房间', index: 8, parent: 0, background: '#297fc8', keymap: '' },
-  { url: '#setting/battle', name: '通知設定', index: 9, parent: 0, background: '#efb983', keymap: '' },
-  { url: '#trial_battle', name: '木桩', index: 10, parent: 0, background: '#eee3c8', keymap: '' },
-  { url: '#arcarum2', name: '塔罗首页', index: 11, parent: 0, background: '#259a80', keymap: '' },
-  { url: '#arcarum3', name: '贤者肉鸽', index: 12, parent: 0, background: '#cddc39', keymap: '' },
-  { url: '#shop/exchange/trajectory', name: '水滴', index: 14, parent: 0, background: '#f1dfe4', keymap: '' },
-  { url: '#quest/assist/history/1/0/0', name: '履歴', index: 15, parent: 0, background: '#c96883', keymap: '' },
-  { url: 'back', name: '后退', index: 17, parent: 0, background: '#ffeb3b', keymap: '' },
-  { url: 'reload', name: '刷新', index: 18, parent: 0, background: '#bb1155', keymap: '' },
-  { url: '#coopraid', name: '房间', index: 19, parent: 0, background: '#297fc8', keymap: '' },
-  { url: '#result/quest/', name: '跳过剧情', index: 20, parent: 0, background: '#ffeb3b', keymap: '' },
+interface DefaultBookmarkPreset {
+  url: string
+  index: number
+  parent: number
+  background: string
+  keymap: string
+  names: Record<AppLanguage, string>
+  aliases?: readonly string[]
+}
+
+const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
+  {
+    url: '#mypage',
+    index: 3,
+    parent: 0,
+    background: '#297fc8',
+    keymap: '',
+    names: { zh: '首页', ja: 'ホーム', en: 'Home' },
+    aliases: ['マイページ'],
+  },
+  {
+    url: '#coopraid/offer/null/0/1',
+    index: 4,
+    parent: 0,
+    background: '#ffeb3b',
+    keymap: '',
+    names: { zh: '共斗', ja: '共闘', en: 'Co-op' },
+  },
+  {
+    url: '#quest/assist/unclaimed',
+    index: 5,
+    parent: 0,
+    background: '#8dc3dd',
+    keymap: '',
+    names: { zh: '未确认', ja: '未確認', en: 'Pending' },
+    aliases: ['Unclaimed'],
+  },
+  {
+    url: '#quest/assist',
+    index: 7,
+    parent: 0,
+    background: '#c96883',
+    keymap: 'Z',
+    names: { zh: '副本列表', ja: '救援', en: 'Raids' },
+    aliases: ['マルチ'],
+  },
+  {
+    url: '#quest/assist_entry_id/0',
+    index: 8,
+    parent: 0,
+    background: '#297fc8',
+    keymap: '',
+    names: { zh: '输入房间', ja: 'ID参戦', en: 'Raid ID' },
+  },
+  {
+    url: '#setting/battle',
+    index: 9,
+    parent: 0,
+    background: '#efb983',
+    keymap: '',
+    names: { zh: '通知设置', ja: '通知設定', en: 'Settings' },
+  },
+  {
+    url: '#trial_battle',
+    index: 10,
+    parent: 0,
+    background: '#eee3c8',
+    keymap: '',
+    names: { zh: '木桩', ja: '木人', en: 'Trial' },
+    aliases: ['トライアル'],
+  },
+  {
+    url: '#arcarum2',
+    index: 11,
+    parent: 0,
+    background: '#259a80',
+    keymap: '',
+    names: { zh: '塔罗首页', ja: '転世', en: 'Arcarum' },
+    aliases: ['アーカルム'],
+  },
+  {
+    url: '#arcarum3',
+    index: 12,
+    parent: 0,
+    background: '#cddc39',
+    keymap: '',
+    names: { zh: '贤者肉鸽', ja: '砂箱', en: 'Sandbox' },
+  },
+  {
+    url: '#shop/exchange/trajectory',
+    index: 14,
+    parent: 0,
+    background: '#f1dfe4',
+    keymap: '',
+    names: { zh: '水滴', ja: '軌跡の雫', en: 'Drops' },
+  },
+  {
+    url: '#quest/assist/history/1/0/0',
+    index: 15,
+    parent: 0,
+    background: '#c96883',
+    keymap: '',
+    names: { zh: '履历', ja: '履歴', en: 'History' },
+  },
+  {
+    url: 'back',
+    index: 17,
+    parent: 0,
+    background: '#ffeb3b',
+    keymap: '',
+    names: { zh: '后退', ja: '戻る', en: 'Back' },
+  },
+  {
+    url: 'reload',
+    index: 18,
+    parent: 0,
+    background: '#bb1155',
+    keymap: '',
+    names: { zh: '刷新', ja: 'リロード', en: 'Reload' },
+    aliases: ['更新'],
+  },
+  {
+    url: '#coopraid',
+    index: 19,
+    parent: 0,
+    background: '#297fc8',
+    keymap: '',
+    names: { zh: '房间', ja: 'ルーム', en: 'Room' },
+  },
+  {
+    url: '#result/quest/',
+    index: 20,
+    parent: 0,
+    background: '#ffeb3b',
+    keymap: '',
+    names: { zh: '跳过剧情', ja: 'スキップ', en: 'Skip' },
+  },
 ]
+
+const PRESET_LOOKUP_BY_URL = new Map<
+  string,
+  { names: Record<AppLanguage, string>; knownNames: Set<string> }
+>(
+  DEFAULT_BOOKMARK_PRESETS.map((preset) => [
+    preset.url,
+    {
+      names: preset.names,
+      knownNames: new Set([
+        preset.names.zh,
+        preset.names.ja,
+        preset.names.en,
+        ...(preset.aliases ?? []),
+      ]),
+    },
+  ]),
+)
+
+export function getDefaultBookmarkList(language: AppLanguage = 'zh'): BookmarkItem[] {
+  return DEFAULT_BOOKMARK_PRESETS.map((preset) => ({
+    url: preset.url,
+    name: preset.names[language] ?? preset.names.zh,
+    index: preset.index,
+    parent: preset.parent,
+    background: preset.background,
+    keymap: preset.keymap,
+  }))
+}
+
+/**
+ * Translates preset bookmarks whose names still match any built-in default
+ * language entry, while leaving user-renamed or custom bookmarks untouched.
+ */
+export function localizeDefaultBookmarks(
+  list: readonly BookmarkItem[],
+  language: AppLanguage,
+): { list: BookmarkItem[]; changed: boolean } {
+  let changed = false
+  const nextList = list.map((item) => {
+    const preset = PRESET_LOOKUP_BY_URL.get(item.url)
+    if (!preset || !preset.knownNames.has(item.name)) {
+      return { ...item }
+    }
+    const targetName = preset.names[language] ?? preset.names.zh
+    if (targetName === item.name) {
+      return { ...item }
+    }
+    changed = true
+    return { ...item, name: targetName }
+  })
+  return { list: nextList, changed }
+}
+
+export const DEFAULT_BOOKMARK_LIST: BookmarkItem[] = getDefaultBookmarkList('zh')
 
 export const SPECIAL_BOOKMARK_URLS = new Set([
   'reload',
@@ -348,7 +524,7 @@ export function sanitizeBookmarkConfig(
 
 export function sanitizeBookmarkState(
   raw: unknown,
-  options?: { fallbackToDefaultsOnEmpty?: boolean; warnings?: string[] },
+  options?: { fallbackToDefaultsOnEmpty?: boolean; warnings?: string[]; language?: AppLanguage },
 ): BookmarkState {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const rawList = Array.isArray(src.list)
@@ -367,7 +543,7 @@ export function sanitizeBookmarkState(
 
   const finalList =
     rawList === null || (options?.fallbackToDefaultsOnEmpty && list.length === 0)
-      ? DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item }))
+      ? getDefaultBookmarkList(options?.language ?? 'zh')
       : sortBookmarkList(list)
 
   const config = sanitizeBookmarkConfig(src.config, options?.warnings)

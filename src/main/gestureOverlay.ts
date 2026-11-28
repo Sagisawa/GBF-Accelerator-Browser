@@ -1,4 +1,4 @@
-import type { BrowserWindow, Rectangle } from 'electron'
+import type { BaseWindow, Rectangle } from 'electron'
 import type { GestureOverlayFrame } from '@shared/gestures'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
@@ -29,7 +29,7 @@ export class GestureOverlay {
     })
   }
 
-  init(parent: BrowserWindow): void {
+  init(parent: BaseWindow): void {
     this.host.init(parent)
   }
 

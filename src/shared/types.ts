@@ -168,6 +168,9 @@ export interface LayoutState {
   skipRaidAnimCss: boolean
   gameZoomFactor: number
   alwaysOnTop: boolean
+  isFullScreen?: boolean
+  gameHoleWidth?: number | null
+  isDragging?: boolean
   gameEntry: GameEntryId
   profileId: string
   profileName: string
@@ -362,6 +365,7 @@ export interface AppMeta {
   version: string
   repoSlug: string
   repoUrl: string
+  platform?: NodeJS.Platform
 }
 
 export interface OpenCompanionInput {

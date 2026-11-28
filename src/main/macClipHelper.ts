@@ -1,0 +1,191 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { BaseWindow, Rectangle } from 'electron'
+
+interface MacClipNativeModule {
+  listSubviewPointers(windowHandle: Buffer): string[]
+  wrapAddedSubview(
+    windowHandle: Buffer,
+    beforePointers: string[],
+    clipKey: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    visible: boolean,
+    isHole?: boolean,
+  ): boolean
+  updateClipContainer(
+    windowHandle: Buffer,
+    clipKey: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    visible: boolean,
+  ): boolean
+  removeClipContainer(windowHandle: Buffer, clipKey: string): boolean
+  setWindowAcceptsMouseMoved?: (windowHandle: Buffer, accepts: boolean) => boolean
+  startMouseMoveMonitor?: (callback: () => void) => boolean
+  stopMouseMoveMonitor?: () => boolean
+}
+
+let cachedAddon: MacClipNativeModule | null | undefined
+
+function resolveMacClipAddonPath(): string | null {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'native', 'mac_clip.node'),
+    path.join(process.cwd(), 'resources', 'native', 'mac_clip.node'),
+    path.resolve(__dirname, '../../resources/native/mac_clip.node'),
+  ]
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) {
+      return p
+    }
+  }
+  return null
+}
+
+function loadMacClipAddon(): MacClipNativeModule | null {
+  if (process.platform !== 'darwin' || !process.versions.electron) return null
+  if (cachedAddon !== undefined) return cachedAddon
+  const addonPath = resolveMacClipAddonPath()
+  if (!addonPath) {
+    cachedAddon = null
+    return null
+  }
+  try {
+    const mod = { exports: {} as MacClipNativeModule }
+    process.dlopen(mod, addonPath)
+    if (
+      typeof mod.exports.listSubviewPointers === 'function' &&
+      typeof mod.exports.wrapAddedSubview === 'function' &&
+      typeof mod.exports.updateClipContainer === 'function' &&
+      typeof mod.exports.removeClipContainer === 'function'
+    ) {
+      cachedAddon = mod.exports
+      return cachedAddon
+    }
+  } catch (err) {
+    console.warn('[MacViewClipper] Failed to load mac_clip.node:', err)
+  }
+  cachedAddon = null
+  return null
+}
+
+/**
+ * Enforces hardware compositor + hitTest clipping for oversized child WebContentsView
+ * (`gameView`) on macOS, where Electron's `View` leaves NSView `clipsToBounds` /
+ * CALayer `masksToBounds` disabled by default.
+ */
+export class MacViewClipper {
+  private readonly clipKey: string
+  private readonly isHole: boolean
+  private beforePointers: string[] | null = null
+  private wrapped = false
+
+  constructor(clipKey: string, options?: { isHole?: boolean }) {
+    this.clipKey = clipKey
+    this.isHole = Boolean(options?.isHole)
+  }
+
+  captureBeforeMount(win: BaseWindow | null): void {
+    if (process.platform !== 'darwin' || !win || win.isDestroyed()) return
+    const addon = loadMacClipAddon()
+    if (!addon) return
+    this.wrapped = false
+    this.beforePointers = addon.listSubviewPointers(win.getNativeWindowHandle())
+  }
+
+  sync(win: BaseWindow | null, bounds: Rectangle | null, visible: boolean): void {
+    if (process.platform !== 'darwin' || !win || win.isDestroyed() || !bounds) return
+    const addon = loadMacClipAddon()
+    if (!addon) return
+    const handle = win.getNativeWindowHandle()
+    if (!this.wrapped && this.beforePointers) {
+      this.wrapped = addon.wrapAddedSubview(
+        handle,
+        this.beforePointers,
+        this.clipKey,
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        visible,
+        this.isHole,
+      )
+      if (this.wrapped) {
+        this.beforePointers = null
+      }
+      return
+    }
+    if (this.wrapped) {
+      const ok = addon.updateClipContainer(
+        handle,
+        this.clipKey,
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        visible,
+      )
+      if (!ok) {
+        this.wrapped = false
+      }
+    }
+  }
+
+  reset(win: BaseWindow | null): void {
+    this.beforePointers = null
+    if (process.platform !== 'darwin' || !this.wrapped) {
+      this.wrapped = false
+      return
+    }
+    this.wrapped = false
+    if (!win || win.isDestroyed()) return
+    const addon = loadMacClipAddon()
+    addon?.removeClipContainer(win.getNativeWindowHandle(), this.clipKey)
+  }
+}
+
+const mouseMoveListeners = new Set<() => void>()
+let mouseMoveMonitorActive = false
+
+export function setMacWindowAcceptsMouseMoved(win: BaseWindow | null, accepts: boolean): void {
+  if (
+    process.platform !== 'darwin' ||
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function'
+  ) {
+    return
+  }
+  const addon = loadMacClipAddon()
+  addon?.setWindowAcceptsMouseMoved?.(win.getNativeWindowHandle(), accepts)
+}
+
+export function registerMacMouseMoveListener(listener: () => void): () => void {
+  if (process.platform !== 'darwin') {
+    return () => {}
+  }
+  mouseMoveListeners.add(listener)
+  const addon = loadMacClipAddon()
+  if (!mouseMoveMonitorActive && addon?.startMouseMoveMonitor) {
+    mouseMoveMonitorActive = addon.startMouseMoveMonitor(() => {
+      for (const cb of Array.from(mouseMoveListeners)) {
+        try {
+          cb()
+        } catch {
+          // Ignore listener failure
+        }
+      }
+    })
+  }
+  return () => {
+    mouseMoveListeners.delete(listener)
+    if (mouseMoveListeners.size === 0 && mouseMoveMonitorActive) {
+      mouseMoveMonitorActive = false
+      addon?.stopMouseMoveMonitor?.()
+    }
+  }
+}

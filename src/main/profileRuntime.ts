@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import type { BrowserWindow, WebContents } from 'electron'
+import type { BaseWindow, WebContents } from 'electron'
 import type { GameEntryId, ProfileInfo } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
@@ -216,6 +216,9 @@ export class ProfileRuntime {
     this.windowManager.setOnShouldSuppressContextMenu(() =>
       this.gestureManager.shouldSuppressContextMenu(this.profileId),
     )
+    this.windowManager.setOnDeferContextMenu((showMenu) =>
+      this.gestureManager.deferContextMenuIfTracking(showMenu, this.profileId),
+    )
     this.windowManager.setOnGestureCancel(() =>
       this.gestureManager.cancelActiveGesture(this.profileId),
     )
@@ -349,7 +352,7 @@ export class ProfileRuntime {
     return status
   }
 
-  getMainWindow(): BrowserWindow | null {
+  getMainWindow(): BaseWindow | null {
     return this.windowManager.getMainWindow()
   }
 
@@ -404,9 +407,9 @@ export class ProfileRuntime {
   }
 
   sendToMainWindow(channel: string, payload: unknown): void {
-    const win = this.windowManager.getMainWindow()
-    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
-      win.webContents.send(channel, payload)
+    const wc = this.windowManager.getShellWebContents()
+    if (wc && !wc.isDestroyed()) {
+      wc.send(channel, payload)
     }
   }
 
