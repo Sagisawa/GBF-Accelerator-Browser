@@ -19,6 +19,7 @@ import {
   ensureWindowsAppUserModelRegistration,
 } from './appIcon'
 import { installMacApplicationMenu } from './appMenu'
+import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
 import { DataManagementService } from './dataManagementService'
 import { EngineManager } from './engineManager'
@@ -65,6 +66,7 @@ let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
 let tarouNotificationOverlay: TarouNotificationOverlay | null = null
 let updaterManager: UpdaterManager | null = null
+let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
@@ -479,6 +481,7 @@ async function bootstrap(): Promise<void> {
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
       }
+      backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
       bookmarkManager?.syncLanguage()
       syncMacApplicationMenu(settings.language)
     },
@@ -486,6 +489,8 @@ async function bootstrap(): Promise<void> {
   appSettingsManager.initBossKey()
 
   const initialSettings = appSettingsManager.getSettings()
+  backgroundPowerBlocker = new BackgroundPowerBlocker()
+  backgroundPowerBlocker.sync(initialSettings.keepRunningInBackground)
   syncMacApplicationMenu(initialSettings.language)
   tarouNotificationOverlay = new TarouNotificationOverlay({
     preloadDir: path.join(__dirname, '../preload'),
@@ -625,6 +630,8 @@ async function shutdown(): Promise<void> {
   tarouNotificationOverlay = null
   updaterManager?.dispose()
   updaterManager = null
+  backgroundPowerBlocker?.dispose()
+  backgroundPowerBlocker = null
 
   if (engineManager) {
     await engineManager.stop()
@@ -650,6 +657,8 @@ if (gotLock) {
   })
 
   app.on('will-quit', () => {
+    backgroundPowerBlocker?.dispose()
+    backgroundPowerBlocker = null
     appSettingsManager?.dispose()
     bookmarkManager?.dispose()
     gestureManager?.dispose()

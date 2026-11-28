@@ -42,6 +42,7 @@ export interface BridgeHostAdapter {
   playAudioInExtension(audioUrl: string, volume?: number): void
   getDockManager?(): WindowDockManager | null
   getLanguage?(): AppLanguage
+  getKeepRunningInBackground?(): boolean
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
   onNotification?(payload: { title: string; message: string }): void
@@ -372,6 +373,15 @@ export class ExtensionHostBridge {
     for (const entry of this.popupWindows.values()) {
       if (!entry.win.isDestroyed()) {
         entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
+      }
+    }
+  }
+
+  setKeepRunningInBackground(enabled: boolean): void {
+    const allowThrottling = !Boolean(enabled)
+    for (const entry of this.popupWindows.values()) {
+      if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+        entry.win.webContents.setBackgroundThrottling(allowThrottling)
       }
     }
   }
@@ -1434,6 +1444,7 @@ export class ExtensionHostBridge {
             height: reqHeight,
           }
 
+    const keepRunningInBackground = this.adapter.getKeepRunningInBackground?.() ?? true
     const iconPath = resolveAppIconPath()
     const win = new BrowserWindow({
       width: initialBounds.width,
@@ -1449,12 +1460,14 @@ export class ExtensionHostBridge {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: !keepRunningInBackground,
       },
     })
 
     if (parentAlwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
     }
+    win.webContents.setBackgroundThrottling(!keepRunningInBackground)
     win.webContents.setAudioMuted(!this.tarouSoundEnabled)
     attachTarouSidePanelNormalization(win.webContents)
 

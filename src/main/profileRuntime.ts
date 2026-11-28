@@ -139,6 +139,7 @@ export class ProfileRuntime {
       onWindowPanelOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
       playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
+      getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
       onContextMenuItemsChanged: (items) => {
         this.windowManager.setTarouContextMenuItems(items)
@@ -380,6 +381,7 @@ export class ProfileRuntime {
   syncKeepRunningInBackground(enabled: boolean): void {
     this.windowManager.setKeepRunningInBackground(enabled)
     this.companionWindows.setKeepRunningInBackground(enabled)
+    this.extensionBridge.setKeepRunningInBackground(enabled)
   }
 
   updateProfileInfo(

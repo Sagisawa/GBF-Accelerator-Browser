@@ -1079,9 +1079,11 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: !this.keepRunningInBackground,
       },
     })
     panelView.setBackgroundColor('#0f1623')
+    panelView.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
     panelView.webContents.setAudioMuted(this.isMuted || !this.tarouSoundEnabled)
     attachTarouSidePanelNormalization(panelView.webContents)
     this.mainWindow.contentView.addChildView(panelView)
@@ -1112,6 +1114,7 @@ export class WindowManager {
 
     panelView.webContents.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
+      childWin.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
       this.trackPopupWindow(childWin)
     })
 
@@ -1256,6 +1259,10 @@ export class WindowManager {
     const wc = this.getAliveGameWebContents()
     if (wc) {
       wc.setBackgroundThrottling(allowThrottling)
+    }
+    const sideWc = this.getTarouSidePanelWebContents()
+    if (sideWc) {
+      sideWc.setBackgroundThrottling(allowThrottling)
     }
     for (const popup of this.popupWindows.keys()) {
       if (!popup.isDestroyed() && !popup.webContents.isDestroyed()) {
@@ -1801,9 +1808,11 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        backgroundThrottling: !this.keepRunningInBackground,
       },
     })
     popup.setMenuBarVisibility(false)
+    popup.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
     this.trackPopupWindow(popup)
     this.configureWindowOpenHandler(popup.webContents)
     void popup.loadURL(url)
