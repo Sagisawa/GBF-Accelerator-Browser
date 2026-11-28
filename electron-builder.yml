@@ -2,6 +2,11 @@ appId: com.sagisawa.gbf-accelerator-browser
 productName: GBF Accelerator Browser
 copyright: Copyright © 2026 GBF Accelerator Browser
 
+publish:
+  provider: github
+  owner: Sagisawa
+  repo: GBF-Accelerator-Browser
+
 directories:
   output: release
   buildResources: build

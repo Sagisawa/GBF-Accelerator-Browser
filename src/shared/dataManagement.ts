@@ -70,6 +70,7 @@ export interface BrowserConfigBundle {
     theme: AppTheme
     language: AppLanguage
     bossKey: BossKeyConfig
+    autoCheckUpdates?: boolean
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

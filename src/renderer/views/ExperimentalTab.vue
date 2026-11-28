@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   Database,
   Download,
+  ExternalLink,
   FlaskConical,
   Github,
   Keyboard,
@@ -11,6 +12,7 @@ import {
   Palette,
   Pin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -62,6 +64,12 @@ const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: str
 ])
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
+const updateBusy = computed(
+  () => store.updateState.phase === 'checking' || store.updateState.phase === 'downloading',
+)
+const updateProgressPercent = computed(() =>
+  Math.max(0, Math.min(100, Math.round(store.updateState.progress?.percent ?? 0))),
+)
 const recordingBossKey = ref(false)
 const bossKeyHint = ref<string | null>(null)
 const BOSS_KEY_PRESETS = ['Alt+Q', 'Ctrl+Shift+H', 'F9']
@@ -293,6 +301,201 @@ async function handleConfirmClearAllData(): Promise<void> {
         </p>
       </div>
     </div>
+
+    <!-- Software Updates Card -->
+    <UiCard>
+      <UiCardHeader :title="t('settings.update.title')">
+        <template #icon><RefreshCw class="w-4 h-4 text-sys-blue" /></template>
+        <template #badge>
+          <UiBadge v-if="store.updateState.phase === 'available'" variant="blue">
+            {{ t('settings.update.badgeAvailable') }}
+          </UiBadge>
+          <UiBadge v-else-if="store.updateState.phase === 'downloading'" variant="blue" mono>
+            {{ t('settings.update.badgeDownloading') }} {{ updateProgressPercent }}%
+          </UiBadge>
+          <UiBadge v-else-if="store.updateState.phase === 'downloaded'" variant="green">
+            {{ t('settings.update.badgeReady') }}
+          </UiBadge>
+          <UiBadge v-else-if="store.updateState.phase === 'not-available'" variant="neutral">
+            {{ t('settings.update.badgeUpToDate') }}
+          </UiBadge>
+        </template>
+        <template #actions>
+          <UiButton
+            size="xs"
+            variant="desktop"
+            :disabled="updateBusy"
+            @click="store.checkForUpdates()"
+          >
+            <template #icon>
+              <RefreshCw
+                class="w-3 h-3 text-sys-blue"
+                :class="store.updateState.phase === 'checking' ? 'animate-spin' : ''"
+              />
+            </template>
+            {{
+              store.updateState.phase === 'checking'
+                ? t('settings.update.checkingBtn')
+                : t('settings.update.checkBtn')
+            }}
+          </UiButton>
+        </template>
+      </UiCardHeader>
+
+      <div class="flex flex-col gap-2.5 text-[12px]">
+        <UiSettingRow
+          :label="t('settings.update.autoCheckLabel')"
+          :model-value="store.appSettings.autoCheckUpdates"
+          @update:model-value="store.setAutoCheckUpdates($event)"
+        />
+        <p class="text-[11px] text-label-tertiary leading-snug">
+          {{ t('settings.update.autoCheckHint') }}
+        </p>
+
+        <div
+          v-if="store.appSettings.ignoredUpdateVersion"
+          class="text-[11px] text-label-tertiary truncate"
+        >
+          {{
+            t('settings.update.skippedNote', {
+              version: store.appSettings.ignoredUpdateVersion,
+            })
+          }}
+        </div>
+
+        <UiInsetPanel
+          v-if="store.updateState.phase !== 'idle'"
+          :tone="
+            store.updateState.phase === 'error'
+              ? 'rose'
+              : store.updateState.phase === 'downloaded'
+                ? 'emerald'
+                : store.updateState.phase === 'available' ||
+                    store.updateState.phase === 'downloading'
+                  ? 'sky'
+                  : 'neutral'
+          "
+          class="flex flex-col gap-2 text-[12px]"
+        >
+          <div class="font-medium leading-snug">
+            <template v-if="store.updateState.phase === 'checking'">
+              {{ t('settings.update.statusChecking') }}
+            </template>
+            <template v-else-if="store.updateState.phase === 'not-available'">
+              {{ t('settings.update.statusUpToDate') }}
+            </template>
+            <template v-else-if="store.updateState.phase === 'available'">
+              {{
+                t('settings.update.statusAvailable', {
+                  version: store.updateState.availableVersion ?? '',
+                })
+              }}
+            </template>
+            <template v-else-if="store.updateState.phase === 'downloading'">
+              {{
+                t('settings.update.statusDownloading', {
+                  version: store.updateState.availableVersion ?? '',
+                  percent: updateProgressPercent,
+                })
+              }}
+            </template>
+            <template v-else-if="store.updateState.phase === 'downloaded'">
+              {{
+                t('settings.update.statusDownloaded', {
+                  version: store.updateState.availableVersion ?? '',
+                })
+              }}
+            </template>
+            <template v-else-if="store.updateState.phase === 'error'">
+              {{
+                t('settings.update.statusError', {
+                  error: store.updateState.error || t('common.unknownError'),
+                })
+              }}
+            </template>
+          </div>
+
+          <div
+            v-if="store.updateState.phase === 'downloading'"
+            class="w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden"
+          >
+            <div
+              class="h-full bg-sky-500 transition-[width] duration-200"
+              :style="{ width: `${updateProgressPercent}%` }"
+            />
+          </div>
+
+          <div
+            v-if="
+              (store.updateState.phase === 'available' ||
+                store.updateState.phase === 'downloaded') &&
+              store.updateState.releaseNotes
+            "
+            class="text-[11px] opacity-85 whitespace-pre-wrap max-h-24 overflow-y-auto leading-relaxed"
+          >
+            {{ store.updateState.releaseNotes }}
+          </div>
+
+          <p
+            v-if="store.updateState.phase === 'available' && !store.updateState.canAutoInstall"
+            class="text-[11px] opacity-85 leading-snug"
+          >
+            {{
+              store.updateState.isPackaged
+                ? t('settings.update.portableHint')
+                : t('settings.update.devModeHint')
+            }}
+          </p>
+
+          <div
+            v-if="store.updateState.phase === 'available'"
+            class="flex flex-wrap items-center justify-end gap-1.5 pt-0.5"
+          >
+            <UiButton
+              size="xs"
+              variant="desktop"
+              @click="store.skipUpdateVersion(store.updateState.availableVersion)"
+            >
+              {{ t('settings.update.skipVersionBtn') }}
+            </UiButton>
+            <UiButton size="xs" variant="desktop" @click="store.dismissUpdate()">
+              {{ t('settings.update.notNowBtn') }}
+            </UiButton>
+            <UiButton
+              v-if="store.updateState.canAutoInstall"
+              size="xs"
+              variant="primary"
+              @click="store.downloadUpdate()"
+            >
+              <template #icon><Download class="w-3 h-3" /></template>
+              {{ t('settings.update.downloadBtn') }}
+            </UiButton>
+            <UiButton
+              v-else
+              size="xs"
+              variant="primary"
+              @click="store.openUpdateDownloadPage()"
+            >
+              <template #icon><ExternalLink class="w-3 h-3" /></template>
+              {{ t('settings.update.openDownloadPageBtn') }}
+            </UiButton>
+          </div>
+
+          <div
+            v-else-if="store.updateState.phase === 'downloaded'"
+            class="flex flex-wrap items-center justify-end gap-1.5 pt-0.5"
+          >
+            <UiButton size="xs" variant="desktop" @click="store.dismissUpdate()">
+              {{ t('settings.update.notNowBtn') }}
+            </UiButton>
+            <UiButton size="xs" variant="primary" @click="store.installUpdate()">
+              <template #icon><RotateCcw class="w-3 h-3" /></template>
+              {{ t('settings.update.installNowBtn') }}
+            </UiButton>
+          </div>
+        </UiInsetPanel>
+      </div>
+    </UiCard>
 
     <!-- Appearance Theme & Language Card -->
     <UiCard>

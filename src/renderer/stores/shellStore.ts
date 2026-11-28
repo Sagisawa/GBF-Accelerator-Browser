@@ -36,6 +36,7 @@ import {
   type SetProfileGameEntryInput,
   type TarouHostStatus,
   type TarouViewTarget,
+  type UpdateStatusState,
   type WindowDockSide,
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
@@ -230,6 +231,20 @@ export const useShellStore = defineStore('shell', () => {
   })
   const appSettingsLoaded = ref(false)
 
+  const updateState = ref<UpdateStatusState>({
+    phase: 'idle',
+    currentVersion: '0.1.0',
+    availableVersion: null,
+    releaseDate: null,
+    releaseNotes: null,
+    progress: null,
+    canAutoInstall: false,
+    isPackaged: false,
+    dismissed: false,
+    lastCheckedAt: null,
+    error: null,
+  })
+
   const profiles = ref<ProfileInfo[]>([])
   const dockState = ref<DockState>({
     ...DEFAULT_DOCK_STATE,
@@ -315,6 +330,7 @@ export const useShellStore = defineStore('shell', () => {
       nextProfiles,
       nextDockState,
       nextFloatingBallState,
+      nextUpdateState,
     ] = await Promise.all([
       api.getEngineInfo(),
       api.getManagedProxyState(),
@@ -326,6 +342,7 @@ export const useShellStore = defineStore('shell', () => {
       api.listProfiles(),
       api.getDockState(),
       api.getFloatingBallState(),
+      api.getUpdateState(),
     ])
     engineInfo.value = info
     managedProxyState.value = nextManagedProxy
@@ -340,6 +357,7 @@ export const useShellStore = defineStore('shell', () => {
     profiles.value = nextProfiles
     dockState.value = nextDockState
     floatingBallState.value = nextFloatingBallState
+    updateState.value = nextUpdateState
   }
 
   async function init(): Promise<void> {
@@ -398,6 +416,9 @@ export const useShellStore = defineStore('shell', () => {
         applyDomLanguage(nextSettings.language)
         appSettingsLoaded.value = true
         flushPendingSse()
+      }),
+      api.onUpdateStateChanged((nextUpdate) => {
+        updateState.value = nextUpdate
       }),
       api.onProfileListChanged((nextList) => {
         profiles.value = nextList
@@ -850,6 +871,51 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setAutoCheckUpdates(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setAutoCheckUpdates(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
+  async function checkForUpdates(): Promise<UpdateStatusState> {
+    const next = await window.gbfShell.checkForUpdates()
+    updateState.value = next
+    return next
+  }
+
+  async function downloadUpdate(): Promise<UpdateStatusState> {
+    const next = await window.gbfShell.downloadUpdate()
+    updateState.value = next
+    return next
+  }
+
+  async function installUpdate(): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.installUpdate()
+  }
+
+  async function dismissUpdate(): Promise<UpdateStatusState> {
+    const next = await window.gbfShell.dismissUpdate()
+    updateState.value = next
+    return next
+  }
+
+  async function skipUpdateVersion(version?: string | null): Promise<UpdateStatusState> {
+    const next = await window.gbfShell.skipUpdateVersion(version)
+    updateState.value = next
+    return next
+  }
+
+  async function openUpdateDownloadPage(): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.openUpdateDownloadPage()
+  }
+
+  async function openUpdateSettingsPanel(): Promise<void> {
+    if (layout.value.rightCollapsed) {
+      await toggleRightCollapse()
+    }
+    await setActiveTab('experimental')
+  }
+
   async function refreshProfiles(): Promise<ProfileInfo[]> {
     const next = await window.gbfShell.listProfiles()
     profiles.value = next
@@ -1163,6 +1229,7 @@ export const useShellStore = defineStore('shell', () => {
     appMeta,
     appSettings,
     appSettingsLoaded,
+    updateState,
     profiles,
     dockState,
     gestureConfig,
@@ -1219,6 +1286,14 @@ export const useShellStore = defineStore('shell', () => {
     openEngineConsole,
     openAppRepo,
     updateBossKey,
+    setAutoCheckUpdates,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
+    dismissUpdate,
+    skipUpdateVersion,
+    openUpdateDownloadPage,
+    openUpdateSettingsPanel,
     refreshProfiles,
     createProfile,
     renameProfile,

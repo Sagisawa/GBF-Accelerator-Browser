@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -21,12 +22,24 @@ import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
+import { resolvePortableUserDataDir } from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import { UpdaterManager } from './updaterManager'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
+}
+
+const portableDataDir = resolvePortableUserDataDir({
+  isPackaged: app.isPackaged,
+  platform: process.platform,
+  execPath: process.execPath,
+})
+if (portableDataDir) {
+  app.setPath('userData', portableDataDir)
+  app.setPath('sessionData', portableDataDir)
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
@@ -47,6 +60,7 @@ let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
 let tarouNotificationOverlay: TarouNotificationOverlay | null = null
+let updaterManager: UpdaterManager | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
@@ -357,6 +371,20 @@ function setProfileDockMode(
   return getEffectiveDockState(senderRuntime) ?? state
 }
 
+function resolveAppVersion(appRootDir: string): string {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(appRootDir, 'package.json'), 'utf8')) as {
+      version?: unknown
+    }
+    if (typeof raw.version === 'string' && raw.version.trim()) {
+      return raw.version.trim()
+    }
+  } catch {
+    // Fallback to Electron app version
+  }
+  return app.getVersion()
+}
+
 async function bootstrap(): Promise<void> {
   const cleanFallbackUa = buildCleanChromeUserAgent(app.userAgentFallback)
   if (cleanFallbackUa) {
@@ -462,6 +490,26 @@ async function bootstrap(): Promise<void> {
     },
   })
 
+  updaterManager = new UpdaterManager({
+    currentVersion: resolveAppVersion(appRootDir),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    execPath: process.execPath,
+    getAutoCheckUpdates: () => appSettingsManager?.getSettings().autoCheckUpdates ?? true,
+    getIgnoredVersion: () => appSettingsManager?.getSettings().ignoredUpdateVersion ?? null,
+    setIgnoredVersion: (version) => {
+      appSettingsManager?.setIgnoredUpdateVersion(version)
+    },
+    getLanguage,
+    getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    onStateChanged: (state) => {
+      broadcastToAllShells(IPC_CHANNELS.UPDATE_STATE_CHANGED, state)
+    },
+    onBeforeInstallShutdown: async () => {
+      await shutdown()
+    },
+  })
+
   ipcBridge = new IpcBridge({
     engineManager,
     managedProxyManager,
@@ -471,6 +519,7 @@ async function bootstrap(): Promise<void> {
     gestureManager,
     dataManagementService,
     tarouNotificationOverlay,
+    updaterManager,
     coordinator,
   })
   ipcBridge.registerHandlers()
@@ -478,6 +527,7 @@ async function bootstrap(): Promise<void> {
 
   const defaultProfile = profileManager.getDefaultProfile()
   await launchProfileRuntime(defaultProfile.id)
+  updaterManager.scheduleStartupCheck()
 
   app.on('browser-window-focus', () => {
     void managedProxyManager?.syncIfNeeded().catch(() => {})
@@ -512,6 +562,8 @@ async function shutdown(): Promise<void> {
   gestureManager = null
   tarouNotificationOverlay?.dispose()
   tarouNotificationOverlay = null
+  updaterManager?.dispose()
+  updaterManager = null
 
   if (engineManager) {
     await engineManager.stop()

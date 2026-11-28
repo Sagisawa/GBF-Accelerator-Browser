@@ -52,6 +52,7 @@ import type { ManagedProxyManager } from './managedProxyManager'
 import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import type { UpdaterManager } from './updaterManager'
 
 export interface RuntimeCoordinator {
   getPrimaryRuntime: () => ProfileRuntime | null
@@ -89,6 +90,7 @@ export class IpcBridge {
   private readonly gestureManager: GestureManager
   private readonly dataManagementService: DataManagementService | null
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
+  private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
@@ -106,6 +108,7 @@ export class IpcBridge {
     gestureManager: GestureManager
     dataManagementService?: DataManagementService | null
     tarouNotificationOverlay?: TarouNotificationOverlay | null
+    updaterManager?: UpdaterManager | null
     coordinator: RuntimeCoordinator
   }) {
     this.engineManager = deps.engineManager
@@ -116,6 +119,7 @@ export class IpcBridge {
     this.gestureManager = deps.gestureManager
     this.dataManagementService = deps.dataManagementService ?? null
     this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
+    this.updaterManager = deps.updaterManager ?? null
     this.coordinator = deps.coordinator
     this.profileManager.setGetLanguage?.(() => this.appSettingsManager.getSettings().language)
   }
@@ -526,6 +530,51 @@ export class IpcBridge {
     })
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
+    )
+    ipcMain.handle(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, (_event, enabled: boolean) =>
+      this.appSettingsManager.setAutoCheckUpdates(Boolean(enabled)),
+    )
+
+    // App Auto-Updater
+    const fallbackUpdateState = () => ({
+      phase: 'idle' as const,
+      currentVersion: this.readAppVersion(),
+      availableVersion: null,
+      releaseDate: null,
+      releaseNotes: null,
+      progress: null,
+      canAutoInstall: false,
+      isPackaged: app.isPackaged,
+      dismissed: false,
+      lastCheckedAt: null,
+      error: null,
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () =>
+      this.updaterManager ? this.updaterManager.getState() : fallbackUpdateState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () =>
+      this.updaterManager
+        ? this.updaterManager.checkForUpdates({ manual: true })
+        : fallbackUpdateState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () =>
+      this.updaterManager ? this.updaterManager.downloadUpdate() : fallbackUpdateState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () =>
+      this.updaterManager
+        ? this.updaterManager.installUpdate()
+        : { ok: false, error: 'UpdaterManager unavailable' },
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_DISMISS, () =>
+      this.updaterManager ? this.updaterManager.dismissUpdate() : fallbackUpdateState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_SKIP_VERSION, (_event, version?: string | null) =>
+      this.updaterManager ? this.updaterManager.skipVersion(version) : fallbackUpdateState(),
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE, () =>
+      this.updaterManager
+        ? this.updaterManager.openDownloadPage()
+        : { ok: false, error: 'UpdaterManager unavailable' },
     )
 
     // Multi-Profile Management

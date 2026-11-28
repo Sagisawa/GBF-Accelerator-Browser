@@ -24,6 +24,11 @@
 - **严禁多余“防检测”补丁**: 禁止 Hook `navigator.webdriver`、`plugins`、Canvas/WebGL/Audio 指纹、`Function.prototype.toString`，禁止在浏览器层改写 TLS/Header 顺序或注入人工操作延迟（保持原生 Chromium 最干净），禁止重复实现 Tarou 已有功能。
 - **表述红线**: 严禁宣称“100% 不封号”、“绝对不可检测”或营销夸张词；严格区分 `Implemented` / `Automated Verified` / `Live Verified`，不编造未实测结果。
 
+## 打包、数据目录与自动更新
+- **Windows 分发与数据目录分流**: `electron-builder.yml` 同时产出 NSIS `Setup.exe` 与便携 `.zip`。`portableUserData.ts` 仅在 Windows 打包态、程序目录无 `Uninstall*.exe` 且 `<exeDir>\data` 可写时，于 `app.requestSingleInstanceLock()` 与 `app.whenReady()` 前将 `userData` 与 `sessionData` 重定向至 `<exeDir>\data`；Setup 安装版、开发态（`!app.isPackaged`）及 macOS 保持系统默认 `userData`。
+- **自动更新克制与退出协调**: `updaterManager.ts` 严禁开启 `autoDownload` 或 `autoInstallOnAppQuit`；发现新版本与重启安装必须由用户确认（支持“暂不更新”与“跳过此版本”），提示仅走原生对话框与外壳工具栏/设置页（严禁遮挡或隐藏 `gameView`）。`quitAndInstall` 前须先执行 `shutdown()` 释放 `engineManager` (`Chrome.exe`) 文件锁并置位 `isQuitting`，避免 `before-quit` 中的 `app.exit(0)` 截断安装流程。
+- **更新测试隔离**: 本地模拟升级仅通过环境变量 `GBF_UPDATE_FEED_URL` 指向临时静态服务验证，严禁将测试 URL 或私有仓库 `GH_TOKEN` 硬编码进源码或 `electron-builder.yml`。
+
 ## 测试、校验与提交规范
 - **测试诚信**: 严禁删改、跳过或放宽测试断言来迁就错误实现；修改前先通读真实源码再最小改动。
 - **Windows PowerShell 5.1 校验**（无 `&&`，用 `$LASTEXITCODE` 串联）:

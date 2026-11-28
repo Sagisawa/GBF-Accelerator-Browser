@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ChevronDown,
   Columns2,
+  Download,
   Ellipsis,
   Home,
   Pin,
@@ -125,8 +126,46 @@ function openMoreMenu(event: MouseEvent): void {
     <!-- Center: Clean Draggable Spacer -->
     <div class="flex-1 min-w-0 h-full" />
 
-    <!-- Right: Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
+    <!-- Right: Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
     <div class="flex items-center gap-0.5 min-[420px]:gap-1 shrink-0">
+      <button
+        v-if="
+          store.updateState.phase === 'downloaded' ||
+          ((store.updateState.phase === 'available' || store.updateState.phase === 'downloading') &&
+            !store.updateState.dismissed)
+        "
+        type="button"
+        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border"
+        :class="
+          store.updateState.phase === 'downloaded'
+            ? 'bg-emerald-500/15 text-sys-green border-emerald-500/30 hover:bg-emerald-500/25'
+            : 'bg-sys-blueBg text-sys-blue border-sky-500/30 hover:bg-sky-500/20'
+        "
+        :title="
+          store.updateState.phase === 'downloaded'
+            ? t('toolbar.updateDownloadedTip', {
+                version: store.updateState.availableVersion ?? '',
+              })
+            : t('toolbar.updateAvailableTip', {
+                version: store.updateState.availableVersion ?? '',
+              })
+        "
+        @click="store.openUpdateSettingsPanel()"
+      >
+        <Download class="w-3 h-3 shrink-0" />
+        <span class="hidden min-[520px]:inline whitespace-nowrap">
+          {{
+            store.updateState.phase === 'downloaded'
+              ? t('toolbar.updateReadyShort')
+              : store.updateState.phase === 'downloading'
+                ? `${Math.round(store.updateState.progress?.percent ?? 0)}%`
+                : t('toolbar.updateAvailableShort', {
+                    version: store.updateState.availableVersion ?? '',
+                  })
+          }}
+        </span>
+      </button>
+
       <button
         type="button"
         class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px]"

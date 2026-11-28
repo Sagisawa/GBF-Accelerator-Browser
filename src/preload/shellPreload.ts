@@ -24,6 +24,7 @@ import type {
   SetProfileGameEntryInput,
   TarouHostStatus,
   TarouViewTarget,
+  UpdateStatusState,
   WindowDockSide,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
@@ -86,7 +87,17 @@ export interface GbfShellApi {
   setTheme(theme: AppTheme): Promise<AppSettings>
   setLanguage(language: AppLanguage): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
+  setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
+
+  getUpdateState(): Promise<UpdateStatusState>
+  checkForUpdates(): Promise<UpdateStatusState>
+  downloadUpdate(): Promise<UpdateStatusState>
+  installUpdate(): Promise<{ ok: boolean; error?: string }>
+  dismissUpdate(): Promise<UpdateStatusState>
+  skipUpdateVersion(version?: string | null): Promise<UpdateStatusState>
+  openUpdateDownloadPage(): Promise<{ ok: boolean; error?: string }>
+  onUpdateStateChanged(cb: (state: UpdateStatusState) => void): () => void
 
   listProfiles(): Promise<ProfileInfo[]>
   createProfile(input: CreateProfileInput): Promise<ProfileActionResult>
@@ -197,7 +208,18 @@ const api: GbfShellApi = {
   setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
   setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
+  setAutoCheckUpdates: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
+
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DOWNLOAD),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+  dismissUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DISMISS),
+  skipUpdateVersion: (version) => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_SKIP_VERSION, version),
+  openUpdateDownloadPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE),
+  onUpdateStateChanged: (cb) => subscribe(IPC_CHANNELS.UPDATE_STATE_CHANGED, cb),
 
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST),
   createProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CREATE, input),

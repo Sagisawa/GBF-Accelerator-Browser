@@ -165,6 +165,8 @@ describe('AppSettingsManager', () => {
         theme: 'light',
         language: 'ja',
         bossKey: { accelerator: 'F9', enabled: true },
+        autoCheckUpdates: false,
+        ignoredUpdateVersion: 'v1.2.3',
       }),
     ).toEqual({
       onboardingCompleted: true,
@@ -174,6 +176,8 @@ describe('AppSettingsManager', () => {
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
       bossKeyRegistered: false,
       bossKeyError: null,
+      autoCheckUpdates: false,
+      ignoredUpdateVersion: 'v1.2.3',
     })
 
     expect(
@@ -182,6 +186,8 @@ describe('AppSettingsManager', () => {
         gameEntry: 'invalid-entry',
         theme: 'invalid-theme',
         language: 'fr',
+        autoCheckUpdates: 'invalid',
+        ignoredUpdateVersion: '   ',
       }),
     ).toEqual({
       onboardingCompleted: false,
@@ -191,7 +197,36 @@ describe('AppSettingsManager', () => {
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
       bossKeyRegistered: false,
       bossKeyError: null,
+      autoCheckUpdates: true,
+      ignoredUpdateVersion: null,
     })
+  })
+
+  it('defaults autoCheckUpdates to true and persists toggle and ignoredUpdateVersion', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().autoCheckUpdates).toBe(true)
+    expect(mgr.getSettings().ignoredUpdateVersion).toBeNull()
+
+    const disabled = mgr.setAutoCheckUpdates(false)
+    expect(disabled.autoCheckUpdates).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ autoCheckUpdates: false }),
+    )
+
+    const skipped = mgr.setIgnoredUpdateVersion(' 2.0.0 ')
+    expect(skipped.ignoredUpdateVersion).toBe('2.0.0')
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().autoCheckUpdates).toBe(false)
+    expect(reloaded.getSettings().ignoredUpdateVersion).toBe('2.0.0')
+
+    reloaded.setAutoCheckUpdates(true)
+    reloaded.setIgnoredUpdateVersion(null)
+    const reloadedAgain = new AppSettingsManager({ userDataDir: dir })
+    expect(reloadedAgain.getSettings().autoCheckUpdates).toBe(true)
+    expect(reloadedAgain.getSettings().ignoredUpdateVersion).toBeNull()
   })
 
   it('persists theme preference and allows switching between dark and light', () => {

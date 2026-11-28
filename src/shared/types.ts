@@ -268,6 +268,8 @@ export interface AppSettings {
   bossKey: BossKeyConfig
   bossKeyRegistered: boolean
   bossKeyError: string | null
+  autoCheckUpdates: boolean
+  ignoredUpdateVersion: string | null
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -284,6 +286,38 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,
   bossKeyError: null,
+  autoCheckUpdates: true,
+  ignoredUpdateVersion: null,
+}
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface UpdateProgressInfo {
+  percent: number
+  transferred: number
+  total: number
+  bytesPerSecond: number
+}
+
+export interface UpdateStatusState {
+  phase: UpdatePhase
+  currentVersion: string
+  availableVersion: string | null
+  releaseDate: string | null
+  releaseNotes: string | null
+  progress: UpdateProgressInfo | null
+  canAutoInstall: boolean
+  isPackaged: boolean
+  dismissed: boolean
+  lastCheckedAt: number | null
+  error: string | null
 }
 
 export type WindowDockSide = 'none' | 'left' | 'right'

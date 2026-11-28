@@ -32,6 +32,8 @@ interface PersistedAppSettings {
   theme?: AppTheme
   language?: AppLanguage
   bossKey: BossKeyConfig
+  autoCheckUpdates?: boolean
+  ignoredUpdateVersion?: string | null
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -40,6 +42,13 @@ export function sanitizeAppTheme(raw: unknown): AppTheme {
 
 export function sanitizeAppLanguage(raw: unknown): AppLanguage {
   return normalizeAppLanguage(raw)
+}
+
+export function sanitizeIgnoredUpdateVersion(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 64) return null
+  return trimmed
 }
 
 export function sanitizeBossKeyConfig(raw: unknown): BossKeyConfig {
@@ -77,6 +86,11 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     bossKey: sanitizeBossKeyConfig(obj.bossKey),
     bossKeyRegistered: false,
     bossKeyError: null,
+    autoCheckUpdates:
+      typeof obj.autoCheckUpdates === 'boolean'
+        ? obj.autoCheckUpdates
+        : DEFAULT_APP_SETTINGS.autoCheckUpdates,
+    ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
   }
 }
 
@@ -145,6 +159,8 @@ export class AppSettingsManager {
       theme: target.theme,
       language: target.language,
       bossKey: { ...target.bossKey },
+      autoCheckUpdates: target.autoCheckUpdates,
+      ignoredUpdateVersion: target.ignoredUpdateVersion,
     }))
   }
 
@@ -161,6 +177,8 @@ export class AppSettingsManager {
       bossKey: { ...this.settings.bossKey },
       bossKeyRegistered: this.settings.bossKeyRegistered,
       bossKeyError: this.settings.bossKeyError,
+      autoCheckUpdates: this.settings.autoCheckUpdates,
+      ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
     }
   }
 
@@ -244,12 +262,41 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setAutoCheckUpdates(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.autoCheckUpdates === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      autoCheckUpdates: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setIgnoredUpdateVersion(version: string | null): AppSettings {
+    const next = sanitizeIgnoredUpdateVersion(version)
+    if (this.settings.ignoredUpdateVersion === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      ignoredUpdateVersion: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   applyImportedSettings(input: {
     onboardingCompleted?: boolean
     gameEntry?: GameEntryId
     theme?: AppTheme
     language?: AppLanguage
     bossKey?: Partial<BossKeyConfig>
+    autoCheckUpdates?: boolean
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -262,6 +309,10 @@ export class AppSettingsManager {
       theme: input.theme !== undefined ? sanitizeAppTheme(input.theme) : this.settings.theme,
       language:
         input.language !== undefined ? sanitizeAppLanguage(input.language) : this.settings.language,
+      autoCheckUpdates:
+        typeof input.autoCheckUpdates === 'boolean'
+          ? input.autoCheckUpdates
+          : this.settings.autoCheckUpdates,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

@@ -522,6 +522,7 @@ export class DataManagementService {
         theme: settings.theme,
         language: settings.language,
         bossKey: { ...settings.bossKey },
+        autoCheckUpdates: settings.autoCheckUpdates,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -595,6 +596,9 @@ export class DataManagementService {
         ...(s.gameEntry !== undefined ? { gameEntry: sanitizeGameEntry(s.gameEntry) } : {}),
         ...(theme ? { theme } : {}),
         ...(language ? { language } : {}),
+        ...(typeof s.autoCheckUpdates === 'boolean'
+          ? { autoCheckUpdates: s.autoCheckUpdates }
+          : {}),
         ...(bossKey
           ? {
               bossKey: {
