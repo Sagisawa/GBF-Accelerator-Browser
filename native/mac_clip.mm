@@ -1,0 +1,425 @@
+// macOS AppKit / CoreAnimation compositor clipping helper for Electron WebContentsView.
+// Built as a universal (arm64 + x86_64) Node-API addon with zero external Node headers.
+
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+extern "C" {
+typedef struct napi_env__* napi_env;
+typedef struct napi_value__* napi_value;
+typedef struct napi_callback_info__* napi_callback_info;
+typedef int32_t napi_status;
+typedef napi_value (*napi_callback)(napi_env env, napi_callback_info info);
+
+#define NAPI_AUTO_LENGTH ((size_t)-1)
+
+napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t* argc,
+                             napi_value* argv, napi_value* this_arg, void** data);
+napi_status napi_get_buffer_info(napi_env env, napi_value value, void** data, size_t* length);
+napi_status napi_get_value_double(napi_env env, napi_value value, double* result);
+napi_status napi_get_value_bool(napi_env env, napi_value value, bool* result);
+napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char* buf,
+                                       size_t bufsize, size_t* result);
+napi_status napi_get_array_length(napi_env env, napi_value value, uint32_t* result);
+napi_status napi_get_element(napi_env env, napi_value object, uint32_t index, napi_value* result);
+napi_status napi_create_array_with_length(napi_env env, size_t length, napi_value* result);
+napi_status napi_set_element(napi_env env, napi_value object, uint32_t index, napi_value value);
+napi_status napi_create_string_utf8(napi_env env, const char* str, size_t length, napi_value* result);
+napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
+napi_status napi_create_function(napi_env env, const char* utf8name, size_t length,
+                                 napi_callback cb, void* data, napi_value* result);
+napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name,
+                                    napi_value value);
+}
+
+static void applyLayerMaskRect(CALayer* layer, CGRect maskRect) {
+  if (!layer) return;
+  [layer setMasksToBounds:YES];
+  CALayer* mask = [layer mask];
+  if (!mask || ![mask isKindOfClass:[CALayer class]]) {
+    mask = [CALayer layer];
+    [mask setBackgroundColor:[[NSColor blackColor] CGColor]];
+    [layer setMask:mask];
+  }
+  if (!CGRectEqualToRect([mask frame], maskRect)) {
+    [mask setFrame:maskRect];
+  }
+}
+
+@interface GBFMacClipContainerView : NSView
+@property(nonatomic, copy) NSString* clipKey;
+@property(nonatomic, assign) BOOL isHoleMode;
+@property(nonatomic, assign) BOOL holeEnabled;
+@property(nonatomic, assign) NSRect holeRect;
+- (void)syncSublayerClipMasks;
+@end
+
+@implementation GBFMacClipContainerView
+- (NSView*)hitTest:(NSPoint)point {
+  if (self.isHoleMode) {
+    if (self.holeEnabled && NSPointInRect(point, self.holeRect)) {
+      return nil;
+    }
+    return [super hitTest:point];
+  }
+  if ([self isHidden] || !NSPointInRect(point, [self frame])) {
+    return nil;
+  }
+  return [super hitTest:point];
+}
+
+- (void)layout {
+  [super layout];
+  if (!self.isHoleMode) {
+    [self syncSublayerClipMasks];
+  }
+}
+
+- (void)syncSublayerClipMasks {
+  if (self.isHoleMode) return;
+  NSRect wrapperRect = [self frame];
+  CGFloat safeW = wrapperRect.size.width > 0 ? wrapperRect.size.width : 0;
+  CGFloat safeH = wrapperRect.size.height > 0 ? wrapperRect.size.height : 0;
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self setWantsLayer:YES];
+  [self setClipsToBounds:YES];
+  if ([self layer]) {
+    [[self layer] setMasksToBounds:YES];
+  }
+
+  for (NSView* targetView in [self subviews]) {
+    NSRect targetFrame = [targetView frame];
+    CGRect clipInTarget = CGRectMake(
+        wrapperRect.origin.x - targetFrame.origin.x,
+        wrapperRect.origin.y - targetFrame.origin.y,
+        safeW,
+        safeH);
+
+    [targetView setWantsLayer:YES];
+    [targetView setClipsToBounds:YES];
+    applyLayerMaskRect([targetView layer], clipInTarget);
+
+    for (NSView* child in [targetView subviews]) {
+      NSRect childFrame = [child frame];
+      CGRect clipInChild = CGRectMake(
+          clipInTarget.origin.x - childFrame.origin.x,
+          clipInTarget.origin.y - childFrame.origin.y,
+          clipInTarget.size.width,
+          clipInTarget.size.height);
+      [child setWantsLayer:YES];
+      [child setClipsToBounds:YES];
+      applyLayerMaskRect([child layer], clipInChild);
+    }
+  }
+  [CATransaction commit];
+}
+@end
+
+static NSView* resolveContentView(napi_env env, napi_value bufVal) {
+  void* data = nullptr;
+  size_t len = 0;
+  if (napi_get_buffer_info(env, bufVal, &data, &len) != 0 || !data || len < sizeof(void*)) {
+    return nil;
+  }
+  __unsafe_unretained NSView* root = *reinterpret_cast<NSView* __unsafe_unretained*>(data);
+  if (!root) return nil;
+  NSWindow* win = [root window];
+  return win && [win contentView] ? [win contentView] : root;
+}
+
+static NSString* readUtf8String(napi_env env, napi_value val) {
+  char buf[256];
+  size_t written = 0;
+  if (napi_get_value_string_utf8(env, val, buf, sizeof(buf), &written) != 0) {
+    return @"";
+  }
+  return [NSString stringWithUTF8String:buf] ?: @"";
+}
+
+static GBFMacClipContainerView* findClipWrapper(NSView* top, NSString* clipKey) {
+  for (NSView* sub in [top subviews]) {
+    if ([sub isKindOfClass:[GBFMacClipContainerView class]]) {
+      GBFMacClipContainerView* wrapper = (GBFMacClipContainerView*)sub;
+      if ([[wrapper clipKey] isEqualToString:clipKey]) {
+        return wrapper;
+      }
+    }
+  }
+  return nil;
+}
+
+// Finds mainWindow's full-bleed WebContentsViewCocoa so game clip wrappers stay
+// immediately above the shell HTML renderer and strictly below sibling panels (e.g. Tarou).
+static NSView* findMainShellWebContentsView(NSView* top) {
+  NSRect topBounds = [top bounds];
+  for (NSView* sub in [top subviews]) {
+    if ([sub isKindOfClass:[GBFMacClipContainerView class]]) continue;
+    if (![[sub className] isEqualToString:@"WebContentsViewCocoa"]) continue;
+    NSRect f = [sub frame];
+    if (f.origin.x == 0 && f.origin.y == 0 &&
+        fabs(f.size.width - topBounds.size.width) <= 1.0 &&
+        fabs(f.size.height - topBounds.size.height) <= 1.0) {
+      return sub;
+    }
+  }
+  return nil;
+}
+
+static void ensureWrapperZOrder(NSView* top, GBFMacClipContainerView* wrapper) {
+  if (wrapper.isHoleMode) {
+    // Keep main-shell above main-game (and above Chromium ViewsCompositorSuperview),
+    // while strictly below any external sibling WebContentsViewCocoa (e.g. tarouSidePanelView).
+    NSView* gameWrapper = findClipWrapper(top, @"main-game");
+    NSView* anchor = gameWrapper ?: findMainShellWebContentsView(top);
+    if (anchor) {
+      NSArray<NSView*>* subviews = [top subviews];
+      NSUInteger anchorIdx = [subviews indexOfObject:anchor];
+      NSUInteger wrapperIdx = [subviews indexOfObject:wrapper];
+      if (anchorIdx != NSNotFound && wrapperIdx != NSNotFound && wrapperIdx < anchorIdx) {
+        [top addSubview:wrapper positioned:NSWindowAbove relativeTo:anchor];
+      }
+    }
+    NSArray<NSView*>* subviewsAfter = [[top subviews] copy];
+    NSUInteger wrapperIdxAfter = [subviewsAfter indexOfObject:wrapper];
+    for (NSView* sub in subviewsAfter) {
+      if (sub == wrapper || [sub isKindOfClass:[GBFMacClipContainerView class]]) continue;
+      if (![[sub className] isEqualToString:@"WebContentsViewCocoa"]) continue;
+      NSUInteger sibIdx = [subviewsAfter indexOfObject:sub];
+      if (sibIdx != NSNotFound && wrapperIdxAfter != NSNotFound && sibIdx < wrapperIdxAfter) {
+        [top addSubview:sub positioned:NSWindowAbove relativeTo:wrapper];
+      }
+    }
+    return;
+  }
+  NSView* shellView = findMainShellWebContentsView(top);
+  if (!shellView) {
+    NSView* holeWrapper = findClipWrapper(top, @"main-shell");
+    if (holeWrapper) {
+      NSArray<NSView*>* subviews = [top subviews];
+      NSUInteger holeIdx = [subviews indexOfObject:holeWrapper];
+      NSUInteger wrapperIdx = [subviews indexOfObject:wrapper];
+      if (holeIdx != NSNotFound && wrapperIdx != NSNotFound && wrapperIdx >= holeIdx) {
+        [top addSubview:wrapper positioned:NSWindowBelow relativeTo:holeWrapper];
+      }
+    }
+    return;
+  }
+  NSArray<NSView*>* subviews = [top subviews];
+  NSUInteger shellIdx = [subviews indexOfObject:shellView];
+  NSUInteger wrapperIdx = [subviews indexOfObject:wrapper];
+  if (shellIdx == NSNotFound || wrapperIdx == NSNotFound) return;
+  if (wrapperIdx != shellIdx + 1) {
+    [top addSubview:wrapper positioned:NSWindowAbove relativeTo:shellView];
+  }
+}
+
+static void applyWrapperGeometry(GBFMacClipContainerView* wrapper, NSView* top,
+                                 double x, double y, double w, double h, bool visible) {
+  NSRect topBounds = [top bounds];
+  CGFloat topH = topBounds.size.height;
+  CGFloat safeW = w > 0 ? (CGFloat)w : 0;
+  CGFloat safeH = h > 0 ? (CGFloat)h : 0;
+  CGFloat appkitY = topH - (CGFloat)y - safeH;
+  NSRect rect = NSMakeRect((CGFloat)x, appkitY, safeW, safeH);
+
+  if (wrapper.isHoleMode) {
+    wrapper.holeRect = rect;
+    wrapper.holeEnabled = visible && safeW > 0 && safeH > 0;
+    if (!NSEqualRects([wrapper frame], topBounds)) {
+      [wrapper setFrame:topBounds];
+    }
+    if (!NSEqualRects([wrapper bounds], topBounds)) {
+      [wrapper setBounds:topBounds];
+    }
+    [wrapper setHidden:NO];
+    return;
+  }
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (!NSEqualRects([wrapper frame], rect)) {
+    [wrapper setFrame:rect];
+  }
+  if (!NSEqualRects([wrapper bounds], rect)) {
+    [wrapper setBounds:rect];
+  }
+  [wrapper setHidden:!visible];
+  [wrapper syncSublayerClipMasks];
+  [CATransaction commit];
+}
+
+static napi_value ListSubviewPointers(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  NSView* top = argc >= 1 ? resolveContentView(env, args[0]) : nil;
+  if (!top) {
+    napi_value empty;
+    napi_create_array_with_length(env, 0, &empty);
+    return empty;
+  }
+  NSArray<NSView*>* subviews = [top subviews];
+  napi_value arr;
+  napi_create_array_with_length(env, [subviews count], &arr);
+  uint32_t idx = 0;
+  for (NSView* sub in subviews) {
+    char ptrStr[32];
+    snprintf(ptrStr, sizeof(ptrStr), "%p", (__bridge const void*)sub);
+    napi_value s;
+    napi_create_string_utf8(env, ptrStr, NAPI_AUTO_LENGTH, &s);
+    napi_set_element(env, arr, idx++, s);
+  }
+  return arr;
+}
+
+static napi_value WrapAddedSubview(napi_env env, napi_callback_info info) {
+  size_t argc = 9;
+  napi_value args[9];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 8) return retFalse;
+
+  NSView* top = resolveContentView(env, args[0]);
+  if (!top) return retFalse;
+
+  NSMutableSet<NSString*>* beforeSet = [NSMutableSet set];
+  uint32_t arrLen = 0;
+  if (napi_get_array_length(env, args[1], &arrLen) == 0) {
+    for (uint32_t i = 0; i < arrLen; i++) {
+      napi_value elem;
+      if (napi_get_element(env, args[1], i, &elem) == 0) {
+        [beforeSet addObject:readUtf8String(env, elem)];
+      }
+    }
+  }
+
+  NSString* clipKey = readUtf8String(env, args[2]);
+  double x = 0, y = 0, w = 0, h = 0;
+  bool visible = true;
+  bool isHole = false;
+  napi_get_value_double(env, args[3], &x);
+  napi_get_value_double(env, args[4], &y);
+  napi_get_value_double(env, args[5], &w);
+  napi_get_value_double(env, args[6], &h);
+  napi_get_value_bool(env, args[7], &visible);
+  if (argc >= 9) {
+    napi_get_value_bool(env, args[8], &isHole);
+  }
+
+  NSView* targetView = nil;
+  for (NSView* sub in [top subviews]) {
+    if ([sub isKindOfClass:[GBFMacClipContainerView class]]) continue;
+    char ptrStr[32];
+    snprintf(ptrStr, sizeof(ptrStr), "%p", (__bridge const void*)sub);
+    NSString* key = [NSString stringWithUTF8String:ptrStr];
+    if (!key || [beforeSet containsObject:key]) continue;
+    if ([[sub className] isEqualToString:@"WebContentsViewCocoa"]) {
+      targetView = sub;
+      break;
+    }
+  }
+  if (!targetView) return retFalse;
+
+  GBFMacClipContainerView* existing = findClipWrapper(top, clipKey);
+  if (existing) {
+    [existing removeFromSuperview];
+  }
+
+  GBFMacClipContainerView* wrapper = [[GBFMacClipContainerView alloc] initWithFrame:NSZeroRect];
+  wrapper.clipKey = clipKey;
+  wrapper.isHoleMode = isHole ? YES : NO;
+  if (!isHole) {
+    [wrapper setWantsLayer:YES];
+    [wrapper setClipsToBounds:YES];
+  }
+
+  [top addSubview:wrapper positioned:NSWindowAbove relativeTo:targetView];
+  [targetView removeFromSuperview];
+  [wrapper addSubview:targetView];
+  ensureWrapperZOrder(top, wrapper);
+  applyWrapperGeometry(wrapper, top, x, y, w, h, visible);
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value UpdateClipContainer(napi_env env, napi_callback_info info) {
+  size_t argc = 7;
+  napi_value args[7];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 7) return retFalse;
+
+  NSView* top = resolveContentView(env, args[0]);
+  if (!top) return retFalse;
+
+  NSString* clipKey = readUtf8String(env, args[1]);
+  GBFMacClipContainerView* wrapper = findClipWrapper(top, clipKey);
+  if (!wrapper) return retFalse;
+
+  double x = 0, y = 0, w = 0, h = 0;
+  bool visible = true;
+  napi_get_value_double(env, args[2], &x);
+  napi_get_value_double(env, args[3], &y);
+  napi_get_value_double(env, args[4], &w);
+  napi_get_value_double(env, args[5], &h);
+  napi_get_value_bool(env, args[6], &visible);
+
+  ensureWrapperZOrder(top, wrapper);
+  applyWrapperGeometry(wrapper, top, x, y, w, h, visible);
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value RemoveClipContainer(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 2) return retFalse;
+
+  NSView* top = resolveContentView(env, args[0]);
+  if (!top) return retFalse;
+
+  NSString* clipKey = readUtf8String(env, args[1]);
+  GBFMacClipContainerView* wrapper = findClipWrapper(top, clipKey);
+  if (!wrapper) return retFalse;
+
+  [wrapper removeFromSuperview];
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
+  return 8;
+}
+
+extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
+    napi_env env, napi_value exports) {
+  napi_value fnList, fnWrap, fnUpdate, fnRemove;
+  napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
+  napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
+  napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
+  napi_create_function(env, "removeClipContainer", NAPI_AUTO_LENGTH, RemoveClipContainer, nullptr, &fnRemove);
+  napi_set_named_property(env, exports, "listSubviewPointers", fnList);
+  napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
+  napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
+  napi_set_named_property(env, exports, "removeClipContainer", fnRemove);
+  return exports;
+}

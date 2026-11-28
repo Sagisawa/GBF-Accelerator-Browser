@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { BaseWindow, BrowserWindow, type Rectangle, type WebContents } from 'electron'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
@@ -14,6 +14,7 @@ export interface TransparentOverlayWindowOptions {
   forwardMouseEvents?: boolean
   alwaysOnTop?: boolean
   alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
+  visibleOnAllWorkspaces?: boolean
   onReady?: () => void
   onClosed?: () => void
 }
@@ -26,6 +27,7 @@ export class TransparentOverlayWindow {
   private readonly forwardMouseEvents: boolean
   private readonly alwaysOnTop: boolean
   private readonly alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
+  private readonly visibleOnAllWorkspaces: boolean
   private readonly onReady?: () => void
   private readonly onClosed?: () => void
 
@@ -42,11 +44,12 @@ export class TransparentOverlayWindow {
     this.forwardMouseEvents = options.forwardMouseEvents ?? true
     this.alwaysOnTop = options.alwaysOnTop ?? false
     this.alwaysOnTopLevel = options.alwaysOnTopLevel
+    this.visibleOnAllWorkspaces = options.visibleOnAllWorkspaces ?? false
     this.onReady = options.onReady
     this.onClosed = options.onClosed
   }
 
-  init(parent?: BrowserWindow): void {
+  init(parent?: BaseWindow): void {
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       return
     }
@@ -76,6 +79,9 @@ export class TransparentOverlayWindow {
 
     if (this.alwaysOnTop) {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
+    }
+    if (this.visibleOnAllWorkspaces && process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
+      overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     }
     this.applyIgnoreMouseEvents(overlay, false)
     overlay.setMenuBarVisibility(false)

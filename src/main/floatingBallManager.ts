@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Menu, type BrowserWindow, type MenuItemConstructorOptions, type Rectangle } from 'electron'
+import { Menu, type BaseWindow, type MenuItemConstructorOptions, type Rectangle } from 'electron'
 import {
   createDefaultFloatingBallItem,
   createDefaultFloatingBallState,
@@ -31,7 +31,7 @@ import type { FloatingBallOverlay } from './floatingBallOverlay'
 export type { FloatingBallNavigateResult, FloatingBallSaveResult }
 
 export interface FloatingBallRuntimeHandlers {
-  getHostWindow: () => BrowserWindow | null
+  getHostWindow: () => BaseWindow | null
   getOverlayBounds: () => Rectangle | null
   shouldShowOverlay: () => boolean
   getCurrentGameUrl: () => string

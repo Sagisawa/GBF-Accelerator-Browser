@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { screen, type BrowserWindow } from 'electron'
+import { screen, type BaseWindow } from 'electron'
 import {
   DEFAULT_DOCK_STATE,
   type DockState,
@@ -43,7 +43,7 @@ export interface DetectSnapTargetInput {
 export interface RegisteredDockWindowOptions {
   windowKey: string
   kind: DockWindowKind
-  win: BrowserWindow
+  win: BaseWindow
   defaultDockSide?: WindowDockSide
   onDockSideChanged?: (dockSide: WindowDockSide) => void
 }
@@ -51,7 +51,7 @@ export interface RegisteredDockWindowOptions {
 interface ManagedDockWindow {
   windowKey: string
   kind: DockWindowKind
-  win: BrowserWindow
+  win: BaseWindow
   dockSide: WindowDockSide
   lastSyncedBounds: WindowBounds | null
   onDockSideChanged?: (dockSide: WindowDockSide) => void
@@ -63,8 +63,8 @@ function boundsEqual(a: WindowBounds | null, b: WindowBounds): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
-const frameInsetsCache = new WeakMap<BrowserWindow, WindowFrameInsets>()
-const frameInsetsListeners = new WeakSet<BrowserWindow>()
+const frameInsetsCache = new WeakMap<BaseWindow, WindowFrameInsets>()
+const frameInsetsListeners = new WeakSet<BaseWindow>()
 
 function isValidDockSide(raw: unknown): raw is WindowDockSide {
   return raw === 'none' || raw === 'left' || raw === 'right'
@@ -142,7 +142,7 @@ export function sanitizeDockState(raw: unknown): DockState {
   }
 }
 
-export function getWindowFrameInsets(win: BrowserWindow | null): WindowFrameInsets {
+export function getWindowFrameInsets(win: BaseWindow | null): WindowFrameInsets {
   if (!win || win.isDestroyed()) {
     if (win) {
       frameInsetsCache.delete(win)
@@ -260,7 +260,7 @@ export class WindowDockManager {
   private readonly profileDataDir: string
   private readonly dockStatePath: string
   private state: DockState
-  private anchorWindow: BrowserWindow | null = null
+  private anchorWindow: BaseWindow | null = null
   private anchorCleanup: (() => void) | null = null
   private managedWindows = new Map<string, ManagedDockWindow>()
   private isSyncing = false
@@ -454,7 +454,7 @@ export class WindowDockManager {
     }
   }
 
-  setAnchorWindow(win: BrowserWindow | null): void {
+  setAnchorWindow(win: BaseWindow | null): void {
     if (this.anchorWindow === win) return
     if (this.anchorCleanup) {
       this.anchorCleanup()

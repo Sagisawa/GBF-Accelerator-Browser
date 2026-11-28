@@ -19,6 +19,9 @@ import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
+const isMac = computed(() => store.appMeta.platform === 'darwin')
+const isMacWindowed = computed(() => isMac.value && !store.layout.isFullScreen)
+
 const displayProfileName = computed(() => {
   const raw = store.layout.profileName
   if (!raw || (store.layout.profileId === 'default' && raw === DEFAULT_PROFILE_NAME)) {
@@ -69,13 +72,21 @@ function openMoreMenu(event: MouseEvent): void {
 </script>
 
 <template>
-  <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & Windows titleBarOverlay) -->
+  <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows titleBarOverlay) -->
   <header
-    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px] gap-1 overflow-hidden select-none"
+    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
+    :class="
+      isMac
+        ? isMacWindowed
+          ? 'pl-[76px] pr-2'
+          : 'pl-2 pr-2'
+        : 'pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px]'
+    "
   >
     <div
       v-if="store.tarouToast"
-      class="pointer-events-none absolute inset-y-1 left-1.5 right-[140px] z-30 flex items-center justify-center"
+      class="pointer-events-none absolute inset-y-1 z-30 flex items-center justify-center"
+      :class="isMac ? (isMacWindowed ? 'left-[76px] right-2' : 'left-2 right-2') : 'left-1.5 right-[140px]'"
     >
       <div
         class="liquid-pill px-3 py-0.5 rounded-full text-[11.5px] text-label-primary max-w-full truncate"

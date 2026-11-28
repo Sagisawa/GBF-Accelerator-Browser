@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Menu, type BrowserWindow, type Input, type MenuItemConstructorOptions, type Rectangle } from 'electron'
+import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type Rectangle } from 'electron'
 import {
   DEFAULT_BOOKMARK_CONFIG,
   DEFAULT_BOOKMARK_LIST,
@@ -22,7 +22,7 @@ import { AtomicJsonWriter } from './atomicFile'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: () => BaseWindow | null
   getOverlayBounds: () => Rectangle | null
   shouldShowOverlay: () => boolean
   getCurrentGameUrl: () => string

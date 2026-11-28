@@ -251,4 +251,29 @@ describe('cacheDiscovery', () => {
     expect(skipped.cacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
     expect(skipped.cacheSource).toBe('default-userdata')
   })
+
+  it('discovers macOS Application Support cache under both GBF-Accelerator and GBF_Accelerator', () => {
+    clearCacheDiscoveryCache()
+    const root = makeTempDir('gbf-mac-cache-')
+    const userDataDir = path.join(root, 'userdata')
+    const fakeHome = path.join(root, 'home')
+    const underscoreCache = path.join(
+      fakeHome,
+      'Library',
+      'Application Support',
+      'GBF_Accelerator',
+      'cache',
+      'gbf',
+      'https',
+    )
+    fs.mkdirSync(path.join(underscoreCache, 'assets'), { recursive: true })
+
+    const discovered = discoverEngineBootstrapConfig({
+      userDataDir,
+      platform: 'darwin',
+      env: { HOME: fakeHome },
+    })
+    expect(discovered.cacheDir).toBe(underscoreCache)
+    expect(discovered.cacheSource).toBe('heuristic-scan')
+  })
 })

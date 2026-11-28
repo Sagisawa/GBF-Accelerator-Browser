@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
 import {
+  BaseWindow,
   BrowserWindow,
   Menu,
   Notification,
@@ -30,7 +31,7 @@ export interface TarouContextMenuItem {
 }
 
 export interface BridgeHostAdapter {
-  getMainWindow(): BrowserWindow | null
+  getMainWindow(): BaseWindow | null
   getGameSession(): Session
   getGameWebContents(): WebContents | null
   getGameTabInfo(): { id: number; windowId: number; url: string; title: string }

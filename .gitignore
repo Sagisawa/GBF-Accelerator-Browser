@@ -3,6 +3,7 @@ out/
 dist/
 release/
 resources/engine/
+resources/native/*.node
 .env
 .env.*
 tests/fixtures/live-captures/*

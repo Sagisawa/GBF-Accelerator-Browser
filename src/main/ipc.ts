@@ -490,6 +490,7 @@ export class IpcBridge {
         version: this.readAppVersion(),
         repoSlug: APP_REPO_SLUG,
         repoUrl: APP_REPO_URL,
+        platform: process.platform,
       }),
     )
     ipcMain.handle(IPC_CHANNELS.APP_OPEN_REPO, async () => {

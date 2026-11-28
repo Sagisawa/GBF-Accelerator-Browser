@@ -121,6 +121,18 @@ export function scheduleDevNotificationShortcutCleanup(appId = APP_USER_MODEL_ID
 }
 
 /**
+ * Sets the macOS Dock icon in unpackaged dev runs so it shows our brand icon
+ * instead of the default Electron atom icon.
+ */
+export function applyMacDockIcon(): void {
+  if (process.platform !== 'darwin' || app?.isPackaged) return
+  const iconPath = resolveAppNotificationIconPath()
+  if (iconPath && typeof app?.dock?.setIcon === 'function') {
+    app.dock.setIcon(iconPath)
+  }
+}
+
+/**
  * Registers Windows HKCU AppUserModelId metadata (DisplayName, IconUri,
  * IconBackgroundColor) so Toast notifications and taskbar grouping resolve to
  * the custom brand name and icon even in unpackaged or dev runs.

@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  app,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   Menu,
@@ -41,7 +43,9 @@ import { resolveAppIconPath } from './appIcon'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
+  applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
+  computeDesiredClipWidth,
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
@@ -49,6 +53,7 @@ import {
   sanitizeGamePageMetrics,
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
+import { MacViewClipper } from './macClipHelper'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 
@@ -122,7 +127,8 @@ function sanitizePersistedWindowBounds(raw: unknown): PersistedWindowBounds | un
 }
 
 export class WindowManager {
-  private mainWindow: BrowserWindow | null = null
+  private mainWindow: BaseWindow | null = null
+  private shellView: WebContentsView | null = null
   private gameClipView: View | null = null
   private gameView: WebContentsView | null = null
   private tarouSidePanelView: WebContentsView | null = null
@@ -132,6 +138,8 @@ export class WindowManager {
   private readonly rendererDir: string
   private readonly partition: string
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
+  private readonly macClipper = new MacViewClipper('main-game')
+  private readonly macShellHoleClipper = new MacViewClipper('main-shell', { isHole: true })
 
   private profile: ProfileInfo
   private rightWidth = 400
@@ -175,10 +183,13 @@ export class WindowManager {
   private alwaysOnTop = false
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
+  private wasFullScreenHideViaAppBeforeBossKey = false
   private wasMutedBeforeBossKey = false
+  private isFullScreen = false
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onBeforeSidePanelExpand?: () => void
   private onShouldSuppressContextMenu?: () => boolean
+  private onDeferContextMenu?: (showMenu: () => void) => boolean
   private onGestureCancel?: () => void
   private onOverlayBoundsChanged?: () => void
   private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
@@ -231,6 +242,10 @@ export class WindowManager {
 
   setOnShouldSuppressContextMenu(cb: () => boolean): void {
     this.onShouldSuppressContextMenu = cb
+  }
+
+  setOnDeferContextMenu(cb: (showMenu: () => void) => boolean): void {
+    this.onDeferContextMenu = cb
   }
 
   setOnGestureCancel(cb: () => void): void {
@@ -379,8 +394,20 @@ export class WindowManager {
     }, 250)
   }
 
-  getMainWindow(): BrowserWindow | null {
+  getMainWindow(): BaseWindow | null {
     return this.mainWindow
+  }
+
+  getShellWebContents(): WebContents | null {
+    if (this.shellView) {
+      const wc = this.shellView.webContents
+      return !wc.isDestroyed() ? wc : null
+    }
+    if (this.mainWindow instanceof BrowserWindow && !this.mainWindow.isDestroyed()) {
+      const wc = this.mainWindow.webContents
+      return !wc.isDestroyed() ? wc : null
+    }
+    return null
   }
 
   getGameView(): WebContentsView | null {
@@ -393,7 +420,8 @@ export class WindowManager {
   }
 
   ownsWebContents(wc: WebContents): boolean {
-    if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents === wc) {
+    const shellWc = this.getShellWebContents()
+    if (shellWc && shellWc === wc) {
       return true
     }
     if (this.gameView && !this.gameView.webContents.isDestroyed() && this.gameView.webContents === wc) {
@@ -491,7 +519,7 @@ export class WindowManager {
         this.mainWindow.restore()
       }
       this.mainWindow.focus()
-      this.mainWindow.webContents.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
+      this.getShellWebContents()?.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
     }
   }
 
@@ -530,9 +558,7 @@ export class WindowManager {
     const wc =
       this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()
         ? this.tarouSidePanelView.webContents
-        : this.mainWindow && !this.mainWindow.isDestroyed()
-          ? this.mainWindow.webContents
-          : null
+        : this.getShellWebContents()
     if (!wc || wc.isDestroyed() || this.isMuted) return
     void wc
       .executeJavaScript(
@@ -543,6 +569,17 @@ export class WindowManager {
 
   private getDefaultEntryUrl(): string {
     return getGameEntryUrl(this.gameEntry)
+  }
+
+  private getGameHoleWidth(): number | null {
+    if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
+      return null
+    }
+    return computeDesiredClipWidth(
+      this.mobageBarVisible,
+      this.gbfSubmenuVisible,
+      applyWebZoomToMetrics(this.gameMetrics, this.gameZoomFactor),
+    )
   }
 
   getLayoutState(): LayoutState {
@@ -559,6 +596,9 @@ export class WindowManager {
       skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
       gameZoomFactor: this.gameZoomFactor,
       alwaysOnTop: this.alwaysOnTop,
+      isFullScreen: this.isFullScreen,
+      gameHoleWidth: this.getGameHoleWidth(),
+      isDragging: this.isDragging,
       gameEntry: this.gameEntry,
       profileId: this.profile.id,
       profileName: this.profile.name,
@@ -569,8 +609,9 @@ export class WindowManager {
 
   private emitLayoutState(): void {
     const state = this.getLayoutState()
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
+    const shellWc = this.getShellWebContents()
+    if (shellWc) {
+      shellWc.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
     }
   }
 
@@ -609,7 +650,11 @@ export class WindowManager {
     this.theme = next
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.setBackgroundColor(getWindowBgForTheme(next))
-      if (process.platform !== 'darwin' && typeof this.mainWindow.setTitleBarOverlay === 'function') {
+      if (
+        process.platform !== 'darwin' &&
+        this.mainWindow instanceof BrowserWindow &&
+        typeof this.mainWindow.setTitleBarOverlay === 'function'
+      ) {
         this.mainWindow.setTitleBarOverlay(getTitleBarOverlayForTheme(next))
       }
     }
@@ -698,7 +743,13 @@ export class WindowManager {
 
     this.onGestureCancel?.()
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
-      this.mainWindow.hide()
+      if (process.platform === 'darwin' && this.mainWindow.isFullScreen() && typeof app?.hide === 'function') {
+        this.wasFullScreenHideViaAppBeforeBossKey = true
+        app.hide()
+      } else {
+        this.wasFullScreenHideViaAppBeforeBossKey = false
+        this.mainWindow.hide()
+      }
     }
     this.onOverlayBoundsChanged?.()
   }
@@ -710,6 +761,11 @@ export class WindowManager {
     const sideWc = this.getTarouSidePanelWebContents()
     if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey || !this.tarouSoundEnabled)
     this.emitLayoutState()
+
+    if (this.wasFullScreenHideViaAppBeforeBossKey && process.platform === 'darwin' && typeof app?.show === 'function') {
+      app.show()
+    }
+    this.wasFullScreenHideViaAppBeforeBossKey = false
 
     if (this.mainWindow && !this.mainWindow.isDestroyed() && this.wasVisibleBeforeBossKey) {
       if (this.wasMinimizedBeforeBossKey) {
@@ -746,6 +802,10 @@ export class WindowManager {
 
   private syncCenterSlotVisibility(): void {
     const hideCenter = this.isDragging || this.onboardingActive || this.gameLoadError !== null
+    this.macClipper.sync(this.mainWindow, this.lastClipBounds, !hideCenter)
+    if (this.shellView) {
+      this.macShellHoleClipper.sync(this.mainWindow, this.lastClipBounds, !hideCenter)
+    }
     if (this.gameClipView) {
       this.gameClipView.setVisible(!hideCenter)
     }
@@ -787,6 +847,9 @@ export class WindowManager {
   dispose(): void {
     this.isDisposed = true
     this.clearPendingLifecycleTasks()
+    this.macClipper.reset(this.mainWindow)
+    this.macShellHoleClipper.reset(this.mainWindow)
+    this.shellView = null
     for (const popup of Array.from(this.popupWindows.keys())) {
       if (!popup.isDestroyed()) {
         popup.close()
@@ -809,7 +872,7 @@ export class WindowManager {
     })
   }
 
-  createWindows(): { mainWindow: BrowserWindow; gameView: WebContentsView } {
+  createWindows(): { mainWindow: BaseWindow; gameView: WebContentsView } {
     this.isClosing = false
     this.isDisposed = false
     const initialContentWidth =
@@ -827,7 +890,7 @@ export class WindowManager {
       : null
 
     const iconPath = resolveAppIconPath()
-    const mainWindow = new BrowserWindow({
+    const baseWindowOptions = {
       ...(restoredBounds
         ? {
             x: restoredBounds.x,
@@ -846,20 +909,25 @@ export class WindowManager {
       ...(iconPath ? { icon: iconPath } : {}),
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
-      titleBarStyle: 'hidden',
-      ...(process.platform !== 'darwin'
-        ? { titleBarOverlay: getTitleBarOverlayForTheme(this.theme) }
-        : {}),
+      titleBarStyle: 'hidden' as const,
+      ...(process.platform === 'darwin'
+        ? { trafficLightPosition: { x: 12, y: 10 } }
+        : { titleBarOverlay: getTitleBarOverlayForTheme(this.theme) }),
       autoHideMenuBar: true,
-      webPreferences: {
-        preload: path.join(this.preloadDir, 'shellPreload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
+    }
+    const shellWebPreferences: Electron.WebPreferences = {
+      preload: path.join(this.preloadDir, 'shellPreload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    }
+    const isMacOverlayMode = process.platform === 'darwin'
+    const mainWindow: BaseWindow = isMacOverlayMode
+      ? new BaseWindow(baseWindowOptions)
+      : new BrowserWindow({ ...baseWindowOptions, webPreferences: shellWebPreferences })
 
     this.mainWindow = mainWindow
+    this.shellView = null
 
     if (savedBounds?.isMaximized) {
       mainWindow.maximize()
@@ -883,6 +951,16 @@ export class WindowManager {
     mainWindow.on('unmaximize', () => {
       this.captureCurrentWindowBounds(true)
       this.syncWindowToLayout({ allowShrink: false })
+    })
+    mainWindow.on('enter-full-screen', () => {
+      this.isFullScreen = true
+      this.updateViewBounds()
+      this.emitLayoutState()
+    })
+    mainWindow.on('leave-full-screen', () => {
+      this.isFullScreen = false
+      this.updateViewBounds()
+      this.emitLayoutState()
     })
     mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
@@ -919,20 +997,44 @@ export class WindowManager {
       this.dispose()
     })
 
-    mainWindow.webContents.on('before-input-event', (event, input) => {
-      if (this.onBeforeInputEvent?.(input, 'shell')) {
-        event.preventDefault()
-      }
-    })
-
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
-    if (rendererUrl) {
-      void mainWindow.loadURL(rendererUrl)
+    let gameView: WebContentsView
+    if (isMacOverlayMode) {
+      gameView = this.mountGameView(this.getDefaultEntryUrl())
+
+      const shellView = new WebContentsView({ webPreferences: shellWebPreferences })
+      shellView.setBackgroundColor('#00000000')
+      this.macShellHoleClipper.captureBeforeMount(mainWindow)
+      mainWindow.contentView.addChildView(shellView)
+      const [cw, ch] = mainWindow.getContentSize()
+      shellView.setBounds({ x: 0, y: 0, width: Math.max(1, cw), height: Math.max(1, ch) })
+      this.shellView = shellView
+      shellView.webContents.on('before-input-event', (event, input) => {
+        if (this.onBeforeInputEvent?.(input, 'shell')) {
+          event.preventDefault()
+        }
+      })
+      if (rendererUrl) {
+        void shellView.webContents.loadURL(rendererUrl)
+      } else {
+        void shellView.webContents.loadFile(path.join(this.rendererDir, 'index.html'))
+      }
+      this.updateViewBounds()
     } else {
-      void mainWindow.loadFile(path.join(this.rendererDir, 'index.html'))
+      const browserWin = mainWindow as BrowserWindow
+      browserWin.webContents.on('before-input-event', (event, input) => {
+        if (this.onBeforeInputEvent?.(input, 'shell')) {
+          event.preventDefault()
+        }
+      })
+      if (rendererUrl) {
+        void browserWin.loadURL(rendererUrl)
+      } else {
+        void browserWin.loadFile(path.join(this.rendererDir, 'index.html'))
+      }
+      gameView = this.mountGameView(this.getDefaultEntryUrl())
     }
 
-    const gameView = this.mountGameView(this.getDefaultEntryUrl())
     this.syncCenterSlotVisibility()
     return { mainWindow, gameView }
   }
@@ -1162,6 +1264,7 @@ export class WindowManager {
       this.gameClipView = new View()
       this.mainWindow.contentView.addChildView(this.gameClipView, 0)
     }
+    this.macClipper.captureBeforeMount(this.mainWindow)
     this.gameClipView.addChildView(gameView)
     this.gameView = gameView
 
@@ -1210,8 +1313,12 @@ export class WindowManager {
       // Reset game viewport clipping only AFTER navigation commits so resizing
       // gameView never triggers GBF's outgoing window.onresize reload handler.
       if (shouldResetGameMetricsForUrl(url)) {
+        const prevHoleWidth = this.getGameHoleWidth()
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
         this.updateViewBounds()
+        if (this.getGameHoleWidth() !== prevHoleWidth) {
+          this.emitLayoutState()
+        }
       }
       this.onOverlayBoundsChanged?.()
       this.emitLayoutState()
@@ -1263,121 +1370,126 @@ export class WindowManager {
     })
 
     wc.on('context-menu', (_e, params) => {
+      const showMenu = () => {
+        if (!this.mainWindow || this.mainWindow.isDestroyed() || wc.isDestroyed()) return
+        const template: MenuItemConstructorOptions[] = []
+
+        if (params.mediaType === 'image' && params.srcURL) {
+          const imgUrl = params.srcURL
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openImage'),
+              enabled: isAllowedPopupUrl(imgUrl),
+              click: () => this.openUrlInPopup(imgUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.saveImage'),
+              click: () => wc.downloadURL(imgUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.copyImage'),
+              click: () => wc.copyImageAt(params.x, params.y),
+            },
+            {
+              label: this.t('menus.gameMenu.copyImageUrl'),
+              click: () => clipboard.writeText(imgUrl),
+            },
+            { type: 'separator' },
+          )
+        }
+
+        if (params.linkURL) {
+          const linkUrl = params.linkURL
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openInCompanion'),
+              enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onCompanionOpenRequested),
+              click: () => this.onCompanionOpenRequested?.(linkUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.copyLinkUrl'),
+              click: () => clipboard.writeText(linkUrl),
+            },
+            { type: 'separator' },
+          )
+        } else if (this.onCompanionOpenRequested) {
+          const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openSameAccountCompanion'),
+              click: () => this.onCompanionOpenRequested?.(pageUrl),
+            },
+            { type: 'separator' },
+          )
+        }
+
+        template.push(
+          { label: this.t('menus.gameMenu.back'), enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack() },
+          {
+            label: this.t('menus.gameMenu.forward'),
+            enabled: wc.navigationHistory.canGoForward(),
+            click: () => wc.navigationHistory.goForward(),
+          },
+          { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
+          { type: 'separator' },
+        )
+
+        if (params.isEditable) {
+          template.push(
+            { role: 'cut', label: this.t('menus.gameMenu.cut'), enabled: params.editFlags.canCut },
+            { role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy },
+            { role: 'paste', label: this.t('menus.gameMenu.paste'), enabled: params.editFlags.canPaste },
+          )
+        } else if (params.selectionText) {
+          template.push({ role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy })
+        }
+        template.push({ role: 'selectAll', label: this.t('menus.gameMenu.selectAll'), enabled: params.editFlags.canSelectAll })
+
+        const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
+          if (item.contexts.includes('all') || item.contexts.includes('page')) {
+            return true
+          }
+          if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
+            return true
+          }
+          if (item.contexts.includes('link') && Boolean(params.linkURL)) {
+            return true
+          }
+          if (item.contexts.includes('selection') && Boolean(params.selectionText)) {
+            return true
+          }
+          return false
+        })
+
+        if (matchingTarouItems.length > 0) {
+          template.push(
+            { type: 'separator' },
+            {
+              label: 'Tarou',
+              submenu: matchingTarouItems.map((item) => ({
+                label: item.title,
+                click: () => {
+                  this.onContextMenuAction?.(item.id, {
+                    srcUrl: params.srcURL || undefined,
+                    pageUrl: params.pageURL || wc.getURL(),
+                  })
+                },
+              })),
+            },
+          )
+        }
+
+        template.push(
+          { type: 'separator' },
+          { label: this.t('menus.gameMenu.inspect'), click: () => wc.inspectElement(params.x, params.y) },
+        )
+
+        Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
+      }
+
+      if (this.onDeferContextMenu?.(showMenu)) return
       if (this.onShouldSuppressContextMenu?.()) return
-      if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-      const template: MenuItemConstructorOptions[] = []
-
-      if (params.mediaType === 'image' && params.srcURL) {
-        const imgUrl = params.srcURL
-        template.push(
-          {
-            label: this.t('menus.gameMenu.openImage'),
-            enabled: isAllowedPopupUrl(imgUrl),
-            click: () => this.openUrlInPopup(imgUrl),
-          },
-          {
-            label: this.t('menus.gameMenu.saveImage'),
-            click: () => wc.downloadURL(imgUrl),
-          },
-          {
-            label: this.t('menus.gameMenu.copyImage'),
-            click: () => wc.copyImageAt(params.x, params.y),
-          },
-          {
-            label: this.t('menus.gameMenu.copyImageUrl'),
-            click: () => clipboard.writeText(imgUrl),
-          },
-          { type: 'separator' },
-        )
-      }
-
-      if (params.linkURL) {
-        const linkUrl = params.linkURL
-        template.push(
-          {
-            label: this.t('menus.gameMenu.openInCompanion'),
-            enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onCompanionOpenRequested),
-            click: () => this.onCompanionOpenRequested?.(linkUrl),
-          },
-          {
-            label: this.t('menus.gameMenu.copyLinkUrl'),
-            click: () => clipboard.writeText(linkUrl),
-          },
-          { type: 'separator' },
-        )
-      } else if (this.onCompanionOpenRequested) {
-        const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
-        template.push(
-          {
-            label: this.t('menus.gameMenu.openSameAccountCompanion'),
-            click: () => this.onCompanionOpenRequested?.(pageUrl),
-          },
-          { type: 'separator' },
-        )
-      }
-
-      template.push(
-        { label: this.t('menus.gameMenu.back'), enabled: wc.navigationHistory.canGoBack(), click: () => this.goBack() },
-        {
-          label: this.t('menus.gameMenu.forward'),
-          enabled: wc.navigationHistory.canGoForward(),
-          click: () => wc.navigationHistory.goForward(),
-        },
-        { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
-        { type: 'separator' },
-      )
-
-      if (params.isEditable) {
-        template.push(
-          { role: 'cut', label: this.t('menus.gameMenu.cut'), enabled: params.editFlags.canCut },
-          { role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy },
-          { role: 'paste', label: this.t('menus.gameMenu.paste'), enabled: params.editFlags.canPaste },
-        )
-      } else if (params.selectionText) {
-        template.push({ role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy })
-      }
-      template.push({ role: 'selectAll', label: this.t('menus.gameMenu.selectAll'), enabled: params.editFlags.canSelectAll })
-
-      const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
-        if (item.contexts.includes('all') || item.contexts.includes('page')) {
-          return true
-        }
-        if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
-          return true
-        }
-        if (item.contexts.includes('link') && Boolean(params.linkURL)) {
-          return true
-        }
-        if (item.contexts.includes('selection') && Boolean(params.selectionText)) {
-          return true
-        }
-        return false
-      })
-
-      if (matchingTarouItems.length > 0) {
-        template.push(
-          { type: 'separator' },
-          {
-            label: 'Tarou',
-            submenu: matchingTarouItems.map((item) => ({
-              label: item.title,
-              click: () => {
-                this.onContextMenuAction?.(item.id, {
-                  srcUrl: params.srcURL || undefined,
-                  pageUrl: params.pageURL || wc.getURL(),
-                })
-              },
-            })),
-          },
-        )
-      }
-
-      template.push(
-        { type: 'separator' },
-        { label: this.t('menus.gameMenu.inspect'), click: () => wc.inspectElement(params.x, params.y) },
-      )
-
-      Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
+      showMenu()
     })
 
     wc.on('destroyed', () => {
@@ -1391,6 +1503,7 @@ export class WindowManager {
           // Ignore if already removed
         }
         this.gameView = null
+        this.macClipper.reset(this.mainWindow)
         this.isDevToolsOpen = false
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
         this.lastClipBounds = null
@@ -1467,17 +1580,22 @@ export class WindowManager {
     if (!dragging) {
       this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
     }
+    this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
   }
 
   updateGameMetrics(raw: unknown): void {
     const prevHasGameColumn = this.gameMetrics.hasGameColumn
+    const prevHoleWidth = this.getGameHoleWidth()
     this.gameMetrics = sanitizeGamePageMetrics(raw)
     if (!prevHasGameColumn && this.gameMetrics.hasGameColumn && !this.persistedWindowBounds) {
       this.syncWindowToLayout({ allowShrink: true })
-      return
+    } else {
+      this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
     }
-    this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
+    if (this.getGameHoleWidth() !== prevHoleWidth) {
+      this.emitLayoutState()
+    }
   }
 
   toggleMobageBar(): LayoutState {
@@ -1910,14 +2028,28 @@ export class WindowManager {
     if (this.gameView && this.getAliveGameWebContents()) {
       if (gameChanged) {
         this.gameView.setBounds(layout.gameBounds)
-      } else if (clipSizeChanged) {
+      } else if (clipSizeChanged && process.platform !== 'darwin') {
         // Nudge x by 1px and back so NativeViewHostAura refreshes its clipping_window_ without changing width/height
         this.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
         this.gameView.setBounds(layout.gameBounds)
       }
     }
+    if (this.shellView && !this.shellView.webContents.isDestroyed()) {
+      this.shellView.setBounds({
+        x: 0,
+        y: 0,
+        width: Math.max(1, contentWidth),
+        height: Math.max(1, contentHeight),
+      })
+    }
+
     this.lastClipBounds = { ...layout.clipBounds }
     this.lastGameBounds = { ...layout.gameBounds }
+    const hideCenter = this.isDragging || this.onboardingActive || this.gameLoadError !== null
+    this.macClipper.sync(this.mainWindow, layout.clipBounds, !hideCenter)
+    if (this.shellView) {
+      this.macShellHoleClipper.sync(this.mainWindow, layout.clipBounds, !hideCenter)
+    }
 
     if (this.tarouSidePanelView && !this.tarouSidePanelView.webContents.isDestroyed()) {
       const shouldShowSidePanel =

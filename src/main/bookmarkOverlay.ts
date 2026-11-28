@@ -1,4 +1,4 @@
-import type { BrowserWindow, Rectangle, WebContents } from 'electron'
+import type { BaseWindow, Rectangle, WebContents } from 'electron'
 import type { BookmarkState } from '@shared/bookmarks'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
@@ -44,7 +44,7 @@ export class BookmarkOverlay {
     })
   }
 
-  init(parent: BrowserWindow): void {
+  init(parent: BaseWindow): void {
     this.host.init(parent)
   }
 

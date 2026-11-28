@@ -1,4 +1,4 @@
-import type { BrowserWindow, Rectangle, WebContents } from 'electron'
+import type { BaseWindow, Rectangle, WebContents } from 'electron'
 import {
   computeFloatingBallPixelPos,
   FLOATING_BALL_SIZE_PX,
@@ -50,7 +50,7 @@ export class FloatingBallOverlay {
     })
   }
 
-  init(parent: BrowserWindow): void {
+  init(parent: BaseWindow): void {
     this.host.init(parent)
   }
 

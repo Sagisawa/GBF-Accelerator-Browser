@@ -331,7 +331,7 @@ export const ja: TranslationSchema = {
     portsLabel: 'プロキシ / 制御ポート',
     caPinningLabel: 'セッション CA Pinning',
     caUnverified: '未検証',
-    caSpawnedTip: 'アプリ内証明書ピン留めが有効なため、Windows ルート証明書の手動導入は不要です',
+    caSpawnedTip: 'アプリ内証明書ピン留めが有効なため、システムへのルート証明書の手動導入は不要です',
     caMissingTip: 'ローカル CA フィンガープリント未取得',
     hitRateLabel: '静的アセットヒット率',
     ramHitTitle: 'RAM ヒット: {count}',

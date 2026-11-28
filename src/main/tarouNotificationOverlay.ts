@@ -1,4 +1,4 @@
-import { screen, type BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { screen, type BaseWindow, type Rectangle, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   TAROU_NOTIFICATION_DURATION_MS,
@@ -21,7 +21,7 @@ interface ActiveNotificationEntry {
 const ESTIMATED_CARD_HEIGHT = 136
 
 export class TarouNotificationOverlay {
-  private readonly getAnchorWindow: () => BrowserWindow | null
+  private readonly getAnchorWindow: () => BaseWindow | null
   private readonly onFocusProfile?: (profileId: string) => void
   private readonly host: TransparentOverlayWindow
 
@@ -35,7 +35,7 @@ export class TarouNotificationOverlay {
   constructor(options: {
     preloadDir: string
     rendererDir: string
-    getAnchorWindow: () => BrowserWindow | null
+    getAnchorWindow: () => BaseWindow | null
     onFocusProfile?: (profileId: string) => void
     theme?: AppTheme
     language?: AppLanguage
@@ -52,6 +52,7 @@ export class TarouNotificationOverlay {
       forwardMouseEvents: true,
       alwaysOnTop: true,
       alwaysOnTopLevel: 'pop-up-menu',
+      visibleOnAllWorkspaces: true,
       onReady: () => {
         if (this.entries.length > 0) {
           this.pushSnapshot()

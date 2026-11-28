@@ -5,8 +5,9 @@
   "description": "Clean-room Electron + Vue 3 browser integrated with GBF-Accelerator",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "pnpm build:mac-clip && electron-vite dev",
+    "build": "pnpm build:mac-clip && electron-vite build",
+    "build:mac-clip": "node scripts/build-mac-clip.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
