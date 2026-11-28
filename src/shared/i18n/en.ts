@@ -95,6 +95,7 @@ export const en: TranslationSchema = {
       title: 'Boss Key',
       ariaLabel: 'Enable Boss Key',
       hintNeedModifier: 'Combine with Ctrl / Alt / Shift, or use F1–F12',
+      hintNeedModifierMac: 'Combine with Control / Option / Command / Shift, or use F1–F12',
       pressCombo: 'Press shortcut keys (Esc to cancel)...',
       unset: 'Not Set',
       conflictPrefix: 'Hotkey conflict / failed to register: {error}',

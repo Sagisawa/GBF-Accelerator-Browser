@@ -95,6 +95,7 @@ export const ja: TranslationSchema = {
       title: 'ボスキー',
       ariaLabel: 'ボスキーを有効化',
       hintNeedModifier: 'Ctrl / Alt / Shift などの修飾キーと組み合わせるか、F1〜F12 を指定してください',
+      hintNeedModifierMac: 'Control / Option / Command / Shift などの修飾キーと組み合わせるか、F1〜F12 を指定してください',
       pressCombo: 'キーの組み合わせを入力（Esc でキャンセル）...',
       unset: '未設定',
       conflictPrefix: 'ショートカット競合 / 登録失敗：{error}',

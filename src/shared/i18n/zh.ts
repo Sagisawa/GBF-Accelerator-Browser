@@ -93,6 +93,7 @@ export const zh = {
       title: '老板键',
       ariaLabel: '启用老板键',
       hintNeedModifier: '请至少搭配 Ctrl / Alt / Shift 等修饰键（或使用 F1-F12）',
+      hintNeedModifierMac: '请至少搭配 Control / Option / Command / Shift 等修饰键（或使用 F1-F12）',
       pressCombo: '请按下组合键（Esc 取消）...',
       unset: '未设置',
       conflictPrefix: '热键冲突 / 注册失败：{error}',
