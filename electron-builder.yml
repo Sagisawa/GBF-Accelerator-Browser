@@ -39,6 +39,7 @@ extraResources:
       - GBF_Accelerator.exe
 
 win:
+  artifactName: GBF-Accelerator-Browser-${version}-win.${ext}
   target:
     - target: nsis
       arch:
@@ -48,11 +49,13 @@ win:
         - x64
 
 nsis:
+  artifactName: GBF-Accelerator-Browser-Setup-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
 
 mac:
+  artifactName: GBF-Accelerator-Browser-${version}-${arch}-mac.${ext}
   icon: build/icon.icns
   category: public.app-category.utilities
   hardenedRuntime: false
@@ -64,3 +67,6 @@ mac:
     - target: zip
       arch:
         - universal
+
+dmg:
+  artifactName: GBF-Accelerator-Browser-${version}-${arch}.${ext}
