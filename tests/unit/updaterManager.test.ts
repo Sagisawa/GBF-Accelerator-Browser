@@ -68,6 +68,9 @@ describe('UpdaterManager helpers', () => {
   it('normalizes string, array, and HTML release notes cleanly', () => {
     expect(normalizeReleaseNotes('<p>Fix bug</p><p>Line 2</p>')).toBe('Fix bug\nLine 2')
     expect(normalizeReleaseNotes('<p>Line 1</p><br/>Line 2')).toBe('Line 1\n\nLine 2')
+    expect(normalizeReleaseNotes('<p>设置 -&gt; 窗口 &amp; &quot;测试&quot;</p>')).toBe(
+      '设置 -> 窗口 & "测试"',
+    )
     expect(
       normalizeReleaseNotes([
         { version: '1.0.0', note: 'First note' },

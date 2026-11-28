@@ -73,6 +73,7 @@ const runtimes = new Map<string, ProfileRuntime>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
+let isInstallingUpdate = false
 
 function getPrimaryRuntime(): ProfileRuntime | null {
   if (primaryProfileId) {
@@ -572,7 +573,14 @@ async function bootstrap(): Promise<void> {
       broadcastToAllShells(IPC_CHANNELS.UPDATE_STATE_CHANGED, state)
     },
     onBeforeInstallShutdown: async () => {
-      await shutdown()
+      isInstallingUpdate = true
+      await shutdown({ keepUpdaterAlive: true })
+      const fallbackQuitTimer = setTimeout(() => {
+        if (isInstallingUpdate && runtimes.size === 0) {
+          app.quit()
+        }
+      }, 5000)
+      fallbackQuitTimer.unref?.()
     },
   })
 
@@ -605,7 +613,7 @@ async function bootstrap(): Promise<void> {
   })
 }
 
-async function shutdown(): Promise<void> {
+async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void> {
   if (isQuitting) return
   isQuitting = true
 
@@ -628,8 +636,10 @@ async function shutdown(): Promise<void> {
   gestureManager = null
   tarouNotificationOverlay?.dispose()
   tarouNotificationOverlay = null
-  updaterManager?.dispose()
-  updaterManager = null
+  if (!options?.keepUpdaterAlive) {
+    updaterManager?.dispose()
+    updaterManager = null
+  }
   backgroundPowerBlocker?.dispose()
   backgroundPowerBlocker = null
 
@@ -657,6 +667,8 @@ if (gotLock) {
   })
 
   app.on('will-quit', () => {
+    updaterManager?.dispose()
+    updaterManager = null
     backgroundPowerBlocker?.dispose()
     backgroundPowerBlocker = null
     appSettingsManager?.dispose()
@@ -674,7 +686,9 @@ if (gotLock) {
   })
 
   app.on('window-all-closed', () => {
-    if (switchingProfile) return
+    // During update installation, shutdown() closes windows to release locks before
+    // electron-updater's quitAndInstall() spawns the installer and calls app.quit().
+    if (switchingProfile || isInstallingUpdate) return
     if (process.platform !== 'darwin') {
       app.quit()
     }
