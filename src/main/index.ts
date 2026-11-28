@@ -478,6 +478,7 @@ async function bootstrap(): Promise<void> {
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
       }
+      bookmarkManager?.syncLanguage()
       syncMacApplicationMenu(settings.language)
     },
   })

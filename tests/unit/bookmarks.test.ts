@@ -5,6 +5,8 @@ import {
   describeKeyboardKey,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
+  getDefaultBookmarkList,
+  localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
   sanitizeBookmarkState,
@@ -49,6 +51,38 @@ describe('bookmarks', () => {
       keymapEnabled: true,
       hoverBindEnabled: true,
     })
+  })
+
+  it('localizes default presets across zh/ja/en while preserving custom names', () => {
+    const jaList = getDefaultBookmarkList('ja')
+    const enList = getDefaultBookmarkList('en')
+    expect(jaList).toHaveLength(15)
+    expect(enList).toHaveLength(15)
+    expect(jaList[0].name).toBe('ホーム')
+    expect(jaList[3]).toMatchObject({ url: '#quest/assist', name: '救援', keymap: 'Z' })
+    expect(jaList[6].name).toBe('木人')
+    expect(jaList[7].name).toBe('転世')
+    expect(jaList[12]).toMatchObject({ url: 'reload', name: 'リロード' })
+    expect(enList[0].name).toBe('Home')
+    expect(enList[2].name).toBe('Pending')
+    expect(enList[3]).toMatchObject({ url: '#quest/assist', name: 'Raids', keymap: 'Z' })
+
+    const mixed = [
+      { ...DEFAULT_BOOKMARK_LIST[0] },
+      { ...DEFAULT_BOOKMARK_LIST[1], name: '我的共斗' },
+      { url: '#setting/battle', name: '通知設定', index: 9, parent: 0, background: '#efb983', keymap: '' },
+      { url: '#shop', name: 'Shop', index: 99, parent: 0, background: '#297fc8', keymap: '' },
+    ]
+    const toEn = localizeDefaultBookmarks(mixed, 'en')
+    expect(toEn.changed).toBe(true)
+    expect(toEn.list.map((b) => b.name)).toEqual(['Home', '我的共斗', 'Settings', 'Shop'])
+
+    const toJa = localizeDefaultBookmarks(toEn.list, 'ja')
+    expect(toJa.changed).toBe(true)
+    expect(toJa.list.map((b) => b.name)).toEqual(['ホーム', '我的共斗', '通知設定', 'Shop'])
+
+    const noOp = localizeDefaultBookmarks(toJa.list, 'ja')
+    expect(noOp.changed).toBe(false)
   })
 
   it('formats single keys and modifier combinations consistently', () => {
