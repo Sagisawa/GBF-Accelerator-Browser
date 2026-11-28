@@ -13,9 +13,9 @@
     "test:watch": "vitest",
     "engine:sync": "node scripts/sync-engine.mjs",
     "engine:sync:release": "node scripts/sync-engine.mjs --source release",
-    "dist:dir": "pnpm engine:sync && pnpm build && electron-builder --dir",
-    "dist:win": "pnpm engine:sync && pnpm build && electron-builder --win --x64",
-    "dist:mac": "pnpm engine:sync && pnpm build && electron-builder --mac --universal"
+    "dist:dir": "pnpm engine:sync && pnpm build && electron-builder --dir --publish never",
+    "dist:win": "pnpm engine:sync && pnpm build && electron-builder --win --x64 --publish never",
+    "dist:mac": "pnpm engine:sync && pnpm build && electron-builder --mac --universal --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

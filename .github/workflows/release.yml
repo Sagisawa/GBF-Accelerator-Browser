@@ -57,7 +57,7 @@ jobs:
         run: pnpm build
 
       - name: Package application
-        run: pnpm run ${{ matrix.dist_script }} -- --publish never
+        run: pnpm run ${{ matrix.dist_script }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
