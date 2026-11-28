@@ -25,6 +25,9 @@ interface MacClipNativeModule {
     visible: boolean,
   ): boolean
   removeClipContainer(windowHandle: Buffer, clipKey: string): boolean
+  setWindowAcceptsMouseMoved?: (windowHandle: Buffer, accepts: boolean) => boolean
+  startMouseMoveMonitor?: (callback: () => void) => boolean
+  stopMouseMoveMonitor?: () => boolean
 }
 
 let cachedAddon: MacClipNativeModule | null | undefined
@@ -44,7 +47,7 @@ function resolveMacClipAddonPath(): string | null {
 }
 
 function loadMacClipAddon(): MacClipNativeModule | null {
-  if (process.platform !== 'darwin') return null
+  if (process.platform !== 'darwin' || !process.versions.electron) return null
   if (cachedAddon !== undefined) return cachedAddon
   const addonPath = resolveMacClipAddonPath()
   if (!addonPath) {
@@ -142,5 +145,47 @@ export class MacViewClipper {
     if (!win || win.isDestroyed()) return
     const addon = loadMacClipAddon()
     addon?.removeClipContainer(win.getNativeWindowHandle(), this.clipKey)
+  }
+}
+
+const mouseMoveListeners = new Set<() => void>()
+let mouseMoveMonitorActive = false
+
+export function setMacWindowAcceptsMouseMoved(win: BaseWindow | null, accepts: boolean): void {
+  if (
+    process.platform !== 'darwin' ||
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function'
+  ) {
+    return
+  }
+  const addon = loadMacClipAddon()
+  addon?.setWindowAcceptsMouseMoved?.(win.getNativeWindowHandle(), accepts)
+}
+
+export function registerMacMouseMoveListener(listener: () => void): () => void {
+  if (process.platform !== 'darwin') {
+    return () => {}
+  }
+  mouseMoveListeners.add(listener)
+  const addon = loadMacClipAddon()
+  if (!mouseMoveMonitorActive && addon?.startMouseMoveMonitor) {
+    mouseMoveMonitorActive = addon.startMouseMoveMonitor(() => {
+      for (const cb of Array.from(mouseMoveListeners)) {
+        try {
+          cb()
+        } catch {
+          // Ignore listener failure
+        }
+      }
+    })
+  }
+  return () => {
+    mouseMoveListeners.delete(listener)
+    if (mouseMoveListeners.size === 0 && mouseMoveMonitorActive) {
+      mouseMoveMonitorActive = false
+      addon?.stopMouseMoveMonitor?.()
+    }
   }
 }

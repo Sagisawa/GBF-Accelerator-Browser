@@ -3,6 +3,7 @@
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#include <atomic>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,8 +12,14 @@ extern "C" {
 typedef struct napi_env__* napi_env;
 typedef struct napi_value__* napi_value;
 typedef struct napi_callback_info__* napi_callback_info;
+typedef struct napi_threadsafe_function__* napi_threadsafe_function;
 typedef int32_t napi_status;
 typedef napi_value (*napi_callback)(napi_env env, napi_callback_info info);
+typedef void (*napi_finalize)(napi_env env, void* finalize_data, void* finalize_hint);
+typedef void (*napi_threadsafe_function_call_js)(napi_env env, napi_value js_callback, void* context, void* data);
+
+typedef enum { napi_tsfn_nonblocking, napi_tsfn_blocking } napi_threadsafe_function_call_mode;
+typedef enum { napi_tsfn_release, napi_tsfn_abort } napi_threadsafe_function_release_mode;
 
 #define NAPI_AUTO_LENGTH ((size_t)-1)
 
@@ -29,10 +36,24 @@ napi_status napi_create_array_with_length(napi_env env, size_t length, napi_valu
 napi_status napi_set_element(napi_env env, napi_value object, uint32_t index, napi_value value);
 napi_status napi_create_string_utf8(napi_env env, const char* str, size_t length, napi_value* result);
 napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
+napi_status napi_get_undefined(napi_env env, napi_value* result);
 napi_status napi_create_function(napi_env env, const char* utf8name, size_t length,
                                  napi_callback cb, void* data, napi_value* result);
 napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name,
                                     napi_value value);
+napi_status napi_call_function(napi_env env, napi_value recv, napi_value func, size_t argc,
+                               const napi_value* argv, napi_value* result);
+napi_status napi_create_threadsafe_function(napi_env env, napi_value func, napi_value async_resource,
+                                            napi_value async_resource_name, size_t max_queue_size,
+                                            size_t initial_thread_count, void* thread_finalize_data,
+                                            napi_finalize thread_finalize_cb, void* context,
+                                            napi_threadsafe_function_call_js call_js_cb,
+                                            napi_threadsafe_function* result);
+napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void* data,
+                                          napi_threadsafe_function_call_mode is_blocking);
+napi_status napi_release_threadsafe_function(napi_threadsafe_function func,
+                                             napi_threadsafe_function_release_mode mode);
+napi_status napi_unref_threadsafe_function(napi_env env, napi_threadsafe_function func);
 }
 
 static void applyLayerMaskRect(CALayer* layer, CGRect maskRect) {
@@ -406,20 +427,163 @@ static napi_value RemoveClipContainer(napi_env env, napi_callback_info info) {
   return retTrue;
 }
 
+static id gMouseMonitor = nil;
+static napi_threadsafe_function gMouseTsfn = nullptr;
+static std::atomic<bool> gMouseNotifyPending{false};
+
+static void mouseMoveCallJs(napi_env env, napi_value js_cb, void* /*context*/, void* /*data*/) {
+  gMouseNotifyPending.store(false, std::memory_order_release);
+  if (!env || !js_cb) return;
+  napi_value undef;
+  napi_get_undefined(env, &undef);
+  napi_call_function(env, undef, js_cb, 0, nullptr, nullptr);
+}
+
+static void stopMouseMonitorInternal() {
+  if (gMouseMonitor) {
+    [NSEvent removeMonitor:gMouseMonitor];
+    gMouseMonitor = nil;
+  }
+  if (gMouseTsfn) {
+    napi_release_threadsafe_function(gMouseTsfn, napi_tsfn_abort);
+    gMouseTsfn = nullptr;
+  }
+  gMouseNotifyPending.store(false, std::memory_order_release);
+}
+
+@interface GBFMouseTrackingTarget : NSObject
+@end
+
+@implementation GBFMouseTrackingTarget
+- (void)mouseMoved:(NSEvent*)event {
+  (void)event;
+}
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+}
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+}
+@end
+
+static GBFMouseTrackingTarget* gTrackingTarget = nil;
+
+static void ensureAlwaysActiveMouseTracking(NSWindow* win, bool accepts) {
+  NSView* cv = [win contentView];
+  if (!cv) return;
+  for (NSTrackingArea* existing in [[cv trackingAreas] copy]) {
+    if ([[existing owner] isKindOfClass:[GBFMouseTrackingTarget class]]) {
+      [cv removeTrackingArea:existing];
+    }
+  }
+  if (!accepts) return;
+  if (!gTrackingTarget) {
+    gTrackingTarget = [[GBFMouseTrackingTarget alloc] init];
+  }
+  NSTrackingAreaOptions opts =
+      NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect;
+  NSTrackingArea* area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                      options:opts
+                                                        owner:gTrackingTarget
+                                                     userInfo:nil];
+  [cv addTrackingArea:area];
+}
+
+static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 2) return retFalse;
+
+  void* data = nullptr;
+  size_t len = 0;
+  if (napi_get_buffer_info(env, args[0], &data, &len) != 0 || !data || len < sizeof(void*)) {
+    return retFalse;
+  }
+  __unsafe_unretained NSView* root = *reinterpret_cast<NSView* __unsafe_unretained*>(data);
+  NSWindow* win = root ? [root window] : nil;
+  if (!win) return retFalse;
+
+  bool accepts = true;
+  napi_get_value_bool(env, args[1], &accepts);
+  [win setAcceptsMouseMovedEvents:(accepts ? YES : NO)];
+  ensureAlwaysActiveMouseTracking(win, accepts);
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value StartMouseMoveMonitor(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 1) return retFalse;
+
+  stopMouseMonitorInternal();
+
+  napi_value resName;
+  napi_create_string_utf8(env, "gbf_mac_mouse_monitor", NAPI_AUTO_LENGTH, &resName);
+  if (napi_create_threadsafe_function(env, args[0], nullptr, resName, 1, 1, nullptr, nullptr, nullptr,
+                                      mouseMoveCallJs, &gMouseTsfn) != 0 ||
+      !gMouseTsfn) {
+    gMouseTsfn = nullptr;
+    return retFalse;
+  }
+  napi_unref_threadsafe_function(env, gMouseTsfn);
+
+  NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskMouseExited;
+  gMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                        handler:^NSEvent*(NSEvent* event) {
+    if ([NSEvent pressedMouseButtons] != 0) {
+      return event;
+    }
+    if (gMouseTsfn && !gMouseNotifyPending.exchange(true, std::memory_order_acq_rel)) {
+      if (napi_call_threadsafe_function(gMouseTsfn, nullptr, napi_tsfn_nonblocking) != 0) {
+        gMouseNotifyPending.store(false, std::memory_order_release);
+      }
+    }
+    return event;
+  }];
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/) {
+  stopMouseMonitorInternal();
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
 extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
   return 8;
 }
 
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
-  napi_value fnList, fnWrap, fnUpdate, fnRemove;
+  napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnStartMon, fnStopMon;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
   napi_create_function(env, "removeClipContainer", NAPI_AUTO_LENGTH, RemoveClipContainer, nullptr, &fnRemove);
+  napi_create_function(env, "setWindowAcceptsMouseMoved", NAPI_AUTO_LENGTH, SetWindowAcceptsMouseMoved, nullptr, &fnAccMove);
+  napi_create_function(env, "startMouseMoveMonitor", NAPI_AUTO_LENGTH, StartMouseMoveMonitor, nullptr, &fnStartMon);
+  napi_create_function(env, "stopMouseMoveMonitor", NAPI_AUTO_LENGTH, StopMouseMoveMonitor, nullptr, &fnStopMon);
   napi_set_named_property(env, exports, "listSubviewPointers", fnList);
   napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
   napi_set_named_property(env, exports, "removeClipContainer", fnRemove);
+  napi_set_named_property(env, exports, "setWindowAcceptsMouseMoved", fnAccMove);
+  napi_set_named_property(env, exports, "startMouseMoveMonitor", fnStartMon);
+  napi_set_named_property(env, exports, "stopMouseMoveMonitor", fnStopMon);
   return exports;
 }
