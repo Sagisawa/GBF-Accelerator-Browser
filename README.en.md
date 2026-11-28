@@ -23,6 +23,10 @@ Scope boundary: **The `main` branch hosts exclusively the browser shell, Go acce
 
 ## UI Preview
 
+| Clean Gameplay Viewport | Same-Account Companion Window (Dual-Box) |
+| :---: | :---: |
+| <img src="docs/images/shared/gameplay.png" alt="Clean Gameplay Viewport" height="520" /> | <img src="docs/images/shared/companion.png" alt="Same-Account Companion Window" height="520" /> |
+
 | First-Launch Onboarding | Integrated Go Engine & Telemetry |
 | :---: | :---: |
 | ![First-Launch Onboarding](docs/images/en/onboarding.png) | ![Integrated Go Engine & Telemetry](docs/images/en/accelerator.png) |
@@ -34,10 +38,6 @@ Scope boundary: **The `main` branch hosts exclusively the browser shell, Go acce
 | Mouse Gestures | Multi-Account Profile Isolation |
 | :---: | :---: |
 | ![Mouse Gestures](docs/images/en/gestures.png) | ![Multi-Account Profile Isolation](docs/images/en/accounts.png) |
-
-| Same-Account Companion Window (Dual-Box) | Clean Gameplay Viewport |
-| :---: | :---: |
-| ![Same-Account Companion Window](docs/images/shared/companion.png) | ![Clean Gameplay Viewport](docs/images/shared/gameplay.png) |
 
 | Settings (Light Theme) | Settings (Dark Theme) |
 | :---: | :---: |

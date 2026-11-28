@@ -23,6 +23,10 @@
 
 ## 界面预览
 
+| 纯净游戏视图模式 | 同账号伴随窗双开与停靠 |
+| :---: | :---: |
+| <img src="docs/images/shared/gameplay.png" alt="纯净游戏视图模式" height="520" /> | <img src="docs/images/shared/companion.png" alt="同账号伴随窗双开与停靠" height="520" /> |
+
 | 首次启动引导 | 内置 Go 加速引擎与遥测 |
 | :---: | :---: |
 | ![首次启动引导](docs/images/zh/onboarding.png) | ![内置 Go 加速引擎与遥测](docs/images/zh/accelerator.png) |
@@ -34,10 +38,6 @@
 | 右键鼠标手势 | 多账号 Profile 隔离管理 |
 | :---: | :---: |
 | ![右键鼠标手势](docs/images/zh/gestures.png) | ![多账号 Profile 隔离管理](docs/images/zh/accounts.png) |
-
-| 同账号伴随窗双开与停靠 | 纯净游戏视图模式 |
-| :---: | :---: |
-| ![同账号伴随窗双开与停靠](docs/images/shared/companion.png) | ![纯净游戏视图模式](docs/images/shared/gameplay.png) |
 
 | 设置中心（浅色模式） | 设置中心（深色模式） |
 | :---: | :---: |

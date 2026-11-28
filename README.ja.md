@@ -23,6 +23,10 @@
 
 ## 画面プレビュー
 
+| ピュアゲーム画面表示 | 同一アカウント 2窓（コンパニオン窓＆吸着） |
+| :---: | :---: |
+| <img src="docs/images/shared/gameplay.png" alt="ピュアゲーム画面表示" height="520" /> | <img src="docs/images/shared/companion.png" alt="同一アカウント 2窓" height="520" /> |
+
 | 初回起動ウィザード | 内蔵 Go 加速エンジン＆テレメトリ |
 | :---: | :---: |
 | ![初回起動ウィザード](docs/images/ja/onboarding.png) | ![内蔵 Go 加速エンジン＆テレメトリ](docs/images/ja/accelerator.png) |
@@ -34,10 +38,6 @@
 | マウスジェスチャー | マルチアカウント・プロファイル管理 |
 | :---: | :---: |
 | ![マウスジェスチャー](docs/images/ja/gestures.png) | ![マルチアカウント・プロファイル管理](docs/images/ja/accounts.png) |
-
-| 同一アカウント 2窓（コンパニオン窓＆吸着） | ピュアゲーム画面表示 |
-| :---: | :---: |
-| ![同一アカウント 2窓](docs/images/shared/companion.png) | ![ピュアゲーム画面表示](docs/images/shared/gameplay.png) |
 
 | 設定画面（ライトテーマ） | 設定画面（ダークテーマ） |
 | :---: | :---: |
