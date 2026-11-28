@@ -58,7 +58,14 @@ export const IPC_CHANNELS = {
   PROFILE_DELETE: 'profile:delete',
   PROFILE_OPEN: 'profile:open',
   PROFILE_SWITCH: 'profile:switch',
+  PROFILE_CLEAR_SESSION: 'profile:clearSession',
   PROFILE_LIST_CHANGED: 'profile:listChanged',
+
+  // Data & Configuration Backup / Reset
+  DATA_EXPORT_BROWSER_CONFIG: 'data:exportBrowserConfig',
+  DATA_IMPORT_BROWSER_CONFIG: 'data:importBrowserConfig',
+  DATA_RESET_BROWSER_SETTINGS: 'data:resetBrowserSettings',
+  DATA_CLEAR_ALL: 'data:clearAll',
 
   // Unified Window Docking
   DOCK_GET_STATE: 'dock:getState',

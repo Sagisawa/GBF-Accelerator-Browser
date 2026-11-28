@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Check,
   Edit3,
+  Eraser,
   ExternalLink,
   Plus,
   Trash2,
@@ -57,6 +58,9 @@ const editingProfileId = ref<string | null>(null)
 const editProfileName = ref('')
 const editProfileColor = ref('#38bdf8')
 const confirmDeleteProfileId = ref<string | null>(null)
+const clearSessionProfileId = ref<string | null>(null)
+const clearSessionIncludeExt = ref(false)
+const clearingSession = ref(false)
 const profileFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
 
 function setProfileFeedback(type: 'ok' | 'err', text: string): void {
@@ -93,6 +97,7 @@ function startEditProfile(profile: ProfileInfo): void {
   editProfileName.value = profile.name
   editProfileColor.value = profile.color
   confirmDeleteProfileId.value = null
+  clearSessionProfileId.value = null
 }
 
 function cancelEditProfile(): void {
@@ -145,6 +150,35 @@ async function handleDeleteProfile(profile: ProfileInfo): Promise<void> {
     return
   }
   setProfileFeedback('ok', t('accounts.deletedMsg', { name: profile.name }))
+}
+
+function toggleClearSessionPrompt(profile: ProfileInfo): void {
+  if (clearSessionProfileId.value === profile.id) {
+    clearSessionProfileId.value = null
+    return
+  }
+  confirmDeleteProfileId.value = null
+  clearSessionIncludeExt.value = false
+  clearSessionProfileId.value = profile.id
+}
+
+async function confirmClearProfileSession(profile: ProfileInfo): Promise<void> {
+  if (clearingSession.value) return
+  clearingSession.value = true
+  try {
+    const res = await store.clearProfileSession({
+      profileId: profile.id,
+      includeExtensionData: clearSessionIncludeExt.value,
+    })
+    clearSessionProfileId.value = null
+    if (!res.ok) {
+      setProfileFeedback('err', res.error || t('accounts.errClearSessionFailed'))
+      return
+    }
+    setProfileFeedback('ok', t('accounts.sessionClearedMsg', { name: displayProfileName(profile) }))
+  } finally {
+    clearingSession.value = false
+  }
 }
 
 async function handleProfileDockChange(profileId: string, dockSide: WindowDockSide): Promise<void> {
@@ -226,6 +260,14 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
               </div>
 
               <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-amber hover:bg-amber-500/10 transition-colors cursor-pointer"
+                  :title="t('accounts.clearSessionTip')"
+                  @click="toggleClearSessionPrompt(p)"
+                >
+                  <Eraser class="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
                   class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
@@ -314,6 +356,40 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
               />
             </div>
+
+            <UiInsetPanel
+              v-if="clearSessionProfileId === p.id"
+              tone="amber"
+              class="flex flex-col gap-2 text-[11.5px] animate-fade-soft"
+            >
+              <div class="font-semibold">
+                {{ t('accounts.clearSessionConfirmTitle', { name: displayProfileName(p) }) }}
+              </div>
+              <p class="opacity-90 leading-snug">
+                {{ t('accounts.clearSessionConfirmDesc') }}
+              </p>
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  v-model="clearSessionIncludeExt"
+                  type="checkbox"
+                  class="accent-amber-500 cursor-pointer"
+                />
+                <span>{{ t('accounts.clearSessionIncludeExtOption') }}</span>
+              </label>
+              <div class="flex items-center justify-end gap-2">
+                <UiButton size="xs" variant="desktop" @click="clearSessionProfileId = null">
+                  {{ t('common.cancel') }}
+                </UiButton>
+                <UiButton
+                  size="xs"
+                  variant="danger"
+                  :disabled="clearingSession"
+                  @click="confirmClearProfileSession(p)"
+                >
+                  {{ t('accounts.clearSessionConfirmBtn') }}
+                </UiButton>
+              </div>
+            </UiInsetPanel>
           </template>
         </UiInsetPanel>
       </div>

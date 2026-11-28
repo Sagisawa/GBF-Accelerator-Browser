@@ -15,6 +15,7 @@ import {
   ensureWindowsAppUserModelRegistration,
 } from './appIcon'
 import { BookmarkManager } from './bookmarkManager'
+import { DataManagementService } from './dataManagementService'
 import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
@@ -444,6 +445,23 @@ async function bootstrap(): Promise<void> {
     getEffectiveDockState,
   }
 
+  const dataManagementService = new DataManagementService({
+    userDataDir,
+    appSettingsManager,
+    bookmarkManager,
+    gestureManager,
+    profileManager,
+    managedProxyManager,
+    engineManager,
+    coordinator: {
+      getPrimaryRuntime,
+      getRuntime: (id) => runtimes.get(id) ?? null,
+      listRuntimes: () => Array.from(runtimes.values()),
+      openProfile,
+      setProfileDockMode: (input) => setProfileDockMode(input, null),
+    },
+  })
+
   ipcBridge = new IpcBridge({
     engineManager,
     managedProxyManager,
@@ -451,6 +469,7 @@ async function bootstrap(): Promise<void> {
     profileManager,
     bookmarkManager,
     gestureManager,
+    dataManagementService,
     tarouNotificationOverlay,
     coordinator,
   })

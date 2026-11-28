@@ -1,0 +1,490 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => os.tmpdir(),
+  },
+  globalShortcut: {
+    register: vi.fn(() => true),
+    unregister: vi.fn(),
+    unregisterAll: vi.fn(),
+  },
+  session: {
+    fromPartition: vi.fn(() => ({
+      clearStorageData: vi.fn(async () => {}),
+      clearCache: vi.fn(async () => {}),
+      clearAuthCache: vi.fn(async () => {}),
+      cookies: { flushStore: vi.fn(async () => {}) },
+    })),
+  },
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+  screen: {
+    getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
+    getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })),
+  },
+}))
+
+import { AppSettingsManager } from '../../src/main/appSettingsManager'
+import { BookmarkManager } from '../../src/main/bookmarkManager'
+import {
+  DataManagementService,
+  type DataManagementRuntimeLike,
+} from '../../src/main/dataManagementService'
+import { GestureManager } from '../../src/main/gestureManager'
+import { ProfileManager } from '../../src/main/profileManager'
+import { stageTarouExtension } from '../../src/main/tarouExtensionHost'
+import {
+  ACCOUNTS_CONFIG_BUNDLE_FORMAT,
+  BROWSER_CONFIG_BUNDLE_FORMAT,
+  DATA_BUNDLE_VERSION,
+} from '../../src/shared/dataManagement'
+import { DEFAULT_DOCK_STATE, DEFAULT_PROFILE_ID, type ActiveRightTab, type DockState, type ProfileInfo } from '../../src/shared/types'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'data-mgmt-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+function createTestHarness(userDataDir: string) {
+  const clearedSessions: Array<{ partition: string; includeExtensionData?: boolean }> = []
+  const runtimes = new Map<string, DataManagementRuntimeLike>()
+  const navigatedHome: string[] = []
+  const closedCompanions: string[] = []
+  const tarouReloads: string[] = []
+  const tarouResets: string[] = []
+  const disposedRuntimes: string[] = []
+  let followSystemProxy = true
+
+  const appSettingsManager = new AppSettingsManager({
+    userDataDir,
+    shortcutAdapter: {
+      register: () => true,
+      unregister: () => {},
+      unregisterAll: () => {},
+    },
+  })
+  const bookmarkManager = new BookmarkManager({ userDataDir })
+  const gestureManager = new GestureManager({ userDataDir })
+  const profileManager = new ProfileManager({
+    userDataDir,
+    isRunningChecker: (id) => runtimes.has(id),
+    clearPartitionStorage: async (partition, options) => {
+      clearedSessions.push({ partition, includeExtensionData: options?.includeExtensionData })
+    },
+  })
+
+  let dockState: DockState = {
+    ...DEFAULT_DOCK_STATE,
+    placements: {},
+  }
+
+  function makeMockRuntime(profile: ProfileInfo): DataManagementRuntimeLike {
+    let layoutState = {
+      rightWidth: 400,
+      activeTab: 'tarou' as ActiveRightTab,
+      rightCollapsed: false,
+      skipRaidAnimCss: false,
+      gameZoomFactor: 1,
+      alwaysOnTop: false,
+    }
+    let floatingBall = {
+      enabled: true,
+      balls: [
+        {
+          id: 'ball-1',
+          name: '#1',
+          enabled: true,
+          color: '#64748b',
+          opacity: 0.78,
+          savedUrl: null,
+          savedAt: null,
+          position: { xRatio: 0.96, yRatio: 0.72 },
+        },
+      ],
+    }
+    let soundEnabled = false
+
+    const rt: DataManagementRuntimeLike = {
+      profileId: profile.id,
+      windowManager: {
+        getLayoutState: () => ({ ...layoutState }),
+        getGameTabInfo: () => ({ id: 1 }),
+        applyLayoutPreferences: async (prefs) => {
+          layoutState = { ...layoutState, ...prefs }
+          return layoutState
+        },
+        resetLayoutPreferences: async () => {
+          layoutState = {
+            rightWidth: 400,
+            activeTab: 'tarou',
+            rightCollapsed: false,
+            skipRaidAnimCss: false,
+            gameZoomFactor: 1,
+            alwaysOnTop: false,
+          }
+          return layoutState
+        },
+        mountTarouSidePanel: () => {},
+        navigateToEntryHome: () => {
+          navigatedHome.push(profile.id)
+        },
+        setOnboardingActive: () => {},
+      },
+      floatingBallManager: {
+        getState: () => floatingBall,
+        replaceState: (raw) => {
+          floatingBall = raw as typeof floatingBall
+          return floatingBall
+        },
+        resetDefaults: () => {
+          floatingBall = {
+            enabled: true,
+            balls: [
+              {
+                id: 'ball-1',
+                name: '#1',
+                enabled: true,
+                color: '#64748b',
+                opacity: 0.78,
+                savedUrl: null,
+                savedAt: null,
+                position: { xRatio: 0.96, yRatio: 0.72 },
+              },
+            ],
+          }
+          return floatingBall
+        },
+      },
+      windowDockManager: {
+        getState: () => dockState,
+        setModes: (modes) => {
+          dockState = { ...dockState, ...modes }
+          return dockState
+        },
+        resetDefaults: (options) => {
+          dockState = {
+            ...DEFAULT_DOCK_STATE,
+            placements: options?.clearPlacements ? {} : dockState.placements,
+          }
+          return dockState
+        },
+      },
+      tarouHost: {
+        isSoundEnabled: () => soundEnabled,
+        setSoundEnabled: (enabled) => {
+          soundEnabled = enabled
+          return { soundEnabled }
+        },
+        reload: async () => {
+          tarouReloads.push(profile.id)
+          return {}
+        },
+        resetConfig: async () => {
+          tarouResets.push(profile.id)
+          soundEnabled = false
+          return {}
+        },
+      },
+      sessionCtrl: {
+        getSession: () => ({}),
+      },
+      companionWindows: {
+        closeAll: () => {
+          closedCompanions.push(profile.id)
+        },
+      },
+      setTarouSoundEnabled: (enabled) => {
+        soundEnabled = enabled
+        return { soundEnabled }
+      },
+      updateProfileInfo: () => {},
+      syncGameEntry: () => {},
+      dispose: async () => {
+        disposedRuntimes.push(profile.id)
+        runtimes.delete(profile.id)
+      },
+    }
+    return rt
+  }
+
+  const engineCacheClears: string[] = []
+  const service = new DataManagementService({
+    userDataDir,
+    appSettingsManager,
+    bookmarkManager,
+    gestureManager,
+    profileManager,
+    managedProxyManager: {
+      getState: () => ({ followSystemProxy }),
+      setFollowSystemProxy: async (enabled) => {
+        followSystemProxy = enabled
+        return { state: { followSystemProxy }, changed: true }
+      },
+    },
+    engineManager: {
+      getInfo: () => ({
+        mode: 'spawned',
+        proxyPort: 8124,
+        controlPort: 8125,
+        binaryPath: null,
+        baseDir: path.join(userDataDir, 'engine'),
+        detectedCacheDir: '',
+        cacheSource: '',
+        caFingerprint256: null,
+        error: null,
+      }),
+    },
+    coordinator: {
+      getPrimaryRuntime: () => runtimes.get(DEFAULT_PROFILE_ID) ?? runtimes.values().next().value ?? null,
+      getRuntime: (id) => runtimes.get(id) ?? null,
+      listRuntimes: () => Array.from(runtimes.values()),
+      openProfile: async (id) => {
+        const p = profileManager.getProfile(id)
+        if (p && !runtimes.has(id)) {
+          runtimes.set(id, makeMockRuntime(p))
+        }
+        return { ok: Boolean(p) }
+      },
+      setProfileDockMode: (input) => {
+        if (input.profileId) {
+          dockState.placements[`profile:${input.profileId}`] = {
+            windowKey: `profile:${input.profileId}`,
+            kind: 'profileWindow',
+            dockSide: input.dockSide,
+          }
+        } else {
+          dockState.profileWindowMode = input.dockSide
+        }
+        return dockState
+      },
+    },
+    fetchFn: (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url)
+      if (target.endsWith('/api/config') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            cache_dir: 'D:\\SecretLocalCache',
+            ram_limit_mb: 1024,
+            enable_prefetch: true,
+          }),
+          { status: 200 },
+        )
+      }
+      if (target.endsWith('/api/config') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (target.includes('/api/cache/clear')) {
+        engineCacheClears.push(target)
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch,
+  })
+
+  return {
+    appSettingsManager,
+    bookmarkManager,
+    gestureManager,
+    profileManager,
+    runtimes,
+    makeMockRuntime,
+    service,
+    clearedSessions,
+    navigatedHome,
+    closedCompanions,
+    tarouReloads,
+    tarouResets,
+    disposedRuntimes,
+    engineCacheClears,
+    getFollowSystemProxy: () => followSystemProxy,
+  }
+}
+
+describe('DataManagementService', () => {
+  it('exports browser config without local cache_dir, creates backup on import, and resets without touching accounts', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const defaultProfile = h.profileManager.getDefaultProfile()
+    h.runtimes.set(defaultProfile.id, h.makeMockRuntime(defaultProfile))
+    const alt = h.profileManager.createProfile({ name: '保留小号', color: '#34d399' }).profile!
+
+    h.appSettingsManager.setTheme('light')
+    h.appSettingsManager.setLanguage('en')
+    h.appSettingsManager.setGameEntry('steam')
+    h.gestureManager.updateConfig({ trailWidth: 6 })
+
+    const exported = await h.service.exportBrowserConfig()
+    expect(exported.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
+    expect(exported.version).toBe(DATA_BUNDLE_VERSION)
+    expect(exported.appSettings.theme).toBe('light')
+    expect(exported.appSettings.language).toBe('en')
+    expect(exported.appSettings.gameEntry).toBe('steam')
+    expect(exported.gestures.trailWidth).toBe(6)
+    expect(exported.enginePolicy?.ram_limit_mb).toBe(1024)
+    expect((exported.enginePolicy as Record<string, unknown>)?.cache_dir).toBeUndefined()
+
+    // Reset browser settings -> keeps accounts intact!
+    const resetRes = await h.service.resetBrowserSettings()
+    expect(resetRes.ok).toBe(true)
+    expect(resetRes.backupPath && fs.existsSync(resetRes.backupPath)).toBe(true)
+    expect(h.appSettingsManager.getSettings().theme).toBe('dark')
+    expect(h.appSettingsManager.getSettings().language).toBe('zh')
+    expect(h.gestureManager.getConfig().trailWidth).toBe(3)
+    expect(h.profileManager.getProfile(alt.id)?.name).toBe('保留小号')
+
+    // Import back
+    const importRes = await h.service.importBrowserConfigFromJsonText(JSON.stringify(exported))
+    expect(importRes.ok).toBe(true)
+    expect(h.appSettingsManager.getSettings().theme).toBe('light')
+    expect(h.appSettingsManager.getSettings().language).toBe('en')
+    expect(h.gestureManager.getConfig().trailWidth).toBe(6)
+
+    // Reject unknown bundle format
+    const badRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({ format: 'unknown-format', version: 1 }),
+    )
+    expect(badRes.ok).toBe(false)
+
+    // Exporting with includeAccounts: false omits accounts array
+    const withoutAccounts = await h.service.exportBrowserConfig({ includeAccounts: false })
+    expect(withoutAccounts.accounts).toBeUndefined()
+  })
+
+  it('exports unified config with accounts and imports them cleanly without duplicating default account', async () => {
+    const dirA = makeTempDir('data-mgmt-a-')
+    const hA = createTestHarness(dirA)
+    const defA = hA.profileManager.getDefaultProfile()
+    hA.runtimes.set(defA.id, hA.makeMockRuntime(defA))
+    hA.profileManager.renameProfile({ id: defA.id, name: '大号', color: '#fbbf24' })
+    const altA = hA.profileManager.createProfile({ name: '古战场小号', gameEntry: 'steam' }).profile!
+    hA.runtimes.set(altA.id, hA.makeMockRuntime(altA))
+    hA.runtimes.get(altA.id)!.setTarouSoundEnabled(true)
+
+    const bundle = await hA.service.exportBrowserConfig({ includeAccounts: true })
+    expect(bundle.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
+    expect(bundle.accounts).toHaveLength(2)
+    expect(bundle.accounts?.find((a) => a.id === altA.id)?.tarouSoundEnabled).toBe(true)
+
+    // Importing with includeAccounts: false ignores accounts in the bundle
+    const dirC = makeTempDir('data-mgmt-c-')
+    const hC = createTestHarness(dirC)
+    const importOnlyBrowser = await hC.service.importBrowserConfigFromJsonText(
+      JSON.stringify(bundle),
+      { includeAccounts: false },
+    )
+    expect(importOnlyBrowser.ok).toBe(true)
+    expect(importOnlyBrowser.accountsAdded).toBeUndefined()
+    expect(hC.profileManager.listProfiles()).toHaveLength(1)
+
+    // Importing with includeAccounts: true (default) restores both browser and accounts
+    const dirB = makeTempDir('data-mgmt-b-')
+    const hB = createTestHarness(dirB)
+    const importRes = await hB.service.importBrowserConfigFromJsonText(JSON.stringify(bundle))
+    expect(importRes.ok).toBe(true)
+    expect(importRes.accountsUpdated).toBe(1)
+    expect(importRes.accountsAdded).toBe(1)
+
+    const profilesB = hB.profileManager.listProfiles()
+    expect(profilesB).toHaveLength(2)
+    expect(profilesB.filter((p) => p.isDefault)).toHaveLength(1)
+    expect(hB.profileManager.getDefaultProfile().name).toBe('大号')
+    expect(hB.profileManager.getProfile(altA.id)?.gameEntry).toBe('steam')
+    const tarouCfgB = JSON.parse(
+      fs.readFileSync(path.join(hB.profileManager.resolveProfileDataDir(altA.id), 'tarou-host.json'), 'utf8'),
+    ) as { soundEnabled?: boolean }
+    expect(tarouCfgB.soundEnabled).toBe(true)
+
+    // Backward-compatible legacy accounts-only bundle import still works when includeAccounts is enabled
+    const dirD = makeTempDir('data-mgmt-d-')
+    const hD = createTestHarness(dirD)
+    const legacyAccountsRes = await hD.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: ACCOUNTS_CONFIG_BUNDLE_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        accounts: bundle.accounts,
+      }),
+    )
+    expect(legacyAccountsRes.ok).toBe(true)
+    expect(legacyAccountsRes.accountsAdded).toBe(1)
+    expect(legacyAccountsRes.accountsUpdated).toBe(1)
+  })
+
+  it('clears individual profile session safely and keeps Tarou unless includeExtensionData is true', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const def = h.profileManager.getDefaultProfile()
+    h.runtimes.set(def.id, h.makeMockRuntime(def))
+
+    const res1 = await h.service.clearProfileSession({ profileId: def.id })
+    expect(res1.ok).toBe(true)
+    expect(res1.reloaded).toBe(true)
+    expect(h.clearedSessions).toEqual([{ partition: def.partition, includeExtensionData: false }])
+    expect(h.closedCompanions).toEqual([def.id])
+    expect(h.navigatedHome).toEqual([def.id])
+    expect(h.tarouReloads).toEqual([])
+
+    const res2 = await h.service.clearProfileSession({
+      profileId: def.id,
+      includeExtensionData: true,
+    })
+    expect(res2.ok).toBe(true)
+    expect(h.tarouReloads).toEqual([def.id])
+  })
+
+  it('performs factory reset safely while preserving Tarou source assets and respecting cache flag', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const def = h.profileManager.getDefaultProfile()
+    h.runtimes.set(def.id, h.makeMockRuntime(def))
+    const alt = h.profileManager.createProfile({ name: 'AltToWipe' }).profile!
+    h.runtimes.set(alt.id, h.makeMockRuntime(alt))
+
+    // Stage Tarou with an assets Junction to verify source dir is never touched
+    const srcTarou = path.join(dir, 'user-tarou-source')
+    fs.mkdirSync(path.join(srcTarou, 'assets'), { recursive: true })
+    fs.writeFileSync(path.join(srcTarou, 'assets', 'icon.png'), 'SAFE_ASSET', 'utf8')
+    fs.writeFileSync(path.join(srcTarou, 'background.js'), 'console.log(1);', 'utf8')
+    fs.writeFileSync(
+      path.join(srcTarou, 'manifest.json'),
+      JSON.stringify({ manifest_version: 3, name: 'Tarou', version: '1.0.0' }),
+      'utf8',
+    )
+    stageTarouExtension({
+      sourceDir: srcTarou,
+      stagedDir: path.join(h.profileManager.resolveProfileDataDir(alt.id), 'tarou-staged'),
+      bridgePort: 10001,
+      bridgeToken: 'tok',
+      initialGameTabId: 1,
+    })
+
+    const resetRes = await h.service.clearAllData({
+      clearEngineDiskCache: true,
+      resetTarouHost: true,
+    })
+    expect(resetRes.ok).toBe(true)
+    expect(resetRes.engineCacheCleared).toBe(true)
+    expect(h.engineCacheClears).toHaveLength(1)
+    expect(h.disposedRuntimes).toContain(alt.id)
+    expect(h.tarouResets).toContain(def.id)
+    expect(h.profileManager.listProfiles()).toHaveLength(1)
+    expect(h.profileManager.getDefaultProfile().id).toBe(DEFAULT_PROFILE_ID)
+    expect(fs.existsSync(h.profileManager.resolveProfileDataDir(alt.id))).toBe(false)
+    expect(fs.readFileSync(path.join(srcTarou, 'assets', 'icon.png'), 'utf8')).toBe('SAFE_ASSET')
+    expect(h.appSettingsManager.getSettings().onboardingCompleted).toBe(false)
+  })
+})

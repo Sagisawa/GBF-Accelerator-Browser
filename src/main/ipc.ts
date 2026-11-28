@@ -34,11 +34,18 @@ import {
   type TarouViewTarget,
   type WindowDockSide,
 } from '@shared/types'
+import type {
+  ClearAllDataInput,
+  ClearProfileSessionInput,
+  ExportConfigInput,
+  ImportConfigInput,
+} from '@shared/dataManagement'
 import { translate } from '@shared/i18n'
 import type { GestureConfig } from '@shared/gestures'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import { normalizeCacheDir } from './cacheDiscovery'
+import type { DataManagementService } from './dataManagementService'
 import type { EngineManager } from './engineManager'
 import type { GestureManager, GesturePointerPhase } from './gestureManager'
 import type { ManagedProxyManager } from './managedProxyManager'
@@ -80,6 +87,7 @@ export class IpcBridge {
   private readonly profileManager: ProfileManager
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
+  private readonly dataManagementService: DataManagementService | null
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
   private readonly coordinator: RuntimeCoordinator
   private sseAbort: AbortController | null = null
@@ -96,6 +104,7 @@ export class IpcBridge {
     profileManager: ProfileManager
     bookmarkManager: BookmarkManager
     gestureManager: GestureManager
+    dataManagementService?: DataManagementService | null
     tarouNotificationOverlay?: TarouNotificationOverlay | null
     coordinator: RuntimeCoordinator
   }) {
@@ -105,6 +114,7 @@ export class IpcBridge {
     this.profileManager = deps.profileManager
     this.bookmarkManager = deps.bookmarkManager
     this.gestureManager = deps.gestureManager
+    this.dataManagementService = deps.dataManagementService ?? null
     this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
     this.coordinator = deps.coordinator
     this.profileManager.setGetLanguage?.(() => this.appSettingsManager.getSettings().language)
@@ -558,6 +568,94 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.PROFILE_SWITCH, (event, id: string) =>
       this.coordinator.switchProfile(id, this.resolveRuntime(event.sender)),
     )
+    ipcMain.handle(
+      IPC_CHANNELS.PROFILE_CLEAR_SESSION,
+      (_event, input: ClearProfileSessionInput) => {
+        if (!this.dataManagementService) {
+          return { ok: false, profileId: input.profileId, error: 'DataManagementService unavailable' }
+        }
+        return this.dataManagementService.clearProfileSession(input)
+      },
+    )
+
+    // Data & Configuration Backup / Reset
+    ipcMain.handle(
+      IPC_CHANNELS.DATA_EXPORT_BROWSER_CONFIG,
+      async (event, input?: ExportConfigInput) => {
+        if (!this.dataManagementService) {
+          return { ok: false, error: 'DataManagementService unavailable' }
+        }
+        const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+        const opts: Electron.SaveDialogOptions = {
+          title: this.t('menus.exportBrowserConfigTitle'),
+          defaultPath: 'GBF-Browser-Config.json',
+          filters: [{ name: this.t('menus.jsonFilterName'), extensions: ['json'] }],
+        }
+        const result = win
+          ? await dialog.showSaveDialog(win, opts)
+          : await dialog.showSaveDialog(opts)
+        if (result.canceled || !result.filePath) {
+          return { ok: false, canceled: true }
+        }
+        try {
+          const bundle = await this.dataManagementService.exportBrowserConfig(input)
+          fs.writeFileSync(result.filePath, JSON.stringify(bundle, null, 2), 'utf8')
+          return { ok: true, canceled: false, filePath: result.filePath }
+        } catch (err) {
+          return {
+            ok: false,
+            canceled: false,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+    )
+    ipcMain.handle(
+      IPC_CHANNELS.DATA_IMPORT_BROWSER_CONFIG,
+      async (event, input?: ImportConfigInput) => {
+        if (!this.dataManagementService) {
+          return { ok: false, error: 'DataManagementService unavailable' }
+        }
+        const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+        const opts: Electron.OpenDialogOptions = {
+          title: this.t('menus.importBrowserConfigTitle'),
+          properties: ['openFile'],
+          filters: [{ name: this.t('menus.jsonFilterName'), extensions: ['json'] }],
+        }
+        const result = win
+          ? await dialog.showOpenDialog(win, opts)
+          : await dialog.showOpenDialog(opts)
+        if (result.canceled || result.filePaths.length === 0) {
+          return { ok: false, canceled: true }
+        }
+        try {
+          const content = fs.readFileSync(result.filePaths[0], 'utf8')
+          const imported = await this.dataManagementService.importBrowserConfigFromJsonText(
+            content,
+            input,
+          )
+          return { ...imported, canceled: false, filePath: result.filePaths[0] }
+        } catch (err) {
+          return {
+            ok: false,
+            canceled: false,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+    )
+    ipcMain.handle(IPC_CHANNELS.DATA_RESET_BROWSER_SETTINGS, () => {
+      if (!this.dataManagementService) {
+        return { ok: false, error: 'DataManagementService unavailable' }
+      }
+      return this.dataManagementService.resetBrowserSettings()
+    })
+    ipcMain.handle(IPC_CHANNELS.DATA_CLEAR_ALL, (_event, input?: ClearAllDataInput) => {
+      if (!this.dataManagementService) {
+        return { ok: false, error: 'DataManagementService unavailable' }
+      }
+      return this.dataManagementService.clearAllData(input)
+    })
 
     // Unified Window Docking
     ipcMain.handle(IPC_CHANNELS.DOCK_GET_STATE, (event) =>

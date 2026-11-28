@@ -202,4 +202,34 @@ describe('ProfileManager', () => {
       'メインアカウントは保護されているため削除できません',
     )
   })
+
+  it('clears session storage for default and running profiles without deleting profile entries', async () => {
+    const dir = makeTempDir()
+    const calls: Array<{ partition: string; includeExtensionData?: boolean }> = []
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      isRunningChecker: () => true,
+      clearPartitionStorage: async (partition, options) => {
+        calls.push({ partition, includeExtensionData: options?.includeExtensionData })
+      },
+    })
+
+    const sub = mgr.createProfile({ name: 'AltRunning' }).profile!
+
+    const resDefault = await mgr.clearProfileSession(DEFAULT_PROFILE_ID)
+    expect(resDefault.ok).toBe(true)
+    expect(mgr.getProfile(DEFAULT_PROFILE_ID)).not.toBeNull()
+
+    const resSub = await mgr.clearProfileSession(sub.id, { includeExtensionData: true })
+    expect(resSub.ok).toBe(true)
+    expect(mgr.getProfile(sub.id)).not.toBeNull()
+
+    const resMissing = await mgr.clearProfileSession('missing_id')
+    expect(resMissing.ok).toBe(false)
+
+    expect(calls).toEqual([
+      { partition: DEFAULT_PROFILE_PARTITION, includeExtensionData: false },
+      { partition: sub.partition, includeExtensionData: true },
+    ])
+  })
 })

@@ -56,6 +56,16 @@ import {
   type FloatingBallState,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
+import type {
+  ClearAllDataInput,
+  ClearAllDataResult,
+  ClearProfileSessionInput,
+  ClearProfileSessionResult,
+  DataFileActionResult,
+  ExportConfigInput,
+  ImportConfigInput,
+  ResetBrowserSettingsResult,
+} from '@shared/dataManagement'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { applyDomTheme, getStoredTheme } from '../utils/theme'
 
@@ -292,13 +302,9 @@ export const useShellStore = defineStore('shell', () => {
     flushPendingSseLogs()
   }
 
-  async function init(): Promise<void> {
-    if (initialized) return
-    initialized = true
-
+  async function refreshAllSnapshots(): Promise<void> {
     const api = window.gbfShell
     const [
-      meta,
       info,
       nextManagedProxy,
       layoutState,
@@ -310,7 +316,6 @@ export const useShellStore = defineStore('shell', () => {
       nextDockState,
       nextFloatingBallState,
     ] = await Promise.all([
-      api.getAppMeta(),
       api.getEngineInfo(),
       api.getManagedProxyState(),
       api.getLayoutState(),
@@ -322,7 +327,6 @@ export const useShellStore = defineStore('shell', () => {
       api.getDockState(),
       api.getFloatingBallState(),
     ])
-    appMeta.value = meta
     engineInfo.value = info
     managedProxyState.value = nextManagedProxy
     layout.value = layoutState
@@ -336,6 +340,15 @@ export const useShellStore = defineStore('shell', () => {
     profiles.value = nextProfiles
     dockState.value = nextDockState
     floatingBallState.value = nextFloatingBallState
+  }
+
+  async function init(): Promise<void> {
+    if (initialized) return
+    initialized = true
+
+    const api = window.gbfShell
+    const [meta] = await Promise.all([api.getAppMeta(), refreshAllSnapshots()])
+    appMeta.value = meta
 
     await refreshEngineState()
 
@@ -904,6 +917,64 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function clearProfileSession(
+    input: ClearProfileSessionInput,
+  ): Promise<ClearProfileSessionResult> {
+    const res = await window.gbfShell.clearProfileSession({
+      profileId: String(input.profileId),
+      ...(input.includeExtensionData !== undefined
+        ? { includeExtensionData: Boolean(input.includeExtensionData) }
+        : {}),
+    })
+    return res
+  }
+
+  async function exportBrowserConfig(input?: ExportConfigInput): Promise<DataFileActionResult> {
+    return window.gbfShell.exportBrowserConfig(
+      input?.includeAccounts !== undefined
+        ? { includeAccounts: Boolean(input.includeAccounts) }
+        : undefined,
+    )
+  }
+
+  async function importBrowserConfig(input?: ImportConfigInput): Promise<DataFileActionResult> {
+    const res = await window.gbfShell.importBrowserConfig(
+      input?.includeAccounts !== undefined
+        ? { includeAccounts: Boolean(input.includeAccounts) }
+        : undefined,
+    )
+    if (res.ok) {
+      await refreshAllSnapshots()
+      await refreshEngineState()
+    }
+    return res
+  }
+
+  async function resetBrowserSettings(): Promise<ResetBrowserSettingsResult> {
+    const res = await window.gbfShell.resetBrowserSettings()
+    if (res.ok) {
+      await refreshAllSnapshots()
+      await refreshEngineState()
+    }
+    return res
+  }
+
+  async function clearAllData(input?: ClearAllDataInput): Promise<ClearAllDataResult> {
+    const res = await window.gbfShell.clearAllData(
+      input
+        ? {
+            clearEngineDiskCache: Boolean(input.clearEngineDiskCache),
+            resetTarouHost: input.resetTarouHost !== false,
+          }
+        : undefined,
+    )
+    if (res.ok) {
+      await refreshAllSnapshots()
+      await refreshEngineState()
+    }
+    return res
+  }
+
   async function setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState> {
     const next = await window.gbfShell.setTarouPopupDockMode(mode)
     dockState.value = next
@@ -1155,6 +1226,11 @@ export const useShellStore = defineStore('shell', () => {
     deleteProfile,
     openProfile,
     switchProfile,
+    clearProfileSession,
+    exportBrowserConfig,
+    importBrowserConfig,
+    resetBrowserSettings,
+    clearAllData,
     setTarouPopupDockMode,
     setProfileWindowDockMode,
     setCompanionDockMode,

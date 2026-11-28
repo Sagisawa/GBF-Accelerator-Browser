@@ -217,6 +217,20 @@ export class FloatingBallManager {
     return this.getState()
   }
 
+  replaceState(raw: unknown): FloatingBallState {
+    this.state = sanitizeFloatingBallState(raw)
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
+  resetDefaults(): FloatingBallState {
+    this.state = createDefaultFloatingBallState()
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
   addBall(input?: FloatingBallCreateInput): FloatingBallState {
     if (this.state.balls.length >= FLOATING_BALL_MAX_COUNT) {
       return this.getState()

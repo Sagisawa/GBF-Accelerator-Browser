@@ -854,6 +854,33 @@ export class WindowDockManager {
     return this.getState()
   }
 
+  setModes(modes: {
+    tarouPopupMode?: WindowDockSide
+    profileWindowMode?: WindowDockSide
+    companionMode?: WindowDockSide
+  }): DockState {
+    if (isValidDockSide(modes.tarouPopupMode)) {
+      this.setTarouPopupMode(modes.tarouPopupMode)
+    }
+    if (isValidDockSide(modes.profileWindowMode)) {
+      this.setProfileWindowMode(modes.profileWindowMode)
+    }
+    if (isValidDockSide(modes.companionMode)) {
+      this.setCompanionMode(modes.companionMode)
+    }
+    return this.getState()
+  }
+
+  resetDefaults(options?: { clearPlacements?: boolean }): DockState {
+    if (options?.clearPlacements) {
+      this.state.placements = {}
+    }
+    this.setTarouPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
+    this.setProfileWindowMode(DEFAULT_DOCK_STATE.profileWindowMode)
+    this.setCompanionMode(DEFAULT_DOCK_STATE.companionMode)
+    return this.getState()
+  }
+
   syncAllDockedWindows(): void {
     const anchorBounds = this.getAnchorBounds()
     if (!anchorBounds) return

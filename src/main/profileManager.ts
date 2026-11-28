@@ -68,30 +68,75 @@ function createDefaultEntry(createdAt = Date.now()): PersistedProfileEntry {
   }
 }
 
+export const GBF_SESSION_CLEAR_ORIGINS: readonly string[] = [
+  'https://game.granbluefantasy.jp',
+  'https://gbf.game.mbga.jp',
+  'https://steam.granbluefantasy.com',
+  'https://connect.mobage.jp',
+  'https://id.mbga.jp',
+  'https://sp.mbga.jp',
+  'https://mbga.jp',
+  'https://mobage.jp',
+  'https://accounts.dmm.com',
+  'https://www.dmm.com',
+  'https://login.steampowered.com',
+  'https://steamcommunity.com',
+  'https://store.steampowered.com',
+  'https://login.yahoo.co.jp',
+  'https://gree.jp',
+]
+
+export async function clearElectronPartitionSessionData(
+  partition: string,
+  options?: { includeExtensionData?: boolean },
+): Promise<void> {
+  const sess = session.fromPartition(partition)
+  if (options?.includeExtensionData) {
+    await sess.clearStorageData()
+  } else {
+    await sess.clearStorageData({
+      storages: ['cookies', 'cachestorage', 'shadercache'],
+    })
+    for (const origin of GBF_SESSION_CLEAR_ORIGINS) {
+      await sess
+        .clearStorageData({
+          origin,
+          storages: ['localstorage', 'indexdb', 'serviceworkers', 'filesystem'],
+        })
+        .catch(() => {})
+    }
+  }
+  await sess.clearCache().catch(() => {})
+  await sess.clearAuthCache().catch(() => {})
+  await sess.cookies?.flushStore?.().catch(() => {})
+}
+
 export class ProfileManager {
   private readonly userDataDir: string
   private readonly profilesPath: string
   private profiles: PersistedProfileEntry[] = []
   private isRunningChecker?: (id: string) => boolean
-  private clearPartitionStorage: (partition: string) => Promise<void>
+  private clearPartitionStorage: (
+    partition: string,
+    options?: { includeExtensionData?: boolean },
+  ) => Promise<void>
   private onProfilesChanged?: (profiles: ProfileInfo[]) => void
   private getLanguage: () => AppLanguage
 
   constructor(options: {
     userDataDir: string
     isRunningChecker?: (id: string) => boolean
-    clearPartitionStorage?: (partition: string) => Promise<void>
+    clearPartitionStorage?: (
+      partition: string,
+      options?: { includeExtensionData?: boolean },
+    ) => Promise<void>
     onProfilesChanged?: (profiles: ProfileInfo[]) => void
     getLanguage?: () => AppLanguage
   }) {
     this.userDataDir = path.resolve(options.userDataDir)
     this.profilesPath = path.join(this.userDataDir, 'profiles.json')
     this.isRunningChecker = options.isRunningChecker
-    this.clearPartitionStorage =
-      options.clearPartitionStorage ??
-      (async (partition: string) => {
-        await session.fromPartition(partition).clearStorageData()
-      })
+    this.clearPartitionStorage = options.clearPartitionStorage ?? clearElectronPartitionSessionData
     this.onProfilesChanged = options.onProfilesChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadProfiles()
@@ -369,7 +414,7 @@ export class ProfileManager {
     }
 
     try {
-      await this.clearPartitionStorage(target.partition)
+      await this.clearPartitionStorage(target.partition, { includeExtensionData: true })
     } catch {
       // Ignore partition storage clear failure
     }
@@ -380,5 +425,144 @@ export class ProfileManager {
       profile: { ...target, isRunning: false },
       profiles: this.listProfiles(),
     }
+  }
+
+  async clearProfileSession(
+    id: string,
+    options?: { includeExtensionData?: boolean },
+  ): Promise<{ ok: boolean; profile?: ProfileInfo; error?: string }> {
+    const entry = this.profiles.find((p) => p.id === id)
+    if (!entry) {
+      return {
+        ok: false,
+        error: this.t('accounts.errNotFound'),
+      }
+    }
+    try {
+      await this.clearPartitionStorage(entry.partition, {
+        includeExtensionData: Boolean(options?.includeExtensionData),
+      })
+      return {
+        ok: true,
+        profile: this.toProfileInfo(entry),
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  upsertImportedProfile(input: {
+    id: string
+    isDefault: boolean
+    name: string
+    color: string
+    gameEntry?: GameEntryId
+  }): { status: 'added' | 'updated' | 'skipped'; profile?: ProfileInfo } {
+    const rawId = typeof input.id === 'string' ? input.id.trim() : ''
+    const isDefault = Boolean(input.isDefault) || rawId === DEFAULT_PROFILE_ID
+    const safeName = sanitizeName(input.name)
+    if (!safeName && !isDefault) {
+      return { status: 'skipped' }
+    }
+
+    if (isDefault) {
+      const def = this.profiles.find((p) => p.id === DEFAULT_PROFILE_ID)
+      if (!def) {
+        return { status: 'skipped' }
+      }
+      if (safeName) {
+        def.name = safeName
+      }
+      def.color = sanitizeColor(input.color, def.color)
+      const nextEntry = sanitizeOptionalGameEntry(input.gameEntry)
+      if (nextEntry) {
+        def.gameEntry = nextEntry
+      } else {
+        delete def.gameEntry
+      }
+      this.saveProfiles()
+      this.emitChanged()
+      return { status: 'updated', profile: this.toProfileInfo(def) }
+    }
+
+    const targetId =
+      rawId && SAFE_PROFILE_ID_RE.test(rawId) && rawId !== DEFAULT_PROFILE_ID
+        ? rawId
+        : this.generateProfileId()
+
+    const existing = this.profiles.find((p) => p.id === targetId)
+    const nextEntry = sanitizeOptionalGameEntry(input.gameEntry)
+    if (existing) {
+      existing.name = safeName
+      existing.color = sanitizeColor(input.color, existing.color)
+      if (nextEntry) {
+        existing.gameEntry = nextEntry
+      } else {
+        delete existing.gameEntry
+      }
+      this.ensureProfileDataDir(existing.id)
+      this.saveProfiles()
+      this.emitChanged()
+      return { status: 'updated', profile: this.toProfileInfo(existing) }
+    }
+
+    const fallbackColor =
+      PROFILE_PRESET_COLORS[this.profiles.length % PROFILE_PRESET_COLORS.length] ??
+      DEFAULT_PROFILE_COLOR
+    const created: PersistedProfileEntry = {
+      id: targetId,
+      name: safeName,
+      partition: buildProfilePartition(targetId),
+      color: sanitizeColor(input.color, fallbackColor),
+      ...(nextEntry ? { gameEntry: nextEntry } : {}),
+      isDefault: false,
+      createdAt: Date.now(),
+    }
+    this.profiles.push(created)
+    this.ensureProfileDataDir(targetId)
+    this.saveProfiles()
+    this.emitChanged()
+    return { status: 'added', profile: this.toProfileInfo(created) }
+  }
+
+  async resetAllProfilesToDefault(): Promise<void> {
+    const snapshot = [...this.profiles]
+    for (const entry of snapshot) {
+      try {
+        await this.clearPartitionStorage(entry.partition, { includeExtensionData: true })
+      } catch {
+        // Ignore partition cleanup errors
+      }
+      if (!entry.isDefault && entry.id !== DEFAULT_PROFILE_ID) {
+        const profileDir = this.resolveProfileDataDir(entry.id)
+        if (profileDir !== this.userDataDir) {
+          cleanStagedDirectorySafely(path.join(profileDir, 'tarou-staged'))
+          try {
+            fs.rmSync(profileDir, { recursive: true, force: true })
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+      }
+    }
+
+    const profilesDir = path.join(this.userDataDir, 'profiles')
+    if (fs.existsSync(profilesDir)) {
+      try {
+        for (const sub of fs.readdirSync(profilesDir)) {
+          cleanStagedDirectorySafely(path.join(profilesDir, sub, 'tarou-staged'))
+        }
+        fs.rmSync(profilesDir, { recursive: true, force: true })
+      } catch {
+        // Ignore stray profile dir cleanup failure
+      }
+    }
+
+    this.profiles = [createDefaultEntry()]
+    this.saveProfiles()
+    this.emitChanged()
   }
 }

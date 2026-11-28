@@ -1,0 +1,868 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { sanitizeFloatingBallState } from '@shared/floatingBall'
+import { translate } from '@shared/i18n'
+import {
+  ACCOUNTS_CONFIG_BUNDLE_FORMAT,
+  BROWSER_CONFIG_BUNDLE_FORMAT,
+  DATA_BUNDLE_VERSION,
+  type AccountProfileConfigEntry,
+  type AccountProfileLayoutSnapshot,
+  type BrowserConfigBundle,
+  type BrowserLayoutSnapshot,
+  type ClearAllDataInput,
+  type ClearAllDataResult,
+  type ClearProfileSessionInput,
+  type ClearProfileSessionResult,
+  type DataFileActionResult,
+  type EnginePolicySnapshot,
+  type ExportConfigInput,
+  type ImportConfigInput,
+  type ResetBrowserSettingsResult,
+} from '@shared/dataManagement'
+import {
+  clampGameZoomFactor,
+  DEFAULT_DOCK_STATE,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_PROFILE_ID,
+  sanitizeGameEntry,
+  sanitizeOptionalGameEntry,
+  type ActiveRightTab,
+  type AppLanguage,
+  type AppTheme,
+  type DockState,
+  type EngineInfo,
+  type ProfileInfo,
+  type SetProfileDockModeInput,
+  type WindowDockSide,
+} from '@shared/types'
+import type { AppSettingsManager } from './appSettingsManager'
+import type { BookmarkManager } from './bookmarkManager'
+import type { GestureManager } from './gestureManager'
+import type { ProfileManager } from './profileManager'
+import { cleanStagedDirectorySafely } from './tarouExtensionHost'
+import { sanitizeDockState } from './windowDockManager'
+
+const MAX_AUTO_BACKUPS = 5
+const ALLOWED_RIGHT_TABS = new Set<ActiveRightTab>([
+  'tarou',
+  'accelerator',
+  'bookmarks',
+  'floatingBall',
+  'accounts',
+  'settings',
+  'experimental',
+])
+
+export interface DataManagementRuntimeLike {
+  profileId: string
+  windowManager: {
+    getLayoutState(): {
+      rightWidth: number
+      activeTab: ActiveRightTab
+      rightCollapsed: boolean
+      skipRaidAnimCss: boolean
+      gameZoomFactor: number
+      alwaysOnTop: boolean
+    }
+    getGameTabInfo(): { id: number }
+    applyLayoutPreferences(prefs: Partial<BrowserLayoutSnapshot>): Promise<unknown>
+    resetLayoutPreferences(options?: { clearWindowBounds?: boolean }): Promise<unknown>
+    mountTarouSidePanel(sidePanelUrl: string | null, gameSession: unknown): void
+    navigateToEntryHome(): void
+    setOnboardingActive(active: boolean): void
+  }
+  floatingBallManager: {
+    getState(): ReturnType<typeof sanitizeFloatingBallState>
+    replaceState(raw: unknown): unknown
+    resetDefaults(): unknown
+  }
+  windowDockManager: {
+    getState(): DockState
+    setModes(modes: {
+      tarouPopupMode?: WindowDockSide
+      profileWindowMode?: WindowDockSide
+      companionMode?: WindowDockSide
+    }): DockState
+    resetDefaults(options?: { clearPlacements?: boolean }): DockState
+  }
+  tarouHost: {
+    isSoundEnabled(): boolean
+    setSoundEnabled(enabled: boolean): unknown
+    reload(initialGameTabId: number): Promise<unknown>
+    resetConfig(initialGameTabId: number): Promise<unknown>
+  }
+  sessionCtrl: {
+    getSession(): unknown
+  }
+  companionWindows: {
+    closeAll(): void
+  }
+  setTarouSoundEnabled(enabled: boolean): unknown
+  updateProfileInfo(profile: ProfileInfo, options?: { navigateIfEntryChanged?: boolean }): void
+  syncGameEntry(options?: { navigateIfChanged?: boolean }): void
+  dispose(): Promise<void>
+}
+
+export interface DataManagementCoordinator {
+  getPrimaryRuntime: () => DataManagementRuntimeLike | null
+  getRuntime: (profileId: string) => DataManagementRuntimeLike | null
+  listRuntimes: () => DataManagementRuntimeLike[]
+  openProfile?: (profileId: string) => Promise<unknown>
+  setProfileDockMode: (
+    input: SetProfileDockModeInput,
+    senderRuntime: null,
+  ) => DockState
+}
+
+export interface DataManagementServiceDeps {
+  userDataDir: string
+  appSettingsManager: AppSettingsManager
+  bookmarkManager: BookmarkManager
+  gestureManager: GestureManager
+  profileManager: ProfileManager
+  managedProxyManager: {
+    getState(): { followSystemProxy: boolean }
+    setFollowSystemProxy(enabled: boolean): Promise<unknown>
+  }
+  engineManager: {
+    getInfo(): EngineInfo
+  }
+  coordinator: DataManagementCoordinator
+  fetchFn?: typeof fetch
+}
+
+function isPlainObject(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw)
+}
+
+function readJsonFileSafe<T = unknown>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T
+  } catch {
+    return null
+  }
+}
+
+function writeJsonFileSafe(filePath: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8')
+}
+
+function sanitizeDockSide(raw: unknown, fallback: WindowDockSide = 'none'): WindowDockSide {
+  if (raw === 'left' || raw === 'right' || raw === 'none') return raw
+  return fallback
+}
+
+function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
+  const obj = isPlainObject(raw) ? raw : {}
+  const rightWidth =
+    typeof obj.rightWidth === 'number' && Number.isFinite(obj.rightWidth)
+      ? Math.round(Math.min(760, Math.max(280, obj.rightWidth)))
+      : 400
+  const activeTab: ActiveRightTab =
+    typeof obj.activeTab === 'string' && ALLOWED_RIGHT_TABS.has(obj.activeTab as ActiveRightTab)
+      ? (obj.activeTab as ActiveRightTab)
+      : 'tarou'
+  return {
+    rightWidth,
+    activeTab,
+    rightCollapsed: typeof obj.rightCollapsed === 'boolean' ? obj.rightCollapsed : false,
+    skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
+    gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
+    alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
+  }
+}
+
+function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapshot | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const out: AccountProfileLayoutSnapshot = {}
+  if (typeof raw.rightWidth === 'number' && Number.isFinite(raw.rightWidth)) {
+    out.rightWidth = Math.round(Math.min(760, Math.max(280, raw.rightWidth)))
+  }
+  if (
+    typeof raw.activeTab === 'string' &&
+    ALLOWED_RIGHT_TABS.has(raw.activeTab as ActiveRightTab)
+  ) {
+    out.activeTab = raw.activeTab as ActiveRightTab
+  }
+  if (typeof raw.rightCollapsed === 'boolean') {
+    out.rightCollapsed = raw.rightCollapsed
+  }
+  if (typeof raw.skipRaidAnimCss === 'boolean') {
+    out.skipRaidAnimCss = raw.skipRaidAnimCss
+  }
+  if (typeof raw.gameZoomFactor === 'number' && Number.isFinite(raw.gameZoomFactor)) {
+    out.gameZoomFactor = clampGameZoomFactor(raw.gameZoomFactor)
+  }
+  if (typeof raw.alwaysOnTop === 'boolean') {
+    out.alwaysOnTop = raw.alwaysOnTop
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizeEnginePolicy(raw: unknown): EnginePolicySnapshot | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const out: EnginePolicySnapshot = {}
+  if (typeof raw.upstream_proxy === 'string') {
+    out.upstream_proxy = raw.upstream_proxy.trim().slice(0, 256)
+  }
+  if (typeof raw.direct_mode === 'boolean') {
+    out.direct_mode = raw.direct_mode
+  }
+  if (typeof raw.enable_ram_cache === 'boolean') {
+    out.enable_ram_cache = raw.enable_ram_cache
+  }
+  if (typeof raw.ram_limit_mb === 'number' && Number.isFinite(raw.ram_limit_mb)) {
+    out.ram_limit_mb = Math.round(Math.min(16384, Math.max(64, raw.ram_limit_mb)))
+  }
+  if (typeof raw.enable_prefetch === 'boolean') {
+    out.enable_prefetch = raw.enable_prefetch
+  }
+  if (typeof raw.warmup_on_start === 'boolean') {
+    out.warmup_on_start = raw.warmup_on_start
+  }
+  if (typeof raw.shimakaze_compat === 'boolean') {
+    out.shimakaze_compat = raw.shimakaze_compat
+  }
+  if (typeof raw.verify_upstream_tls === 'boolean') {
+    out.verify_upstream_tls = raw.verify_upstream_tls
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+export class DataManagementService {
+  private readonly userDataDir: string
+  private readonly backupsDir: string
+  private readonly deps: DataManagementServiceDeps
+  private readonly fetchFn: typeof fetch
+
+  constructor(deps: DataManagementServiceDeps) {
+    this.userDataDir = path.resolve(deps.userDataDir)
+    this.backupsDir = path.join(this.userDataDir, 'backups')
+    this.deps = deps
+    this.fetchFn = deps.fetchFn ?? fetch
+  }
+
+  private getLanguage(): AppLanguage {
+    return this.deps.appSettingsManager.getSettings().language
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.getLanguage(), key, params)
+  }
+
+  private async readEnginePolicySnapshot(): Promise<EnginePolicySnapshot | undefined> {
+    const info = this.deps.engineManager.getInfo()
+    if (info.mode !== 'unavailable' && info.controlPort > 0) {
+      try {
+        const resp = await this.fetchFn(`http://127.0.0.1:${info.controlPort}/api/config`, {
+          signal: AbortSignal.timeout(1500),
+        })
+        if (resp.ok) {
+          const data = (await resp.json()) as unknown
+          const sanitized = sanitizeEnginePolicy(data)
+          if (sanitized) return sanitized
+        }
+      } catch {
+        // Fall back to disk config
+      }
+    }
+    const diskRaw = readJsonFileSafe(path.join(this.userDataDir, 'engine', 'config.json'))
+    return sanitizeEnginePolicy(diskRaw)
+  }
+
+  private async applyEnginePolicySnapshot(policy: EnginePolicySnapshot): Promise<void> {
+    const info = this.deps.engineManager.getInfo()
+    if (info.mode !== 'unavailable' && info.controlPort > 0) {
+      try {
+        await this.fetchFn(`http://127.0.0.1:${info.controlPort}/api/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(policy),
+          signal: AbortSignal.timeout(2000),
+        })
+        return
+      } catch {
+        // Fall back to updating local engine config file
+      }
+    }
+    const configPath = path.join(this.userDataDir, 'engine', 'config.json')
+    const existing = readJsonFileSafe<Record<string, unknown>>(configPath)
+    if (existing && isPlainObject(existing)) {
+      writeJsonFileSafe(configPath, {
+        ...existing,
+        ...policy,
+      })
+    }
+  }
+
+  private readDefaultProfileLayoutSnapshot(): BrowserLayoutSnapshot {
+    const defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
+    if (defaultRuntime) {
+      const s = defaultRuntime.windowManager.getLayoutState()
+      return {
+        rightWidth: s.rightWidth,
+        activeTab: s.activeTab,
+        rightCollapsed: s.rightCollapsed,
+        skipRaidAnimCss: s.skipRaidAnimCss,
+        gameZoomFactor: s.gameZoomFactor,
+        alwaysOnTop: s.alwaysOnTop,
+      }
+    }
+    return sanitizeLayoutPrefs(readJsonFileSafe(path.join(this.userDataDir, 'layout.json')))
+  }
+
+  private readDefaultFloatingBallState() {
+    const defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
+    if (defaultRuntime) {
+      return defaultRuntime.floatingBallManager.getState()
+    }
+    return sanitizeFloatingBallState(
+      readJsonFileSafe(path.join(this.userDataDir, 'floating-ball.json')),
+    )
+  }
+
+  private readEffectiveDockModes(): BrowserConfigBundle['dockModes'] {
+    const primary = this.deps.coordinator.getPrimaryRuntime()
+    if (primary) {
+      const dock = primary.windowDockManager.getState()
+      return {
+        tarouPopupMode: dock.tarouPopupMode,
+        profileWindowMode: dock.profileWindowMode,
+        companionMode: dock.companionMode,
+      }
+    }
+    const dock = sanitizeDockState(readJsonFileSafe(path.join(this.userDataDir, 'dock-state.json')))
+    return {
+      tarouPopupMode: dock.tarouPopupMode,
+      profileWindowMode: dock.profileWindowMode,
+      companionMode: dock.companionMode,
+    }
+  }
+
+  private collectAccountsSnapshot(): AccountProfileConfigEntry[] {
+    const profiles = this.deps.profileManager.listProfiles()
+    const primary = this.deps.coordinator.getPrimaryRuntime()
+    const primaryDock =
+      primary?.windowDockManager.getState() ??
+      sanitizeDockState(readJsonFileSafe(path.join(this.userDataDir, 'dock-state.json')))
+
+    return profiles.map((p) => {
+      const running = this.deps.coordinator.getRuntime(p.id)
+      const dataDir = this.deps.profileManager.resolveProfileDataDir(p.id)
+
+      const rawLayout = running
+        ? running.windowManager.getLayoutState()
+        : readJsonFileSafe(path.join(dataDir, 'layout.json'))
+      const layout = sanitizeOptionalAccountLayout(rawLayout)
+
+      const floatingBall = running
+        ? running.floatingBallManager.getState()
+        : sanitizeFloatingBallState(readJsonFileSafe(path.join(dataDir, 'floating-ball.json')))
+
+      const rawTarou = readJsonFileSafe<{ soundEnabled?: unknown }>(
+        path.join(dataDir, 'tarou-host.json'),
+      )
+      const tarouSoundEnabled = running
+        ? running.tarouHost.isSoundEnabled()
+        : Boolean(rawTarou?.soundEnabled)
+
+      const dockPlacement =
+        primaryDock.placements[`profile:${p.id}`] ??
+        primaryDock.placements[`profileWindow:${p.id}`] ??
+        primaryDock.placements[p.id]
+
+      return {
+        id: p.id,
+        isDefault: p.isDefault,
+        name: p.name,
+        color: p.color,
+        ...(p.gameEntry ? { gameEntry: p.gameEntry } : {}),
+        ...(!p.isDefault && dockPlacement ? { dockSide: dockPlacement.dockSide } : {}),
+        tarouSoundEnabled,
+        floatingBall,
+        ...(layout ? { layout } : {}),
+      }
+    })
+  }
+
+  private async applyAccountsEntries(rawAccounts: readonly unknown[]): Promise<{
+    addedCount: number
+    updatedCount: number
+    skippedCount: number
+  }> {
+    let addedCount = 0
+    let updatedCount = 0
+    let skippedCount = 0
+
+    for (const rawItem of rawAccounts) {
+      if (!isPlainObject(rawItem)) {
+        skippedCount++
+        continue
+      }
+      const id = typeof rawItem.id === 'string' ? rawItem.id.trim() : ''
+      const isDefault = Boolean(rawItem.isDefault) || id === DEFAULT_PROFILE_ID
+      const name = typeof rawItem.name === 'string' ? rawItem.name.trim() : ''
+      const color = typeof rawItem.color === 'string' ? rawItem.color.trim() : ''
+      const gameEntry = sanitizeOptionalGameEntry(rawItem.gameEntry)
+
+      const upsert = this.deps.profileManager.upsertImportedProfile({
+        id,
+        isDefault,
+        name,
+        color,
+        ...(gameEntry ? { gameEntry } : {}),
+      })
+
+      if (upsert.status === 'skipped' || !upsert.profile) {
+        skippedCount++
+        continue
+      }
+      if (upsert.status === 'added') {
+        addedCount++
+      } else {
+        updatedCount++
+      }
+
+      const profile = upsert.profile
+      const dataDir = this.deps.profileManager.resolveProfileDataDir(profile.id)
+      const running = this.deps.coordinator.getRuntime(profile.id)
+
+      if (running) {
+        running.updateProfileInfo(profile, { navigateIfEntryChanged: true })
+      }
+
+      if (isPlainObject(rawItem.floatingBall)) {
+        const nextBall = sanitizeFloatingBallState(rawItem.floatingBall)
+        if (running) {
+          running.floatingBallManager.replaceState(nextBall)
+        } else {
+          writeJsonFileSafe(path.join(dataDir, 'floating-ball.json'), nextBall)
+        }
+      }
+
+      const layoutPrefs = sanitizeOptionalAccountLayout(rawItem.layout)
+      if (layoutPrefs) {
+        if (running) {
+          await running.windowManager.applyLayoutPreferences(layoutPrefs)
+        } else {
+          const layoutPath = path.join(dataDir, 'layout.json')
+          const existing = readJsonFileSafe<Record<string, unknown>>(layoutPath) ?? {}
+          writeJsonFileSafe(layoutPath, { ...existing, ...layoutPrefs })
+        }
+      }
+
+      if (typeof rawItem.tarouSoundEnabled === 'boolean') {
+        if (running) {
+          running.setTarouSoundEnabled(rawItem.tarouSoundEnabled)
+        } else {
+          const tarouPath = path.join(dataDir, 'tarou-host.json')
+          const existingTarou = readJsonFileSafe<Record<string, unknown>>(tarouPath) ?? {}
+          writeJsonFileSafe(tarouPath, {
+            ...existingTarou,
+            soundEnabled: rawItem.tarouSoundEnabled,
+          })
+        }
+      }
+
+      if (
+        !profile.isDefault &&
+        (rawItem.dockSide === 'none' || rawItem.dockSide === 'left' || rawItem.dockSide === 'right')
+      ) {
+        this.deps.coordinator.setProfileDockMode(
+          { profileId: profile.id, dockSide: rawItem.dockSide },
+          null,
+        )
+      }
+    }
+
+    return { addedCount, updatedCount, skippedCount }
+  }
+
+  private async createAutoBackup(label: string): Promise<string | undefined> {
+    try {
+      const fullBundle = await this.exportBrowserConfig({ includeAccounts: true })
+      fs.mkdirSync(this.backupsDir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const filePath = path.join(this.backupsDir, `${stamp}-${label}.json`)
+      writeJsonFileSafe(filePath, {
+        createdAt: new Date().toISOString(),
+        label,
+        bundle: fullBundle,
+      })
+
+      const files = fs
+        .readdirSync(this.backupsDir)
+        .filter((name) => name.endsWith('.json'))
+        .sort()
+      while (files.length > MAX_AUTO_BACKUPS) {
+        const oldest = files.shift()
+        if (oldest) {
+          fs.rmSync(path.join(this.backupsDir, oldest), { force: true })
+        }
+      }
+      return filePath
+    } catch {
+      return undefined
+    }
+  }
+
+  async exportBrowserConfig(options?: ExportConfigInput): Promise<BrowserConfigBundle> {
+    const includeAccounts = options?.includeAccounts !== false
+    const settings = this.deps.appSettingsManager.getSettings()
+    const enginePolicy = await this.readEnginePolicySnapshot()
+    return {
+      format: BROWSER_CONFIG_BUNDLE_FORMAT,
+      version: DATA_BUNDLE_VERSION,
+      exportedAt: new Date().toISOString(),
+      appSettings: {
+        gameEntry: settings.gameEntry,
+        theme: settings.theme,
+        language: settings.language,
+        bossKey: { ...settings.bossKey },
+      },
+      bookmarks: this.deps.bookmarkManager.exportPayload(),
+      gestures: this.deps.gestureManager.getConfig(),
+      dockModes: this.readEffectiveDockModes(),
+      primaryLayout: this.readDefaultProfileLayoutSnapshot(),
+      floatingBall: this.readDefaultFloatingBallState(),
+      managedProxy: {
+        followSystemProxy: this.deps.managedProxyManager.getState().followSystemProxy,
+      },
+      ...(enginePolicy ? { enginePolicy } : {}),
+      ...(includeAccounts ? { accounts: this.collectAccountsSnapshot() } : {}),
+    }
+  }
+
+  async importBrowserConfigFromJsonText(
+    jsonText: string,
+    options?: ImportConfigInput,
+  ): Promise<DataFileActionResult> {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(jsonText) as unknown
+    } catch {
+      return { ok: false, error: this.t('settings.dataManagement.errInvalidJson') }
+    }
+
+    if (!isPlainObject(parsed)) {
+      return { ok: false, error: this.t('settings.dataManagement.errInvalidBundle') }
+    }
+
+    const includeAccounts = options?.includeAccounts !== false
+    const isUnifiedBundle =
+      parsed.format === BROWSER_CONFIG_BUNDLE_FORMAT && parsed.version === DATA_BUNDLE_VERSION
+    const isLegacyAccountsBundle =
+      parsed.format === ACCOUNTS_CONFIG_BUNDLE_FORMAT &&
+      parsed.version === DATA_BUNDLE_VERSION &&
+      Array.isArray(parsed.accounts)
+
+    if (!isUnifiedBundle && !isLegacyAccountsBundle) {
+      return { ok: false, error: this.t('settings.dataManagement.errWrongBrowserFormat') }
+    }
+
+    if (isLegacyAccountsBundle) {
+      if (!includeAccounts) {
+        return { ok: false, error: this.t('settings.dataManagement.errAccountsDisabledForImport') }
+      }
+      const backupPath = await this.createAutoBackup('accounts-import')
+      const counts = await this.applyAccountsEntries(parsed.accounts as unknown[])
+      return {
+        ok: true,
+        ...(backupPath ? { backupPath } : {}),
+        accountsAdded: counts.addedCount,
+        accountsUpdated: counts.updatedCount,
+        accountsSkipped: counts.skippedCount,
+      }
+    }
+
+    const warnings: string[] = []
+    const backupPath = await this.createAutoBackup('config-import')
+
+    if (isPlainObject(parsed.appSettings)) {
+      const s = parsed.appSettings
+      const theme: AppTheme | undefined =
+        s.theme === 'light' || s.theme === 'dark' ? s.theme : undefined
+      const language: AppLanguage | undefined =
+        s.language === 'zh' || s.language === 'ja' || s.language === 'en'
+          ? s.language
+          : undefined
+      const bossKey = isPlainObject(s.bossKey) ? s.bossKey : undefined
+      this.deps.appSettingsManager.applyImportedSettings({
+        onboardingCompleted: true,
+        ...(s.gameEntry !== undefined ? { gameEntry: sanitizeGameEntry(s.gameEntry) } : {}),
+        ...(theme ? { theme } : {}),
+        ...(language ? { language } : {}),
+        ...(bossKey
+          ? {
+              bossKey: {
+                ...(typeof bossKey.enabled === 'boolean' ? { enabled: bossKey.enabled } : {}),
+                ...(typeof bossKey.accelerator === 'string'
+                  ? { accelerator: bossKey.accelerator }
+                  : {}),
+                ...(typeof bossKey.muteOnHide === 'boolean'
+                  ? { muteOnHide: bossKey.muteOnHide }
+                  : {}),
+              },
+            }
+          : {}),
+      })
+    }
+
+    if (isPlainObject(parsed.bookmarks)) {
+      const bookmarkRes = this.deps.bookmarkManager.importFromJsonText(
+        JSON.stringify(parsed.bookmarks),
+      )
+      if (bookmarkRes.warnings.length > 0) {
+        warnings.push(...bookmarkRes.warnings)
+      }
+      if (!bookmarkRes.ok && bookmarkRes.error) {
+        warnings.push(bookmarkRes.error)
+      }
+    }
+
+    if (isPlainObject(parsed.gestures)) {
+      this.deps.gestureManager.updateConfig(parsed.gestures)
+    }
+
+    if (isPlainObject(parsed.dockModes)) {
+      const dm = parsed.dockModes
+      const modes = {
+        tarouPopupMode: sanitizeDockSide(dm.tarouPopupMode, DEFAULT_DOCK_STATE.tarouPopupMode),
+        profileWindowMode: sanitizeDockSide(
+          dm.profileWindowMode,
+          DEFAULT_DOCK_STATE.profileWindowMode,
+        ),
+        companionMode: sanitizeDockSide(dm.companionMode, DEFAULT_DOCK_STATE.companionMode),
+      }
+      const primary = this.deps.coordinator.getPrimaryRuntime()
+      if (primary) {
+        primary.windowDockManager.setModes(modes)
+      }
+      const dockPath = path.join(this.userDataDir, 'dock-state.json')
+      const diskDock = sanitizeDockState(readJsonFileSafe(dockPath))
+      writeJsonFileSafe(dockPath, {
+        ...diskDock,
+        ...modes,
+      })
+    }
+
+    if (isPlainObject(parsed.primaryLayout)) {
+      const layoutPrefs = sanitizeLayoutPrefs(parsed.primaryLayout)
+      const defaultRuntime =
+        this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
+        this.deps.coordinator.getPrimaryRuntime()
+      if (defaultRuntime) {
+        await defaultRuntime.windowManager.applyLayoutPreferences(layoutPrefs)
+      }
+      const defaultLayoutPath = path.join(this.userDataDir, 'layout.json')
+      const existingLayout = readJsonFileSafe<Record<string, unknown>>(defaultLayoutPath) ?? {}
+      writeJsonFileSafe(defaultLayoutPath, {
+        ...existingLayout,
+        ...layoutPrefs,
+      })
+    }
+
+    if (isPlainObject(parsed.floatingBall)) {
+      const nextBalls = sanitizeFloatingBallState(parsed.floatingBall)
+      const defaultRuntime =
+        this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
+        this.deps.coordinator.getPrimaryRuntime()
+      if (defaultRuntime) {
+        defaultRuntime.floatingBallManager.replaceState(nextBalls)
+      } else {
+        writeJsonFileSafe(path.join(this.userDataDir, 'floating-ball.json'), nextBalls)
+      }
+    }
+
+    if (isPlainObject(parsed.enginePolicy)) {
+      const policy = sanitizeEnginePolicy(parsed.enginePolicy)
+      if (policy) {
+        await this.applyEnginePolicySnapshot(policy)
+      }
+    }
+
+    if (isPlainObject(parsed.managedProxy) && typeof parsed.managedProxy.followSystemProxy === 'boolean') {
+      await this.deps.managedProxyManager.setFollowSystemProxy(parsed.managedProxy.followSystemProxy)
+    }
+
+    let accountCounts: { addedCount: number; updatedCount: number; skippedCount: number } | null =
+      null
+    if (includeAccounts && Array.isArray(parsed.accounts)) {
+      accountCounts = await this.applyAccountsEntries(parsed.accounts)
+    }
+
+    return {
+      ok: true,
+      ...(backupPath ? { backupPath } : {}),
+      ...(accountCounts
+        ? {
+            accountsAdded: accountCounts.addedCount,
+            accountsUpdated: accountCounts.updatedCount,
+            accountsSkipped: accountCounts.skippedCount,
+          }
+        : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    }
+  }
+
+  async resetBrowserSettings(): Promise<ResetBrowserSettingsResult> {
+    const backupPath = await this.createAutoBackup('browser-reset')
+    this.deps.appSettingsManager.resetToDefaults({ keepOnboardingCompleted: true })
+    this.deps.bookmarkManager.resetDefaults()
+    this.deps.gestureManager.resetConfig()
+
+    const defaultRuntime =
+      this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
+      this.deps.coordinator.getPrimaryRuntime()
+    if (defaultRuntime) {
+      await defaultRuntime.windowManager.resetLayoutPreferences()
+      defaultRuntime.floatingBallManager.resetDefaults()
+      defaultRuntime.windowDockManager.resetDefaults()
+    } else {
+      try {
+        fs.rmSync(path.join(this.userDataDir, 'layout.json'), { force: true })
+        fs.rmSync(path.join(this.userDataDir, 'floating-ball.json'), { force: true })
+        fs.rmSync(path.join(this.userDataDir, 'dock-state.json'), { force: true })
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+
+    await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+
+    return {
+      ok: true,
+      ...(backupPath ? { backupPath } : {}),
+    }
+  }
+
+  async clearProfileSession(
+    input: ClearProfileSessionInput,
+  ): Promise<ClearProfileSessionResult> {
+    const profileId = String(input.profileId || '')
+    const res = await this.deps.profileManager.clearProfileSession(profileId, {
+      includeExtensionData: Boolean(input.includeExtensionData),
+    })
+    if (!res.ok) {
+      return {
+        ok: false,
+        profileId,
+        error: res.error,
+      }
+    }
+
+    let reloaded = false
+    const running = this.deps.coordinator.getRuntime(profileId)
+    if (running) {
+      running.companionWindows.closeAll()
+      if (input.includeExtensionData) {
+        const gameTabId = running.windowManager.getGameTabInfo().id
+        await running.tarouHost.reload(gameTabId).catch(() => {})
+      }
+      running.windowManager.navigateToEntryHome()
+      reloaded = true
+    }
+
+    return {
+      ok: true,
+      profileId,
+      reloaded,
+    }
+  }
+
+  async clearAllData(input?: ClearAllDataInput): Promise<ClearAllDataResult> {
+    const clearEngineDiskCache = Boolean(input?.clearEngineDiskCache)
+    const resetTarouHost = input?.resetTarouHost !== false
+    const backupPath = await this.createAutoBackup('factory-reset')
+    const warnings: string[] = []
+
+    let defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
+    if (!defaultRuntime && this.deps.coordinator.listRuntimes().length > 0 && this.deps.coordinator.openProfile) {
+      await this.deps.coordinator.openProfile(DEFAULT_PROFILE_ID).catch(() => {})
+      defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
+    }
+
+    const survivor = defaultRuntime ?? this.deps.coordinator.getPrimaryRuntime()
+    for (const rt of [...this.deps.coordinator.listRuntimes()]) {
+      if (rt !== survivor) {
+        await rt.dispose().catch(() => {})
+      }
+    }
+
+    if (survivor) {
+      survivor.companionWindows.closeAll()
+      if (resetTarouHost) {
+        const gameTabId = survivor.windowManager.getGameTabInfo().id
+        await survivor.tarouHost.resetConfig(gameTabId).catch(() => {})
+        survivor.windowManager.mountTarouSidePanel(null, survivor.sessionCtrl.getSession() as never)
+      }
+    } else if (resetTarouHost) {
+      cleanStagedDirectorySafely(path.join(this.userDataDir, 'tarou-staged'))
+      try {
+        fs.rmSync(path.join(this.userDataDir, 'tarou-host.json'), { force: true })
+      } catch {
+        // Ignore tarou-host cleanup failure
+      }
+    }
+
+    await this.deps.profileManager.resetAllProfilesToDefault()
+
+    this.deps.bookmarkManager.resetDefaults()
+    this.deps.gestureManager.resetConfig()
+    this.deps.appSettingsManager.resetToDefaults({ keepOnboardingCompleted: false })
+    await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+
+    const defaultProfile = this.deps.profileManager.getDefaultProfile()
+    if (survivor) {
+      survivor.updateProfileInfo(defaultProfile, { navigateIfEntryChanged: true })
+      survivor.windowManager.setOnboardingActive(true)
+      await survivor.windowManager.resetLayoutPreferences({ clearWindowBounds: true })
+      survivor.floatingBallManager.resetDefaults()
+      survivor.windowDockManager.resetDefaults({ clearPlacements: true })
+      survivor.windowManager.navigateToEntryHome()
+    } else {
+      for (const fileName of ['layout.json', 'floating-ball.json', 'dock-state.json']) {
+        try {
+          fs.rmSync(path.join(this.userDataDir, fileName), { force: true })
+        } catch {
+          // Ignore file removal error
+        }
+      }
+    }
+
+    let engineCacheCleared = false
+    if (clearEngineDiskCache) {
+      const info = this.deps.engineManager.getInfo()
+      if (info.mode !== 'unavailable' && info.controlPort > 0) {
+        try {
+          const resp = await this.fetchFn(
+            `http://127.0.0.1:${info.controlPort}/api/cache/clear?ram_only=false`,
+            {
+              method: 'POST',
+              signal: AbortSignal.timeout(10_000),
+            },
+          )
+          if (resp.ok) {
+            engineCacheCleared = true
+          } else {
+            warnings.push(this.t('accelerator.clearCacheFailed'))
+          }
+        } catch {
+          warnings.push(this.t('accelerator.clearCacheFailed'))
+        }
+      } else {
+        warnings.push(this.t('accelerator.consoleNotConnected'))
+      }
+    }
+
+    return {
+      ok: true,
+      ...(backupPath ? { backupPath } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      engineCacheCleared,
+    }
+  }
+}

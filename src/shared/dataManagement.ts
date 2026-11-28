@@ -1,0 +1,143 @@
+import type { BookmarkExportPayload } from './bookmarks'
+import type { FloatingBallState } from './floatingBall'
+import type { GestureConfig } from './gestures'
+import type {
+  ActiveRightTab,
+  AppLanguage,
+  AppTheme,
+  BossKeyConfig,
+  GameEntryId,
+  WindowDockSide,
+} from './types'
+
+export const BROWSER_CONFIG_BUNDLE_FORMAT = 'gbf-accel-browser-config' as const
+export const ACCOUNTS_CONFIG_BUNDLE_FORMAT = 'gbf-accel-accounts-config' as const
+export const DATA_BUNDLE_VERSION = 1 as const
+
+export interface BrowserLayoutSnapshot {
+  rightWidth: number
+  activeTab: ActiveRightTab
+  rightCollapsed: boolean
+  skipRaidAnimCss: boolean
+  gameZoomFactor: number
+  alwaysOnTop: boolean
+}
+
+export interface BrowserDockModesSnapshot {
+  tarouPopupMode: WindowDockSide
+  profileWindowMode: WindowDockSide
+  companionMode: WindowDockSide
+}
+
+export interface EnginePolicySnapshot {
+  upstream_proxy?: string
+  direct_mode?: boolean
+  enable_ram_cache?: boolean
+  ram_limit_mb?: number
+  enable_prefetch?: boolean
+  warmup_on_start?: boolean
+  shimakaze_compat?: boolean
+  verify_upstream_tls?: boolean
+}
+
+export interface AccountProfileLayoutSnapshot {
+  rightWidth?: number
+  activeTab?: ActiveRightTab
+  rightCollapsed?: boolean
+  skipRaidAnimCss?: boolean
+  gameZoomFactor?: number
+  alwaysOnTop?: boolean
+}
+
+export interface AccountProfileConfigEntry {
+  id: string
+  isDefault: boolean
+  name: string
+  color: string
+  gameEntry?: GameEntryId
+  dockSide?: WindowDockSide
+  tarouSoundEnabled?: boolean
+  floatingBall?: FloatingBallState
+  layout?: AccountProfileLayoutSnapshot
+}
+
+export interface BrowserConfigBundle {
+  format: typeof BROWSER_CONFIG_BUNDLE_FORMAT
+  version: typeof DATA_BUNDLE_VERSION
+  exportedAt: string
+  appSettings: {
+    gameEntry: GameEntryId
+    theme: AppTheme
+    language: AppLanguage
+    bossKey: BossKeyConfig
+  }
+  bookmarks: BookmarkExportPayload
+  gestures: GestureConfig
+  dockModes: BrowserDockModesSnapshot
+  primaryLayout: BrowserLayoutSnapshot
+  floatingBall: FloatingBallState
+  managedProxy: {
+    followSystemProxy: boolean
+  }
+  enginePolicy?: EnginePolicySnapshot
+  accounts?: AccountProfileConfigEntry[]
+}
+
+export interface AccountsConfigBundle {
+  format: typeof ACCOUNTS_CONFIG_BUNDLE_FORMAT
+  version: typeof DATA_BUNDLE_VERSION
+  exportedAt: string
+  accounts: AccountProfileConfigEntry[]
+}
+
+export interface ExportConfigInput {
+  includeAccounts?: boolean
+}
+
+export interface ImportConfigInput {
+  includeAccounts?: boolean
+}
+
+export interface ClearProfileSessionInput {
+  profileId: string
+  includeExtensionData?: boolean
+}
+
+export interface ClearProfileSessionResult {
+  ok: boolean
+  profileId: string
+  reloaded?: boolean
+  error?: string
+}
+
+export interface DataFileActionResult {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  backupPath?: string
+  accountsAdded?: number
+  accountsUpdated?: number
+  accountsSkipped?: number
+  warnings?: string[]
+  error?: string
+}
+
+export interface ResetBrowserSettingsResult {
+  ok: boolean
+  backupPath?: string
+  warnings?: string[]
+  error?: string
+}
+
+export interface ClearAllDataInput {
+  clearEngineDiskCache?: boolean
+  resetTarouHost?: boolean
+}
+
+export interface ClearAllDataResult {
+  ok: boolean
+  backupPath?: string
+  warnings?: string[]
+  engineCacheCleared?: boolean
+  error?: string
+}

@@ -1540,6 +1540,75 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  async applyLayoutPreferences(prefs: {
+    rightWidth?: number
+    activeTab?: ActiveRightTab
+    rightCollapsed?: boolean
+    skipRaidAnimCss?: boolean
+    gameZoomFactor?: number
+    alwaysOnTop?: boolean
+  }): Promise<LayoutState> {
+    if (typeof prefs.rightWidth === 'number' && Number.isFinite(prefs.rightWidth)) {
+      this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, prefs.rightWidth)))
+    }
+    if (
+      prefs.activeTab === 'tarou' ||
+      prefs.activeTab === 'accelerator' ||
+      prefs.activeTab === 'bookmarks' ||
+      prefs.activeTab === 'floatingBall' ||
+      prefs.activeTab === 'accounts' ||
+      prefs.activeTab === 'settings' ||
+      prefs.activeTab === 'experimental'
+    ) {
+      this.activeTab = prefs.activeTab
+    }
+    if (typeof prefs.rightCollapsed === 'boolean') {
+      this.rightCollapsed = prefs.rightCollapsed
+    }
+    if (typeof prefs.skipRaidAnimCss === 'boolean') {
+      await this.raidNoAnimCtrl.setEnabled(prefs.skipRaidAnimCss, this.getAliveGameWebContents())
+    }
+    if (prefs.gameZoomFactor !== undefined) {
+      this.gameZoomFactor = clampGameZoomFactor(prefs.gameZoomFactor)
+      const wc = this.getAliveGameWebContents()
+      if (wc) {
+        wc.setZoomFactor(this.gameZoomFactor)
+      }
+    }
+    if (typeof prefs.alwaysOnTop === 'boolean' && this.alwaysOnTop !== prefs.alwaysOnTop) {
+      this.alwaysOnTop = prefs.alwaysOnTop
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+      }
+      this.syncOverlaysAlwaysOnTop()
+      this.onAlwaysOnTopChanged?.(this.alwaysOnTop)
+    }
+    this.ensureSidePanelMountedWhenVisible()
+    this.savePersistedLayout()
+    this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
+    this.emitLayoutState()
+    this.onOverlayBoundsChanged?.()
+    return this.getLayoutState()
+  }
+
+  async resetLayoutPreferences(options?: { clearWindowBounds?: boolean }): Promise<LayoutState> {
+    if (options?.clearWindowBounds) {
+      this.persistedWindowBounds = undefined
+    }
+    return this.applyLayoutPreferences({
+      rightWidth: 400,
+      activeTab: 'tarou',
+      rightCollapsed: false,
+      skipRaidAnimCss: false,
+      gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
+      alwaysOnTop: false,
+    })
+  }
+
+  navigateToEntryHome(): void {
+    this.navigate(this.getDefaultEntryUrl())
+  }
+
   navigate(url: string): void {
     if (!url.startsWith('https://') && !url.startsWith('http://')) {
       return

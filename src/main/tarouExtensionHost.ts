@@ -1017,6 +1017,48 @@ export class TarouExtensionHost {
     return this.loadOrReload(initialGameTabId)
   }
 
+  async resetConfig(initialGameTabId: number): Promise<TarouHostStatus> {
+    this.clearPendingTimers()
+    if (this.gameSession && this.loadedExtension) {
+      try {
+        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
+      } catch {
+        // Ignore removal error during reset
+      }
+      this.loadedExtension = null
+    }
+    this.bridge.setWakeExtensionWorker(null)
+    this.bridge.closeAllPopups()
+    this.bridge.clearExtensionRegistrationState()
+    this.bridge.setExtensionMeta(null)
+
+    cleanStagedDirectorySafely(this.stagedDir)
+    this.config = { sourceDir: null, enabled: false, soundEnabled: false }
+    try {
+      if (fs.existsSync(this.configPath)) {
+        fs.rmSync(this.configPath, { force: true })
+      }
+    } catch {
+      this.saveConfig()
+    }
+    this.status = {
+      enabled: false,
+      soundEnabled: false,
+      loaded: false,
+      sourceDir: null,
+      sourceSource: 'not-found',
+      extensionId: null,
+      name: null,
+      version: null,
+      sidePanelUrl: null,
+      badgeText: '',
+      error: null,
+    }
+    this.onStatusChange?.(this.getStatus())
+    void initialGameTabId
+    return this.getStatus()
+  }
+
   dispose(): void {
     this.clearPendingTimers()
     if (this.gameSession && this.loadedExtension) {

@@ -244,6 +244,49 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  applyImportedSettings(input: {
+    onboardingCompleted?: boolean
+    gameEntry?: GameEntryId
+    theme?: AppTheme
+    language?: AppLanguage
+    bossKey?: Partial<BossKeyConfig>
+  }): AppSettings {
+    const nextOnboarding =
+      typeof input.onboardingCompleted === 'boolean'
+        ? input.onboardingCompleted
+        : this.settings.onboardingCompleted
+    this.settings = {
+      ...this.settings,
+      onboardingCompleted: nextOnboarding,
+      gameEntry: input.gameEntry !== undefined ? sanitizeGameEntry(input.gameEntry) : this.settings.gameEntry,
+      theme: input.theme !== undefined ? sanitizeAppTheme(input.theme) : this.settings.theme,
+      language:
+        input.language !== undefined ? sanitizeAppLanguage(input.language) : this.settings.language,
+    }
+    if (input.bossKey !== undefined) {
+      const mergedBossKey = sanitizeBossKeyConfig({
+        ...this.settings.bossKey,
+        ...input.bossKey,
+      })
+      return this.applyBossKeyConfig(mergedBossKey, true)
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  resetToDefaults(options?: { keepOnboardingCompleted?: boolean }): AppSettings {
+    const onboardingCompleted = options?.keepOnboardingCompleted ? this.settings.onboardingCompleted : false
+    this.settings = {
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted,
+      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+      bossKeyRegistered: false,
+      bossKeyError: null,
+    }
+    return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true)
+  }
+
   /**
    * Registers the persisted boss key once Electron `app` is ready.
    */

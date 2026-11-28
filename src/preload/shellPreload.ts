@@ -40,6 +40,16 @@ import type {
   FloatingBallSaveResult,
   FloatingBallState,
 } from '@shared/floatingBall'
+import type {
+  ClearAllDataInput,
+  ClearAllDataResult,
+  ClearProfileSessionInput,
+  ClearProfileSessionResult,
+  DataFileActionResult,
+  ExportConfigInput,
+  ImportConfigInput,
+  ResetBrowserSettingsResult,
+} from '@shared/dataManagement'
 
 export interface GbfShellApi {
   getEngineInfo(): Promise<EngineInfo>
@@ -85,7 +95,13 @@ export interface GbfShellApi {
   deleteProfile(id: string): Promise<ProfileActionResult>
   openProfile(id: string): Promise<ProfileActionResult>
   switchProfile(id: string): Promise<ProfileActionResult>
+  clearProfileSession(input: ClearProfileSessionInput): Promise<ClearProfileSessionResult>
   onProfileListChanged(cb: (profiles: ProfileInfo[]) => void): () => void
+
+  exportBrowserConfig(input?: ExportConfigInput): Promise<DataFileActionResult>
+  importBrowserConfig(input?: ImportConfigInput): Promise<DataFileActionResult>
+  resetBrowserSettings(): Promise<ResetBrowserSettingsResult>
+  clearAllData(input?: ClearAllDataInput): Promise<ClearAllDataResult>
 
   getDockState(): Promise<DockState>
   setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState>
@@ -190,7 +206,13 @@ const api: GbfShellApi = {
   deleteProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_DELETE, id),
   openProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_OPEN, id),
   switchProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SWITCH, id),
+  clearProfileSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CLEAR_SESSION, input),
   onProfileListChanged: (cb) => subscribe(IPC_CHANNELS.PROFILE_LIST_CHANGED, cb),
+
+  exportBrowserConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.DATA_EXPORT_BROWSER_CONFIG, input),
+  importBrowserConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.DATA_IMPORT_BROWSER_CONFIG, input),
+  resetBrowserSettings: () => ipcRenderer.invoke(IPC_CHANNELS.DATA_RESET_BROWSER_SETTINGS),
+  clearAllData: (input) => ipcRenderer.invoke(IPC_CHANNELS.DATA_CLEAR_ALL, input),
 
   getDockState: () => ipcRenderer.invoke(IPC_CHANNELS.DOCK_GET_STATE),
   setTarouPopupDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, mode),
