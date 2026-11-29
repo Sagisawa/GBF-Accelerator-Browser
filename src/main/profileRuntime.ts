@@ -138,6 +138,10 @@ export class ProfileRuntime {
       getGameWebContents: () => this.windowManager.getAliveGameWebContents(),
       getGameTabInfo: () => this.windowManager.getGameTabInfo(),
       navigateGame: (url) => this.windowManager.navigate(url),
+      openCompanionWindow: (url) => {
+        this.companionWindows.open({ url })
+      },
+      getDefaultGameEntry: () => this.getEffectiveGameEntry(),
       getSidePanelInfo: () => this.windowManager.getSidePanelInfo(),
       openSidePanel: () => this.windowManager.openSidePanel(),
       onWindowPanelOpening: () => this.windowManager.closeSidePanelForWindowPanel(),

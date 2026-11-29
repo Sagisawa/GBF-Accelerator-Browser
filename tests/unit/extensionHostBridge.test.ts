@@ -42,6 +42,7 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { BrowserWindow } from 'electron'
 import { ExtensionHostBridge } from '@main/extensionHostBridge'
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -299,6 +300,98 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
       title: '通知',
       message: 'ゲームページ上で操作してください',
     })
+  })
+
+  it('routes popup window.open GBF links to companion window while keeping tabs.update on main gameView', async () => {
+    let capturedWindowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
+    const mockPopupWin = {
+      id: 77,
+      isDestroyed: () => false,
+      isAlwaysOnTop: () => false,
+      isFocused: () => true,
+      setAlwaysOnTop: vi.fn(),
+      getBounds: () => ({ x: 0, y: 0, width: 380, height: 780 }),
+      on: vi.fn(),
+      once: vi.fn(),
+      close: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      webContents: {
+        id: 770,
+        isDestroyed: () => false,
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setZoomFactor: vi.fn(),
+        insertCSS: vi.fn(async () => ''),
+        getURL: () => 'chrome-extension://tarou/src/views/popup/main.html?WindowPanel1',
+        setWindowOpenHandler: vi.fn((fn: (details: { url: string }) => { action: string }) => {
+          capturedWindowOpenHandler = fn
+        }),
+        on: vi.fn(),
+      },
+    }
+    vi.mocked(BrowserWindow).mockImplementationOnce((() => mockPopupWin) as never)
+
+    const navigateGame = vi.fn()
+    const openCompanionWindow = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://gbf.game.mbga.jp/#raid/123',
+        title: 'GBF',
+      }),
+      navigateGame,
+      openCompanionWindow,
+      getDefaultGameEntry: () => 'web',
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    bridge.setExtensionMeta('chrome-extension://tarou/')
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    bridge.openExtensionPopup('src/views/popup/main.html?WindowPanel1')
+    expect(capturedWindowOpenHandler).toBeTypeOf('function')
+
+    const res = capturedWindowOpenHandler!({
+      url: 'https://game.granbluefantasy.jp/#profile/24680',
+    })
+    expect(res).toEqual({ action: 'deny' })
+    expect(openCompanionWindow).toHaveBeenCalledTimes(1)
+    expect(openCompanionWindow).toHaveBeenCalledWith('https://gbf.game.mbga.jp/#profile/24680')
+    expect(navigateGame).not.toHaveBeenCalled()
+
+    // chrome.tabs.create (Tarou loadUrl(..., true)) also opens in companion window
+    const createRpcRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'tabs.create',
+        args: [{ url: 'https://game.granbluefantasy.jp/#profile/13579' }],
+      }),
+    })
+    expect((await createRpcRes.json()) as { ok: boolean }).toMatchObject({ ok: true })
+    expect(openCompanionWindow).toHaveBeenCalledTimes(2)
+    expect(openCompanionWindow).toHaveBeenLastCalledWith('https://gbf.game.mbga.jp/#profile/13579')
+    expect(navigateGame).not.toHaveBeenCalled()
+
+    // tabs.update (e.g. SkipQuest / quest jump) still navigates main gameView
+    const rpcRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'tabs.update',
+        args: [1, { url: 'https://game.granbluefantasy.jp/#quest/supporter/12345/28' }],
+      }),
+    })
+    expect((await rpcRes.json()) as { ok: boolean }).toMatchObject({ ok: true })
+    expect(navigateGame).toHaveBeenCalledWith(
+      'https://game.granbluefantasy.jp/#quest/supporter/12345/28',
+    )
   })
 })
 

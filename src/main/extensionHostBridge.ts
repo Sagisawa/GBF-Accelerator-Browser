@@ -14,13 +14,17 @@ import {
 } from 'electron'
 import { translate } from '@shared/i18n'
 import type { TarouNotificationItem } from '@shared/tarouNotification'
-import type { AppLanguage, WindowDockSide } from '@shared/types'
+import type { AppLanguage, GameEntryId, WindowDockSide } from '@shared/types'
 import {
   resolveAppIconPath,
   resolveAppNotificationIconPath,
   scheduleDevNotificationShortcutCleanup,
 } from './appIcon'
-import { isAllowedPopupUrl, isGBFGameApiHost } from './gbfDomains'
+import {
+  isAllowedPopupUrl,
+  isGBFGameApiHost,
+  resolveTarouGbfWindowOpenUrl,
+} from './gbfDomains'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 import type { WindowDockManager } from './windowDockManager'
 
@@ -36,6 +40,8 @@ export interface BridgeHostAdapter {
   getGameWebContents(): WebContents | null
   getGameTabInfo(): { id: number; windowId: number; url: string; title: string }
   navigateGame(url: string): void
+  openCompanionWindow?(url: string): void
+  getDefaultGameEntry?(): GameEntryId
   getSidePanelInfo(): { mounted: boolean; url: string | null }
   openSidePanel(): void
   onWindowPanelOpening?(): void
@@ -1063,9 +1069,12 @@ export class ExtensionHostBridge {
         if (rawUrl) {
           try {
             const resolved = new URL(rawUrl, this.extBaseUrl || undefined)
-            if (isGBFGameApiHost(resolved.hostname)) {
-              this.adapter.navigateGame(resolved.toString())
-              return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: resolved.toString() }
+            const targetGbfUrl = this.openGbfUrlInCompanionOrMain(
+              resolved.toString(),
+              gameTab.url,
+            )
+            if (targetGbfUrl) {
+              return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: targetGbfUrl }
             }
           } catch {
             // Fall through to popup creation
@@ -1340,6 +1349,28 @@ export class ExtensionHostBridge {
     }
   }
 
+  private openGbfUrlInCompanionOrMain(
+    rawUrl: string,
+    currentGameUrl: string,
+    focusMainOnFallback = false,
+  ): string | null {
+    const targetGbfUrl = resolveTarouGbfWindowOpenUrl(
+      rawUrl,
+      currentGameUrl,
+      this.adapter.getDefaultGameEntry?.(),
+    )
+    if (!targetGbfUrl) return null
+    if (this.adapter.openCompanionWindow) {
+      this.adapter.openCompanionWindow(targetGbfUrl)
+    } else {
+      this.adapter.navigateGame(targetGbfUrl)
+      if (focusMainOnFallback) {
+        this.adapter.getMainWindow()?.focus()
+      }
+    }
+    return targetGbfUrl
+  }
+
   private openExtensionPopupWithBounds(opts: {
     url?: string
     width?: number
@@ -1490,15 +1521,8 @@ export class ExtensionHostBridge {
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-      try {
-        const parsed = new URL(url)
-        if (isGBFGameApiHost(parsed.hostname)) {
-          this.adapter.navigateGame(url)
-          this.adapter.getMainWindow()?.focus()
-          return { action: 'deny' }
-        }
-      } catch {
-        // Ignore
+      if (this.openGbfUrlInCompanionOrMain(url, this.adapter.getGameTabInfo().url, true)) {
+        return { action: 'deny' }
       }
       return { action: 'allow' }
     })

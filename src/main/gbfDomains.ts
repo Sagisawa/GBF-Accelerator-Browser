@@ -1,3 +1,9 @@
+import {
+  DEFAULT_GAME_ENTRY,
+  resolveGBFGameOrigin,
+  type GameEntryId,
+} from '@shared/types'
+
 /**
  * Hostname classification rules strictly aligned with
  * GBF-Accelerator `engine/proxy/proxy.go` (`isPassthroughHost`,
@@ -101,6 +107,36 @@ export function isGBFGameApiHost(rawHost: string): boolean {
     isDomainOrSubdomain(h, 'gbf.game.mbga.jp') ||
     isDomainOrSubdomain(h, 'steam.granbluefantasy.com')
   )
+}
+
+/**
+ * Resolves a `window.open(...)` URL initiated from Tarou views when it targets
+ * a GBF game host (e.g. `#profile/<id>`). Rewrites the hardcoded
+ * `game.granbluefantasy.jp` origin to match the active GBF origin/entry so
+ * Mobage (`gbf.game.mbga.jp`) and Steam (`steam.granbluefantasy.com`) sessions
+ * stay authenticated inside the companion window.
+ */
+export function resolveTarouGbfWindowOpenUrl(
+  rawUrl: string,
+  currentGameUrl: string,
+  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
+): string | null {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null
+    }
+    if (!isGBFGameApiHost(parsed.hostname)) {
+      return null
+    }
+    if (normalizeHost(parsed.hostname) === 'game.granbluefantasy.jp') {
+      const targetOrigin = resolveGBFGameOrigin(currentGameUrl, fallbackEntry)
+      return `${targetOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`
+    }
+    return parsed.toString()
+  } catch {
+    return null
+  }
 }
 
 /**

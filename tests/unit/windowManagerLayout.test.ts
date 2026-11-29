@@ -30,6 +30,8 @@ const {
     private destroyed = false
     private zoomFactor = 1
     private muted = false
+    windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
+    loadUrlCalls: string[] = []
 
     isDestroyed(): boolean {
       return this.destroyed
@@ -47,15 +49,22 @@ const {
     setAudioMuted(m: boolean): void {
       this.muted = m
     }
-    setWindowOpenHandler(): void {}
+    setWindowOpenHandler(handler: (details: { url: string }) => { action: string }): void {
+      this.windowOpenHandler = handler
+    }
     setUserAgent(): void {}
+    async insertCSS(): Promise<string> {
+      return ''
+    }
     getURL(): string {
       return 'https://game.granbluefantasy.jp/'
     }
     getTitle(): string {
       return 'Granblue Fantasy'
     }
-    async loadURL(): Promise<void> {}
+    async loadURL(url: string): Promise<void> {
+      this.loadUrlCalls.push(url)
+    }
     async loadFile(): Promise<void> {}
     send(): void {}
     close(): void {
@@ -138,6 +147,10 @@ const {
     setMenu(): void {}
     setTitle(): void {}
     setMinimumSize(): void {}
+    setTitleBarOverlay(): void {}
+    focus(): void {}
+    async loadFile(): Promise<void> {}
+    async loadURL(): Promise<void> {}
     getChildWindows(): MockBrowserWindow[] {
       return []
     }
@@ -226,6 +239,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
 
 import { Menu } from 'electron'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
 import { DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
@@ -419,5 +433,84 @@ describe('CompanionWindowManager sidebar inheritance', () => {
       )?.submenu ?? []
     expect(pageBarsSubmenu2.map((item) => item.checked)).toEqual([true, false])
     companionMgr.closeAll()
+  })
+})
+
+describe('Tarou side panel window.open routing', () => {
+  it('resolves GBF window.open URLs to active origin and ignores non-GBF URLs', () => {
+    expect(
+      resolveTarouGbfWindowOpenUrl(
+        'https://game.granbluefantasy.jp/#profile/123456',
+        'https://game.granbluefantasy.jp/#raid/1',
+        'web',
+      ),
+    ).toBe('https://game.granbluefantasy.jp/#profile/123456')
+
+    expect(
+      resolveTarouGbfWindowOpenUrl(
+        'https://game.granbluefantasy.jp/#profile/123456',
+        'https://gbf.game.mbga.jp/#raid/1',
+        'web',
+      ),
+    ).toBe('https://gbf.game.mbga.jp/#profile/123456')
+
+    expect(
+      resolveTarouGbfWindowOpenUrl(
+        'https://game.granbluefantasy.jp/#profile/123456',
+        'https://connect.mobage.jp/login',
+        'steam',
+      ),
+    ).toBe('https://steam.granbluefantasy.com/#profile/123456')
+
+    expect(
+      resolveTarouGbfWindowOpenUrl(
+        'https://waaatanuki.github.io/tarou-docs/begin/changelog',
+        'https://game.granbluefantasy.jp/#raid/1',
+        'web',
+      ),
+    ).toBeNull()
+  })
+
+  it('opens Tarou side panel GBF profile links in a companion window without navigating main gameView', () => {
+    const dir = makeTempDir('tarou-sidepanel-open-')
+    const onCompanionOpenRequested = vi.fn()
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      onCompanionOpenRequested,
+    })
+
+    const { gameView } = wm.createWindows()
+    const gameViewMock = gameView as unknown as {
+      webContents: { loadUrlCalls: string[] }
+    }
+    const initialLoadCount = gameViewMock.webContents.loadUrlCalls.length
+
+    wm.mountTarouSidePanel('chrome-extension://tarou-ext/src/views/sidePanel/main.html', {} as never)
+    const sidePanelWc = wm.getTarouSidePanelWebContents() as unknown as {
+      windowOpenHandler: ((details: { url: string }) => { action: string }) | null
+    }
+    expect(sidePanelWc?.windowOpenHandler).toBeTypeOf('function')
+
+    const profileRes = sidePanelWc.windowOpenHandler!({
+      url: 'https://game.granbluefantasy.jp/#profile/987654',
+    })
+    expect(profileRes).toEqual({ action: 'deny' })
+    expect(onCompanionOpenRequested).toHaveBeenCalledTimes(1)
+    expect(onCompanionOpenRequested).toHaveBeenCalledWith(
+      'https://game.granbluefantasy.jp/#profile/987654',
+    )
+    expect(gameViewMock.webContents.loadUrlCalls.length).toBe(initialLoadCount)
+
+    const docsRes = sidePanelWc.windowOpenHandler!({
+      url: 'https://waaatanuki.github.io/tarou-docs/begin/changelog',
+    })
+    expect(docsRes.action).toBe('allow')
+
+    const badRes = sidePanelWc.windowOpenHandler!({ url: 'javascript:alert(1)' })
+    expect(badRes).toEqual({ action: 'deny' })
+
+    wm.dispose()
   })
 })

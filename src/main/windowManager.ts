@@ -52,7 +52,11 @@ import {
   isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
 } from './gameViewport'
-import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
+import {
+  isAllowedPopupUrl,
+  resolveTarouGbfWindowOpenUrl,
+  shouldResetGameMetricsForUrl,
+} from './gbfDomains'
 import { MacViewClipper } from './macClipHelper'
 import { RaidNoAnimCssController } from './raidNoAnimCss'
 import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
@@ -1102,14 +1106,18 @@ export class WindowManager {
 
     panelView.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-      try {
-        const parsed = new URL(url)
-        if (isGBFGameApiHost(parsed.hostname)) {
-          this.navigate(url)
-          return { action: 'deny' }
+      const targetGbfUrl = resolveTarouGbfWindowOpenUrl(
+        url,
+        this.getGameTabInfo().url,
+        this.gameEntry,
+      )
+      if (targetGbfUrl) {
+        if (this.onCompanionOpenRequested) {
+          this.onCompanionOpenRequested(targetGbfUrl)
+        } else {
+          this.navigate(targetGbfUrl)
         }
-      } catch {
-        // Ignore malformed URL
+        return { action: 'deny' }
       }
       return {
         action: 'allow',
