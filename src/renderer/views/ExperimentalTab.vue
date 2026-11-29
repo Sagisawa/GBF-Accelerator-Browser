@@ -200,6 +200,13 @@ const userscriptUrlInput = ref('')
 const userscriptFeedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
 const userscriptsLocked = computed(() => !store.userscriptStatus.masterEnabled)
 const userscriptControlsDisabled = computed(() => userscriptsLocked.value || userscriptBusy.value)
+const COMMUNITY_EXAMPLE_SCRIPT_URL = 'https://blhx.danmu9.com/blhxfy/extension.user.js'
+
+function fillCommunityExampleUrl(): void {
+  if (userscriptControlsDisabled.value) return
+  userscriptUrlInput.value = COMMUNITY_EXAMPLE_SCRIPT_URL
+  userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.exampleFilledHint') }
+}
 
 function onUserscriptMasterSwitch(nextChecked: boolean): void {
   if (nextChecked) {
@@ -1000,6 +1007,34 @@ async function handleConfirmClearAllData(): Promise<void> {
               }}
             </UiButton>
           </div>
+
+          <UiInsetPanel borderless class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]">
+            <div class="font-medium text-label-secondary">
+              {{ t('settings.userscripts.exampleSectionTitle') }}
+            </div>
+            <p class="text-[11px] text-label-tertiary leading-snug">
+              {{ t('settings.userscripts.exampleSectionDesc') }}
+            </p>
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <div class="min-w-0">
+                <div class="text-label-primary font-medium truncate">
+                  {{ t('settings.userscripts.exampleBlhxfyName') }}
+                </div>
+                <div class="text-[10.5px] text-label-tertiary font-mono truncate">
+                  {{ COMMUNITY_EXAMPLE_SCRIPT_URL }}
+                </div>
+              </div>
+              <UiButton
+                size="xs"
+                variant="desktop"
+                class="shrink-0"
+                :disabled="userscriptControlsDisabled"
+                @click="fillCommunityExampleUrl"
+              >
+                {{ t('settings.userscripts.exampleFillBtn') }}
+              </UiButton>
+            </div>
+          </UiInsetPanel>
         </div>
 
         <div class="flex items-center gap-2">
