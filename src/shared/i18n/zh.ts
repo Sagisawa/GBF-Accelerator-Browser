@@ -77,8 +77,7 @@ export const zh = {
       homeTop: 'Top 页面',
       homeMypage: 'Mypage',
       homeCustom: '自定义',
-      homeCustomPlaceholder: 'https://game.granbluefantasy.jp/#mypage',
-      homeCustomHint: '仅支持 GBF / Mobage 游戏域名下的 http(s) 地址；无效地址会自动回退到 Top 页面。',
+      homeCustomHint: '仅支持 GBF 游戏域名下的 http(s) 地址（Web: game.granbluefantasy.jp / Steam: steam.granbluefantasy.com）；无效地址会自动回退到当前入口的 Top 页面。',
     },
     window: {
       title: '窗口',

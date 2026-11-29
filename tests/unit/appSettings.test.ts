@@ -17,7 +17,11 @@ import {
   sanitizeBossKeyConfig,
   type GlobalShortcutAdapter,
 } from '../../src/main/appSettingsManager'
-import { DEFAULT_APP_SETTINGS, DEFAULT_BOSS_KEY_CONFIG } from '../../src/shared/types'
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_BOSS_KEY_CONFIG,
+  resolveHomePageUrl,
+} from '../../src/shared/types'
 
 const tempDirs: string[] = []
 
@@ -244,6 +248,45 @@ describe('AppSettingsManager', () => {
 
     const reloaded = new AppSettingsManager({ userDataDir: dir })
     expect(reloaded.getSettings().homePage.mode).toBe('custom')
+  })
+
+  it('resolves the startup page per game entry (Web vs Steam)', () => {
+    // top follows the entry origin
+    expect(resolveHomePageUrl({ mode: 'top', customUrl: '' }, 'web')).toBe(
+      'https://game.granbluefantasy.jp/',
+    )
+    expect(resolveHomePageUrl({ mode: 'top', customUrl: '' }, 'steam')).toBe(
+      'https://steam.granbluefantasy.com/',
+    )
+
+    // mypage uses the matching entry domain
+    expect(resolveHomePageUrl({ mode: 'mypage', customUrl: '' }, 'web')).toBe(
+      'https://game.granbluefantasy.jp/#mypage',
+    )
+    expect(resolveHomePageUrl({ mode: 'mypage', customUrl: '' }, 'steam')).toBe(
+      'https://steam.granbluefantasy.com/#mypage',
+    )
+
+    // custom keeps the full URL even on the Steam entry
+    expect(
+      resolveHomePageUrl(
+        { mode: 'custom', customUrl: 'https://steam.granbluefantasy.com/#party/index/0/npc/0' },
+        'steam',
+      ),
+    ).toBe('https://steam.granbluefantasy.com/#party/index/0/npc/0')
+
+    // a custom URL from the other entry is still a valid GBF game domain
+    expect(
+      resolveHomePageUrl(
+        { mode: 'custom', customUrl: 'https://game.granbluefantasy.jp/#mypage' },
+        'steam',
+      ),
+    ).toBe('https://game.granbluefantasy.jp/#mypage')
+
+    // invalid custom URL falls back to the current entry's top page
+    expect(resolveHomePageUrl({ mode: 'custom', customUrl: 'https://example.com/' }, 'steam')).toBe(
+      'https://steam.granbluefantasy.com/',
+    )
   })
 
   it('defaults autoCheckUpdates to true and persists toggle and ignoredUpdateVersion', () => {

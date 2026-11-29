@@ -24,6 +24,7 @@ import {
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
+  getGameEntryUrl,
   type AppLanguage,
   type AppTheme,
   type GameEntryId,
@@ -58,6 +59,11 @@ const homePageOptions = computed<
   { value: 'mypage', label: t('settings.appearance.homeMypage') },
   { value: 'custom', label: t('settings.appearance.homeCustom') },
 ])
+
+// Placeholder follows the currently selected game entry (Web vs Steam).
+const homeCustomPlaceholder = computed(() =>
+  getGameEntryUrl(store.appSettings.gameEntry, '#mypage'),
+)
 
 const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>(() => [
   { value: 'dark', label: t('settings.appearance.themeDark') },
@@ -723,7 +729,7 @@ async function handleConfirmClearAllData(): Promise<void> {
             type="url"
             class="w-full rounded-lg border border-black/10 bg-white/70 px-2.5 py-1.5 text-[12px] text-label-primary outline-none focus:border-sky-400"
             :value="store.appSettings.homePage.customUrl"
-            :placeholder="t('settings.appearance.homeCustomPlaceholder')"
+            :placeholder="homeCustomPlaceholder"
             @change="store.setHomePage({ mode: 'custom', customUrl: ($event.target as HTMLInputElement).value })"
           />
           <p class="text-[11px] text-label-tertiary leading-snug">
