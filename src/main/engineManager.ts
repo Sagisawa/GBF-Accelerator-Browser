@@ -21,7 +21,7 @@ interface GoStatusSnippet {
 async function probeRunningEngine(controlPort: number): Promise<GoStatusSnippet | null> {
   try {
     const resp = await fetch(`http://127.0.0.1:${controlPort}/api/status`, {
-      signal: AbortSignal.timeout(500),
+      signal: AbortSignal.timeout(3000),
     })
     if (!resp.ok) return null
     const data = (await resp.json()) as GoStatusSnippet
@@ -32,6 +32,22 @@ async function probeRunningEngine(controlPort: number): Promise<GoStatusSnippet 
   } catch {
     return null
   }
+}
+
+async function isTcpPortOpen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port })
+    socket.setTimeout(500)
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+    socket.once('timeout', () => {
+      socket.destroy()
+      resolve(false)
+    })
+  })
 }
 
 async function isPortAvailable(port: number): Promise<boolean> {
@@ -481,23 +497,38 @@ export class EngineManager {
     }
 
     if (!readyStatus) {
+      const tcpOpen = await isTcpPortOpen(controlPort)
       this.diagnosticsSink?.({
         category: 'engine',
         event: 'probe-summary',
         data: {
           attempts: probeAttempts,
           controlPort,
+          tcpOpen,
           lastError: lastProbeError ? redactDiagnosticsText(lastProbeError) : '',
           stderrTail: stderrTail ? redactDiagnosticsText(stderrTail) : '',
           stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
         },
       })
-      await this.stop()
-      const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
-      const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
-      throw new Error(
-        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}${lastProbeError ? `; probeError: ${redactDiagnosticsText(lastProbeError)}` : ''}`,
-      )
+      if (tcpOpen && child.exitCode === null) {
+        readyStatus = {
+          engine: 'go',
+          listen_port: proxyPort,
+          control_port: controlPort,
+        }
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'ready-by-tcp',
+          data: { proxyPort, controlPort, attempts: probeAttempts },
+        })
+      } else {
+        await this.stop()
+        const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
+        const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
+        throw new Error(
+          `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; tcpOpen: ${tcpOpen}; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}${lastProbeError ? `; probeError: ${redactDiagnosticsText(lastProbeError)}` : ''}`,
+        )
+      }
     }
     return readyStatus
   }
