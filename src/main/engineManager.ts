@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { redactDiagnosticsText } from '@shared/diagnostics'
 import type { EngineInfo } from '@shared/types'
 import { writeJsonAtomic } from './atomicFile'
 import { discoverEngineBootstrapConfigAsync } from './cacheDiscovery'
@@ -386,6 +387,7 @@ export class EngineManager {
     this.child = child
 
     let stderrTail = ''
+    let stdoutTail = ''
     let spawnError = ''
     child.once('error', (error) => {
       spawnError = error instanceof Error ? error.message : String(error)
@@ -399,11 +401,18 @@ export class EngineManager {
       this.diagnosticsSink?.({
         category: 'engine',
         event: 'engine-exit',
-        data: { code, signal },
+        data: {
+          code,
+          signal,
+          stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
+        },
       })
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
+    })
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutTail = (stdoutTail + chunk.toString('utf8')).slice(-2000)
     })
 
     const probeDelaysMs = [25, 35, 50, 75, 100, 150]
@@ -413,7 +422,9 @@ export class EngineManager {
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
         await new Promise<void>((r) => setImmediate(r))
-        const msg = `Go sidecar exited prematurely with code ${child.exitCode}: ${stderrTail || '<empty>'}${spawnError ? `; spawnError: ${spawnError}` : ''}`
+        const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
+        const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
+        const msg = `Go sidecar exited prematurely with code ${child.exitCode}: stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`
         this.child = null
         if (useWatchStdin && isUnsupportedWatchStdinStderr(stderrTail)) {
           throw new WatchStdinUnsupportedError(msg)
@@ -429,8 +440,10 @@ export class EngineManager {
 
     if (!readyStatus) {
       await this.stop()
+      const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
+      const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
       throw new Error(
-        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrTail || '<empty>'}${spawnError ? `; spawnError: ${spawnError}` : ''}`,
+        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`,
       )
     }
     return readyStatus
