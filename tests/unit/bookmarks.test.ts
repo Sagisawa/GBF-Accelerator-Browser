@@ -20,6 +20,7 @@ import {
   describeMouseButton,
   formatBookmarkKeymapBadge,
   formatBookmarkKeymapLabel,
+  getBookmarkCustomFontSize,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   getDefaultBookmarkList,
@@ -70,6 +71,8 @@ describe('bookmarks', () => {
       animation: true,
       margin: 13,
       size: 3,
+      customWidth: 62,
+      customHeight: 24,
       followGameZoom: true,
       scale: 1,
       align: 'left',
@@ -197,6 +200,8 @@ describe('bookmarks', () => {
       animation: false,
       margin: 12,
       size: 1,
+      customWidth: 62,
+      customHeight: 24,
       followGameZoom: true,
       scale: 1,
       align: 'center',
@@ -215,6 +220,8 @@ describe('bookmarks', () => {
       hideDelay: -99,
       margin: 999,
       size: 99,
+      customWidth: 999,
+      customHeight: -5,
       position: 'top',
       align: 'justify',
       mixed: 'maybe',
@@ -226,11 +233,20 @@ describe('bookmarks', () => {
       hideDelay: -2,
       margin: 100,
       size: DEFAULT_BOOKMARK_CONFIG.size,
+      customWidth: 120,
+      customHeight: 16,
       opacity: 0.3,
     })
+    expect(
+      sanitizeBookmarkConfig({ size: 4, customWidth: 90, customHeight: 32 }),
+    ).toMatchObject({ size: 4, customWidth: 90, customHeight: 32 })
     expect(getBookmarkItemOuterWidth(1)).toBe(74)
     expect(getBookmarkItemOuterWidth(2)).toBe(62)
     expect(getBookmarkItemOuterWidth(3)).toBe(56)
+    expect(getBookmarkItemOuterWidth(4, 90)).toBe(90)
+    expect(getBookmarkCustomFontSize(21)).toBe(10)
+    expect(getBookmarkCustomFontSize(24)).toBe(11)
+    expect(getBookmarkCustomFontSize(28)).toBe(12)
 
     expect(sanitizeBookmarkUrl('#quest/assist')).toBe('#quest/assist')
     expect(sanitizeBookmarkUrl('back&forward')).toBe('back&forward')

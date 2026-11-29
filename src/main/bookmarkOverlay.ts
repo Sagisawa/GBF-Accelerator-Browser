@@ -104,6 +104,7 @@ export class BookmarkOverlay {
       state.config.size,
       effectiveScale,
       clipBounds.width,
+      state.config.customWidth,
     )
     const height = Math.max(1, clipBounds.height - this.topSafeInsetPx)
     const x =

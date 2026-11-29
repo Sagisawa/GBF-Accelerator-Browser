@@ -18,6 +18,7 @@ import {
   describeKeyboardKey,
   describeMouseButton,
   formatBookmarkKeymapLabel,
+  getBookmarkCustomFontSize,
   getBookmarkFontColor,
   sanitizeBookmarkColor,
   sanitizeBookmarkUrl,
@@ -45,6 +46,7 @@ const { language, t } = useI18n()
 const state = computed(() => store.bookmarkState)
 const config = computed(() => state.value.config)
 const bookmarks = computed(() => state.value.list)
+const customPreviewFontSize = computed(() => getBookmarkCustomFontSize(config.value.customHeight))
 
 const feedback = ref<{ type: 'info' | 'warn' | 'error'; text: string } | null>(null)
 let feedbackTimer: number | null = null
@@ -701,7 +703,68 @@ onBeforeUnmount(() => {
           <option :value="1">{{ t('bookmarks.sizeLarge') }}</option>
           <option :value="2">{{ t('bookmarks.sizeMedium') }}</option>
           <option :value="3">{{ t('bookmarks.sizeSmall') }}</option>
+          <option :value="4">{{ t('bookmarks.sizeCustom') }}</option>
         </select>
+
+        <template v-if="config.size === 4">
+          <span class="text-label-secondary">{{ t('bookmarks.customWidthLabel') }}</span>
+          <div class="flex items-center gap-2">
+            <input
+              type="range"
+              min="40"
+              max="120"
+              step="1"
+              :value="config.customWidth"
+              class="flex-1 accent-sky-500 cursor-pointer"
+              @input="
+                updateConfigPatch({
+                  customWidth: Number(($event.target as HTMLInputElement).value),
+                })
+              "
+            />
+            <span class="w-11 text-right font-mono tnum text-label-secondary">
+              {{ config.customWidth }}px
+            </span>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.customHeightLabel') }}</span>
+          <div class="flex items-center gap-2">
+            <input
+              type="range"
+              min="16"
+              max="48"
+              step="1"
+              :value="config.customHeight"
+              class="flex-1 accent-sky-500 cursor-pointer"
+              @input="
+                updateConfigPatch({
+                  customHeight: Number(($event.target as HTMLInputElement).value),
+                })
+              "
+            />
+            <span class="w-11 text-right font-mono tnum text-label-secondary">
+              {{ config.customHeight }}px
+            </span>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.customSizeLabel') }}</span>
+          <div class="flex items-center gap-3">
+            <span
+              class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white font-medium text-black shadow-sm"
+              :style="{
+                width: `${config.customWidth}px`,
+                height: `${config.customHeight}px`,
+                lineHeight: `${config.customHeight}px`,
+                fontSize: `${customPreviewFontSize}px`,
+                padding: '0 4px',
+                boxSizing: 'border-box',
+              }"
+            >Abc</span>
+            <span class="font-mono tnum text-label-tertiary">
+              {{ config.customWidth }}×{{ config.customHeight }} / {{ customPreviewFontSize }}px
+            </span>
+          </div>
+        </template>
 
         <span class="text-label-secondary">{{ t('bookmarks.followGameZoomLabel') }}</span>
         <select

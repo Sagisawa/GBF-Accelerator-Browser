@@ -3,6 +3,7 @@ import {
   describeMouseButton,
   formatBookmarkKeymapBadge,
   formatBookmarkKeymapLabel,
+  getBookmarkCustomFontSize,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   type BookmarkItem,
@@ -155,10 +156,16 @@ function applyConfigStyles(): void {
   }
 
   rootEl.classList.toggle('bookmark-remove-anime', !config.animation)
-  rootEl.classList.remove('size-1', 'size-2', 'size-3')
+  rootEl.classList.remove('size-1', 'size-2', 'size-3', 'size-4')
   rootEl.classList.add(`size-${config.size}`)
 
-  const outerWidth = getBookmarkItemOuterWidth(config.size) * currentEffectiveScale
+  if (config.size === 4) {
+    rootEl.style.setProperty('--bm-custom-w', `${config.customWidth}px`)
+    rootEl.style.setProperty('--bm-custom-h', `${config.customHeight}px`)
+    rootEl.style.setProperty('--bm-custom-font', `${getBookmarkCustomFontSize(config.customHeight)}px`)
+  }
+
+  const outerWidth = getBookmarkItemOuterWidth(config.size, config.customWidth) * currentEffectiveScale
   const marginPx = config.margin * currentEffectiveScale
   const edgeOffset = Math.max(0, Math.min(outerWidth, outerWidth - marginPx))
 
@@ -468,7 +475,9 @@ function findBookmarkAnchorAt(clientX: number, clientY: number): HTMLAnchorEleme
 
 function isPointerInsideExpandedColumn(clientX: number): boolean {
   if (!currentState) return false
-  const outerWidth = (getBookmarkItemOuterWidth(currentState.config.size) + 12) * currentEffectiveScale
+  const outerWidth =
+    (getBookmarkItemOuterWidth(currentState.config.size, currentState.config.customWidth) + 12) *
+    currentEffectiveScale
   if (currentState.config.position === 'right') {
     return clientX >= window.innerWidth - outerWidth
   }

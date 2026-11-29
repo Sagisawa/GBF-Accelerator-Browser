@@ -3,7 +3,7 @@ import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type AppLanguage, type GameEn
 export type BookmarkPosition = 'left' | 'right'
 export type BookmarkAlign = 'left' | 'center' | 'right'
 export type BookmarkMixed = 'yes' | 'no'
-export type BookmarkSize = 1 | 2 | 3
+export type BookmarkSize = 1 | 2 | 3 | 4
 
 export interface BookmarkItem {
   name: string
@@ -22,6 +22,8 @@ export interface BookmarkConfig {
   animation: boolean
   margin: number
   size: BookmarkSize
+  customWidth: number
+  customHeight: number
   followGameZoom: boolean
   scale: number
   align: BookmarkAlign
@@ -81,6 +83,10 @@ export const MIN_BOOKMARK_SCALE = 0.5
 export const MAX_BOOKMARK_SCALE = 2.5
 export const MIN_BOOKMARK_EFFECTIVE_SCALE = 0.5
 export const MAX_BOOKMARK_EFFECTIVE_SCALE = 3.5
+export const MIN_BOOKMARK_CUSTOM_WIDTH = 40
+export const MAX_BOOKMARK_CUSTOM_WIDTH = 120
+export const MIN_BOOKMARK_CUSTOM_HEIGHT = 16
+export const MAX_BOOKMARK_CUSTOM_HEIGHT = 48
 
 export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   enabled: true,
@@ -89,6 +95,8 @@ export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   animation: true,
   margin: 13,
   size: 3,
+  customWidth: 62,
+  customHeight: 24,
   followGameZoom: true,
   scale: 1,
   align: 'left',
@@ -584,7 +592,34 @@ export function sanitizeBookmarkConfig(
       ? src.size
       : Number.parseInt(String(src.size ?? DEFAULT_BOOKMARK_CONFIG.size), 10)
   const size: BookmarkSize =
-    rawSize === 1 || rawSize === 2 || rawSize === 3 ? rawSize : DEFAULT_BOOKMARK_CONFIG.size
+    rawSize === 1 || rawSize === 2 || rawSize === 3 || rawSize === 4
+      ? rawSize
+      : DEFAULT_BOOKMARK_CONFIG.size
+
+  const clampCustomDimension = (
+    raw: unknown,
+    fallback: number,
+    min: number,
+    max: number,
+  ): number => {
+    const parsed =
+      typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? fallback), 10)
+    return Number.isFinite(parsed)
+      ? Math.max(min, Math.min(max, Math.trunc(parsed)))
+      : fallback
+  }
+  const customWidth = clampCustomDimension(
+    src.customWidth,
+    DEFAULT_BOOKMARK_CONFIG.customWidth,
+    MIN_BOOKMARK_CUSTOM_WIDTH,
+    MAX_BOOKMARK_CUSTOM_WIDTH,
+  )
+  const customHeight = clampCustomDimension(
+    src.customHeight,
+    DEFAULT_BOOKMARK_CONFIG.customHeight,
+    MIN_BOOKMARK_CUSTOM_HEIGHT,
+    MAX_BOOKMARK_CUSTOM_HEIGHT,
+  )
 
   const followGameZoom =
     typeof src.followGameZoom === 'boolean'
@@ -626,6 +661,8 @@ export function sanitizeBookmarkConfig(
     animation,
     margin,
     size,
+    customWidth,
+    customHeight,
     followGameZoom,
     scale,
     align,
@@ -646,6 +683,8 @@ export function buildBookmarkConfigPatch(
     ...(patch.animation !== undefined ? { animation: Boolean(patch.animation) } : {}),
     ...(patch.margin !== undefined ? { margin: Number(patch.margin) } : {}),
     ...(patch.size !== undefined ? { size: patch.size } : {}),
+    ...(patch.customWidth !== undefined ? { customWidth: Number(patch.customWidth) } : {}),
+    ...(patch.customHeight !== undefined ? { customHeight: Number(patch.customHeight) } : {}),
     ...(patch.followGameZoom !== undefined
       ? { followGameZoom: Boolean(patch.followGameZoom) }
       : {}),
@@ -718,10 +757,27 @@ export function resolveBookmarkNavigationUrl(
   return { kind: 'url', url: cleaned }
 }
 
-export function getBookmarkItemOuterWidth(size: BookmarkSize): number {
+export function getBookmarkItemOuterWidth(
+  size: BookmarkSize,
+  customWidth = DEFAULT_BOOKMARK_CONFIG.customWidth,
+): number {
+  if (size === 4) {
+    return Number.isFinite(customWidth)
+      ? customWidth
+      : DEFAULT_BOOKMARK_CONFIG.customWidth
+  }
   if (size === 1) return 74
   if (size === 3) return 56
   return 62
+}
+
+// Keeps custom labels visually consistent with the three presets: 21→10, 24→11, 28→12.
+export function getBookmarkCustomFontSize(height: number): number {
+  const safeHeight =
+    typeof height === 'number' && Number.isFinite(height)
+      ? height
+      : DEFAULT_BOOKMARK_CONFIG.customHeight
+  return Math.max(8, Math.min(16, Math.round(4 + (safeHeight * 2) / 7)))
 }
 
 export function computeBookmarkEffectiveScale(
@@ -746,12 +802,13 @@ export function computeBookmarkOverlayStripWidth(
   size: BookmarkSize,
   effectiveScale: number,
   maxClipWidth: number,
+  customWidth?: number,
 ): number {
   const safeScale =
     typeof effectiveScale === 'number' && Number.isFinite(effectiveScale) && effectiveScale > 0
       ? effectiveScale
       : 1
-  const outerWidth = getBookmarkItemOuterWidth(size) * safeScale
+  const outerWidth = getBookmarkItemOuterWidth(size, customWidth) * safeScale
   const desiredWidth = Math.max(150, Math.ceil(outerWidth + 48 * Math.max(1, safeScale)))
   return Math.min(Math.max(1, Math.round(maxClipWidth)), desiredWidth)
 }

@@ -201,6 +201,23 @@
         width: calc(48px * var(--bm-scale));
       }
 
+      #gbf-bookmark-lacia.size-4 {
+        --bm-pad-x: calc(4px * var(--bm-scale));
+        --bm-custom-w: 62px;
+        --bm-custom-h: 24px;
+        --bm-custom-font: 11px;
+      }
+
+      #gbf-bookmark-lacia.size-4 .bookmark-item-lacia {
+        height: calc(var(--bm-custom-h) * var(--bm-scale));
+        line-height: calc(var(--bm-custom-h) * var(--bm-scale));
+        font-size: calc(var(--bm-custom-font) * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.size-4 a.bookmark-item-lacia {
+        width: calc(var(--bm-custom-w) * var(--bm-scale) - var(--bm-pad-x) - var(--bm-pad-x));
+      }
+
       #gbf-bookmark-lacia:not(.not-mixed-bookmark).is-expanded a.bookmark-item-lacia:nth-child(2n),
       #gbf-bookmark-lacia:not(.not-mixed-bookmark).full-bookmark a.bookmark-item-lacia:nth-child(2n) {
         padding-right: calc(var(--bm-pad-x) + 2px * var(--bm-scale));

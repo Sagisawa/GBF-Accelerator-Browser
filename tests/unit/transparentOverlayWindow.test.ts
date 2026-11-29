@@ -248,6 +248,30 @@ describe('BookmarkOverlay', () => {
       expect.objectContaining({ effectiveScale: 1 }),
     )
 
+    // Custom width is forwarded when computing overlay bounds
+    overlay.syncLayout({
+      visible: true,
+      clipBounds: { x: 56, y: 34, width: 640, height: 900 },
+      state: {
+        ...state,
+        config: {
+          ...state.config,
+          size: 4 as const,
+          customWidth: 100,
+          followGameZoom: false,
+          scale: 2,
+        },
+      },
+      gameScale: 2,
+    })
+
+    expect(win.setBounds).toHaveBeenLastCalledWith({
+      x: 56,
+      y: 68,
+      width: 296,
+      height: 866,
+    })
+
     overlay.dispose()
   })
 })
