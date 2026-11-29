@@ -214,6 +214,7 @@ export class ProfileRuntime {
 
     const configureSession = async () => {
       try {
+        await this.sessionCtrl.configureBaseline()
         const engineInfo = this.engineManager.getInfo()
         if (engineInfo.mode !== 'unavailable') {
           const sha256 = await this.sessionCtrl.configure(

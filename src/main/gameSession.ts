@@ -20,6 +20,7 @@ export class GameSessionController {
   private pinnedCa: crypto.X509Certificate | null = null
   private pinnedSha256: string | null = null
   private handlersRegistered = false
+  private baselineHeadersRegistered = false
   private readonly onDiagnostics?: DiagnosticsSink
 
   constructor(partition: string = GAME_PARTITION, onDiagnostics?: DiagnosticsSink) {
@@ -40,11 +41,22 @@ export class GameSessionController {
     return this.pinnedSha256
   }
 
+  async configureBaseline(): Promise<void> {
+    this.registerMobageHeaderSanitizer()
+    await this.clearStaleChipsMobageCookies()
+    this.onDiagnostics?.({
+      category: 'session',
+      event: 'mobage-baseline-configured',
+      data: { partition: this.partition },
+    })
+  }
+
   async configure(
     proxyPort: number,
     controlPort: number,
     caLoader?: () => Promise<LocalCaBundle>,
   ): Promise<string | null> {
+    this.registerMobageHeaderSanitizer()
     const cleanUa = buildCleanChromeUserAgent(this.gameSession.getUserAgent())
     if (cleanUa) {
       this.gameSession.setUserAgent(cleanUa)
@@ -154,7 +166,11 @@ export class GameSessionController {
         callback(false)
       },
     )
+  }
 
+  private registerMobageHeaderSanitizer(): void {
+    if (this.baselineHeadersRegistered) return
+    this.baselineHeadersRegistered = true
     this.gameSession.webRequest.onHeadersReceived(
       { urls: ['https://*.mobage.jp/*', 'https://mobage.jp/*'] },
       (details, callback) => {
