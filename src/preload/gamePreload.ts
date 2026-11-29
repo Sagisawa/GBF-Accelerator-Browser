@@ -469,6 +469,16 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   window.addEventListener(
     'mousedown',
     (event: MouseEvent) => {
+      if (event.button === 3 || event.button === 4) {
+        ipcRenderer.send('bookmark:mouseInput', {
+          button: event.button,
+          ctrlKey: event.ctrlKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          metaKey: event.metaKey,
+        })
+        return
+      }
       if (event.button !== 2) return
       cleanupDragListeners()
       tracking = true

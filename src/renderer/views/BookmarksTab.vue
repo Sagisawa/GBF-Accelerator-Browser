@@ -16,6 +16,8 @@ import {
 import {
   BOOKMARK_PRESET_COLORS,
   describeKeyboardKey,
+  describeMouseButton,
+  formatBookmarkKeymapLabel,
   getBookmarkFontColor,
   sanitizeBookmarkColor,
   sanitizeBookmarkUrl,
@@ -38,7 +40,7 @@ import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
-const { t } = useI18n()
+const { language, t } = useI18n()
 
 const state = computed(() => store.bookmarkState)
 const config = computed(() => state.value.config)
@@ -198,6 +200,29 @@ function onKeyCaptureKeyDown(event: KeyboardEvent): void {
   if (!formatted) return
   draft.keymap = formatted
   awaitingKeyCapture.value = false
+}
+
+function onKeyCaptureMouseDown(event: MouseEvent): void {
+  if (!awaitingKeyCapture.value) return
+  const formatted = describeMouseButton({
+    button: event.button,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    metaKey: event.metaKey,
+  })
+  if (!formatted) return
+  event.preventDefault()
+  event.stopPropagation()
+  draft.keymap = formatted
+  awaitingKeyCapture.value = false
+}
+
+function onKeyCaptureMouseUp(event: MouseEvent): void {
+  if (event.button === 1 || event.button === 3 || event.button === 4) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
 }
 
 async function saveDraft(): Promise<void> {
@@ -446,13 +471,16 @@ onBeforeUnmount(() => {
             ref="keyInputRef"
             type="text"
             readonly
-            :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : draft.keymap"
+            :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
             :placeholder="t('bookmarks.clickToBindPlaceholder')"
             class="flex-1 px-2 py-0.5 text-center font-mono text-[12px] cursor-pointer"
             :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
             @click="startKeyCapture"
             @blur="awaitingKeyCapture = false"
             @keydown="onKeyCaptureKeyDown"
+            @mousedown="onKeyCaptureMouseDown"
+            @mouseup="onKeyCaptureMouseUp"
+            @auxclick.prevent
           />
           <UiButton size="xs" variant="desktop" @click="clearCapturedKey">{{
             t('bookmarks.clearKey')
@@ -516,7 +544,7 @@ onBeforeUnmount(() => {
             v-if="entry.item.keymap"
             class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
           >
-            {{ entry.item.keymap }}
+            {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
           </span>
           <span class="inline-flex items-center gap-0.5 ml-0.5 opacity-80 group-hover:opacity-100">
             <button
@@ -571,7 +599,7 @@ onBeforeUnmount(() => {
             v-if="entry.item.keymap"
             class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
           >
-            {{ entry.item.keymap }}
+            {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
           </span>
           <span class="inline-flex items-center gap-0.5 ml-0.5 opacity-80 group-hover:opacity-100">
             <button
@@ -674,6 +702,40 @@ onBeforeUnmount(() => {
           <option :value="2">{{ t('bookmarks.sizeMedium') }}</option>
           <option :value="3">{{ t('bookmarks.sizeSmall') }}</option>
         </select>
+
+        <span class="text-label-secondary">{{ t('bookmarks.followGameZoomLabel') }}</span>
+        <select
+          :value="config.followGameZoom ? 'follow' : 'fixed'"
+          class="ui-select rounded-lg px-2.5 py-1.5 cursor-pointer"
+          @change="
+            updateConfigPatch({
+              followGameZoom: ($event.target as HTMLSelectElement).value === 'follow',
+            })
+          "
+        >
+          <option value="follow">{{ t('bookmarks.followGameZoomOn') }}</option>
+          <option value="fixed">{{ t('bookmarks.followGameZoomOff') }}</option>
+        </select>
+
+        <span class="text-label-secondary">{{ t('bookmarks.scaleLabel') }}</span>
+        <div class="flex items-center gap-2">
+          <input
+            type="range"
+            min="0.5"
+            max="2.5"
+            step="0.05"
+            :value="config.scale ?? 1"
+            class="flex-1 accent-sky-500 cursor-pointer"
+            @input="
+              updateConfigPatch({
+                scale: Number(($event.target as HTMLInputElement).value),
+              })
+            "
+          />
+          <span class="w-11 text-right font-mono tnum text-label-secondary">
+            {{ Math.round((config.scale ?? 1) * 100) }}%
+          </span>
+        </div>
 
         <span class="text-label-secondary">{{ t('bookmarks.mixedLabel') }}</span>
         <select

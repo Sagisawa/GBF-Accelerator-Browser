@@ -23,7 +23,8 @@
 
       #gbf-bookmark-lacia {
         --bookmark-idle-opacity: 1;
-        --bm-pad-x: 5px;
+        --bm-scale: 1;
+        --bm-pad-x: calc(5px * var(--bm-scale));
         position: fixed;
         top: 0;
         left: -58px;
@@ -79,7 +80,7 @@
       }
 
       #gbf-bookmark-lacia.align-right-bookmark .bookmark-item-lacia > div {
-        padding-right: 4px;
+        padding-right: calc(4px * var(--bm-scale));
         box-sizing: border-box;
       }
 
@@ -127,9 +128,9 @@
       }
 
       .bookmark-item-lacia {
-        width: 42px;
-        height: 24px;
-        line-height: 24px;
+        width: calc(42px * var(--bm-scale));
+        height: calc(24px * var(--bm-scale));
+        line-height: calc(24px * var(--bm-scale));
         padding-left: var(--bm-pad-x);
         padding-right: var(--bm-pad-x);
         box-sizing: content-box;
@@ -139,12 +140,12 @@
       }
 
       a.bookmark-item-lacia {
-        width: 52px;
+        width: calc(52px * var(--bm-scale));
         background-color: #fff;
         text-decoration: none;
         white-space: nowrap;
         color: #000;
-        font-size: 11px;
+        font-size: calc(11px * var(--bm-scale));
         font-weight: 500;
         cursor: pointer;
         pointer-events: auto;
@@ -159,50 +160,50 @@
       }
 
       #gbf-bookmark-lacia.size-1 {
-        --bm-pad-x: 6px;
+        --bm-pad-x: calc(6px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-1 .bookmark-item-lacia {
-        height: 28px;
-        line-height: 28px;
-        font-size: 12px;
+        height: calc(28px * var(--bm-scale));
+        line-height: calc(28px * var(--bm-scale));
+        font-size: calc(12px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-1 a.bookmark-item-lacia {
-        width: 62px;
+        width: calc(62px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-2 {
-        --bm-pad-x: 5px;
+        --bm-pad-x: calc(5px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-2 .bookmark-item-lacia {
-        height: 24px;
-        line-height: 24px;
-        font-size: 11px;
+        height: calc(24px * var(--bm-scale));
+        line-height: calc(24px * var(--bm-scale));
+        font-size: calc(11px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-2 a.bookmark-item-lacia {
-        width: 52px;
+        width: calc(52px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-3 {
-        --bm-pad-x: 4px;
+        --bm-pad-x: calc(4px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-3 .bookmark-item-lacia {
-        height: 21px;
-        line-height: 21px;
-        font-size: 10px;
+        height: calc(21px * var(--bm-scale));
+        line-height: calc(21px * var(--bm-scale));
+        font-size: calc(10px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.size-3 a.bookmark-item-lacia {
-        width: 48px;
+        width: calc(48px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia:not(.not-mixed-bookmark).is-expanded a.bookmark-item-lacia:nth-child(2n),
       #gbf-bookmark-lacia:not(.not-mixed-bookmark).full-bookmark a.bookmark-item-lacia:nth-child(2n) {
-        padding-right: calc(var(--bm-pad-x) + 2px);
+        padding-right: calc(var(--bm-pad-x) + 2px * var(--bm-scale));
       }
 
       #gbf-bookmark-lacia.is-expanded .bookmark-item-lacia {
@@ -231,24 +232,24 @@
 
       .bookmark-keymap {
         position: absolute;
-        right: 2px;
-        top: 2px;
+        right: calc(2px * var(--bm-scale));
+        top: calc(2px * var(--bm-scale));
         display: inline-block;
         margin: 0;
-        padding: 0 3px;
-        min-width: 10px;
-        max-width: 28px;
-        height: 11px;
-        line-height: 11px;
+        padding: 0 calc(3px * var(--bm-scale));
+        min-width: calc(10px * var(--bm-scale));
+        max-width: calc(36px * var(--bm-scale));
+        height: calc(11px * var(--bm-scale));
+        line-height: calc(11px * var(--bm-scale));
         box-sizing: border-box;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
         text-align: center;
-        border-radius: 2px;
+        border-radius: calc(2px * var(--bm-scale));
         background: rgba(0, 0, 0, 0.3);
         color: inherit;
-        font-size: 8px;
+        font-size: calc(8px * var(--bm-scale));
         font-weight: 700;
         pointer-events: none;
       }

@@ -47,6 +47,7 @@ import {
   clampWindowBoundsToWorkArea,
   computeDesiredClipWidth,
   computeGameViewportLayout,
+  computeGameViewportScale,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
@@ -200,6 +201,8 @@ export class WindowManager {
   private onGestureCancel?: () => void
   private onOverlayBoundsChanged?: () => void
   private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
+  private onBeforeMouseEvent?: (mouse: Electron.MouseInputEvent, source: 'game' | 'shell') => boolean
+  private onBookmarkAppCommand?: (baseKey: '鼠标侧键1' | '鼠标侧键2') => boolean
   private onGameInputFocusReset?: () => void
   private onContextMenuAction?: (
     menuItemId: string,
@@ -267,6 +270,16 @@ export class WindowManager {
 
   setOnBeforeInputEvent(cb: (input: Electron.Input, source: 'game' | 'shell') => boolean): void {
     this.onBeforeInputEvent = cb
+  }
+
+  setOnBeforeMouseEvent(
+    cb: (mouse: Electron.MouseInputEvent, source: 'game' | 'shell') => boolean,
+  ): void {
+    this.onBeforeMouseEvent = cb
+  }
+
+  setOnBookmarkAppCommand(cb: (baseKey: '鼠标侧键1' | '鼠标侧键2') => boolean): void {
+    this.onBookmarkAppCommand = cb
   }
 
   setOnGameInputFocusReset(cb: () => void): void {
@@ -527,6 +540,10 @@ export class WindowManager {
       return false
     }
     return this.getGameClipScreenBounds() !== null
+  }
+
+  getEffectiveGameScale(): number {
+    return computeGameViewportScale(this.gameMetrics, this.gameZoomFactor)
   }
 
   openBookmarkManager(editIndex?: number): void {
@@ -1013,6 +1030,13 @@ export class WindowManager {
       this.onOverlayBoundsChanged?.()
       this.dispose()
     })
+    mainWindow.on('app-command', (event, cmd) => {
+      if (cmd !== 'browser-backward' && cmd !== 'browser-forward') return
+      const baseKey = cmd === 'browser-backward' ? '鼠标侧键1' : '鼠标侧键2'
+      if (this.onBookmarkAppCommand?.(baseKey)) {
+        event.preventDefault()
+      }
+    })
 
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     let gameView: WebContentsView
@@ -1325,6 +1349,11 @@ export class WindowManager {
         return
       }
       if (this.onBeforeInputEvent?.(input, 'game')) {
+        event.preventDefault()
+      }
+    })
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (this.onBeforeMouseEvent?.(mouse, 'game')) {
         event.preventDefault()
       }
     })

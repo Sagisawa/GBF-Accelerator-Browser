@@ -41,6 +41,7 @@ import {
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
 import {
+  buildBookmarkConfigPatch,
   DEFAULT_BOOKMARK_CONFIG,
   DEFAULT_BOOKMARK_LIST,
   type BookmarkConfig,
@@ -1119,21 +1120,7 @@ export const useShellStore = defineStore('shell', () => {
   }
 
   async function updateBookmarkConfig(patch: Partial<BookmarkConfig>): Promise<BookmarkState> {
-    const plainPatch: Partial<BookmarkConfig> = {
-      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
-      ...(patch.position !== undefined ? { position: patch.position } : {}),
-      ...(patch.hideDelay !== undefined ? { hideDelay: Number(patch.hideDelay) } : {}),
-      ...(patch.animation !== undefined ? { animation: Boolean(patch.animation) } : {}),
-      ...(patch.margin !== undefined ? { margin: Number(patch.margin) } : {}),
-      ...(patch.size !== undefined ? { size: patch.size } : {}),
-      ...(patch.align !== undefined ? { align: patch.align } : {}),
-      ...(patch.mixed !== undefined ? { mixed: patch.mixed } : {}),
-      ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
-      ...(patch.keymapEnabled !== undefined ? { keymapEnabled: Boolean(patch.keymapEnabled) } : {}),
-      ...(patch.hoverBindEnabled !== undefined
-        ? { hoverBindEnabled: Boolean(patch.hoverBindEnabled) }
-        : {}),
-    }
+    const plainPatch = buildBookmarkConfigPatch(patch)
     const next = await window.gbfShell.updateBookmarkConfig(plainPatch)
     bookmarkState.value = next
     return next

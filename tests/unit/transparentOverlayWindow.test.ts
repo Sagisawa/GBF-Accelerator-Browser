@@ -62,8 +62,10 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
 import { TransparentOverlayWindow } from '../../src/main/transparentOverlayWindow'
 import { TarouNotificationOverlay } from '../../src/main/tarouNotificationOverlay'
+import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
 
 afterEach(() => {
   createdWindows.length = 0
@@ -184,6 +186,66 @@ describe('TarouNotificationOverlay', () => {
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'tarouNotification:snapshot',
       expect.objectContaining({ items: [] }),
+    )
+
+    overlay.dispose()
+  })
+})
+
+describe('BookmarkOverlay', () => {
+  it('widens overlay bounds and forwards effectiveScale when gameScale changes (e.g. GBF Size 3)', () => {
+    const overlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    overlay.init(parent)
+    const win = createdWindows[1]
+    win.webContents.emit('did-finish-load')
+
+    const state = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, size: 1 as const, followGameZoom: true, scale: 1 },
+    }
+
+    overlay.syncLayout({
+      visible: true,
+      clipBounds: { x: 56, y: 34, width: 640, height: 900 },
+      state,
+      gameScale: 2,
+    })
+
+    expect(win.setBounds).toHaveBeenLastCalledWith({
+      x: 56,
+      y: 68,
+      width: 244,
+      height: 866,
+    })
+    expect(win.webContents.send).toHaveBeenLastCalledWith(
+      'bookmark:stateChanged',
+      expect.objectContaining({ effectiveScale: 2 }),
+    )
+
+    // Right-docked overlay anchors flush to right edge of clipBounds
+    overlay.syncLayout({
+      visible: true,
+      clipBounds: { x: 56, y: 34, width: 640, height: 900 },
+      state: {
+        ...state,
+        config: { ...state.config, position: 'right', followGameZoom: false, scale: 1 },
+      },
+      gameScale: 2,
+    })
+
+    expect(win.setBounds).toHaveBeenLastCalledWith({
+      x: 56 + 640 - 150,
+      y: 68,
+      width: 150,
+      height: 866,
+    })
+    expect(win.webContents.send).toHaveBeenLastCalledWith(
+      'bookmark:stateChanged',
+      expect.objectContaining({ effectiveScale: 1 }),
     )
 
     overlay.dispose()

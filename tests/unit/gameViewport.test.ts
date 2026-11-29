@@ -4,6 +4,7 @@ import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
   computeGameViewportLayout,
+  computeGameViewportScale,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
@@ -484,5 +485,19 @@ describe('gameViewport', () => {
       true,
     )
     expect(shouldResetGameMetricsForUrl('not-a-valid-url')).toBe(true)
+  })
+
+  it('computes effective 320px-base game viewport scale across GBF sizes and web zoom', () => {
+    expect(computeGameViewportScale(DEFAULT_GAME_METRICS, 1)).toBe(1)
+    expect(
+      computeGameViewportScale({ ...BASE_METRICS, gameWidthPx: 320, zoom: 1 }, 1),
+    ).toBe(1)
+    expect(computeGameViewportScale(BASE_METRICS, 1)).toBe(1.5)
+    expect(
+      computeGameViewportScale({ ...BASE_METRICS, gameWidthPx: 640, zoom: 2 }, 1),
+    ).toBe(2)
+    expect(
+      computeGameViewportScale({ ...BASE_METRICS, gameWidthPx: 640, zoom: 2 }, 1.25),
+    ).toBe(2.5)
   })
 })

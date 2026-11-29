@@ -166,6 +166,21 @@ export function applyWebZoomToMetrics(
 }
 
 /**
+ * Computes the effective visual scale of the 320px-base GBF game column
+ * combining GBF's in-game Size zoom and Chromium's webZoomFactor.
+ */
+export function computeGameViewportScale(
+  metrics: GamePageMetrics,
+  webZoomFactor = 1,
+): number {
+  const m = applyWebZoomToMetrics(metrics, webZoomFactor)
+  if (m.hasGameColumn && m.gameWidthPx > 0) {
+    return Math.round(clampNumber(m.gameWidthPx / 320, 0.5, 4, 1) * 100) / 100
+  }
+  return Math.round(clampNumber(m.zoom, 0.5, 4, 1) * 100) / 100
+}
+
+/**
  * Clamps persisted window bounds into an active display workArea so windows restored
  * after monitor disconnection or resolution shrinkage remain visible and usable.
  */

@@ -22,6 +22,8 @@ export interface BookmarkConfig {
   animation: boolean
   margin: number
   size: BookmarkSize
+  followGameZoom: boolean
+  scale: number
   align: BookmarkAlign
   mixed: BookmarkMixed
   opacity: number
@@ -32,6 +34,11 @@ export interface BookmarkConfig {
 export interface BookmarkState {
   list: BookmarkItem[]
   config: BookmarkConfig
+}
+
+export interface BookmarkOverlayState extends BookmarkState {
+  effectiveScale?: number
+  language?: AppLanguage
 }
 
 export interface BookmarkImportResult {
@@ -70,6 +77,11 @@ export const BOOKMARK_PRESET_COLORS: readonly string[] = [
   '#607D8B',
 ]
 
+export const MIN_BOOKMARK_SCALE = 0.5
+export const MAX_BOOKMARK_SCALE = 2.5
+export const MIN_BOOKMARK_EFFECTIVE_SCALE = 0.5
+export const MAX_BOOKMARK_EFFECTIVE_SCALE = 3.5
+
 export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   enabled: true,
   position: 'left',
@@ -77,6 +89,8 @@ export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   animation: true,
   margin: 13,
   size: 3,
+  followGameZoom: true,
+  scale: 1,
   align: 'left',
   mixed: 'no',
   opacity: 1,
@@ -287,6 +301,22 @@ export const SPECIAL_BOOKMARK_URLS = new Set([
 ])
 
 const MOUSE_KEYMAP_RE = /^鼠标/
+const SUPPORTED_MOUSE_KEYMAP_RE =
+  /^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:鼠标中键|鼠标侧键1|鼠标侧键2)$/
+
+export const MOUSE_BUTTON_NAMES: Record<number, string> = {
+  1: '鼠标中键',
+  3: '鼠标侧键1',
+  4: '鼠标侧键2',
+}
+
+export interface MouseButtonInput {
+  button: number
+  ctrlKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+  metaKey?: boolean
+}
 
 const KEY_SYMBOL_MAP: Record<string, string> = {
   ArrowUp: '↑',
@@ -352,8 +382,74 @@ export function describeKeyboardKey(input: KeyboardKeyInput): string {
   return parts.join('+')
 }
 
+export function describeMouseButton(input: MouseButtonInput): string {
+  const base = MOUSE_BUTTON_NAMES[input.button]
+  if (!base) return ''
+
+  const parts: string[] = []
+  if (input.ctrlKey) parts.push('Ctrl')
+  if (input.altKey) parts.push('Alt')
+  if (input.shiftKey) parts.push('Shift')
+  if (input.metaKey) parts.push('Meta')
+  parts.push(base)
+  return parts.join('+')
+}
+
+export function isSupportedMouseKeymap(keymap: string): boolean {
+  return SUPPORTED_MOUSE_KEYMAP_RE.test(keymap.trim())
+}
+
 export function isUnsupportedMouseKeymap(keymap: string): boolean {
-  return MOUSE_KEYMAP_RE.test(keymap.trim())
+  const trimmed = keymap.trim()
+  return MOUSE_KEYMAP_RE.test(trimmed) && !isSupportedMouseKeymap(trimmed)
+}
+
+export function formatBookmarkKeymapLabel(
+  keymap: string,
+  language: AppLanguage = 'zh',
+): string {
+  const trimmed = keymap.trim()
+  if (!trimmed) return ''
+  if (language === 'en') {
+    return trimmed
+      .replace(/鼠标中键/g, 'Mouse Middle')
+      .replace(/鼠标侧键1/g, 'Mouse Lower Side')
+      .replace(/鼠标侧键2/g, 'Mouse Upper Side')
+  }
+  if (language === 'ja') {
+    return trimmed
+      .replace(/鼠标中键/g, 'マウス中ボタン')
+      .replace(/鼠标侧键1/g, 'マウス下側ボタン')
+      .replace(/鼠标侧键2/g, 'マウス上側ボタン')
+  }
+  return trimmed
+    .replace(/鼠标中键/g, '鼠标中键')
+    .replace(/鼠标侧键1/g, '鼠标下侧键')
+    .replace(/鼠标侧键2/g, '鼠标上侧键')
+}
+
+export function formatBookmarkKeymapBadge(
+  keymap: string,
+  language: AppLanguage = 'zh',
+): string {
+  const trimmed = keymap.trim()
+  if (!trimmed) return ''
+  if (language === 'en') {
+    return trimmed
+      .replace(/鼠标中键/g, 'Mid')
+      .replace(/鼠标侧键1/g, 'Side↓')
+      .replace(/鼠标侧键2/g, 'Side↑')
+  }
+  if (language === 'ja') {
+    return trimmed
+      .replace(/鼠标中键/g, '中')
+      .replace(/鼠标侧键1/g, '下側')
+      .replace(/鼠标侧键2/g, '上側')
+  }
+  return trimmed
+    .replace(/鼠标中键/g, '中键')
+    .replace(/鼠标侧键1/g, '下侧')
+    .replace(/鼠标侧键2/g, '上侧')
 }
 
 export function sanitizeBookmarkColor(raw: unknown, fallback = '#297fc8'): string {
@@ -438,8 +534,11 @@ export function sanitizeBookmarkItem(
   const parent = Number.isFinite(rawParent) ? Math.max(0, Math.min(100, Math.trunc(rawParent))) : 0
 
   let keymap = typeof rec.keymap === 'string' ? rec.keymap.trim() : ''
+  keymap = keymap
+    .replace(/鼠标下侧键/g, '鼠标侧键1')
+    .replace(/鼠标上侧键/g, '鼠标侧键2')
   if (keymap && isUnsupportedMouseKeymap(keymap)) {
-    warnings?.push(`已忽略书签「${name}」的鼠标快捷键「${keymap}」（仅支持键盘快捷键）`)
+    warnings?.push(`已忽略书签「${name}」的不支持鼠标按键「${keymap}」（仅支持键盘按键及鼠标中键/上侧键/下侧键）`)
     keymap = ''
   }
 
@@ -487,6 +586,19 @@ export function sanitizeBookmarkConfig(
   const size: BookmarkSize =
     rawSize === 1 || rawSize === 2 || rawSize === 3 ? rawSize : DEFAULT_BOOKMARK_CONFIG.size
 
+  const followGameZoom =
+    typeof src.followGameZoom === 'boolean'
+      ? src.followGameZoom
+      : DEFAULT_BOOKMARK_CONFIG.followGameZoom
+
+  const rawScale =
+    typeof src.scale === 'number'
+      ? src.scale
+      : Number.parseFloat(String(src.scale ?? DEFAULT_BOOKMARK_CONFIG.scale))
+  const scale = Number.isFinite(rawScale)
+    ? Math.round(Math.max(MIN_BOOKMARK_SCALE, Math.min(MAX_BOOKMARK_SCALE, rawScale)) * 100) / 100
+    : DEFAULT_BOOKMARK_CONFIG.scale
+
   const align: BookmarkAlign =
     src.align === 'center' || src.align === 'right' ? src.align : DEFAULT_BOOKMARK_CONFIG.align
   const mixed: BookmarkMixed =
@@ -514,11 +626,37 @@ export function sanitizeBookmarkConfig(
     animation,
     margin,
     size,
+    followGameZoom,
+    scale,
     align,
     mixed,
     opacity,
     keymapEnabled,
     hoverBindEnabled,
+  }
+}
+
+export function buildBookmarkConfigPatch(
+  patch: Partial<BookmarkConfig>,
+): Partial<BookmarkConfig> {
+  return {
+    ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+    ...(patch.position !== undefined ? { position: patch.position } : {}),
+    ...(patch.hideDelay !== undefined ? { hideDelay: Number(patch.hideDelay) } : {}),
+    ...(patch.animation !== undefined ? { animation: Boolean(patch.animation) } : {}),
+    ...(patch.margin !== undefined ? { margin: Number(patch.margin) } : {}),
+    ...(patch.size !== undefined ? { size: patch.size } : {}),
+    ...(patch.followGameZoom !== undefined
+      ? { followGameZoom: Boolean(patch.followGameZoom) }
+      : {}),
+    ...(patch.scale !== undefined ? { scale: Number(patch.scale) } : {}),
+    ...(patch.align !== undefined ? { align: patch.align } : {}),
+    ...(patch.mixed !== undefined ? { mixed: patch.mixed } : {}),
+    ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
+    ...(patch.keymapEnabled !== undefined ? { keymapEnabled: Boolean(patch.keymapEnabled) } : {}),
+    ...(patch.hoverBindEnabled !== undefined
+      ? { hoverBindEnabled: Boolean(patch.hoverBindEnabled) }
+      : {}),
   }
 }
 
@@ -584,4 +722,36 @@ export function getBookmarkItemOuterWidth(size: BookmarkSize): number {
   if (size === 1) return 74
   if (size === 3) return 56
   return 62
+}
+
+export function computeBookmarkEffectiveScale(
+  config: Pick<BookmarkConfig, 'followGameZoom' | 'scale'>,
+  gameScale = 1,
+): number {
+  const safeGameScale =
+    typeof gameScale === 'number' && Number.isFinite(gameScale) && gameScale > 0 ? gameScale : 1
+  const base = config.followGameZoom ? safeGameScale : 1
+  const userScale =
+    typeof config.scale === 'number' && Number.isFinite(config.scale)
+      ? Math.max(MIN_BOOKMARK_SCALE, Math.min(MAX_BOOKMARK_SCALE, config.scale))
+      : DEFAULT_BOOKMARK_CONFIG.scale
+  const combined = Math.max(
+    MIN_BOOKMARK_EFFECTIVE_SCALE,
+    Math.min(MAX_BOOKMARK_EFFECTIVE_SCALE, base * userScale),
+  )
+  return Math.round(combined * 1000) / 1000
+}
+
+export function computeBookmarkOverlayStripWidth(
+  size: BookmarkSize,
+  effectiveScale: number,
+  maxClipWidth: number,
+): number {
+  const safeScale =
+    typeof effectiveScale === 'number' && Number.isFinite(effectiveScale) && effectiveScale > 0
+      ? effectiveScale
+      : 1
+  const outerWidth = getBookmarkItemOuterWidth(size) * safeScale
+  const desiredWidth = Math.max(150, Math.ceil(outerWidth + 48 * Math.max(1, safeScale)))
+  return Math.min(Math.max(1, Math.round(maxClipWidth)), desiredWidth)
 }

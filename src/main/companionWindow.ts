@@ -32,6 +32,7 @@ import { FloatingBallOverlay } from './floatingBallOverlay'
 import {
   computeDesiredClipWidth,
   computeGameViewportLayout,
+  computeGameViewportScale,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   sanitizeGamePageMetrics,
@@ -410,6 +411,13 @@ export class CompanionWindowManager {
       this.wcToKey.delete(wcId)
       this.windows.delete(windowKey)
     })
+    win.on('app-command', (event, cmd) => {
+      if (cmd !== 'browser-backward' && cmd !== 'browser-forward') return
+      const baseKey = cmd === 'browser-backward' ? '鼠标侧键1' : '鼠标侧键2'
+      if (this.bookmarkManager?.handleAppCommand(baseKey, entry.runtimeKey)) {
+        event.preventDefault()
+      }
+    })
 
     this.dockManager.registerWindow({
       windowKey,
@@ -558,6 +566,7 @@ export class CompanionWindowManager {
       getMainWindow: () => (entry.win.isDestroyed() ? null : entry.win),
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
       shouldShowOverlay: () => this.shouldShowEntryOverlay(entry),
+      getGameScale: () => computeGameViewportScale(entry.metrics, entry.zoomFactor),
       getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
       getFallbackGameEntry: () => this.getDefaultGameEntry(),
       navigate: (url) => this.navigateEntry(entry, url),
@@ -710,6 +719,11 @@ export class CompanionWindowManager {
       } else if (input.key === '0') {
         event.preventDefault()
         this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
+      }
+    })
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (this.bookmarkManager?.handleBeforeMouseEvent(mouse, 'game', entry.runtimeKey)) {
+        event.preventDefault()
       }
     })
 

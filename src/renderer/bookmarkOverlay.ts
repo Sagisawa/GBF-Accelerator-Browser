@@ -1,26 +1,35 @@
 import {
+  computeBookmarkEffectiveScale,
+  describeMouseButton,
+  formatBookmarkKeymapBadge,
+  formatBookmarkKeymapLabel,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   type BookmarkItem,
-  type BookmarkState,
+  type BookmarkOverlayState,
 } from '@shared/bookmarks'
+import type { AppLanguage } from '@shared/types'
 
 declare global {
   interface Window {
     bookmarkOverlay?: {
-      getState(): Promise<BookmarkState>
-      onStateChanged(cb: (state: BookmarkState) => void): () => void
+      getState(): Promise<BookmarkOverlayState>
+      onStateChanged(cb: (state: BookmarkOverlayState) => void): () => void
       activateIndex(index: number): void
       setHoveredIndex(index: number | null): void
       setInteractive(interactive: boolean): void
       openContextMenu(index: number | null): void
+      bindHoveredMouse(index: number | null, keymap: string): void
     }
   }
 }
 
 const rootEl = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement | null
 
-let currentState: BookmarkState | null = null
+let currentState: BookmarkOverlayState | null = null
+let currentEffectiveScale = 1
+let currentLanguage: AppLanguage = 'zh'
+let scrollOffsetY = 0
 let isExpanded = false
 let openSubParentId: number | null = null
 let hideOpacityTimer: number | null = null
@@ -70,7 +79,30 @@ function scheduleAutoFade(): void {
   }, delay * 1000)
 }
 
+function getActiveScrollContainer(): HTMLDivElement | null {
+  if (openSubParentId !== null) {
+    return containerMap.get(openSubParentId) ?? null
+  }
+  return containerMap.get(0) ?? null
+}
+
+function applyScrollOffset(): void {
+  const active = getActiveScrollContainer()
+  if (!active) {
+    scrollOffsetY = 0
+    return
+  }
+  const contentHeight = active.getBoundingClientRect().height
+  const maxScroll = Math.max(0, Math.ceil(contentHeight - window.innerHeight))
+  scrollOffsetY = Math.max(0, Math.min(maxScroll, scrollOffsetY))
+  for (const container of containerMap.values()) {
+    container.style.transform =
+      container === active && scrollOffsetY > 0 ? `translateY(${-scrollOffsetY}px)` : ''
+  }
+}
+
 function setSubOpen(parentId: number | null): void {
+  const prevParentId = openSubParentId
   openSubParentId = parentId
   if (!rootEl) return
   rootEl.classList.toggle('has-sub-open', parentId !== null)
@@ -78,6 +110,10 @@ function setSubOpen(parentId: number | null): void {
   for (const sub of subs) {
     const pid = Number.parseInt(sub.dataset.parentId ?? '', 10)
     sub.classList.toggle('sub-open', parentId !== null && pid === parentId)
+  }
+  if (prevParentId !== parentId) {
+    scrollOffsetY = 0
+    applyScrollOffset()
   }
 }
 
@@ -90,6 +126,10 @@ function setExpanded(expanded: boolean): void {
     rootEl.classList.remove('is-faded')
   } else {
     setSubOpen(null)
+    if (currentState?.config.hideDelay !== -2) {
+      scrollOffsetY = 0
+      applyScrollOffset()
+    }
     scheduleAutoFade()
   }
 }
@@ -99,6 +139,7 @@ function applyConfigStyles(): void {
   const { config } = currentState
 
   rootEl.style.setProperty('--bookmark-idle-opacity', String(config.opacity ?? 1))
+  rootEl.style.setProperty('--bm-scale', String(currentEffectiveScale))
   rootEl.classList.toggle('bookmark-right', config.position === 'right')
   rootEl.classList.toggle('not-mixed-bookmark', config.mixed !== 'yes')
   rootEl.classList.remove('align-left-bookmark', 'align-center-bookmark', 'align-right-bookmark')
@@ -117,8 +158,9 @@ function applyConfigStyles(): void {
   rootEl.classList.remove('size-1', 'size-2', 'size-3')
   rootEl.classList.add(`size-${config.size}`)
 
-  const outerWidth = getBookmarkItemOuterWidth(config.size)
-  const edgeOffset = Math.max(0, Math.min(outerWidth, outerWidth - config.margin))
+  const outerWidth = getBookmarkItemOuterWidth(config.size) * currentEffectiveScale
+  const marginPx = config.margin * currentEffectiveScale
+  const edgeOffset = Math.max(0, Math.min(outerWidth, outerWidth - marginPx))
 
   if (config.position === 'right') {
     rootEl.style.left = 'auto'
@@ -186,7 +228,9 @@ function createAnchorEl(
   const bg = item.background || '#297fc8'
   const fg = item.color || getBookmarkFontColor(bg)
   const isParentClass = parentId > 0 && (!item.parent || item.index === parentId)
-  const title = item.keymap ? `${item.name} [${item.keymap}]` : item.name
+  const title = item.keymap
+    ? `${item.name} [${formatBookmarkKeymapLabel(item.keymap, currentLanguage)}]`
+    : item.name
   const labelText = item.name || 'NoName'
 
   const link = document.createElement('a')
@@ -213,7 +257,7 @@ function createAnchorEl(
   if (item.keymap) {
     badgeEl = document.createElement('span')
     badgeEl.className = 'bookmark-keymap'
-    badgeEl.textContent = item.keymap
+    badgeEl.textContent = formatBookmarkKeymapBadge(item.keymap, currentLanguage)
     link.appendChild(badgeEl)
   }
 
@@ -250,7 +294,9 @@ function updateAnchorEl(
   const bg = item.background || '#297fc8'
   const fg = item.color || getBookmarkFontColor(bg)
   const isParentClass = parentId > 0 && (!item.parent || item.index === parentId)
-  const title = item.keymap ? `${item.name} [${item.keymap}]` : item.name
+  const title = item.keymap
+    ? `${item.name} [${formatBookmarkKeymapLabel(item.keymap, currentLanguage)}]`
+    : item.name
   const labelText = item.name || 'NoName'
 
   if (meta.isParentClass !== isParentClass) {
@@ -289,14 +335,15 @@ function updateAnchorEl(
     meta.labelEl.textContent = labelText
     meta.labelText = labelText
   }
-  if (meta.keymap !== item.keymap) {
+  const badgeText = item.keymap ? formatBookmarkKeymapBadge(item.keymap, currentLanguage) : ''
+  if (meta.keymap !== item.keymap || (meta.badgeEl && meta.badgeEl.textContent !== badgeText)) {
     if (item.keymap) {
       if (!meta.badgeEl) {
         meta.badgeEl = document.createElement('span')
         meta.badgeEl.className = 'bookmark-keymap'
         link.appendChild(meta.badgeEl)
       }
-      meta.badgeEl.textContent = item.keymap
+      meta.badgeEl.textContent = badgeText
     } else if (meta.badgeEl) {
       meta.badgeEl.remove()
       meta.badgeEl = null
@@ -410,6 +457,7 @@ function renderBookmarks(): void {
   } else {
     setSubOpen(null)
   }
+  applyScrollOffset()
 }
 
 function findBookmarkAnchorAt(clientX: number, clientY: number): HTMLAnchorElement | null {
@@ -420,7 +468,7 @@ function findBookmarkAnchorAt(clientX: number, clientY: number): HTMLAnchorEleme
 
 function isPointerInsideExpandedColumn(clientX: number): boolean {
   if (!currentState) return false
-  const outerWidth = getBookmarkItemOuterWidth(currentState.config.size) + 12
+  const outerWidth = (getBookmarkItemOuterWidth(currentState.config.size) + 12) * currentEffectiveScale
   if (currentState.config.position === 'right') {
     return clientX >= window.innerWidth - outerWidth
   }
@@ -532,8 +580,71 @@ rootEl?.addEventListener('contextmenu', (e) => {
   )
 })
 
-function applyNewState(state: BookmarkState): void {
+rootEl?.addEventListener('mousedown', (e) => {
+  if (!currentState?.config.hoverBindEnabled) return
+  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
+    'a.bookmark-item-lacia[data-bookmark-index]',
+  )
+  if (!target) return
+  const formatted = describeMouseButton({
+    button: e.button,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+  })
+  if (!formatted) return
+  e.preventDefault()
+  e.stopPropagation()
+  const idx = Number.parseInt(target.dataset.bookmarkIndex ?? '', 10)
+  window.bookmarkOverlay?.bindHoveredMouse(Number.isInteger(idx) ? idx : null, formatted)
+})
+
+rootEl?.addEventListener('auxclick', (e) => {
+  if (!currentState?.config.hoverBindEnabled) return
+  if (e.button !== 1 && e.button !== 3 && e.button !== 4) return
+  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
+    'a.bookmark-item-lacia[data-bookmark-index]',
+  )
+  if (!target) return
+  e.preventDefault()
+  e.stopPropagation()
+})
+
+document.addEventListener(
+  'wheel',
+  (e) => {
+    if (
+      !currentState ||
+      !currentState.config.enabled ||
+      (!isExpanded && currentState.config.hideDelay !== -2)
+    ) {
+      return
+    }
+    const active = getActiveScrollContainer()
+    if (!active) return
+    const maxScroll = Math.max(0, Math.ceil(active.getBoundingClientRect().height - window.innerHeight))
+    if (maxScroll <= 0) return
+    e.preventDefault()
+    scrollOffsetY = Math.max(0, Math.min(maxScroll, scrollOffsetY + e.deltaY * 0.6))
+    applyScrollOffset()
+  },
+  { passive: false },
+)
+
+window.addEventListener('resize', () => {
+  applyScrollOffset()
+})
+
+function applyNewState(state: BookmarkOverlayState): void {
   currentState = state
+  currentLanguage = state.language ?? 'zh'
+  currentEffectiveScale =
+    typeof state.effectiveScale === 'number' &&
+    Number.isFinite(state.effectiveScale) &&
+    state.effectiveScale > 0
+      ? state.effectiveScale
+      : computeBookmarkEffectiveScale(state.config, 1)
   renderBookmarks()
 }
 

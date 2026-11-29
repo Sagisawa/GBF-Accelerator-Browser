@@ -1,10 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type Rectangle } from 'electron'
+import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type MouseInputEvent, type Rectangle } from 'electron'
 import {
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
+  describeMouseButton,
   getDefaultBookmarkList,
+  isUnsupportedMouseKeymap,
   localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
@@ -26,6 +28,7 @@ export interface BookmarkActionHandlers {
   getMainWindow: () => BaseWindow | null
   getOverlayBounds: () => Rectangle | null
   shouldShowOverlay: () => boolean
+  getGameScale?: () => number
   getCurrentGameUrl: () => string
   getFallbackGameEntry?: () => GameEntryId
   navigate: (url: string) => void
@@ -44,6 +47,7 @@ interface RuntimeBookmarkContext {
   hoveredBookmarkIndex: number | null
   gameInputFocused: boolean
   backForwardTimer: NodeJS.Timeout | null
+  lastMouseTrigger: { keyText: string; at: number } | null
 }
 
 export class BookmarkManager {
@@ -90,6 +94,7 @@ export class BookmarkManager {
       hoveredBookmarkIndex: null,
       gameInputFocused: false,
       backForwardTimer: null,
+      lastMouseTrigger: null,
     })
     this.syncOverlay(runtimeId)
   }
@@ -277,10 +282,13 @@ export class BookmarkManager {
     for (const ctx of targets) {
       const visible = this.state.config.enabled && ctx.handlers.shouldShowOverlay()
       const clipBounds = visible ? ctx.handlers.getOverlayBounds() : null
+      const gameScale = ctx.handlers.getGameScale?.() ?? 1
       ctx.overlay.syncLayout({
         visible,
         clipBounds,
         state: this.cloneState(),
+        gameScale,
+        language: this.getLanguage(),
       })
     }
   }
@@ -400,6 +408,101 @@ export class BookmarkManager {
 
     this.activateBookmarkItem(matched, ctx)
     return true
+  }
+
+  bindHoveredKeymap(keymap: string, index: number | null, runtimeId?: string): boolean {
+    if (!this.state.config.hoverBindEnabled) return false
+    const cleaned = typeof keymap === 'string' ? keymap.trim() : ''
+    if (!cleaned || isUnsupportedMouseKeymap(cleaned)) return false
+
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    const targetIndex =
+      index !== null && Number.isInteger(index) ? index : ctx.hoveredBookmarkIndex
+    if (targetIndex === null || targetIndex < 0 || targetIndex >= this.state.list.length) {
+      return false
+    }
+    const target = this.state.list[targetIndex]
+    if (!target) return false
+
+    this.state.list[targetIndex] = { ...target, keymap: cleaned }
+    this.saveState()
+    this.broadcastState()
+    return true
+  }
+
+  handleMouseKeymap(keyText: string, source: 'game' | 'shell', runtimeId?: string): boolean {
+    const cleaned = typeof keyText === 'string' ? keyText.trim() : ''
+    if (!cleaned || isUnsupportedMouseKeymap(cleaned)) return false
+
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    if (this.state.config.hoverBindEnabled && ctx.hoveredBookmarkIndex !== null) {
+      return this.bindHoveredKeymap(cleaned, ctx.hoveredBookmarkIndex, runtimeId)
+    }
+
+    if (source !== 'game' || !this.state.config.keymapEnabled) {
+      return false
+    }
+
+    const matched = this.state.list.find(
+      (item) => item.keymap === cleaned && item.url && item.url !== 'none',
+    )
+    if (!matched) {
+      return false
+    }
+
+    ctx.lastMouseTrigger = { keyText: cleaned, at: Date.now() }
+    this.activateBookmarkItem(matched, ctx)
+    return true
+  }
+
+  handleBeforeMouseEvent(
+    mouse: MouseInputEvent,
+    source: 'game' | 'shell',
+    runtimeId?: string,
+  ): boolean {
+    if (mouse.type !== 'mouseDown' || mouse.button !== 'middle') {
+      return false
+    }
+    const mods = mouse.modifiers ?? []
+    const keyText = describeMouseButton({
+      button: 1,
+      ctrlKey: mods.includes('control') || mods.includes('ctrl'),
+      altKey: mods.includes('alt'),
+      shiftKey: mods.includes('shift'),
+      metaKey: mods.includes('meta') || mods.includes('command') || mods.includes('cmd'),
+    })
+    if (!keyText) return false
+    return this.handleMouseKeymap(keyText, source, runtimeId)
+  }
+
+  handleAppCommand(baseButtonKey: '鼠标侧键1' | '鼠标侧键2', runtimeId?: string): boolean {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    const now = Date.now()
+    if (
+      ctx.lastMouseTrigger &&
+      now - ctx.lastMouseTrigger.at <= 250 &&
+      (ctx.lastMouseTrigger.keyText === baseButtonKey ||
+        ctx.lastMouseTrigger.keyText.endsWith(`+${baseButtonKey}`))
+    ) {
+      return true
+    }
+
+    if (!this.state.config.keymapEnabled) {
+      return false
+    }
+
+    return this.state.list.some(
+      (item) =>
+        item.url &&
+        item.url !== 'none' &&
+        (item.keymap === baseButtonKey || item.keymap.endsWith(`+${baseButtonKey}`)),
+    )
   }
 
   showOverlayContextMenu(index: number | null, runtimeId?: string): void {

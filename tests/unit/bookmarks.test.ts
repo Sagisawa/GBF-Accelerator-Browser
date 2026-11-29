@@ -1,8 +1,25 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+}))
+
+import { BookmarkManager } from '../../src/main/bookmarkManager'
 import {
+  buildBookmarkConfigPatch,
+  computeBookmarkEffectiveScale,
+  computeBookmarkOverlayStripWidth,
   DEFAULT_BOOKMARK_CONFIG,
   DEFAULT_BOOKMARK_LIST,
   describeKeyboardKey,
+  describeMouseButton,
+  formatBookmarkKeymapBadge,
+  formatBookmarkKeymapLabel,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   getDefaultBookmarkList,
@@ -12,6 +29,14 @@ import {
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
 } from '../../src/shared/bookmarks'
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
 
 describe('bookmarks', () => {
   it('provides 15 default preset bookmarks and tuned default config', () => {
@@ -45,6 +70,8 @@ describe('bookmarks', () => {
       animation: true,
       margin: 13,
       size: 3,
+      followGameZoom: true,
+      scale: 1,
       align: 'left',
       mixed: 'no',
       opacity: 1,
@@ -105,7 +132,7 @@ describe('bookmarks', () => {
     expect(describeKeyboardKey({ key: 'Control', code: 'ControlLeft', ctrlKey: true })).toBe('')
   })
 
-  it('filters leftClickKey and mouse button keymaps on Tampermonkey JSON import', () => {
+  it('preserves supported mouse button keymaps while filtering leftClickKey and unsupported mouse buttons', () => {
     const warnings: string[] = []
     const state = sanitizeBookmarkState(
       {
@@ -125,6 +152,14 @@ describe('bookmarks', () => {
             index: 1,
             parent: 0,
             keymap: 'Alt+C',
+          },
+          {
+            name: '刷新',
+            url: 'reload',
+            background: '#bb1155',
+            index: 4,
+            parent: 0,
+            keymap: '鼠标左键',
           },
           {
             name: '恶意链接',
@@ -148,11 +183,13 @@ describe('bookmarks', () => {
       { warnings },
     )
 
-    expect(state.list).toHaveLength(2)
+    expect(state.list).toHaveLength(3)
     expect(state.list[0].name).toBe('共斗')
     expect(state.list[0].keymap).toBe('Alt+C')
     expect(state.list[1].name).toBe('主页')
-    expect(state.list[1].keymap).toBe('')
+    expect(state.list[1].keymap).toBe('鼠标侧键1')
+    expect(state.list[2].name).toBe('刷新')
+    expect(state.list[2].keymap).toBe('')
     expect(state.config).toEqual({
       enabled: true,
       position: 'right',
@@ -160,6 +197,8 @@ describe('bookmarks', () => {
       animation: false,
       margin: 12,
       size: 1,
+      followGameZoom: true,
+      scale: 1,
       align: 'center',
       mixed: 'no',
       opacity: 1,
@@ -168,7 +207,7 @@ describe('bookmarks', () => {
     })
     expect(warnings).toHaveLength(2)
     expect(warnings.some((w) => w.includes('leftClickKey'))).toBe(true)
-    expect(warnings.some((w) => w.includes('鼠标侧键1'))).toBe(true)
+    expect(warnings.some((w) => w.includes('鼠标左键'))).toBe(true)
   })
 
   it('clamps config numeric bounds, opacity, and outer widths while rejecting unsafe URLs', () => {
@@ -242,5 +281,95 @@ describe('bookmarks', () => {
     expect(getBookmarkFontColor('#ffeb3b')).toBe('#000')
     expect(getBookmarkFontColor('#400040')).toBe('#fff')
     expect(getBookmarkFontColor('#297fc8')).toBe('#fff')
+  })
+
+  it('computes effective scale and strip width for GBF Size 1/2/3 and custom scale', () => {
+    expect(sanitizeBookmarkConfig({ followGameZoom: false, scale: 99 }).scale).toBe(2.5)
+    expect(sanitizeBookmarkConfig({ followGameZoom: false, scale: 0.1 }).scale).toBe(0.5)
+
+    // Size 1 / 2 / 3 with followGameZoom=true
+    expect(computeBookmarkEffectiveScale({ followGameZoom: true, scale: 1 }, 1)).toBe(1)
+    expect(computeBookmarkEffectiveScale({ followGameZoom: true, scale: 1 }, 1.5)).toBe(1.5)
+    expect(computeBookmarkEffectiveScale({ followGameZoom: true, scale: 1 }, 2)).toBe(2)
+
+    // Combined with user multiplier and clamped safely
+    expect(computeBookmarkEffectiveScale({ followGameZoom: true, scale: 0.85 }, 2)).toBe(1.7)
+    expect(computeBookmarkEffectiveScale({ followGameZoom: true, scale: 2.5 }, 2)).toBe(3.5)
+    expect(computeBookmarkEffectiveScale({ followGameZoom: false, scale: 1.5 }, 2)).toBe(1.5)
+
+    // Overlay strip width grows cleanly for Size 3 Large (74 * 2 = 148px) and caps at clipBounds.width
+    expect(computeBookmarkOverlayStripWidth(3, 1, 320)).toBe(150)
+    expect(computeBookmarkOverlayStripWidth(1, 2, 640)).toBe(244)
+    expect(computeBookmarkOverlayStripWidth(1, 3.5, 320)).toBe(320)
+
+    // Patch builder forwards followGameZoom and scale cleanly for IPC serialization
+    expect(buildBookmarkConfigPatch({ followGameZoom: false })).toEqual({ followGameZoom: false })
+    expect(buildBookmarkConfigPatch({ scale: 1.5 })).toEqual({ scale: 1.5 })
+  })
+
+  it('formats mouse middle and side buttons and handles runtime mouse triggers without double firing', () => {
+    expect(describeMouseButton({ button: 0 })).toBe('')
+    expect(describeMouseButton({ button: 2 })).toBe('')
+    expect(describeMouseButton({ button: 1 })).toBe('鼠标中键')
+    expect(describeMouseButton({ button: 3 })).toBe('鼠标侧键1')
+    expect(describeMouseButton({ button: 4, ctrlKey: true })).toBe('Ctrl+鼠标侧键2')
+    expect(formatBookmarkKeymapBadge('鼠标中键')).toBe('中键')
+    expect(formatBookmarkKeymapBadge('鼠标侧键1')).toBe('下侧')
+    expect(formatBookmarkKeymapBadge('Ctrl+鼠标侧键2')).toBe('Ctrl+上侧')
+    expect(formatBookmarkKeymapLabel('鼠标侧键1', 'zh')).toBe('鼠标下侧键')
+    expect(formatBookmarkKeymapLabel('鼠标侧键2', 'zh')).toBe('鼠标上侧键')
+    expect(formatBookmarkKeymapLabel('鼠标侧键1', 'en')).toBe('Mouse Lower Side')
+    expect(formatBookmarkKeymapLabel('鼠标侧键2', 'ja')).toBe('マウス上側ボタン')
+
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-mouse-'))
+    tempDirs.push(userDataDir)
+
+    const navigated: string[] = []
+    const reloaded = vi.fn()
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#quest/assist',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: reloaded,
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    // Hover-bind mouse middle button to bookmark index 0 (#mypage)
+    expect(manager.bindHoveredKeymap('鼠标中键', 0)).toBe(true)
+    expect(manager.getState().list[0].keymap).toBe('鼠标中键')
+
+    // Trigger via before-mouse-event (middle click)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'middle', x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#mypage'])
+
+    // Bind side button 1 to reload bookmark and verify app-command dedup
+    const reloadIdx = manager.getState().list.findIndex((item) => item.url === 'reload')
+    expect(reloadIdx).toBeGreaterThanOrEqual(0)
+    expect(manager.bindHoveredKeymap('鼠标侧键1', reloadIdx)).toBe(true)
+    expect(manager.handleMouseKeymap('鼠标侧键1', 'game')).toBe(true)
+    expect(reloaded).toHaveBeenCalledTimes(1)
+    // Follow-up OS app-command within 250ms returns true (to preventDefault) without double reload
+    expect(manager.handleAppCommand('鼠标侧键1')).toBe(true)
+    expect(reloaded).toHaveBeenCalledTimes(1)
+
+    // Unbound side button 2 is never intercepted (returns false so original behavior is preserved)
+    expect(manager.handleMouseKeymap('鼠标侧键2', 'game')).toBe(false)
+    expect(manager.handleAppCommand('鼠标侧键2')).toBe(false)
+
+    manager.dispose()
   })
 })

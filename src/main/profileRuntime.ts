@@ -244,6 +244,12 @@ export class ProfileRuntime {
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
     )
+    this.windowManager.setOnBeforeMouseEvent((mouse, source) =>
+      this.bookmarkManager.handleBeforeMouseEvent(mouse, source, this.profileId),
+    )
+    this.windowManager.setOnBookmarkAppCommand((baseKey) =>
+      this.bookmarkManager.handleAppCommand(baseKey, this.profileId),
+    )
     this.windowManager.setOnGameInputFocusReset(() =>
       this.bookmarkManager.setGameInputFocused(false, this.profileId),
     )
@@ -276,6 +282,7 @@ export class ProfileRuntime {
       getMainWindow: () => this.windowManager.getMainWindow(),
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
       shouldShowOverlay: () => this.windowManager.shouldShowGameOverlay(),
+      getGameScale: () => this.windowManager.getEffectiveGameScale(),
       getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
       getFallbackGameEntry: () => this.getEffectiveGameEntry(),
       navigate: (url) => this.windowManager.navigate(url),

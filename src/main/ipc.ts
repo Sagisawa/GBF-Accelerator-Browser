@@ -2,7 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { BookmarkConfig, BookmarkItem } from '@shared/bookmarks'
+import {
+  describeMouseButton,
+  type BookmarkConfig,
+  type BookmarkItem,
+  type MouseButtonInput,
+} from '@shared/bookmarks'
 import type {
   FloatingBallCreateInput,
   FloatingBallItemPatch,
@@ -980,6 +985,33 @@ export class IpcBridge {
       this.bookmarkManager.showOverlayContextMenu(
         index,
         runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      )
+    })
+    ipcMain.on(
+      IPC_CHANNELS.BOOKMARK_HOVER_BIND_MOUSE,
+      (event, payload: { index: number | null; keymap: string }) => {
+        if (!payload || typeof payload !== 'object' || typeof payload.keymap !== 'string') return
+        const runtime = this.resolveRuntime(event.sender)
+        this.bookmarkManager.bindHoveredKeymap(
+          payload.keymap,
+          payload.index,
+          runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+        )
+      },
+    )
+    ipcMain.on(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT, (event, payload: MouseButtonInput) => {
+      if (!payload || typeof payload !== 'object' || typeof payload.button !== 'number') return
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
+      const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
+      if (!isMainGame && !isCompanionGame) return
+      const keyText = describeMouseButton(payload)
+      if (!keyText) return
+      this.bookmarkManager.handleMouseKeymap(
+        keyText,
+        'game',
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     })
     ipcMain.on(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused: boolean) => {

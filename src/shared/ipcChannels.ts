@@ -132,6 +132,8 @@ export const IPC_CHANNELS = {
   BOOKMARK_SET_HOVERED_INDEX: 'bookmark:setHoveredIndex',
   BOOKMARK_OVERLAY_SET_INTERACTIVE: 'bookmark:overlaySetInteractive',
   BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',
+  BOOKMARK_HOVER_BIND_MOUSE: 'bookmark:hoverBindMouse',
+  BOOKMARK_MOUSE_INPUT: 'bookmark:mouseInput',
   BOOKMARK_OPEN_MANAGER: 'bookmark:openManager',
   GAME_INPUT_FOCUS_CHANGED: 'game:inputFocusChanged',
 

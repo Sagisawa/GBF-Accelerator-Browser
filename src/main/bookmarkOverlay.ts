@@ -1,16 +1,23 @@
 import type { BaseWindow, Rectangle, WebContents } from 'electron'
-import type { BookmarkState } from '@shared/bookmarks'
+import {
+  computeBookmarkEffectiveScale,
+  computeBookmarkOverlayStripWidth,
+  type BookmarkOverlayState,
+  type BookmarkState,
+} from '@shared/bookmarks'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { AppLanguage } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
-const OVERLAY_STRIP_WIDTH = 150
 const DEFAULT_TOP_SAFE_INSET_PX = 34
 
 export class BookmarkOverlay {
   private readonly topSafeInsetPx: number
   private readonly host: TransparentOverlayWindow
   private lastSerializedState = ''
-  private pendingState: BookmarkState | null = null
+  private lastGameScale = 1
+  private lastLanguage: AppLanguage = 'zh'
+  private pendingState: BookmarkOverlayState | null = null
   private onInteractiveBlurOrHide?: () => void
 
   constructor(options: {
@@ -64,10 +71,23 @@ export class BookmarkOverlay {
     visible: boolean
     clipBounds: Rectangle | null
     state: BookmarkState
+    gameScale?: number
+    language?: AppLanguage
   }): void {
     if (!this.host.isAlive()) return
 
     const { visible, clipBounds, state } = params
+    const gameScale =
+      typeof params.gameScale === 'number' &&
+      Number.isFinite(params.gameScale) &&
+      params.gameScale > 0
+        ? params.gameScale
+        : 1
+    this.lastGameScale = gameScale
+    if (params.language) {
+      this.lastLanguage = params.language
+    }
+
     if (
       !visible ||
       !state.config.enabled ||
@@ -79,7 +99,12 @@ export class BookmarkOverlay {
       return
     }
 
-    const width = Math.min(clipBounds.width, OVERLAY_STRIP_WIDTH)
+    const effectiveScale = computeBookmarkEffectiveScale(state.config, gameScale)
+    const width = computeBookmarkOverlayStripWidth(
+      state.config.size,
+      effectiveScale,
+      clipBounds.width,
+    )
     const height = Math.max(1, clipBounds.height - this.topSafeInsetPx)
     const x =
       state.config.position === 'right'
@@ -89,7 +114,7 @@ export class BookmarkOverlay {
     const targetBounds: Rectangle = { x, y, width, height }
 
     this.host.setBoundsIfChanged(targetBounds)
-    this.sendState(state)
+    this.sendState({ ...state, effectiveScale, language: this.lastLanguage })
 
     if (!this.host.isVisible()) {
       this.setInteractive(false)
@@ -99,7 +124,8 @@ export class BookmarkOverlay {
 
   pushState(state: BookmarkState): void {
     if (!this.host.isAlive()) return
-    this.sendState(state)
+    const effectiveScale = computeBookmarkEffectiveScale(state.config, this.lastGameScale)
+    this.sendState({ ...state, effectiveScale, language: this.lastLanguage })
   }
 
   hideImmediate(): void {
@@ -115,7 +141,7 @@ export class BookmarkOverlay {
     this.pendingState = null
   }
 
-  private sendState(state: BookmarkState, force = false): void {
+  private sendState(state: BookmarkOverlayState, force = false): void {
     if (!this.host.isAlive()) return
     if (!this.host.isReady()) {
       this.pendingState = state
