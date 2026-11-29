@@ -20,6 +20,7 @@ export default defineConfig({
         input: {
           shellPreload: resolve(__dirname, 'src/preload/shellPreload.ts'),
           gamePreload: resolve(__dirname, 'src/preload/gamePreload.ts'),
+          diagnosticsPreload: resolve(__dirname, 'src/preload/diagnosticsPreload.ts'),
           gestureOverlayPreload: resolve(__dirname, 'src/preload/gestureOverlayPreload.ts'),
           bookmarkOverlayPreload: resolve(__dirname, 'src/preload/bookmarkOverlayPreload.ts'),
           floatingBallOverlayPreload: resolve(__dirname, 'src/preload/floatingBallOverlayPreload.ts'),
@@ -39,6 +40,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
+          diagnostics: resolve(__dirname, 'src/renderer/diagnostics.html'),
           gestureOverlay: resolve(__dirname, 'src/renderer/gestureOverlay.html'),
           bookmarkOverlay: resolve(__dirname, 'src/renderer/bookmarkOverlay.html'),
           floatingBallOverlay: resolve(__dirname, 'src/renderer/floatingBallOverlay.html'),

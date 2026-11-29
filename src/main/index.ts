@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, BaseWindow, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { DiagnosticsEnvironment } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
@@ -22,6 +23,7 @@ import { installMacApplicationMenu } from './appMenu'
 import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
 import { DataManagementService } from './dataManagementService'
+import { DiagnosticsController } from './diagnostics'
 import { EngineManager } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
@@ -74,6 +76,46 @@ let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
 let isInstallingUpdate = false
+
+const PRELOAD_DIR = path.join(__dirname, '../preload')
+const RENDERER_DIR = path.join(__dirname, '../renderer')
+
+function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
+  const engineInfo = engineManager?.getInfo() ?? null
+  const proxyState = managedProxyManager?.getState() ?? null
+  const settings = appSettingsManager?.getSettings() ?? null
+  const runtime = getPrimaryRuntime()
+  const userDataPath = app.getPath('userData')
+  const homePath = app.getPath('home')
+  const safeUserDataPath = userDataPath.startsWith(homePath)
+    ? `<home>${userDataPath.slice(homePath.length)}`
+    : userDataPath
+  return {
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    electronVersion: process.versions.electron ?? 'unknown',
+    isPackaged: app.isPackaged,
+    debugMarker: diagnostics.isEnabled(),
+    userDataPath: safeUserDataPath,
+    gameEntry: settings?.gameEntry ?? runtime?.getEffectiveGameEntry() ?? null,
+    profileId: runtime?.profileId ?? null,
+    engineMode: engineInfo?.mode ?? null,
+    proxyPort: engineInfo?.proxyPort ?? null,
+    controlPort: engineInfo?.controlPort ?? null,
+    caFingerprint256: engineInfo?.caFingerprint256 ?? null,
+    managedProxyMode: proxyState?.appliedMode ?? null,
+    upstreamProxy: proxyState?.appliedUpstreamProxy ?? null,
+    followSystemProxy: proxyState?.followSystemProxy ?? null,
+  }
+}
+
+const diagnostics = new DiagnosticsController({
+  preloadDir: PRELOAD_DIR,
+  rendererDir: RENDERER_DIR,
+  getEnvironment: buildDiagnosticsEnvironment,
+  openGameDevTools: () => Boolean(getPrimaryRuntime()?.windowManager.showDevTools()),
+})
 
 function getPrimaryRuntime(): ProfileRuntime | null {
   if (primaryProfileId) {
@@ -191,6 +233,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
     bookmarkManager,
     gestureManager,
     tarouNotificationOverlay: tarouNotificationOverlay ?? undefined,
+    diagnosticsSink: diagnostics.getSink(),
     onClosed: (closedId) => {
       runtimes.delete(closedId)
       if (primaryProfileId === closedId) {
@@ -461,6 +504,11 @@ async function bootstrap(): Promise<void> {
   })
   const engineStartPromise = engineManager.start().catch((err) => {
     // Allow shell UI to launch so user can inspect engine diagnostics
+    diagnostics.record({
+      category: 'error',
+      event: 'engine-bootstrap-failed',
+      message: err instanceof Error ? err.message : String(err),
+    })
     console.error('[EngineBootstrap] Failed:', err)
     return engineManager!.getInfo()
   })
@@ -469,6 +517,15 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     onBossKeyTriggered: handleBossKeyTriggered,
     onSettingsChanged: (settings) => {
+      diagnostics.record({
+        category: 'app',
+        event: 'app-settings-changed',
+        data: {
+          language: settings.language,
+          gameEntry: settings.gameEntry,
+          onboardingCompleted: settings.onboardingCompleted,
+        },
+      })
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
       tarouNotificationOverlay?.setAppearance({
         theme: settings.theme,
@@ -522,6 +579,17 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     getEngineInfo: () => engineManager!.getInfo(),
     onStateChanged: (state) => {
+      diagnostics.record({
+        category: 'engine',
+        event: 'managed-proxy-changed',
+        data: {
+          appliedMode: state.appliedMode,
+          appliedUpstreamProxy: state.appliedUpstreamProxy,
+          appliedDirectMode: state.appliedDirectMode,
+          followSystemProxy: state.followSystemProxy,
+          noteCode: state.noteCode,
+        },
+      })
       broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
     },
   })
@@ -595,12 +663,14 @@ async function bootstrap(): Promise<void> {
     tarouNotificationOverlay,
     updaterManager,
     coordinator,
+    diagnosticsSink: diagnostics.getSink(),
   })
   ipcBridge.registerHandlers()
   ipcBridge.startSseBridge()
 
   const defaultProfile = profileManager.getDefaultProfile()
   await launchProfileRuntime(defaultProfile.id)
+  diagnostics.start()
   updaterManager.scheduleStartupCheck()
 
   app.on('browser-window-focus', () => {
@@ -642,6 +712,7 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
   }
   backgroundPowerBlocker?.dispose()
   backgroundPowerBlocker = null
+  diagnostics.dispose()
 
   if (engineManager) {
     await engineManager.stop()

@@ -1,0 +1,113 @@
+import type { DiagnosticsApi, DiagnosticsEntry, DiagnosticsSnapshot } from '@shared/diagnostics'
+
+declare global {
+  interface Window {
+    diagnostics?: DiagnosticsApi
+  }
+}
+
+const logEl = document.getElementById('log') as HTMLPreElement | null
+const envEl = document.getElementById('env') as HTMLDivElement | null
+const statusEl = document.getElementById('status') as HTMLDivElement | null
+const copyBtn = document.getElementById('copy') as HTMLButtonElement | null
+const saveBtn = document.getElementById('save') as HTMLButtonElement | null
+const devtoolsBtn = document.getElementById('devtools') as HTMLButtonElement | null
+
+const MAX_VISIBLE_ROWS = 900
+const pendingEntries: DiagnosticsEntry[] = []
+let flushScheduled = false
+
+function setStatus(text: string): void {
+  if (!statusEl) return
+  statusEl.textContent = text
+  window.setTimeout(() => {
+    if (statusEl.textContent === text) statusEl.textContent = ''
+  }, 3200)
+}
+
+function formatData(data: Record<string, unknown> | undefined): string {
+  if (!data || Object.keys(data).length === 0) return ''
+  try {
+    return ` ${JSON.stringify(data)}`
+  } catch {
+    return ' <unserializable>'
+  }
+}
+
+function formatEntry(entry: DiagnosticsEntry): string {
+  const message = entry.message ? ` ${entry.message}` : ''
+  return `[${entry.t}] [${entry.category}] ${entry.event}${message}${formatData(entry.data)}`
+}
+
+function appendEntry(entry: DiagnosticsEntry): void {
+  pendingEntries.push(entry)
+  if (flushScheduled) return
+  flushScheduled = true
+  window.requestAnimationFrame(() => {
+    flushScheduled = false
+    while (pendingEntries.length > 0 && logEl) {
+      const next = pendingEntries.shift()!
+      const row = document.createElement('span')
+      row.className = next.category
+      row.textContent = `${formatEntry(next)}\n`
+      logEl.appendChild(row)
+      while (logEl.childElementCount > MAX_VISIBLE_ROWS && logEl.firstElementChild) {
+        logEl.removeChild(logEl.firstElementChild)
+      }
+    }
+    if (logEl) {
+      logEl.scrollTop = logEl.scrollHeight
+    }
+  })
+}
+
+function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
+  if (!envEl) return
+  const env = snapshot.environment
+  const parts = [
+    `app=${env.appVersion}`,
+    `electron=${env.electronVersion}`,
+    `${env.platform}/${env.arch}`,
+    `packaged=${env.isPackaged}`,
+    `entry=${env.gameEntry ?? '-'}`,
+    `profile=${env.profileId ?? '-'}`,
+    `engine=${env.engineMode ?? '-'}`,
+    `proxy=${env.managedProxyMode ?? '-'}`,
+    `upstream=${env.upstreamProxy ?? '-'}`,
+    `ca=${env.caFingerprint256?.slice(0, 12) ?? '-'}`,
+    `logs=${snapshot.entries.length}`,
+  ]
+  envEl.textContent = parts.join(' · ')
+}
+
+async function init(): Promise<void> {
+  const api = window.diagnostics
+  if (!api) {
+    setStatus('诊断 preload 未注入，请确认使用的是 debug 包。')
+    return
+  }
+
+  api.onEntry((entry) => appendEntry(entry))
+  const snapshot = await api.getSnapshot()
+  if (snapshot) {
+    renderEnvironment(snapshot)
+    for (const entry of snapshot.entries) {
+      appendEntry(entry)
+    }
+  }
+
+  copyBtn?.addEventListener('click', async () => {
+    const ok = await api.copyReport()
+    setStatus(ok ? '完整报告已复制。' : '复制失败。')
+  })
+  saveBtn?.addEventListener('click', async () => {
+    const result = await api.saveReport()
+    setStatus(result.ok ? `已保存：${result.path}` : `保存失败：${result.error ?? 'unknown'}`)
+  })
+  devtoolsBtn?.addEventListener('click', async () => {
+    const opened = await api.openGameDevTools()
+    setStatus(opened ? '已打开游戏 DevTools。' : '当前没有可用的游戏 WebContents。')
+  })
+}
+
+void init()

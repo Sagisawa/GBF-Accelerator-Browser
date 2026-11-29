@@ -25,6 +25,8 @@ import type {
   PersistedWindowBounds,
   ProfileInfo,
 } from '@shared/types'
+import { redactDiagnosticsText, redactUrlForDiagnostics } from '@shared/diagnostics'
+import type { DiagnosticsSink } from './diagnostics'
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ENTRY,
@@ -106,6 +108,7 @@ export interface WindowManagerOptions {
   appSettingsManager?: AppSettingsManager
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  diagnosticsSink?: DiagnosticsSink
 }
 
 function sanitizePersistedWindowBounds(raw: unknown): PersistedWindowBounds | undefined {
@@ -210,6 +213,7 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private diagnosticsSink?: DiagnosticsSink
 
   constructor(options: WindowManagerOptions) {
     this.profileDataDir = options.profileDataDir ?? options.userDataDir ?? ''
@@ -241,6 +245,7 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().keepRunningInBackground ?? true
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
+    this.diagnosticsSink = options.diagnosticsSink
     this.loadPersistedLayout()
   }
 
@@ -1313,6 +1318,74 @@ export class WindowManager {
     }
   }
 
+  private attachDiagnosticsToGameWebContents(wc: WebContents): void {
+    const sink = this.diagnosticsSink
+    if (!sink) return
+
+    wc.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-start-navigation',
+        data: {
+          url: redactUrlForDiagnostics(details.url),
+          isSameDocument: details.isSameDocument,
+        },
+      })
+    })
+    wc.on('did-redirect-navigation', (details) => {
+      if (!details.isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-redirect-navigation',
+        data: { url: redactUrlForDiagnostics(details.url) },
+      })
+    })
+    wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      sink({
+        category: 'nav',
+        event: 'did-navigate',
+        data: {
+          url: redactUrlForDiagnostics(url),
+          status: httpResponseCode,
+        },
+      })
+    })
+    wc.on('did-navigate-in-page', (_event, url) => {
+      sink({
+        category: 'nav',
+        event: 'did-navigate-in-page',
+        data: { url: redactUrlForDiagnostics(url) },
+      })
+    })
+    wc.on('did-finish-load', () => {
+      sink({ category: 'nav', event: 'did-finish-load', data: { url: redactUrlForDiagnostics(wc.getURL()) } })
+    })
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return
+      sink({
+        category: 'error',
+        event: 'did-fail-load',
+        data: {
+          errorCode,
+          errorDescription,
+          url: redactUrlForDiagnostics(validatedURL),
+        },
+      })
+    })
+    wc.on('console-message', (details) => {
+      sink({
+        category: 'console',
+        event: 'console-message',
+        data: {
+          level: details.level,
+          message: redactDiagnosticsText(details.message),
+          sourceId: redactUrlForDiagnostics(details.sourceId),
+        },
+      })
+    })
+  }
+
   private mountGameView(initialUrl: string): WebContentsView {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       throw new Error('Cannot mount gameView without an active mainWindow')
@@ -1342,6 +1415,7 @@ export class WindowManager {
     wc.setAudioMuted(this.isMuted)
     wc.setZoomFactor(this.gameZoomFactor)
     this.configureWindowOpenHandler(wc)
+    this.attachDiagnosticsToGameWebContents(wc)
 
     wc.on('before-input-event', (event, input) => {
       if (this.handleGameZoomKeyInput(input)) {
@@ -1663,6 +1737,21 @@ export class WindowManager {
     const prevHasGameColumn = this.gameMetrics.hasGameColumn
     const prevHoleWidth = this.getGameHoleWidth()
     this.gameMetrics = sanitizeGamePageMetrics(raw)
+    this.diagnosticsSink?.({
+      category: 'viewport',
+      event: 'game-metrics',
+      data: {
+        hasGameColumn: this.gameMetrics.hasGameColumn,
+        gameWidthPx: this.gameMetrics.gameWidthPx,
+        leftOffsetPx: this.gameMetrics.leftOffsetPx,
+        hasMobageBar: this.gameMetrics.hasMobageBar,
+        hasSubmenu: this.gameMetrics.hasSubmenu,
+        submenuWidthPx: this.gameMetrics.submenuWidthPx,
+        hasModalOverlay: this.gameMetrics.hasModalOverlay,
+        zoom: this.gameMetrics.zoom,
+        webZoomFactor: this.gameZoomFactor,
+      },
+    })
     if (!prevHasGameColumn && this.gameMetrics.hasGameColumn && !this.persistedWindowBounds) {
       this.syncWindowToLayout({ allowShrink: true })
     } else {
@@ -1924,6 +2013,20 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  showDevTools(): boolean {
+    const wc = this.getAliveGameWebContents()
+    if (!wc || wc.isDestroyed()) {
+      this.isDevToolsOpen = false
+      return false
+    }
+    if (!wc.isDevToolsOpened()) {
+      wc.openDevTools({ mode: 'detach' })
+      this.isDevToolsOpen = true
+      this.emitLayoutState()
+    }
+    return true
+  }
+
   private buildWindowFitPlan(allowShrink: boolean) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return null
     const [outerW] = this.mainWindow.getSize()
@@ -2110,6 +2213,28 @@ export class WindowManager {
       this.lastClipBounds.width !== layout.clipBounds.width ||
       this.lastClipBounds.height !== layout.clipBounds.height
     const gameChanged = !WindowManager.boundsEqual(this.lastGameBounds, layout.gameBounds)
+
+    if (clipChanged || gameChanged || clipSizeChanged) {
+      this.diagnosticsSink?.({
+        category: 'viewport',
+        event: 'game-view-bounds',
+        data: {
+          contentWidth,
+          contentHeight,
+          rightWidth: this.rightWidth,
+          effectiveRightWidth: layout.effectiveRightWidth,
+          rightCollapsed: this.rightCollapsed,
+          hasGameColumn: this.gameMetrics.hasGameColumn,
+          hasModalOverlay: this.gameMetrics.hasModalOverlay,
+          previousGameWidth: this.lastGameBounds?.width ?? null,
+          nextGameWidth: layout.gameBounds.width,
+          gameX: layout.gameBounds.x,
+          clipWidth: layout.clipBounds.width,
+          clipX: layout.clipBounds.x,
+          changed: { clip: clipChanged, game: gameChanged, clipSize: clipSizeChanged },
+        },
+      })
+    }
 
     if (this.gameClipView && clipChanged) {
       this.gameClipView.setBounds(layout.clipBounds)

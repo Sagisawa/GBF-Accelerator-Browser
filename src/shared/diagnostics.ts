@@ -1,0 +1,116 @@
+export type DiagnosticsCategory =
+  | 'app'
+  | 'nav'
+  | 'viewport'
+  | 'session'
+  | 'engine'
+  | 'console'
+  | 'error'
+
+export interface DiagnosticsEntry {
+  seq: number
+  t: string
+  category: DiagnosticsCategory
+  event: string
+  message?: string
+  data?: Record<string, unknown>
+}
+
+export type DiagnosticsEntryInput = Omit<DiagnosticsEntry, 'seq' | 't'>
+
+export interface DiagnosticsEnvironment {
+  appVersion: string
+  platform: string
+  arch: string
+  electronVersion: string
+  isPackaged: boolean
+  debugMarker: boolean
+  userDataPath: string | null
+  gameEntry: string | null
+  profileId: string | null
+  engineMode: string | null
+  proxyPort: number | null
+  controlPort: number | null
+  caFingerprint256: string | null
+  managedProxyMode: string | null
+  upstreamProxy: string | null
+  followSystemProxy: boolean | null
+}
+
+export interface DiagnosticsSnapshot {
+  enabled: boolean
+  startedAt: string
+  entries: DiagnosticsEntry[]
+  environment: DiagnosticsEnvironment
+}
+
+export interface DiagnosticsSaveResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
+export interface DiagnosticsApi {
+  getSnapshot(): Promise<DiagnosticsSnapshot | null>
+  onEntry(cb: (entry: DiagnosticsEntry) => void): () => void
+  saveReport(): Promise<DiagnosticsSaveResult>
+  copyReport(): Promise<boolean>
+  openGameDevTools(): Promise<boolean>
+}
+
+const SENSITIVE_QUERY_KEYS = /(code|state|token|sid|access_token|refresh_token|id_token|sig|key|secret)/i
+
+/**
+ * Keeps enough information to reconstruct login redirects while dropping
+ * OAuth codes, tokens and other query-string credentials.
+ */
+export function redactUrlForDiagnostics(rawUrl: string): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return ''
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return `${parsed.protocol}//<opaque>`
+    }
+    let hash = ''
+    if (parsed.hash) {
+      const value = parsed.hash.slice(1)
+      hash = value.length <= 48 && !/[=&?/]/.test(value) ? `#${value}` : '#<redacted>'
+    }
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname || '/'}${hash}`
+  } catch {
+    return '<invalid-url>'
+  }
+}
+
+/**
+ * Best-effort redaction for engine/console text that may embed URLs with tokens.
+ */
+export function redactDiagnosticsText(raw: string, maxLength = 1200): string {
+  if (typeof raw !== 'string') return ''
+  let text = raw.replace(/\r?\n/g, ' ').trim()
+  text = text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+    try {
+      const parsed = new URL(match)
+      const queryKeys = Array.from(parsed.searchParams.keys())
+      const hasSensitive = queryKeys.some((key) => SENSITIVE_QUERY_KEYS.test(key))
+      if (!hasSensitive) {
+        return `${parsed.protocol}//${parsed.host}${parsed.pathname || '/'}`
+      }
+      return `${parsed.protocol}//${parsed.host}${parsed.pathname || '/'}?<redacted>`
+    } catch {
+      return '<redacted-url>'
+    }
+  })
+  text = text.replace(
+    /(code|state|token|sid|access_token|refresh_token|id_token|sig|key|secret)=([^\s&;,"']+)/gi,
+    '$1=<redacted>',
+  )
+  if (text.length > maxLength) {
+    return `${text.slice(0, maxLength)}…`
+  }
+  return text
+}
+
+export function isSensitiveDiagnosticsKey(key: string): boolean {
+  return SENSITIVE_QUERY_KEYS.test(key)
+}

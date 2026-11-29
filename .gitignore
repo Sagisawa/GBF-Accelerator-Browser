@@ -3,6 +3,7 @@ out/
 dist/
 release/
 resources/engine/
+resources/diagnostics-enabled.marker
 resources/native/*.node
 .env
 .env.*

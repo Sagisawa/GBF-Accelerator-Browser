@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import fs from 'node:fs'
 import path from 'node:path'
 import { session, type Session } from 'electron'
@@ -9,6 +10,7 @@ import {
   sanitizeMobageAuthSetCookieHeaders,
   shouldResetMobageChipsCookies,
 } from './gbfDomains'
+import type { DiagnosticsSink } from './diagnostics'
 
 export const GAME_PARTITION = 'persist:gbf-game'
 
@@ -18,10 +20,12 @@ export class GameSessionController {
   private pinnedCa: crypto.X509Certificate | null = null
   private pinnedSha256: string | null = null
   private handlersRegistered = false
+  private readonly onDiagnostics?: DiagnosticsSink
 
-  constructor(partition: string = GAME_PARTITION) {
+  constructor(partition: string = GAME_PARTITION, onDiagnostics?: DiagnosticsSink) {
     this.partition = partition.trim() || GAME_PARTITION
     this.gameSession = session.fromPartition(this.partition)
+    this.onDiagnostics = onDiagnostics
   }
 
   getPartition(): string {
@@ -50,6 +54,16 @@ export class GameSessionController {
       mode: 'fixed_servers',
       proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`,
       proxyBypassRules: '127.0.0.1;localhost;<local>',
+    })
+    this.onDiagnostics?.({
+      category: 'session',
+      event: 'session-configure',
+      data: {
+        partition: this.partition,
+        proxyPort,
+        controlPort,
+        proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`,
+      },
     })
 
     await Promise.all([
@@ -110,9 +124,23 @@ export class GameSessionController {
           callback({})
           return
         }
+        const beforeCount = details.responseHeaders['set-cookie']?.length ?? 0
         const { changed, responseHeaders } = sanitizeMobageAuthSetCookieHeaders(
           details.responseHeaders,
         )
+        if (changed) {
+          const afterCount = responseHeaders['set-cookie']?.length ?? 0
+          this.onDiagnostics?.({
+            category: 'session',
+            event: 'mobage-set-cookie-sanitized',
+            data: {
+              url: redactUrlForDiagnostics(details.url),
+              beforeCount,
+              afterCount,
+              removedCount: beforeCount - afterCount,
+            },
+          })
+        }
         callback(changed ? { responseHeaders } : {})
       },
     )
@@ -122,10 +150,25 @@ export class GameSessionController {
     const storagePath = this.gameSession.getStoragePath?.() ?? null
     const markerPath = storagePath ? path.join(storagePath, '.mobage-chips-checked-v1') : null
     if (markerPath && fs.existsSync(markerPath)) {
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'mobage-chips-check-skipped',
+        data: { markerPresent: true, partition: this.partition },
+      })
       return
     }
     try {
       const mobageCookies = await this.gameSession.cookies.get({ domain: 'mobage.jp' })
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'mobage-chips-check',
+        data: {
+          partition: this.partition,
+          cookieCount: mobageCookies.length,
+          cookieNames: mobageCookies.map((cookie) => cookie.name),
+          resetNeeded: shouldResetMobageChipsCookies(mobageCookies),
+        },
+      })
       if (!shouldResetMobageChipsCookies(mobageCookies)) {
         if (markerPath) {
           fs.mkdirSync(path.dirname(markerPath), { recursive: true })
@@ -147,6 +190,11 @@ export class GameSessionController {
         storages: ['cookies'],
       })
       await this.gameSession.cookies.flushStore()
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'mobage-chips-cookies-cleared',
+        data: { partition: this.partition, clearedCount: mobageCookies.length },
+      })
       if (markerPath) {
         fs.mkdirSync(path.dirname(markerPath), { recursive: true })
         fs.writeFileSync(markerPath, '1', 'utf8')
@@ -155,6 +203,11 @@ export class GameSessionController {
         `[MobageOAuth] Cleared ${mobageCookies.length} stale CHIPS/USE_CHIPS Mobage cookies so unpartitioned session cookies can be issued.`,
       )
     } catch (err) {
+      this.onDiagnostics?.({
+        category: 'error',
+        event: 'mobage-chips-check-failed',
+        message: err instanceof Error ? err.message : String(err),
+      })
       console.warn('[MobageOAuth] Failed to clear stale CHIPS cookies:', err)
     }
   }
@@ -170,6 +223,11 @@ export class GameSessionController {
         : bundleOrLoader ?? (await loadAndVerifyLocalCa(proxyPort, controlPort))
     this.pinnedCa = bundle.caCert
     this.pinnedSha256 = bundle.sha256
+    this.onDiagnostics?.({
+      category: 'session',
+      event: 'local-ca-pinned',
+      data: { sha256: this.pinnedSha256, proxyPort, controlPort },
+    })
     return this.pinnedSha256
   }
 }

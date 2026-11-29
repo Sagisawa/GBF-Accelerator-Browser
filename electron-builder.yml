@@ -26,6 +26,10 @@ extraResources:
     to: native
     filter:
       - "*.node"
+  - from: resources
+    to: .
+    filter:
+      - diagnostics-enabled.marker
   - from: resources/engine
     to: engine
     filter:

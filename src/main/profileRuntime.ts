@@ -16,6 +16,7 @@ import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import type { DiagnosticsSink } from './diagnostics'
 import { UserscriptHost } from './userscriptHost'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
@@ -32,6 +33,7 @@ export interface ProfileRuntimeOptions {
   gestureManager: GestureManager
   tarouNotificationOverlay?: TarouNotificationOverlay
   onClosed?: (profileId: string) => void
+  diagnosticsSink?: DiagnosticsSink
 }
 
 export class ProfileRuntime {
@@ -56,6 +58,7 @@ export class ProfileRuntime {
   private readonly gestureManager: GestureManager
   private readonly tarouNotificationOverlay?: TarouNotificationOverlay
   private readonly onClosed?: (profileId: string) => void
+  private readonly diagnosticsSink?: DiagnosticsSink
   private started = false
   private disposed = false
 
@@ -69,10 +72,11 @@ export class ProfileRuntime {
     this.gestureManager = options.gestureManager
     this.tarouNotificationOverlay = options.tarouNotificationOverlay
     this.onClosed = options.onClosed
+    this.diagnosticsSink = options.diagnosticsSink
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
 
-    this.sessionCtrl = new GameSessionController(this.profile.partition)
+    this.sessionCtrl = new GameSessionController(this.profile.partition, options.diagnosticsSink)
     this.windowDockManager = new WindowDockManager({
       profileDataDir: this.profileDataDir,
     })
@@ -85,6 +89,7 @@ export class ProfileRuntime {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       appSettingsManager: this.appSettingsManager,
+      diagnosticsSink: options.diagnosticsSink,
       onCompanionOpenRequested: (url) => {
         this.companionWindows.open({ url })
       },
@@ -197,6 +202,15 @@ export class ProfileRuntime {
   async start(): Promise<void> {
     if (this.started || this.disposed) return
     this.started = true
+    this.diagnosticsSink?.({
+      category: 'app',
+      event: 'profile-runtime-start',
+      data: {
+        profileId: this.profileId,
+        partition: this.profile.partition,
+        gameEntry: this.getEffectiveGameEntry(),
+      },
+    })
 
     const configureSession = async () => {
       try {

@@ -51,6 +51,7 @@ import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import { normalizeCacheDir } from './cacheDiscovery'
 import type { DataManagementService } from './dataManagementService'
+import type { DiagnosticsSink } from './diagnostics'
 import type { EngineManager } from './engineManager'
 import type { GestureManager, GesturePointerPhase } from './gestureManager'
 import type { ManagedProxyManager } from './managedProxyManager'
@@ -59,6 +60,7 @@ import type { ProfileRuntime } from './profileRuntime'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 import type { UpdaterManager } from './updaterManager'
+import { redactDiagnosticsText } from '@shared/diagnostics'
 
 export interface RuntimeCoordinator {
   getPrimaryRuntime: () => ProfileRuntime | null
@@ -98,6 +100,7 @@ export class IpcBridge {
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
   private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
+  private readonly diagnosticsSink?: DiagnosticsSink
   private readonly raidIdAutoPaster = new RaidIdAutoPaster()
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
@@ -117,6 +120,7 @@ export class IpcBridge {
     tarouNotificationOverlay?: TarouNotificationOverlay | null
     updaterManager?: UpdaterManager | null
     coordinator: RuntimeCoordinator
+    diagnosticsSink?: DiagnosticsSink
   }) {
     this.engineManager = deps.engineManager
     this.managedProxyManager = deps.managedProxyManager
@@ -128,6 +132,7 @@ export class IpcBridge {
     this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
     this.updaterManager = deps.updaterManager ?? null
     this.coordinator = deps.coordinator
+    this.diagnosticsSink = deps.diagnosticsSink
     this.profileManager.setGetLanguage?.(() => this.appSettingsManager.getSettings().language)
   }
 
@@ -1250,10 +1255,20 @@ export class IpcBridge {
     try {
       const parsed = JSON.parse(rawData) as unknown
       if (eventType === 'status') {
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'sse-status',
+          message: redactDiagnosticsText(rawData, 600),
+        })
         for (const runtime of runtimes) {
           runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
         }
       } else if (eventType === 'log') {
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'sse-log',
+          message: redactDiagnosticsText(rawData, 600),
+        })
         for (const runtime of runtimes) {
           runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOG, parsed)
         }

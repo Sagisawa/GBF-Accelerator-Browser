@@ -154,4 +154,11 @@ export const IPC_CHANNELS = {
   FLOATING_BALL_CONTEXT_MENU: 'floatingBall:overlayContextMenu',
   FLOATING_BALL_STATE_CHANGED: 'floatingBall:stateChanged',
   FLOATING_BALL_OVERLAY_SNAPSHOT: 'floatingBall:overlaySnapshot',
+
+  // Debug-only Diagnostics Window (opt-in via marker/env)
+  DIAGNOSTICS_GET_SNAPSHOT: 'diagnostics:getSnapshot',
+  DIAGNOSTICS_ENTRY: 'diagnostics:entry',
+  DIAGNOSTICS_SAVE_REPORT: 'diagnostics:saveReport',
+  DIAGNOSTICS_COPY_REPORT: 'diagnostics:copyReport',
+  DIAGNOSTICS_OPEN_GAME_DEVTOOLS: 'diagnostics:openGameDevTools',
 } as const

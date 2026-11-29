@@ -1,0 +1,103 @@
+name: Build Debug Mac Artifact
+
+# Diagnostic-only build. Never publishes a GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: 'GBF-Accelerator engine ref (pin to the version used by the failing release)'
+        required: true
+        type: string
+        default: 'v2.6.0'
+      retention_days:
+        description: 'Actions artifact retention days'
+        required: true
+        type: string
+        default: '7'
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout browser repository
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned Go Accelerator engine source
+        uses: actions/checkout@v4
+        with:
+          repository: Sagisawa/GBF-Accelerator
+          ref: ${{ inputs.engine_ref }}
+          path: .ci-go-accelerator
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: .ci-go-accelerator/engine/go.mod
+          cache: true
+          cache-dependency-path: .ci-go-accelerator/engine/go.sum
+
+      - name: Build Go Accelerator engine (macOS Universal 2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/go-accelerator-bin"
+          mkdir -p "${OUT_DIR}"
+          ARM_BIN="${OUT_DIR}/GBF_Accelerator_darwin_arm64"
+          AMD_BIN="${OUT_DIR}/GBF_Accelerator_darwin_amd64"
+          UNI_BIN="${OUT_DIR}/GBF_Accelerator_darwin_universal"
+          (
+            cd .ci-go-accelerator/engine
+            CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o "${ARM_BIN}" .
+            CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w" -o "${AMD_BIN}" .
+          )
+          lipo -create -output "${UNI_BIN}" "${ARM_BIN}" "${AMD_BIN}"
+          chmod +x "${UNI_BIN}"
+          rm -rf .ci-go-accelerator
+          echo "GBF_ACCELERATOR_BIN=${UNI_BIN}" >> "${GITHUB_ENV}"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Enable diagnostics marker
+        shell: bash
+        run: |
+          mkdir -p resources
+          : > resources/diagnostics-enabled.marker
+          echo "Diagnostics marker created."
+
+      - name: Package debug macOS app (no publish)
+        run: pnpm run dist:mac
+        env:
+          GBF_DIAGNOSTICS: '1'
+
+      - name: Upload debug artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-mac-${{ github.run_number }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest*.yml
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>GBF ACC · DEBUG DIAGNOSTICS</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: #0b1220;
+        color: #dbeafe;
+        display: flex;
+        flex-direction: column;
+        font-size: 12px;
+      }
+      header {
+        padding: 14px 16px 10px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+        background: #0f172a;
+      }
+      .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: 0.02em; }
+      .badge {
+        border: 1px solid rgba(248, 113, 113, 0.55);
+        color: #fecaca;
+        border-radius: 999px;
+        padding: 2px 8px;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+      }
+      .env {
+        margin-top: 8px;
+        color: #93c5fd;
+        line-height: 1.5;
+        word-break: break-all;
+      }
+      .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+      button {
+        border: 1px solid rgba(96, 165, 250, 0.35);
+        border-radius: 6px;
+        background: rgba(30, 64, 175, 0.24);
+        color: #dbeafe;
+        padding: 6px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { background: rgba(37, 99, 235, 0.38); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .hint { margin-top: 8px; color: #94a3b8; }
+      .status { margin-top: 6px; color: #fbbf24; min-height: 16px; }
+      #log {
+        flex: 1;
+        overflow: auto;
+        margin: 0;
+        padding: 12px 16px 24px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        line-height: 1.55;
+        color: #cbd5e1;
+      }
+      .nav { color: #7dd3fc; }
+      .viewport { color: #c4b5fd; }
+      .session { color: #86efac; }
+      .engine { color: #fcd34d; }
+      .error { color: #fca5a5; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <h1>GBF Accelerator Browser · 诊断日志</h1>
+        <span class="badge">DEBUG BUILD</span>
+      </div>
+      <div id="env" class="env">正在读取运行环境…</div>
+      <div class="actions">
+        <button id="copy" type="button">复制完整报告</button>
+        <button id="save" type="button">保存 JSON</button>
+        <button id="devtools" type="button">打开游戏 DevTools</button>
+      </div>
+      <div class="hint">日志默认脱敏：URL 仅保留协议/主机/路径，Cookie 只记录名称，不记录值。发送前请自行再确认。</div>
+      <div id="status" class="status"></div>
+    </header>
+    <pre id="log"></pre>
+    <script type="module" src="./diagnostics.ts"></script>
+  </body>
+</html>
