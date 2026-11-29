@@ -6,6 +6,7 @@ import type { EngineInfo } from '@shared/types'
 import { writeJsonAtomic } from './atomicFile'
 import { discoverEngineBootstrapConfigAsync } from './cacheDiscovery'
 import { loadAndVerifyLocalCa, type LocalCaBundle } from './certVerifier'
+import type { DiagnosticsSink } from './diagnostics'
 
 interface GoStatusSnippet {
   engine?: string
@@ -93,6 +94,7 @@ export class EngineManager {
   private readonly probeFn: typeof probeRunningEngine
   private readonly allocateFreePortFn: typeof allocateFreePort
   private readonly loadCaFn: typeof loadAndVerifyLocalCa
+  private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
 
@@ -100,6 +102,7 @@ export class EngineManager {
     userDataDir: string
     resourcesPath?: string
     appRootDir?: string
+    diagnosticsSink?: DiagnosticsSink
     deps?: EngineManagerDeps
   }) {
     this.userDataDir = options.userDataDir
@@ -109,6 +112,7 @@ export class EngineManager {
     this.probeFn = options.deps?.probeFn ?? probeRunningEngine
     this.allocateFreePortFn = options.deps?.allocateFreePortFn ?? allocateFreePort
     this.loadCaFn = options.deps?.loadCaFn ?? loadAndVerifyLocalCa
+    this.diagnosticsSink = options.diagnosticsSink
     this.info = {
       mode: 'unavailable',
       proxyPort: 8124,
@@ -349,6 +353,31 @@ export class EngineManager {
       String(controlPort),
     )
 
+    let binaryExists = false
+    let binaryMode: string | null = null
+    try {
+      const stat = fs.statSync(binaryPath)
+      binaryExists = stat.isFile()
+      binaryMode = `0o${(stat.mode & 0o777).toString(8)}`
+    } catch {
+      binaryExists = false
+    }
+
+    this.diagnosticsSink?.({
+      category: 'engine',
+      event: 'spawn-attempt',
+      data: {
+        binary: path.basename(binaryPath),
+        cwd: path.basename(path.dirname(binaryPath)),
+        binaryExists,
+        binaryMode,
+        args: args.map((arg) => (arg === engineBaseDir ? '<base-dir>' : arg)),
+        proxyPort,
+        controlPort,
+        useWatchStdin,
+      },
+    })
+
     const child = this.spawnFn(binaryPath, args, {
       cwd: path.dirname(binaryPath),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -357,6 +386,22 @@ export class EngineManager {
     this.child = child
 
     let stderrTail = ''
+    let spawnError = ''
+    child.once('error', (error) => {
+      spawnError = error instanceof Error ? error.message : String(error)
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'engine-spawn-error',
+        message: spawnError,
+      })
+    })
+    child.once('exit', (code, signal) => {
+      this.diagnosticsSink?.({
+        category: 'engine',
+        event: 'engine-exit',
+        data: { code, signal },
+      })
+    })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
     })
@@ -368,7 +413,7 @@ export class EngineManager {
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
         await new Promise<void>((r) => setImmediate(r))
-        const msg = `Go sidecar exited prematurely with code ${child.exitCode}: ${stderrTail}`
+        const msg = `Go sidecar exited prematurely with code ${child.exitCode}: ${stderrTail || '<empty>'}${spawnError ? `; spawnError: ${spawnError}` : ''}`
         this.child = null
         if (useWatchStdin && isUnsupportedWatchStdinStderr(stderrTail)) {
           throw new WatchStdinUnsupportedError(msg)
@@ -385,7 +430,7 @@ export class EngineManager {
     if (!readyStatus) {
       await this.stop()
       throw new Error(
-        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrTail || '<empty>'}`,
+        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrTail || '<empty>'}${spawnError ? `; spawnError: ${spawnError}` : ''}`,
       )
     }
     return readyStatus

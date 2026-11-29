@@ -502,6 +502,7 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     resourcesPath: process.resourcesPath,
     appRootDir,
+    diagnosticsSink: diagnostics.getSink(),
   })
   const engineStartPromise = engineManager.start().catch((err) => {
     // Allow shell UI to launch so user can inspect engine diagnostics
