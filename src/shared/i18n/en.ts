@@ -75,6 +75,12 @@ export const en: TranslationSchema = {
       themeDark: 'Dark',
       themeLight: 'Light',
       languageLabel: 'Display Language',
+      homeLabel: 'Startup Page',
+      homeTop: 'Top Page',
+      homeMypage: 'Mypage',
+      homeCustom: 'Custom',
+      homeCustomPlaceholder: 'https://game.granbluefantasy.jp/#mypage',
+      homeCustomHint: 'Only http(s) URLs on GBF / Mobage game domains are accepted. Invalid URLs fall back to the Top page.',
     },
     window: {
       title: 'Window',

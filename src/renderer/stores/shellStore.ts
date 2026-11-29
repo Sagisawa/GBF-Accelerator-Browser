@@ -25,6 +25,7 @@ import {
   type DockState,
   type EngineInfo,
   type GameEntryId,
+  type HomePageConfig,
   type LayoutState,
   type LogEntry,
   type ManagedProxyState,
@@ -911,6 +912,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setHomePage(homePage: HomePageConfig): Promise<AppSettings> {
+    const next = await window.gbfShell.setHomePage(homePage)
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -1349,6 +1356,7 @@ export const useShellStore = defineStore('shell', () => {
     updateBossKey,
     setAutoCheckUpdates,
     setDebugMode,
+    setHomePage,
     checkForUpdates,
     downloadUpdate,
     installUpdate,

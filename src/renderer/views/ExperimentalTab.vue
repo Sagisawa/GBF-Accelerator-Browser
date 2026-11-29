@@ -27,6 +27,7 @@ import {
   type AppLanguage,
   type AppTheme,
   type GameEntryId,
+  type HomePageMode,
   type WindowDockSide,
 } from '@shared/types'
 import { useI18n } from '../i18n'
@@ -49,6 +50,14 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
   { value: 'ja', label: '日本語' },
   { value: 'en', label: 'EN' },
 ]
+
+const homePageOptions = computed<
+  ReadonlyArray<{ value: HomePageMode; label: string }>
+>(() => [
+  { value: 'top', label: t('settings.appearance.homeTop') },
+  { value: 'mypage', label: t('settings.appearance.homeMypage') },
+  { value: 'custom', label: t('settings.appearance.homeCustom') },
+])
 
 const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>(() => [
   { value: 'dark', label: t('settings.appearance.themeDark') },
@@ -696,6 +705,30 @@ async function handleConfirmClearAllData(): Promise<void> {
             :options="LANGUAGE_OPTIONS"
             @update:model-value="store.setLanguage($event as AppLanguage)"
           />
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary shrink-0">{{ t('settings.appearance.homeLabel') }}</span>
+          <UiSegmentedControl
+            size="xs"
+            :model-value="store.appSettings.homePage.mode"
+            :options="homePageOptions"
+            @update:model-value="store.setHomePage({ ...store.appSettings.homePage, mode: $event as HomePageMode })"
+          />
+        </div>
+        <div
+          v-if="store.appSettings.homePage.mode === 'custom'"
+          class="flex flex-col gap-1.5"
+        >
+          <input
+            type="url"
+            class="w-full rounded-lg border border-black/10 bg-white/70 px-2.5 py-1.5 text-[12px] text-label-primary outline-none focus:border-sky-400"
+            :value="store.appSettings.homePage.customUrl"
+            :placeholder="t('settings.appearance.homeCustomPlaceholder')"
+            @change="store.setHomePage({ mode: 'custom', customUrl: ($event.target as HTMLInputElement).value })"
+          />
+          <p class="text-[11px] text-label-tertiary leading-snug">
+            {{ t('settings.appearance.homeCustomHint') }}
+          </p>
         </div>
       </div>
     </UiCard>

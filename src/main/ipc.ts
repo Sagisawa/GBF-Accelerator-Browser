@@ -31,6 +31,7 @@ import {
   type EngineControlRequest,
   type EngineControlResponse,
   type GameEntryId,
+  type HomePageConfig,
   type OpenCompanionInput,
   type ProfileActionResult,
   type RenameProfileInput,
@@ -553,6 +554,9 @@ export class IpcBridge {
     )
     ipcMain.handle(IPC_CHANNELS.APP_SET_DEBUG_MODE, (_event, enabled: boolean) =>
       this.appSettingsManager.setDebugMode(Boolean(enabled)),
+    )
+    ipcMain.handle(IPC_CHANNELS.APP_SET_HOME_PAGE, (_event, homePage: HomePageConfig) =>
+      this.appSettingsManager.setHomePage(homePage),
     )
 
     // App Auto-Updater

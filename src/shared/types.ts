@@ -125,6 +125,54 @@ export function getGameEntryUrl(entry: GameEntryId = DEFAULT_GAME_ENTRY, hashPat
   return `${origin}/${normalizedHash}`
 }
 
+export type HomePageMode = 'top' | 'mypage' | 'custom'
+
+export interface HomePageConfig {
+  mode: HomePageMode
+  customUrl: string
+}
+
+export const DEFAULT_HOME_PAGE: HomePageConfig = {
+  mode: 'top',
+  customUrl: '',
+}
+
+export function sanitizeHomePageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && isGBFGamePageHost(parsed.hostname)) {
+      return trimmed
+    }
+  } catch {
+    // Invalid URL falls back to the default entry
+  }
+  return ''
+}
+
+export function sanitizeHomePage(raw: unknown): HomePageConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_HOME_PAGE }
+  const obj = raw as Record<string, unknown>
+  const mode: HomePageMode =
+    obj.mode === 'mypage' || obj.mode === 'custom' ? obj.mode : 'top'
+  return {
+    mode,
+    customUrl: sanitizeHomePageUrl(obj.customUrl),
+  }
+}
+
+export function resolveHomePageUrl(
+  homePage: HomePageConfig = DEFAULT_HOME_PAGE,
+  entry: GameEntryId = DEFAULT_GAME_ENTRY,
+): string {
+  const config = sanitizeHomePage(homePage)
+  if (config.mode === 'mypage') return getGameEntryUrl(entry, '#mypage')
+  if (config.mode === 'custom' && config.customUrl) return config.customUrl
+  return getGameEntryUrl(entry)
+}
+
 export function isGBFGamePageHost(rawHost: string): boolean {
   const host = rawHost.trim().toLowerCase()
   if (!host) return false
@@ -275,6 +323,7 @@ export interface AppSettings {
   autoCheckUpdates: boolean
   ignoredUpdateVersion: string | null
   debugMode: boolean
+  homePage: HomePageConfig
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -295,6 +344,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   ignoredUpdateVersion: null,
   debugMode: false,
+  homePage: { ...DEFAULT_HOME_PAGE },
 }
 
 export type UpdatePhase =

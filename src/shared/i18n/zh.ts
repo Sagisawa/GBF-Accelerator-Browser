@@ -73,6 +73,12 @@ export const zh = {
       themeDark: '深色模式',
       themeLight: '浅色模式',
       languageLabel: '界面语言',
+      homeLabel: '启动首页',
+      homeTop: 'Top 页面',
+      homeMypage: 'Mypage',
+      homeCustom: '自定义',
+      homeCustomPlaceholder: 'https://game.granbluefantasy.jp/#mypage',
+      homeCustomHint: '仅支持 GBF / Mobage 游戏域名下的 http(s) 地址；无效地址会自动回退到 Top 页面。',
     },
     window: {
       title: '窗口',

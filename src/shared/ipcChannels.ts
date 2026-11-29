@@ -51,6 +51,7 @@ export const IPC_CHANNELS = {
   APP_UPDATE_BOSS_KEY: 'app:updateBossKey',
   APP_SET_AUTO_CHECK_UPDATES: 'app:setAutoCheckUpdates',
   APP_SET_DEBUG_MODE: 'app:setDebugMode',
+  APP_SET_HOME_PAGE: 'app:setHomePage',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

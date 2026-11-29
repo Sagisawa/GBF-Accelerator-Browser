@@ -5,11 +5,13 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   sanitizeGameEntry,
+  sanitizeHomePage,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
   type GameEntryId,
+  type HomePageConfig,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
 import { AtomicJsonWriter } from './atomicFile'
@@ -36,6 +38,7 @@ interface PersistedAppSettings {
   autoCheckUpdates?: boolean
   ignoredUpdateVersion?: string | null
   debugMode?: boolean
+  homePage?: HomePageConfig
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -98,6 +101,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         : DEFAULT_APP_SETTINGS.autoCheckUpdates,
     ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
     debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
+    homePage: sanitizeHomePage(obj.homePage),
   }
 }
 
@@ -173,6 +177,7 @@ export class AppSettingsManager {
       autoCheckUpdates: target.autoCheckUpdates,
       ignoredUpdateVersion: target.ignoredUpdateVersion,
       debugMode: target.debugMode,
+      homePage: { ...target.homePage },
     }))
   }
 
@@ -193,6 +198,7 @@ export class AppSettingsManager {
       autoCheckUpdates: this.settings.autoCheckUpdates,
       ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
       debugMode: this.settings.debugMode,
+      homePage: { ...this.settings.homePage },
     }
   }
 
@@ -302,6 +308,23 @@ export class AppSettingsManager {
     this.persist()
     this.emitChanged()
     this.onDebugModeChanged?.(next)
+    return this.getSettings()
+  }
+
+  setHomePage(homePage: HomePageConfig): AppSettings {
+    const next = sanitizeHomePage(homePage)
+    if (
+      this.settings.homePage.mode === next.mode &&
+      this.settings.homePage.customUrl === next.customUrl
+    ) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      homePage: next,
+    }
+    this.persist()
+    this.emitChanged()
     return this.getSettings()
   }
 

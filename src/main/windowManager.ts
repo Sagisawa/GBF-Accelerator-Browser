@@ -31,12 +31,16 @@ import {
   clampGameZoomFactor,
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_HOME_PAGE,
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
   getGameEntryUrl,
+  resolveHomePageUrl,
   sanitizeGameEntry,
+  sanitizeHomePage,
+  type HomePageConfig,
 } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
@@ -182,6 +186,7 @@ export class WindowManager {
   private tarouSoundEnabled = false
   private isDevToolsOpen = false
   private gameEntry: GameEntryId = DEFAULT_GAME_ENTRY
+  private homePage: HomePageConfig = { ...DEFAULT_HOME_PAGE }
   private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
   private currentTitle = 'Granblue Fantasy'
   private tarouManageOpen = false
@@ -235,7 +240,8 @@ export class WindowManager {
         this.profile.gameEntry ??
         options.appSettingsManager?.getSettings().gameEntry,
     )
-    this.currentUrl = getGameEntryUrl(this.gameEntry)
+    this.homePage = options.appSettingsManager?.getSettings().homePage ?? { ...DEFAULT_HOME_PAGE }
+    this.currentUrl = resolveHomePageUrl(this.homePage, this.gameEntry)
     this.onboardingActive = options.appSettingsManager
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
@@ -607,7 +613,7 @@ export class WindowManager {
   }
 
   private getDefaultEntryUrl(): string {
-    return getGameEntryUrl(this.gameEntry)
+    return resolveHomePageUrl(this.homePage, this.gameEntry)
   }
 
   private getGameHoleWidth(): number | null {
@@ -703,6 +709,11 @@ export class WindowManager {
     this.language = language === 'ja' || language === 'en' ? language : 'zh'
   }
 
+  setHomePage(homePage: HomePageConfig): void {
+    this.homePage = sanitizeHomePage(homePage)
+    this.currentUrl = this.getDefaultEntryUrl()
+  }
+
   setGameEntry(entry: GameEntryId, options?: { navigateIfChanged?: boolean }): void {
     const next = sanitizeGameEntry(entry)
     const changed = this.gameEntry !== next
@@ -710,7 +721,7 @@ export class WindowManager {
     if (changed) {
       this.emitLayoutState()
       if (options?.navigateIfChanged) {
-        this.navigate(getGameEntryUrl(next))
+        this.navigate(this.getDefaultEntryUrl())
       }
     }
   }

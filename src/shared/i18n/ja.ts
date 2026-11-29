@@ -75,6 +75,12 @@ export const ja: TranslationSchema = {
       themeDark: 'ダーク',
       themeLight: 'ライト',
       languageLabel: '表示言語',
+      homeLabel: '起動時ページ',
+      homeTop: 'トップページ',
+      homeMypage: 'マイページ',
+      homeCustom: 'カスタム',
+      homeCustomPlaceholder: 'https://game.granbluefantasy.jp/#mypage',
+      homeCustomHint: 'GBF / Mobage のゲームドメイン配下の http(s) URL のみ使用できます。無効な URL はトップページにフォールバックします。',
     },
     window: {
       title: 'ウィンドウ',

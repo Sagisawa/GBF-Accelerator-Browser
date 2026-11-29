@@ -181,6 +181,7 @@ describe('AppSettingsManager', () => {
       autoCheckUpdates: false,
       ignoredUpdateVersion: 'v1.2.3',
       debugMode: false,
+      homePage: { mode: 'top', customUrl: '' },
     })
 
     expect(
@@ -205,6 +206,7 @@ describe('AppSettingsManager', () => {
       autoCheckUpdates: true,
       ignoredUpdateVersion: null,
       debugMode: false,
+      homePage: { mode: 'top', customUrl: '' },
     })
   })
 
@@ -221,6 +223,27 @@ describe('AppSettingsManager', () => {
     const reloaded = new AppSettingsManager({ userDataDir: dir })
     expect(reloaded.getSettings().debugMode).toBe(true)
     expect(reloaded.setDebugMode(false).debugMode).toBe(false)
+  })
+
+  it('sanitizes and persists the startup home page', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+    expect(mgr.getSettings().homePage).toEqual({ mode: 'top', customUrl: '' })
+
+    const mypage = mgr.setHomePage({ mode: 'mypage', customUrl: '' })
+    expect(mypage.homePage.mode).toBe('mypage')
+
+    const custom = mgr.setHomePage({
+      mode: 'custom',
+      customUrl: 'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+    })
+    expect(custom.homePage.customUrl).toBe('https://game.granbluefantasy.jp/#party/index/0/npc/0')
+
+    const invalid = mgr.setHomePage({ mode: 'custom', customUrl: 'https://example.com/' })
+    expect(invalid.homePage.customUrl).toBe('')
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().homePage.mode).toBe('custom')
   })
 
   it('defaults autoCheckUpdates to true and persists toggle and ignoredUpdateVersion', () => {
