@@ -1,0 +1,1711 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import type { Extension, Session } from 'electron'
+import { translate } from '@shared/i18n'
+import type { AppLanguage } from '@shared/types'
+import {
+  ALLOWED_USERSCRIPT_ORIGIN_PATTERNS,
+  EXCLUDED_USERSCRIPT_AUTH_PATTERNS,
+  type ImportUserscriptResult,
+  type UserscriptActionResult,
+  type UserscriptHostStatus,
+  type UserscriptItem,
+  type UserscriptMetadata,
+  type UserscriptRunAt,
+} from '@shared/userscripts'
+
+export const MAX_USERSCRIPT_BYTES = 10 * 1024 * 1024
+
+const GBF_SAMPLE_TARGETS: ReadonlyArray<{ pattern: (typeof ALLOWED_USERSCRIPT_ORIGIN_PATTERNS)[number]; sampleUrl: string }> = [
+  { pattern: 'https://game.granbluefantasy.jp/*', sampleUrl: 'https://game.granbluefantasy.jp/#mypage' },
+  { pattern: 'https://gbf.game.mbga.jp/*', sampleUrl: 'https://gbf.game.mbga.jp/#mypage' },
+  { pattern: 'https://steam.granbluefantasy.com/*', sampleUrl: 'https://steam.granbluefantasy.com/#mypage' },
+]
+
+interface PersistedUserscriptsConfig {
+  masterEnabled: boolean
+  scripts: UserscriptItem[]
+}
+
+function normalizeRunAt(raw: string | undefined): UserscriptRunAt {
+  const val = (raw ?? '').trim().toLowerCase()
+  if (val === 'document-start') return 'document-start'
+  if (val === 'document-body') return 'document-body'
+  if (val === 'document-idle') return 'document-idle'
+  return 'document-end'
+}
+
+function mapRunAtToMv3(runAt: UserscriptRunAt): 'document_start' | 'document_end' | 'document_idle' {
+  if (runAt === 'document-start' || runAt === 'document-body') return 'document_start'
+  if (runAt === 'document-idle') return 'document_idle'
+  return 'document_end'
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function matchesUserscriptPattern(rawPattern: string, targetUrl: string): boolean {
+  const pattern = rawPattern.trim()
+  if (!pattern) return false
+  if (pattern === '<all_urls>' || pattern === '*') return true
+
+  // Regex @include / @exclude form: /pattern/flags
+  if (pattern.length >= 2 && pattern.startsWith('/')) {
+    const lastSlash = pattern.lastIndexOf('/')
+    if (lastSlash > 0) {
+      const body = pattern.slice(1, lastSlash)
+      const flags = pattern.slice(lastSlash + 1)
+      try {
+        return new RegExp(body, flags).test(targetUrl)
+      } catch {
+        return false
+      }
+    }
+  }
+
+  // Standard Chrome match pattern: scheme://host/path
+  const matchScheme = /^(https?|wss?|\*):\/\/([^/]+)(\/.*)$/i.exec(pattern)
+  if (matchScheme) {
+    try {
+      const parsed = new URL(targetUrl)
+      const scheme = matchScheme[1].toLowerCase()
+      const hostPattern = matchScheme[2].toLowerCase()
+      const pathPattern = matchScheme[3]
+
+      const urlProtocol = parsed.protocol.replace(/:$/, '').toLowerCase()
+      if (scheme === '*') {
+        if (urlProtocol !== 'http' && urlProtocol !== 'https') return false
+      } else if (scheme !== urlProtocol) {
+        return false
+      }
+
+      const targetHost = parsed.hostname.toLowerCase()
+      if (hostPattern !== '*') {
+        if (hostPattern.startsWith('*.')) {
+          const suffix = hostPattern.slice(2)
+          if (targetHost !== suffix && !targetHost.endsWith(`.${suffix}`)) {
+            return false
+          }
+        } else if (targetHost !== hostPattern) {
+          return false
+        }
+      }
+
+      const fullPath = `${parsed.pathname}${parsed.search}${parsed.hash}`
+      const pathRegex = new RegExp(`^${pathPattern.split('*').map(escapeRegExp).join('.*')}$`)
+      return pathRegex.test(fullPath) || pathRegex.test(`${parsed.pathname}${parsed.search}`)
+    } catch {
+      return false
+    }
+  }
+
+  // Fallback glob matching for @include / @exclude
+  const globRegex = new RegExp(`^${pattern.split('*').map(escapeRegExp).join('.*')}$`, 'i')
+  return globRegex.test(targetUrl)
+}
+
+export function parseUserscriptMetadata(sourceText: string, fallbackName = 'Unnamed Script'): UserscriptMetadata {
+  const blockMatch = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/m.exec(sourceText)
+  const singles: Record<string, string> = {}
+  const multis: Record<string, string[]> = {
+    match: [],
+    include: [],
+    exclude: [],
+    grant: [],
+    connect: [],
+    require: [],
+  }
+
+  if (blockMatch) {
+    const lines = blockMatch[1].split(/\r?\n/)
+    for (const line of lines) {
+      const m = /^\s*\/\/\s*@([a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?)\s+(.*)$/.exec(line)
+      if (!m) continue
+      const key = m[1].toLowerCase()
+      const value = m[2].trim()
+      if (!value) continue
+
+      if (key in multis) {
+        if (!multis[key].includes(value)) {
+          multis[key].push(value)
+        }
+      } else if (!(key in singles)) {
+        singles[key] = value
+      }
+    }
+  }
+
+  const name = singles['name:zh-cn'] || singles['name:zh'] || singles.name || fallbackName
+  const version = singles.version || '0.0.0'
+  const description = singles['description:zh-cn'] || singles['description:zh'] || singles.description || ''
+  const author = singles.author || ''
+  const namespace = singles.namespace || ''
+  const grants = multis.grant.length > 0 ? multis.grant : ['none']
+
+  return {
+    name,
+    version,
+    description,
+    author,
+    namespace,
+    matches: multis.match,
+    includes: multis.include,
+    excludes: multis.exclude,
+    grants,
+    connects: multis.connect,
+    requires: multis.require,
+    runAt: normalizeRunAt(singles['run-at']),
+  }
+}
+
+export function resolveUserscriptGbfScope(meta: UserscriptMetadata): {
+  effectiveMatches: string[]
+  warnings: string[]
+} {
+  const positiveRules = [...meta.matches, ...meta.includes]
+  const effectiveMatches: string[] = []
+
+  for (const target of GBF_SAMPLE_TARGETS) {
+    const excluded = meta.excludes.some((pat) => matchesUserscriptPattern(pat, target.sampleUrl))
+    if (excluded) continue
+    const included = positiveRules.some((pat) => matchesUserscriptPattern(pat, target.sampleUrl))
+    if (included) {
+      effectiveMatches.push(target.pattern)
+    }
+  }
+
+  const warnings: string[] = []
+  const hasNonGbfMatch = positiveRules.some((pat) => {
+    const lower = pat.trim().toLowerCase()
+    return (
+      lower === '<all_urls>' ||
+      lower === '*' ||
+      (!lower.includes('granbluefantasy.jp') &&
+        !lower.includes('gbf.game.mbga.jp') &&
+        !lower.includes('steam.granbluefantasy.com'))
+    )
+  })
+  if (hasNonGbfMatch && effectiveMatches.length > 0) {
+    warnings.push('broadScopeRestricted')
+  }
+  if (meta.requires.length > 0) {
+    warnings.push('remoteRequireIgnored')
+  }
+  if (meta.connects.some((c) => c.trim() === '*')) {
+    warnings.push('broadConnect')
+  }
+  const usesXhr = meta.grants.some(
+    (g) => g === 'GM_xmlhttpRequest' || g === 'GM.xmlHttpRequest',
+  )
+  if (usesXhr && meta.connects.length === 0) {
+    warnings.push('noConnectWhitelist')
+  }
+
+  return { effectiveMatches, warnings }
+}
+
+function buildConnectHostPermissions(scripts: UserscriptItem[]): string[] {
+  const hosts = new Set<string>([...ALLOWED_USERSCRIPT_ORIGIN_PATTERNS, 'http://127.0.0.1/*'])
+  let usesAnyXhr = false
+  let allowAllHttp = false
+
+  for (const item of scripts) {
+    if (!item.enabled) continue
+    const usesXhr = item.meta.grants.some(
+      (g) => g === 'GM_xmlhttpRequest' || g === 'GM.xmlHttpRequest',
+    )
+    if (!usesXhr) continue
+    usesAnyXhr = true
+
+    for (const rawConnect of item.meta.connects) {
+      const c = rawConnect.trim().toLowerCase()
+      if (!c || c === 'localhost' || c === '127.0.0.1' || c === '::1') continue
+      if (c === '*') {
+        allowAllHttp = true
+        continue
+      }
+      if (/^[a-z0-9.-]+$/i.test(c)) {
+        hosts.add(`https://${c}/*`)
+        hosts.add(`https://*.${c.replace(/^\*\./, '')}/*`)
+      }
+    }
+  }
+
+  if (usesAnyXhr) {
+    hosts.add('https://*/*')
+  }
+  if (allowAllHttp) {
+    hosts.add('http://*/*')
+  }
+  return Array.from(hosts)
+}
+
+function buildBackgroundScript(relayPort: number, relayToken: string): string {
+  return `(() => {
+  const STORAGE_PREFIX = 'us_gm:';
+  const RELAY_PORT = ${relayPort};
+  const RELAY_TOKEN = ${JSON.stringify(relayToken)};
+  const BLOCKED_HOST_RE = /^(localhost|127\\.\\d+\\.\\d+\\.\\d+|0\\.0\\.0\\.0|\\[::1\\]|::1)$/i;
+
+  function isSafeExternalHttpUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return false;
+      }
+      if (BLOCKED_HOST_RE.test(parsed.hostname)) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  const activeControllers = new Map();
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || typeof message !== 'object') return false;
+
+    if (message.type === 'gm.storage.getAll') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        sendResponse({ ok: true, data: res[key] && typeof res[key] === 'object' ? res[key] : {} });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.storage.set') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
+        current[String(message.name)] = message.value;
+        chrome.storage.local.set({ [key]: current }, () => {
+          sendResponse({ ok: !chrome.runtime.lastError });
+        });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.storage.delete') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
+        delete current[String(message.name)];
+        chrome.storage.local.set({ [key]: current }, () => {
+          sendResponse({ ok: !chrome.runtime.lastError });
+        });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.xhr.abort') {
+      const ctrl = activeControllers.get(String(message.reqId || ''));
+      if (ctrl) {
+        activeControllers.delete(String(message.reqId || ''));
+        try { ctrl.abort(); } catch {}
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'gm.xhr') {
+      const details = message.details || {};
+      const reqId = String(message.reqId || '');
+      if (!isSafeExternalHttpUrl(details.url)) {
+        sendResponse({ ok: false, error: 'Blocked or unsupported URL' });
+        return false;
+      }
+
+      const controller = new AbortController();
+      if (reqId) activeControllers.set(reqId, controller);
+
+      let timeoutId = null;
+      const timeoutMs = typeof details.timeout === 'number' && details.timeout > 0 ? details.timeout : 0;
+      let timedOut = false;
+      if (timeoutMs > 0) {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          try { controller.abort(); } catch {}
+        }, timeoutMs);
+      }
+
+      if (RELAY_PORT > 0 && RELAY_TOKEN) {
+        fetch('http://127.0.0.1:' + RELAY_PORT + '/fetch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Userscript-Token': RELAY_TOKEN,
+          },
+          body: JSON.stringify({
+            url: details.url,
+            method: details.method,
+            headers: details.headers,
+            data: details.data,
+            timeout: details.timeout,
+            responseType: details.responseType,
+            anonymous: Boolean(details.anonymous),
+          }),
+          signal: controller.signal,
+        })
+          .then(async (resp) => {
+            const payload = await resp.json();
+            if (!payload || !payload.ok) {
+              sendResponse({
+                ok: false,
+                timedOut: Boolean(payload && payload.timedOut) || timedOut,
+                error: (payload && payload.error) || ('Relay HTTP ' + resp.status),
+              });
+              return;
+            }
+            sendResponse({ ok: true, result: payload.result });
+          })
+          .catch((err) => {
+            sendResponse({
+              ok: false,
+              timedOut,
+              error: err && err.message ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            if (timeoutId) clearTimeout(timeoutId);
+            if (reqId) activeControllers.delete(reqId);
+          });
+        return true;
+      }
+
+      const init = {
+        method: typeof details.method === 'string' && details.method ? details.method.toUpperCase() : 'GET',
+        signal: controller.signal,
+        credentials: details.anonymous ? 'omit' : 'include',
+      };
+      if (details.headers && typeof details.headers === 'object') {
+        init.headers = details.headers;
+      }
+      if (details.data !== undefined && details.data !== null && init.method !== 'GET' && init.method !== 'HEAD') {
+        init.body = String(details.data);
+      }
+
+      fetch(details.url, init)
+        .then(async (resp) => {
+          const headerLines = [];
+          resp.headers.forEach((value, name) => {
+            headerLines.push(name + ': ' + value);
+          });
+          const responseHeaders = headerLines.join('\\r\\n');
+          const responseType = typeof details.responseType === 'string' ? details.responseType.toLowerCase() : 'text';
+
+          let responseText = '';
+          let responseBase64 = null;
+          if (responseType === 'arraybuffer' || responseType === 'blob') {
+            const buf = await resp.arrayBuffer();
+            responseBase64 = arrayBufferToBase64(buf);
+          } else {
+            responseText = await resp.text();
+          }
+
+          sendResponse({
+            ok: true,
+            result: {
+              finalUrl: resp.url || details.url,
+              status: resp.status,
+              statusText: resp.statusText || '',
+              responseHeaders,
+              responseText,
+              responseBase64,
+              mimeType: resp.headers.get('content-type') || '',
+              responseType,
+            },
+          });
+        })
+        .catch((err) => {
+          sendResponse({
+            ok: false,
+            timedOut,
+            error: err && err.message ? err.message : String(err),
+          });
+        })
+        .finally(() => {
+          if (timeoutId) clearTimeout(timeoutId);
+          if (reqId) activeControllers.delete(reqId);
+        });
+
+      return true;
+    }
+
+    return false;
+  });
+})();
+`
+}
+
+function buildIsolatedBridgeScript(reqEvent: string, resEvent: string): string {
+  return `(() => {
+  const REQ_EVENT = ${JSON.stringify(reqEvent)};
+  const RES_EVENT = ${JSON.stringify(resEvent)};
+
+  window.addEventListener(REQ_EVENT, (event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+    let payload;
+    try {
+      payload = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
+    if (!payload || typeof payload !== 'object' || typeof payload.rpcId !== 'string') return;
+
+    chrome.runtime.sendMessage(payload.message, (response) => {
+      const err = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
+      const reply = {
+        rpcId: payload.rpcId,
+        response: err ? { ok: false, error: err } : (response || { ok: false, error: 'Empty response' }),
+      };
+      window.dispatchEvent(new CustomEvent(RES_EVENT, { detail: JSON.stringify(reply) }));
+    });
+  });
+})();
+`
+}
+
+function buildUserscriptRunner(params: {
+  item: UserscriptItem
+  sourceText: string
+  reqEvent: string
+  resEvent: string
+}): string {
+  const { item, sourceText, reqEvent, resEvent } = params
+  const scriptIdJson = JSON.stringify(item.id)
+  const metaJson = JSON.stringify({
+    name: item.meta.name,
+    version: item.meta.version,
+    description: item.meta.description,
+    author: item.meta.author,
+    namespace: item.meta.namespace,
+    matches: item.meta.matches,
+    includes: item.meta.includes,
+    excludes: item.meta.excludes,
+    grants: item.meta.grants,
+    connects: item.meta.connects,
+    'run-at': item.meta.runAt,
+  })
+
+  return `(() => {
+  const SCRIPT_ID = ${scriptIdJson};
+  const REQ_EVENT = ${JSON.stringify(reqEvent)};
+  const RES_EVENT = ${JSON.stringify(resEvent)};
+  const STORAGE_KEY = '__gbf_us_gm_' + SCRIPT_ID;
+  const SCRIPT_META = ${metaJson};
+
+  const pendingRpcs = new Map();
+  let rpcCounter = 0;
+
+  window.addEventListener(RES_EVENT, (event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+    let reply;
+    try {
+      reply = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
+    if (!reply || typeof reply.rpcId !== 'string') return;
+    const resolve = pendingRpcs.get(reply.rpcId);
+    if (resolve) {
+      pendingRpcs.delete(reply.rpcId);
+      resolve(reply.response);
+    }
+  });
+
+  function sendBridgeRpc(message) {
+    return new Promise((resolve) => {
+      rpcCounter += 1;
+      const rpcId = SCRIPT_ID + ':' + rpcCounter;
+      pendingRpcs.set(rpcId, resolve);
+      window.dispatchEvent(new CustomEvent(REQ_EVENT, {
+        detail: JSON.stringify({ rpcId, message }),
+      }));
+    });
+  }
+
+  let memStore = {};
+  try {
+    const cached = window.localStorage.getItem(STORAGE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memStore = parsed;
+      }
+    }
+  } catch {}
+
+  const valueListeners = new Map();
+  let listenerSeq = 0;
+
+  function persistLocalCache() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memStore));
+    } catch {}
+  }
+
+  function notifyValueListeners(name, oldValue, newValue, remote) {
+    for (const entry of valueListeners.values()) {
+      if (entry.name === name) {
+        try {
+          entry.cb(name, oldValue, newValue, remote);
+        } catch (err) {
+          console.error('[Userscript:' + SCRIPT_META.name + ']', err);
+        }
+      }
+    }
+  }
+
+  void sendBridgeRpc({ type: 'gm.storage.getAll', scriptId: SCRIPT_ID }).then((res) => {
+    if (!res || !res.ok || !res.data || typeof res.data !== 'object') return;
+    let changed = false;
+    for (const [k, v] of Object.entries(res.data)) {
+      if (!(k in memStore)) {
+        memStore[k] = v;
+        changed = true;
+      }
+    }
+    if (changed) persistLocalCache();
+  });
+
+  function GM_getValue(name, defaultValue) {
+    const key = String(name);
+    return Object.prototype.hasOwnProperty.call(memStore, key) ? memStore[key] : defaultValue;
+  }
+
+  function GM_setValue(name, value) {
+    const key = String(name);
+    const prev = memStore[key];
+    memStore[key] = value;
+    persistLocalCache();
+    notifyValueListeners(key, prev, value, false);
+    void sendBridgeRpc({ type: 'gm.storage.set', scriptId: SCRIPT_ID, name: key, value });
+  }
+
+  function GM_deleteValue(name) {
+    const key = String(name);
+    const prev = memStore[key];
+    delete memStore[key];
+    persistLocalCache();
+    notifyValueListeners(key, prev, undefined, false);
+    void sendBridgeRpc({ type: 'gm.storage.delete', scriptId: SCRIPT_ID, name: key });
+  }
+
+  function GM_listValues() {
+    return Object.keys(memStore);
+  }
+
+  function GM_addValueChangeListener(name, cb) {
+    if (typeof cb !== 'function') return 0;
+    listenerSeq += 1;
+    valueListeners.set(listenerSeq, { name: String(name), cb });
+    return listenerSeq;
+  }
+
+  function GM_removeValueChangeListener(id) {
+    valueListeners.delete(id);
+  }
+
+  function GM_addStyle(css) {
+    const style = document.createElement('style');
+    style.textContent = String(css || '');
+    const target = document.head || document.documentElement;
+    if (target) target.appendChild(style);
+    return style;
+  }
+
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  let xhrSeq = 0;
+  function GM_xmlhttpRequest(details) {
+    const opts = details && typeof details === 'object' ? details : {};
+    xhrSeq += 1;
+    const reqId = SCRIPT_ID + ':xhr:' + xhrSeq;
+    let aborted = false;
+
+    const serializedData =
+      typeof opts.data === 'string'
+        ? opts.data
+        : typeof URLSearchParams !== 'undefined' && opts.data instanceof URLSearchParams
+          ? opts.data.toString()
+          : undefined
+
+    const cleanDetails = {
+      url: opts.url,
+      method: opts.method,
+      headers: opts.headers,
+      data: serializedData,
+      timeout: opts.timeout,
+      responseType: opts.responseType,
+      anonymous: Boolean(opts.anonymous),
+    };
+
+    const promise = sendBridgeRpc({ type: 'gm.xhr', reqId, details: cleanDetails }).then((res) => {
+      if (aborted) return;
+      if (!res || !res.ok || !res.result) {
+        const errPayload = {
+          readyState: 4,
+          status: 0,
+          statusText: '',
+          responseHeaders: '',
+          responseText: '',
+          response: null,
+          error: (res && res.error) || 'Request failed',
+          context: opts.context,
+        };
+        if (res && res.timedOut && typeof opts.ontimeout === 'function') {
+          opts.ontimeout(errPayload);
+        } else if (typeof opts.onerror === 'function') {
+          opts.onerror(errPayload);
+        }
+        if (typeof opts.onloadend === 'function') opts.onloadend(errPayload);
+        return errPayload;
+      }
+
+      const r = res.result;
+      let parsedResponse = r.responseText;
+      if (r.responseType === 'json') {
+        try {
+          parsedResponse = JSON.parse(r.responseText);
+        } catch {
+          parsedResponse = null;
+        }
+      } else if (r.responseType === 'arraybuffer' && r.responseBase64) {
+        parsedResponse = base64ToUint8Array(r.responseBase64).buffer;
+      } else if (r.responseType === 'blob' && r.responseBase64) {
+        parsedResponse = new Blob([base64ToUint8Array(r.responseBase64)], {
+          type: r.mimeType || 'application/octet-stream',
+        });
+      }
+
+      const okPayload = {
+        readyState: 4,
+        finalUrl: r.finalUrl,
+        status: r.status,
+        statusText: r.statusText,
+        responseHeaders: r.responseHeaders,
+        responseText: r.responseText || '',
+        response: parsedResponse,
+        context: opts.context,
+      };
+      if (typeof opts.onreadystatechange === 'function') opts.onreadystatechange(okPayload);
+      if (typeof opts.onload === 'function') opts.onload(okPayload);
+      if (typeof opts.onloadend === 'function') opts.onloadend(okPayload);
+      return okPayload;
+    });
+
+    return {
+      abort: () => {
+        aborted = true;
+        void sendBridgeRpc({ type: 'gm.xhr.abort', reqId });
+      },
+      then: promise.then.bind(promise),
+      catch: promise.catch.bind(promise),
+    };
+  }
+
+  function GM_openInTab(url) {
+    if (typeof url === 'string' && /^https?:/i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  function GM_setClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(String(text ?? '')).catch(() => {});
+    }
+  }
+
+  function GM_registerMenuCommand() { return 0; }
+  function GM_unregisterMenuCommand() {}
+  function GM_notification() {}
+  function GM_log(...args) { console.log('[Userscript:' + SCRIPT_META.name + ']', ...args); }
+
+  const GM_info = {
+    script: SCRIPT_META,
+    scriptHandler: 'GBF-Accelerator-Experimental',
+    version: '1.0.0',
+  };
+
+  const GM = {
+    info: GM_info,
+    getValue: async (k, d) => GM_getValue(k, d),
+    setValue: async (k, v) => GM_setValue(k, v),
+    deleteValue: async (k) => GM_deleteValue(k),
+    listValues: async () => GM_listValues(),
+    addStyle: async (css) => GM_addStyle(css),
+    xmlHttpRequest: (details) => GM_xmlhttpRequest(details),
+    openInTab: (url) => GM_openInTab(url),
+    setClipboard: async (text) => GM_setClipboard(text),
+    registerMenuCommand: async () => 0,
+    notification: async () => {},
+  };
+
+  const unsafeWindow = window;
+  const nativeFetch = window.fetch.bind(window);
+
+  function isGbfGameOrAuthHost(rawHost) {
+    const h = String(rawHost || '').toLowerCase();
+    return (
+      h === 'granbluefantasy.jp' ||
+      h.endsWith('.granbluefantasy.jp') ||
+      h === 'granbluefantasy.com' ||
+      h.endsWith('.granbluefantasy.com') ||
+      h === 'gbf.game.mbga.jp' ||
+      h === 'mobage.jp' ||
+      h.endsWith('.mobage.jp') ||
+      h === 'mbga.jp' ||
+      h.endsWith('.mbga.jp') ||
+      h.endsWith('.akamaized.net')
+    );
+  }
+
+  function userscriptFetch(input, init) {
+    try {
+      const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+      if (rawUrl) {
+        const resolved = new URL(rawUrl, window.location.href);
+        if (
+          (resolved.protocol === 'https:' || resolved.protocol === 'http:') &&
+          !isGbfGameOrAuthHost(resolved.hostname)
+        ) {
+          const opts = init && typeof init === 'object' ? init : {};
+          const reqHeaders = {};
+          if (opts.headers) {
+            if (typeof Headers !== 'undefined' && opts.headers instanceof Headers) {
+              opts.headers.forEach((v, k) => { reqHeaders[k] = v; });
+            } else if (Array.isArray(opts.headers)) {
+              for (const pair of opts.headers) {
+                if (Array.isArray(pair) && pair.length >= 2) reqHeaders[String(pair[0])] = String(pair[1]);
+              }
+            } else if (typeof opts.headers === 'object') {
+              for (const [k, v] of Object.entries(opts.headers)) {
+                reqHeaders[k] = String(v);
+              }
+            }
+          }
+          xhrSeq += 1;
+          const reqId = SCRIPT_ID + ':fetch:' + xhrSeq;
+          const bodyData =
+            typeof opts.body === 'string'
+              ? opts.body
+              : typeof URLSearchParams !== 'undefined' && opts.body instanceof URLSearchParams
+                ? opts.body.toString()
+                : undefined;
+
+          return sendBridgeRpc({
+            type: 'gm.xhr',
+            reqId,
+            details: {
+              url: resolved.toString(),
+              method: opts.method || (input && input.method) || 'GET',
+              headers: reqHeaders,
+              data: bodyData,
+              timeout: 20000,
+              responseType: 'arraybuffer',
+              anonymous: opts.credentials === 'omit',
+            },
+          }).then((res) => {
+            if (!res || !res.ok || !res.result) {
+              throw new TypeError((res && res.error) || 'Failed to fetch');
+            }
+            const r = res.result;
+            const respHeaders = new Headers();
+            if (Array.isArray(r.responseHeadersArray)) {
+              for (const pair of r.responseHeadersArray) {
+                if (Array.isArray(pair) && pair.length >= 2) {
+                  try { respHeaders.append(pair[0], pair[1]); } catch {}
+                }
+              }
+            } else if (typeof r.responseHeaders === 'string' && r.responseHeaders) {
+              for (const line of r.responseHeaders.split(/\\r?\\n/)) {
+                const idx = line.indexOf(':');
+                if (idx > 0) {
+                  try { respHeaders.append(line.slice(0, idx).trim(), line.slice(idx + 1).trim()); } catch {}
+                }
+              }
+            }
+            const bytes = r.responseBase64 ? base64ToUint8Array(r.responseBase64) : new TextEncoder().encode(r.responseText || '');
+            return new Response(bytes, {
+              status: r.status || 200,
+              statusText: r.statusText || '',
+              headers: respHeaders,
+            });
+          });
+        }
+      }
+    } catch {}
+    return nativeFetch(input, init);
+  }
+
+  function runUserScriptBody() {
+    try {
+      (function (
+        window,
+        unsafeWindow,
+        fetch,
+        GM,
+        GM_info,
+        GM_addStyle,
+        GM_getValue,
+        GM_setValue,
+        GM_deleteValue,
+        GM_listValues,
+        GM_addValueChangeListener,
+        GM_removeValueChangeListener,
+        GM_xmlhttpRequest,
+        GM_openInTab,
+        GM_setClipboard,
+        GM_registerMenuCommand,
+        GM_unregisterMenuCommand,
+        GM_notification,
+        GM_log,
+      ) {
+${sourceText}
+      }).call(
+        window,
+        window,
+        unsafeWindow,
+        userscriptFetch,
+        GM,
+        GM_info,
+        GM_addStyle,
+        GM_getValue,
+        GM_setValue,
+        GM_deleteValue,
+        GM_listValues,
+        GM_addValueChangeListener,
+        GM_removeValueChangeListener,
+        GM_xmlhttpRequest,
+        GM_openInTab,
+        GM_setClipboard,
+        GM_registerMenuCommand,
+        GM_unregisterMenuCommand,
+        GM_notification,
+        GM_log,
+      );
+    } catch (err) {
+      console.error('[ExperimentalUserscript:' + SCRIPT_META.name + '] Runtime error:', err);
+    }
+  }
+
+  if (SCRIPT_META['run-at'] === 'document-body' && !document.body) {
+    let executed = false;
+    const triggerOnce = () => {
+      if (executed) return;
+      executed = true;
+      observer.disconnect();
+      document.removeEventListener('DOMContentLoaded', triggerOnce);
+      runUserScriptBody();
+    };
+    const observer = new MutationObserver(() => {
+      if (document.body) triggerOnce();
+    });
+    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', triggerOnce, { once: true });
+  } else {
+    runUserScriptBody();
+  }
+})();
+//# sourceURL=userscript://${encodeURIComponent(item.fileName)}
+`
+}
+
+const BLOCKED_REMOTE_HOST_RE = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1)$/i
+const REMOTE_FETCH_TIMEOUT_MS = 30_000
+
+function getElectronNetFetch(): ((url: string, init?: RequestInit) => Promise<Response>) | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as {
+      net?: { fetch?: (url: string, init?: RequestInit) => Promise<Response> }
+    }
+    return typeof electron?.net?.fetch === 'function' ? electron.net.fetch.bind(electron.net) : null
+  } catch {
+    return null
+  }
+}
+
+export function sanitizeUserscriptSourceUrl(rawUrl: string): string | null {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed || trimmed.length > 2048) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:') return null
+    if (BLOCKED_REMOTE_HOST_RE.test(parsed.hostname)) return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+export class UserscriptHost {
+  private readonly configPath: string
+  private readonly scriptsDir: string
+  private readonly stagedDir: string
+  private readonly customFetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  private gameSession: Session | null = null
+  private loadedExtension: Extension | null = null
+  private relayServer: http.Server | null = null
+  private relayPort = 0
+  private readonly relayToken = crypto.randomBytes(24).toString('hex')
+  private getLanguage: () => AppLanguage
+  private config: PersistedUserscriptsConfig = { masterEnabled: false, scripts: [] }
+  private status: UserscriptHostStatus = {
+    masterEnabled: false,
+    loaded: false,
+    extensionId: null,
+    scripts: [],
+    error: null,
+  }
+  private onStatusChange?: (status: UserscriptHostStatus) => void
+
+  constructor(options: {
+    userDataDir: string
+    getLanguage?: () => AppLanguage
+    fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  }) {
+    this.configPath = path.join(options.userDataDir, 'userscripts-host.json')
+    this.scriptsDir = path.join(options.userDataDir, 'userscripts')
+    this.stagedDir = path.join(options.userDataDir, 'userscripts-staged')
+    this.customFetchFn = options.fetchFn
+    this.getLanguage = options.getLanguage ?? (() => 'zh')
+    this.loadConfig()
+  }
+
+  setGetLanguage(cb: () => AppLanguage): void {
+    this.getLanguage = cb
+  }
+
+  setOnStatusChange(cb: (status: UserscriptHostStatus) => void): void {
+    this.onStatusChange = cb
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.getLanguage(), key, params)
+  }
+
+  getStatus(): UserscriptHostStatus {
+    return {
+      ...this.status,
+      scripts: this.status.scripts.map((s) => ({
+        ...s,
+        meta: { ...s.meta },
+        effectiveMatches: [...s.effectiveMatches],
+        warnings: [...s.warnings],
+      })),
+    }
+  }
+
+  private loadConfig(): void {
+    try {
+      if (!fs.existsSync(this.configPath)) return
+      const raw = JSON.parse(fs.readFileSync(this.configPath, 'utf8')) as Partial<PersistedUserscriptsConfig>
+      this.config = {
+        masterEnabled: Boolean(raw.masterEnabled),
+        scripts: Array.isArray(raw.scripts)
+          ? raw.scripts.filter((item): item is UserscriptItem => Boolean(item && typeof item.id === 'string'))
+          : [],
+      }
+      this.status = {
+        masterEnabled: this.config.masterEnabled,
+        loaded: false,
+        extensionId: null,
+        scripts: this.config.scripts,
+        error: null,
+      }
+    } catch {
+      this.config = { masterEnabled: false, scripts: [] }
+    }
+  }
+
+  private saveConfig(): void {
+    fs.mkdirSync(path.dirname(this.configPath), { recursive: true })
+    fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf8')
+  }
+
+  private emitStatus(error: string | null = this.status.error): UserscriptHostStatus {
+    this.status = {
+      masterEnabled: this.config.masterEnabled,
+      loaded: Boolean(this.loadedExtension),
+      extensionId: this.loadedExtension?.id ?? null,
+      scripts: this.config.scripts,
+      error,
+    }
+    const snap = this.getStatus()
+    this.onStatusChange?.(snap)
+    return snap
+  }
+
+  async init(gameSession: Session): Promise<UserscriptHostStatus> {
+    this.gameSession = gameSession
+    return this.syncExtension()
+  }
+
+  async setMasterEnabled(enabled: boolean): Promise<UserscriptActionResult> {
+    this.config.masterEnabled = Boolean(enabled)
+    this.saveConfig()
+    const status = await this.syncExtension()
+    return {
+      ok: !status.error,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  private async fetchTextWithTimeout(
+    fetcher: (url: string, init?: RequestInit) => Promise<Response>,
+    url: string,
+  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; error: string }> {
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, REMOTE_FETCH_TIMEOUT_MS)
+
+    try {
+      const resp = await fetcher(url, {
+        method: 'GET',
+        signal: controller.signal,
+      })
+      if (!resp.ok) {
+        return {
+          ok: false,
+          error: this.t('settings.userscripts.errDownloadFailed', {
+            detail: `HTTP ${resp.status}`,
+          }),
+        }
+      }
+      const lenHeader = Number(resp.headers?.get?.('content-length') ?? 0)
+      if (Number.isFinite(lenHeader) && lenHeader > MAX_USERSCRIPT_BYTES) {
+        return { ok: false, error: this.t('settings.userscripts.errFileTooLarge') }
+      }
+      const contentType = String(resp.headers?.get?.('content-type') ?? '').toLowerCase()
+      const text = await resp.text()
+      return { ok: true, status: resp.status, contentType, text }
+    } catch (err) {
+      if (timedOut) {
+        return {
+          ok: false,
+          error: this.t('settings.userscripts.errDownloadFailed', { detail: 'Timeout (30s)' }),
+        }
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        error: this.t('settings.userscripts.errDownloadFailed', { detail: msg }),
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async fetchRemoteScript(
+    url: string,
+  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; error: string }> {
+    if (this.customFetchFn) {
+      return this.fetchTextWithTimeout(this.customFetchFn, url)
+    }
+
+    const candidates: Array<(u: string, init?: RequestInit) => Promise<Response>> = []
+    const electronNetFetch = getElectronNetFetch()
+    if (electronNetFetch) {
+      candidates.push(electronNetFetch)
+    }
+    if (this.gameSession && typeof this.gameSession.fetch === 'function') {
+      candidates.push((u, init) => this.gameSession!.fetch(u, init as never) as unknown as Promise<Response>)
+    }
+    if (candidates.length === 0) {
+      candidates.push((u, init) => fetch(u, init))
+    }
+
+    let lastError = 'Network request failed'
+    for (const candidate of candidates) {
+      const res = await this.fetchTextWithTimeout(candidate, url)
+      if (res.ok) return res
+      lastError = res.error
+    }
+    return { ok: false, error: lastError }
+  }
+
+  private async importSourceText(params: {
+    sourceText: string
+    fileName: string
+    sourcePath: string | null
+    sourceUrl: string | null
+  }): Promise<ImportUserscriptResult> {
+    const { sourceText, fileName, sourcePath, sourceUrl } = params
+    const sizeBytes = Buffer.byteLength(sourceText, 'utf8')
+    if (sizeBytes <= 0) {
+      return { ok: false, status: this.getStatus(), error: this.t('settings.userscripts.errEmptyFile') }
+    }
+    if (sizeBytes > MAX_USERSCRIPT_BYTES) {
+      return { ok: false, status: this.getStatus(), error: this.t('settings.userscripts.errFileTooLarge') }
+    }
+
+    const meta = parseUserscriptMetadata(sourceText, fileName.replace(/\.user\.js$/i, ''))
+    const { effectiveMatches, warnings } = resolveUserscriptGbfScope(meta)
+    if (effectiveMatches.length === 0) {
+      return { ok: false, status: this.getStatus(), error: this.t('settings.userscripts.errNotTargetGbf') }
+    }
+
+    const existing = this.config.scripts.find(
+      (s) =>
+        (sourcePath && s.sourcePath && path.resolve(s.sourcePath) === path.resolve(sourcePath)) ||
+        (sourceUrl && s.sourceUrl && s.sourceUrl === sourceUrl),
+    )
+    const id = existing?.id ?? crypto.randomBytes(8).toString('hex')
+    fs.mkdirSync(this.scriptsDir, { recursive: true })
+    fs.writeFileSync(path.join(this.scriptsDir, `${id}.user.js`), sourceText, 'utf8')
+
+    const item: UserscriptItem = {
+      id,
+      fileName,
+      sourcePath: sourcePath ? path.resolve(sourcePath) : null,
+      sourceUrl,
+      enabled: existing ? existing.enabled : true,
+      meta,
+      effectiveMatches,
+      warnings,
+      sizeBytes,
+      updatedAt: Date.now(),
+    }
+
+    if (existing) {
+      this.config.scripts = this.config.scripts.map((s) => (s.id === id ? item : s))
+    } else {
+      this.config.scripts = [...this.config.scripts, item]
+    }
+    this.saveConfig()
+
+    const status = await this.syncExtension()
+    return {
+      ok: !status.error,
+      item,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  async importFile(filePath: string): Promise<ImportUserscriptResult> {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) {
+        const err = this.t('settings.userscripts.errFileNotFound')
+        return { ok: false, status: this.getStatus(), error: err }
+      }
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size <= 0) {
+        const err = this.t('settings.userscripts.errEmptyFile')
+        return { ok: false, status: this.getStatus(), error: err }
+      }
+      if (stat.size > MAX_USERSCRIPT_BYTES) {
+        const err = this.t('settings.userscripts.errFileTooLarge')
+        return { ok: false, status: this.getStatus(), error: err }
+      }
+
+      const sourceText = fs.readFileSync(filePath, 'utf8')
+      return this.importSourceText({
+        sourceText,
+        fileName: path.basename(filePath),
+        sourcePath: path.resolve(filePath),
+        sourceUrl: null,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { ok: false, status: this.getStatus(), error: msg }
+    }
+  }
+
+  async importUrl(rawUrl: string): Promise<ImportUserscriptResult> {
+    const normalizedUrl = sanitizeUserscriptSourceUrl(rawUrl)
+    if (!normalizedUrl) {
+      return {
+        ok: false,
+        status: this.getStatus(),
+        error: this.t('settings.userscripts.errInvalidUrl'),
+      }
+    }
+
+    try {
+      const fetched = await this.fetchRemoteScript(normalizedUrl)
+      if (!fetched.ok) {
+        return {
+          ok: false,
+          status: this.getStatus(),
+          error: fetched.error,
+        }
+      }
+
+      const contentType = fetched.contentType
+      const sourceText = fetched.text
+      const headSnippet = sourceText.trimStart().slice(0, 64).toLowerCase()
+      if (
+        contentType.includes('text/html') ||
+        headSnippet.startsWith('<!doctype html') ||
+        headSnippet.startsWith('<html')
+      ) {
+        return {
+          ok: false,
+          status: this.getStatus(),
+          error: this.t('settings.userscripts.errNotScriptContent'),
+        }
+      }
+
+      const parsedPathName = path.posix.basename(new URL(normalizedUrl).pathname || '')
+      const fileName =
+        parsedPathName && parsedPathName !== '/'
+          ? parsedPathName
+          : 'remote.user.js'
+
+      return this.importSourceText({
+        sourceText,
+        fileName,
+        sourcePath: null,
+        sourceUrl: normalizedUrl,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        status: this.getStatus(),
+        error: this.t('settings.userscripts.errDownloadFailed', { detail: msg }),
+      }
+    }
+  }
+
+  async setScriptEnabled(scriptId: string, enabled: boolean): Promise<UserscriptActionResult> {
+    const found = this.config.scripts.find((s) => s.id === scriptId)
+    if (!found) {
+      return { ok: false, status: this.getStatus(), error: 'Script not found' }
+    }
+    this.config.scripts = this.config.scripts.map((s) =>
+      s.id === scriptId ? { ...s, enabled: Boolean(enabled) } : s,
+    )
+    this.saveConfig()
+    const status = await this.syncExtension()
+    return {
+      ok: !status.error,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  async reloadScriptFromSource(scriptId: string): Promise<UserscriptActionResult> {
+    const found = this.config.scripts.find((s) => s.id === scriptId)
+    if (!found || (!found.sourcePath && !found.sourceUrl)) {
+      return {
+        ok: false,
+        status: this.getStatus(),
+        error: this.t('settings.userscripts.errSourceMissing'),
+      }
+    }
+    const res = found.sourcePath
+      ? await this.importFile(found.sourcePath)
+      : await this.importUrl(found.sourceUrl!)
+    return {
+      ok: res.ok,
+      status: res.status,
+      ...(res.error ? { error: res.error } : {}),
+    }
+  }
+
+  async removeScript(scriptId: string): Promise<UserscriptActionResult> {
+    this.config.scripts = this.config.scripts.filter((s) => s.id !== scriptId)
+    this.saveConfig()
+    try {
+      fs.rmSync(path.join(this.scriptsDir, `${scriptId}.user.js`), { force: true })
+    } catch {
+      // Ignore cleanup errors
+    }
+    const status = await this.syncExtension()
+    return {
+      ok: !status.error,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  async resetConfig(): Promise<UserscriptHostStatus> {
+    this.unloadExtension()
+    this.stopRelayServer()
+    this.cleanStagedDir()
+    try {
+      fs.rmSync(this.scriptsDir, { recursive: true, force: true })
+      fs.rmSync(this.configPath, { force: true })
+    } catch {
+      // Ignore cleanup errors
+    }
+    this.config = { masterEnabled: false, scripts: [] }
+    return this.emitStatus(null)
+  }
+
+  dispose(): void {
+    this.unloadExtension()
+    this.stopRelayServer()
+    this.gameSession = null
+  }
+
+  getRelayInfo(): { port: number; token: string } {
+    return { port: this.relayPort, token: this.relayToken }
+  }
+
+  private async ensureRelayServer(): Promise<number> {
+    if (this.relayServer && this.relayPort > 0) {
+      return this.relayPort
+    }
+    const server = http.createServer((req, res) => {
+      void this.handleRelayRequest(req, res)
+    })
+    server.unref()
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', reject)
+        resolve()
+      })
+    })
+    this.relayServer = server
+    this.relayPort = (server.address() as AddressInfo).port
+    return this.relayPort
+  }
+
+  private stopRelayServer(): void {
+    const srv = this.relayServer
+    this.relayServer = null
+    this.relayPort = 0
+    if (srv) {
+      try {
+        srv.closeAllConnections?.()
+        srv.close()
+      } catch {
+        // Ignore close error
+      }
+    }
+  }
+
+  private verifyRelayToken(headerVal: string | string[] | undefined): boolean {
+    const provided = Array.isArray(headerVal) ? headerVal[0] : headerVal
+    if (typeof provided !== 'string' || !provided) return false
+    const a = Buffer.from(provided, 'utf8')
+    const b = Buffer.from(this.relayToken, 'utf8')
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
+  }
+
+  private async handleRelayRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const writeJson = (statusCode: number, body: unknown) => {
+      if (res.writableEnded) return
+      res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(body))
+    }
+
+    if (req.method !== 'POST' || req.url !== '/fetch') {
+      writeJson(404, { ok: false, error: 'Not found' })
+      return
+    }
+    if (!this.verifyRelayToken(req.headers['x-userscript-token'])) {
+      writeJson(401, { ok: false, error: 'Unauthorized' })
+      return
+    }
+
+    const chunks: Buffer[] = []
+    let totalBytes = 0
+    const MAX_REQ_BYTES = 2 * 1024 * 1024
+    try {
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        totalBytes += buf.length
+        if (totalBytes > MAX_REQ_BYTES) {
+          writeJson(413, { ok: false, error: 'Payload too large' })
+          return
+        }
+        chunks.push(buf)
+      }
+    } catch (err) {
+      writeJson(400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+      return
+    }
+
+    let parsed: {
+      url?: unknown
+      method?: unknown
+      headers?: unknown
+      data?: unknown
+      timeout?: unknown
+      responseType?: unknown
+      anonymous?: unknown
+    }
+    try {
+      parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof parsed
+    } catch {
+      writeJson(400, { ok: false, error: 'Invalid JSON' })
+      return
+    }
+
+    const rawUrl = typeof parsed.url === 'string' ? parsed.url.trim() : ''
+    let targetUrl: URL
+    try {
+      targetUrl = new URL(rawUrl)
+    } catch {
+      writeJson(400, { ok: false, error: 'Invalid URL' })
+      return
+    }
+    if (
+      (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') ||
+      BLOCKED_REMOTE_HOST_RE.test(targetUrl.hostname)
+    ) {
+      writeJson(403, { ok: false, error: 'Blocked URL' })
+      return
+    }
+
+    const method =
+      typeof parsed.method === 'string' && parsed.method.trim()
+        ? parsed.method.trim().toUpperCase()
+        : 'GET'
+    const timeoutMs =
+      typeof parsed.timeout === 'number' && parsed.timeout > 0
+        ? Math.min(60_000, parsed.timeout)
+        : REMOTE_FETCH_TIMEOUT_MS
+    const responseType =
+      typeof parsed.responseType === 'string' ? parsed.responseType.toLowerCase() : 'text'
+
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+
+    try {
+      const fetchInit: RequestInit = {
+        method,
+        signal: controller.signal,
+        credentials: parsed.anonymous ? 'omit' : 'include',
+      }
+      if (parsed.headers && typeof parsed.headers === 'object' && !Array.isArray(parsed.headers)) {
+        const cleanHeaders: Record<string, string> = {}
+        for (const [k, v] of Object.entries(parsed.headers as Record<string, unknown>)) {
+          if (typeof v === 'string' || typeof v === 'number') {
+            cleanHeaders[k] = String(v)
+          }
+        }
+        fetchInit.headers = cleanHeaders
+      }
+      if (parsed.data !== undefined && parsed.data !== null && method !== 'GET' && method !== 'HEAD') {
+        fetchInit.body = String(parsed.data)
+      }
+
+      const fetcher =
+        this.customFetchFn ??
+        getElectronNetFetch() ??
+        (this.gameSession && typeof this.gameSession.fetch === 'function'
+          ? (u: string, init?: RequestInit) =>
+              this.gameSession!.fetch(u, init as never) as unknown as Promise<Response>
+          : fetch)
+
+      const resp = await fetcher(targetUrl.toString(), fetchInit)
+      const responseHeadersArray: Array<[string, string]> = []
+      const headerLines: string[] = []
+      resp.headers.forEach((value, name) => {
+        responseHeadersArray.push([name, value])
+        headerLines.push(`${name}: ${value}`)
+      })
+
+      let responseText = ''
+      let responseBase64: string | null = null
+      if (responseType === 'arraybuffer' || responseType === 'blob') {
+        const arrBuf = await resp.arrayBuffer()
+        responseBase64 = Buffer.from(arrBuf).toString('base64')
+      } else {
+        responseText = await resp.text()
+      }
+
+      writeJson(200, {
+        ok: true,
+        result: {
+          finalUrl: resp.url || targetUrl.toString(),
+          status: resp.status,
+          statusText: resp.statusText || '',
+          responseHeaders: headerLines.join('\r\n'),
+          responseHeadersArray,
+          responseText,
+          responseBase64,
+          mimeType: resp.headers.get('content-type') || '',
+          responseType,
+        },
+      })
+    } catch (err) {
+      writeJson(200, {
+        ok: false,
+        timedOut,
+        error: timedOut ? 'Timeout' : err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private unloadExtension(): void {
+    if (this.gameSession && this.loadedExtension) {
+      try {
+        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
+      } catch {
+        // Ignore removal error
+      }
+    }
+    this.loadedExtension = null
+  }
+
+  private cleanStagedDir(): void {
+    try {
+      fs.rmSync(this.stagedDir, { recursive: true, force: true })
+    } catch {
+      // Ignore cleanup error
+    }
+  }
+
+  private async syncExtension(): Promise<UserscriptHostStatus> {
+    this.unloadExtension()
+    this.cleanStagedDir()
+
+    if (!this.config.masterEnabled) {
+      this.stopRelayServer()
+      return this.emitStatus(null)
+    }
+
+    const activeScripts = this.config.scripts.filter(
+      (s) => s.enabled && s.effectiveMatches.length > 0 && fs.existsSync(path.join(this.scriptsDir, `${s.id}.user.js`)),
+    )
+    if (activeScripts.length === 0 || !this.gameSession) {
+      this.stopRelayServer()
+      return this.emitStatus(null)
+    }
+
+    try {
+      await this.ensureRelayServer()
+      this.stageExtensionFiles(activeScripts)
+      const ext = await this.gameSession.extensions.loadExtension(this.stagedDir, {
+        allowFileAccess: false,
+      })
+      if (!this.gameSession || !this.config.masterEnabled) {
+        try {
+          this.gameSession?.extensions.removeExtension(ext.id)
+        } catch {
+          // Ignore
+        }
+        this.stopRelayServer()
+        return this.emitStatus(null)
+      }
+      this.loadedExtension = ext
+      return this.emitStatus(null)
+    } catch (err) {
+      this.stopRelayServer()
+      const msg = err instanceof Error ? err.message : String(err)
+      return this.emitStatus(msg)
+    }
+  }
+
+  private stageExtensionFiles(activeScripts: UserscriptItem[]): void {
+    fs.mkdirSync(path.join(this.stagedDir, 'scripts'), { recursive: true })
+
+    const channelSecret = crypto.randomBytes(12).toString('hex')
+    const reqEvent = `__gbf_us_req_${channelSecret}`
+    const resEvent = `__gbf_us_res_${channelSecret}`
+
+    const allMatches = Array.from(
+      new Set(activeScripts.flatMap((s) => s.effectiveMatches)),
+    )
+
+    const contentScripts: Array<{
+      matches: string[]
+      exclude_matches: string[]
+      js: string[]
+      run_at: 'document_start' | 'document_end' | 'document_idle'
+      world: 'ISOLATED' | 'MAIN'
+      all_frames: boolean
+    }> = [
+      {
+        matches: allMatches,
+        exclude_matches: [...EXCLUDED_USERSCRIPT_AUTH_PATTERNS],
+        js: ['bridge.js'],
+        run_at: 'document_start',
+        world: 'ISOLATED',
+        all_frames: false,
+      },
+    ]
+
+    for (const item of activeScripts) {
+      const scriptFile = path.join(this.scriptsDir, `${item.id}.user.js`)
+      const sourceText = fs.readFileSync(scriptFile, 'utf8')
+      const relRunner = `scripts/${item.id}.runner.js`
+      fs.writeFileSync(
+        path.join(this.stagedDir, relRunner),
+        buildUserscriptRunner({ item, sourceText, reqEvent, resEvent }),
+        'utf8',
+      )
+      contentScripts.push({
+        matches: [...item.effectiveMatches],
+        exclude_matches: [...EXCLUDED_USERSCRIPT_AUTH_PATTERNS],
+        js: [relRunner],
+        run_at: mapRunAtToMv3(item.meta.runAt),
+        world: 'MAIN',
+        all_frames: false,
+      })
+    }
+
+    fs.writeFileSync(
+      path.join(this.stagedDir, 'background.js'),
+      buildBackgroundScript(this.relayPort, this.relayToken),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(this.stagedDir, 'bridge.js'),
+      buildIsolatedBridgeScript(reqEvent, resEvent),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(this.stagedDir, 'manifest.json'),
+      JSON.stringify(
+        {
+          manifest_version: 3,
+          name: 'GBF Experimental Userscript Host',
+          version: '1.0.0',
+          permissions: ['storage'],
+          host_permissions: buildConnectHostPermissions(activeScripts),
+          background: { service_worker: 'background.js' },
+          content_scripts: contentScripts,
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+  }
+}

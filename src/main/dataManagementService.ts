@@ -94,6 +94,10 @@ export interface DataManagementRuntimeLike {
     reload(initialGameTabId: number): Promise<unknown>
     resetConfig(initialGameTabId: number): Promise<unknown>
   }
+  userscriptHost?: {
+    setMasterEnabled(enabled: boolean): Promise<unknown>
+    resetConfig(): Promise<unknown>
+  }
   sessionCtrl: {
     getSession(): unknown
   }
@@ -739,6 +743,7 @@ export class DataManagementService {
       this.deps.coordinator.getPrimaryRuntime()
     if (defaultRuntime) {
       await defaultRuntime.windowManager.resetLayoutPreferences()
+      await defaultRuntime.userscriptHost?.setMasterEnabled(false).catch(() => {})
       defaultRuntime.floatingBallManager.resetDefaults()
       defaultRuntime.windowDockManager.resetDefaults()
     } else {
@@ -814,17 +819,27 @@ export class DataManagementService {
 
     if (survivor) {
       survivor.companionWindows.closeAll()
+      await survivor.userscriptHost?.resetConfig().catch(() => {})
       if (resetTarouHost) {
         const gameTabId = survivor.windowManager.getGameTabInfo().id
         await survivor.tarouHost.resetConfig(gameTabId).catch(() => {})
         survivor.windowManager.mountTarouSidePanel(null, survivor.sessionCtrl.getSession() as never)
       }
-    } else if (resetTarouHost) {
-      cleanStagedDirectorySafely(path.join(this.userDataDir, 'tarou-staged'))
+    } else {
       try {
-        fs.rmSync(path.join(this.userDataDir, 'tarou-host.json'), { force: true })
+        fs.rmSync(path.join(this.userDataDir, 'userscripts-staged'), { recursive: true, force: true })
+        fs.rmSync(path.join(this.userDataDir, 'userscripts'), { recursive: true, force: true })
+        fs.rmSync(path.join(this.userDataDir, 'userscripts-host.json'), { force: true })
       } catch {
-        // Ignore tarou-host cleanup failure
+        // Ignore userscript cleanup failure
+      }
+      if (resetTarouHost) {
+        cleanStagedDirectorySafely(path.join(this.userDataDir, 'tarou-staged'))
+        try {
+          fs.rmSync(path.join(this.userDataDir, 'tarou-host.json'), { force: true })
+        } catch {
+          // Ignore tarou-host cleanup failure
+        }
       }
     }
 

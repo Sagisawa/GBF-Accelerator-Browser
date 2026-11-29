@@ -810,6 +810,71 @@ export class IpcBridge {
       runtime.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
     })
 
+    // Experimental Local Userscript Host (Opt-in, per ProfileRuntime)
+    ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.userscriptHost.getStatus()
+    })
+
+    ipcMain.handle(
+      IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED,
+      async (event, enabled: boolean) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.userscriptHost.setMasterEnabled(Boolean(enabled))
+      },
+    )
+
+    ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      const win = runtime.getMainWindow()
+      const dialogOpts: Electron.OpenDialogOptions = {
+        title: this.t('menus.selectUserscriptTitle'),
+        properties: ['openFile'],
+        filters: [
+          { name: this.t('menus.userscriptFilterName'), extensions: ['js'] },
+          { name: this.t('menus.allFilesFilterName'), extensions: ['*'] },
+        ],
+      }
+      const result = win
+        ? await dialog.showOpenDialog(win, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: false, canceled: true, status: runtime.userscriptHost.getStatus() }
+      }
+      const imported = await runtime.userscriptHost.importFile(result.filePaths[0])
+      return { ...imported, canceled: false }
+    })
+
+    ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, async (event, rawUrl: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.userscriptHost.importUrl(String(rawUrl || ''))
+    })
+
+    ipcMain.handle(
+      IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED,
+      async (event, scriptId: string, enabled: boolean) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.userscriptHost.setScriptEnabled(String(scriptId || ''), Boolean(enabled))
+      },
+    )
+
+    ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, async (event, scriptId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.userscriptHost.reloadScriptFromSource(String(scriptId || ''))
+    })
+
+    ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, async (event, scriptId: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.userscriptHost.removeScript(String(scriptId || ''))
+    })
+
     // Mouse Gestures (global config, per-runtime pointer execution)
     ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => this.gestureManager.getConfig())
     ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (_e, patch: Partial<GestureConfig>) =>

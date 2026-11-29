@@ -67,6 +67,11 @@ import type {
   ImportConfigInput,
   ResetBrowserSettingsResult,
 } from '@shared/dataManagement'
+import type {
+  ImportUserscriptResult,
+  UserscriptActionResult,
+  UserscriptHostStatus,
+} from '@shared/userscripts'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { resolveInitialPlatform } from '@shared/platform'
 import { applyDomTheme, getStoredTheme } from '../utils/theme'
@@ -265,6 +270,13 @@ export const useShellStore = defineStore('shell', () => {
   })
   const pendingBookmarkEditIndex = ref<number | null>(null)
   const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
+  const userscriptStatus = ref<UserscriptHostStatus>({
+    masterEnabled: false,
+    loaded: false,
+    extensionId: null,
+    scripts: [],
+    error: null,
+  })
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
@@ -334,6 +346,7 @@ export const useShellStore = defineStore('shell', () => {
       nextDockState,
       nextFloatingBallState,
       nextUpdateState,
+      nextUserscriptStatus,
     ] = await Promise.all([
       api.getEngineInfo(),
       api.getManagedProxyState(),
@@ -346,6 +359,7 @@ export const useShellStore = defineStore('shell', () => {
       api.getDockState(),
       api.getFloatingBallState(),
       api.getUpdateState(),
+      api.getUserscriptStatus(),
     ])
     engineInfo.value = info
     managedProxyState.value = nextManagedProxy
@@ -361,6 +375,7 @@ export const useShellStore = defineStore('shell', () => {
     dockState.value = nextDockState
     floatingBallState.value = nextFloatingBallState
     updateState.value = nextUpdateState
+    userscriptStatus.value = nextUserscriptStatus
   }
 
   async function init(): Promise<void> {
@@ -412,6 +427,9 @@ export const useShellStore = defineStore('shell', () => {
       }),
       api.onTarouStatusChanged((nextTarou) => {
         tarouStatus.value = nextTarou
+      }),
+      api.onUserscriptStatusChanged((nextUserscripts) => {
+        userscriptStatus.value = nextUserscripts
       }),
       api.onAppSettingsChanged((nextSettings) => {
         appSettings.value = nextSettings
@@ -1227,6 +1245,45 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setUserscriptsMasterEnabled(enabled: boolean): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.setUserscriptsMasterEnabled(Boolean(enabled))
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function importUserscriptFile(): Promise<ImportUserscriptResult> {
+    const res = await window.gbfShell.importUserscriptFile()
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function importUserscriptUrl(url: string): Promise<ImportUserscriptResult> {
+    const res = await window.gbfShell.importUserscriptUrl(String(url || ''))
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function setUserscriptEnabled(
+    scriptId: string,
+    enabled: boolean,
+  ): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.setUserscriptEnabled(scriptId, Boolean(enabled))
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function reloadUserscript(scriptId: string): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.reloadUserscript(scriptId)
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function removeUserscript(scriptId: string): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.removeUserscript(scriptId)
+    userscriptStatus.value = res.status
+    return res
+  }
+
   return {
     engineInfo,
     runtimeStatus,
@@ -1245,6 +1302,7 @@ export const useShellStore = defineStore('shell', () => {
     bookmarkState,
     pendingBookmarkEditIndex,
     floatingBallState,
+    userscriptStatus,
     isDraggingSplitter,
     statusMessage,
     tarouToast,
@@ -1335,5 +1393,11 @@ export const useShellStore = defineStore('shell', () => {
     navigateFloatingBall,
     clearFloatingBallUrl,
     resetFloatingBallPosition,
+    setUserscriptsMasterEnabled,
+    importUserscriptFile,
+    importUserscriptUrl,
+    setUserscriptEnabled,
+    reloadUserscript,
+    removeUserscript,
   }
 })

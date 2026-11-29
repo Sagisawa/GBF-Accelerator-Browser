@@ -16,6 +16,7 @@ import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import { UserscriptHost } from './userscriptHost'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 
@@ -43,6 +44,7 @@ export class ProfileRuntime {
   readonly companionWindows: CompanionWindowManager
   readonly extensionBridge: ExtensionHostBridge
   readonly tarouHost: TarouExtensionHost
+  readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
   readonly bookmarkOverlay: BookmarkOverlay
@@ -163,6 +165,11 @@ export class ProfileRuntime {
       userDataDir: this.profileDataDir,
       appRootDir: options.appRootDir,
       bridge: this.extensionBridge,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
+    })
+    this.userscriptHost = new UserscriptHost({
+      userDataDir: this.profileDataDir,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
     })
     const initialTarouSound = this.tarouHost.isSoundEnabled()
     this.windowManager.setTarouSoundEnabled(initialTarouSound)
@@ -242,6 +249,9 @@ export class ProfileRuntime {
 
     this.tarouHost.setOnStatusChange((status) => {
       this.sendToMainWindow(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+    })
+    this.userscriptHost.setOnStatusChange((status) => {
+      this.sendToMainWindow(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, status)
     })
 
     this.windowDockManager.setOnStateChanged((dockState) => {
@@ -346,6 +356,9 @@ export class ProfileRuntime {
         tarouStatus.sidePanelUrl,
         this.sessionCtrl.getSession(),
       )
+    }
+    if (!this.disposed) {
+      await this.userscriptHost.init(this.sessionCtrl.getSession())
     }
   }
 
@@ -479,6 +492,7 @@ export class ProfileRuntime {
     this.windowDockManager.dispose()
     this.windowManager.dispose()
     this.tarouHost.dispose()
+    this.userscriptHost.dispose()
 
     await this.extensionBridge.stop().catch(() => {})
 

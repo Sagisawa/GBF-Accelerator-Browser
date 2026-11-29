@@ -102,6 +102,16 @@ export const IPC_CHANNELS = {
   TAROU_NOTIFICATION_SET_HOVER: 'tarouNotification:setHover',
   TAROU_NOTIFICATION_SET_INTERACTIVE: 'tarouNotification:setInteractive',
 
+  // Experimental Local Userscript Host (Opt-in, Default Disabled)
+  USERSCRIPTS_GET_STATUS: 'userscripts:getStatus',
+  USERSCRIPTS_SET_MASTER_ENABLED: 'userscripts:setMasterEnabled',
+  USERSCRIPTS_IMPORT_FILE: 'userscripts:importFile',
+  USERSCRIPTS_IMPORT_URL: 'userscripts:importUrl',
+  USERSCRIPTS_SET_SCRIPT_ENABLED: 'userscripts:setScriptEnabled',
+  USERSCRIPTS_RELOAD_SCRIPT: 'userscripts:reloadScript',
+  USERSCRIPTS_REMOVE_SCRIPT: 'userscripts:removeScript',
+  USERSCRIPTS_STATUS_CHANGED: 'userscripts:statusChanged',
+
   // Mouse Gestures
   GESTURE_GET_CONFIG: 'gesture:getConfig',
   GESTURE_UPDATE_CONFIG: 'gesture:updateConfig',

@@ -51,6 +51,11 @@ import type {
   ImportConfigInput,
   ResetBrowserSettingsResult,
 } from '@shared/dataManagement'
+import type {
+  ImportUserscriptResult,
+  UserscriptActionResult,
+  UserscriptHostStatus,
+} from '@shared/userscripts'
 
 export interface GbfShellApi {
   readonly platform?: NodeJS.Platform
@@ -139,6 +144,15 @@ export interface GbfShellApi {
   openTarouView(target: TarouViewTarget): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
   onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
+
+  getUserscriptStatus(): Promise<UserscriptHostStatus>
+  setUserscriptsMasterEnabled(enabled: boolean): Promise<UserscriptActionResult>
+  importUserscriptFile(): Promise<ImportUserscriptResult>
+  importUserscriptUrl(url: string): Promise<ImportUserscriptResult>
+  setUserscriptEnabled(scriptId: string, enabled: boolean): Promise<UserscriptActionResult>
+  reloadUserscript(scriptId: string): Promise<UserscriptActionResult>
+  removeUserscript(scriptId: string): Promise<UserscriptActionResult>
+  onUserscriptStatusChanged(cb: (status: UserscriptHostStatus) => void): () => void
 
   getGestureConfig(): Promise<GestureConfig>
   updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig>
@@ -268,6 +282,19 @@ const api: GbfShellApi = {
   openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
   onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),
   onTarouNotification: (cb) => subscribe(IPC_CHANNELS.TAROU_NOTIFICATION, cb),
+
+  getUserscriptStatus: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_GET_STATUS),
+  setUserscriptsMasterEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED, Boolean(enabled)),
+  importUserscriptFile: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE),
+  importUserscriptUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, url),
+  setUserscriptEnabled: (scriptId, enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED, scriptId, Boolean(enabled)),
+  reloadUserscript: (scriptId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, scriptId),
+  removeUserscript: (scriptId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, scriptId),
+  onUserscriptStatusChanged: (cb) => subscribe(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, cb),
 
   getGestureConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_GET_CONFIG),
   updateGestureConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, patch),
