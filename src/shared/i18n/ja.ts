@@ -268,6 +268,11 @@ export const ja: TranslationSchema = {
       errWrongBrowserFormat: '対応していない設定バックアップ形式です',
       errAccountsDisabledForImport: 'アカウント設定のみのファイルです。「アカウント一覧と個別設定を含める」を有効にしてから読み込んでください',
     },
+    debugMode: {
+      title: '診断とトラブルシューティング',
+      label: 'デバッグモード（詳細ログ）',
+      description: '有効にすると、難読化したナビゲーション・コンソール・セッション・エンジン起動情報（stdout/stderr、spawn 引数、ポート確認を含む）を記録し、診断ウィンドウを開きます。既定はオフ。オフにすると即座に収集を停止しウィンドウを閉じるため、性能には影響しません。',
+    },
   },
   onboarding: {
     title: 'GBF Accelerator Browser へようこそ',

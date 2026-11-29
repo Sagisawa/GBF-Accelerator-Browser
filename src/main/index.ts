@@ -498,26 +498,10 @@ async function bootstrap(): Promise<void> {
   const userDataDir = app.getPath('userData')
   const appRootDir = app.getAppPath()
 
-  engineManager = new EngineManager({
-    userDataDir,
-    resourcesPath: process.resourcesPath,
-    appRootDir,
-    diagnosticsSink: diagnostics.getSink(),
-  })
-  const engineStartPromise = engineManager.start().catch((err) => {
-    // Allow shell UI to launch so user can inspect engine diagnostics
-    diagnostics.record({
-      category: 'error',
-      event: 'engine-bootstrap-failed',
-      message: err instanceof Error ? err.message : String(err),
-    })
-    console.error('[EngineBootstrap] Failed:', err)
-    return engineManager!.getInfo()
-  })
-
   appSettingsManager = new AppSettingsManager({
     userDataDir,
     onBossKeyTriggered: handleBossKeyTriggered,
+    onDebugModeChanged: (enabled) => diagnostics.setEnabled(enabled),
     onSettingsChanged: (settings) => {
       diagnostics.record({
         category: 'app',
@@ -526,6 +510,7 @@ async function bootstrap(): Promise<void> {
           language: settings.language,
           gameEntry: settings.gameEntry,
           onboardingCompleted: settings.onboardingCompleted,
+          debugMode: settings.debugMode,
         },
       })
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
@@ -549,6 +534,25 @@ async function bootstrap(): Promise<void> {
   appSettingsManager.initBossKey()
 
   const initialSettings = appSettingsManager.getSettings()
+  diagnostics.setSettingEnabled(initialSettings.debugMode)
+
+  engineManager = new EngineManager({
+    userDataDir,
+    resourcesPath: process.resourcesPath,
+    appRootDir,
+    diagnosticsSink: diagnostics.getSink(),
+  })
+  const engineStartPromise = engineManager.start().catch((err) => {
+    // Allow shell UI to launch so user can inspect engine diagnostics
+    diagnostics.record({
+      category: 'error',
+      event: 'engine-bootstrap-failed',
+      message: err instanceof Error ? err.message : String(err),
+    })
+    console.error('[EngineBootstrap] Failed:', err)
+    return engineManager!.getInfo()
+  })
+
   backgroundPowerBlocker = new BackgroundPowerBlocker()
   backgroundPowerBlocker.sync(initialSettings.keepRunningInBackground)
   syncMacApplicationMenu(initialSettings.language)

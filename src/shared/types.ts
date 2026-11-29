@@ -274,6 +274,7 @@ export interface AppSettings {
   bossKeyError: string | null
   autoCheckUpdates: boolean
   ignoredUpdateVersion: string | null
+  debugMode: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -293,6 +294,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bossKeyError: null,
   autoCheckUpdates: true,
   ignoredUpdateVersion: null,
+  debugMode: false,
 }
 
 export type UpdatePhase =

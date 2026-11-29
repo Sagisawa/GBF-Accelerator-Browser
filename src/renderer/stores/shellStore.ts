@@ -905,6 +905,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setDebugMode(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setDebugMode(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -1342,6 +1348,7 @@ export const useShellStore = defineStore('shell', () => {
     openAppRepo,
     updateBossKey,
     setAutoCheckUpdates,
+    setDebugMode,
     checkForUpdates,
     downloadUpdate,
     installUpdate,

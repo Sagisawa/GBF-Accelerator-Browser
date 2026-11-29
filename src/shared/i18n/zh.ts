@@ -266,6 +266,11 @@ export const zh = {
       errWrongBrowserFormat: '文件不是受支持的配置文件备份包',
       errAccountsDisabledForImport: '该文件仅包含账号配置，请先勾选「包含多账号配置与独立偏好」后再导入',
     },
+    debugMode: {
+      title: '诊断与排障',
+      label: 'Debug 模式（详尽日志）',
+      description: '开启后记录脱敏的导航、控制台、会话与引擎启动信息（含 stdout/stderr、spawn 参数与端口探测），并打开诊断窗口。默认关闭；关闭后立即停止收集并关闭窗口，不影响性能。',
+    },
   },
   onboarding: {
     title: '欢迎使用 GBF Accelerator Browser',

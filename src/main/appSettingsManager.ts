@@ -35,6 +35,7 @@ interface PersistedAppSettings {
   bossKey: BossKeyConfig
   autoCheckUpdates?: boolean
   ignoredUpdateVersion?: string | null
+  debugMode?: boolean
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -96,6 +97,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         ? obj.autoCheckUpdates
         : DEFAULT_APP_SETTINGS.autoCheckUpdates,
     ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
+    debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
   }
 }
 
@@ -109,12 +111,14 @@ export class AppSettingsManager {
   private bossKeyHidden = false
   private onBossKeyTriggered?: () => void
   private onSettingsChanged?: (settings: AppSettings) => void
+  private onDebugModeChanged?: (enabled: boolean) => void
 
   constructor(options: {
     userDataDir: string
     shortcutAdapter?: GlobalShortcutAdapter
     onBossKeyTriggered?: () => void
     onSettingsChanged?: (settings: AppSettings) => void
+    onDebugModeChanged?: (enabled: boolean) => void
     persistDebounceMs?: number
   }) {
     this.userDataDir = options.userDataDir
@@ -125,6 +129,7 @@ export class AppSettingsManager {
     this.shortcutAdapter = options.shortcutAdapter ?? DEFAULT_SHORTCUT_ADAPTER
     this.onBossKeyTriggered = options.onBossKeyTriggered
     this.onSettingsChanged = options.onSettingsChanged
+    this.onDebugModeChanged = options.onDebugModeChanged
     this.settings = this.loadInitialSettings()
   }
 
@@ -167,6 +172,7 @@ export class AppSettingsManager {
       bossKey: { ...target.bossKey },
       autoCheckUpdates: target.autoCheckUpdates,
       ignoredUpdateVersion: target.ignoredUpdateVersion,
+      debugMode: target.debugMode,
     }))
   }
 
@@ -186,6 +192,7 @@ export class AppSettingsManager {
       bossKeyError: this.settings.bossKeyError,
       autoCheckUpdates: this.settings.autoCheckUpdates,
       ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
+      debugMode: this.settings.debugMode,
     }
   }
 
@@ -280,6 +287,21 @@ export class AppSettingsManager {
     }
     this.persist()
     this.emitChanged()
+    return this.getSettings()
+  }
+
+  setDebugMode(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.debugMode === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      debugMode: next,
+    }
+    this.persist()
+    this.emitChanged()
+    this.onDebugModeChanged?.(next)
     return this.getSettings()
   }
 

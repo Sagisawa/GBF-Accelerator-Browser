@@ -1339,7 +1339,7 @@ export class WindowManager {
     if (!sink) return
 
     wc.on('did-start-navigation', (details) => {
-      if (!details.isMainFrame) return
+      if (!sink.isEnabled() || !details.isMainFrame) return
       sink({
         category: 'nav',
         event: 'did-start-navigation',
@@ -1350,7 +1350,7 @@ export class WindowManager {
       })
     })
     wc.on('did-redirect-navigation', (details) => {
-      if (!details.isMainFrame) return
+      if (!sink.isEnabled() || !details.isMainFrame) return
       sink({
         category: 'nav',
         event: 'did-redirect-navigation',
@@ -1358,6 +1358,7 @@ export class WindowManager {
       })
     })
     wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      if (!sink.isEnabled()) return
       sink({
         category: 'nav',
         event: 'did-navigate',
@@ -1368,6 +1369,7 @@ export class WindowManager {
       })
     })
     wc.on('did-navigate-in-page', (_event, url) => {
+      if (!sink.isEnabled()) return
       sink({
         category: 'nav',
         event: 'did-navigate-in-page',
@@ -1375,10 +1377,11 @@ export class WindowManager {
       })
     })
     wc.on('did-finish-load', () => {
+      if (!sink.isEnabled()) return
       sink({ category: 'nav', event: 'did-finish-load', data: { url: redactUrlForDiagnostics(wc.getURL()) } })
     })
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame) return
+      if (!sink.isEnabled() || !isMainFrame) return
       sink({
         category: 'error',
         event: 'did-fail-load',
@@ -1390,6 +1393,7 @@ export class WindowManager {
       })
     })
     wc.on('console-message', (details) => {
+      if (!sink.isEnabled()) return
       sink({
         category: 'console',
         event: 'console-message',
@@ -1401,7 +1405,7 @@ export class WindowManager {
       })
     })
     wc.on('did-frame-navigate', (_event, url, httpResponseCode, _httpStatusText, isMainFrame) => {
-      if (isMainFrame) return
+      if (!sink.isEnabled() || isMainFrame) return
       sink({
         category: 'nav',
         event: 'did-frame-navigate',
@@ -1412,6 +1416,7 @@ export class WindowManager {
       })
     })
     wc.on('render-process-gone', (_event, details) => {
+      if (!sink.isEnabled()) return
       sink({
         category: 'error',
         event: 'render-process-gone',
@@ -1419,6 +1424,7 @@ export class WindowManager {
       })
     })
     wc.on('preload-error', (_event, preloadPath, error) => {
+      if (!sink.isEnabled()) return
       sink({
         category: 'error',
         event: 'preload-error',

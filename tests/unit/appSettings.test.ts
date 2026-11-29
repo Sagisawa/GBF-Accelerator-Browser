@@ -180,6 +180,7 @@ describe('AppSettingsManager', () => {
       bossKeyError: null,
       autoCheckUpdates: false,
       ignoredUpdateVersion: 'v1.2.3',
+      debugMode: false,
     })
 
     expect(
@@ -203,7 +204,23 @@ describe('AppSettingsManager', () => {
       bossKeyError: null,
       autoCheckUpdates: true,
       ignoredUpdateVersion: null,
+      debugMode: false,
     })
+  })
+
+  it('defaults debugMode to false and persists toggle changes', () => {
+    const dir = makeTempDir()
+    const onDebugModeChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onDebugModeChanged })
+    expect(mgr.getSettings().debugMode).toBe(false)
+
+    const enabled = mgr.setDebugMode(true)
+    expect(enabled.debugMode).toBe(true)
+    expect(onDebugModeChanged).toHaveBeenCalledWith(true)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().debugMode).toBe(true)
+    expect(reloaded.setDebugMode(false).debugMode).toBe(false)
   })
 
   it('defaults autoCheckUpdates to true and persists toggle and ignoredUpdateVersion', () => {

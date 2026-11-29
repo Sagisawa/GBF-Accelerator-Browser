@@ -95,6 +95,7 @@ export interface GbfShellApi {
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
+  setDebugMode(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
 
   getUpdateState(): Promise<UpdateStatusState>
@@ -229,6 +230,7 @@ const api: GbfShellApi = {
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
+  setDebugMode: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_DEBUG_MODE, Boolean(enabled)),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 
   getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),

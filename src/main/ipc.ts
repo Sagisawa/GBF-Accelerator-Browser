@@ -551,6 +551,9 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, (_event, enabled: boolean) =>
       this.appSettingsManager.setAutoCheckUpdates(Boolean(enabled)),
     )
+    ipcMain.handle(IPC_CHANNELS.APP_SET_DEBUG_MODE, (_event, enabled: boolean) =>
+      this.appSettingsManager.setDebugMode(Boolean(enabled)),
+    )
 
     // App Auto-Updater
     const fallbackUpdateState = () => ({

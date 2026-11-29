@@ -14,7 +14,10 @@ import {
 const MAX_ENTRIES = 2000
 const MARKER_FILE = 'diagnostics-enabled.marker'
 
-export type DiagnosticsSink = (input: DiagnosticsEntryInput) => void
+export interface DiagnosticsSink {
+  (input: DiagnosticsEntryInput): void
+  isEnabled(): boolean
+}
 
 export interface DiagnosticsControllerOptions {
   preloadDir: string
@@ -55,7 +58,9 @@ function emptyEnvironment(): DiagnosticsEnvironment {
 }
 
 export class DiagnosticsController {
-  private readonly enabled: boolean
+  private readonly forcedEnabled: boolean
+  private settingEnabled = false
+  private enabled: boolean
   private readonly preloadDir: string
   private readonly rendererDir: string
   private readonly getEnvironment: () => DiagnosticsEnvironment
@@ -69,7 +74,8 @@ export class DiagnosticsController {
   private disposed = false
 
   constructor(options: DiagnosticsControllerOptions) {
-    this.enabled = isDiagnosticsEnabled()
+    this.forcedEnabled = isDiagnosticsEnabled()
+    this.enabled = this.forcedEnabled
     this.preloadDir = options.preloadDir
     this.rendererDir = options.rendererDir
     this.getEnvironment = options.getEnvironment
@@ -80,8 +86,42 @@ export class DiagnosticsController {
     return this.enabled
   }
 
+  setSettingEnabled(enabled: boolean): void {
+    this.settingEnabled = Boolean(enabled)
+    this.applyEnabled(false)
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.settingEnabled = Boolean(enabled)
+    this.applyEnabled(true)
+  }
+
+  private applyEnabled(activateNow: boolean): void {
+    const next = this.forcedEnabled || this.settingEnabled
+    if (next === this.enabled) return
+    this.enabled = next
+    if (!next) {
+      if (this.window && !this.window.isDestroyed()) this.window.destroy()
+      this.window = null
+      this.ready = false
+      this.entries = []
+      return
+    }
+    if (activateNow && !this.disposed) {
+      this.registerHandlers()
+      this.createWindow()
+      this.record({
+        category: 'app',
+        event: 'diagnostics-started',
+        message: 'Debug diagnostics enabled; logs are redacted by default.',
+      })
+    }
+  }
+
   getSink(): DiagnosticsSink {
-    return (input) => this.record(input)
+    const sink = ((input: DiagnosticsEntryInput) => this.record(input)) as DiagnosticsSink
+    sink.isEnabled = () => this.isEnabled()
+    return sink
   }
 
   start(): void {

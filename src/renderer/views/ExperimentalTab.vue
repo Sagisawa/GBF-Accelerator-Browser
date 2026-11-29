@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   AlertTriangle,
+  Bug,
   Database,
   Download,
   ExternalLink,
@@ -1276,6 +1277,19 @@ async function handleConfirmClearAllData(): Promise<void> {
       >
         {{ dataFeedback.text }}
       </UiInsetPanel>
+    </UiCard>
+
+    <!-- Diagnostics Card -->
+    <UiCard>
+      <UiCardHeader :title="t('settings.debugMode.title')">
+        <template #icon><Bug class="w-4 h-4 text-sys-blue" /></template>
+      </UiCardHeader>
+      <UiSettingRow
+        :label="t('settings.debugMode.label')"
+        :description="t('settings.debugMode.description')"
+        :model-value="store.appSettings.debugMode"
+        @update:model-value="store.setDebugMode($event)"
+      />
     </UiCard>
   </div>
 </template>

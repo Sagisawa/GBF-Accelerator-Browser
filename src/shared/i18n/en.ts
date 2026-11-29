@@ -268,6 +268,11 @@ export const en: TranslationSchema = {
       errWrongBrowserFormat: 'File is not a supported configuration backup bundle',
       errAccountsDisabledForImport: 'This file only contains account profiles; enable "Include account list & per-account preferences" first',
     },
+    debugMode: {
+      title: 'Diagnostics',
+      label: 'Debug Mode (Verbose Logs)',
+      description: 'When enabled, records redacted navigation, console, session and engine startup details (stdout/stderr, spawn args, port probes) and opens the diagnostics window. Off by default; turning it off immediately stops collection and closes the window with no performance impact.',
+    },
   },
   onboarding: {
     title: 'Welcome to GBF Accelerator Browser',
