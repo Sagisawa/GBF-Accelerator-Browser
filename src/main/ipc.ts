@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   describeMouseButton,
@@ -56,6 +56,7 @@ import type { GestureManager, GesturePointerPhase } from './gestureManager'
 import type { ManagedProxyManager } from './managedProxyManager'
 import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
+import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 import type { UpdaterManager } from './updaterManager'
 
@@ -97,6 +98,7 @@ export class IpcBridge {
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
   private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
+  private readonly raidIdAutoPaster = new RaidIdAutoPaster()
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
   private sseRetryResolve: (() => void) | null = null
@@ -1013,6 +1015,20 @@ export class IpcBridge {
         'game',
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
+    })
+    ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
+      const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
+      if (!isMainGame && !isCompanionGame) return
+      // Native edit command only: same path as the context-menu "Paste" (works on Windows and macOS).
+      void this.raidIdAutoPaster
+        .tryPaste({
+          target: event.sender,
+          readClipboardText: () => clipboard.readText(),
+        })
+        .catch(() => {})
     })
     ipcMain.on(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused: boolean) => {
       const runtime = this.resolveRuntime(event.sender)

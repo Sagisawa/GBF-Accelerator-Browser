@@ -136,6 +136,7 @@ export const IPC_CHANNELS = {
   BOOKMARK_MOUSE_INPUT: 'bookmark:mouseInput',
   BOOKMARK_OPEN_MANAGER: 'bookmark:openManager',
   GAME_INPUT_FOCUS_CHANGED: 'game:inputFocusChanged',
+  GAME_RAID_ID_INPUT_CLICKED: 'game:raidIdInputClicked',
 
   // Floating Ball (Quick Save & Return)
   FLOATING_BALL_GET_STATE: 'floatingBall:getState',

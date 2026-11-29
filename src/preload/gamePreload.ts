@@ -493,6 +493,38 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 })()
 
 /**
+ * Strictly read-only, isolated-world detector for a real (trusted) click on the empty raid ID input.
+ * Only forwards a payload-free signal; the main process validates the URL and clipboard,
+ * then issues the native paste edit command. Never touches DOM, styles or Main World globals.
+ */
+;(function initReadOnlyRaidIdInputClickListener(): void {
+  const protocol = window.location?.protocol ?? ''
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    return
+  }
+
+  const RAID_ID_CLICK_CHANNEL = 'game:raidIdInputClicked'
+  const RAID_ID_HASH_PREFIX = '#quest/assist_entry_id'
+  const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'tel'])
+
+  window.addEventListener(
+    'click',
+    (event: MouseEvent) => {
+      // Hardware input only: scripted/synthetic clicks are ignored.
+      if (!event.isTrusted || event.button !== 0) return
+      if (!window.location.hash.startsWith(RAID_ID_HASH_PREFIX)) return
+      const target = event.target
+      if (!(target instanceof HTMLInputElement)) return
+      if (document.activeElement !== target) return
+      if (!TEXT_INPUT_TYPES.has((target.type || 'text').toLowerCase())) return
+      if (target.disabled || target.readOnly || target.value !== '') return
+      ipcRenderer.send(RAID_ID_CLICK_CHANNEL)
+    },
+    { capture: true, passive: true },
+  )
+})()
+
+/**
  * Strictly read-only, isolated-world input focus tracker so main-process bookmark
  * shortcuts yield cleanly while the user is typing in an input or textarea.
  */
