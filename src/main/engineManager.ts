@@ -231,6 +231,20 @@ export class EngineManager {
     })
     const effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
 
+    this.diagnosticsSink?.({
+      category: 'engine',
+      event: 'bootstrap-summary',
+      data: {
+        binary: bootstrap.binaryPath ? path.basename(bootstrap.binaryPath) : null,
+        binaryExists: Boolean(bootstrap.binaryPath && fs.existsSync(bootstrap.binaryPath)),
+        baseDir: path.basename(engineBaseDir),
+        cacheDir: path.basename(effectiveCacheDir),
+        cacheSource: bootstrap.cacheSource,
+        persistedConfig: Boolean(persistedCacheDir),
+        attachedInstance: Boolean(running),
+      },
+    })
+
     // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
     if (!bootstrap.binaryPath) {
       this.info = {
@@ -287,6 +301,21 @@ export class EngineManager {
         auto_start: false,
       }
       await writeJsonAtomic(cfgPath, mergedCfg)
+
+      this.diagnosticsSink?.({
+        category: 'engine',
+        event: 'config-written',
+        data: {
+          config: path.basename(cfgPath),
+          proxyPort,
+          controlPort,
+          cacheDir: path.basename(effectiveCacheDir),
+          hasUpstreamProxy: Boolean(mergedCfg.upstream_proxy),
+          cleanZombies: false,
+          autoSystemProxy: false,
+          autoStart: false,
+        },
+      })
 
       let readyStatus: GoStatusSnippet
       try {
@@ -385,6 +414,11 @@ export class EngineManager {
       windowsHide: true,
     })
     this.child = child
+    this.diagnosticsSink?.({
+      category: 'engine',
+      event: 'spawn-started',
+      data: { pid: child.pid ?? null, useWatchStdin },
+    })
 
     let stderrTail = ''
     let stdoutTail = ''
@@ -419,6 +453,8 @@ export class EngineManager {
     let probeAttempt = 0
     const deadline = Date.now() + 12_000
     let readyStatus: GoStatusSnippet | null = null
+    let probeAttempts = 0
+    let lastProbeError = ''
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
         await new Promise<void>((r) => setImmediate(r))
@@ -431,7 +467,13 @@ export class EngineManager {
         }
         throw new Error(msg)
       }
-      readyStatus = await this.probeFn(controlPort)
+      probeAttempts += 1
+      try {
+        readyStatus = await this.probeFn(controlPort)
+      } catch (error) {
+        lastProbeError = error instanceof Error ? error.message : String(error)
+        readyStatus = null
+      }
       if (readyStatus) break
       const waitMs = probeDelaysMs[Math.min(probeAttempt, probeDelaysMs.length - 1)]
       probeAttempt += 1
@@ -439,11 +481,22 @@ export class EngineManager {
     }
 
     if (!readyStatus) {
+      this.diagnosticsSink?.({
+        category: 'engine',
+        event: 'probe-summary',
+        data: {
+          attempts: probeAttempts,
+          controlPort,
+          lastError: lastProbeError ? redactDiagnosticsText(lastProbeError) : '',
+          stderrTail: stderrTail ? redactDiagnosticsText(stderrTail) : '',
+          stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
+        },
+      })
       await this.stop()
       const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
       const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
       throw new Error(
-        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`,
+        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}${lastProbeError ? `; probeError: ${redactDiagnosticsText(lastProbeError)}` : ''}`,
       )
     }
     return readyStatus
