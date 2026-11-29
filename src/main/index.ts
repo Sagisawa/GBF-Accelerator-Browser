@@ -50,12 +50,9 @@ if (portableDataDir) {
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
-// Mobage's JSSDK references the FedCM `IdentityProvider` global even when
-// FedCM is not actively used; disabling FedCm makes that script throw
-// `ReferenceError: IdentityProvider is not defined` on connect.mobage.jp.
 app.commandLine.appendSwitch(
   'disable-features',
-  'ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting',
+  'FedCm,FedCmWithStorageAccessAPI,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting',
 )
 
 const gotLock = app.requestSingleInstanceLock()
