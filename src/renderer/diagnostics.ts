@@ -72,6 +72,7 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
     `entry=${env.gameEntry ?? '-'}`,
     `profile=${env.profileId ?? '-'}`,
     `engine=${env.engineMode ?? '-'}`,
+    ...(env.engineError ? [`engineError=${env.engineError.slice(0, 120)}`] : []),
     `proxy=${env.managedProxyMode ?? '-'}`,
     `upstream=${env.upstreamProxy ?? '-'}`,
     `ca=${env.caFingerprint256?.slice(0, 12) ?? '-'}`,

@@ -29,6 +29,7 @@ export interface DiagnosticsEnvironment {
   gameEntry: string | null
   profileId: string | null
   engineMode: string | null
+  engineError: string | null
   proxyPort: number | null
   controlPort: number | null
   caFingerprint256: string | null

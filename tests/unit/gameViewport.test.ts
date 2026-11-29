@@ -195,7 +195,12 @@ describe('gameViewport', () => {
       metrics: DEFAULT_GAME_METRICS,
     })
     expect(nonGbf.clipBounds).toEqual({ x: 56, y: 0, width: 704, height: 900 })
-    expect(nonGbf.gameBounds).toEqual({ x: 0, y: 0, width: 704, height: 900 })
+    expect(nonGbf.gameBounds).toEqual({
+      x: -288,
+      y: 0,
+      width: STABLE_GBF_VIEW_MIN_WIDTH,
+      height: 900,
+    })
 
     const modal = computeGameViewportLayout({
       ...BASE_INPUT,
@@ -209,6 +214,33 @@ describe('gameViewport', () => {
       width: STABLE_GBF_VIEW_MIN_WIDTH,
       height: 900,
     })
+  })
+
+  it('keeps gameView width stable when the login page becomes the game page', () => {
+    const base = {
+      contentWidth: 862,
+      contentHeight: 923,
+      leftSidebarWidth: 0,
+      rightWidth: 280,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+    }
+    const login = computeGameViewportLayout({ ...base, metrics: DEFAULT_GAME_METRICS })
+    const game = computeGameViewportLayout({
+      ...base,
+      metrics: {
+        ...DEFAULT_GAME_METRICS,
+        hasGameColumn: true,
+        gameWidthPx: 320,
+      },
+    })
+    expect(login.clipBounds.width).toBe(582)
+    expect(login.gameBounds.width).toBe(STABLE_GBF_VIEW_MIN_WIDTH)
+    expect(game.gameBounds.width).toBe(STABLE_GBF_VIEW_MIN_WIDTH)
+    expect(login.gameBounds.width).toBe(game.gameBounds.width)
   })
 
   it('sanitizes invalid or out-of-range metrics payloads safely', () => {
@@ -274,7 +306,12 @@ describe('gameViewport', () => {
       metrics: DEFAULT_GAME_METRICS,
     })
     expect(nonGbf.clipBounds).toEqual({ x: 0, y: 34, width: 480, height: 700 })
-    expect(nonGbf.gameBounds).toEqual({ x: 0, y: 0, width: 480, height: 700 })
+    expect(nonGbf.gameBounds).toEqual({
+      x: -400,
+      y: 0,
+      width: STABLE_GBF_VIEW_MIN_WIDTH,
+      height: 700,
+    })
   })
 
   it('scales CSS metrics cleanly by webZoomFactor while preserving stable gameBounds.width', () => {

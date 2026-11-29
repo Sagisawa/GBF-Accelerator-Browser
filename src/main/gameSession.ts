@@ -90,6 +90,17 @@ export class GameSessionController {
         },
         this.pinnedCa,
       )
+      if (code === -2) {
+        this.onDiagnostics?.({
+          category: 'error',
+          event: 'certificate-rejected',
+          data: {
+            hostname: request.hostname,
+            errorCode: request.errorCode,
+            verificationResult: request.verificationResult,
+          },
+        })
+      }
       callback(code)
     })
 
@@ -100,6 +111,17 @@ export class GameSessionController {
           const embedOk = details.embeddingOrigin
             ? isTrustedAuthOrigin(details.embeddingOrigin)
             : true
+          if (!originOk || !embedOk) {
+            this.onDiagnostics?.({
+              category: 'session',
+              event: 'storage-access-check-denied',
+              data: {
+                permission,
+                requestingOrigin: redactUrlForDiagnostics(requestingOrigin ?? ''),
+                embeddingOrigin: redactUrlForDiagnostics(details.embeddingOrigin ?? ''),
+              },
+            })
+          }
           return originOk && embedOk
         }
         return false
@@ -110,9 +132,25 @@ export class GameSessionController {
       (webContents, permission, callback, details) => {
         if (permission === 'storage-access' || permission === 'top-level-storage-access') {
           const targetUrl = details.requestingUrl || webContents.getURL()
-          callback(isTrustedAuthOrigin(targetUrl))
+          const allowed = isTrustedAuthOrigin(targetUrl)
+          if (!allowed) {
+            this.onDiagnostics?.({
+              category: 'session',
+              event: 'storage-access-request-denied',
+              data: {
+                permission,
+                targetUrl: redactUrlForDiagnostics(targetUrl),
+              },
+            })
+          }
+          callback(allowed)
           return
         }
+        this.onDiagnostics?.({
+          category: 'session',
+          event: 'permission-request-denied',
+          data: { permission, targetUrl: redactUrlForDiagnostics(webContents.getURL()) },
+        })
         callback(false)
       },
     )

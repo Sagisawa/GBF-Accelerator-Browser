@@ -44,6 +44,7 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     gameEntry: null,
     profileId: null,
     engineMode: null,
+    engineError: null,
     proxyPort: null,
     controlPort: null,
     caFingerprint256: null,

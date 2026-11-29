@@ -1278,8 +1278,18 @@ export class WindowManager {
   private configureWindowOpenHandler(wc: WebContents): void {
     wc.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) {
+        this.diagnosticsSink?.({
+          category: 'nav',
+          event: 'window-open-blocked',
+          data: { url: redactUrlForDiagnostics(url) },
+        })
         return { action: 'deny' }
       }
+      this.diagnosticsSink?.({
+        category: 'nav',
+        event: 'window-open-requested',
+        data: { url: redactUrlForDiagnostics(url) },
+      })
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1296,6 +1306,12 @@ export class WindowManager {
       childWin.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
       this.trackPopupWindow(childWin)
       this.configureWindowOpenHandler(childWin.webContents)
+      this.attachDiagnosticsToGameWebContents(childWin.webContents)
+      this.diagnosticsSink?.({
+        category: 'nav',
+        event: 'window-open-created',
+        data: { url: redactUrlForDiagnostics(childWin.webContents.getURL()) },
+      })
     })
   }
 
@@ -1381,6 +1397,34 @@ export class WindowManager {
           level: details.level,
           message: redactDiagnosticsText(details.message),
           sourceId: redactUrlForDiagnostics(details.sourceId),
+        },
+      })
+    })
+    wc.on('did-frame-navigate', (_event, url, httpResponseCode, _httpStatusText, isMainFrame) => {
+      if (isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-frame-navigate',
+        data: {
+          url: redactUrlForDiagnostics(url),
+          status: httpResponseCode,
+        },
+      })
+    })
+    wc.on('render-process-gone', (_event, details) => {
+      sink({
+        category: 'error',
+        event: 'render-process-gone',
+        data: { reason: details.reason, exitCode: details.exitCode },
+      })
+    })
+    wc.on('preload-error', (_event, preloadPath, error) => {
+      sink({
+        category: 'error',
+        event: 'preload-error',
+        data: {
+          preload: path.basename(preloadPath),
+          message: error instanceof Error ? error.message : String(error),
         },
       })
     })

@@ -311,10 +311,21 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
   const topY = Math.max(0, Math.round(input.topBarHeight ?? 0))
   const height = Math.max(1, input.contentHeight - topY)
 
+  // Use the same stable webContents width on login/auth pages and game pages.
+  // Otherwise the first game-column metrics after OAuth would resize gameView
+  // (e.g. 582 -> 1280) and GBF's window.onresize handler reloads the page,
+  // which can abort the just-completed login redirect.
+  const stableBaseWidth = Math.max(STABLE_GBF_VIEW_MIN_WIDTH, input.contentWidth)
+
   if (!m.hasGameColumn) {
     return {
       clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
-      gameBounds: { x: 0, y: 0, width: availableCenterWidth, height },
+      gameBounds: {
+        x: -Math.max(0, Math.floor((stableBaseWidth - availableCenterWidth) / 2)),
+        y: 0,
+        width: stableBaseWidth,
+        height,
+      },
       effectiveRightWidth,
       desiredClipWidth,
     }

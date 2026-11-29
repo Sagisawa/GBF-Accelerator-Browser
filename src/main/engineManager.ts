@@ -384,7 +384,9 @@ export class EngineManager {
 
     if (!readyStatus) {
       await this.stop()
-      throw new Error(`Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s`)
+      throw new Error(
+        `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; stderr: ${stderrTail || '<empty>'}`,
+      )
     }
     return readyStatus
   }
