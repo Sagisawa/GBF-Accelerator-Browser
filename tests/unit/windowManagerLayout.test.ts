@@ -1,0 +1,423 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const {
+  createdCompanionWindows,
+  createdWebContentsViews,
+  MockBrowserWindow,
+  MockView,
+  MockWebContentsView,
+} = vi.hoisted(() => {
+  const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
+  const createdWindows: Array<{
+    bounds: { x: number; y: number; width: number; height: number }
+    setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+    gameWc: MockWebContents
+  }> = []
+  const createdViews: MockWebContentsView[] = []
+
+  class MockWebContents extends EE {
+    private static nextId = 100
+    readonly id = MockWebContents.nextId++
+    readonly navigationHistory = {
+      canGoBack: () => false,
+      canGoForward: () => false,
+      goBack: () => {},
+      goForward: () => {},
+    }
+    private destroyed = false
+    private zoomFactor = 1
+    private muted = false
+
+    isDestroyed(): boolean {
+      return this.destroyed
+    }
+    setBackgroundThrottling(): void {}
+    setZoomFactor(z: number): void {
+      this.zoomFactor = z
+    }
+    getZoomFactor(): number {
+      return this.zoomFactor
+    }
+    isAudioMuted(): boolean {
+      return this.muted
+    }
+    setAudioMuted(m: boolean): void {
+      this.muted = m
+    }
+    setWindowOpenHandler(): void {}
+    setUserAgent(): void {}
+    getURL(): string {
+      return 'https://game.granbluefantasy.jp/'
+    }
+    getTitle(): string {
+      return 'Granblue Fantasy'
+    }
+    async loadURL(): Promise<void> {}
+    async loadFile(): Promise<void> {}
+    send(): void {}
+    close(): void {
+      this.destroyed = true
+    }
+  }
+
+  class MockView {
+    bounds = { x: 0, y: 0, width: 0, height: 0 }
+    visible = true
+    addChildView(): void {}
+    removeChildView(): void {}
+    setBackgroundColor(): void {}
+    setBounds(b: { x: number; y: number; width: number; height: number }): void {
+      this.bounds = { ...b }
+    }
+    getBounds() {
+      return { ...this.bounds }
+    }
+    setVisible(v: boolean): void {
+      this.visible = v
+    }
+  }
+
+  class MockWebContentsView extends MockView {
+    readonly webContents = new MockWebContents()
+    constructor() {
+      super()
+      createdViews.push(this)
+    }
+  }
+
+  class MockBrowserWindow extends EE {
+    private static nextId = 1
+    readonly id = MockBrowserWindow.nextId++
+    readonly webContents = new MockWebContents()
+    readonly contentView = new MockView()
+    bounds: { x: number; y: number; width: number; height: number }
+    setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }> = []
+    private destroyed = false
+
+    constructor(opts: { x?: number; y?: number; width?: number; height?: number } = {}) {
+      super()
+      this.bounds = {
+        x: opts.x ?? 100,
+        y: opts.y ?? 100,
+        width: opts.width ?? 400,
+        height: opts.height ?? 780,
+      }
+      createdWindows.push({
+        bounds: this.bounds,
+        setBoundsCalls: this.setBoundsCalls,
+        gameWc: this.webContents,
+      })
+    }
+
+    isDestroyed(): boolean {
+      return this.destroyed
+    }
+    isMaximized(): boolean {
+      return false
+    }
+    isMinimized(): boolean {
+      return false
+    }
+    isFullScreen(): boolean {
+      return false
+    }
+    isVisible(): boolean {
+      return true
+    }
+    isFocused(): boolean {
+      return true
+    }
+    isAlwaysOnTop(): boolean {
+      return false
+    }
+    setAlwaysOnTop(): void {}
+    setMenuBarVisibility(): void {}
+    setMenu(): void {}
+    setTitle(): void {}
+    setMinimumSize(): void {}
+    getChildWindows(): MockBrowserWindow[] {
+      return []
+    }
+    getBounds() {
+      return { ...this.bounds }
+    }
+    getContentBounds() {
+      return { ...this.bounds }
+    }
+    getSize(): [number, number] {
+      return [this.bounds.width, this.bounds.height]
+    }
+    getContentSize(): [number, number] {
+      return [this.bounds.width, this.bounds.height]
+    }
+    setBounds(next: { x: number; y: number; width: number; height: number }): void {
+      this.bounds = { ...next }
+      this.setBoundsCalls.push({ ...next })
+    }
+    close(): void {
+      this.destroyed = true
+      this.emit('closed')
+    }
+  }
+
+  return {
+    createdCompanionWindows: createdWindows,
+    createdWebContentsViews: createdViews,
+    MockBrowserWindow,
+    MockView,
+    MockWebContentsView,
+  }
+})
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => os.tmpdir(),
+    isPackaged: false,
+  },
+  BaseWindow: MockBrowserWindow,
+  BrowserWindow: MockBrowserWindow,
+  View: MockView,
+  WebContentsView: MockWebContentsView,
+  clipboard: { writeText: vi.fn() },
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
+    getPrimaryDisplay: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
+  },
+}))
+
+vi.mock('../../src/main/bookmarkOverlay', () => ({
+  BookmarkOverlay: class {
+    init(): void {}
+    syncAlwaysOnTop(): void {}
+    ownsWebContents(): boolean {
+      return false
+    }
+    dispose(): void {}
+  },
+}))
+
+vi.mock('../../src/main/floatingBallOverlay', () => ({
+  FloatingBallOverlay: class {
+    init(): void {}
+    syncAlwaysOnTop(): void {}
+    ownsWebContents(): boolean {
+      return false
+    }
+    dispose(): void {}
+  },
+}))
+
+vi.mock('../../src/main/gestureOverlay', () => ({
+  GestureOverlay: class {
+    init(): void {}
+    dispose(): void {}
+  },
+}))
+
+import { Menu } from 'electron'
+import { CompanionWindowManager } from '../../src/main/companionWindow'
+import { WindowDockManager } from '../../src/main/windowDockManager'
+import { WindowManager } from '../../src/main/windowManager'
+import { DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'wm-layout-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  createdCompanionWindows.length = 0
+  createdWebContentsViews.length = 0
+  vi.clearAllMocks()
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('WindowManager layout persistence', () => {
+  it('defaults mobageBarVisible and gbfSubmenuVisible to false and persists toggled states across restarts', () => {
+    const dir = makeTempDir()
+    const wm1 = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    expect(wm1.getLayoutState().mobageBarVisible).toBe(false)
+    expect(wm1.getLayoutState().gbfSubmenuVisible).toBe(false)
+    expect(wm1.getLayoutState().rightCollapsed).toBe(false)
+
+    wm1.toggleMobageBar()
+    wm1.toggleGbfSubmenu()
+    wm1.toggleRightCollapse()
+
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as Record<string, unknown>
+    expect(saved.mobageBarVisible).toBe(true)
+    expect(saved.gbfSubmenuVisible).toBe(true)
+    expect(saved.rightCollapsed).toBe(true)
+
+    const wm2 = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    expect(wm2.getLayoutState().mobageBarVisible).toBe(true)
+    expect(wm2.getLayoutState().gbfSubmenuVisible).toBe(true)
+    expect(wm2.getLayoutState().rightCollapsed).toBe(true)
+
+    // Toggling off also persists
+    wm2.toggleMobageBar()
+    const wm3 = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    expect(wm3.getLayoutState().mobageBarVisible).toBe(false)
+    expect(wm3.getLayoutState().gbfSubmenuVisible).toBe(true)
+    expect(wm3.getLayoutState().rightCollapsed).toBe(true)
+  })
+
+  it('handles legacy layout.json without bar visibility flags and resets them to false', async () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(
+      path.join(dir, 'layout.json'),
+      JSON.stringify({
+        rightWidth: 440,
+        activeTab: 'settings',
+        rightCollapsed: true,
+      }),
+      'utf8',
+    )
+
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    expect(wm.getLayoutState().rightWidth).toBe(440)
+    expect(wm.getLayoutState().activeTab).toBe('settings')
+    expect(wm.getLayoutState().rightCollapsed).toBe(true)
+    expect(wm.getLayoutState().mobageBarVisible).toBe(false)
+    expect(wm.getLayoutState().gbfSubmenuVisible).toBe(false)
+
+    await wm.applyLayoutPreferences({
+      mobageBarVisible: true,
+      gbfSubmenuVisible: true,
+    })
+    expect(wm.getLayoutState().mobageBarVisible).toBe(true)
+    expect(wm.getLayoutState().gbfSubmenuVisible).toBe(true)
+
+    await wm.resetLayoutPreferences()
+    expect(wm.getLayoutState().mobageBarVisible).toBe(false)
+    expect(wm.getLayoutState().gbfSubmenuVisible).toBe(false)
+    expect(wm.getLayoutState().rightCollapsed).toBe(false)
+  })
+})
+
+describe('CompanionWindowManager sidebar inheritance', () => {
+  it('inherits main window mobageBarVisible and gbfSubmenuVisible on open and fits width when submenu toggles', () => {
+    const dir = makeTempDir('companion-inherit-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    let mainMobage = true
+    let mainSubmenu = true
+
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultMobageBarVisible: () => mainMobage,
+      getDefaultGbfSubmenuVisible: () => mainSubmenu,
+    })
+
+    companionMgr.open()
+    const winRecord = createdCompanionWindows[0]
+    const gameView = createdWebContentsViews[0]
+    expect(winRecord).toBeDefined()
+    expect(gameView).toBeDefined()
+
+    // Trigger context-menu on companion gameView to verify inherited bar checkbox states
+    const menuMock = vi.mocked(Menu.buildFromTemplate)
+    menuMock.mockClear()
+    gameView.webContents.emit('context-menu', {}, { x: 10, y: 10, linkURL: '', selectionText: '', editFlags: { canCopy: false } })
+    const firstTemplate = menuMock.mock.calls.at(-1)?.[0] as Array<{
+      submenu?: Array<{ type?: string; checked?: boolean }>
+    }>
+    const pageBarsSubmenu =
+      firstTemplate.find(
+        (item) => Array.isArray(item.submenu) && item.submenu.some((sub) => sub.type === 'checkbox'),
+      )?.submenu ?? []
+    expect(pageBarsSubmenu.map((item) => item.checked)).toEqual([true, true])
+
+    // Report GBF game metrics: 64px Mobage + 480px game + 64px submenu = 608px
+    companionMgr.handleGameMetrics(gameView.webContents as unknown as Electron.WebContents, {
+      hasGameColumn: true,
+      hasMobageBar: true,
+      leftOffsetPx: 64,
+      gameWidthPx: 480,
+      hasSubmenu: true,
+      submenuOpen: false,
+      submenuWidthPx: 64,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    expect(winRecord.setBoundsCalls.at(-1)?.width).toBe(608)
+
+    // Opening GBF #submenu (384px) should widen companion window to 64 + 480 + 384 = 928px
+    companionMgr.handleGameMetrics(gameView.webContents as unknown as Electron.WebContents, {
+      hasGameColumn: true,
+      hasMobageBar: true,
+      leftOffsetPx: 64,
+      gameWidthPx: 480,
+      hasSubmenu: true,
+      submenuOpen: true,
+      submenuWidthPx: 384,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    expect(winRecord.setBoundsCalls.at(-1)?.width).toBe(928)
+    companionMgr.closeAll()
+
+    // Explicit options override inherited defaults
+    mainMobage = false
+    mainSubmenu = false
+    menuMock.mockClear()
+    const summary2 = companionMgr.open({ mobageBarVisible: true, gbfSubmenuVisible: false })
+    expect(summary2).not.toBeNull()
+    const gameView2 = createdWebContentsViews[1]
+    expect(gameView2).toBeDefined()
+    menuMock.mockClear()
+    gameView2.webContents.emit('context-menu', {}, { x: 10, y: 10, linkURL: '', selectionText: '', editFlags: { canCopy: false } })
+    const secondTemplate = menuMock.mock.calls.at(-1)?.[0] as Array<{
+      submenu?: Array<{ type?: string; checked?: boolean }>
+    }>
+    const pageBarsSubmenu2 =
+      secondTemplate.find(
+        (item) => Array.isArray(item.submenu) && item.submenu.some((sub) => sub.type === 'checkbox'),
+      )?.submenu ?? []
+    expect(pageBarsSubmenu2.map((item) => item.checked)).toEqual([true, false])
+    companionMgr.closeAll()
+  })
+})

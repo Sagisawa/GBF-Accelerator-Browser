@@ -18,6 +18,8 @@ export interface BrowserLayoutSnapshot {
   rightWidth: number
   activeTab: ActiveRightTab
   rightCollapsed: boolean
+  mobageBarVisible?: boolean
+  gbfSubmenuVisible?: boolean
   skipRaidAnimCss: boolean
   gameZoomFactor: number
   alwaysOnTop: boolean
@@ -44,6 +46,8 @@ export interface AccountProfileLayoutSnapshot {
   rightWidth?: number
   activeTab?: ActiveRightTab
   rightCollapsed?: boolean
+  mobageBarVisible?: boolean
+  gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
   gameZoomFactor?: number
   alwaysOnTop?: boolean

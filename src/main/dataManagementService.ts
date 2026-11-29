@@ -61,6 +61,8 @@ export interface DataManagementRuntimeLike {
       rightWidth: number
       activeTab: ActiveRightTab
       rightCollapsed: boolean
+      mobageBarVisible: boolean
+      gbfSubmenuVisible: boolean
       skipRaidAnimCss: boolean
       gameZoomFactor: number
       alwaysOnTop: boolean
@@ -169,6 +171,8 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     rightWidth,
     activeTab,
     rightCollapsed: typeof obj.rightCollapsed === 'boolean' ? obj.rightCollapsed : false,
+    mobageBarVisible: typeof obj.mobageBarVisible === 'boolean' ? obj.mobageBarVisible : false,
+    gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
@@ -189,6 +193,12 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   }
   if (typeof raw.rightCollapsed === 'boolean') {
     out.rightCollapsed = raw.rightCollapsed
+  }
+  if (typeof raw.mobageBarVisible === 'boolean') {
+    out.mobageBarVisible = raw.mobageBarVisible
+  }
+  if (typeof raw.gbfSubmenuVisible === 'boolean') {
+    out.gbfSubmenuVisible = raw.gbfSubmenuVisible
   }
   if (typeof raw.skipRaidAnimCss === 'boolean') {
     out.skipRaidAnimCss = raw.skipRaidAnimCss
@@ -306,6 +316,8 @@ export class DataManagementService {
         rightWidth: s.rightWidth,
         activeTab: s.activeTab,
         rightCollapsed: s.rightCollapsed,
+        mobageBarVisible: s.mobageBarVisible,
+        gbfSubmenuVisible: s.gbfSubmenuVisible,
         skipRaidAnimCss: s.skipRaidAnimCss,
         gameZoomFactor: s.gameZoomFactor,
         alwaysOnTop: s.alwaysOnTop,

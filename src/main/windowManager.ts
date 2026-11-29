@@ -82,6 +82,8 @@ interface PersistedLayout {
   rightWidth: number
   activeTab: ActiveRightTab
   rightCollapsed: boolean
+  mobageBarVisible?: boolean
+  gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
   windowBounds?: PersistedWindowBounds
   gameZoomFactor?: number
@@ -145,7 +147,7 @@ export class WindowManager {
   private rightWidth = 400
   private activeTab: ActiveRightTab = 'tarou'
   private rightCollapsed = false
-  // Always start with both GBF/Mobage sidebars hidden; toggled on demand from LeftSidebar
+  // Default hidden when no persisted layout exists; restored per profile via loadPersistedLayout
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
   private gameMetrics: GamePageMetrics = { ...DEFAULT_GAME_METRICS }
@@ -320,6 +322,12 @@ export class WindowManager {
         if (typeof data.rightCollapsed === 'boolean') {
           this.rightCollapsed = data.rightCollapsed
         }
+        if (typeof data.mobageBarVisible === 'boolean') {
+          this.mobageBarVisible = data.mobageBarVisible
+        }
+        if (typeof data.gbfSubmenuVisible === 'boolean') {
+          this.gbfSubmenuVisible = data.gbfSubmenuVisible
+        }
         if (typeof data.skipRaidAnimCss === 'boolean') {
           void this.raidNoAnimCtrl.setEnabled(data.skipRaidAnimCss, null)
         }
@@ -339,6 +347,8 @@ export class WindowManager {
         rightWidth: this.rightWidth,
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
+        mobageBarVisible: this.mobageBarVisible,
+        gbfSubmenuVisible: this.gbfSubmenuVisible,
         skipRaidAnimCss: this.raidNoAnimCtrl.isEnabled(),
         gameZoomFactor: this.gameZoomFactor,
         alwaysOnTop: this.alwaysOnTop,
@@ -1629,6 +1639,7 @@ export class WindowManager {
   toggleMobageBar(): LayoutState {
     const allowShrink = !this.isWindowSnapped()
     this.mobageBarVisible = !this.mobageBarVisible
+    this.savePersistedLayout()
     this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
@@ -1637,6 +1648,7 @@ export class WindowManager {
   toggleGbfSubmenu(): LayoutState {
     const allowShrink = !this.isWindowSnapped()
     this.gbfSubmenuVisible = !this.gbfSubmenuVisible
+    this.savePersistedLayout()
     this.syncWindowToLayout({ allowShrink })
     this.emitLayoutState()
     return this.getLayoutState()
@@ -1690,6 +1702,8 @@ export class WindowManager {
     rightWidth?: number
     activeTab?: ActiveRightTab
     rightCollapsed?: boolean
+    mobageBarVisible?: boolean
+    gbfSubmenuVisible?: boolean
     skipRaidAnimCss?: boolean
     gameZoomFactor?: number
     alwaysOnTop?: boolean
@@ -1710,6 +1724,12 @@ export class WindowManager {
     }
     if (typeof prefs.rightCollapsed === 'boolean') {
       this.rightCollapsed = prefs.rightCollapsed
+    }
+    if (typeof prefs.mobageBarVisible === 'boolean') {
+      this.mobageBarVisible = prefs.mobageBarVisible
+    }
+    if (typeof prefs.gbfSubmenuVisible === 'boolean') {
+      this.gbfSubmenuVisible = prefs.gbfSubmenuVisible
     }
     if (typeof prefs.skipRaidAnimCss === 'boolean') {
       await this.raidNoAnimCtrl.setEnabled(prefs.skipRaidAnimCss, this.getAliveGameWebContents())
@@ -1745,6 +1765,8 @@ export class WindowManager {
       rightWidth: 400,
       activeTab: 'tarou',
       rightCollapsed: false,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,

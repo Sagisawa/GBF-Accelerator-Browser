@@ -116,6 +116,8 @@ export class ProfileRuntime {
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
+      getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
+      getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),

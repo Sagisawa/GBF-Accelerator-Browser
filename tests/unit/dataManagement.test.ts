@@ -97,6 +97,8 @@ function createTestHarness(userDataDir: string) {
       rightWidth: 400,
       activeTab: 'tarou' as ActiveRightTab,
       rightCollapsed: false,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
       gameZoomFactor: 1,
       alwaysOnTop: false,
@@ -132,6 +134,8 @@ function createTestHarness(userDataDir: string) {
             rightWidth: 400,
             activeTab: 'tarou',
             rightCollapsed: false,
+            mobageBarVisible: false,
+            gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
             gameZoomFactor: 1,
             alwaysOnTop: false,
@@ -327,6 +331,11 @@ describe('DataManagementService', () => {
     h.appSettingsManager.setGameEntry('steam')
     h.appSettingsManager.setKeepRunningInBackground(false)
     h.gestureManager.updateConfig({ trailWidth: 6 })
+    await h.runtimes.get(defaultProfile.id)!.windowManager.applyLayoutPreferences({
+      rightCollapsed: true,
+      mobageBarVisible: true,
+      gbfSubmenuVisible: true,
+    })
 
     const exported = await h.service.exportBrowserConfig()
     expect(exported.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
@@ -336,6 +345,9 @@ describe('DataManagementService', () => {
     expect(exported.appSettings.gameEntry).toBe('steam')
     expect(exported.appSettings.keepRunningInBackground).toBe(false)
     expect(exported.gestures.trailWidth).toBe(6)
+    expect(exported.primaryLayout.rightCollapsed).toBe(true)
+    expect(exported.primaryLayout.mobageBarVisible).toBe(true)
+    expect(exported.primaryLayout.gbfSubmenuVisible).toBe(true)
     expect(exported.enginePolicy?.ram_limit_mb).toBe(1024)
     expect((exported.enginePolicy as Record<string, unknown>)?.cache_dir).toBeUndefined()
 
@@ -347,6 +359,8 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().language).toBe('zh')
     expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(true)
     expect(h.gestureManager.getConfig().trailWidth).toBe(3)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(false)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().gbfSubmenuVisible).toBe(false)
     expect(h.profileManager.getProfile(alt.id)?.name).toBe('保留小号')
 
     // Import back
@@ -356,6 +370,9 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().language).toBe('en')
     expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(false)
     expect(h.gestureManager.getConfig().trailWidth).toBe(6)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().rightCollapsed).toBe(true)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(true)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().gbfSubmenuVisible).toBe(true)
 
     // Reject unknown bundle format
     const badRes = await h.service.importBrowserConfigFromJsonText(

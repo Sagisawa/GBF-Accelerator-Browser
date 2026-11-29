@@ -30,6 +30,7 @@ import { BookmarkOverlay } from './bookmarkOverlay'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import {
+  computeDesiredClipWidth,
   computeGameViewportLayout,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
@@ -62,6 +63,8 @@ export interface CompanionWindowManagerOptions {
   getAnchorWindow?: () => BaseWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
+  getDefaultMobageBarVisible?: () => boolean
+  getDefaultGbfSubmenuVisible?: () => boolean
   getKeepRunningInBackground?: () => boolean
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
@@ -73,6 +76,8 @@ export interface OpenCompanionWindowOptions {
   url?: string
   dockSide?: WindowDockSide
   zoomFactor?: number
+  mobageBarVisible?: boolean
+  gbfSubmenuVisible?: boolean
 }
 
 export interface CompanionWindowSummary {
@@ -144,6 +149,8 @@ export class CompanionWindowManager {
   private readonly getAnchorWindow?: () => BaseWindow | null
   private readonly getDefaultZoomFactor?: () => number
   private readonly getDefaultAlwaysOnTop?: () => boolean
+  private readonly getDefaultMobageBarVisible?: () => boolean
+  private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
@@ -166,6 +173,8 @@ export class CompanionWindowManager {
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
+    this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
+    this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
@@ -324,8 +333,12 @@ export class CompanionWindowManager {
       dockSide: initial.dockSide,
       zoomFactor: initialZoom,
       isMuted: false,
-      mobageBarVisible: false,
-      gbfSubmenuVisible: false,
+      mobageBarVisible: Boolean(
+        options?.mobageBarVisible ?? this.getDefaultMobageBarVisible?.() ?? false,
+      ),
+      gbfSubmenuVisible: Boolean(
+        options?.gbfSubmenuVisible ?? this.getDefaultGbfSubmenuVisible?.() ?? false,
+      ),
       currentUrl: targetUrl,
       isProgrammaticResize: false,
       programmaticResizeImmediate: null,
@@ -1086,8 +1099,23 @@ export class CompanionWindowManager {
     }
 
     const prevHasGameColumn = entry.metrics.hasGameColumn
+    const prevDesiredClipWidth = computeDesiredClipWidth(
+      entry.mobageBarVisible,
+      entry.gbfSubmenuVisible,
+      entry.metrics,
+      entry.zoomFactor,
+    )
     entry.metrics = sanitizeGamePageMetrics(rawMetrics)
-    if (!prevHasGameColumn && entry.metrics.hasGameColumn) {
+    const nextDesiredClipWidth = computeDesiredClipWidth(
+      entry.mobageBarVisible,
+      entry.gbfSubmenuVisible,
+      entry.metrics,
+      entry.zoomFactor,
+    )
+    if (
+      (!prevHasGameColumn && entry.metrics.hasGameColumn) ||
+      (entry.metrics.hasGameColumn && prevDesiredClipWidth !== nextDesiredClipWidth)
+    ) {
       this.syncWindowFitWidth(entry)
     } else {
       this.updateEntryViewBounds(entry)
