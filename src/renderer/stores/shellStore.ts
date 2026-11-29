@@ -227,7 +227,7 @@ export const useShellStore = defineStore('shell', () => {
   const appMeta = ref<AppMeta>({
     name: APP_FULL_NAME,
     shortName: APP_SHORT_NAME,
-    version: '1.0.1',
+    version: '1.0.2',
     repoSlug: APP_REPO_SLUG,
     repoUrl: APP_REPO_URL,
     platform: resolveInitialPlatform(),
@@ -243,7 +243,7 @@ export const useShellStore = defineStore('shell', () => {
 
   const updateState = ref<UpdateStatusState>({
     phase: 'idle',
-    currentVersion: '1.0.1',
+    currentVersion: '1.0.2',
     availableVersion: null,
     releaseDate: null,
     releaseNotes: null,
