@@ -4,7 +4,7 @@
 
 ## 定位与分支边界
 - **架构**: Electron 45.5.0 (Chromium 156) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
-- **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；净室战斗/掉落原型已冻结在 `archive/clean-room-phase2`，未经明确指示严禁混回 `main`。
+- **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；战斗/掉落原型代码不属于该分支，未经明确指示严禁引入。
 
 ## P0 安全与页面零侵入（第一优先级）
 - **主世界 DOM/CSS/全局零篡改**: GBF 开启 Datadog RUM Session Replay、`/rest/error/js` 与 `/ob/r` 心跳。严禁向 `gameView` 注入 `<style>`/`<script>`、改写任何元素 `style`/`class` 或增删节点；`gamePreload.ts` 保持 `contextIsolation: true, nodeIntegration: false, sandbox: true`，严禁 `contextBridge.exposeInMainWorld` 或挂载全局变量。扩展脚本执行（如 Tarou 提示音）仅限 `tarouSidePanelView`。（用户显式授权例外：① 右侧工具栏「设置/实验」页“关闭展开动画（模拟旧版 Chrome）”开关默认关闭；仅当用户主动开启时，允许通过 `webContents.insertCSS(..., { cssOrigin: 'user' })` 对 GBF 游戏域注入纯 CSS 过渡缩时规则，仍严禁 DOM `<style>` 节点与任何 JS 注入。② 右侧工具栏「设置/实验」页实验性「本地用户脚本（`.user.js`）」开关默认关闭；仅当用户二次确认风险后启用，由宿主从用户自选本地 `.user.js` 或用户确认填入的 HTTPS 脚本直链动态生成只读 MV3 扩展并通过 `session.extensions.loadExtension` 挂载，作用域严格限定为 GBF 游戏域并排除认证/支付域名，不内置任何第三方脚本源码（UI 仅提供可选的社区示例直链一键填入，不承诺适配或维护）且不改动 `gamePreload.ts` 与 `gameSession.ts`。）
