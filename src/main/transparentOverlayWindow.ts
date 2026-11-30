@@ -86,7 +86,12 @@ export class TransparentOverlayWindow {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
     }
     if (this.visibleOnAllWorkspaces && process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
-      overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+      // Plain all-Spaces visibility only. Never pass `visibleOnFullScreen`: macOS Electron
+      // implements it by demoting the whole process to the accessory (UIElement) activation
+      // policy, which strips the Dock icon for the rest of the session, resets a dev Dock
+      // icon to Electron's default, and drops our windows behind other apps. A transient
+      // notice only needs to be on top while it is shown, not above full-screen Spaces.
+      overlay.setVisibleOnAllWorkspaces(true)
     }
     this.applyIgnoreMouseEvents(overlay, false)
     overlay.setMenuBarVisibility(false)

@@ -23,6 +23,7 @@ const { createdWindows, MockOverlayBrowserWindow } = vi.hoisted(() => {
     setIgnoreMouseEvents = vi.fn()
     setMenuBarVisibility = vi.fn()
     setAlwaysOnTop = vi.fn()
+    setVisibleOnAllWorkspaces = vi.fn()
     loadURL = vi.fn(async () => {})
     loadFile = vi.fn(async () => {})
     setBounds = vi.fn((rect: { x: number; y: number; width: number; height: number }) => {
@@ -187,6 +188,52 @@ describe('TarouNotificationOverlay', () => {
       'tarouNotification:snapshot',
       expect.objectContaining({ items: [] }),
     )
+
+    overlay.dispose()
+  })
+
+  it('never requests full-screen floating, which would strip the Dock icon', () => {
+    const overlay = new TarouNotificationOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      getAnchorWindow: () => null,
+    })
+
+    overlay.push({
+      id: 'notif-1',
+      sourceName: 'Tarou',
+      title: 'Raid',
+      message: 'Joined',
+      createdAt: 1000,
+    })
+
+    const win = createdWindows[0]
+    if (process.platform !== 'darwin') {
+      // Only macOS arms the all-Spaces collection behaviour
+      expect(win.setVisibleOnAllWorkspaces).not.toHaveBeenCalled()
+      overlay.dispose()
+      return
+    }
+
+    // `visibleOnFullScreen` demotes the app to the accessory activation policy, which
+    // makes macOS drop the Dock icon for the rest of the session. Plain all-Spaces
+    // visibility is the only arming allowed, and only once per overlay window.
+    expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
+    expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true)
+    expect(win.setVisibleOnAllWorkspaces).not.toHaveBeenCalledWith(true, {
+      visibleOnFullScreen: true,
+    })
+
+    // Pushing more notices reuses the same window, so nothing re-arms the policy.
+    overlay.push({
+      id: 'notif-2',
+      sourceName: 'Tarou',
+      title: 'Raid',
+      message: 'Dropped',
+      createdAt: 2000,
+    })
+    expect(createdWindows).toHaveLength(1)
+    expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
 
     overlay.dispose()
   })
