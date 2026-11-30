@@ -29,7 +29,7 @@ import { DiagnosticsController } from './diagnostics'
 import { EngineManager, probeCertStatus, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
-import { hasVisibleUserWindow, shouldQuitAfterWindowClose } from './lifecycle'
+import { shouldQuitAfterWindowClose } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
@@ -303,6 +303,19 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
       // closes (profile switch, factory reset, shutdown) manage it themselves.
       // Do not gate this on bootstrap: the shell is shown before the engine
       // settles, so an early close would otherwise leave a resident process.
+      diagnostics.record({
+        category: 'app',
+        event: 'window-close-decision',
+        data: {
+          closedByDispose,
+          switchingProfile,
+          installingUpdate: isInstallingUpdate,
+          quitting: isQuitting,
+          restarting: isRestarting,
+          remainingRuntimes: runtimes.size,
+          platform: process.platform,
+        },
+      })
       if (
         process.platform !== 'darwin' &&
         shouldQuitAfterWindowClose({
@@ -311,7 +324,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
           installingUpdate: isInstallingUpdate,
           quitting: isQuitting,
           restarting: isRestarting,
-          hasVisibleUserWindow: hasVisibleUserWindow(BaseWindow.getAllWindows()),
+          remainingRuntimes: runtimes.size,
         })
       ) {
         app.quit()

@@ -66,13 +66,13 @@ function quitState(overrides: Partial<QuitAfterWindowCloseState> = {}): QuitAfte
     installingUpdate: false,
     quitting: false,
     restarting: false,
-    hasVisibleUserWindow: false,
+    remainingRuntimes: 0,
     ...overrides,
   }
 }
 
 describe('shouldQuitAfterWindowClose', () => {
-  it('quits after a user close when no user window remains', () => {
+  it('quits after a user close when no profile runtime remains', () => {
     expect(shouldQuitAfterWindowClose(quitState())).toBe(true)
   })
 
@@ -82,8 +82,14 @@ describe('shouldQuitAfterWindowClose', () => {
     expect(shouldQuitAfterWindowClose(quitState())).toBe(true)
   })
 
-  it('stays alive while another user window remains', () => {
-    expect(shouldQuitAfterWindowClose(quitState({ hasVisibleUserWindow: true }))).toBe(false)
+  it('quits even when a Tarou popup or notification overlay is still open', () => {
+    // Those windows belong to the closed runtime; the runtime count is the
+    // source of truth, so a transient visible popup cannot block shutdown.
+    expect(shouldQuitAfterWindowClose(quitState({ remainingRuntimes: 0 }))).toBe(true)
+  })
+
+  it('stays alive while another profile runtime remains', () => {
+    expect(shouldQuitAfterWindowClose(quitState({ remainingRuntimes: 1 }))).toBe(false)
   })
 
   it('does not quit for programmatic closes', () => {

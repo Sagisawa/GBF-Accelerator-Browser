@@ -30,7 +30,12 @@ export interface QuitAfterWindowCloseState {
   installingUpdate: boolean
   quitting: boolean
   restarting: boolean
-  hasVisibleUserWindow: boolean
+  /**
+   * Profile runtimes still open after the closing window was removed. Tarou
+   * popups and notification overlays belong to a runtime, so they must not
+   * keep the host alive once the last profile window is gone.
+   */
+  remainingRuntimes: number
 }
 
 /**
@@ -48,5 +53,5 @@ export function shouldQuitAfterWindowClose(state: QuitAfterWindowCloseState): bo
   ) {
     return false
   }
-  return !state.hasVisibleUserWindow
+  return state.remainingRuntimes === 0
 }
