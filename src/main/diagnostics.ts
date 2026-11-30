@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -30,7 +31,9 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     appVersion: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
+    osRelease: os.release(),
     electronVersion: process.versions.electron ?? 'unknown',
+    chromiumVersion: process.versions.chrome ?? 'unknown',
     isPackaged: app.isPackaged,
     debugMarker: false,
     userDataPath: null,
@@ -38,12 +41,15 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     profileId: null,
     engineMode: null,
     engineError: null,
+    engineBinary: null,
     proxyPort: null,
     controlPort: null,
     caFingerprint256: null,
     managedProxyMode: null,
     upstreamProxy: null,
     followSystemProxy: null,
+    theme: null,
+    language: null,
   }
 }
 
@@ -128,6 +134,7 @@ export class DiagnosticsController {
     const entry: DiagnosticsEntry = {
       seq: this.seq,
       t: new Date().toISOString(),
+      uptimeMs: Math.round(process.uptime() * 1000),
       category: input.category,
       event: input.event,
       ...(input.message ? { message: redactDiagnosticsText(input.message) } : {}),
@@ -144,6 +151,7 @@ export class DiagnosticsController {
     return {
       enabled: this.enabled,
       startedAt: this.startedAt,
+      uptimeMs: Math.round(process.uptime() * 1000),
       entries: [...this.entries],
       environment: this.safeEnvironment(),
     }

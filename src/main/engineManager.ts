@@ -11,6 +11,7 @@ import type { DiagnosticsSink } from './diagnostics'
 
 interface GoStatusSnippet {
   engine?: string
+  version?: string
   listen_port?: number
   control_port?: number
   cache?: {
@@ -262,6 +263,16 @@ export class EngineManager {
         caFingerprint256: null,
         error: null,
       }
+      this.diagnosticsSink?.({
+        category: 'engine',
+        event: 'engine-ready',
+        data: {
+          mode: 'attached',
+          version: running.version ?? null,
+          proxyPort: running.listen_port,
+          controlPort: running.control_port ?? 8125,
+        },
+      })
       return this.getInfo()
     }
 
@@ -399,6 +410,16 @@ export class EngineManager {
         caFingerprint256: null,
         error: null,
       }
+      this.diagnosticsSink?.({
+        category: 'engine',
+        event: 'engine-ready',
+        data: {
+          mode: 'spawned',
+          version: readyStatus.version ?? null,
+          proxyPort,
+          controlPort,
+        },
+      })
       return this.getInfo()
     } catch (err) {
       this.info = {
@@ -498,7 +519,8 @@ export class EngineManager {
 
     const probeDelaysMs = [25, 35, 50, 75, 100, 150]
     let probeAttempt = 0
-    const deadline = Date.now() + this.readyTimeoutMs
+    const probeStartedAtMs = Date.now()
+    const deadline = probeStartedAtMs + this.readyTimeoutMs
     let readyStatus: GoStatusSnippet | null = null
     let probeAttempts = 0
     let lastProbeError = ''
@@ -534,6 +556,8 @@ export class EngineManager {
         event: 'probe-summary',
         data: {
           attempts: probeAttempts,
+          elapsedMs: Date.now() - probeStartedAtMs,
+          readyTimeoutMs: this.readyTimeoutMs,
           controlPort,
           tcpOpen,
           lastError: lastProbeError ? redactDiagnosticsText(lastProbeError) : '',
@@ -550,7 +574,12 @@ export class EngineManager {
         this.diagnosticsSink?.({
           category: 'engine',
           event: 'ready-by-tcp',
-          data: { proxyPort, controlPort, attempts: probeAttempts },
+          data: {
+            proxyPort,
+            controlPort,
+            attempts: probeAttempts,
+            elapsedMs: Date.now() - probeStartedAtMs,
+          },
         })
       } else {
         await this.stop()

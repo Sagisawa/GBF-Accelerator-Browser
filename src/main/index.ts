@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { app, BaseWindow, BrowserWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -101,7 +102,9 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     appVersion: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
+    osRelease: os.release(),
     electronVersion: process.versions.electron ?? 'unknown',
+    chromiumVersion: process.versions.chrome ?? 'unknown',
     isPackaged: app.isPackaged,
     debugMarker: diagnostics.isEnabled(),
     userDataPath: safeUserDataPath,
@@ -109,12 +112,15 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     profileId: runtime?.profileId ?? null,
     engineMode: engineInfo?.mode ?? null,
     engineError: engineInfo?.error ?? null,
+    engineBinary: engineInfo?.binaryPath ? path.basename(engineInfo.binaryPath) : null,
     proxyPort: engineInfo?.proxyPort ?? null,
     controlPort: engineInfo?.controlPort ?? null,
     caFingerprint256: engineInfo?.caFingerprint256 ?? null,
     managedProxyMode: proxyState?.appliedMode ?? null,
     upstreamProxy: proxyState?.appliedUpstreamProxy ?? null,
     followSystemProxy: proxyState?.followSystemProxy ?? null,
+    theme: settings?.theme ?? null,
+    language: settings?.language ?? null,
   }
 }
 
@@ -123,6 +129,30 @@ const diagnostics = new DiagnosticsController({
   rendererDir: RENDERER_DIR,
   getEnvironment: buildDiagnosticsEnvironment,
   openGameDevTools: () => Boolean(getPrimaryRuntime()?.windowManager.showDevTools()),
+})
+
+// Observe main-process failures without changing crash semantics.
+process.on('uncaughtExceptionMonitor', (error, origin) => {
+  diagnostics.record({
+    category: 'error',
+    event: 'main-uncaught-exception',
+    message: error instanceof Error ? error.stack ?? error.message : String(error),
+    data: { origin },
+  })
+})
+process.on('unhandledRejection', (reason) => {
+  diagnostics.record({
+    category: 'error',
+    event: 'main-unhandled-rejection',
+    message: reason instanceof Error ? reason.stack ?? reason.message : String(reason),
+  })
+})
+app.on('child-process-gone', (_event, details) => {
+  diagnostics.record({
+    category: 'error',
+    event: 'child-process-gone',
+    message: `${details.type} exited (${details.reason}) code=${details.exitCode}`,
+  })
 })
 
 function getPrimaryRuntime(): ProfileRuntime | null {

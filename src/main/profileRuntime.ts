@@ -407,15 +407,33 @@ export class ProfileRuntime {
     await configureSession()
 
     if (!this.disposed) {
+      const engineMode = this.engineManager.getInfo().mode
+      let navigationCommittedMs = 0
       const wc = this.windowManager.getAliveGameWebContents()
       wc?.once('did-finish-load', () => {
+        const marks = this.windowManager.getStartupMarks()
+        const gameLoadedAtMs = Math.round(process.uptime() * 1000)
         this.diagnosticsSink?.({
           category: 'app',
           event: 'startup-timing',
-          data: { phase: 'game-loaded', atMs: Math.round(process.uptime() * 1000) },
+          data: { phase: 'game-loaded', atMs: gameLoadedAtMs },
+        })
+        this.diagnosticsSink?.({
+          category: 'app',
+          event: 'startup-summary',
+          data: {
+            engineMode,
+            engineWaitMs,
+            windowShownMs: marks.shownAtMs,
+            shellLoadedMs: marks.shellLoadedAtMs,
+            windowsCreatedMs: windowsCreatedAtMs,
+            navigationCommittedMs,
+            gameLoadedMs: gameLoadedAtMs,
+          },
         })
       })
       this.windowManager.commitGameNavigation()
+      navigationCommittedMs = Math.round(process.uptime() * 1000)
       this.diagnosticsSink?.({
         category: 'app',
         event: 'startup-timing',
@@ -423,8 +441,8 @@ export class ProfileRuntime {
           phase: 'navigation-committed',
           windowsCreatedAtMs,
           engineWaitMs,
-          engineMode: this.engineManager.getInfo().mode,
-          atMs: Math.round(process.uptime() * 1000),
+          engineMode,
+          atMs: navigationCommittedMs,
         },
       })
     }

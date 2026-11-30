@@ -190,6 +190,8 @@ export class WindowManager {
   private pendingNavigation: string | null = null
   private gameNavigationCommitted = false
   private startupPending = false
+  private startupShownAtMs: number | null = null
+  private startupShellLoadedAtMs: number | null = null
   private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
   private currentTitle = 'Granblue Fantasy'
   private tarouManageOpen = false
@@ -670,10 +672,36 @@ export class WindowManager {
   }
 
   private recordStartupMark(phase: string): void {
+    const atMs = Math.round(process.uptime() * 1000)
+    if (phase === 'window-shown') this.startupShownAtMs = atMs
+    if (phase === 'shell-loaded') this.startupShellLoadedAtMs = atMs
     this.diagnosticsSink?.({
       category: 'app',
       event: 'startup-timing',
-      data: { phase, atMs: Math.round(process.uptime() * 1000) },
+      data: { phase, atMs },
+    })
+  }
+
+  getStartupMarks(): { shownAtMs: number | null; shellLoadedAtMs: number | null } {
+    return { shownAtMs: this.startupShownAtMs, shellLoadedAtMs: this.startupShellLoadedAtMs }
+  }
+
+  private attachDiagnosticsToShellWebContents(wc: Electron.WebContents, label: string): void {
+    wc.on('render-process-gone', (_event, details) => {
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'shell-render-process-gone',
+        message: `${label} renderer gone: ${details.reason} (exitCode=${details.exitCode})`,
+      })
+    })
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'shell-did-fail-load',
+        message: `${label} failed: ${errorCode} ${errorDescription}`,
+        data: { url: redactUrlForDiagnostics(validatedURL) },
+      })
     })
   }
 
@@ -1112,6 +1140,7 @@ export class WindowManager {
           event.preventDefault()
         }
       })
+      this.attachDiagnosticsToShellWebContents(shellView.webContents, 'mac-shell')
       shellView.webContents.once('did-finish-load', () => this.recordStartupMark('shell-loaded'))
       if (rendererUrl) {
         void shellView.webContents.loadURL(rendererUrl)
@@ -1126,6 +1155,7 @@ export class WindowManager {
           event.preventDefault()
         }
       })
+      this.attachDiagnosticsToShellWebContents(browserWin.webContents, 'shell')
       browserWin.webContents.once('did-finish-load', () =>
         this.recordStartupMark('shell-loaded'),
       )

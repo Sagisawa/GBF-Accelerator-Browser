@@ -10,19 +10,23 @@ export type DiagnosticsCategory =
 export interface DiagnosticsEntry {
   seq: number
   t: string
+  /** Milliseconds since process start, for cross-event timeline ordering. */
+  uptimeMs: number
   category: DiagnosticsCategory
   event: string
   message?: string
   data?: Record<string, unknown>
 }
 
-export type DiagnosticsEntryInput = Omit<DiagnosticsEntry, 'seq' | 't'>
+export type DiagnosticsEntryInput = Omit<DiagnosticsEntry, 'seq' | 't' | 'uptimeMs'>
 
 export interface DiagnosticsEnvironment {
   appVersion: string
   platform: string
   arch: string
+  osRelease: string
   electronVersion: string
+  chromiumVersion: string
   isPackaged: boolean
   debugMarker: boolean
   userDataPath: string | null
@@ -30,17 +34,22 @@ export interface DiagnosticsEnvironment {
   profileId: string | null
   engineMode: string | null
   engineError: string | null
+  engineBinary: string | null
   proxyPort: number | null
   controlPort: number | null
   caFingerprint256: string | null
   managedProxyMode: string | null
   upstreamProxy: string | null
   followSystemProxy: boolean | null
+  theme: string | null
+  language: string | null
 }
 
 export interface DiagnosticsSnapshot {
   enabled: boolean
   startedAt: string
+  /** Milliseconds since process start when the snapshot was taken. */
+  uptimeMs: number
   entries: DiagnosticsEntry[]
   environment: DiagnosticsEnvironment
 }

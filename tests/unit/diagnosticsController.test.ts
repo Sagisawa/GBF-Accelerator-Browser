@@ -63,7 +63,9 @@ const TEST_ENVIRONMENT: DiagnosticsEnvironment = {
   appVersion: '1.0.0-test',
   platform: 'darwin',
   arch: 'arm64',
+  osRelease: '25.0.0',
   electronVersion: 'test',
+  chromiumVersion: 'test',
   isPackaged: false,
   debugMarker: false,
   userDataPath: null,
@@ -71,12 +73,15 @@ const TEST_ENVIRONMENT: DiagnosticsEnvironment = {
   profileId: null,
   engineMode: 'spawned',
   engineError: null,
+  engineBinary: 'GBF_Accelerator',
   proxyPort: 8124,
   controlPort: 8125,
   caFingerprint256: null,
   managedProxyMode: 'none',
   upstreamProxy: null,
   followSystemProxy: false,
+  theme: 'dark',
+  language: 'zh',
 }
 
 function makeController(): DiagnosticsController {
@@ -120,9 +125,13 @@ describe('DiagnosticsController enable/disable', () => {
 
     sink({ category: 'engine', event: 'probe-summary', data: { attempts: 3 } })
 
-    const entries = controller.getSnapshot().entries
+    const snapshot = controller.getSnapshot()
+    const entries = snapshot.entries
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ category: 'engine', event: 'probe-summary' })
+    // Timeline fields let a single exported log be ordered without guesswork
+    expect(entries[0].uptimeMs).toBeGreaterThanOrEqual(0)
+    expect(snapshot.uptimeMs).toBeGreaterThanOrEqual(entries[0].uptimeMs)
   })
 
   it('clears collected entries and closes the window when switched off', () => {
