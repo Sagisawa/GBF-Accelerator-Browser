@@ -514,3 +514,72 @@ describe('Tarou side panel window.open routing', () => {
     wm.dispose()
   })
 })
+
+describe('WindowManager storage recovery', () => {
+  it('quarantines a corrupt layout.json and falls back to defaults', () => {
+    const dir = makeTempDir()
+    const layoutPath = path.join(dir, 'layout.json')
+    const corrupt = '{"rightWidth": 440,'
+    fs.writeFileSync(layoutPath, corrupt, 'utf8')
+
+    const events: Array<{ event: string }> = []
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: Object.assign(
+        (input: { event: string }) => {
+          events.push(input)
+        },
+        { isEnabled: () => true },
+      ),
+    })
+
+    expect(wm.getLayoutState().rightWidth).toBe(400)
+    const quarantined = fs.readdirSync(dir).filter((name) => name.startsWith('layout.json.corrupt-'))
+    expect(quarantined).toHaveLength(1)
+    expect(fs.readFileSync(path.join(dir, quarantined[0]), 'utf8')).toBe(corrupt)
+    expect(events.some((e) => e.event === 'layout-storage-corrupt')).toBe(true)
+  })
+
+  it('rewrites layout.json atomically without leaving temp files behind', () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.toggleRightCollapse()
+
+    const names = fs.readdirSync(dir)
+    expect(names).toContain('layout.json')
+    expect(names.filter((name) => name.endsWith('.tmp'))).toEqual([])
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+      rightCollapsed: boolean
+    }
+    expect(saved.rightCollapsed).toBe(true)
+  })
+})
+
+describe('WindowManager frozen storage', () => {
+  const canChmod = process.platform !== 'win32' && (process.getuid?.() ?? 1) !== 0
+
+  it.skipIf(!canChmod)('keeps an unquarantinable layout.json untouched', () => {
+    const dir = makeTempDir()
+    const layoutPath = path.join(dir, 'layout.json')
+    const corrupt = '{"rightWidth": 440,'
+    fs.writeFileSync(layoutPath, corrupt, 'utf8')
+    fs.chmodSync(dir, 0o500)
+
+    let wm: WindowManager
+    try {
+      wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    } finally {
+      // The directory is writable again, so only the freeze can stop the overwrite.
+      fs.chmodSync(dir, 0o700)
+    }
+
+    expect(wm.getLayoutState().rightWidth).toBe(400)
+    wm.toggleRightCollapse()
+    wm.setRightWidth(520)
+
+    expect(fs.readFileSync(layoutPath, 'utf8')).toBe(corrupt)
+    expect(fs.readdirSync(dir).filter((name) => name.includes('.corrupt-'))).toEqual([])
+  })
+})

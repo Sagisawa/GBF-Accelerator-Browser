@@ -3,6 +3,11 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import {
+  readJsonFileWithQuarantine,
+  writeJsonAtomicSync,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import type { Extension, Session } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
@@ -971,6 +976,7 @@ export class UserscriptHost {
   private readonly scriptsDir: string
   private readonly stagedDir: string
   private readonly customFetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
   private relayServer: http.Server | null = null
@@ -991,7 +997,9 @@ export class UserscriptHost {
     userDataDir: string
     getLanguage?: () => AppLanguage
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
+    this.onCorruptStorage = options.onCorruptStorage
     this.configPath = path.join(options.userDataDir, 'userscripts-host.json')
     this.scriptsDir = path.join(options.userDataDir, 'userscripts')
     this.stagedDir = path.join(options.userDataDir, 'userscripts-staged')
@@ -1025,9 +1033,15 @@ export class UserscriptHost {
   }
 
   private loadConfig(): void {
+    const result = readJsonFileWithQuarantine<Partial<PersistedUserscriptsConfig>>(this.configPath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+      this.config = { masterEnabled: false, scripts: [] }
+      return
+    }
+    if (result.status !== 'ok') return
     try {
-      if (!fs.existsSync(this.configPath)) return
-      const raw = JSON.parse(fs.readFileSync(this.configPath, 'utf8')) as Partial<PersistedUserscriptsConfig>
+      const raw = result.value
       this.config = {
         masterEnabled: Boolean(raw.masterEnabled),
         scripts: Array.isArray(raw.scripts)
@@ -1047,8 +1061,11 @@ export class UserscriptHost {
   }
 
   private saveConfig(): void {
-    fs.mkdirSync(path.dirname(this.configPath), { recursive: true })
-    fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf8')
+    try {
+      writeJsonAtomicSync(this.configPath, this.config)
+    } catch {
+      // Ignore write error
+    }
   }
 
   private emitStatus(error: string | null = this.status.error): UserscriptHostStatus {

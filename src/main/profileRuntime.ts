@@ -17,6 +17,7 @@ import { GestureOverlay } from './gestureOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 import type { DiagnosticsSink } from './diagnostics'
+import type { CorruptJsonFileReport } from './atomicFile'
 import { UserscriptHost } from './userscriptHost'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
@@ -59,6 +60,14 @@ export class ProfileRuntime {
   private readonly tarouNotificationOverlay?: TarouNotificationOverlay
   private readonly onClosed?: (profileId: string) => void
   private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
+    this.diagnosticsSink?.({
+      category: 'app',
+      event: 'storage-corrupt-quarantined',
+      message: `${report.filePath} (${report.reason})`,
+      data: { quarantinedPath: report.quarantinedPath, profileId: this.profileId },
+    })
+  }
   private started = false
   private disposed = false
 
@@ -79,6 +88,7 @@ export class ProfileRuntime {
     this.sessionCtrl = new GameSessionController(this.profile.partition, options.diagnosticsSink)
     this.windowDockManager = new WindowDockManager({
       profileDataDir: this.profileDataDir,
+      onCorruptStorage: this.reportCorruptStorage,
     })
 
     this.windowManager = new WindowManager({
@@ -104,6 +114,7 @@ export class ProfileRuntime {
       profileDataDir: this.profileDataDir,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getTheme: () => this.appSettingsManager.getSettings().theme,
+      onCorruptStorage: this.reportCorruptStorage,
       onStateChanged: (state) => {
         this.sendToMainWindow(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
       },
@@ -175,10 +186,12 @@ export class ProfileRuntime {
       appRootDir: options.appRootDir,
       bridge: this.extensionBridge,
       getLanguage: () => this.appSettingsManager.getSettings().language,
+      onCorruptStorage: this.reportCorruptStorage,
     })
     this.userscriptHost = new UserscriptHost({
       userDataDir: this.profileDataDir,
       getLanguage: () => this.appSettingsManager.getSettings().language,
+      onCorruptStorage: this.reportCorruptStorage,
     })
     const initialTarouSound = this.tarouHost.isSoundEnabled()
     this.windowManager.setTarouSoundEnabled(initialTarouSound)

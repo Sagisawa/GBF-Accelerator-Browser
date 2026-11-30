@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { screen, type Rectangle } from 'electron'
 import {
@@ -16,7 +15,11 @@ import {
 } from '@shared/gestures'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
-import { AtomicJsonWriter } from './atomicFile'
+import {
+  AtomicJsonWriter,
+  readJsonFileWithQuarantine,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
@@ -56,6 +59,7 @@ export class GestureManager {
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private readonly getLanguage: () => AppLanguage
   private readonly platform: NodeJS.Platform
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private config: GestureConfig
 
   constructor(options: {
@@ -66,6 +70,7 @@ export class GestureManager {
     getLanguage?: () => AppLanguage
     persistDebounceMs?: number
     platform?: NodeJS.Platform
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
     this.writer = new AtomicJsonWriter<GestureConfig>(this.configPath, {
@@ -74,6 +79,7 @@ export class GestureManager {
     this.globalOnConfigChanged = options.onConfigChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.platform = options.platform ?? process.platform
+    this.onCorruptStorage = options.onCorruptStorage
     this.config = this.loadConfig()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -117,13 +123,15 @@ export class GestureManager {
   }
 
   private loadConfig(): GestureConfig {
-    try {
-      if (fs.existsSync(this.configPath)) {
-        const raw = JSON.parse(fs.readFileSync(this.configPath, 'utf8')) as unknown
-        return sanitizeGestureConfig(raw)
+    const result = readJsonFileWithQuarantine(this.configPath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
+      try {
+        return sanitizeGestureConfig(result.value)
+      } catch {
+        // Ignore unserializable gesture payloads
       }
-    } catch {
-      // Ignore corrupt gesture config file
     }
     return {
       ...DEFAULT_GESTURE_CONFIG,

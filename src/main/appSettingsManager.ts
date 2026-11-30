@@ -14,7 +14,11 @@ import {
   type HomePageConfig,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
-import { AtomicJsonWriter } from './atomicFile'
+import {
+  AtomicJsonWriter,
+  readJsonFileWithQuarantine,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 
 export interface GlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean
@@ -116,6 +120,7 @@ export class AppSettingsManager {
   private onBossKeyTriggered?: () => void
   private onSettingsChanged?: (settings: AppSettings) => void
   private onDebugModeChanged?: (enabled: boolean) => void
+  private onCorruptStorage?: (report: CorruptJsonFileReport) => void
 
   constructor(options: {
     userDataDir: string
@@ -124,6 +129,7 @@ export class AppSettingsManager {
     onSettingsChanged?: (settings: AppSettings) => void
     onDebugModeChanged?: (enabled: boolean) => void
     persistDebounceMs?: number
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.userDataDir = options.userDataDir
     this.settingsPath = path.join(options.userDataDir, 'app-settings.json')
@@ -134,16 +140,19 @@ export class AppSettingsManager {
     this.onBossKeyTriggered = options.onBossKeyTriggered
     this.onSettingsChanged = options.onSettingsChanged
     this.onDebugModeChanged = options.onDebugModeChanged
+    this.onCorruptStorage = options.onCorruptStorage
     this.settings = this.loadInitialSettings()
   }
 
   private loadInitialSettings(): AppSettings {
-    if (fs.existsSync(this.settingsPath)) {
+    const result = readJsonFileWithQuarantine(this.settingsPath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
       try {
-        const raw = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8')) as unknown
-        return sanitizeAppSettings(raw)
+        return sanitizeAppSettings(result.value)
       } catch {
-        // Corrupt file falls back cleanly
+        // Unserializable settings fall back cleanly
       }
     }
 

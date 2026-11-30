@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { Menu, type BaseWindow, type MenuItemConstructorOptions, type Rectangle } from 'electron'
 import {
@@ -25,7 +24,11 @@ import {
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, AppTheme } from '@shared/types'
-import { AtomicJsonWriter } from './atomicFile'
+import {
+  AtomicJsonWriter,
+  readJsonFileWithQuarantine,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import type { FloatingBallOverlay } from './floatingBallOverlay'
 
 export type { FloatingBallNavigateResult, FloatingBallSaveResult }
@@ -53,6 +56,7 @@ export class FloatingBallManager {
   private readonly getLanguage: () => AppLanguage
   private readonly getTheme: () => AppTheme
   private readonly onStateChanged?: (state: FloatingBallState) => void
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private state: FloatingBallState
   private nextFeedbackId = 1
 
@@ -62,6 +66,7 @@ export class FloatingBallManager {
     getTheme?: () => AppTheme
     onStateChanged?: (state: FloatingBallState) => void
     persistDebounceMs?: number
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.storePath = path.join(options.profileDataDir, 'floating-ball.json')
     this.writer = new AtomicJsonWriter<FloatingBallState>(this.storePath, {
@@ -70,6 +75,7 @@ export class FloatingBallManager {
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.getTheme = options.getTheme ?? (() => 'light')
     this.onStateChanged = options.onStateChanged
+    this.onCorruptStorage = options.onCorruptStorage
     this.state = this.loadState()
   }
 
@@ -102,13 +108,15 @@ export class FloatingBallManager {
   }
 
   private loadState(): FloatingBallState {
-    try {
-      if (fs.existsSync(this.storePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as unknown
-        return sanitizeFloatingBallState(raw)
+    const result = readJsonFileWithQuarantine(this.storePath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
+      try {
+        return sanitizeFloatingBallState(result.value)
+      } catch {
+        // Ignore unserializable floating ball payloads
       }
-    } catch {
-      // Ignore corrupt floating ball config file
     }
     return createDefaultFloatingBallState()
   }

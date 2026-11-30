@@ -7,6 +7,11 @@ import type {
   ManagedProxyNoteCode,
   ManagedProxyState,
 } from '@shared/types'
+import {
+  readJsonFileWithQuarantine,
+  writeJsonAtomicSync,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 
 const SYSTEM_PROXY_PROBE_URLS = [
   'https://game.granbluefantasy.jp/',
@@ -51,6 +56,7 @@ export interface ManagedProxyManagerOptions {
   nowFn?: () => number
   cooldownMs?: number
   onStateChanged?: (state: ManagedProxyState) => void
+  onCorruptStorage?: (report: CorruptJsonFileReport) => void
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -174,6 +180,7 @@ export class ManagedProxyManager {
   private readonly nowFn: () => number
   private readonly cooldownMs: number
   private readonly onStateChanged?: (state: ManagedProxyState) => void
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
 
   private followSystemProxy: boolean
   private resolvedProxyUrl: string | null = null
@@ -194,18 +201,17 @@ export class ManagedProxyManager {
     this.nowFn = options.nowFn ?? Date.now
     this.cooldownMs = options.cooldownMs ?? DEFAULT_SYNC_COOLDOWN_MS
     this.onStateChanged = options.onStateChanged
+    this.onCorruptStorage = options.onCorruptStorage
     this.followSystemProxy = this.loadInitialFollowSetting()
   }
 
   private loadInitialFollowSetting(): boolean {
-    if (fs.existsSync(this.statePath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PersistedManagedProxyConfig>
-        if (typeof parsed.followSystemProxy === 'boolean') {
-          return parsed.followSystemProxy
-        }
-      } catch {
-        // Fall through to default detection
+    const result = readJsonFileWithQuarantine<Partial<PersistedManagedProxyConfig>>(this.statePath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
+      if (typeof result.value.followSystemProxy === 'boolean') {
+        return result.value.followSystemProxy
       }
     }
 
@@ -230,9 +236,8 @@ export class ManagedProxyManager {
 
   private persistFollowSetting(value: boolean): void {
     try {
-      fs.mkdirSync(path.dirname(this.statePath), { recursive: true })
       const payload: PersistedManagedProxyConfig = { followSystemProxy: value }
-      fs.writeFileSync(this.statePath, JSON.stringify(payload, null, 2), 'utf8')
+      writeJsonAtomicSync(this.statePath, payload)
     } catch {
       // Ignore persistence write errors
     }

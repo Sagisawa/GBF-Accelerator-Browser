@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import type { EngineInfo } from '@shared/types'
 import { ManagedProxyManager, parseChromiumProxyResolution } from '../../src/main/managedProxyManager'
+import type { CorruptJsonFileReport } from '../../src/main/atomicFile'
 
 const tempDirs: string[] = []
 
@@ -255,5 +256,34 @@ describe('ManagedProxyManager', () => {
       appliedDirectMode: true,
     })
     expect(appliedPatches).toEqual([{ direct_mode: true, upstream_proxy: '' }])
+  })
+})
+
+describe('ManagedProxyManager storage recovery', () => {
+  it('quarantines a corrupt managed-proxy.json and falls back to the detected default', () => {
+    const dir = makeTempDir()
+    const stateDir = path.join(dir, 'engine')
+    fs.mkdirSync(stateDir, { recursive: true })
+    const statePath = path.join(stateDir, 'managed-proxy.json')
+    const corrupt = '{"followSystemProxy": tru'
+    fs.writeFileSync(statePath, corrupt, 'utf8')
+
+    const reports: CorruptJsonFileReport[] = []
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo(),
+      onCorruptStorage: (report) => reports.push(report),
+    })
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0].reason).toBe('invalid-json')
+    expect(reports[0].quarantinedPath).toBeTruthy()
+    expect(fs.readFileSync(reports[0].quarantinedPath!, 'utf8')).toBe(corrupt)
+    expect(mgr.getState().followSystemProxy).toBe(true)
+
+    const rewritten = JSON.parse(fs.readFileSync(statePath, 'utf8')) as {
+      followSystemProxy: boolean
+    }
+    expect(rewritten.followSystemProxy).toBe(true)
   })
 })

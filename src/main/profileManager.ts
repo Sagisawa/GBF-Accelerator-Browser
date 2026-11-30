@@ -19,6 +19,11 @@ import {
   type SetProfileGameEntryInput,
 } from '@shared/types'
 import { cleanStagedDirectorySafely } from './tarouExtensionHost'
+import {
+  readJsonFileWithQuarantine,
+  writeJsonAtomicSync,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 
 const SAFE_PROFILE_ID_RE = /^[a-zA-Z0-9_-]+$/
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
@@ -122,6 +127,7 @@ export class ProfileManager {
   ) => Promise<void>
   private onProfilesChanged?: (profiles: ProfileInfo[]) => void
   private getLanguage: () => AppLanguage
+  private onCorruptStorage?: (report: CorruptJsonFileReport) => void
 
   constructor(options: {
     userDataDir: string
@@ -132,12 +138,14 @@ export class ProfileManager {
     ) => Promise<void>
     onProfilesChanged?: (profiles: ProfileInfo[]) => void
     getLanguage?: () => AppLanguage
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.userDataDir = path.resolve(options.userDataDir)
     this.profilesPath = path.join(this.userDataDir, 'profiles.json')
     this.isRunningChecker = options.isRunningChecker
     this.clearPartitionStorage = options.clearPartitionStorage ?? clearElectronPartitionSessionData
     this.onProfilesChanged = options.onProfilesChanged
+    this.onCorruptStorage = options.onCorruptStorage
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadProfiles()
   }
@@ -151,41 +159,44 @@ export class ProfileManager {
   }
 
   private loadProfiles(): void {
-    let loaded: PersistedProfileEntry[] = []
-    if (fs.existsSync(this.profilesPath)) {
-      try {
-        const raw = JSON.parse(
-          fs.readFileSync(this.profilesPath, 'utf8'),
-        ) as Partial<PersistedProfilesFile>
-        if (Array.isArray(raw.profiles)) {
-          const seen = new Set<string>()
-          for (const item of raw.profiles) {
-            if (!item || typeof item !== 'object') continue
-            const id = typeof item.id === 'string' ? item.id.trim() : ''
-            if (!id || !SAFE_PROFILE_ID_RE.test(id) || seen.has(id)) continue
-            seen.add(id)
-            const isDefault = id === DEFAULT_PROFILE_ID
-            const name = sanitizeName(item.name) || (isDefault ? DEFAULT_PROFILE_NAME : id)
-            const partition = isDefault ? DEFAULT_PROFILE_PARTITION : buildProfilePartition(id)
-            const color = sanitizeColor(item.color, DEFAULT_PROFILE_COLOR)
-            const gameEntry = sanitizeOptionalGameEntry(item.gameEntry)
-            const createdAt =
-              typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
-                ? item.createdAt
-                : Date.now()
-            loaded.push({
-              id,
-              name,
-              partition,
-              color,
-              ...(gameEntry ? { gameEntry } : {}),
-              isDefault,
-              createdAt,
-            })
-          }
-        }
-      } catch {
-        // Corrupt file falls back to default profile
+    const loaded: PersistedProfileEntry[] = []
+
+    const result = readJsonFileWithQuarantine<Partial<PersistedProfilesFile>>(this.profilesPath, {
+      isValid: (raw) =>
+        Boolean(raw) &&
+        typeof raw === 'object' &&
+        Array.isArray((raw as Partial<PersistedProfilesFile>).profiles),
+    })
+
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+      // When the file could not be moved aside, readJsonFileWithQuarantine freezes the
+      // path so saveProfiles() below is rejected instead of overwriting the only copy.
+    } else if (result.status === 'ok') {
+      const seen = new Set<string>()
+      for (const item of result.value.profiles ?? []) {
+        if (!item || typeof item !== 'object') continue
+        const id = typeof item.id === 'string' ? item.id.trim() : ''
+        if (!id || !SAFE_PROFILE_ID_RE.test(id) || seen.has(id)) continue
+        seen.add(id)
+        const isDefault = id === DEFAULT_PROFILE_ID
+        const name = sanitizeName(item.name) || (isDefault ? DEFAULT_PROFILE_NAME : id)
+        const partition = isDefault ? DEFAULT_PROFILE_PARTITION : buildProfilePartition(id)
+        const color = sanitizeColor(item.color, DEFAULT_PROFILE_COLOR)
+        const gameEntry = sanitizeOptionalGameEntry(item.gameEntry)
+        const createdAt =
+          typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
+            ? item.createdAt
+            : Date.now()
+        loaded.push({
+          id,
+          name,
+          partition,
+          color,
+          ...(gameEntry ? { gameEntry } : {}),
+          isDefault,
+          createdAt,
+        })
       }
     }
 
@@ -207,7 +218,7 @@ export class ProfileManager {
       const payload: PersistedProfilesFile = {
         profiles: this.profiles.map((p) => ({ ...p })),
       }
-      fs.writeFileSync(this.profilesPath, JSON.stringify(payload, null, 2), 'utf8')
+      writeJsonAtomicSync(this.profilesPath, payload)
     } catch {
       // Ignore write failure
     }

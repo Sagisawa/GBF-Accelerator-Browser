@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type MouseInputEvent, type Rectangle } from 'electron'
 import {
@@ -21,7 +20,11 @@ import {
 } from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
-import { AtomicJsonWriter } from './atomicFile'
+import {
+  AtomicJsonWriter,
+  readJsonFileWithQuarantine,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import type { BookmarkOverlay } from './bookmarkOverlay'
 
 export interface BookmarkActionHandlers {
@@ -55,6 +58,7 @@ export class BookmarkManager {
   private readonly writer: AtomicJsonWriter<BookmarkState>
   private readonly runtimes = new Map<string, RuntimeBookmarkContext>()
   private readonly globalOnStateChanged?: (state: BookmarkState) => void
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private readonly getLanguage: () => AppLanguage
   private state: BookmarkState
 
@@ -65,6 +69,7 @@ export class BookmarkManager {
     onStateChanged?: (state: BookmarkState) => void
     getLanguage?: () => AppLanguage
     persistDebounceMs?: number
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.storePath = path.join(options.userDataDir, 'bookmarks.json')
     this.writer = new AtomicJsonWriter<BookmarkState>(this.storePath, {
@@ -72,6 +77,7 @@ export class BookmarkManager {
     })
     this.globalOnStateChanged = options.onStateChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
+    this.onCorruptStorage = options.onCorruptStorage
     this.state = this.loadState()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -118,13 +124,18 @@ export class BookmarkManager {
 
   private loadState(): BookmarkState {
     const language = this.getLanguage()
-    try {
-      if (fs.existsSync(this.storePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as unknown
-        return sanitizeBookmarkState(raw, { fallbackToDefaultsOnEmpty: true, language })
+    const result = readJsonFileWithQuarantine(this.storePath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
+      try {
+        return sanitizeBookmarkState(result.value, {
+          fallbackToDefaultsOnEmpty: true,
+          language,
+        })
+      } catch {
+        // Ignore unserializable bookmark payloads
       }
-    } catch {
-      // Ignore corrupt bookmarks file
     }
     return {
       list: getDefaultBookmarkList(language),

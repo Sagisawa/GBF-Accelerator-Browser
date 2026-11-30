@@ -3,6 +3,36 @@ import path from 'node:path'
 
 let tempFileSeq = 0
 
+/**
+ * Paths whose corrupt content could not be quarantined. Writing them would destroy
+ * the only remaining copy of recoverable user data, so every atomic write is refused
+ * until the process restarts.
+ */
+const frozenPaths = new Set<string>()
+
+export class StorageReadOnlyError extends Error {
+  readonly filePath: string
+
+  constructor(filePath: string) {
+    super(`Refusing to overwrite unreadable config (quarantine failed): ${filePath}`)
+    this.name = 'StorageReadOnlyError'
+    this.filePath = filePath
+  }
+}
+
+function freezePath(filePath: string): void {
+  frozenPaths.add(path.resolve(filePath))
+}
+
+export function isStoragePathFrozen(filePath: string): boolean {
+  return frozenPaths.has(path.resolve(filePath))
+}
+
+/** Test/intentional-overwrite escape hatch; normal persistence must never call this. */
+export function unfreezeStoragePath(filePath: string): void {
+  frozenPaths.delete(path.resolve(filePath))
+}
+
 function makeTempPath(filePath: string): string {
   const dir = path.dirname(filePath)
   const base = path.basename(filePath)
@@ -26,6 +56,17 @@ async function cleanupTempFile(tmpPath: string): Promise<void> {
   }
 }
 
+export interface WriteFileAtomicOptions {
+  /** Bypass the session freeze applied after a failed quarantine (explicit user actions only). */
+  force?: boolean
+}
+
+function assertWritable(filePath: string, options?: WriteFileAtomicOptions): void {
+  if (!options?.force && isStoragePathFrozen(filePath)) {
+    throw new StorageReadOnlyError(filePath)
+  }
+}
+
 /**
  * Atomically writes a file by writing to a temp file in the same directory
  * and renaming over the target path. Cleans up the temp file on failure.
@@ -34,7 +75,9 @@ export function writeFileAtomicSync(
   filePath: string,
   data: string | Uint8Array,
   encoding: BufferEncoding = 'utf8',
+  options?: WriteFileAtomicOptions,
 ): void {
+  assertWritable(filePath, options)
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true })
   const tmpPath = makeTempPath(filePath)
@@ -54,8 +97,13 @@ export function writeFileAtomicSync(
 /**
  * Atomically writes a JSON-serializable value synchronously.
  */
-export function writeJsonAtomicSync(filePath: string, value: unknown, spaces = 2): void {
-  writeFileAtomicSync(filePath, JSON.stringify(value, null, spaces), 'utf8')
+export function writeJsonAtomicSync(
+  filePath: string,
+  value: unknown,
+  spaces = 2,
+  options?: WriteFileAtomicOptions,
+): void {
+  writeFileAtomicSync(filePath, JSON.stringify(value, null, spaces), 'utf8', options)
 }
 
 /**
@@ -65,7 +113,9 @@ export async function writeFileAtomic(
   filePath: string,
   data: string | Uint8Array,
   encoding: BufferEncoding = 'utf8',
+  options?: WriteFileAtomicOptions,
 ): Promise<void> {
+  assertWritable(filePath, options)
   const dir = path.dirname(filePath)
   await fs.promises.mkdir(dir, { recursive: true })
   const tmpPath = makeTempPath(filePath)
@@ -89,8 +139,95 @@ export async function writeJsonAtomic(
   filePath: string,
   value: unknown,
   spaces = 2,
+  options?: WriteFileAtomicOptions,
 ): Promise<void> {
-  await writeFileAtomic(filePath, JSON.stringify(value, null, spaces), 'utf8')
+  await writeFileAtomic(filePath, JSON.stringify(value, null, spaces), 'utf8', options)
+}
+
+export interface CorruptJsonFileReport {
+  filePath: string
+  /** Path the unreadable file was moved to, or null when quarantine failed. */
+  quarantinedPath: string | null
+  reason: 'invalid-json' | 'invalid-shape' | 'unreadable'
+}
+
+export type JsonFileReadResult<T> =
+  | { status: 'missing' }
+  | { status: 'ok'; value: T }
+  | { status: 'corrupt'; report: CorruptJsonFileReport }
+
+export interface ReadJsonFileOptions {
+  /** Rejects parsed-but-unusable payloads (e.g. a profiles file without the profiles array). */
+  isValid?: (raw: unknown) => boolean
+}
+
+function makeQuarantinePath(filePath: string): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const base = `${filePath}.corrupt-${stamp}`
+  let candidate = base
+  let seq = 1
+  while (fs.existsSync(candidate) && seq < 1000) {
+    candidate = `${base}-${seq}`
+    seq += 1
+  }
+  return candidate
+}
+
+/**
+ * Moves an unreadable file aside so a later save can never destroy the only copy
+ * of recoverable user data. Returns the new path, or null when the move failed.
+ */
+export function quarantineCorruptFile(filePath: string): string | null {
+  try {
+    const target = makeQuarantinePath(filePath)
+    fs.renameSync(filePath, target)
+    return target
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Reads and parses a JSON file without ever trading the original file for defaults.
+ * Corrupt payloads are renamed to `<name>.corrupt-<timestamp>` before the caller
+ * decides whether falling back to defaults is safe to persist. When the rename
+ * itself fails the path is frozen, so no later save can silently overwrite it.
+ */
+export function readJsonFileWithQuarantine<T = unknown>(
+  filePath: string,
+  options?: ReadJsonFileOptions,
+): JsonFileReadResult<T> {
+  const corrupt = (reason: CorruptJsonFileReport['reason']): JsonFileReadResult<T> => {
+    const quarantinedPath = quarantineCorruptFile(filePath)
+    if (quarantinedPath === null) {
+      freezePath(filePath)
+    }
+    return { status: 'corrupt', report: { filePath, quarantinedPath, reason } }
+  }
+
+  let raw: string
+  try {
+    raw = fs.readFileSync(filePath, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+      return { status: 'missing' }
+    }
+    return corrupt('unreadable')
+  }
+
+  let parsed: unknown
+  try {
+    // Tolerate a UTF-8 BOM written by external editors on Windows.
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''))
+  } catch {
+    return corrupt('invalid-json')
+  }
+
+  if (options?.isValid && !options.isValid(parsed)) {
+    return corrupt('invalid-shape')
+  }
+
+  return { status: 'ok', value: parsed as T }
 }
 
 export interface AtomicJsonWriterOptions {

@@ -4,6 +4,11 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AtomicJsonWriter,
+  isStoragePathFrozen,
+  quarantineCorruptFile,
+  readJsonFileWithQuarantine,
+  StorageReadOnlyError,
+  unfreezeStoragePath,
   writeFileAtomic,
   writeFileAtomicSync,
   writeJsonAtomic,
@@ -94,5 +99,119 @@ describe('atomicFile', () => {
     debouncedWriter.dispose()
     expect(debouncedWriter.hasPending()).toBe(false)
     expect(JSON.parse(fs.readFileSync(debouncedPath, 'utf8'))).toEqual({ count: 3 })
+  })
+})
+
+describe('readJsonFileWithQuarantine', () => {
+  it('reports a missing file without creating anything', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'absent.json')
+
+    expect(readJsonFileWithQuarantine(target)).toEqual({ status: 'missing' })
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('reads valid JSON and tolerates a UTF-8 BOM', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'ok.json')
+    fs.writeFileSync(target, '\uFEFF{"value":7}', 'utf8')
+
+    const result = readJsonFileWithQuarantine<{ value: number }>(target)
+    expect(result.status).toBe('ok')
+    if (result.status === 'ok') {
+      expect(result.value.value).toBe(7)
+    }
+    expect(fs.readdirSync(dir)).toEqual(['ok.json'])
+  })
+
+  it('quarantines invalid JSON and keeps the original bytes', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'broken.json')
+    fs.writeFileSync(target, '{"a":', 'utf8')
+
+    const result = readJsonFileWithQuarantine(target)
+    expect(result.status).toBe('corrupt')
+    if (result.status !== 'corrupt') return
+    expect(result.report.reason).toBe('invalid-json')
+    expect(path.dirname(result.report.quarantinedPath!)).toBe(dir)
+    expect(fs.readFileSync(result.report.quarantinedPath!, 'utf8')).toBe('{"a":')
+    expect(fs.existsSync(target)).toBe(false)
+  })
+
+  it('quarantines payloads rejected by isValid', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'shape.json')
+    fs.writeFileSync(target, '{"items":null}', 'utf8')
+
+    const result = readJsonFileWithQuarantine(target, { isValid: (_raw) => false })
+    expect(result.status).toBe('corrupt')
+    if (result.status !== 'corrupt') return
+    expect(result.report.reason).toBe('invalid-shape')
+    expect(fs.existsSync(result.report.quarantinedPath!)).toBe(true)
+  })
+
+  it('returns null when the corrupt file cannot be moved aside', () => {
+    const dir = makeTempDir()
+    const missing = path.join(dir, 'already-gone.json')
+
+    expect(quarantineCorruptFile(missing)).toBeNull()
+  })
+
+  it('never overwrites an existing quarantine file', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'dup.json')
+    fs.writeFileSync(target, '{', 'utf8')
+
+    const first = quarantineCorruptFile(target)
+    expect(first).toBeTruthy()
+    fs.writeFileSync(target, '{', 'utf8')
+    const second = quarantineCorruptFile(target)
+
+    expect(second).toBeTruthy()
+    expect(second).not.toBe(first)
+    expect(fs.existsSync(first!)).toBe(true)
+    expect(fs.existsSync(second!)).toBe(true)
+  })
+})
+
+describe('storage freeze after a failed quarantine', () => {
+  const canChmod = process.platform !== 'win32' && (process.getuid?.() ?? 1) !== 0
+
+  it.skipIf(!canChmod)('refuses to overwrite a corrupt file it could not move aside', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'frozen.json')
+    fs.writeFileSync(target, '{oops', 'utf8')
+    fs.chmodSync(dir, 0o500)
+
+    let result: ReturnType<typeof readJsonFileWithQuarantine>
+    try {
+      result = readJsonFileWithQuarantine(target)
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+
+    expect(result.status).toBe('corrupt')
+    if (result.status !== 'corrupt') return
+    expect(result.report.quarantinedPath).toBeNull()
+    expect(isStoragePathFrozen(target)).toBe(true)
+
+    expect(() => writeJsonAtomicSync(target, { a: 1 })).toThrow(StorageReadOnlyError)
+    expect(fs.readFileSync(target, 'utf8')).toBe('{oops')
+
+    writeJsonAtomicSync(target, { a: 1 }, 2, { force: true })
+    expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ a: 1 })
+    unfreezeStoragePath(target)
+  })
+
+  it.skipIf(!canChmod)('does not freeze a path that was quarantined successfully', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'ok.json')
+    fs.writeFileSync(target, '{oops', 'utf8')
+    const result = readJsonFileWithQuarantine(target)
+
+    expect(result.status).toBe('corrupt')
+    expect(isStoragePathFrozen(target)).toBe(false)
+    expect(() => writeJsonAtomicSync(target, { a: 1 })).not.toThrow()
+    expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ a: 1 })
   })
 })

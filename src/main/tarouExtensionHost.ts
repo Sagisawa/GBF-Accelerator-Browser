@@ -1,6 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {
+  readJsonFileWithQuarantine,
+  writeJsonAtomicSync,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import { BrowserWindow, type Extension, type Session } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, TarouHostStatus } from '@shared/types'
@@ -908,6 +913,7 @@ export class TarouExtensionHost {
   private readonly stagedDir: string
   private readonly appRootDir: string
   private readonly bridge: ExtensionHostBridge
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
   private wakePromise: Promise<void> | null = null
@@ -935,7 +941,9 @@ export class TarouExtensionHost {
     appRootDir: string
     bridge: ExtensionHostBridge
     getLanguage?: () => AppLanguage
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
+    this.onCorruptStorage = options.onCorruptStorage
     this.configPath = path.join(options.userDataDir, 'tarou-host.json')
     this.stagedDir = path.join(options.userDataDir, 'tarou-staged')
     this.appRootDir = options.appRootDir
@@ -1292,9 +1300,14 @@ export class TarouExtensionHost {
   }
 
   private loadConfig(): void {
+    const result = readJsonFileWithQuarantine<Partial<PersistedHostConfig>>(this.configPath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+      return
+    }
+    if (result.status !== 'ok') return
     try {
-      if (!fs.existsSync(this.configPath)) return
-      const parsed = JSON.parse(fs.readFileSync(this.configPath, 'utf8')) as Partial<PersistedHostConfig>
+      const parsed = result.value
       if (typeof parsed.sourceDir === 'string') {
         this.config.sourceDir = parsed.sourceDir
       }
@@ -1320,7 +1333,7 @@ export class TarouExtensionHost {
 
   private saveConfig(): void {
     try {
-      fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf8')
+      writeJsonAtomicSync(this.configPath, this.config)
     } catch {
       // Ignore write error
     }

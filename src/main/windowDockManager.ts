@@ -1,5 +1,9 @@
-import fs from 'node:fs'
 import path from 'node:path'
+import {
+  readJsonFileWithQuarantine,
+  writeJsonAtomicSync,
+  type CorruptJsonFileReport,
+} from './atomicFile'
 import { screen, type BaseWindow } from 'electron'
 import {
   DEFAULT_DOCK_STATE,
@@ -259,6 +263,7 @@ export function detectSnapTarget(input: DetectSnapTargetInput): WindowDockSide {
 export class WindowDockManager {
   private readonly profileDataDir: string
   private readonly dockStatePath: string
+  private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private state: DockState
   private anchorWindow: BaseWindow | null = null
   private anchorCleanup: (() => void) | null = null
@@ -270,29 +275,28 @@ export class WindowDockManager {
   constructor(options: {
     profileDataDir: string
     onStateChanged?: (state: DockState) => void
+    onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.profileDataDir = options.profileDataDir
     this.dockStatePath = path.join(this.profileDataDir, 'dock-state.json')
     this.onStateChanged = options.onStateChanged
+    this.onCorruptStorage = options.onCorruptStorage
     this.state = this.loadState()
   }
 
   private loadState(): DockState {
-    if (!fs.existsSync(this.dockStatePath)) {
-      return sanitizeDockState(null)
+    const result = readJsonFileWithQuarantine(this.dockStatePath)
+    if (result.status === 'corrupt') {
+      this.onCorruptStorage?.(result.report)
+    } else if (result.status === 'ok') {
+      return sanitizeDockState(result.value)
     }
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.dockStatePath, 'utf8')) as unknown
-      return sanitizeDockState(raw)
-    } catch {
-      return sanitizeDockState(null)
-    }
+    return sanitizeDockState(null)
   }
 
   private saveStateNow(): void {
     try {
-      fs.mkdirSync(this.profileDataDir, { recursive: true })
-      fs.writeFileSync(this.dockStatePath, JSON.stringify(this.state, null, 2), 'utf8')
+      writeJsonAtomicSync(this.dockStatePath, this.state)
     } catch {
       // Ignore write error
     }

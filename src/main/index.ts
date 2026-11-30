@@ -13,6 +13,7 @@ import {
   type SetProfileDockModeInput,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
+import type { CorruptJsonFileReport } from './atomicFile'
 import {
   APP_DISPLAY_NAME,
   APP_USER_MODEL_ID,
@@ -126,6 +127,18 @@ function getPrimaryRuntime(): ProfileRuntime | null {
   const first = runtimes.values().next().value ?? null
   primaryProfileId = first ? first.profileId : null
   return first
+}
+
+function reportCorruptStorage(report: CorruptJsonFileReport): void {
+  diagnostics.record({
+    category: 'app',
+    event: 'storage-corrupt-quarantined',
+    message: `${report.filePath} (${report.reason})`,
+    data: { quarantinedPath: report.quarantinedPath },
+  })
+  console.warn(
+    `[Storage] Corrupt file ${report.filePath} (${report.reason}); quarantined to ${report.quarantinedPath ?? '<rename failed>'}`,
+  )
 }
 
 function broadcastToAllShells(channel: string, payload: unknown): void {
@@ -500,6 +513,7 @@ async function bootstrap(): Promise<void> {
 
   appSettingsManager = new AppSettingsManager({
     userDataDir,
+    onCorruptStorage: reportCorruptStorage,
     onBossKeyTriggered: handleBossKeyTriggered,
     onDebugModeChanged: (enabled) => diagnostics.setEnabled(enabled),
     onSettingsChanged: (settings) => {
@@ -571,20 +585,30 @@ async function bootstrap(): Promise<void> {
   profileManager = new ProfileManager({
     userDataDir,
     isRunningChecker: (id) => runtimes.has(id),
+    onCorruptStorage: reportCorruptStorage,
     onProfilesChanged: (profiles) => {
       broadcastToAllShells(IPC_CHANNELS.PROFILE_LIST_CHANGED, profiles)
     },
   })
 
   const getLanguage = () => appSettingsManager?.getSettings().language ?? 'zh'
-  bookmarkManager = new BookmarkManager({ userDataDir, getLanguage })
-  gestureManager = new GestureManager({ userDataDir, getLanguage })
+  bookmarkManager = new BookmarkManager({
+    userDataDir,
+    getLanguage,
+    onCorruptStorage: reportCorruptStorage,
+  })
+  gestureManager = new GestureManager({
+    userDataDir,
+    getLanguage,
+    onCorruptStorage: reportCorruptStorage,
+  })
 
   await engineStartPromise
 
   managedProxyManager = new ManagedProxyManager({
     userDataDir,
     getEngineInfo: () => engineManager!.getInfo(),
+    onCorruptStorage: reportCorruptStorage,
     onStateChanged: (state) => {
       diagnostics.record({
         category: 'engine',

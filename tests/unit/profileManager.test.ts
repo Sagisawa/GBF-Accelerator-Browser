@@ -12,6 +12,7 @@ vi.mock('electron', () => ({
 }))
 
 import { buildProfilePartition, ProfileManager } from '../../src/main/profileManager'
+import type { CorruptJsonFileReport } from '../../src/main/atomicFile'
 import { stageTarouExtension } from '../../src/main/tarouExtensionHost'
 import {
   DEFAULT_PROFILE_COLOR,
@@ -231,5 +232,106 @@ describe('ProfileManager', () => {
       { partition: DEFAULT_PROFILE_PARTITION, includeExtensionData: false },
       { partition: sub.partition, includeExtensionData: true },
     ])
+  })
+})
+
+describe('ProfileManager storage recovery', () => {
+  const canChmod = process.platform !== 'win32' && (process.getuid?.() ?? 1) !== 0
+
+  it('quarantines corrupt profiles.json instead of overwriting it with defaults', () => {
+    const dir = makeTempDir()
+    const profilesPath = path.join(dir, 'profiles.json')
+    const corrupt = '{"profiles": [{"id": "main",'
+    fs.writeFileSync(profilesPath, corrupt, 'utf8')
+
+    const reports: CorruptJsonFileReport[] = []
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      onCorruptStorage: (report) => reports.push(report),
+    })
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0].reason).toBe('invalid-json')
+    expect(reports[0].quarantinedPath).toBeTruthy()
+    expect(fs.readFileSync(reports[0].quarantinedPath!, 'utf8')).toBe(corrupt)
+
+    const rewritten = JSON.parse(fs.readFileSync(profilesPath, 'utf8')) as {
+      profiles: Array<{ id: string }>
+    }
+    expect(rewritten.profiles).toHaveLength(1)
+    expect(rewritten.profiles[0].id).toBe(DEFAULT_PROFILE_ID)
+    expect(mgr.listProfiles()).toHaveLength(1)
+  })
+
+  it('treats a parsed payload without a profiles array as corrupt and preserves it', () => {
+    const dir = makeTempDir()
+    const profilesPath = path.join(dir, 'profiles.json')
+    const payload = '{"profiles":{"main":{"id":"main"}}}'
+    fs.writeFileSync(profilesPath, payload, 'utf8')
+
+    const reports: CorruptJsonFileReport[] = []
+    new ProfileManager({ userDataDir: dir, onCorruptStorage: (report) => reports.push(report) })
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0].reason).toBe('invalid-shape')
+    expect(fs.readFileSync(reports[0].quarantinedPath!, 'utf8')).toBe(payload)
+  })
+
+  it('keeps a salvaged profile list when only one entry is unusable', () => {
+    const dir = makeTempDir()
+    const profilesPath = path.join(dir, 'profiles.json')
+    fs.writeFileSync(
+      profilesPath,
+      JSON.stringify({
+        profiles: [
+          { id: 'boss_alt', name: 'Alt', color: '#34d399', createdAt: 1 },
+          { id: '../escape', name: 'bad', createdAt: 2 },
+          null,
+        ],
+      }),
+      'utf8',
+    )
+
+    const reports: CorruptJsonFileReport[] = []
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      onCorruptStorage: (report) => reports.push(report),
+    })
+
+    expect(reports).toHaveLength(0)
+    const ids = mgr.listProfiles().map((p) => p.id)
+    expect(ids).toContain('boss_alt')
+    expect(ids).not.toContain('../escape')
+    expect(ids[0]).toBe(DEFAULT_PROFILE_ID)
+  })
+
+  it.skipIf(!canChmod)('leaves the corrupt file untouched when quarantine cannot rename it', () => {
+    const dir = makeTempDir()
+    const profilesPath = path.join(dir, 'profiles.json')
+    fs.writeFileSync(profilesPath, '{broken', 'utf8')
+    fs.chmodSync(dir, 0o500)
+
+    const reports: CorruptJsonFileReport[] = []
+    let mgr: ProfileManager
+    try {
+      mgr = new ProfileManager({
+        userDataDir: dir,
+        onCorruptStorage: (report) => reports.push(report),
+      })
+    } finally {
+      // Writable again: only the session freeze can prevent the overwrite below.
+      fs.chmodSync(dir, 0o700)
+    }
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0].quarantinedPath).toBeNull()
+
+    mgr.createProfile({ name: 'Alt' })
+    mgr.renameProfile({ id: DEFAULT_PROFILE_ID, name: 'Boss' })
+
+    expect(fs.readFileSync(profilesPath, 'utf8')).toBe('{broken')
+    expect(fs.readdirSync(dir).filter((name) => name.includes('.corrupt-'))).toEqual([])
+    // In-memory edits still work; only the disk copy stays frozen.
+    expect(mgr.listProfiles()).toHaveLength(2)
   })
 })

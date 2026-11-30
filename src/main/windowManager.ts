@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import {
   app,
@@ -46,6 +45,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
 import { resolveAppIconPath } from './appIcon'
+import { readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
@@ -330,47 +330,60 @@ export class WindowManager {
   }
 
   private loadPersistedLayout(): void {
+    const result = readJsonFileWithQuarantine<Partial<PersistedLayout>>(this.layoutPath)
+    if (result.status === 'corrupt') {
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'layout-storage-corrupt',
+        message: `${result.report.filePath} (${result.report.reason})`,
+        data: { quarantinedPath: result.report.quarantinedPath },
+      })
+      return
+    }
+    if (result.status !== 'ok') return
+
     try {
-      if (fs.existsSync(this.layoutPath)) {
-        const data = JSON.parse(fs.readFileSync(this.layoutPath, 'utf8')) as Partial<PersistedLayout>
-        if (typeof data.rightWidth === 'number') {
-          this.rightWidth = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, data.rightWidth))
-        }
-        if (
-          data.activeTab === 'tarou' ||
-          data.activeTab === 'accelerator' ||
-          data.activeTab === 'bookmarks' ||
-          data.activeTab === 'floatingBall' ||
-          data.activeTab === 'accounts' ||
-          data.activeTab === 'settings' ||
-          data.activeTab === 'experimental'
-        ) {
-          this.activeTab = data.activeTab
-        }
-        if (typeof data.rightCollapsed === 'boolean') {
-          this.rightCollapsed = data.rightCollapsed
-        }
-        if (typeof data.mobageBarVisible === 'boolean') {
-          this.mobageBarVisible = data.mobageBarVisible
-        }
-        if (typeof data.gbfSubmenuVisible === 'boolean') {
-          this.gbfSubmenuVisible = data.gbfSubmenuVisible
-        }
-        if (typeof data.skipRaidAnimCss === 'boolean') {
-          void this.raidNoAnimCtrl.setEnabled(data.skipRaidAnimCss, null)
-        }
-        this.persistedWindowBounds = sanitizePersistedWindowBounds(data.windowBounds)
-        this.gameZoomFactor = clampGameZoomFactor(data.gameZoomFactor)
-        this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
+      const data = result.value
+      if (typeof data.rightWidth === 'number') {
+        this.rightWidth = Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, data.rightWidth))
       }
-    } catch {
-      // Ignore corrupt layout file
+      if (
+        data.activeTab === 'tarou' ||
+        data.activeTab === 'accelerator' ||
+        data.activeTab === 'bookmarks' ||
+        data.activeTab === 'floatingBall' ||
+        data.activeTab === 'accounts' ||
+        data.activeTab === 'settings' ||
+        data.activeTab === 'experimental'
+      ) {
+        this.activeTab = data.activeTab
+      }
+      if (typeof data.rightCollapsed === 'boolean') {
+        this.rightCollapsed = data.rightCollapsed
+      }
+      if (typeof data.mobageBarVisible === 'boolean') {
+        this.mobageBarVisible = data.mobageBarVisible
+      }
+      if (typeof data.gbfSubmenuVisible === 'boolean') {
+        this.gbfSubmenuVisible = data.gbfSubmenuVisible
+      }
+      if (typeof data.skipRaidAnimCss === 'boolean') {
+        void this.raidNoAnimCtrl.setEnabled(data.skipRaidAnimCss, null)
+      }
+      this.persistedWindowBounds = sanitizePersistedWindowBounds(data.windowBounds)
+      this.gameZoomFactor = clampGameZoomFactor(data.gameZoomFactor)
+      this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
+    } catch (err) {
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'layout-restore-failed',
+        message: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
   private savePersistedLayout(): void {
     try {
-      fs.mkdirSync(this.profileDataDir, { recursive: true })
       const payload: PersistedLayout = {
         rightWidth: this.rightWidth,
         activeTab: this.activeTab,
@@ -382,7 +395,7 @@ export class WindowManager {
         alwaysOnTop: this.alwaysOnTop,
         ...(this.persistedWindowBounds ? { windowBounds: this.persistedWindowBounds } : {}),
       }
-      fs.writeFileSync(this.layoutPath, JSON.stringify(payload, null, 2), 'utf8')
+      writeJsonAtomicSync(this.layoutPath, payload)
     } catch {
       // Ignore write error
     }

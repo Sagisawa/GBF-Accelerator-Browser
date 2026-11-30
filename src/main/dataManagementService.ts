@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeJsonAtomicSync } from './atomicFile'
 import { sanitizeFloatingBallState } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import {
@@ -152,6 +153,17 @@ function readJsonFileSafe<T = unknown>(filePath: string): T | null {
 }
 
 function writeJsonFileSafe(filePath: string, value: unknown): void {
+  // Every caller here is an explicit user action (import / reset / backup), which
+  // must win even when an earlier read froze the path as unreadable.
+  writeJsonAtomicSync(filePath, value, 2, { force: true })
+}
+
+/**
+ * `engine/config.json` belongs to the Go sidecar. It is written in place instead of
+ * via temp-file rename because Windows refuses to replace a file the sidecar may
+ * still hold open, and this path is only reached when the control API is down.
+ */
+function writeEngineConfigInPlace(filePath: string, value: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8')
 }
@@ -305,7 +317,7 @@ export class DataManagementService {
     const configPath = path.join(this.userDataDir, 'engine', 'config.json')
     const existing = readJsonFileSafe<Record<string, unknown>>(configPath)
     if (existing && isPlainObject(existing)) {
-      writeJsonFileSafe(configPath, {
+      writeEngineConfigInPlace(configPath, {
         ...existing,
         ...policy,
       })
