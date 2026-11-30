@@ -5,6 +5,8 @@ import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EngineManager, isUnsupportedWatchStdinStderr } from '@main/engineManager'
+import type { DiagnosticsSink } from '@main/diagnostics'
+import type { DiagnosticsEntryInput } from '@shared/diagnostics'
 
 const TEST_ENGINE_BIN_NAME = process.platform === 'win32' ? 'GBF_Accelerator.exe' : 'GBF_Accelerator'
 
@@ -121,6 +123,79 @@ describe('EngineManager', () => {
     const info = manager.getInfo()
     expect(info.mode).toBe('unavailable')
     expect(info.error).toContain('fatal: port already in use')
+  })
+
+  it('accepts a live TCP control port when /api/status stays slow', async () => {
+    const root = makeTempDir('gbf-em-tcp-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: string[] = []
+    const sink: DiagnosticsSink = Object.assign(
+      (input: DiagnosticsEntryInput) => {
+        events.push(input.event)
+      },
+      { isEnabled: () => true },
+    )
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        // Status endpoint never answers in time, exactly like the slow-proxy case
+        probeFn: async () => null,
+        // ...but the sidecar is listening on the control port
+        isTcpPortOpenFn: async () => true,
+        readyTimeoutMs: 120,
+        spawnFn: (() =>
+          new FakeChildProcess() as unknown as ChildProcess) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(info.error).toBeNull()
+    expect(events).toContain('probe-summary')
+    expect(events).toContain('ready-by-tcp')
+  })
+
+  it('reports tcpOpen:false when neither the status endpoint nor the control port responds', async () => {
+    const root = makeTempDir('gbf-em-tcp-down-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    class ExitingChild extends FakeChildProcess {
+      stdin = {
+        end: () => {
+          this.exitCode = 0
+          this.emit('exit', 0)
+        },
+      }
+    }
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async () => null,
+        isTcpPortOpenFn: async () => false,
+        readyTimeoutMs: 100,
+        spawnFn: (() =>
+          new ExitingChild() as unknown as ChildProcess) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    await expect(manager.start()).rejects.toThrow(/tcpOpen: false/)
+    expect(manager.getInfo().mode).toBe('unavailable')
   })
 
   it('caches and deduplicates verified local CA bundle until forceRefresh or restart', async () => {

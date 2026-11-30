@@ -99,6 +99,8 @@ export interface EngineManagerDeps {
   probeFn?: typeof probeRunningEngine
   allocateFreePortFn?: typeof allocateFreePort
   loadCaFn?: typeof loadAndVerifyLocalCa
+  isTcpPortOpenFn?: typeof isTcpPortOpen
+  readyTimeoutMs?: number
 }
 
 export class EngineManager {
@@ -111,6 +113,8 @@ export class EngineManager {
   private readonly probeFn: typeof probeRunningEngine
   private readonly allocateFreePortFn: typeof allocateFreePort
   private readonly loadCaFn: typeof loadAndVerifyLocalCa
+  private readonly isTcpPortOpenFn: typeof isTcpPortOpen
+  private readonly readyTimeoutMs: number
   private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
@@ -129,6 +133,8 @@ export class EngineManager {
     this.probeFn = options.deps?.probeFn ?? probeRunningEngine
     this.allocateFreePortFn = options.deps?.allocateFreePortFn ?? allocateFreePort
     this.loadCaFn = options.deps?.loadCaFn ?? loadAndVerifyLocalCa
+    this.isTcpPortOpenFn = options.deps?.isTcpPortOpenFn ?? isTcpPortOpen
+    this.readyTimeoutMs = options.deps?.readyTimeoutMs ?? 12_000
     this.diagnosticsSink = options.diagnosticsSink
     this.info = {
       mode: 'unavailable',
@@ -467,7 +473,7 @@ export class EngineManager {
 
     const probeDelaysMs = [25, 35, 50, 75, 100, 150]
     let probeAttempt = 0
-    const deadline = Date.now() + 12_000
+    const deadline = Date.now() + this.readyTimeoutMs
     let readyStatus: GoStatusSnippet | null = null
     let probeAttempts = 0
     let lastProbeError = ''
@@ -497,7 +503,7 @@ export class EngineManager {
     }
 
     if (!readyStatus) {
-      const tcpOpen = await isTcpPortOpen(controlPort)
+      const tcpOpen = await this.isTcpPortOpenFn(controlPort)
       this.diagnosticsSink?.({
         category: 'engine',
         event: 'probe-summary',
@@ -526,7 +532,7 @@ export class EngineManager {
         const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
         const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
         throw new Error(
-          `Go sidecar did not become ready on 127.0.0.1:${controlPort} within 12s; tcpOpen: ${tcpOpen}; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}${lastProbeError ? `; probeError: ${redactDiagnosticsText(lastProbeError)}` : ''}`,
+          `Go sidecar did not become ready on 127.0.0.1:${controlPort} within ${this.readyTimeoutMs}ms; tcpOpen: ${tcpOpen}; stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}${lastProbeError ? `; probeError: ${redactDiagnosticsText(lastProbeError)}` : ''}`,
         )
       }
     }
