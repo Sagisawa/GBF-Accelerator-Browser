@@ -68,6 +68,12 @@ export const ja: TranslationSchema = {
     goHome: 'トップページへ戻る',
     checkProxy: 'プロキシ設定を確認',
   },
+  engineFallback: {
+    title: '加速エンジンを復旧できず、直接接続に切り替わりました',
+    desc: 'そのまま利用できますが加速はありません。ゲームが開かない・遅い場合は再起動してください。',
+    keep: 'このまま使う',
+    restart: 'アプリを再起動',
+  },
   startup: {
     title: '加速エンジンを起動しています',
     hint: 'ウィンドウの準備ができました。ネットワークと証明書を設定後、自動的にゲームを開きます。',

@@ -120,6 +120,10 @@ export class EngineManager {
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
   private startPromise: Promise<EngineInfo> | null = null
+  private stopping = false
+  private unexpectedExitHandler:
+    | ((details: { code: number | null; signal: string | null }) => void)
+    | null = null
 
   constructor(options: {
     userDataDir: string
@@ -222,6 +226,13 @@ export class EngineManager {
     return this.startPromise
   }
 
+  /** Notified when a spawned engine exits without an explicit stop(). */
+  setOnUnexpectedExit(
+    handler: (details: { code: number | null; signal: string | null }) => void,
+  ): void {
+    this.unexpectedExitHandler = handler
+  }
+
   /** Resolves with the final engine info even when startup failed. */
   async ready(): Promise<EngineInfo> {
     try {
@@ -232,6 +243,7 @@ export class EngineManager {
   }
 
   private async startInternal(): Promise<EngineInfo> {
+    this.stopping = false
     this.cachedCaBundle = null
     this.caFetchInFlight = null
     const engineBaseDir = path.join(this.userDataDir, 'engine')
@@ -509,6 +521,22 @@ export class EngineManager {
           stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
         },
       })
+      if (this.stopping || this.child !== child) return
+      // Unexpected exit: drop the memoized start so recovery can respawn.
+      this.child = null
+      this.startPromise = null
+      this.info = {
+        ...this.info,
+        mode: 'unavailable',
+        error: `engine exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})`,
+      }
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'engine-crashed',
+        message: this.info.error ?? 'engine exited unexpectedly',
+        data: { code, signal },
+      })
+      this.unexpectedExitHandler?.({ code, signal })
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
@@ -594,6 +622,7 @@ export class EngineManager {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true
     this.cachedCaBundle = null
     this.caFetchInFlight = null
     this.startPromise = null

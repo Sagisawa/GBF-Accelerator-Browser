@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BaseWindow, BrowserWindow, type WebContents } from 'electron'
+import { app, BaseWindow, BrowserWindow, dialog, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { DiagnosticsEnvironment } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
@@ -83,6 +83,8 @@ let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
 let bootstrapCompleted = false
+let isRestarting = false
+let engineFallbackDialogOpen = false
 let isInstallingUpdate = false
 
 const PRELOAD_DIR = path.join(__dirname, '../preload')
@@ -341,6 +343,55 @@ function handleBossKeyTriggered(): void {
   }
 }
 
+let engineRecovering = false
+
+/**
+ * Engine self-healing ladder: respawn first, only fall back to the system
+ * network when every restart attempt fails.
+ */
+async function recoverEngine(reason: string): Promise<void> {
+  // Startup failures are handled by the normal boot path, not by recovery.
+  if (!bootstrapCompleted || engineRecovering || isQuitting || !engineManager) return
+  engineRecovering = true
+  try {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      diagnostics.record({
+        category: 'engine',
+        event: 'engine-recovery-attempt',
+        data: { attempt, reason },
+      })
+      const info = await engineManager.ready()
+      if (info.mode !== 'unavailable') {
+        await Promise.all(
+          Array.from(runtimes.values()).map((runtime) => runtime.handleEngineRecovered()),
+        )
+        diagnostics.record({
+          category: 'engine',
+          event: 'engine-recovery-succeeded',
+          data: { attempt, mode: info.mode, proxyPort: info.proxyPort },
+        })
+        return
+      }
+      if (attempt < 2) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 1500))
+      }
+    }
+    diagnostics.record({
+      category: 'error',
+      event: 'engine-recovery-failed',
+      message: 'engine could not be restarted; falling back to the system network',
+    })
+    await Promise.all(
+      Array.from(runtimes.values()).map((runtime) =>
+        runtime.handleEngineLost('engine-recovery-failed'),
+      ),
+    )
+    void showEngineFallbackDialog()
+  } finally {
+    engineRecovering = false
+  }
+}
+
 async function openProfile(profileId: string): Promise<ProfileActionResult> {
   if (!profileManager) {
     return { ok: false, error: 'ProfileManager unavailable' }
@@ -594,6 +645,10 @@ async function bootstrap(): Promise<void> {
     appRootDir,
     diagnosticsSink: diagnostics.getSink(),
   })
+  engineManager.setOnUnexpectedExit(() => {
+    void recoverEngine('unexpected-exit')
+  })
+
   const engineStartPromise = engineManager.start().catch((err) => {
     // Allow shell UI to launch so user can inspect engine diagnostics
     diagnostics.record({
@@ -752,6 +807,48 @@ async function bootstrap(): Promise<void> {
     void managedProxyManager?.syncIfNeeded().catch(() => {})
   })
 
+}
+
+async function showEngineFallbackDialog(): Promise<void> {
+  if (engineFallbackDialogOpen || isQuitting || isRestarting) return
+  engineFallbackDialogOpen = true
+  const language = appSettingsManager?.getSettings().language ?? 'zh'
+  const parent = getPrimaryRuntime()?.getMainWindow()
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning',
+    title: translate(language, 'engineFallback.title'),
+    message: translate(language, 'engineFallback.title'),
+    detail: translate(language, 'engineFallback.desc'),
+    buttons: [
+      translate(language, 'engineFallback.keep'),
+      translate(language, 'engineFallback.restart'),
+    ],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  }
+  try {
+    const { response } = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options)
+    if (response === 1) {
+      await restartApplication()
+    }
+  } finally {
+    engineFallbackDialogOpen = false
+  }
+}
+
+async function restartApplication(): Promise<void> {
+  if (isRestarting || isQuitting) return
+  isRestarting = true
+  diagnostics.record({ category: 'app', event: 'app-restart-requested' })
+  try {
+    await shutdown({ keepUpdaterAlive: true })
+  } finally {
+    app.relaunch()
+    app.exit(0)
+  }
 }
 
 async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void> {

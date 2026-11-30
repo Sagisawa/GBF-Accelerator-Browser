@@ -66,6 +66,12 @@ export const zh = {
     goHome: '返回游戏首页',
     checkProxy: '检查代理设置',
   },
+  engineFallback: {
+    title: '加速引擎未能恢复，已切换为直连',
+    desc: '当前可继续使用，但没有加速；如果游戏打不开或延迟异常，建议重启应用。',
+    keep: '继续使用',
+    restart: '重启应用',
+  },
   startup: {
     title: '正在启动加速引擎',
     hint: '窗口已就绪，正在配置网络与证书，完成后会自动进入游戏。',

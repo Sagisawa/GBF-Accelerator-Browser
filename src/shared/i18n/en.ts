@@ -68,6 +68,12 @@ export const en: TranslationSchema = {
     goHome: 'Back to My Page',
     checkProxy: 'Check Proxy Settings',
   },
+  engineFallback: {
+    title: 'Accelerator could not recover - now direct',
+    desc: 'You can keep playing without acceleration. Restart the app if the game fails to load or feels slow.',
+    keep: 'Keep using',
+    restart: 'Restart app',
+  },
   startup: {
     title: 'Starting the accelerator',
     hint: 'Window is ready. Configuring network and certificates, then the game will load automatically.',

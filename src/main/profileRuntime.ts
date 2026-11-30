@@ -219,6 +219,54 @@ export class ProfileRuntime {
     })
   }
 
+  private async configureSession(): Promise<void> {
+    try {
+      await this.sessionCtrl.configureBaseline()
+      const engineInfo = this.engineManager.getInfo()
+      if (engineInfo.mode !== 'unavailable') {
+        const sha256 = await this.sessionCtrl.configure(
+          engineInfo.proxyPort,
+          engineInfo.controlPort,
+          () =>
+            this.engineManager.getOrLoadPinnedCa({
+              proxyPort: engineInfo.proxyPort,
+              controlPort: engineInfo.controlPort,
+            }),
+        )
+        if (sha256) {
+          this.engineManager.setCaFingerprint(sha256)
+        }
+      }
+    } catch (err) {
+      // Never leave the session pointed at a proxy without a pinned CA.
+      await this.sessionCtrl.resetToSystemProxy('session-configure-failed')
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'session-configure-failed',
+        message: err instanceof Error ? err.message : String(err),
+        data: { engineMode: this.engineManager.getInfo().mode },
+      })
+      console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
+    }
+  }
+
+  /** Called after the engine was restarted: re-apply proxy and CA in place. */
+  async handleEngineRecovered(): Promise<void> {
+    if (this.disposed) return
+    await this.configureSession()
+    this.diagnosticsSink?.({
+      category: 'engine',
+      event: 'session-recovered',
+      data: { engineMode: this.engineManager.getInfo().mode },
+    })
+  }
+
+  /** Called when the engine cannot be recovered: fall back to the system network. */
+  async handleEngineLost(reason: string): Promise<void> {
+    if (this.disposed) return
+    await this.sessionCtrl.resetToSystemProxy(reason)
+  }
+
   async start(): Promise<void> {
     if (this.started || this.disposed) return
     this.started = true
@@ -231,29 +279,6 @@ export class ProfileRuntime {
         gameEntry: this.getEffectiveGameEntry(),
       },
     })
-
-    const configureSession = async () => {
-      try {
-        await this.sessionCtrl.configureBaseline()
-        const engineInfo = this.engineManager.getInfo()
-        if (engineInfo.mode !== 'unavailable') {
-          const sha256 = await this.sessionCtrl.configure(
-            engineInfo.proxyPort,
-            engineInfo.controlPort,
-            () =>
-              this.engineManager.getOrLoadPinnedCa({
-                proxyPort: engineInfo.proxyPort,
-                controlPort: engineInfo.controlPort,
-              }),
-          )
-          if (sha256) {
-            this.engineManager.setCaFingerprint(sha256)
-          }
-        }
-      } catch (err) {
-        console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
-      }
-    }
 
     await this.extensionBridge.start()
 
@@ -404,7 +429,7 @@ export class ProfileRuntime {
     await (this.engineReadyForSession ?? this.engineManager.ready().then(() => undefined))
     const engineWaitMs = Date.now() - engineWaitStartMs
 
-    await configureSession()
+    await this.configureSession()
 
     if (!this.disposed) {
       const engineMode = this.engineManager.getInfo().mode

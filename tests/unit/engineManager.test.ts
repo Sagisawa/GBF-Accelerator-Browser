@@ -238,6 +238,78 @@ describe('EngineManager', () => {
     await expect(manager.ready()).resolves.toMatchObject({ mode: 'unavailable' })
   })
 
+  it('reports unexpected exits and can respawn afterwards', async () => {
+    const root = makeTempDir('gbf-em-crash-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const children: FakeChildProcess[] = []
+    const onExit = vi.fn()
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => (preferred === 8124 ? 18124 : 18125),
+        probeFn: async (port) =>
+          port === 18125
+            ? { engine: 'go', listen_port: 18124, control_port: 18125, version: '2.6.0' }
+            : null,
+        spawnFn: (() => {
+          const child = new FakeChildProcess()
+          children.push(child)
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+    manager.setOnUnexpectedExit(onExit)
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(children).toHaveLength(1)
+
+    // Simulate the sidecar dying on its own
+    children[0].exitCode = 1
+    children[0].emit('exit', 1)
+
+    expect(onExit).toHaveBeenCalledTimes(1)
+    expect(manager.getInfo().mode).toBe('unavailable')
+
+    // Recovery is possible because the memoized start was dropped
+    const restarted = await manager.start()
+    expect(restarted.mode).toBe('spawned')
+    expect(children).toHaveLength(2)
+  })
+
+  it('does not report an unexpected exit during an explicit stop', async () => {
+    const root = makeTempDir('gbf-em-stop-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const onExit = vi.fn()
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => (preferred === 8124 ? 18124 : 18125),
+        probeFn: async (port) =>
+          port === 18125
+            ? { engine: 'go', listen_port: 18124, control_port: 18125 }
+            : null,
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+    manager.setOnUnexpectedExit(onExit)
+    await manager.start()
+    await manager.stop()
+    expect(onExit).not.toHaveBeenCalled()
+  })
+
   it('caches and deduplicates verified local CA bundle until forceRefresh or restart', async () => {
     const root = makeTempDir('gbf-em-ca-')
     const userDataDir = path.join(root, 'userdata')

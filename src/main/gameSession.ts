@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { session, type Session } from 'electron'
 import { loadAndVerifyLocalCa, verifyPinnedLocalCert, type LocalCaBundle } from './certVerifier'
+import { retryAsync } from './asyncRetry'
 import {
   buildCleanChromeUserAgent,
   isTrustedAuthOrigin,
@@ -51,6 +52,33 @@ export class GameSessionController {
     })
   }
 
+  /** True while the game session is pointed at the local engine proxy. */
+  private proxyConfigured = false
+
+  isProxyConfigured(): boolean {
+    return this.proxyConfigured
+  }
+
+  /** Falls back to the system network so the app stays usable without the engine. */
+  async resetToSystemProxy(reason: string): Promise<void> {
+    if (!this.proxyConfigured) return
+    try {
+      await this.gameSession.setProxy({ mode: 'system' })
+      this.proxyConfigured = false
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'session-proxy-reset',
+        data: { partition: this.partition, reason },
+      })
+    } catch (error) {
+      this.onDiagnostics?.({
+        category: 'error',
+        event: 'session-proxy-reset-failed',
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   async configure(
     proxyPort: number,
     controlPort: number,
@@ -62,11 +90,30 @@ export class GameSessionController {
       this.gameSession.setUserAgent(cleanUa)
     }
 
+    // Fetch and pin the CA before pointing the session at the local proxy.
+    // If this fails the browser keeps using the system network instead of a
+    // proxy whose MITM certificate cannot be verified.
+    await Promise.all([
+      retryAsync(() => this.refreshPinnedCa(proxyPort, controlPort, caLoader), {
+        attempts: 3,
+        onError: (error, attempt) => {
+          this.onDiagnostics?.({
+            category: 'session',
+            event: 'local-ca-retry',
+            message: error instanceof Error ? error.message : String(error),
+            data: { attempt, proxyPort, controlPort },
+          })
+        },
+      }),
+      this.clearStaleChipsMobageCookies(),
+    ])
+
     await this.gameSession.setProxy({
       mode: 'fixed_servers',
       proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`,
       proxyBypassRules: '127.0.0.1;localhost;<local>',
     })
+    this.proxyConfigured = true
     this.onDiagnostics?.({
       category: 'session',
       event: 'session-configure',
@@ -77,11 +124,6 @@ export class GameSessionController {
         proxyRules: `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`,
       },
     })
-
-    await Promise.all([
-      this.refreshPinnedCa(proxyPort, controlPort, caLoader),
-      this.clearStaleChipsMobageCookies(),
-    ])
 
     if (!this.handlersRegistered) {
       this.handlersRegistered = true
