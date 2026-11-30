@@ -962,7 +962,8 @@ if (gotLock) {
   app.on('window-all-closed', () => {
     // During update installation, shutdown() closes windows to release locks before
     // electron-updater's quitAndInstall() spawns the installer and calls app.quit().
-    if (switchingProfile || isInstallingUpdate) return
+    // Skip re-entrant quits while shutdown/restart is already tearing down.
+    if (switchingProfile || isInstallingUpdate || isQuitting || isRestarting) return
     if (process.platform !== 'darwin') {
       app.quit()
     }
