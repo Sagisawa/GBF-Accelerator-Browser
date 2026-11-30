@@ -1,0 +1,25 @@
+/**
+ * Decides whether closing the last main window should terminate the host.
+ *
+ * Electron only emits `window-all-closed` once every BrowserWindow has been
+ * destroyed. The app keeps hidden transparent overlays (Tarou notifications,
+ * floating ball, gesture/bookmark overlays) alive for reuse; those windows are
+ * created with `closable: false` and must not keep the process running after
+ * the user clicks the main window's close button.
+ */
+export interface QuitCandidateWindow {
+  isDestroyed(): boolean
+  isClosable(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+}
+
+export function hasVisibleUserWindow(windows: readonly QuitCandidateWindow[]): boolean {
+  return windows.some((window) => {
+    if (window.isDestroyed()) return false
+    if (!window.isClosable()) return false
+    // On Windows a minimized window reports isVisible() === false, but it is
+    // still an open user window that must keep the host alive.
+    return window.isVisible() || window.isMinimized()
+  })
+}

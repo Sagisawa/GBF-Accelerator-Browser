@@ -29,6 +29,7 @@ import { DiagnosticsController } from './diagnostics'
 import { EngineManager, probeCertStatus, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
+import { hasVisibleUserWindow } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
@@ -287,7 +288,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
     tarouNotificationOverlay: tarouNotificationOverlay ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
-    onClosed: (closedId) => {
+    onClosed: (closedId, closedByDispose) => {
       runtimes.delete(closedId)
       if (primaryProfileId === closedId) {
         primaryProfileId = null
@@ -296,6 +297,22 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
         getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${closedId}`)
       }
       profileManager?.notifyProfilesChanged()
+      // Hidden transparent overlays stay alive for reuse and prevent
+      // `window-all-closed` from firing. Only a user-initiated close of the
+      // last visible window should drive the process down; programmatic
+      // closes (profile switch, factory reset, shutdown) manage it themselves.
+      if (
+        !closedByDispose &&
+        bootstrapCompleted &&
+        process.platform !== 'darwin' &&
+        !switchingProfile &&
+        !isInstallingUpdate &&
+        !isQuitting &&
+        !isRestarting &&
+        !hasVisibleUserWindow(BaseWindow.getAllWindows())
+      ) {
+        app.quit()
+      }
     },
   })
 
@@ -927,7 +944,13 @@ if (gotLock) {
   app.on('before-quit', (event) => {
     if (!isQuitting) {
       event.preventDefault()
+      // If any teardown await hangs (extension bridge, engine sidecar), make
+      // sure the process still exits instead of leaving an orphaned instance
+      // holding the single-instance lock.
+      const forceQuitTimer = setTimeout(() => app.exit(0), 8000)
+      forceQuitTimer.unref?.()
       void shutdown().finally(() => {
+        clearTimeout(forceQuitTimer)
         app.exit(0)
       })
     }

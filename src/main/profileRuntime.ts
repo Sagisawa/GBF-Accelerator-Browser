@@ -34,7 +34,7 @@ export interface ProfileRuntimeOptions {
   bookmarkManager: BookmarkManager
   gestureManager: GestureManager
   tarouNotificationOverlay?: TarouNotificationOverlay
-  onClosed?: (profileId: string) => void
+  onClosed?: (profileId: string, closedByDispose: boolean) => void
   diagnosticsSink?: DiagnosticsSink
   /**
    * Resolves once the engine is settled and startup proxies are applied.
@@ -64,7 +64,7 @@ export class ProfileRuntime {
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
   private readonly tarouNotificationOverlay?: TarouNotificationOverlay
-  private readonly onClosed?: (profileId: string) => void
+  private readonly onClosed?: (profileId: string, closedByDispose: boolean) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly engineReadyForSession?: Promise<void>
   private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
@@ -79,6 +79,7 @@ export class ProfileRuntime {
   private startupEngineWaitMs = 0
   private startupWindowsCreatedMs = 0
   private disposed = false
+  private closeInitiatedByDispose = false
 
   constructor(options: ProfileRuntimeOptions) {
     this.profile = { ...options.profile }
@@ -410,7 +411,7 @@ export class ProfileRuntime {
 
     mainWindow.once('closed', () => {
       void this.dispose().finally(() => {
-        this.onClosed?.(this.profileId)
+        this.onClosed?.(this.profileId, this.closeInitiatedByDispose)
       })
     })
 
@@ -616,6 +617,7 @@ export class ProfileRuntime {
 
     const win = this.windowManager.getMainWindow()
     if (win && !win.isDestroyed()) {
+      this.closeInitiatedByDispose = true
       win.close()
     }
   }
