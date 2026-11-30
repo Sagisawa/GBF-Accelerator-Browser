@@ -25,6 +25,7 @@
     "vitest.config.mts",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
+    "src/renderer/lib/**/*.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
   ]

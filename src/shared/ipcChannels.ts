@@ -21,6 +21,9 @@ export const IPC_CHANNELS = {
   NAV_COPY_CURRENT_URL: 'nav:copyCurrentUrl',
   TOOLBAR_POPUP_MORE_MENU: 'toolbar:popupMoreMenu',
   TOOLBAR_POPUP_PROFILE_MENU: 'toolbar:popupProfileMenu',
+  TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
+  TAB_OVERFLOW_SELECT: 'tabOverflow:select',
+  TAB_OVERFLOW_CLOSE: 'tabOverflow:close',
   GAME_STATE_CHANGED: 'game:stateChanged',
 
   // Layout

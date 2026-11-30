@@ -60,6 +60,7 @@ import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { UpdaterManager } from './updaterManager'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 
@@ -79,6 +80,16 @@ export interface RuntimeCoordinator {
   ) => DockState
   getEffectiveDockState: (senderRuntime: ProfileRuntime | null) => DockState
 }
+
+const VALID_RIGHT_TABS = new Set<string>([
+  'tarou',
+  'accelerator',
+  'bookmarks',
+  'floatingBall',
+  'accounts',
+  'settings',
+  'experimental',
+])
 
 const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
   'GET',
@@ -107,6 +118,7 @@ export class IpcBridge {
   private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
   private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly tabOverflowMenu: TabOverflowMenuWindow
   private readonly raidIdAutoPaster = new RaidIdAutoPaster()
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
@@ -142,6 +154,10 @@ export class IpcBridge {
     this.updaterManager = deps.updaterManager ?? null
     this.coordinator = deps.coordinator
     this.diagnosticsSink = deps.diagnosticsSink
+    this.tabOverflowMenu = new TabOverflowMenuWindow({
+      preloadDir: path.join(__dirname, '../preload'),
+      rendererDir: path.join(__dirname, '../renderer'),
+    })
     this.profileManager.setGetLanguage?.(() => this.appSettingsManager.getSettings().language)
   }
 
@@ -490,6 +506,58 @@ export class IpcBridge {
         },
       )
       runtime.windowManager.popupToolbarMenu(template, anchorX)
+    })
+
+    ipcMain.handle(
+      IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW,
+      (
+        event,
+        payload?: {
+          items?: Array<{ id?: string; label?: string }>
+          anchor?: { left?: number; top?: number; right?: number; bottom?: number }
+          theme?: string
+        },
+      ) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) return
+        const mainWindow = runtime.getMainWindow()
+        if (!mainWindow) return
+        const items: Array<{ id: string; label: string }> = []
+        for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+          if (!item || typeof item.id !== 'string' || typeof item.label !== 'string') continue
+          if (!VALID_RIGHT_TABS.has(item.id)) continue
+          items.push({ id: item.id, label: item.label })
+        }
+        if (items.length === 0) return
+        const anchor = payload?.anchor ?? {}
+        this.tabOverflowMenu.open({
+          parent: mainWindow,
+          items,
+          anchor: {
+            left: Number(anchor.left) || 0,
+            top: Number(anchor.top) || 0,
+            right: Number(anchor.right) || 0,
+            bottom: Number(anchor.bottom) || 0,
+          },
+          theme: payload?.theme === 'dark' ? 'dark' : 'light',
+          onSelect: (id) => {
+            if (VALID_RIGHT_TABS.has(id)) {
+              runtime.windowManager.setActiveTab(id as ActiveRightTab)
+            }
+          },
+        })
+      },
+    )
+
+    ipcMain.on(IPC_CHANNELS.TAB_OVERFLOW_SELECT, (event, id?: unknown) => {
+      if (typeof id !== 'string') return
+      this.tabOverflowMenu.handleSelect(event.sender, id)
+    })
+
+    ipcMain.on(IPC_CHANNELS.TAB_OVERFLOW_CLOSE, (event) => {
+      if (this.tabOverflowMenu.owns(event.sender)) {
+        this.tabOverflowMenu.close()
+      }
     })
 
     ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX?: number) => {
@@ -1441,5 +1509,6 @@ export class IpcBridge {
     this.pendingSseLogs = []
     this.inactiveLogStreams.clear()
     this.sseRetryResolve?.()
+    this.tabOverflowMenu.dispose()
   }
 }

@@ -139,6 +139,11 @@ export interface GbfShellApi {
   copyCurrentUrl(): Promise<string>
   popupToolbarMoreMenu(anchorX?: number): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
+  openTabOverflowMenu(
+    items: Array<{ id: ActiveRightTab; label: string }>,
+    anchor: { left: number; top: number; right: number; bottom: number },
+    theme: 'light' | 'dark',
+  ): Promise<void>
 
   getTarouStatus(): Promise<TarouHostStatus>
   selectTarouDir(): Promise<{ canceled: boolean; status: TarouHostStatus }>
@@ -281,6 +286,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX),
   popupToolbarProfileMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
+  openTabOverflowMenu: (items, anchor, theme) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW, { items, anchor, theme }),
 
   getTarouStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_GET_STATUS),
   selectTarouDir: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SELECT_DIR),

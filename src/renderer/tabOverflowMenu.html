@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Tab Overflow Menu</title>
+    <style>
+      :root {
+        --menu-bg: rgba(255, 255, 255, 0.97);
+        --menu-border: rgba(15, 23, 42, 0.08);
+        --menu-text: #1f2937;
+        --menu-muted: #64748b;
+        --menu-hover: rgba(15, 23, 42, 0.06);
+        --menu-shadow: 0 10px 36px rgba(15, 23, 42, 0.16);
+      }
+
+      html.dark {
+        --menu-bg: rgba(15, 23, 42, 0.97);
+        --menu-border: rgba(255, 255, 255, 0.12);
+        --menu-text: #e2e8f0;
+        --menu-muted: #94a3b8;
+        --menu-hover: rgba(255, 255, 255, 0.08);
+        --menu-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+          "PingFang SC", sans-serif;
+      }
+
+      #tab-overflow-menu {
+        box-sizing: border-box;
+        width: calc(100vw - 20px);
+        height: calc(100vh - 20px);
+        margin: 10px;
+        padding: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        background: var(--menu-bg);
+        border: 1px solid var(--menu-border);
+        border-radius: 12px;
+        box-shadow: var(--menu-shadow);
+        backdrop-filter: blur(18px) saturate(160%);
+      }
+
+      .tab-overflow-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 30px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--menu-text);
+        font-size: 12px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+
+      .tab-overflow-item:hover,
+      .tab-overflow-item:focus-visible {
+        background: var(--menu-hover);
+        outline: none;
+      }
+
+      .tab-overflow-item:active {
+        opacity: 0.75;
+      }
+
+      .tab-overflow-item svg {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        color: var(--menu-muted);
+      }
+
+      .tab-overflow-item .label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="tab-overflow-menu" role="menu"></div>
+    <script type="module" src="/tabOverflowMenu.ts"></script>
+  </body>
+</html>

@@ -972,18 +972,31 @@ export class WindowManager {
     this.popupWindows.clear()
   }
 
-  popupToolbarMenu(template: MenuItemConstructorOptions[], anchorX?: number): void {
+  popupToolbarMenu(
+    template: MenuItemConstructorOptions[],
+    anchorX?: number,
+    anchorY?: number,
+  ): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
-    const [contentWidth] = this.mainWindow.getContentSize()
+    const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
     const clampedX =
       typeof anchorX === 'number' && Number.isFinite(anchorX)
         ? Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
         : undefined
-    const menu = Menu.buildFromTemplate(template)
-    menu.popup({
+    const popupOptions: { window: BaseWindow; x?: number; y?: number } = {
       window: this.mainWindow,
-      ...(clampedX !== undefined ? { x: clampedX, y: TITLE_BAR_HEIGHT } : {}),
-    })
+    }
+    if (clampedX !== undefined) popupOptions.x = clampedX
+    if (typeof anchorY === 'number' && Number.isFinite(anchorY)) {
+      popupOptions.y = Math.max(
+        0,
+        Math.min(Math.max(0, contentHeight - 1), Math.round(anchorY)),
+      )
+    } else if (clampedX !== undefined) {
+      popupOptions.y = TITLE_BAR_HEIGHT
+    }
+    const menu = Menu.buildFromTemplate(template)
+    menu.popup(popupOptions)
   }
 
   createWindows(options?: {

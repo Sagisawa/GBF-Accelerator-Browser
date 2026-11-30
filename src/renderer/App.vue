@@ -13,6 +13,7 @@ import {
   AlertCircle,
   Bookmark,
   CircleDot,
+  Ellipsis,
   ExternalLink,
   Home,
   Loader2,
@@ -28,6 +29,7 @@ import {
 import { getGameEntryUrl, type ActiveRightTab } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
+import { computeTabOverflow } from './lib/tabOverflow'
 import TarouDogIcon from './components/ui/TarouDogIcon.vue'
 import UiBadge from './components/ui/UiBadge.vue'
 import UiButton from './components/ui/UiButton.vue'
@@ -221,16 +223,160 @@ const RIGHT_TABS = computed<
   },
 ])
 
+const ALL_TAB_IDS = computed(() => RIGHT_TABS.value.map((tab) => tab.id))
+
+/**
+ * `null` means "show everything". A concrete set is only stored after the strip
+ * has been measured and the trailing tabs no longer fit.
+ */
+const visibleTabIds = ref<ReadonlySet<ActiveRightTab> | null>(null)
+const visibleTabs = computed(() => {
+  const ids = visibleTabIds.value
+  return ids ? RIGHT_TABS.value.filter((tab) => ids.has(tab.id)) : RIGHT_TABS.value
+})
+const hiddenTabs = computed(() => {
+  const ids = visibleTabIds.value
+  return ids ? RIGHT_TABS.value.filter((tab) => !ids.has(tab.id)) : []
+})
+
+const overflowButtonRef = ref<HTMLButtonElement | null>(null)
+
+const actionGroupRef = ref<HTMLElement | null>(null)
+// Compact tab chips render at a fixed size (w-7 + gap-0.5), so only the active
+// tab needs to be measured; everything else is a constant.
+const COMPACT_TAB_WIDTH = 28
+const COMPACT_TAB_GAP = 2
+// Overflow trigger: 28px button plus its 2px leading gap.
+const OVERFLOW_BUTTON_WIDTH = 30
+let tabOverflowResizeObserver: ResizeObserver | null = null
+let tabOverflowTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleTabOverflow(delay = 60): void {
+  if (tabOverflowTimer) clearTimeout(tabOverflowTimer)
+  tabOverflowTimer = setTimeout(() => {
+    tabOverflowTimer = null
+    reflowTabOverflow()
+  }, delay)
+}
+
+/**
+ * Decide which tabs stay in the strip.
+ *
+ * The width budget comes from the header and the action group, not from the nav
+ * itself: the nav grows and shrinks with its content, so measuring it would feed
+ * the result back into the next measurement and oscillate. Keeping this function
+ * synchronous also avoids the transient "render everything" state that used to
+ * empty the overflow menu right after it opened.
+ */
+function reflowTabOverflow(): void {
+  const nav = tabNavRef.value
+  if (!nav) return
+  const ids = ALL_TAB_IDS.value
+  if (ids.length === 0) return
+  if (!isCompactTabs.value) {
+    // Text labels are only shown when the strip is wide enough; keep them all.
+    visibleTabIds.value = null
+    return
+  }
+
+  const navStyle = getComputedStyle(nav)
+  const gap = Number.parseFloat(navStyle.columnGap) || COMPACT_TAB_GAP
+  const padding =
+    (Number.parseFloat(navStyle.paddingLeft) || 0) +
+    (Number.parseFloat(navStyle.paddingRight) || 0)
+
+  const header = nav.parentElement
+  const action = actionGroupRef.value
+  let availableWidth = nav.clientWidth
+  if (header && action) {
+    const headerStyle = getComputedStyle(header)
+    const headerPadding =
+      (Number.parseFloat(headerStyle.paddingLeft) || 0) +
+      (Number.parseFloat(headerStyle.paddingRight) || 0)
+    const headerGap = Number.parseFloat(headerStyle.columnGap) || 8
+    availableWidth = header.clientWidth - headerPadding - headerGap - action.offsetWidth
+  }
+
+  const activeId = store.layout.activeTab
+  const activeWidth = tabButtonRefs[activeId]?.offsetWidth || COMPACT_TAB_WIDTH
+  const widths: Record<string, number> = {}
+  for (const id of ids) {
+    widths[id] = id === activeId ? activeWidth : COMPACT_TAB_WIDTH
+  }
+
+  const result = computeTabOverflow({
+    tabIds: ids,
+    activeId,
+    availableWidth,
+    widths,
+    gap,
+    padding,
+    overflowButtonWidth: OVERFLOW_BUTTON_WIDTH,
+  })
+  visibleTabIds.value = new Set(result.visibleIds as ActiveRightTab[])
+  void nextTick().then(() => updateTabIndicator(false))
+}
+
+/**
+ * The menu lives in its own frameless window: the Tarou side panel is a
+ * WebContentsView that covers everything below the 44px header, so a DOM popup
+ * would be painted underneath it.
+ */
+function openOverflowMenu(): void {
+  const anchor = overflowButtonRef.value ?? tabNavRef.value
+  if (!anchor || hiddenTabs.value.length === 0) return
+  const rect = anchor.getBoundingClientRect()
+  const dark = document.documentElement.classList.contains('dark')
+  void window.gbfShell.openTabOverflowMenu(
+    hiddenTabs.value.map((tab) => ({ id: tab.id, label: tab.label })),
+    { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    dark ? 'dark' : 'light',
+  )
+}
+
+watch(
+  [
+    isCompactTabs,
+    () => store.layout.rightWidth,
+    () => store.layout.activeTab,
+    () => store.appSettings.language,
+    () => store.tarouStatus.badgeText,
+  ],
+  () => scheduleTabOverflow(),
+  { flush: 'post' },
+)
+
+watch(
+  tabNavRef,
+  (nav) => {
+    tabOverflowResizeObserver?.disconnect()
+    tabOverflowResizeObserver = null
+    if (!nav) return
+    if (typeof ResizeObserver !== 'undefined') {
+      tabOverflowResizeObserver = new ResizeObserver(() => scheduleTabOverflow())
+      tabOverflowResizeObserver.observe(nav)
+    }
+    scheduleTabOverflow(0)
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
   void store.init()
 })
 
 onBeforeUnmount(() => {
   document.documentElement.classList.remove('mac-overlay')
+  if (tabOverflowTimer) {
+    clearTimeout(tabOverflowTimer)
+    tabOverflowTimer = null
+  }
   mainSlotResizeObserver?.disconnect()
   mainSlotResizeObserver = null
   tabResizeObserver?.disconnect()
   tabResizeObserver = null
+  tabOverflowResizeObserver?.disconnect()
+  tabOverflowResizeObserver = null
   store.dispose()
 })
 </script>
@@ -383,7 +529,7 @@ onBeforeUnmount(() => {
             aria-hidden="true"
           />
           <button
-            v-for="tab in RIGHT_TABS"
+            v-for="tab in visibleTabs"
             :key="tab.id"
             :ref="(el) => setTabButtonRef(tab.id, el)"
             type="button"
@@ -409,9 +555,21 @@ onBeforeUnmount(() => {
               {{ store.tarouStatus.badgeText }}
             </span>
           </button>
+          <button
+            v-if="hiddenTabs.length > 0"
+            ref="overflowButtonRef"
+            type="button"
+            class="relative z-10 h-7 w-7 rounded-full text-label-secondary hover:text-label-primary hover:bg-slate-500/10 shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+            :title="t('tabs.moreTabsTitle')"
+            :aria-label="t('tabs.moreTabsTitle')"
+            aria-haspopup="menu"
+            @click.stop="openOverflowMenu"
+          >
+            <Ellipsis class="w-3.5 h-3.5" />
+          </button>
         </nav>
 
-        <div class="flex items-center gap-0.5 shrink-0">
+        <div ref="actionGroupRef" class="flex items-center gap-0.5 shrink-0">
           <template v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded">
             <button
               type="button"
