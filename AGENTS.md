@@ -34,4 +34,5 @@
 - **Windows PowerShell 5.1 校验**（无 `&&`，用 `$LASTEXITCODE` 串联）:
   `pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
   改动 `gamePreload.ts` / 视图裁切 / 扩展宿主时，须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针（不留后台进程）；若联动改动 `go-Accelerator`，在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
+- **登录回归（人工，必做）**: 单元测试无法覆盖真实 Mobage 登录。凡升级 Electron/Chromium，或改动登录、Cookie 清洗、权限、代理相关代码，必须按 `docs/login-regression.md` 让用户手动回归至少「正常登录 + 切换账号」两项，并在汇报中明确写出回归结果；未回归前不得宣称登录已修复。禁止用合成输入或脚本代替（P0 零自动化）。
 - **Commit 与汇报**: Git Commit（Title + Body）100% 英文 Conventional Commits（禁止中文）；用户汇报、Release Notes 与本规范保持客观严谨中文并 `git diff` 自检。
