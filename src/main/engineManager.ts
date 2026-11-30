@@ -19,7 +19,7 @@ interface GoStatusSnippet {
   }
 }
 
-async function probeRunningEngine(controlPort: number): Promise<GoStatusSnippet | null> {
+export async function probeRunningEngine(controlPort: number): Promise<GoStatusSnippet | null> {
   try {
     const resp = await fetch(`http://127.0.0.1:${controlPort}/api/status`, {
       signal: AbortSignal.timeout(3000),
@@ -95,6 +95,32 @@ export function isUnsupportedWatchStdinStderr(stderr: string): boolean {
   return /flag provided but not defined:\s*-watch-stdin/i.test(stderr)
 }
 
+export interface FastProbeResult {
+  ok: true
+  sha256: string
+}
+
+/**
+ * Lightweight liveness probe that does not touch the system proxy
+ * (unlike /api/status, which calls networksetup on macOS).
+ */
+export async function probeCertStatus(
+  controlPort: number,
+  timeoutMs = 400,
+): Promise<FastProbeResult | null> {
+  try {
+    const resp = await fetch(`http://127.0.0.1:${controlPort}/api/cert/status`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!resp.ok) return null
+    const body = (await resp.json()) as { ok?: unknown; sha256?: unknown }
+    if (body?.ok !== true || typeof body.sha256 !== 'string') return null
+    return { ok: true, sha256: body.sha256 }
+  } catch {
+    return null
+  }
+}
+
 export interface EngineManagerDeps {
   spawnFn?: typeof spawn
   probeFn?: typeof probeRunningEngine
@@ -102,6 +128,10 @@ export interface EngineManagerDeps {
   loadCaFn?: typeof loadAndVerifyLocalCa
   isTcpPortOpenFn?: typeof isTcpPortOpen
   readyTimeoutMs?: number
+  /** Opt-in fast probe; when omitted the manager keeps the legacy probe only. */
+  fastProbeFn?: typeof probeCertStatus
+  /** Optional background status fetch used to fill in details the fast probe lacks. */
+  statusDetailFn?: typeof probeRunningEngine
 }
 
 export class EngineManager {
@@ -116,6 +146,8 @@ export class EngineManager {
   private readonly loadCaFn: typeof loadAndVerifyLocalCa
   private readonly isTcpPortOpenFn: typeof isTcpPortOpen
   private readonly readyTimeoutMs: number
+  private readonly fastProbeFn?: typeof probeCertStatus
+  private readonly statusDetailFn?: typeof probeRunningEngine
   private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
@@ -141,6 +173,8 @@ export class EngineManager {
     this.loadCaFn = options.deps?.loadCaFn ?? loadAndVerifyLocalCa
     this.isTcpPortOpenFn = options.deps?.isTcpPortOpenFn ?? isTcpPortOpen
     this.readyTimeoutMs = options.deps?.readyTimeoutMs ?? 12_000
+    this.fastProbeFn = options.deps?.fastProbeFn
+    this.statusDetailFn = options.deps?.statusDetailFn
     this.diagnosticsSink = options.diagnosticsSink
     this.info = {
       mode: 'unavailable',
@@ -488,6 +522,12 @@ export class EngineManager {
       },
     })
 
+    // A port that is already open belongs to some other engine; the fast probe
+    // must not attribute it to the child we are about to spawn.
+    const portWasFreeBeforeSpawn = this.fastProbeFn
+      ? !(await this.isTcpPortOpenFn(controlPort))
+      : true
+
     const child = this.spawnFn(binaryPath, args, {
       cwd: path.dirname(binaryPath),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -563,6 +603,32 @@ export class EngineManager {
           throw new WatchStdinUnsupportedError(msg)
         }
         throw new Error(msg)
+      }
+      if (this.fastProbeFn && portWasFreeBeforeSpawn) {
+        const fast = await this.fastProbeFn(controlPort)
+        if (fast && (await this.isTcpPortOpenFn(proxyPort))) {
+          readyStatus = { engine: 'go', listen_port: proxyPort, control_port: controlPort }
+          this.diagnosticsSink?.({
+            category: 'engine',
+            event: 'ready-by-fast-probe',
+            data: { controlPort, proxyPort, elapsedMs: Date.now() - probeStartedAtMs },
+          })
+          if (this.statusDetailFn) {
+            // Off the critical path: fill in version/cache details that
+            // /api/cert/status does not expose.
+            void this.statusDetailFn(controlPort)
+              .then((detail) => {
+                if (!detail?.version) return
+                this.diagnosticsSink?.({
+                  category: 'engine',
+                  event: 'engine-version',
+                  data: { version: detail.version, source: 'fast-probe' },
+                })
+              })
+              .catch(() => {})
+          }
+          break
+        }
       }
       probeAttempts += 1
       try {

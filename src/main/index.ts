@@ -26,7 +26,7 @@ import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
-import { EngineManager } from './engineManager'
+import { EngineManager, probeCertStatus, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
@@ -644,6 +644,7 @@ async function bootstrap(): Promise<void> {
     resourcesPath: process.resourcesPath,
     appRootDir,
     diagnosticsSink: diagnostics.getSink(),
+    deps: { fastProbeFn: probeCertStatus, statusDetailFn: probeRunningEngine },
   })
   engineManager.setOnUnexpectedExit(() => {
     void recoverEngine('unexpected-exit')

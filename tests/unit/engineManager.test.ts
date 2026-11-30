@@ -238,6 +238,114 @@ describe('EngineManager', () => {
     await expect(manager.ready()).resolves.toMatchObject({ mode: 'unavailable' })
   })
 
+  it('uses the lightweight cert probe when it is enabled', async () => {
+    const root = makeTempDir('gbf-em-fast-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink = Object.assign((entry: DiagnosticsEntryInput) => events.push(entry), {
+      isEnabled: () => true,
+    })
+    const probeFn = vi.fn(async () => null)
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn,
+        isTcpPortOpenFn: async (port) => port === 8124,
+        fastProbeFn: async () => ({ ok: true, sha256: 'AA:BB' }),
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(true)
+    // The slow /api/status loop must not be reached on the fast path
+    expect(probeFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores the fast probe when the control port was already occupied', async () => {
+    const root = makeTempDir('gbf-em-fast-occupied-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink = Object.assign((entry: DiagnosticsEntryInput) => events.push(entry), {
+      isEnabled: () => true,
+    })
+    let probeCalls = 0
+    const probeFn = vi.fn(async () => {
+      probeCalls += 1
+      return probeCalls === 1 ? null : { engine: 'go', listen_port: 8124, control_port: 8125 }
+    })
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn,
+        // Port already open before spawn: a standalone engine owns it
+        isTcpPortOpenFn: async () => true,
+        fastProbeFn: async () => ({ ok: true, sha256: 'AA:BB' }),
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(false)
+  })
+
+  it('falls back to the status probe when the fast probe does not recognise the engine', async () => {
+    const root = makeTempDir('gbf-em-fast-fallback-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink = Object.assign((entry: DiagnosticsEntryInput) => events.push(entry), {
+      isEnabled: () => true,
+    })
+    let probeCalls = 0
+    const probeFn = vi.fn(async () => {
+      probeCalls += 1
+      // First call is the attach probe on 8125; the spawn loop call succeeds.
+      return probeCalls === 1
+        ? null
+        : { engine: 'go', listen_port: 8124, control_port: 8125 }
+    })
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn,
+        isTcpPortOpenFn: async () => false,
+        fastProbeFn: async () => null,
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(false)
+    expect(probeFn.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
   it('reports unexpected exits and can respawn afterwards', async () => {
     const root = makeTempDir('gbf-em-crash-')
     const userDataDir = path.join(root, 'userdata')
