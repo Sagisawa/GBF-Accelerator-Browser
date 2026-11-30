@@ -68,6 +68,10 @@ export const en: TranslationSchema = {
     goHome: 'Back to My Page',
     checkProxy: 'Check Proxy Settings',
   },
+  startup: {
+    title: 'Starting the accelerator',
+    hint: 'Window is ready. Configuring network and certificates, then the game will load automatically.',
+  },
   settings: {
     appearance: {
       title: 'Appearance & Language',

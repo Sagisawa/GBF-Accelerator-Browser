@@ -528,6 +528,7 @@ describe('Tarou side panel window.open routing', () => {
     // Shell is up but the game must stay on a blank page until committed
     expect(wc.loadUrlCalls).toHaveLength(0)
     expect(wm.isGameNavigationCommitted()).toBe(false)
+    expect(wm.getLayoutState().isStarting).toBe(true)
 
     // Early navigations (settings change, bookmark, etc.) are queued, not loaded
     wm.navigate('https://game.granbluefantasy.jp/#mypage')
@@ -535,6 +536,7 @@ describe('Tarou side panel window.open routing', () => {
 
     wm.commitGameNavigation()
     expect(wm.isGameNavigationCommitted()).toBe(true)
+    expect(wm.getLayoutState().isStarting).toBe(false)
     expect(wc.loadUrlCalls).toEqual(['https://game.granbluefantasy.jp/#mypage'])
 
     // After commit, navigate() behaves normally again
@@ -559,6 +561,7 @@ describe('Tarou side panel window.open routing', () => {
     const wc = (gameView as unknown as { webContents: { loadUrlCalls: string[] } }).webContents
 
     expect(wm.isGameNavigationCommitted()).toBe(true)
+    expect(wm.getLayoutState().isStarting).toBe(false)
     expect(wc.loadUrlCalls).toHaveLength(1)
 
     wm.dispose()

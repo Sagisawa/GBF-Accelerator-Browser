@@ -81,6 +81,7 @@ const runtimes = new Map<string, ProfileRuntime>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
+let bootstrapCompleted = false
 let isInstallingUpdate = false
 
 const PRELOAD_DIR = path.join(__dirname, '../preload')
@@ -721,10 +722,6 @@ async function bootstrap(): Promise<void> {
     void managedProxyManager?.syncIfNeeded().catch(() => {})
   })
 
-  app.on('second-instance', () => {
-    const primary = getPrimaryRuntime()
-    primary?.focus()
-  })
 }
 
 async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void> {
@@ -770,15 +767,23 @@ if (gotLock) {
     if (!gotLock) return
     applyMacDockIcon()
     void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
-    await bootstrap()
 
+    // Register lifecycle hooks before the engine wait so Dock/second-launch
+    // events are handled from the very first moment the process is ready.
     app.on('activate', () => {
+      if (!bootstrapCompleted) return
       if (runtimes.size === 0 && !switchingProfile && profileManager) {
         void launchProfileRuntime(profileManager.getDefaultProfile().id)
       } else if (runtimes.size > 0 && !appSettingsManager?.isBossKeyHidden()) {
         getPrimaryRuntime()?.focus()
       }
     })
+    app.on('second-instance', () => {
+      getPrimaryRuntime()?.focus()
+    })
+
+    await bootstrap()
+    bootstrapCompleted = true
   })
 
   app.on('will-quit', () => {

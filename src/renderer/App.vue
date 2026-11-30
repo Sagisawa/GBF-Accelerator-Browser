@@ -15,6 +15,7 @@ import {
   CircleDot,
   ExternalLink,
   Home,
+  Loader2,
   MousePointer2,
   RefreshCw,
   Settings,
@@ -52,6 +53,7 @@ const isMacOverlay = computed(() => store.appMeta.platform === 'darwin')
 const isCenterCovered = computed(
   () =>
     Boolean(store.layout.gameLoadError) ||
+    Boolean(store.layout.isStarting) ||
     (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) ||
     Boolean(store.layout.isDragging),
 )
@@ -264,6 +266,22 @@ onBeforeUnmount(() => {
           class="flex-1 h-full bg-canvas"
         />
       </template>
+
+      <!-- Startup placeholder: shell is up, engine/session still settling -->
+      <div
+        v-if="store.layout.isStarting && !store.layout.gameLoadError"
+        class="w-full max-w-[340px] flex flex-col items-center gap-3 text-center animate-modal-in"
+      >
+        <div
+          class="w-10 h-10 rounded-2xl bg-white/70 dark:bg-slate-900/60 border border-black/[0.06] dark:border-white/[0.09] flex items-center justify-center"
+        >
+          <Loader2 class="w-5 h-5 text-sys-blue animate-spin" />
+        </div>
+        <div class="text-[13px] font-medium text-sys-text">{{ t('startup.title') }}</div>
+        <div class="text-[11px] text-sys-textSecondary leading-relaxed">
+          {{ t('startup.hint') }}
+        </div>
+      </div>
 
       <!-- Non-invasive gameLoadError recovery banner -->
       <div

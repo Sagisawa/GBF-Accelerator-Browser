@@ -224,6 +224,8 @@ export interface LayoutState {
   profileName: string
   profileColor: string
   gameLoadError: GameLoadError | null
+  /** True while the shell is visible but the first game navigation is deferred. */
+  isStarting?: boolean
 }
 
 export interface LogEntry {

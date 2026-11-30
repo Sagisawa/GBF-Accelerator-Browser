@@ -66,6 +66,10 @@ export const zh = {
     goHome: '返回游戏首页',
     checkProxy: '检查代理设置',
   },
+  startup: {
+    title: '正在启动加速引擎',
+    hint: '窗口已就绪，正在配置网络与证书，完成后会自动进入游戏。',
+  },
   settings: {
     appearance: {
       title: '外观与语言',

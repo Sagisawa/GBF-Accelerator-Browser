@@ -68,6 +68,10 @@ export const ja: TranslationSchema = {
     goHome: 'トップページへ戻る',
     checkProxy: 'プロキシ設定を確認',
   },
+  startup: {
+    title: '加速エンジンを起動しています',
+    hint: 'ウィンドウの準備ができました。ネットワークと証明書を設定後、自動的にゲームを開きます。',
+  },
   settings: {
     appearance: {
       title: '外観と言語',

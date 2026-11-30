@@ -189,6 +189,7 @@ export class WindowManager {
   private homePage: HomePageConfig = { ...DEFAULT_HOME_PAGE }
   private pendingNavigation: string | null = null
   private gameNavigationCommitted = false
+  private startupPending = false
   private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
   private currentTitle = 'Granblue Fantasy'
   private tarouManageOpen = false
@@ -664,7 +665,16 @@ export class WindowManager {
       profileName: this.profile.name,
       profileColor: this.profile.color,
       gameLoadError: this.gameLoadError ? { ...this.gameLoadError } : null,
+      isStarting: this.startupPending,
     }
+  }
+
+  private recordStartupMark(phase: string): void {
+    this.diagnosticsSink?.({
+      category: 'app',
+      event: 'startup-timing',
+      data: { phase, atMs: Math.round(process.uptime() * 1000) },
+    })
   }
 
   private emitLayoutState(): void {
@@ -873,7 +883,11 @@ export class WindowManager {
   }
 
   private syncCenterSlotVisibility(): void {
-    const hideCenter = this.isDragging || this.onboardingActive || this.gameLoadError !== null
+    const hideCenter =
+      this.isDragging ||
+      this.onboardingActive ||
+      this.gameLoadError !== null ||
+      this.startupPending
     this.macClipper.sync(this.mainWindow, this.lastClipBounds, !hideCenter)
     if (this.shellView) {
       this.macShellHoleClipper.sync(this.mainWindow, this.lastClipBounds, !hideCenter)
@@ -1038,6 +1052,7 @@ export class WindowManager {
     })
     mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
+    mainWindow.once('show', () => this.recordStartupMark('window-shown'))
     mainWindow.on('focus', () => this.onOverlayBoundsChanged?.())
     mainWindow.on('always-on-top-changed', (_e, isOnTop) => {
       if (this.alwaysOnTop !== isOnTop) {
@@ -1097,6 +1112,7 @@ export class WindowManager {
           event.preventDefault()
         }
       })
+      shellView.webContents.once('did-finish-load', () => this.recordStartupMark('shell-loaded'))
       if (rendererUrl) {
         void shellView.webContents.loadURL(rendererUrl)
       } else {
@@ -1110,6 +1126,9 @@ export class WindowManager {
           event.preventDefault()
         }
       })
+      browserWin.webContents.once('did-finish-load', () =>
+        this.recordStartupMark('shell-loaded'),
+      )
       if (rendererUrl) {
         void browserWin.loadURL(rendererUrl)
       } else {
@@ -1121,6 +1140,7 @@ export class WindowManager {
     }
 
     this.syncCenterSlotVisibility()
+    this.emitLayoutState()
     return { mainWindow, gameView }
   }
 
@@ -1768,6 +1788,7 @@ export class WindowManager {
       // committed later by commitGameNavigation().
       this.pendingNavigation = initialUrl
       this.gameNavigationCommitted = false
+      this.startupPending = true
     } else {
       this.pendingNavigation = null
       this.gameNavigationCommitted = true
@@ -1785,6 +1806,11 @@ export class WindowManager {
     const target = url ?? this.pendingNavigation ?? this.getDefaultEntryUrl()
     this.pendingNavigation = null
     this.gameNavigationCommitted = true
+    if (this.startupPending) {
+      this.startupPending = false
+      this.syncCenterSlotVisibility()
+      this.emitLayoutState()
+    }
     const wc = this.getAliveGameWebContents()
     if (!wc) {
       this.ensureGameView(target)
