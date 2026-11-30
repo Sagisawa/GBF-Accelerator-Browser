@@ -12,7 +12,6 @@ import {
 } from '@shared/diagnostics'
 
 const MAX_ENTRIES = 2000
-const MARKER_FILE = 'diagnostics-enabled.marker'
 
 export interface DiagnosticsSink {
   (input: DiagnosticsEntryInput): void
@@ -26,15 +25,6 @@ export interface DiagnosticsControllerOptions {
   openGameDevTools: () => boolean
 }
 
-export function isDiagnosticsEnabled(): boolean {
-  if (process.env.GBF_DIAGNOSTICS === '1') return true
-  try {
-    return fs.existsSync(path.join(process.resourcesPath, MARKER_FILE))
-  } catch {
-    return false
-  }
-}
-
 function emptyEnvironment(): DiagnosticsEnvironment {
   return {
     appVersion: app.getVersion(),
@@ -42,7 +32,7 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     arch: process.arch,
     electronVersion: process.versions.electron ?? 'unknown',
     isPackaged: app.isPackaged,
-    debugMarker: isDiagnosticsEnabled(),
+    debugMarker: false,
     userDataPath: null,
     gameEntry: null,
     profileId: null,
@@ -58,9 +48,8 @@ function emptyEnvironment(): DiagnosticsEnvironment {
 }
 
 export class DiagnosticsController {
-  private readonly forcedEnabled: boolean
   private settingEnabled = false
-  private enabled: boolean
+  private enabled = false
   private readonly preloadDir: string
   private readonly rendererDir: string
   private readonly getEnvironment: () => DiagnosticsEnvironment
@@ -74,8 +63,6 @@ export class DiagnosticsController {
   private disposed = false
 
   constructor(options: DiagnosticsControllerOptions) {
-    this.forcedEnabled = isDiagnosticsEnabled()
-    this.enabled = this.forcedEnabled
     this.preloadDir = options.preloadDir
     this.rendererDir = options.rendererDir
     this.getEnvironment = options.getEnvironment
@@ -97,7 +84,7 @@ export class DiagnosticsController {
   }
 
   private applyEnabled(activateNow: boolean): void {
-    const next = this.forcedEnabled || this.settingEnabled
+    const next = this.settingEnabled
     if (next === this.enabled) return
     this.enabled = next
     if (!next) {

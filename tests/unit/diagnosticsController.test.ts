@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { createdWindows, ipcHandlers, MockBrowserWindow } = vi.hoisted(() => {
   const windows: Array<{
@@ -91,11 +91,6 @@ function makeController(): DiagnosticsController {
 beforeEach(() => {
   createdWindows.length = 0
   ipcHandlers.clear()
-  delete process.env.GBF_DIAGNOSTICS
-})
-
-afterEach(() => {
-  delete process.env.GBF_DIAGNOSTICS
 })
 
 describe('DiagnosticsController enable/disable', () => {
@@ -146,16 +141,6 @@ describe('DiagnosticsController enable/disable', () => {
     expect(controller.getSink().isEnabled()).toBe(false)
     expect(controller.getSnapshot().entries).toHaveLength(0)
     expect(win.destroyed).toBe(true)
-  })
-
-  it('stays enabled when forced by GBF_DIAGNOSTICS even if the setting is off', () => {
-    process.env.GBF_DIAGNOSTICS = '1'
-    const controller = makeController()
-
-    expect(controller.isEnabled()).toBe(true)
-
-    controller.setSettingEnabled(false)
-    expect(controller.isEnabled()).toBe(true)
   })
 
   it('redacts message text before storing entries', () => {

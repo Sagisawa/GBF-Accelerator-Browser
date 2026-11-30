@@ -78,17 +78,8 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-      - name: Enable diagnostics marker
-        shell: bash
-        run: |
-          mkdir -p resources
-          : > resources/diagnostics-enabled.marker
-          echo "Diagnostics marker created."
-
-      - name: Package debug macOS app (no publish)
+      - name: Package macOS app (no publish)
         run: pnpm run dist:mac
-        env:
-          GBF_DIAGNOSTICS: '1'
 
       - name: Upload debug artifact
         uses: actions/upload-artifact@v4
