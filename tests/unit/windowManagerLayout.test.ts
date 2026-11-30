@@ -513,6 +513,56 @@ describe('Tarou side panel window.open routing', () => {
 
     wm.dispose()
   })
+
+  it('defers the first game navigation until commit and queues navigate() calls', () => {
+    const dir = makeTempDir('defer-nav-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    const { gameView } = wm.createWindows({ deferGameNavigation: true })
+    const wc = (gameView as unknown as { webContents: { loadUrlCalls: string[] } }).webContents
+
+    // Shell is up but the game must stay on a blank page until committed
+    expect(wc.loadUrlCalls).toHaveLength(0)
+    expect(wm.isGameNavigationCommitted()).toBe(false)
+
+    // Early navigations (settings change, bookmark, etc.) are queued, not loaded
+    wm.navigate('https://game.granbluefantasy.jp/#mypage')
+    expect(wc.loadUrlCalls).toHaveLength(0)
+
+    wm.commitGameNavigation()
+    expect(wm.isGameNavigationCommitted()).toBe(true)
+    expect(wc.loadUrlCalls).toEqual(['https://game.granbluefantasy.jp/#mypage'])
+
+    // After commit, navigate() behaves normally again
+    wm.navigate('https://game.granbluefantasy.jp/#quest/assist')
+    expect(wc.loadUrlCalls).toEqual([
+      'https://game.granbluefantasy.jp/#mypage',
+      'https://game.granbluefantasy.jp/#quest/assist',
+    ])
+
+    wm.dispose()
+  })
+
+  it('navigates immediately when the caller does not defer', () => {
+    const dir = makeTempDir('immediate-nav-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    const { gameView } = wm.createWindows()
+    const wc = (gameView as unknown as { webContents: { loadUrlCalls: string[] } }).webContents
+
+    expect(wm.isGameNavigationCommitted()).toBe(true)
+    expect(wc.loadUrlCalls).toHaveLength(1)
+
+    wm.dispose()
+  })
 })
 
 describe('WindowManager storage recovery', () => {

@@ -187,6 +187,8 @@ export class WindowManager {
   private isDevToolsOpen = false
   private gameEntry: GameEntryId = DEFAULT_GAME_ENTRY
   private homePage: HomePageConfig = { ...DEFAULT_HOME_PAGE }
+  private pendingNavigation: string | null = null
+  private gameNavigationCommitted = false
   private currentUrl = getGameEntryUrl(DEFAULT_GAME_ENTRY)
   private currentTitle = 'Granblue Fantasy'
   private tarouManageOpen = false
@@ -725,6 +727,9 @@ export class WindowManager {
   setHomePage(homePage: HomePageConfig): void {
     this.homePage = sanitizeHomePage(homePage)
     this.currentUrl = this.getDefaultEntryUrl()
+    if (!this.gameNavigationCommitted) {
+      this.pendingNavigation = this.currentUrl
+    }
   }
 
   setGameEntry(entry: GameEntryId, options?: { navigateIfChanged?: boolean }): void {
@@ -734,7 +739,11 @@ export class WindowManager {
     if (changed) {
       this.emitLayoutState()
       if (options?.navigateIfChanged) {
-        this.navigate(this.getDefaultEntryUrl())
+        if (this.gameNavigationCommitted) {
+          this.navigate(this.getDefaultEntryUrl())
+        } else {
+          this.pendingNavigation = this.getDefaultEntryUrl()
+        }
       }
     }
   }
@@ -935,7 +944,9 @@ export class WindowManager {
     })
   }
 
-  createWindows(): { mainWindow: BaseWindow; gameView: WebContentsView } {
+  createWindows(options?: {
+    deferGameNavigation?: boolean
+  }): { mainWindow: BaseWindow; gameView: WebContentsView } {
     this.isClosing = false
     this.isDisposed = false
     const initialContentWidth =
@@ -1070,7 +1081,9 @@ export class WindowManager {
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     let gameView: WebContentsView
     if (isMacOverlayMode) {
-      gameView = this.mountGameView(this.getDefaultEntryUrl())
+      gameView = this.mountGameView(this.getDefaultEntryUrl(), {
+        deferNavigation: options?.deferGameNavigation,
+      })
 
       const shellView = new WebContentsView({ webPreferences: shellWebPreferences })
       shellView.setBackgroundColor('#00000000')
@@ -1102,7 +1115,9 @@ export class WindowManager {
       } else {
         void browserWin.loadFile(path.join(this.rendererDir, 'index.html'))
       }
-      gameView = this.mountGameView(this.getDefaultEntryUrl())
+      gameView = this.mountGameView(this.getDefaultEntryUrl(), {
+        deferNavigation: options?.deferGameNavigation,
+      })
     }
 
     this.syncCenterSlotVisibility()
@@ -1460,7 +1475,10 @@ export class WindowManager {
     })
   }
 
-  private mountGameView(initialUrl: string): WebContentsView {
+  private mountGameView(
+    initialUrl: string,
+    options?: { deferNavigation?: boolean },
+  ): WebContentsView {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       throw new Error('Cannot mount gameView without an active mainWindow')
     }
@@ -1745,8 +1763,38 @@ export class WindowManager {
 
     this.updateViewBounds()
     this.onGameWebContentsCreated?.(wc)
-    void wc.loadURL(initialUrl)
+    if (options?.deferNavigation) {
+      // Shell can be shown before the engine/proxy is ready; navigation is
+      // committed later by commitGameNavigation().
+      this.pendingNavigation = initialUrl
+      this.gameNavigationCommitted = false
+    } else {
+      this.pendingNavigation = null
+      this.gameNavigationCommitted = true
+      void wc.loadURL(initialUrl)
+    }
     return gameView
+  }
+
+  /**
+   * Commits the first game navigation. Must only be called after the session
+   * (proxy + pinned CA) is configured, otherwise GBF would load against an
+   * unprepared network stack.
+   */
+  commitGameNavigation(url?: string): void {
+    const target = url ?? this.pendingNavigation ?? this.getDefaultEntryUrl()
+    this.pendingNavigation = null
+    this.gameNavigationCommitted = true
+    const wc = this.getAliveGameWebContents()
+    if (!wc) {
+      this.ensureGameView(target)
+      return
+    }
+    void wc.loadURL(target)
+  }
+
+  isGameNavigationCommitted(): boolean {
+    return this.gameNavigationCommitted
   }
 
   private ensureGameView(initialUrl: string = this.getDefaultEntryUrl()): WebContents | null {
@@ -1760,7 +1808,9 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       return null
     }
-    const newView = this.mountGameView(initialUrl)
+    const newView = this.mountGameView(initialUrl, {
+      deferNavigation: !this.gameNavigationCommitted,
+    })
     return newView.webContents
   }
 
@@ -1979,6 +2029,11 @@ export class WindowManager {
 
   navigate(url: string): void {
     if (!url.startsWith('https://') && !url.startsWith('http://')) {
+      return
+    }
+    if (!this.gameNavigationCommitted) {
+      // Session not configured yet: remember the target instead of loading early.
+      this.pendingNavigation = url
       return
     }
     if (this.gameLoadError) {

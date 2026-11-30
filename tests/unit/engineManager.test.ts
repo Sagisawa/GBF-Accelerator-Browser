@@ -198,6 +198,46 @@ describe('EngineManager', () => {
     expect(manager.getInfo().mode).toBe('unavailable')
   })
 
+  it('ready() shares one start attempt and resolves even when startup fails', async () => {
+    const root = makeTempDir('gbf-em-ready-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let spawnCount = 0
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async () => null,
+        isTcpPortOpenFn: async () => false,
+        readyTimeoutMs: 60,
+        spawnFn: (() => {
+          spawnCount += 1
+          const child = new FakeChildProcess()
+          queueMicrotask(() => {
+            child.exitCode = 1
+            child.emit('exit', 1)
+          })
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    // Concurrent callers must not spawn twice
+    const [first, second] = await Promise.all([manager.ready(), manager.ready()])
+    expect(spawnCount).toBe(1)
+    expect(first.mode).toBe('unavailable')
+    expect(second.mode).toBe('unavailable')
+    expect(first.error).toBeTruthy()
+
+    // ready() never rejects, so callers can always continue to configure/login
+    await expect(manager.ready()).resolves.toMatchObject({ mode: 'unavailable' })
+  })
+
   it('caches and deduplicates verified local CA bundle until forceRefresh or restart', async () => {
     const root = makeTempDir('gbf-em-ca-')
     const userDataDir = path.join(root, 'userdata')

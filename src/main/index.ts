@@ -63,6 +63,11 @@ if (!gotLock) {
 
 let engineManager: EngineManager | null = null
 let managedProxyManager: ManagedProxyManager | null = null
+/**
+ * Resolves when the engine is settled and startup proxies are applied.
+ * Profile runtimes await this before configuring the session and navigating.
+ */
+let engineSessionReady: Promise<void> = Promise.resolve()
 let appSettingsManager: AppSettingsManager | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
@@ -248,6 +253,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
     gestureManager,
     tarouNotificationOverlay: tarouNotificationOverlay ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
+    engineReadyForSession: engineSessionReady,
     onClosed: (closedId) => {
       runtimes.delete(closedId)
       if (primaryProfileId === closedId) {
@@ -603,8 +609,6 @@ async function bootstrap(): Promise<void> {
     onCorruptStorage: reportCorruptStorage,
   })
 
-  await engineStartPromise
-
   managedProxyManager = new ManagedProxyManager({
     userDataDir,
     getEngineInfo: () => engineManager!.getInfo(),
@@ -624,8 +628,12 @@ async function bootstrap(): Promise<void> {
       broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
     },
   })
-  await managedProxyManager.syncIfNeeded({ force: true }).catch((err) => {
-    console.warn('[ManagedProxy] Initial sync failed:', err)
+  // Shell/window creation must not wait for the engine. The first managed-proxy
+  // sync is chained here because syncIfNeeded() is a no-op until mode=spawned.
+  engineSessionReady = engineStartPromise.then(async () => {
+    await managedProxyManager?.syncIfNeeded({ force: true }).catch((err) => {
+      console.warn('[ManagedProxy] Initial sync failed:', err)
+    })
   })
 
   const coordinator: RuntimeCoordinator = {
@@ -701,6 +709,11 @@ async function bootstrap(): Promise<void> {
 
   const defaultProfile = profileManager.getDefaultProfile()
   await launchProfileRuntime(defaultProfile.id)
+  diagnostics.record({
+    category: 'app',
+    event: 'startup-timing',
+    data: { phase: 'bootstrap-done', atMs: Math.round(process.uptime() * 1000) },
+  })
   diagnostics.start()
   updaterManager.scheduleStartupCheck()
 

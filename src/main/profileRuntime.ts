@@ -35,6 +35,11 @@ export interface ProfileRuntimeOptions {
   tarouNotificationOverlay?: TarouNotificationOverlay
   onClosed?: (profileId: string) => void
   diagnosticsSink?: DiagnosticsSink
+  /**
+   * Resolves once the engine is settled and startup proxies are applied.
+   * The shell is created before this resolves; game navigation waits for it.
+   */
+  engineReadyForSession?: Promise<void>
 }
 
 export class ProfileRuntime {
@@ -60,6 +65,7 @@ export class ProfileRuntime {
   private readonly tarouNotificationOverlay?: TarouNotificationOverlay
   private readonly onClosed?: (profileId: string) => void
   private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly engineReadyForSession?: Promise<void>
   private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
     this.diagnosticsSink?.({
       category: 'app',
@@ -82,6 +88,7 @@ export class ProfileRuntime {
     this.tarouNotificationOverlay = options.tarouNotificationOverlay
     this.onClosed = options.onClosed
     this.diagnosticsSink = options.diagnosticsSink
+    this.engineReadyForSession = options.engineReadyForSession
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
 
@@ -248,7 +255,7 @@ export class ProfileRuntime {
       }
     }
 
-    await Promise.all([configureSession(), this.extensionBridge.start()])
+    await this.extensionBridge.start()
 
     this.windowManager.setOnBeforeSidePanelExpand(() => {
       this.extensionBridge.closeWindowPanelPopups()
@@ -296,8 +303,13 @@ export class ProfileRuntime {
       this.sendToShell(IPC_CHANNELS.DOCK_STATE_CHANGED, dockState)
     })
 
-    const { mainWindow, gameView } = this.windowManager.createWindows()
+    // Show the shell immediately; the game view stays on a blank page until the
+    // session (proxy + pinned CA) is ready, so login timing stays unchanged.
+    const { mainWindow, gameView } = this.windowManager.createWindows({
+      deferGameNavigation: true,
+    })
     this.windowDockManager.setAnchorWindow(mainWindow)
+    const windowsCreatedAtMs = Math.round(process.uptime() * 1000)
 
     this.gestureOverlay.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
@@ -385,6 +397,37 @@ export class ProfileRuntime {
         this.onClosed?.(this.profileId)
       })
     })
+
+    // Gate the first navigation on the session being ready. configureBaseline()
+    // must still run when the engine is unavailable so Mobage login keeps working.
+    const engineWaitStartMs = Date.now()
+    await (this.engineReadyForSession ?? this.engineManager.ready().then(() => undefined))
+    const engineWaitMs = Date.now() - engineWaitStartMs
+
+    await configureSession()
+
+    if (!this.disposed) {
+      const wc = this.windowManager.getAliveGameWebContents()
+      wc?.once('did-finish-load', () => {
+        this.diagnosticsSink?.({
+          category: 'app',
+          event: 'startup-timing',
+          data: { phase: 'game-loaded', atMs: Math.round(process.uptime() * 1000) },
+        })
+      })
+      this.windowManager.commitGameNavigation()
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'startup-timing',
+        data: {
+          phase: 'navigation-committed',
+          windowsCreatedAtMs,
+          engineWaitMs,
+          engineMode: this.engineManager.getInfo().mode,
+          atMs: Math.round(process.uptime() * 1000),
+        },
+      })
+    }
 
     const tarouStatus = await this.tarouHost.init(
       this.sessionCtrl.getSession(),

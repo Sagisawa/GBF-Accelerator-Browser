@@ -118,6 +118,7 @@ export class EngineManager {
   private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
+  private startPromise: Promise<EngineInfo> | null = null
 
   constructor(options: {
     userDataDir: string
@@ -205,7 +206,31 @@ export class EngineManager {
     }
   }
 
-  async start(): Promise<EngineInfo> {
+  /**
+   * Memoized start so callers can await the same boot attempt from different
+   * places (bootstrap, profile runtime) without spawning twice.
+   */
+  start(): Promise<EngineInfo> {
+    if (!this.startPromise) {
+      this.startPromise = this.startInternal().catch((err) => {
+        // Allow an explicit retry after a failed attempt
+        this.startPromise = null
+        throw err
+      })
+    }
+    return this.startPromise
+  }
+
+  /** Resolves with the final engine info even when startup failed. */
+  async ready(): Promise<EngineInfo> {
+    try {
+      return await this.start()
+    } catch {
+      return this.getInfo()
+    }
+  }
+
+  private async startInternal(): Promise<EngineInfo> {
     this.cachedCaBundle = null
     this.caFetchInFlight = null
     const engineBaseDir = path.join(this.userDataDir, 'engine')
@@ -542,6 +567,7 @@ export class EngineManager {
   async stop(): Promise<void> {
     this.cachedCaBundle = null
     this.caFetchInFlight = null
+    this.startPromise = null
     if (!this.child) {
       return
     }
