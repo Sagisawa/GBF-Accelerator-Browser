@@ -384,7 +384,7 @@ export class ExtensionHostBridge {
   }
 
   setKeepRunningInBackground(enabled: boolean): void {
-    const allowThrottling = !Boolean(enabled)
+    const allowThrottling = !enabled
     for (const entry of this.popupWindows.values()) {
       if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
         entry.win.webContents.setBackgroundThrottling(allowThrottling)

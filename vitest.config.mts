@@ -12,5 +12,19 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.test.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text-summary', 'json-summary'],
+      // Renderer SFCs need a DOM harness that does not exist yet; gate the
+      // logic layers that unit tests can actually execute today.
+      include: ['src/shared/**/*.ts', 'src/main/**/*.ts'],
+      exclude: ['src/shared/i18n/types.ts'],
+      thresholds: {
+        statements: 55,
+        branches: 55,
+        functions: 55,
+        lines: 55,
+      },
+    },
   },
 })

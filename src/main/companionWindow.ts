@@ -1243,7 +1243,7 @@ export class CompanionWindowManager {
   }
 
   setKeepRunningInBackground(enabled: boolean): void {
-    const allowThrottling = !Boolean(enabled)
+    const allowThrottling = !enabled
     for (const entry of this.windows.values()) {
       if (!entry.gameView.webContents.isDestroyed()) {
         entry.gameView.webContents.setBackgroundThrottling(allowThrottling)

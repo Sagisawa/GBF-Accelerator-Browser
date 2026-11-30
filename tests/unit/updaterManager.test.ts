@@ -146,7 +146,7 @@ describe('UpdaterManager lifecycle & user choices', () => {
 
   it('does not auto-download on update-available and respects user not-now / skip / update choices', async () => {
     const mockUpdater = new MockAutoUpdater()
-    let autoCheck = true
+    const autoCheck = true
     let ignoredVersion: string | null = null
     let nextChoice: 'update' | 'not-now' | 'skip' = 'not-now'
     const promptSpy = vi.fn(async () => nextChoice)

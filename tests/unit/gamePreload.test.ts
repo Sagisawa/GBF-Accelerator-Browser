@@ -74,7 +74,7 @@ describe('gamePreload', () => {
     const docListeners = new Map<string, EventListener[]>()
     const winListeners = new Map<string, EventListener[]>()
 
-    let submenuClasses = new Set<string>()
+    const submenuClasses = new Set<string>()
     let bodyChildren: Array<{
       tagName: string
       contains: (el: unknown) => boolean

@@ -11,3 +11,7 @@ tests/fixtures/live-captures/*
 !tests/fixtures/live-captures/.gitkeep
 *.log
 *.tsbuildinfo
+
+# OS / tooling artifacts
+.DS_Store
+coverage/

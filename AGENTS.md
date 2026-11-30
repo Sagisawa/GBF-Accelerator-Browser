@@ -31,8 +31,10 @@
 
 ## 测试、校验与提交规范
 - **测试诚信**: 严禁删改、跳过或放宽测试断言来迁就错误实现；修改前先通读真实源码再最小改动。
+- **配置持久化**：`userData` 下自有 JSON（`profiles.json`、`layout.json`、`dock-state.json`、`bookmarks.json`、`gestures.json`、`floating-ball.json`、`app-settings.json`、`tarou-host.json`、`userscripts-host.json`、`managed-proxy.json`）的写入必须走 `atomicFile.ts` 的 `writeJsonAtomicSync` / `AtomicJsonWriter`；读取必须走 `readJsonFileWithQuarantine`。损坏文件先改名为 `<name>.corrupt-<时间戳>` 再回落默认值；**改名失败时该路径会被冻结，本次会话内任何 atomic 写入都会抛 `StorageReadOnlyError` 而拒绝执行**（唯一豁免：用户显式触发的导入/重置可传 `{ force: true }`）。严禁用裸 `fs.writeFileSync` 覆盖用户配置，也严禁隔离 `engine/config.json` 等 Go 引擎自有文件。
 - **Windows PowerShell 5.1 校验**（无 `&&`，用 `$LASTEXITCODE` 串联）:
-  `pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
+  `pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
+  涉及持久化改动时改跑 `pnpm test:coverage`（`vitest.config.mts` 已设 statements/branches/functions/lines ≥ 55% 门槛）。
   改动 `gamePreload.ts` / 视图裁切 / 扩展宿主时，须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针（不留后台进程）；若联动改动 `go-Accelerator`，在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
 - **登录回归（人工，必做）**: 单元测试无法覆盖真实 Mobage 登录。凡升级 Electron/Chromium，或改动登录、Cookie 清洗、权限、代理相关代码，必须按 `docs/login-regression.md` 让用户手动回归至少「正常登录 + 切换账号」两项，并在汇报中明确写出回归结果；未回归前不得宣称登录已修复。禁止用合成输入或脚本代替（P0 零自动化）。
 - **Commit 与汇报**: Git Commit（Title + Body）100% 英文 Conventional Commits（禁止中文）；用户汇报、Release Notes 与本规范保持客观严谨中文并 `git diff` 自检。

@@ -4,13 +4,20 @@
   "private": true,
   "description": "Clean-room Electron + Vue 3 browser integrated with GBF-Accelerator",
   "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
   "scripts": {
     "dev": "pnpm build:mac-clip && electron-vite dev",
     "build": "pnpm build:mac-clip && electron-vite build",
     "build:mac-clip": "node scripts/build-mac-clip.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "engine:sync": "node scripts/sync-engine.mjs",
     "engine:sync:release": "node scripts/sync-engine.mjs --source release",
     "dist:dir": "pnpm engine:sync && pnpm build && electron-builder --dir --publish never",
@@ -24,17 +31,24 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@tailwindcss/vite": "^4.0.9",
     "@types/node": "^22.13.5",
     "@vitejs/plugin-vue": "^5.2.1",
+    "@vitest/coverage-v8": "^3.2.7",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-vue": "^10.12.1",
+    "globals": "^15.15.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^3.0.7",
+    "vue-eslint-parser": "^10.4.2",
     "vue-tsc": "^2.2.4"
   }
 }
