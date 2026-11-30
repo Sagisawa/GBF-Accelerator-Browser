@@ -21,6 +21,7 @@ import type { CorruptJsonFileReport } from './atomicFile'
 import { UserscriptHost } from './userscriptHost'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
+import { configureGameSession } from './sessionStartup'
 
 export interface ProfileRuntimeOptions {
   profile: ProfileInfo
@@ -75,6 +76,8 @@ export class ProfileRuntime {
     })
   }
   private started = false
+  private startupEngineWaitMs = 0
+  private startupWindowsCreatedMs = 0
   private disposed = false
 
   constructor(options: ProfileRuntimeOptions) {
@@ -219,35 +222,22 @@ export class ProfileRuntime {
     })
   }
 
-  private async configureSession(): Promise<void> {
-    try {
-      await this.sessionCtrl.configureBaseline()
-      const engineInfo = this.engineManager.getInfo()
-      if (engineInfo.mode !== 'unavailable') {
-        const sha256 = await this.sessionCtrl.configure(
-          engineInfo.proxyPort,
-          engineInfo.controlPort,
-          () =>
-            this.engineManager.getOrLoadPinnedCa({
-              proxyPort: engineInfo.proxyPort,
-              controlPort: engineInfo.controlPort,
-            }),
-        )
-        if (sha256) {
-          this.engineManager.setCaFingerprint(sha256)
-        }
-      }
-    } catch (err) {
-      // Never leave the session pointed at a proxy without a pinned CA.
-      await this.sessionCtrl.resetToSystemProxy('session-configure-failed')
-      this.diagnosticsSink?.({
-        category: 'error',
-        event: 'session-configure-failed',
-        message: err instanceof Error ? err.message : String(err),
-        data: { engineMode: this.engineManager.getInfo().mode },
-      })
-      console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, err)
-    }
+  private async configureSession(navigate?: () => void): Promise<void> {
+    await configureGameSession({
+      sessionCtrl: this.sessionCtrl,
+      engineManager: this.engineManager,
+      navigate,
+      onError: (error) => {
+        console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, error)
+      },
+      onDiagnostics: (event, data) => {
+        this.diagnosticsSink?.({
+          category: 'error',
+          event,
+          data,
+        })
+      },
+    })
   }
 
   /** Called after the engine was restarted: re-apply proxy and CA in place. */
@@ -335,6 +325,7 @@ export class ProfileRuntime {
     })
     this.windowDockManager.setAnchorWindow(mainWindow)
     const windowsCreatedAtMs = Math.round(process.uptime() * 1000)
+    this.startupWindowsCreatedMs = windowsCreatedAtMs
 
     this.gestureOverlay.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
@@ -428,49 +419,9 @@ export class ProfileRuntime {
     const engineWaitStartMs = Date.now()
     await (this.engineReadyForSession ?? this.engineManager.ready().then(() => undefined))
     const engineWaitMs = Date.now() - engineWaitStartMs
+    this.startupEngineWaitMs = engineWaitMs
 
-    await this.configureSession()
-
-    if (!this.disposed) {
-      const engineMode = this.engineManager.getInfo().mode
-      let navigationCommittedMs = 0
-      const wc = this.windowManager.getAliveGameWebContents()
-      wc?.once('did-finish-load', () => {
-        const marks = this.windowManager.getStartupMarks()
-        const gameLoadedAtMs = Math.round(process.uptime() * 1000)
-        this.diagnosticsSink?.({
-          category: 'app',
-          event: 'startup-timing',
-          data: { phase: 'game-loaded', atMs: gameLoadedAtMs },
-        })
-        this.diagnosticsSink?.({
-          category: 'app',
-          event: 'startup-summary',
-          data: {
-            engineMode,
-            engineWaitMs,
-            windowShownMs: marks.shownAtMs,
-            shellLoadedMs: marks.shellLoadedAtMs,
-            windowsCreatedMs: windowsCreatedAtMs,
-            navigationCommittedMs,
-            gameLoadedMs: gameLoadedAtMs,
-          },
-        })
-      })
-      this.windowManager.commitGameNavigation()
-      navigationCommittedMs = Math.round(process.uptime() * 1000)
-      this.diagnosticsSink?.({
-        category: 'app',
-        event: 'startup-timing',
-        data: {
-          phase: 'navigation-committed',
-          windowsCreatedAtMs,
-          engineWaitMs,
-          engineMode,
-          atMs: navigationCommittedMs,
-        },
-      })
-    }
+    await this.configureSession(() => this.commitStartupNavigation())
 
     const tarouStatus = await this.tarouHost.init(
       this.sessionCtrl.getSession(),
@@ -485,6 +436,48 @@ export class ProfileRuntime {
     if (!this.disposed) {
       await this.userscriptHost.init(this.sessionCtrl.getSession())
     }
+  }
+
+  private commitStartupNavigation(): void {
+    if (this.disposed) return
+    const engineMode = this.engineManager.getInfo().mode
+    let navigationCommittedMs = 0
+    const wc = this.windowManager.getAliveGameWebContents()
+    wc?.once('did-finish-load', () => {
+      const marks = this.windowManager.getStartupMarks()
+      const gameLoadedAtMs = Math.round(process.uptime() * 1000)
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'startup-timing',
+        data: { phase: 'game-loaded', atMs: gameLoadedAtMs },
+      })
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'startup-summary',
+        data: {
+          engineMode,
+          engineWaitMs: this.startupEngineWaitMs,
+          windowShownMs: marks.shownAtMs,
+          shellLoadedMs: marks.shellLoadedAtMs,
+          windowsCreatedMs: this.startupWindowsCreatedMs,
+          navigationCommittedMs,
+          gameLoadedMs: gameLoadedAtMs,
+        },
+      })
+    })
+    this.windowManager.commitGameNavigation()
+    navigationCommittedMs = Math.round(process.uptime() * 1000)
+    this.diagnosticsSink?.({
+      category: 'app',
+      event: 'startup-timing',
+      data: {
+        phase: 'navigation-committed',
+        windowsCreatedAtMs: this.startupWindowsCreatedMs,
+        engineWaitMs: this.startupEngineWaitMs,
+        engineMode,
+        atMs: navigationCommittedMs,
+      },
+    })
   }
 
   setTarouSoundEnabled(enabled: boolean): ReturnType<TarouExtensionHost['getStatus']> {
