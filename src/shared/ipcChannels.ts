@@ -9,7 +9,8 @@ export const IPC_CHANNELS = {
   ENGINE_REFRESH_SYSTEM_PROXY: 'engine:refreshSystemProxy',
   ENGINE_MANAGED_PROXY_CHANGED: 'engine:managedProxyChanged',
   ENGINE_SSE_STATUS: 'engine:sseStatus',
-  ENGINE_SSE_LOG: 'engine:sseLog',
+  ENGINE_SSE_LOGS: 'engine:sseLogs',
+  ENGINE_SET_LOG_STREAM_ACTIVE: 'engine:setLogStreamActive',
 
   // Navigation & Game View
   NAV_GO: 'nav:go',

@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   APP_FULL_NAME,
@@ -310,6 +310,19 @@ export const useShellStore = defineStore('shell', () => {
     )
   }
 
+  // Main only forwards engine log frames while the accelerator pane can show them,
+  // so pull the recent backlog from the control API whenever the pane reopens.
+  watch(
+    isAcceleratorViewActive,
+    (active) => {
+      window.gbfShell?.setEngineLogStreamActive(active)
+      if (active && initialized) {
+        void refreshEngineState()
+      }
+    },
+    { immediate: true },
+  )
+
   function flushPendingSseStatus(): void {
     if (pendingSseStatus && isAcceleratorViewActive()) {
       runtimeStatus.value = pendingSseStatus
@@ -405,23 +418,18 @@ export const useShellStore = defineStore('shell', () => {
           pendingSseStatus = nextStatus
         }
       }),
-      api.onSseLog((entry) => {
-        if (isAcceleratorViewActive()) {
-          if (pendingSseLogs.length > 0) {
-            pendingSseLogs.push(entry)
-            flushPendingSseLogs()
-            return
-          }
-          logs.value.push(entry)
-          if (logs.value.length > MAX_LOGS) {
-            logs.value.splice(0, logs.value.length - MAX_LOGS)
-          }
-        } else {
-          if (pendingSseLogs.length >= MAX_LOGS) {
-            pendingSseLogs.shift()
-          }
-          pendingSseLogs.push(entry)
+      api.onSseLogs((entries) => {
+        if (!Array.isArray(entries) || entries.length === 0) return
+        if (isAcceleratorViewActive() && pendingSseLogs.length === 0) {
+          const merged = logs.value.concat(entries)
+          logs.value = merged.length > MAX_LOGS ? merged.slice(-MAX_LOGS) : merged
+          return
         }
+        pendingSseLogs.push(...entries)
+        if (pendingSseLogs.length > MAX_LOGS) {
+          pendingSseLogs.splice(0, pendingSseLogs.length - MAX_LOGS)
+        }
+        flushPendingSseLogs()
       }),
       api.onGameStateChanged((nextLayout) => {
         layout.value = nextLayout
@@ -482,6 +490,7 @@ export const useShellStore = defineStore('shell', () => {
   }
 
   function dispose(): void {
+    window.gbfShell?.setEngineLogStreamActive(false)
     for (const u of unsubs) u()
     unsubs.length = 0
     if (pollTimer !== null) {

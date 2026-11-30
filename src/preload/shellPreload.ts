@@ -69,7 +69,8 @@ export interface GbfShellApi {
   refreshSystemProxy(): Promise<ManagedProxyState>
   onManagedProxyStateChanged(cb: (state: ManagedProxyState) => void): () => void
   onSseStatus(cb: (payload: Record<string, unknown>) => void): () => void
-  onSseLog(cb: (entry: LogEntry) => void): () => void
+  onSseLogs(cb: (entries: LogEntry[]) => void): () => void
+  setEngineLogStreamActive(active: boolean): void
 
   getLayoutState(): Promise<LayoutState>
   setRightWidth(width: number): Promise<LayoutState>
@@ -201,7 +202,10 @@ const api: GbfShellApi = {
   refreshSystemProxy: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY),
   onManagedProxyStateChanged: (cb) => subscribe(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, cb),
   onSseStatus: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_STATUS, cb),
-  onSseLog: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_LOG, cb),
+  onSseLogs: (cb) => subscribe(IPC_CHANNELS.ENGINE_SSE_LOGS, cb),
+  setEngineLogStreamActive: (active) => {
+    ipcRenderer.send(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, active)
+  },
 
   getLayoutState: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_GET_STATE),
   setRightWidth: (width) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width),

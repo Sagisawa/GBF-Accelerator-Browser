@@ -90,6 +90,11 @@ const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
   'OPTIONS',
 ])
 
+/** Coalesce SSE log frames into one IPC message per window. */
+const SSE_LOG_FLUSH_MS = 32
+/** Hard cap so a stalled flush can never grow the queue without bound. */
+const MAX_PENDING_SSE_LOGS = 150
+
 export class IpcBridge {
   private readonly engineManager: EngineManager
   private readonly managedProxyManager: ManagedProxyManager
@@ -107,6 +112,9 @@ export class IpcBridge {
   private sseRetryTimer: NodeJS.Timeout | null = null
   private sseRetryResolve: (() => void) | null = null
   private sseStarted = false
+  private readonly inactiveLogStreams = new Set<string>()
+  private pendingSseLogs: unknown[] = []
+  private logFlushTimer: NodeJS.Timeout | null = null
   private cachedAppVersion: string | null = null
   private disposed = false
 
@@ -176,6 +184,16 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async () => {
       const res = await this.managedProxyManager.syncIfNeeded({ force: true })
       return res.state
+    })
+
+    ipcMain.on(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, (event, active: unknown) => {
+      const runtime = this.coordinator.resolveRuntimeBySender(event.sender)
+      if (!runtime) return
+      if (active === false) {
+        this.inactiveLogStreams.add(runtime.profileId)
+        return
+      }
+      this.inactiveLogStreams.delete(runtime.profileId)
     })
 
     ipcMain.handle(
@@ -1262,26 +1280,57 @@ export class IpcBridge {
     try {
       const parsed = JSON.parse(rawData) as unknown
       if (eventType === 'status') {
-        this.diagnosticsSink?.({
-          category: 'engine',
-          event: 'sse-status',
-          message: redactDiagnosticsText(rawData, 600),
-        })
+        if (this.diagnosticsSink?.isEnabled()) {
+          this.diagnosticsSink({
+            category: 'engine',
+            event: 'sse-status',
+            message: redactDiagnosticsText(rawData, 600),
+          })
+        }
         for (const runtime of runtimes) {
           runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
         }
       } else if (eventType === 'log') {
-        this.diagnosticsSink?.({
-          category: 'engine',
-          event: 'sse-log',
-          message: redactDiagnosticsText(rawData, 600),
-        })
-        for (const runtime of runtimes) {
-          runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOG, parsed)
+        if (this.diagnosticsSink?.isEnabled()) {
+          this.diagnosticsSink({
+            category: 'engine',
+            event: 'sse-log',
+            message: redactDiagnosticsText(rawData, 600),
+          })
         }
+        // Shells that are not showing the accelerator drop these anyway; skip the
+        // serialization entirely instead of paying structured-clone per frame.
+        if (!this.hasActiveLogStream(runtimes)) return
+        this.queueSseLog(parsed)
       }
     } catch {
       // Ignore malformed SSE JSON payload
+    }
+  }
+
+  private hasActiveLogStream(runtimes: ProfileRuntime[]): boolean {
+    return runtimes.some((runtime) => !this.inactiveLogStreams.has(runtime.profileId))
+  }
+
+  private queueSseLog(payload: unknown): void {
+    this.pendingSseLogs.push(payload)
+    if (this.pendingSseLogs.length > MAX_PENDING_SSE_LOGS) {
+      this.pendingSseLogs.splice(0, this.pendingSseLogs.length - MAX_PENDING_SSE_LOGS)
+    }
+    if (this.logFlushTimer) return
+    this.logFlushTimer = setTimeout(() => {
+      this.logFlushTimer = null
+      this.flushSseLogs()
+    }, SSE_LOG_FLUSH_MS)
+    this.logFlushTimer.unref?.()
+  }
+
+  private flushSseLogs(): void {
+    if (this.pendingSseLogs.length === 0) return
+    const batch = this.pendingSseLogs.splice(0, this.pendingSseLogs.length)
+    for (const runtime of this.coordinator.listRuntimes()) {
+      if (this.inactiveLogStreams.has(runtime.profileId)) continue
+      runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
     }
   }
 
@@ -1385,6 +1434,12 @@ export class IpcBridge {
       clearTimeout(this.sseRetryTimer)
       this.sseRetryTimer = null
     }
+    if (this.logFlushTimer) {
+      clearTimeout(this.logFlushTimer)
+      this.logFlushTimer = null
+    }
+    this.pendingSseLogs = []
+    this.inactiveLogStreams.clear()
     this.sseRetryResolve?.()
   }
 }
