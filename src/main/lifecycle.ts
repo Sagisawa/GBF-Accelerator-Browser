@@ -23,3 +23,30 @@ export function hasVisibleUserWindow(windows: readonly QuitCandidateWindow[]): b
     return window.isVisible() || window.isMinimized()
   })
 }
+
+export interface QuitAfterWindowCloseState {
+  closedByDispose: boolean
+  switchingProfile: boolean
+  installingUpdate: boolean
+  quitting: boolean
+  restarting: boolean
+  hasVisibleUserWindow: boolean
+}
+
+/**
+ * A user-initiated close must terminate the host even while startup is still
+ * running: the shell is shown before the engine settles, so closing it during
+ * that window used to leave a resident process holding the instance lock.
+ */
+export function shouldQuitAfterWindowClose(state: QuitAfterWindowCloseState): boolean {
+  if (
+    state.closedByDispose ||
+    state.switchingProfile ||
+    state.installingUpdate ||
+    state.quitting ||
+    state.restarting
+  ) {
+    return false
+  }
+  return !state.hasVisibleUserWindow
+}

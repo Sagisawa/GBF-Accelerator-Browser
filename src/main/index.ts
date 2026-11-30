@@ -29,7 +29,7 @@ import { DiagnosticsController } from './diagnostics'
 import { EngineManager, probeCertStatus, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
-import { hasVisibleUserWindow } from './lifecycle'
+import { hasVisibleUserWindow, shouldQuitAfterWindowClose } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
@@ -301,15 +301,18 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
       // `window-all-closed` from firing. Only a user-initiated close of the
       // last visible window should drive the process down; programmatic
       // closes (profile switch, factory reset, shutdown) manage it themselves.
+      // Do not gate this on bootstrap: the shell is shown before the engine
+      // settles, so an early close would otherwise leave a resident process.
       if (
-        !closedByDispose &&
-        bootstrapCompleted &&
         process.platform !== 'darwin' &&
-        !switchingProfile &&
-        !isInstallingUpdate &&
-        !isQuitting &&
-        !isRestarting &&
-        !hasVisibleUserWindow(BaseWindow.getAllWindows())
+        shouldQuitAfterWindowClose({
+          closedByDispose,
+          switchingProfile,
+          installingUpdate: isInstallingUpdate,
+          quitting: isQuitting,
+          restarting: isRestarting,
+          hasVisibleUserWindow: hasVisibleUserWindow(BaseWindow.getAllWindows()),
+        })
       ) {
         app.quit()
       }
