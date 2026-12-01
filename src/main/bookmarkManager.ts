@@ -373,6 +373,10 @@ export class BookmarkManager {
     }
 
     if (resolved.url === currentUrl) {
+      // Opt-in: re-activating the bookmark for the page already shown refreshes it.
+      if (this.state.config.reloadOnSameUrl) {
+        ctx.handlers.reload()
+      }
       return
     }
     ctx.handlers.navigate(resolved.url)
@@ -571,6 +575,14 @@ export class BookmarkManager {
         checked: this.state.config.hoverBindEnabled,
         click: () => {
           this.updateConfig({ hoverBindEnabled: !this.state.config.hoverBindEnabled })
+        },
+      },
+      {
+        label: t('menus.bookmarkMenu.reloadOnSameUrl'),
+        type: 'checkbox',
+        checked: this.state.config.reloadOnSameUrl,
+        click: () => {
+          this.updateConfig({ reloadOnSameUrl: !this.state.config.reloadOnSameUrl })
         },
       },
       { type: 'separator' },

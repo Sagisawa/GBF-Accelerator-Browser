@@ -80,6 +80,7 @@ describe('bookmarks', () => {
       opacity: 1,
       keymapEnabled: true,
       hoverBindEnabled: true,
+      reloadOnSameUrl: false,
     })
   })
 
@@ -209,6 +210,7 @@ describe('bookmarks', () => {
       opacity: 1,
       keymapEnabled: true,
       hoverBindEnabled: true,
+      reloadOnSameUrl: false,
     })
     expect(warnings).toHaveLength(2)
     expect(warnings.some((w) => w.includes('leftClickKey'))).toBe(true)
@@ -290,6 +292,51 @@ describe('bookmarks', () => {
       kind: 'action',
       action: 'none',
     })
+  })
+
+  it('reloads the current page on same-URL bookmark activation only when enabled', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-same-url-'))
+    tempDirs.push(userDataDir)
+
+    const navigated: string[] = []
+    const reloaded = vi.fn()
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: reloaded,
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    // Off by default: activating the bookmark for the page already shown is a no-op
+    expect(manager.getState().config.reloadOnSameUrl).toBe(false)
+    manager.activateBookmarkByIndex(0)
+    expect(navigated).toEqual([])
+    expect(reloaded).not.toHaveBeenCalled()
+
+    // Opt-in: same-URL bookmark refreshes the page
+    manager.updateConfig({ reloadOnSameUrl: true })
+    manager.activateBookmarkByIndex(0)
+    expect(reloaded).toHaveBeenCalledTimes(1)
+    expect(navigated).toEqual([])
+
+    // Other targets still navigate instead of reloading
+    const raidIndex = manager.getState().list.findIndex((item) => item.url === '#quest/assist')
+    expect(raidIndex).toBeGreaterThanOrEqual(0)
+    manager.activateBookmarkByIndex(raidIndex)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#quest/assist'])
+    expect(reloaded).toHaveBeenCalledTimes(1)
+
+    manager.dispose()
   })
 
   it('picks readable black or white foreground color based on luminance', () => {

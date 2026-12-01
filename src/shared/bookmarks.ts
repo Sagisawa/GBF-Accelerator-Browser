@@ -31,6 +31,7 @@ export interface BookmarkConfig {
   opacity: number
   keymapEnabled: boolean
   hoverBindEnabled: boolean
+  reloadOnSameUrl: boolean
 }
 
 export interface BookmarkState {
@@ -104,6 +105,7 @@ export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   opacity: 1,
   keymapEnabled: true,
   hoverBindEnabled: true,
+  reloadOnSameUrl: false,
 }
 
 interface DefaultBookmarkPreset {
@@ -653,6 +655,10 @@ export function sanitizeBookmarkConfig(
     typeof src.hoverBindEnabled === 'boolean'
       ? src.hoverBindEnabled
       : DEFAULT_BOOKMARK_CONFIG.hoverBindEnabled
+  const reloadOnSameUrl =
+    typeof src.reloadOnSameUrl === 'boolean'
+      ? src.reloadOnSameUrl
+      : DEFAULT_BOOKMARK_CONFIG.reloadOnSameUrl
 
   return {
     enabled,
@@ -670,6 +676,7 @@ export function sanitizeBookmarkConfig(
     opacity,
     keymapEnabled,
     hoverBindEnabled,
+    reloadOnSameUrl,
   }
 }
 
@@ -695,6 +702,9 @@ export function buildBookmarkConfigPatch(
     ...(patch.keymapEnabled !== undefined ? { keymapEnabled: Boolean(patch.keymapEnabled) } : {}),
     ...(patch.hoverBindEnabled !== undefined
       ? { hoverBindEnabled: Boolean(patch.hoverBindEnabled) }
+      : {}),
+    ...(patch.reloadOnSameUrl !== undefined
+      ? { reloadOnSameUrl: Boolean(patch.reloadOnSameUrl) }
       : {}),
   }
 }

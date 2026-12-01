@@ -360,6 +360,12 @@ onBeforeUnmount(() => {
           :model-value="config.hoverBindEnabled"
           @update:model-value="updateConfigPatch({ hoverBindEnabled: $event })"
         />
+        <UiSettingRow
+          :label="t('bookmarks.reloadOnSameUrlLabel')"
+          :description="t('bookmarks.reloadOnSameUrlDesc')"
+          :model-value="config.reloadOnSameUrl"
+          @update:model-value="updateConfigPatch({ reloadOnSameUrl: $event })"
+        />
       </div>
     </UiCard>
 

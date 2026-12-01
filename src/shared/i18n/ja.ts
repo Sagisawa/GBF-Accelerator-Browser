@@ -488,6 +488,8 @@ export const ja: TranslationSchema = {
     keymapLabel: '栞ショートカットを有効化',
     keymapDesc: 'キーボードおよびマウス中・側ボタンに対応（入力欄では自動回避）',
     hoverBindLabel: '栞にカーソルを合わせてキー/マウスで割り当て',
+    reloadOnSameUrlLabel: '同一ページの栞を再クリックでリロード',
+    reloadOnSameUrlDesc: '既定はオフ。栞の遷移先が現在のページ URL と完全一致する場合、その栞をもう一度押すとゲームページをリロードします。',
     addTitle: '栞を追加',
     editTitle: '栞を編集',
     nameLabel: '表示名',
@@ -724,6 +726,7 @@ export const ja: TranslationSchema = {
       openInCompanion: 'コンパニオン窓で開く',
       enableKeymap: '栞ショートカットを有効化',
       hoverBind: 'ホバー中の栞へキー直接割り当て',
+      reloadOnSameUrl: '同一ページの栞を再クリックでリロード',
       hideBar: 'フローティング栞バーを隠す',
     },
     floatingBallMenu: {
