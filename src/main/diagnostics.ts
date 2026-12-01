@@ -8,6 +8,7 @@ import {
   type DiagnosticsEntry,
   type DiagnosticsEntryInput,
   type DiagnosticsEnvironment,
+  type DiagnosticsProcessMetric,
   type DiagnosticsSaveResult,
   type DiagnosticsSnapshot,
 } from '@shared/diagnostics'
@@ -24,6 +25,46 @@ export interface DiagnosticsControllerOptions {
   rendererDir: string
   getEnvironment: () => DiagnosticsEnvironment
   openGameDevTools: () => boolean
+}
+
+/**
+ * Samples per-process resource usage so a report carries numbers alongside the event timeline.
+ * A user reporting "it feels slow" otherwise leaves us guessing between a rendering problem and a
+ * resident timer; the wake-up rate settles that without reading the source.
+ *
+ * Returns an empty list rather than throwing: diagnostics must never break a report, and
+ * `getAppMetrics` is unavailable before the app is ready (and in tests).
+ */
+function collectProcessMetrics(): DiagnosticsProcessMetric[] {
+  try {
+    const metrics = app.getAppMetrics()
+    if (!Array.isArray(metrics)) return []
+    return metrics
+      .map((metric) => {
+        // Only Utility processes carry `name`; GPU and some utilities expose `serviceName`
+        // instead, which is not in the typed surface. Without the fallback those rows would be
+        // indistinguishable from each other in the report.
+        const serviceName = (metric as { serviceName?: unknown }).serviceName
+        const label =
+          typeof metric.name === 'string' && metric.name
+            ? metric.name
+            : typeof serviceName === 'string' && serviceName
+              ? serviceName
+              : null
+        return {
+          type: typeof metric.type === 'string' ? metric.type : 'unknown',
+          name: label,
+          pid: Math.round(metric.pid ?? 0),
+          cpuPercent: Math.round((metric.cpu?.percentCPUUsage ?? 0) * 10) / 10,
+          // Electron reports the working set in kilobytes.
+          memoryMB: Math.round((metric.memory?.workingSetSize ?? 0) / 1024),
+          idleWakeupsPerSecond: Math.round(metric.cpu?.idleWakeupsPerSecond ?? 0),
+        }
+      })
+      .sort((a, b) => b.cpuPercent - a.cpuPercent)
+  } catch {
+    return []
+  }
 }
 
 function emptyEnvironment(): DiagnosticsEnvironment {
@@ -154,6 +195,7 @@ export class DiagnosticsController {
       uptimeMs: Math.round(process.uptime() * 1000),
       entries: [...this.entries],
       environment: this.safeEnvironment(),
+      processMetrics: collectProcessMetrics(),
     }
   }
 

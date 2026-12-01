@@ -45,6 +45,23 @@ export interface DiagnosticsEnvironment {
   language: string | null
 }
 
+export interface DiagnosticsProcessMetric {
+  /** Chromium process type: `Browser`, `Tab`, `GPU`, `Utility`, ... */
+  type: string
+  /** Utility processes carry a name (the Go engine shows up here); others leave it empty. */
+  name: string | null
+  pid: number
+  /** Percent of one core, already rounded for display. */
+  cpuPercent: number
+  /** Resident working set in MB. */
+  memoryMB: number
+  /**
+   * Timers and polling surface here as a steady rate, which is what makes a resident loop
+   * visible in a report without reading the source.
+   */
+  idleWakeupsPerSecond: number
+}
+
 export interface DiagnosticsSnapshot {
   enabled: boolean
   startedAt: string
@@ -52,6 +69,8 @@ export interface DiagnosticsSnapshot {
   uptimeMs: number
   entries: DiagnosticsEntry[]
   environment: DiagnosticsEnvironment
+  /** Per-process resource usage sampled at snapshot time; empty when unavailable. */
+  processMetrics: DiagnosticsProcessMetric[]
 }
 
 export interface DiagnosticsSaveResult {

@@ -64,6 +64,10 @@ function appendEntry(entry: DiagnosticsEntry): void {
 function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
   if (!envEl) return
   const env = snapshot.environment
+  const metrics = snapshot.processMetrics
+  const totalCpu = Math.round(metrics.reduce((sum, m) => sum + m.cpuPercent, 0) * 10) / 10
+  const totalMemMb = metrics.reduce((sum, m) => sum + m.memoryMB, 0)
+  const totalWakeups = metrics.reduce((sum, m) => sum + m.idleWakeupsPerSecond, 0)
   const parts = [
     `app=${env.appVersion}`,
     `electron=${env.electronVersion}`,
@@ -76,6 +80,10 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
     `proxy=${env.managedProxyMode ?? '-'}`,
     `upstream=${env.upstreamProxy ?? '-'}`,
     `ca=${env.caFingerprint256?.slice(0, 12) ?? '-'}`,
+    // Resource totals sampled at snapshot time; the full per-process list is in the export.
+    ...(metrics.length
+      ? [`cpu=${totalCpu}%`, `mem=${totalMemMb}MB`, `wake=${totalWakeups}/s`, `procs=${metrics.length}`]
+      : []),
     `logs=${snapshot.entries.length}`,
   ]
   envEl.textContent = parts.join(' · ')
