@@ -137,8 +137,9 @@ const {
     isVisible(): boolean {
       return true
     }
+    focused = true
     isFocused(): boolean {
-      return true
+      return this.focused
     }
     isAlwaysOnTop(): boolean {
       return false
@@ -1048,5 +1049,49 @@ describe('WindowManager minimize/restore transition', () => {
     win.emit('resize')
 
     expect(win.setBoundsCalls.length).toBe(callsAfterMinimize)
+  })
+})
+
+describe('WindowManager overlay focus policy', () => {
+  function createFocusedWindow() {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.createWindows()
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      focused: boolean
+    }
+    win.bounds = { x: 0, y: 0, width: 1600, height: 1000 }
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 1200,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    return { wm, win }
+  }
+
+  it('keeps overlays visible while the window is unfocused', () => {
+    const { wm, win } = createFocusedWindow()
+    win.focused = true
+    expect(wm.shouldShowGameOverlay()).toBe(true)
+
+    win.focused = false
+    expect(wm.shouldShowGameOverlay()).toBe(true)
+    expect(wm.shouldShowFloatingBallOverlay()).toBe(true)
+  })
+
+  it('hides overlays while unfocused once the option is turned off', () => {
+    const { wm, win } = createFocusedWindow()
+    win.focused = false
+    wm.setOverlayPersistentWhenUnfocused(false)
+
+    expect(wm.shouldShowGameOverlay()).toBe(false)
+    expect(wm.shouldShowFloatingBallOverlay()).toBe(false)
   })
 })
