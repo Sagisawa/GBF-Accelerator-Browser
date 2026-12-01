@@ -364,6 +364,8 @@ export const zh = {
     dockFree: '自由记忆',
     dockLeft: '吸附左侧',
     dockRight: '吸附右侧',
+    toolbarButton: '顶部工具栏显示太郎按钮',
+    toolbarButtonHint: '在顶部工具栏显示太郎图标，点击即可弹出或聚焦独立战斗窗。',
     backToPanel: '返回太郎助手面板',
     srcNotFound: '默认路径未找到',
     srcSaved: '已保存目录',

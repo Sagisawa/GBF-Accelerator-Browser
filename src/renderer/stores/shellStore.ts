@@ -927,6 +927,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setTarouToolbarButtonEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -1366,6 +1372,7 @@ export const useShellStore = defineStore('shell', () => {
     setAutoCheckUpdates,
     setDebugMode,
     setHomePage,
+    setTarouToolbarButtonEnabled,
     checkForUpdates,
     downloadUpdate,
     installUpdate,

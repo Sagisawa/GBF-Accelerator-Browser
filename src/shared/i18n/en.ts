@@ -366,6 +366,9 @@ export const en: TranslationSchema = {
     dockFree: 'Remember Free',
     dockLeft: 'Dock Left',
     dockRight: 'Dock Right',
+    toolbarButton: 'Show Tarou Button in Toolbar',
+    toolbarButtonHint:
+      'Show a Tarou icon in the top toolbar; click it to open or focus the standalone Battle Window.',
     backToPanel: 'Back to Tarou Panel',
     srcNotFound: 'Not found in default paths',
     srcSaved: 'Saved folder',

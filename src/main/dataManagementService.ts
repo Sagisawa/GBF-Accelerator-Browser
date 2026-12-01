@@ -552,6 +552,7 @@ export class DataManagementService {
         keepRunningInBackground: settings.keepRunningInBackground,
         bossKey: { ...settings.bossKey },
         autoCheckUpdates: settings.autoCheckUpdates,
+        tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -630,6 +631,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.autoCheckUpdates === 'boolean'
           ? { autoCheckUpdates: s.autoCheckUpdates }
+          : {}),
+        ...(typeof s.tarouToolbarButtonEnabled === 'boolean'
+          ? { tarouToolbarButtonEnabled: s.tarouToolbarButtonEnabled }
           : {}),
         ...(bossKey
           ? {

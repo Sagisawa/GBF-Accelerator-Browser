@@ -43,6 +43,7 @@ interface PersistedAppSettings {
   ignoredUpdateVersion?: string | null
   debugMode?: boolean
   homePage?: HomePageConfig
+  tarouToolbarButtonEnabled?: boolean
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -106,6 +107,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
     debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
     homePage: sanitizeHomePage(obj.homePage),
+    tarouToolbarButtonEnabled:
+      typeof obj.tarouToolbarButtonEnabled === 'boolean'
+        ? obj.tarouToolbarButtonEnabled
+        : DEFAULT_APP_SETTINGS.tarouToolbarButtonEnabled,
   }
 }
 
@@ -187,6 +192,7 @@ export class AppSettingsManager {
       ignoredUpdateVersion: target.ignoredUpdateVersion,
       debugMode: target.debugMode,
       homePage: { ...target.homePage },
+      tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
     }))
   }
 
@@ -208,6 +214,7 @@ export class AppSettingsManager {
       ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
       debugMode: this.settings.debugMode,
       homePage: { ...this.settings.homePage },
+      tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
     }
   }
 
@@ -337,6 +344,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setTarouToolbarButtonEnabled(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.tarouToolbarButtonEnabled === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      tarouToolbarButtonEnabled: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -373,6 +394,7 @@ export class AppSettingsManager {
     keepRunningInBackground?: boolean
     bossKey?: Partial<BossKeyConfig>
     autoCheckUpdates?: boolean
+    tarouToolbarButtonEnabled?: boolean
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -393,6 +415,10 @@ export class AppSettingsManager {
         typeof input.autoCheckUpdates === 'boolean'
           ? input.autoCheckUpdates
           : this.settings.autoCheckUpdates,
+      tarouToolbarButtonEnabled:
+        typeof input.tarouToolbarButtonEnabled === 'boolean'
+          ? input.tarouToolbarButtonEnabled
+          : this.settings.tarouToolbarButtonEnabled,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

@@ -56,6 +56,7 @@ export const IPC_CHANNELS = {
   APP_SET_AUTO_CHECK_UPDATES: 'app:setAutoCheckUpdates',
   APP_SET_DEBUG_MODE: 'app:setDebugMode',
   APP_SET_HOME_PAGE: 'app:setHomePage',
+  APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED: 'app:setTarouToolbarButtonEnabled',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

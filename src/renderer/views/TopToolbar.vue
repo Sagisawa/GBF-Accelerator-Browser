@@ -15,6 +15,7 @@ import { DEFAULT_PROFILE_NAME, getGameEntryUrl } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
+import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -131,6 +132,17 @@ function openMoreMenu(event: MouseEvent): void {
         @click="openCompanionWindow"
       >
         <Columns2 class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        v-if="store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled"
+        type="button"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :title="t('tabs.openWindowPanel')"
+        :aria-label="t('tabs.openWindowPanel')"
+        @click="store.openTarouView('WindowPanel')"
+      >
+        <TarouDogIcon class="w-3.5 h-3.5" :stroke-width="1.85" />
       </button>
     </nav>
 

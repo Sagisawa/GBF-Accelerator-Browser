@@ -366,6 +366,9 @@ export const ja: TranslationSchema = {
     dockFree: '自由記憶',
     dockLeft: '左側に吸着',
     dockRight: '右側に吸着',
+    toolbarButton: 'ツールバーに Tarou ボタンを表示',
+    toolbarButtonHint:
+      '上部ツールバーに Tarou アイコンを表示し、クリックで独立戦闘窓を開くかフォーカスします。',
     backToPanel: 'Tarou パネルに戻る',
     srcNotFound: '既定パスで未検出',
     srcSaved: '保存済みパス',

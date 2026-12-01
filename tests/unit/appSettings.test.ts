@@ -186,6 +186,7 @@ describe('AppSettingsManager', () => {
       ignoredUpdateVersion: 'v1.2.3',
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
+      tarouToolbarButtonEnabled: false,
     })
 
     expect(
@@ -211,7 +212,29 @@ describe('AppSettingsManager', () => {
       ignoredUpdateVersion: null,
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
+      tarouToolbarButtonEnabled: false,
     })
+  })
+
+  it('defaults tarouToolbarButtonEnabled to false and persists opt-in changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().tarouToolbarButtonEnabled).toBe(false)
+
+    const enabled = mgr.setTarouToolbarButtonEnabled(true)
+    expect(enabled.tarouToolbarButtonEnabled).toBe(true)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ tarouToolbarButtonEnabled: true }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().tarouToolbarButtonEnabled).toBe(true)
+
+    reloaded.setTarouToolbarButtonEnabled(false)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().tarouToolbarButtonEnabled,
+    ).toBe(false)
   })
 
   it('defaults debugMode to false and persists toggle changes', () => {

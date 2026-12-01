@@ -19,6 +19,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
+import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
@@ -160,6 +161,17 @@ const scanSourceLabel = computed(() => {
           :model-value="store.dockState.tarouPopupMode"
           :options="dockModeOptions"
           @update:model-value="store.setTarouPopupDockMode($event as WindowDockSide)"
+        />
+      </div>
+
+      <!-- Toolbar shortcut for the standalone WindowPanel -->
+      <div v-if="store.tarouStatus.loaded" class="hairline-t pt-1">
+        <UiSettingRow
+          :label="t('tarou.toolbarButton')"
+          :description="t('tarou.toolbarButtonHint')"
+          :model-value="store.appSettings.tarouToolbarButtonEnabled"
+          :aria-label="t('tarou.toolbarButton')"
+          @update:model-value="store.setTarouToolbarButtonEnabled($event)"
         />
       </div>
 

@@ -76,6 +76,7 @@ export interface BrowserConfigBundle {
     keepRunningInBackground?: boolean
     bossKey: BossKeyConfig
     autoCheckUpdates?: boolean
+    tarouToolbarButtonEnabled?: boolean
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

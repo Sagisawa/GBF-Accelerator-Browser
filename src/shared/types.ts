@@ -326,6 +326,8 @@ export interface AppSettings {
   ignoredUpdateVersion: string | null
   debugMode: boolean
   homePage: HomePageConfig
+  /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
+  tarouToolbarButtonEnabled: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -347,6 +349,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   ignoredUpdateVersion: null,
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
+  tarouToolbarButtonEnabled: false,
 }
 
 export type UpdatePhase =

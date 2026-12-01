@@ -644,6 +644,11 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.APP_SET_HOME_PAGE, (_event, homePage: HomePageConfig) =>
       this.appSettingsManager.setHomePage(homePage),
     )
+    ipcMain.handle(
+      IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED,
+      (_event, enabled: boolean) =>
+        this.appSettingsManager.setTarouToolbarButtonEnabled(Boolean(enabled)),
+    )
 
     // App Auto-Updater
     const fallbackUpdateState = () => ({
