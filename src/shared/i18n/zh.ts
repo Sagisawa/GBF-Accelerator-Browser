@@ -113,7 +113,7 @@ export const zh = {
     gameInput: {
       title: '游戏交互',
       raidAutoPaste: '参战ID 自动粘贴',
-      raidAutoPasteHint: '默认开启。在参战ID输入页点击输入框时，自动粘贴剪贴板中的 8 位参战ID；关闭后只使用系统原生粘贴。',
+      raidAutoPasteHint: '在参战ID输入页点击输入框时，自动粘贴剪贴板中的 8 位参战ID；关闭后只使用系统原生粘贴。',
     },
     bossKey: {
       title: '老板键',

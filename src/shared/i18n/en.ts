@@ -115,7 +115,7 @@ export const en: TranslationSchema = {
     gameInput: {
       title: 'Game Input',
       raidAutoPaste: 'Raid ID Auto-Paste',
-      raidAutoPasteHint: 'On by default. Pastes an 8-character raid ID from the clipboard when you click the input on the raid ID page. Turn off to use native paste only.',
+      raidAutoPasteHint: 'Pastes an 8-character raid ID from the clipboard when you click the input on the raid ID page. Turn off to use native paste only.',
     },
     bossKey: {
       title: 'Boss Key',

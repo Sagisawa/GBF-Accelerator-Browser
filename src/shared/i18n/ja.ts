@@ -115,7 +115,7 @@ export const ja: TranslationSchema = {
     gameInput: {
       title: 'ゲーム入力',
       raidAutoPaste: '参戦ID 自動貼り付け',
-      raidAutoPasteHint: '既定で有効。参戦ID入力ページで入力欄をクリックすると、クリップボードの8文字の参戦IDを自動で貼り付けます。オフにすると通常の貼り付けのみになります。',
+      raidAutoPasteHint: '参戦ID入力ページで入力欄をクリックすると、クリップボードの8文字の参戦IDを自動で貼り付けます。オフにすると通常の貼り付けのみになります。',
     },
     bossKey: {
       title: 'ボスキー',
