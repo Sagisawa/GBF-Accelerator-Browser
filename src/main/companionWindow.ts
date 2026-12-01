@@ -154,7 +154,7 @@ export class CompanionWindowManager {
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getKeepRunningInBackground?: () => boolean
-  private overlayPersistentWhenUnfocused = false
+  private overlayPersistentWhenUnfocused = true
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
   private readonly onOpenFloatingBallSettings?: () => void
@@ -180,7 +180,7 @@ export class CompanionWindowManager {
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.overlayPersistentWhenUnfocused =
-      options.getOverlayPersistentWhenUnfocused?.() ?? false
+      options.getOverlayPersistentWhenUnfocused?.() ?? true
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings

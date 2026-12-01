@@ -330,7 +330,8 @@ export interface AppSettings {
   tarouToolbarButtonEnabled: boolean
   /**
    * Keep the bookmark strip and floating ball visible (and clickable) while the window is not
-   * focused. Opt-in: the default still hides overlays on blur.
+   * focused. On by default: hiding them on blur reads as a defect, and the overlays only float
+   * above other applications when the window itself is pinned on top.
    */
   overlayPersistentWhenUnfocused: boolean
 }
@@ -355,7 +356,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
   tarouToolbarButtonEnabled: false,
-  overlayPersistentWhenUnfocused: false,
+  overlayPersistentWhenUnfocused: true,
 }
 
 export type UpdatePhase =

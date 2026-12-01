@@ -330,6 +330,7 @@ describe('DataManagementService', () => {
     h.appSettingsManager.setLanguage('en')
     h.appSettingsManager.setGameEntry('steam')
     h.appSettingsManager.setKeepRunningInBackground(false)
+    h.appSettingsManager.setOverlayPersistentWhenUnfocused(false)
     h.gestureManager.updateConfig({ trailWidth: 6 })
     await h.runtimes.get(defaultProfile.id)!.windowManager.applyLayoutPreferences({
       rightCollapsed: true,
@@ -344,6 +345,7 @@ describe('DataManagementService', () => {
     expect(exported.appSettings.language).toBe('en')
     expect(exported.appSettings.gameEntry).toBe('steam')
     expect(exported.appSettings.keepRunningInBackground).toBe(false)
+    expect(exported.appSettings.overlayPersistentWhenUnfocused).toBe(false)
     expect(exported.gestures.trailWidth).toBe(6)
     expect(exported.primaryLayout.rightCollapsed).toBe(true)
     expect(exported.primaryLayout.mobageBarVisible).toBe(true)
@@ -358,6 +360,7 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().theme).toBe('light')
     expect(h.appSettingsManager.getSettings().language).toBe('zh')
     expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(true)
+    expect(h.appSettingsManager.getSettings().overlayPersistentWhenUnfocused).toBe(true)
     expect(h.gestureManager.getConfig().trailWidth).toBe(3)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(false)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().gbfSubmenuVisible).toBe(false)
@@ -369,6 +372,7 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().theme).toBe('dark')
     expect(h.appSettingsManager.getSettings().language).toBe('en')
     expect(h.appSettingsManager.getSettings().keepRunningInBackground).toBe(false)
+    expect(h.appSettingsManager.getSettings().overlayPersistentWhenUnfocused).toBe(false)
     expect(h.gestureManager.getConfig().trailWidth).toBe(6)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().rightCollapsed).toBe(true)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(true)

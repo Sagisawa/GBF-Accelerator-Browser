@@ -214,7 +214,7 @@ export class WindowManager {
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
   private alwaysOnTop = false
   private keepRunningInBackground = true
-  private overlayPersistentWhenUnfocused = false
+  private overlayPersistentWhenUnfocused = true
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
   private wasFullScreenHideViaAppBeforeBossKey = false
@@ -268,7 +268,7 @@ export class WindowManager {
     this.keepRunningInBackground =
       options.appSettingsManager?.getSettings().keepRunningInBackground ?? true
     this.overlayPersistentWhenUnfocused =
-      options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? false
+      options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? true
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.diagnosticsSink = options.diagnosticsSink
