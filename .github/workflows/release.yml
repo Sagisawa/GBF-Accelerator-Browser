@@ -137,8 +137,8 @@ jobs:
             release/*.exe
             release/*.zip
             release/*.dmg
-            release/*.blockmap
-            release/latest*.yml
+            release/*.exe.blockmap
+            release/latest.yml
           if-no-files-found: error
 
   publish:
@@ -167,6 +167,6 @@ jobs:
             release-artifacts/*.exe
             release-artifacts/*.zip
             release-artifacts/*.dmg
-            release-artifacts/*.blockmap
-            release-artifacts/latest*.yml
+            release-artifacts/*.exe.blockmap
+            release-artifacts/latest.yml
           generate_release_notes: true
