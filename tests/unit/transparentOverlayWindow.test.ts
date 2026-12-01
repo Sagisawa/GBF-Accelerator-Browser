@@ -461,4 +461,48 @@ describe('win32 cursor forwarding', () => {
       host.dispose()
     }
   })
+
+  it('skips synthetic cursor forwarding while interactive and resumes once click-through is restored', () => {
+    withWin32()
+    vi.useFakeTimers()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+
+      host.setInteractive(true)
+      cursorState.x = 140
+      cursorState.y = 150
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      cursorState.x = 160
+      cursorState.y = 170
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      host.setInteractive(false)
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+      expect(win.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: 60,
+        y: 70,
+      })
+    } finally {
+      host.dispose()
+    }
+  })
 })

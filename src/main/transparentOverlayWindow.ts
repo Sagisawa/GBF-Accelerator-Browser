@@ -248,6 +248,10 @@ export class TransparentOverlayWindow {
       // even though the pointer never moved. Without this, the renderer never re-runs its hit
       // test and the overlay stays click-through forever after a single click.
       this.lastForwardedLocal = null
+    } else {
+      // Native OS events reach the overlay while interactive; discard any synthetic cursor state.
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
     }
     this.applyIgnoreMouseEvents(this.overlayWindow, interactive)
   }
@@ -301,7 +305,13 @@ export class TransparentOverlayWindow {
   }
 
   private forwardCursorAtScreenPoint(pt: Electron.Point): void {
-    if (!this.isReady() || !this.isVisible() || !this.overlayWindow || this.overlayWindow.isDestroyed()) {
+    if (
+      this.interactive ||
+      !this.isReady() ||
+      !this.isVisible() ||
+      !this.overlayWindow ||
+      this.overlayWindow.isDestroyed()
+    ) {
       this.cursorWasInside = false
       this.lastForwardedLocal = null
       return
