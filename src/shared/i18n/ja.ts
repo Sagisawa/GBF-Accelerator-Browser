@@ -98,6 +98,8 @@ export const ja: TranslationSchema = {
       alwaysOnTop: 'メインウィンドウを常に手前に表示',
       keepRunningInBackground: 'バックグラウンド動作を維持（スロットリング無効）',
       keepRunningInBackgroundHint: '最小化・他ウィンドウの背面・ボスキー非表示中でもゲームの描画更新とタイマーを止めずに進行します（フルオート等）。オフで省電力になります。',
+      overlayPersistentWhenUnfocused: 'ウィンドウが非アクティブでもブックマークバー/フローティングボールを表示',
+      overlayPersistentWhenUnfocusedHint: '他のウィンドウに切り替えてもブックマークバーとフローティングボールを表示し、クリックできるようにします。',
       companionDock: 'コンパニオン窓の既定ドック',
       dockFree: '自由',
       dockLeft: '左吸着',

@@ -67,6 +67,7 @@ export interface CompanionWindowManagerOptions {
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
   getKeepRunningInBackground?: () => boolean
+  getOverlayPersistentWhenUnfocused?: () => boolean
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
   onOpenFloatingBallSettings?: () => void
@@ -153,6 +154,7 @@ export class CompanionWindowManager {
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getKeepRunningInBackground?: () => boolean
+  private overlayPersistentWhenUnfocused = false
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
   private readonly onOpenFloatingBallSettings?: () => void
@@ -177,6 +179,8 @@ export class CompanionWindowManager {
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
+    this.overlayPersistentWhenUnfocused =
+      options.getOverlayPersistentWhenUnfocused?.() ?? false
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
@@ -498,12 +502,17 @@ export class CompanionWindowManager {
     }
   }
 
+  private shouldHideEntryForFocusLoss(entry: CompanionWindowEntry): boolean {
+    if (this.overlayPersistentWhenUnfocused) return false
+    return !entry.win.isFocused()
+  }
+
   private shouldShowEntryOverlay(entry: CompanionWindowEntry): boolean {
     if (
       entry.win.isDestroyed() ||
       entry.win.isMinimized() ||
       !entry.win.isVisible() ||
-      !entry.win.isFocused()
+      this.shouldHideEntryForFocusLoss(entry)
     ) {
       return false
     }
@@ -518,7 +527,7 @@ export class CompanionWindowManager {
       entry.win.isDestroyed() ||
       entry.win.isMinimized() ||
       !entry.win.isVisible() ||
-      !entry.win.isFocused()
+      this.shouldHideEntryForFocusLoss(entry)
     ) {
       return false
     }
@@ -1239,6 +1248,17 @@ export class CompanionWindowManager {
         entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
         this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
       }
+    }
+  }
+
+  setOverlayPersistentWhenUnfocused(enabled: boolean): void {
+    const next = Boolean(enabled)
+    if (this.overlayPersistentWhenUnfocused === next) return
+    this.overlayPersistentWhenUnfocused = next
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     }
   }
 

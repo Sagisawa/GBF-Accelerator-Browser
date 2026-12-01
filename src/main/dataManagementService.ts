@@ -553,6 +553,7 @@ export class DataManagementService {
         bossKey: { ...settings.bossKey },
         autoCheckUpdates: settings.autoCheckUpdates,
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
+        overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -634,6 +635,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.tarouToolbarButtonEnabled === 'boolean'
           ? { tarouToolbarButtonEnabled: s.tarouToolbarButtonEnabled }
+          : {}),
+        ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
+          ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }
           : {}),
         ...(bossKey
           ? {

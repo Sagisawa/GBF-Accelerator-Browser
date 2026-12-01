@@ -187,6 +187,7 @@ describe('AppSettingsManager', () => {
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
+      overlayPersistentWhenUnfocused: false,
     })
 
     expect(
@@ -213,6 +214,7 @@ describe('AppSettingsManager', () => {
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
+      overlayPersistentWhenUnfocused: false,
     })
   })
 
@@ -234,6 +236,28 @@ describe('AppSettingsManager', () => {
     reloaded.setTarouToolbarButtonEnabled(false)
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().tarouToolbarButtonEnabled,
+    ).toBe(false)
+  })
+
+  it('defaults overlayPersistentWhenUnfocused to false and persists opt-in changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().overlayPersistentWhenUnfocused).toBe(false)
+
+    const enabled = mgr.setOverlayPersistentWhenUnfocused(true)
+    expect(enabled.overlayPersistentWhenUnfocused).toBe(true)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ overlayPersistentWhenUnfocused: true }),
+    )
+
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().overlayPersistentWhenUnfocused,
+    ).toBe(true)
+
+    mgr.setOverlayPersistentWhenUnfocused(false)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().overlayPersistentWhenUnfocused,
     ).toBe(false)
   })
 

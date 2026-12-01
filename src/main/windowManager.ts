@@ -74,6 +74,14 @@ const SPLITTER_WIDTH = 0
 const RIGHT_HEADER_HEIGHT = 44
 const MIN_RIGHT_WIDTH = 280
 const MAX_RIGHT_WIDTH = 760
+/**
+ * Chromium reports a transient, inflated content size right after a minimize→restore. Without a
+ * guard, `handleWindowResize` derives `rightWidth` from it, clamps to `MAX_RIGHT_WIDTH`, and the
+ * 160ms settle timer then resizes + persists the inflated layout.
+ */
+const RESTORE_TRANSITION_MS = 800
+const RESTORE_TRANSITION_GRACE_MS = 300
+const RESTORE_BOUNDS_TOLERANCE_PX = 2
 const MIN_CENTER_WIDTH = 320
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 
@@ -169,6 +177,10 @@ export class WindowManager {
   private isProgrammaticResize = false
   private resizeSettleTimer: NodeJS.Timeout | null = null
   private boundsSaveTimer: NodeJS.Timeout | null = null
+  private pendingRestoreBounds: Rectangle | null = null
+  private restoreTransition:
+    | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
+    | null = null
   private recreateGameViewImmediate: NodeJS.Immediate | null = null
   private programmaticResizeImmediate: NodeJS.Immediate | null = null
   private isClosing = false
@@ -202,6 +214,7 @@ export class WindowManager {
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
   private alwaysOnTop = false
   private keepRunningInBackground = true
+  private overlayPersistentWhenUnfocused = false
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
   private wasFullScreenHideViaAppBeforeBossKey = false
@@ -254,6 +267,8 @@ export class WindowManager {
     this.language = options.appSettingsManager?.getSettings().language ?? 'zh'
     this.keepRunningInBackground =
       options.appSettingsManager?.getSettings().keepRunningInBackground ?? true
+    this.overlayPersistentWhenUnfocused =
+      options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? false
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.diagnosticsSink = options.diagnosticsSink
@@ -410,7 +425,11 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isProgrammaticResize) {
       return
     }
-    if (this.mainWindow.isMinimized() || this.mainWindow.isFullScreen()) {
+    if (
+      this.mainWindow.isMinimized() ||
+      this.mainWindow.isFullScreen() ||
+      this.isRestoreTransitionActive()
+    ) {
       return
     }
     if (this.mainWindow.isMaximized()) {
@@ -440,7 +459,8 @@ export class WindowManager {
       this.isProgrammaticResize ||
       this.mainWindow.isMaximized() ||
       this.mainWindow.isMinimized() ||
-      this.mainWindow.isFullScreen()
+      this.mainWindow.isFullScreen() ||
+      this.isRestoreTransitionActive()
     ) {
       return
     }
@@ -536,13 +556,25 @@ export class WindowManager {
     }
   }
 
+  private shouldHideForFocusLoss(): boolean {
+    if (this.overlayPersistentWhenUnfocused) return false
+    return !this.mainWindow?.isFocused()
+  }
+
+  setOverlayPersistentWhenUnfocused(enabled: boolean): void {
+    const next = Boolean(enabled)
+    if (this.overlayPersistentWhenUnfocused === next) return
+    this.overlayPersistentWhenUnfocused = next
+    this.onOverlayBoundsChanged?.()
+  }
+
   shouldShowGameOverlay(): boolean {
     if (
       !this.mainWindow ||
       this.mainWindow.isDestroyed() ||
       this.mainWindow.isMinimized() ||
       !this.mainWindow.isVisible() ||
-      !this.mainWindow.isFocused() ||
+      this.shouldHideForFocusLoss() ||
       this.isDragging ||
       this.onboardingActive ||
       this.gameLoadError !== null
@@ -561,7 +593,7 @@ export class WindowManager {
       this.mainWindow.isDestroyed() ||
       this.mainWindow.isMinimized() ||
       !this.mainWindow.isVisible() ||
-      !this.mainWindow.isFocused() ||
+      this.shouldHideForFocusLoss() ||
       this.isDragging ||
       this.onboardingActive ||
       this.gameLoadError !== null
@@ -939,6 +971,8 @@ export class WindowManager {
   }
 
   private clearPendingLifecycleTasks(): void {
+    this.pendingRestoreBounds = null
+    this.restoreTransition = null
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
       this.resizeSettleTimer = null
@@ -1091,7 +1125,10 @@ export class WindowManager {
       this.updateViewBounds()
       this.emitLayoutState()
     })
-    mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
+    mainWindow.on('restore', () => {
+      this.activateRestoreTransition()
+      this.onOverlayBoundsChanged?.()
+    })
     mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
     mainWindow.once('show', () => this.recordStartupMark('window-shown'))
     mainWindow.on('focus', () => this.onOverlayBoundsChanged?.())
@@ -1105,6 +1142,7 @@ export class WindowManager {
       this.onAlwaysOnTopChanged?.(isOnTop)
     })
     mainWindow.on('minimize', () => {
+      this.recordBoundsBeforeMinimize()
       this.onGestureCancel?.()
       this.onOverlayBoundsChanged?.()
     })
@@ -2277,10 +2315,121 @@ export class WindowManager {
     })
   }
 
+  private clearResizeTimers(): void {
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+      this.resizeSettleTimer = null
+    }
+    if (this.boundsSaveTimer) {
+      clearTimeout(this.boundsSaveTimer)
+      this.boundsSaveTimer = null
+    }
+  }
+
+  /**
+   * Captures the pre-minimize geometry so a restore can be validated against it. Any pending
+   * resize/persist timers are dropped here: letting them land while minimized would write the
+   * minimized (or transient) geometry to `layout.json`.
+   */
+  private recordBoundsBeforeMinimize(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this.clearResizeTimers()
+    if (this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
+      this.pendingRestoreBounds = null
+      return
+    }
+    const bounds =
+      typeof this.mainWindow.getNormalBounds === 'function'
+        ? this.mainWindow.getNormalBounds()
+        : this.mainWindow.getBounds()
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+      this.pendingRestoreBounds = null
+      return
+    }
+    this.pendingRestoreBounds = { ...bounds }
+  }
+
+  private activateRestoreTransition(): void {
+    const bounds = this.pendingRestoreBounds
+    if (!bounds) return
+    this.pendingRestoreBounds = null
+    const now = Date.now()
+    this.restoreTransition = {
+      bounds,
+      activatedAt: now,
+      deadline: now + RESTORE_TRANSITION_MS,
+      sawInflation: false,
+    }
+    this.clearResizeTimers()
+  }
+
+  private isRestoreTransitionActive(): boolean {
+    const transition = this.restoreTransition
+    if (!transition) return false
+    if (Date.now() > transition.deadline) {
+      this.restoreTransition = null
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Pins the window back to the recorded geometry while the restore transient is in flight.
+   * Only inflation is corrected, and the guard lifts as soon as the transient has passed, so a
+   * genuine user resize after the storm is handled normally.
+   */
+  private applyRestoreTransitionBounds(): void {
+    const transition = this.restoreTransition
+    if (!transition || !this.mainWindow || this.mainWindow.isDestroyed()) return
+
+    const current = this.mainWindow.getBounds()
+    const inflated =
+      current.width > transition.bounds.width + RESTORE_BOUNDS_TOLERANCE_PX ||
+      current.height > transition.bounds.height + RESTORE_BOUNDS_TOLERANCE_PX
+
+    if (inflated) {
+      transition.sawInflation = true
+      this.isProgrammaticResize = true
+      this.mainWindow.setBounds(transition.bounds)
+      if (this.programmaticResizeImmediate) {
+        clearImmediate(this.programmaticResizeImmediate)
+      }
+      this.programmaticResizeImmediate = setImmediate(() => {
+        this.programmaticResizeImmediate = null
+        this.isProgrammaticResize = false
+      })
+      this.updateViewBounds()
+      return
+    }
+
+    const elapsed = Date.now() - transition.activatedAt
+    if (transition.sawInflation || elapsed > RESTORE_TRANSITION_GRACE_MS) {
+      this.restoreTransition = null
+      this.updateViewBounds()
+      return
+    }
+
+    this.updateViewBounds()
+  }
+
   private handleWindowResize(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     if (this.isProgrammaticResize || this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
       this.updateViewBounds()
+      return
+    }
+
+    if (this.pendingRestoreBounds) {
+      if (this.mainWindow.isMinimized()) {
+        // Resizes that land while the window is still minimized carry no useful geometry.
+        this.updateViewBounds()
+        return
+      }
+      // A resize arrived before the `restore` event; arm the guard from here.
+      this.activateRestoreTransition()
+    }
+    if (this.isRestoreTransitionActive()) {
+      this.applyRestoreTransitionBounds()
       return
     }
 
@@ -2326,7 +2475,9 @@ export class WindowManager {
         !this.mainWindow ||
         this.mainWindow.isDestroyed() ||
         this.mainWindow.isMaximized() ||
-        this.mainWindow.isFullScreen()
+        this.mainWindow.isFullScreen() ||
+        this.mainWindow.isMinimized() ||
+        this.isRestoreTransitionActive()
       ) {
         return
       }

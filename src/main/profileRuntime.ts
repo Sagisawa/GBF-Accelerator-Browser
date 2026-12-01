@@ -148,6 +148,8 @@ export class ProfileRuntime {
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
+      getOverlayPersistentWhenUnfocused: () =>
+        this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),

@@ -790,6 +790,13 @@ async function handleConfirmClearAllData(): Promise<void> {
           @update:model-value="store.setKeepRunningInBackground($event)"
         />
 
+        <UiSettingRow
+          :label="t('settings.window.overlayPersistentWhenUnfocused')"
+          :description="t('settings.window.overlayPersistentWhenUnfocusedHint')"
+          :model-value="store.appSettings.overlayPersistentWhenUnfocused"
+          @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
+        />
+
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <span class="text-label-secondary font-medium shrink-0">{{
             t('settings.window.companionDock')

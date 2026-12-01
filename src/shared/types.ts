@@ -328,6 +328,11 @@ export interface AppSettings {
   homePage: HomePageConfig
   /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
   tarouToolbarButtonEnabled: boolean
+  /**
+   * Keep the bookmark strip and floating ball visible (and clickable) while the window is not
+   * focused. Opt-in: the default still hides overlays on blur.
+   */
+  overlayPersistentWhenUnfocused: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -350,6 +355,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
   tarouToolbarButtonEnabled: false,
+  overlayPersistentWhenUnfocused: false,
 }
 
 export type UpdatePhase =

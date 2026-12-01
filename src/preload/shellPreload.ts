@@ -95,6 +95,7 @@ export interface GbfShellApi {
   setTheme(theme: AppTheme): Promise<AppSettings>
   setLanguage(language: AppLanguage): Promise<AppSettings>
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
+  setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -239,6 +240,8 @@ const api: GbfShellApi = {
   setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
   setKeepRunningInBackground: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, Boolean(enabled)),
+  setOverlayPersistentWhenUnfocused: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),

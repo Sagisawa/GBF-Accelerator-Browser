@@ -96,6 +96,8 @@ export const zh = {
       alwaysOnTop: '主窗口始终置顶 (Pin)',
       keepRunningInBackground: '后台保持运行（禁用节流）',
       keepRunningInBackgroundHint: '最小化、被遮挡或老板键隐藏时，仍保持游戏动画与定时器运行（如 FA 战斗），关闭可降低后台功耗。',
+      overlayPersistentWhenUnfocused: '窗口失焦时保持书签栏/悬浮球显示',
+      overlayPersistentWhenUnfocusedHint: '切到其它窗口后仍显示并可点击书签栏与悬浮球。',
       companionDock: '伴随窗默认吸附',
       dockFree: '自由',
       dockLeft: '吸左',

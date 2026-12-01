@@ -7,6 +7,69 @@ export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
+/** Cursor sampling period for platforms without a native mouse-move hook. */
+export const CURSOR_POLL_INTERVAL_MS = 80
+
+/**
+ * Windows has no counterpart to the macOS mouse-move monitor: once an overlay switches to
+ * `setIgnoreMouseEvents(true, { forward: true })`, a stationary pointer produces no further
+ * `mousemove` events, so renderer-side hit-testing can never re-enable click-through. A single
+ * shared poller samples the real cursor position and fans it out to every subscribed overlay;
+ * per-overlay de-duplication still lives in `forwardCursorAtScreenPoint`.
+ */
+export class CursorPollRegistry {
+  private timer: NodeJS.Timeout | null = null
+  private readonly listeners = new Set<(point: Electron.Point) => void>()
+
+  constructor(
+    private readonly readPoint: () => Electron.Point = () => screen.getCursorScreenPoint(),
+    private readonly intervalMs: number = CURSOR_POLL_INTERVAL_MS,
+  ) {}
+
+  subscribe(listener: (point: Electron.Point) => void): () => void {
+    this.listeners.add(listener)
+    if (!this.timer) {
+      this.timer = setInterval(() => this.tick(), this.intervalMs)
+    }
+    return () => {
+      this.listeners.delete(listener)
+      if (this.listeners.size === 0 && this.timer) {
+        clearInterval(this.timer)
+        this.timer = null
+      }
+    }
+  }
+
+  get subscriberCount(): number {
+    return this.listeners.size
+  }
+
+  private tick(): void {
+    if (this.listeners.size === 0) return
+    let point: Electron.Point
+    try {
+      point = this.readPoint()
+    } catch {
+      // Screen APIs can throw during teardown; skip this sample.
+      return
+    }
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener(point)
+      } catch {
+        // One failing overlay must not stall the remaining subscribers.
+      }
+    }
+  }
+}
+
+const sharedCursorPoller = new CursorPollRegistry()
+
+/** Overlays that forward mouse events need a cursor source; macOS has one, win32 does not. */
+export function shouldPollCursor(platform: NodeJS.Platform, forwardMouseEvents: boolean): boolean {
+  return platform === 'win32' && forwardMouseEvents
+}
+
 export interface TransparentOverlayWindowOptions {
   preloadDir: string
   rendererDir: string
@@ -36,9 +99,10 @@ export class TransparentOverlayWindow {
   private ready = false
   private lastBounds: Rectangle | null = null
   private interactive = false
-  private macCursorWasInside = false
-  private lastMacForwardedLocal: { x: number; y: number } | null = null
+  private cursorWasInside = false
+  private lastForwardedLocal: { x: number; y: number } | null = null
   private unregisterMacMouseListener: (() => void) | null = null
+  private unregisterCursorPoller: (() => void) | null = null
 
   constructor(options: TransparentOverlayWindowOptions) {
     this.preloadDir = options.preloadDir
@@ -104,8 +168,10 @@ export class TransparentOverlayWindow {
     overlay.on('closed', () => {
       this.unregisterMacMouseListener?.()
       this.unregisterMacMouseListener = null
-      this.macCursorWasInside = false
-      this.lastMacForwardedLocal = null
+      this.unregisterCursorPoller?.()
+      this.unregisterCursorPoller = null
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
       this.overlayWindow = null
       this.ready = false
       this.lastBounds = null
@@ -129,7 +195,12 @@ export class TransparentOverlayWindow {
       setMacWindowAcceptsMouseMoved(overlay, true)
       this.unregisterMacMouseListener?.()
       this.unregisterMacMouseListener = registerMacMouseMoveListener(() => {
-        this.forwardMacCursorAtScreenPoint(screen.getCursorScreenPoint())
+        this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
+      })
+    } else if (shouldPollCursor(process.platform, this.forwardMouseEvents)) {
+      this.unregisterCursorPoller?.()
+      this.unregisterCursorPoller = sharedCursorPoller.subscribe((point) => {
+        this.forwardCursorAtScreenPoint(point)
       })
     }
   }
@@ -172,6 +243,12 @@ export class TransparentOverlayWindow {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     if (this.interactive === interactive) return
     this.interactive = interactive
+    if (!interactive) {
+      // Dropping the last forwarded point makes the next cursor sample re-deliver a `mouseMove`
+      // even though the pointer never moved. Without this, the renderer never re-runs its hit
+      // test and the overlay stays click-through forever after a single click.
+      this.lastForwardedLocal = null
+    }
     this.applyIgnoreMouseEvents(this.overlayWindow, interactive)
   }
 
@@ -193,8 +270,8 @@ export class TransparentOverlayWindow {
   }
 
   hide(): void {
-    this.macCursorWasInside = false
-    this.lastMacForwardedLocal = null
+    this.cursorWasInside = false
+    this.lastForwardedLocal = null
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     if (this.overlayWindow.isVisible()) {
       this.overlayWindow.hide()
@@ -210,8 +287,10 @@ export class TransparentOverlayWindow {
   dispose(): void {
     this.unregisterMacMouseListener?.()
     this.unregisterMacMouseListener = null
-    this.macCursorWasInside = false
-    this.lastMacForwardedLocal = null
+    this.unregisterCursorPoller?.()
+    this.unregisterCursorPoller = null
+    this.cursorWasInside = false
+    this.lastForwardedLocal = null
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.destroy()
     }
@@ -221,10 +300,10 @@ export class TransparentOverlayWindow {
     this.interactive = false
   }
 
-  private forwardMacCursorAtScreenPoint(pt: Electron.Point): void {
+  private forwardCursorAtScreenPoint(pt: Electron.Point): void {
     if (!this.isReady() || !this.isVisible() || !this.overlayWindow || this.overlayWindow.isDestroyed()) {
-      this.macCursorWasInside = false
-      this.lastMacForwardedLocal = null
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
       return
     }
     const wc = this.overlayWindow.webContents
@@ -237,24 +316,24 @@ export class TransparentOverlayWindow {
       pt.y < bounds.y + bounds.height
 
     if (inside) {
-      this.macCursorWasInside = true
+      this.cursorWasInside = true
       const localX = Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x)))
       const localY = Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y)))
       if (
-        this.lastMacForwardedLocal &&
-        this.lastMacForwardedLocal.x === localX &&
-        this.lastMacForwardedLocal.y === localY
+        this.lastForwardedLocal &&
+        this.lastForwardedLocal.x === localX &&
+        this.lastForwardedLocal.y === localY
       ) {
         return
       }
-      this.lastMacForwardedLocal = { x: localX, y: localY }
+      this.lastForwardedLocal = { x: localX, y: localY }
       wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
       return
     }
 
-    if (this.macCursorWasInside) {
-      this.macCursorWasInside = false
-      this.lastMacForwardedLocal = null
+    if (this.cursorWasInside) {
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
       wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
       wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
     }

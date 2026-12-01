@@ -127,8 +127,9 @@ const {
     isMaximized(): boolean {
       return false
     }
+    minimized = false
     isMinimized(): boolean {
-      return false
+      return this.minimized
     }
     isFullScreen(): boolean {
       return false
@@ -634,5 +635,57 @@ describe('WindowManager frozen storage', () => {
 
     expect(fs.readFileSync(layoutPath, 'utf8')).toBe(corrupt)
     expect(fs.readdirSync(dir).filter((name) => name.includes('.corrupt-'))).toEqual([])
+  })
+})
+
+describe('WindowManager minimize/restore transition', () => {
+  it('restores the pre-minimize geometry instead of adopting the inflated restore size', () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.createWindows()
+
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      minimized: boolean
+      setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      emit: (event: string) => void
+    }
+    win.bounds = { x: 120, y: 80, width: 1184, height: 992 }
+    const rightWidthBefore = wm.getLayoutState().rightWidth
+
+    win.minimized = true
+    win.emit('minimize')
+
+    // Chromium reports a transient, inflated size on the way back from the taskbar.
+    win.minimized = false
+    win.bounds = { x: 120, y: 80, width: 1916, height: 1200 }
+    win.emit('resize')
+
+    expect(win.setBoundsCalls).toContainEqual({ x: 120, y: 80, width: 1184, height: 992 })
+    expect(win.bounds).toEqual({ x: 120, y: 80, width: 1184, height: 992 })
+    expect(wm.getLayoutState().rightWidth).toBe(rightWidthBefore)
+  })
+
+  it('ignores resize events that arrive while the window is still minimized', () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.createWindows()
+
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      minimized: boolean
+      setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      emit: (event: string) => void
+    }
+    win.bounds = { x: 120, y: 80, width: 1184, height: 992 }
+
+    win.minimized = true
+    win.emit('minimize')
+    const callsAfterMinimize = win.setBoundsCalls.length
+
+    win.bounds = { x: 0, y: 0, width: 0, height: 0 }
+    win.emit('resize')
+
+    expect(win.setBoundsCalls.length).toBe(callsAfterMinimize)
   })
 })

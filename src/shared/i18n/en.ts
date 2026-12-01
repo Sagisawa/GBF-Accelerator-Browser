@@ -98,6 +98,8 @@ export const en: TranslationSchema = {
       alwaysOnTop: 'Always on Top (Pin)',
       keepRunningInBackground: 'Keep Running in Background',
       keepRunningInBackgroundHint: 'Disable background timer and animation throttling when minimized, occluded, or hidden by Boss Key (e.g. Full Auto); turn off to save power.',
+      overlayPersistentWhenUnfocused: 'Keep Bookmark Bar / Floating Ball Visible When Unfocused',
+      overlayPersistentWhenUnfocusedHint: 'Keeps the bookmark bar and floating ball visible and clickable after switching to another window.',
       companionDock: 'Companion Window Dock',
       dockFree: 'Free',
       dockLeft: 'Dock Left',

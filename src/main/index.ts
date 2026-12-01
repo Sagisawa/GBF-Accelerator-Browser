@@ -658,6 +658,12 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setTheme(settings.theme)
         runtime.windowManager.setLanguage(settings.language)
         runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)
+        runtime.windowManager.setOverlayPersistentWhenUnfocused(
+          settings.overlayPersistentWhenUnfocused,
+        )
+        runtime.companionWindows.setOverlayPersistentWhenUnfocused(
+          settings.overlayPersistentWhenUnfocused,
+        )
         runtime.windowManager.setHomePage(settings.homePage)
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()

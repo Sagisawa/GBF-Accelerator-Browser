@@ -44,6 +44,7 @@ interface PersistedAppSettings {
   debugMode?: boolean
   homePage?: HomePageConfig
   tarouToolbarButtonEnabled?: boolean
+  overlayPersistentWhenUnfocused?: boolean
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -111,6 +112,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.tarouToolbarButtonEnabled === 'boolean'
         ? obj.tarouToolbarButtonEnabled
         : DEFAULT_APP_SETTINGS.tarouToolbarButtonEnabled,
+    overlayPersistentWhenUnfocused:
+      typeof obj.overlayPersistentWhenUnfocused === 'boolean'
+        ? obj.overlayPersistentWhenUnfocused
+        : DEFAULT_APP_SETTINGS.overlayPersistentWhenUnfocused,
   }
 }
 
@@ -193,6 +198,7 @@ export class AppSettingsManager {
       debugMode: target.debugMode,
       homePage: { ...target.homePage },
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
+      overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
     }))
   }
 
@@ -215,6 +221,7 @@ export class AppSettingsManager {
       debugMode: this.settings.debugMode,
       homePage: { ...this.settings.homePage },
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
+      overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
     }
   }
 
@@ -358,6 +365,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setOverlayPersistentWhenUnfocused(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.overlayPersistentWhenUnfocused === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      overlayPersistentWhenUnfocused: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -395,6 +416,7 @@ export class AppSettingsManager {
     bossKey?: Partial<BossKeyConfig>
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
+    overlayPersistentWhenUnfocused?: boolean
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -419,6 +441,10 @@ export class AppSettingsManager {
         typeof input.tarouToolbarButtonEnabled === 'boolean'
           ? input.tarouToolbarButtonEnabled
           : this.settings.tarouToolbarButtonEnabled,
+      overlayPersistentWhenUnfocused:
+        typeof input.overlayPersistentWhenUnfocused === 'boolean'
+          ? input.overlayPersistentWhenUnfocused
+          : this.settings.overlayPersistentWhenUnfocused,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

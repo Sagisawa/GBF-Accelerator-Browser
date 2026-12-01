@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { createdWindows, MockOverlayBrowserWindow } = vi.hoisted(() => {
+const { createdWindows, MockOverlayBrowserWindow, cursorState } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
 
   class MockWC extends EE {
     private destroyed = false
     send = vi.fn()
+    sendInputEvent = vi.fn()
     isDestroyed = (): boolean => this.destroyed
     destroyMock(): void {
       this.destroyed = true
@@ -52,7 +53,9 @@ const { createdWindows, MockOverlayBrowserWindow } = vi.hoisted(() => {
     getBounds = () => ({ ...this.bounds })
   }
 
-  return { createdWindows: windows, MockOverlayBrowserWindow: MockWindow }
+  const cursor = { x: 0, y: 0 }
+
+  return { createdWindows: windows, MockOverlayBrowserWindow: MockWindow, cursorState: cursor }
 })
 
 vi.mock('electron', () => ({
@@ -60,11 +63,17 @@ vi.mock('electron', () => ({
   screen: {
     getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
     getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+    getCursorScreenPoint: () => ({ x: cursorState.x, y: cursorState.y }),
   },
 }))
 
 import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
-import { TransparentOverlayWindow } from '../../src/main/transparentOverlayWindow'
+import {
+  CURSOR_POLL_INTERVAL_MS,
+  CursorPollRegistry,
+  shouldPollCursor,
+  TransparentOverlayWindow,
+} from '../../src/main/transparentOverlayWindow'
 import { TarouNotificationOverlay } from '../../src/main/tarouNotificationOverlay'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
 
@@ -320,5 +329,136 @@ describe('BookmarkOverlay', () => {
     })
 
     overlay.dispose()
+  })
+})
+
+describe('CursorPollRegistry', () => {
+  it('samples the cursor on an interval only while subscribed', () => {
+    vi.useFakeTimers()
+    try {
+      const readPoint = vi.fn(() => ({ x: 5, y: 6 }))
+      const registry = new CursorPollRegistry(readPoint, CURSOR_POLL_INTERVAL_MS)
+      const listener = vi.fn()
+
+      const unsubscribe = registry.subscribe(listener)
+      expect(registry.subscriberCount).toBe(1)
+      expect(readPoint).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(readPoint).toHaveBeenCalledTimes(1)
+      expect(listener).toHaveBeenCalledWith({ x: 5, y: 6 })
+
+      unsubscribe()
+      expect(registry.subscriberCount).toBe(0)
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS * 4)
+      expect(readPoint).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps notifying other subscribers when one listener throws', () => {
+    vi.useFakeTimers()
+    try {
+      const registry = new CursorPollRegistry(() => ({ x: 1, y: 2 }), CURSOR_POLL_INTERVAL_MS)
+      const healthy = vi.fn()
+      registry.subscribe(() => {
+        throw new Error('boom')
+      })
+      registry.subscribe(healthy)
+
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(healthy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('survives a throwing cursor read', () => {
+    vi.useFakeTimers()
+    try {
+      const registry = new CursorPollRegistry(
+        () => {
+          throw new Error('screen unavailable')
+        },
+        CURSOR_POLL_INTERVAL_MS,
+      )
+      const listener = vi.fn()
+      registry.subscribe(listener)
+
+      expect(() => vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)).not.toThrow()
+      expect(listener).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('only polls on win32 overlays that forward mouse events', () => {
+    expect(shouldPollCursor('win32', true)).toBe(true)
+    expect(shouldPollCursor('win32', false)).toBe(false)
+    expect(shouldPollCursor('darwin', true)).toBe(false)
+    expect(shouldPollCursor('linux', true)).toBe(false)
+  })
+})
+
+describe('win32 cursor forwarding', () => {
+  const originalPlatform = process.platform
+
+  function withWin32(): void {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  }
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', {
+      value: originalPlatform,
+      configurable: true,
+    })
+    vi.useRealTimers()
+  })
+
+  it('re-delivers mouseMove for a stationary pointer after turning click-through', () => {
+    withWin32()
+    vi.useFakeTimers()
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+
+      cursorState.x = 150
+      cursorState.y = 150
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledWith({
+        type: 'mouseMove',
+        x: 50,
+        y: 50,
+      })
+
+      // A stationary pointer must not spam the renderer.
+      const afterFirstSample = win.webContents.sendInputEvent.mock.calls.length
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS * 3)
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(afterFirstSample)
+
+      // Turning click-through invalidates the de-dupe cache so hit-testing can run again.
+      host.setInteractive(true)
+      host.setInteractive(false)
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.webContents.sendInputEvent.mock.calls.length).toBe(afterFirstSample + 1)
+    } finally {
+      host.dispose()
+    }
   })
 })

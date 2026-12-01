@@ -77,6 +77,7 @@ export interface BrowserConfigBundle {
     bossKey: BossKeyConfig
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
+    overlayPersistentWhenUnfocused?: boolean
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig
