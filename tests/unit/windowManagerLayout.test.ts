@@ -678,6 +678,91 @@ describe('WindowManager width fit tolerance', () => {
 
     wm.dispose()
   })
+
+  it('emits a window-fit diagnostic carrying the measured geometry', () => {
+    const dir = makeTempDir('fit-diagnostics-')
+    const events: Array<{ event: string; data?: Record<string, unknown> }> = []
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: Object.assign(
+        (input: { event: string; data?: Record<string, unknown> }) => {
+          events.push(input)
+        },
+        { isEnabled: () => true },
+      ),
+    })
+    wm.createWindows()
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+
+    wm.toggleRightCollapse()
+    win.bounds = { x: 100, y: 100, width: 520, height: 900 }
+    wm.updateGameMetrics(GAME_METRICS)
+
+    const fit = events.filter((e) => e.event === 'window-fit').at(-1)
+    expect(fit).toBeDefined()
+    expect(fit?.data).toMatchObject({
+      allowShrink: true,
+      currentContentWidth: 520,
+      targetContentWidth: 480,
+      currentOuterWidth: 520,
+      targetOuterWidth: 480,
+      frameExtraW: 0,
+      scaleFactor: 1,
+    })
+    expect(fit?.data?.workArea).toEqual({ x: 0, y: 0, width: 1920, height: 1080 })
+    expect(fit?.data?.outerBounds).toEqual({ x: 100, y: 100, width: 520, height: 900 })
+
+    wm.dispose()
+  })
+
+  it('caps resize-driven layout syncs and reports the loop guard', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('fit-burst-')
+    const events: Array<{ event: string }> = []
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: Object.assign(
+        (input: { event: string }) => {
+          events.push(input)
+        },
+        { isEnabled: () => true },
+      ),
+    })
+    try {
+      wm.createWindows()
+      const win = wm.getMainWindow() as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+        emit: (event: string) => void
+      }
+
+      wm.toggleRightCollapse()
+      // Sit exactly on the fitted width so each resize event only exercises the sync budget.
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      wm.updateGameMetrics(GAME_METRICS)
+      // `setImmediate` does not run under the fake clock, so clear the programmatic-resize guard
+      // that the collapse above armed; otherwise every resize event would early-return.
+      ;(wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize = false
+      const callsBefore = win.setBoundsCalls.length
+
+      for (let i = 0; i < 8; i += 1) {
+        win.emit('resize')
+        vi.advanceTimersByTime(160)
+      }
+
+      expect(events.some((e) => e.event === 'window-fit-loop-guard')).toBe(true)
+      expect(win.setBoundsCalls.length - callsBefore).toBeLessThanOrEqual(6)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('WindowManager minimize/restore transition', () => {

@@ -58,7 +58,6 @@ import {
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
-  WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
 import {
   isAllowedPopupUrl,
@@ -2559,36 +2558,28 @@ export class WindowManager {
 
         if (plan.shouldResizeWidth) {
           const targetOuterWidth = plan.targetContentWidth + frameExtraW
-          // Re-check against the real outer width: Windows may round the width we ask for, and a
-          // 1–6px disagreement must not be re-applied forever.
-          if (
-            Math.abs(targetOuterWidth - currentBounds.width) <= WINDOW_FIT_WIDTH_TOLERANCE_PX
-          ) {
-            this.reportWindowFit('skipped-tolerance', ctx, targetOuterWidth, options)
-          } else {
-            let targetX = currentBounds.x
-            if (targetX + targetOuterWidth > workArea.x + workArea.width) {
-              targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
-            }
-            this.reportWindowFit('applied', ctx, targetOuterWidth, options)
-            this.isProgrammaticResize = true
-            this.mainWindow.setBounds({
-              x: targetX,
-              y: currentBounds.y,
-              width: targetOuterWidth,
-              height: currentBounds.height,
-            })
-            if (this.programmaticResizeImmediate) {
-              clearImmediate(this.programmaticResizeImmediate)
-            }
-            this.programmaticResizeImmediate = setImmediate(() => {
-              this.programmaticResizeImmediate = null
-              this.isProgrammaticResize = false
-              if (!this.isClosing && !this.isDisposed) {
-                this.captureCurrentWindowBounds(true)
-              }
-            })
+          let targetX = currentBounds.x
+          if (targetX + targetOuterWidth > workArea.x + workArea.width) {
+            targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
           }
+          this.reportWindowFit(ctx, targetOuterWidth, options)
+          this.isProgrammaticResize = true
+          this.mainWindow.setBounds({
+            x: targetX,
+            y: currentBounds.y,
+            width: targetOuterWidth,
+            height: currentBounds.height,
+          })
+          if (this.programmaticResizeImmediate) {
+            clearImmediate(this.programmaticResizeImmediate)
+          }
+          this.programmaticResizeImmediate = setImmediate(() => {
+            this.programmaticResizeImmediate = null
+            this.isProgrammaticResize = false
+            if (!this.isClosing && !this.isDisposed) {
+              this.captureCurrentWindowBounds(true)
+            }
+          })
         }
       }
     }
@@ -2613,7 +2604,6 @@ export class WindowManager {
   }
 
   private reportWindowFit(
-    reason: 'applied' | 'skipped-tolerance',
     ctx: WindowFitContext,
     targetOuterWidth: number,
     options?: { allowShrink?: boolean },
@@ -2624,7 +2614,6 @@ export class WindowManager {
       category: 'viewport',
       event: 'window-fit',
       data: {
-        reason,
         allowShrink: options?.allowShrink ?? true,
         currentContentWidth: ctx.contentW,
         targetContentWidth: ctx.plan.targetContentWidth,
