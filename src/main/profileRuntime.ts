@@ -433,7 +433,7 @@ export class ProfileRuntime {
     this.extensionBridge.attachToGameWebContents(gameView.webContents)
 
     mainWindow.once('closed', () => {
-      void this.dispose().finally(() => {
+      void this.dispose({ fromWindowClose: true }).finally(() => {
         this.onClosed?.(this.profileId, this.closeInitiatedByDispose)
       })
     })
@@ -442,10 +442,12 @@ export class ProfileRuntime {
     // must still run when the engine is unavailable so Mobage login keeps working.
     const engineWaitStartMs = Date.now()
     await (this.engineReadyForSession ?? this.engineManager.ready().then(() => undefined))
+    if (this.disposed) return
     const engineWaitMs = Date.now() - engineWaitStartMs
     this.startupEngineWaitMs = engineWaitMs
 
     await this.configureSession(() => this.commitStartupNavigation())
+    if (this.disposed || gameView.webContents.isDestroyed()) return
 
     const tarouStatus = await this.tarouHost.init(
       this.sessionCtrl.getSession(),
@@ -619,9 +621,10 @@ export class ProfileRuntime {
     }
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options?: { fromWindowClose?: boolean }): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.closeInitiatedByDispose = !options?.fromWindowClose
 
     this.bookmarkManager.unregisterRuntime(this.profileId)
     this.floatingBallManager.unregisterRuntime(this.profileId)
@@ -641,7 +644,6 @@ export class ProfileRuntime {
 
     const win = this.windowManager.getMainWindow()
     if (win && !win.isDestroyed()) {
-      this.closeInitiatedByDispose = true
       win.close()
     }
   }

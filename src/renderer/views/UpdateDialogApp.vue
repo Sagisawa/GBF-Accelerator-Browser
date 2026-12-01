@@ -132,11 +132,13 @@ const errorMessage = computed(
 )
 
 async function trigger(action: UpdateDialogAction): Promise<void> {
-  if (actionPending.value || installing.value) return
+  if (actionPending.value) return
+  if (installing.value && !(action === 'close' && localError.value)) return
   if (!window.updateDialog) return
   actionPending.value = true
   if (action === 'install') {
     installing.value = true
+    localError.value = null
   }
   try {
     const res = await window.updateDialog.performAction(action)
@@ -146,6 +148,9 @@ async function trigger(action: UpdateDialogAction): Promise<void> {
         localError.value = res.error
       }
     }
+  } catch (err) {
+    installing.value = false
+    localError.value = err instanceof Error ? err.message : String(err)
   } finally {
     actionPending.value = false
   }
@@ -327,6 +332,17 @@ onBeforeUnmount(() => {
             ? t('settings.update.portableHint')
             : t('settings.update.devModeHint')
         }}
+      </UiInsetPanel>
+
+      <UiInsetPanel
+        v-if="localError && phase !== 'error'"
+        tone="rose"
+        class="shrink-0 flex items-start gap-2 px-3 py-2.5 text-[12px]"
+      >
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <div class="min-w-0 break-words leading-snug">
+          {{ t('settings.update.statusError', { error: localError }) }}
+        </div>
       </UiInsetPanel>
 
       <!-- Release Notes Surface -->

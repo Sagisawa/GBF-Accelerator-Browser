@@ -54,6 +54,7 @@ napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void* d
 napi_status napi_release_threadsafe_function(napi_threadsafe_function func,
                                              napi_threadsafe_function_release_mode mode);
 napi_status napi_unref_threadsafe_function(napi_env env, napi_threadsafe_function func);
+napi_status napi_add_env_cleanup_hook(napi_env env, void (*fun)(void* arg), void* arg);
 }
 
 static void applyLayerMaskRect(CALayer* layer, CGRect maskRect) {
@@ -432,8 +433,8 @@ static napi_threadsafe_function gMouseTsfn = nullptr;
 static std::atomic<bool> gMouseNotifyPending{false};
 
 static void mouseMoveCallJs(napi_env env, napi_value js_cb, void* /*context*/, void* /*data*/) {
-  gMouseNotifyPending.store(false, std::memory_order_release);
   if (!env || !js_cb) return;
+  gMouseNotifyPending.store(false, std::memory_order_release);
   napi_value undef;
   napi_get_undefined(env, &undef);
   napi_call_function(env, undef, js_cb, 0, nullptr, nullptr);
@@ -551,10 +552,18 @@ static napi_value StartMouseMoveMonitor(napi_env env, napi_callback_info info) {
     }
     return event;
   }];
+  if (!gMouseMonitor) {
+    stopMouseMonitorInternal();
+    return retFalse;
+  }
 
   napi_value retTrue;
   napi_get_boolean(env, true, &retTrue);
   return retTrue;
+}
+
+static void onEnvCleanup(void* /*arg*/) {
+  stopMouseMonitorInternal();
 }
 
 static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/) {
@@ -585,5 +594,6 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "setWindowAcceptsMouseMoved", fnAccMove);
   napi_set_named_property(env, exports, "startMouseMoveMonitor", fnStartMon);
   napi_set_named_property(env, exports, "stopMouseMoveMonitor", fnStopMon);
+  napi_add_env_cleanup_hook(env, onEnvCleanup, nullptr);
   return exports;
 }

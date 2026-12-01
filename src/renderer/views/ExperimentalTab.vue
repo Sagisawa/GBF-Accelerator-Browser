@@ -744,7 +744,7 @@ async function handleConfirmClearAllData(): Promise<void> {
         >
           <input
             type="url"
-            class="w-full rounded-lg border border-black/10 bg-white/70 px-2.5 py-1.5 text-[12px] text-label-primary outline-none focus:border-sky-400"
+            class="w-full ui-input px-2.5 py-1.5 text-[12px]"
             :value="store.appSettings.homePage.customUrl"
             :placeholder="homeCustomPlaceholder"
             @change="store.setHomePage({ mode: 'custom', customUrl: ($event.target as HTMLInputElement).value })"

@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UpdateDialogAction, UpdateDialogSnapshot } from '@shared/types'
@@ -220,11 +221,10 @@ export class UpdateDialogWindow {
     const baseUrl = process.env.ELECTRON_RENDERER_URL
     const allowedPrefix = baseUrl
       ? new URL('updateDialog.html', baseUrl).toString()
-      : `file://${path.join(this.rendererDir, 'updateDialog.html').replace(/\\/g, '/')}`
+      : pathToFileURL(path.join(this.rendererDir, 'updateDialog.html')).toString()
 
     win.webContents.on('will-navigate', (event, targetUrl) => {
-      const normalized = targetUrl.replace(/\\/g, '/')
-      if (!normalized.startsWith(allowedPrefix)) {
+      if (!targetUrl.startsWith(allowedPrefix)) {
         event.preventDefault()
       }
     })

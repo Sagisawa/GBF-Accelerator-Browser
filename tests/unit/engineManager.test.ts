@@ -546,4 +546,42 @@ describe('EngineManager', () => {
     })
     expect(fs.readdirSync(engineBaseDir).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
+
+  it('does not spawn an orphan sidecar if stop() is called during startup discovery', async () => {
+    const root = makeTempDir('gbf-em-stop-early-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let releasePort!: (port: number) => void
+    const spawnSpy = vi.fn(() => new FakeChildProcess() as unknown as ChildProcess)
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        probeFn: async () => null,
+        allocateFreePortFn: (preferred) => {
+          if (preferred === 8124) return Promise.resolve(18124)
+          return new Promise<number>((resolve) => {
+            releasePort = resolve
+          })
+        },
+        spawnFn: spawnSpy as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const startPromise = manager.start()
+    await vi.waitFor(() => {
+      expect(typeof releasePort).toBe('function')
+    })
+
+    await manager.stop()
+    releasePort(18125)
+
+    await expect(startPromise).rejects.toThrow()
+    expect(spawnSpy).not.toHaveBeenCalled()
+    expect(manager.getInfo().mode).toBe('unavailable')
+  })
 })

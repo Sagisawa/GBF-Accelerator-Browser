@@ -42,6 +42,7 @@ export class TabOverflowMenuWindow {
   private win: BrowserWindow | null = null
   private parent: BaseWindow | null = null
   private onSelect: ((id: string) => void) | null = null
+  private openSeq = 0
 
   constructor(options: { preloadDir: string; rendererDir: string }) {
     this.preloadDir = options.preloadDir
@@ -49,6 +50,8 @@ export class TabOverflowMenuWindow {
   }
 
   open(options: TabOverflowMenuOpenOptions): void {
+    if (options.parent.isDestroyed()) return
+    const seq = ++this.openSeq
     const visualHeight = Math.max(
       ITEM_HEIGHT + MENU_PADDING,
       options.items.length * ITEM_HEIGHT + MENU_PADDING,
@@ -78,8 +81,9 @@ export class TabOverflowMenuWindow {
       theme: options.theme,
     }
     const baseUrl = process.env.ELECTRON_RENDERER_URL
+    win.webContents.removeAllListeners('did-finish-load')
     win.webContents.once('did-finish-load', () => {
-      if (this.win !== win || win.isDestroyed()) return
+      if (seq !== this.openSeq || this.win !== win || win.isDestroyed()) return
       win.show()
       win.focus()
     })
@@ -93,13 +97,13 @@ export class TabOverflowMenuWindow {
     }
   }
 
-  close(): void {
+  close(options?: { focusParent?: boolean }): void {
     const win = this.win
     if (!win || win.isDestroyed()) return
     this.win = null
     win.destroy()
     const parent = this.parent
-    if (parent && !parent.isDestroyed()) {
+    if (options?.focusParent !== false && parent && !parent.isDestroyed()) {
       parent.focus()
     }
   }
@@ -152,7 +156,7 @@ export class TabOverflowMenuWindow {
     win.setMenuBarVisibility(false)
     win.setAlwaysOnTop(true, 'pop-up-menu')
     win.on('blur', () => {
-      this.close()
+      this.close({ focusParent: false })
     })
     win.on('closed', () => {
       if (this.win === win) {

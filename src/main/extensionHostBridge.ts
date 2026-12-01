@@ -376,7 +376,10 @@ export class ExtensionHostBridge {
       const srv = this.server
       this.server = null
       this.port = 0
-      await new Promise<void>((resolve) => srv.close(() => resolve()))
+      await new Promise<void>((resolve) => {
+        srv.closeAllConnections?.()
+        srv.close(() => resolve())
+      })
     }
   }
 
@@ -823,6 +826,14 @@ export class ExtensionHostBridge {
     }
   }
 
+  private verifyToken(candidate: string | string[] | undefined | null): boolean {
+    const raw = Array.isArray(candidate) ? candidate[0] : candidate
+    if (typeof raw !== 'string' || !raw) return false
+    const a = Buffer.from(raw, 'utf8')
+    const b = Buffer.from(this.token, 'utf8')
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
+  }
+
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Bridge-Token')
@@ -834,8 +845,7 @@ export class ExtensionHostBridge {
       return
     }
 
-    const tokenHeader = req.headers['x-bridge-token']
-    if (tokenHeader !== this.token) {
+    if (!this.verifyToken(req.headers['x-bridge-token'])) {
       res.writeHead(401, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }))
       return
@@ -876,7 +886,7 @@ export class ExtensionHostBridge {
   private handleWsUpgrade(req: http.IncomingMessage, socket: Socket): void {
     const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const key = req.headers['sec-websocket-key']
-    if (reqUrl.searchParams.get('token') !== this.token || typeof key !== 'string') {
+    if (!this.verifyToken(reqUrl.searchParams.get('token')) || typeof key !== 'string') {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return

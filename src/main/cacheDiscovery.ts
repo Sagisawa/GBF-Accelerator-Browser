@@ -258,13 +258,19 @@ function getSiblingConfigCandidates(binaryPath: string): string[] {
   ]
 }
 
+function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw)
+}
+
 function readSiblingGoConfig(binaryPath: string | null, fsImpl: FsLike): { path: string; cfg: GoConfigJson } | null {
   if (!binaryPath) return null
   for (const cfgPath of getSiblingConfigCandidates(binaryPath)) {
     if (isFile(fsImpl, cfgPath)) {
       try {
-        const parsed = JSON.parse(fsImpl.readFileSync(cfgPath, 'utf8')) as GoConfigJson
-        return { path: cfgPath, cfg: parsed }
+        const parsed = JSON.parse(fsImpl.readFileSync(cfgPath, 'utf8')) as unknown
+        if (isPlainRecord(parsed)) {
+          return { path: cfgPath, cfg: parsed as GoConfigJson }
+        }
       } catch {
         // Ignore malformed external config
       }
@@ -282,7 +288,8 @@ async function readSiblingGoConfigAsync(
     candidates.map(async (cfgPath) => {
       try {
         const raw = await fs.promises.readFile(cfgPath, 'utf8')
-        return { path: cfgPath, cfg: JSON.parse(raw) as GoConfigJson }
+        const parsed = JSON.parse(raw) as unknown
+        return isPlainRecord(parsed) ? { path: cfgPath, cfg: parsed as GoConfigJson } : null
       } catch {
         return null
       }
@@ -474,13 +481,14 @@ export function discoverEngineBootstrapConfig(options: DiscoveryOptions): Engine
   }
 
   // 2. Sibling Go Accelerator config.json inheritance
-  if (sibling?.cfg.cache_dir) {
+  const siblingCacheDir = typeof sibling?.cfg.cache_dir === 'string' ? sibling.cfg.cache_dir.trim() : ''
+  if (sibling && siblingCacheDir) {
     const baseForRelative = path.dirname(sibling.path)
-    const rawCache = path.isAbsolute(sibling.cfg.cache_dir)
-      ? sibling.cfg.cache_dir
-      : path.resolve(baseForRelative, sibling.cfg.cache_dir)
+    const rawCache = path.isAbsolute(siblingCacheDir)
+      ? siblingCacheDir
+      : path.resolve(baseForRelative, siblingCacheDir)
     const normalized = normalizeCacheDir(rawCache, fsImpl)
-    if (hasValidAssetsRoot(fsImpl, normalized) || path.isAbsolute(sibling.cfg.cache_dir)) {
+    if (hasValidAssetsRoot(fsImpl, normalized) || path.isAbsolute(siblingCacheDir)) {
       return {
         ...defaults,
         cacheDir: normalized,
@@ -532,13 +540,14 @@ export async function discoverEngineBootstrapConfigAsync(
   }
 
   // 2. Sibling Go Accelerator config.json inheritance
-  if (sibling?.cfg.cache_dir) {
+  const siblingCacheDir = typeof sibling?.cfg.cache_dir === 'string' ? sibling.cfg.cache_dir.trim() : ''
+  if (sibling && siblingCacheDir) {
     const baseForRelative = path.dirname(sibling.path)
-    const rawCache = path.isAbsolute(sibling.cfg.cache_dir)
-      ? sibling.cfg.cache_dir
-      : path.resolve(baseForRelative, sibling.cfg.cache_dir)
+    const rawCache = path.isAbsolute(siblingCacheDir)
+      ? siblingCacheDir
+      : path.resolve(baseForRelative, siblingCacheDir)
     const normalized = await normalizeCacheDirAsync(rawCache)
-    if ((await isDirAsync(path.join(normalized, 'assets'))) || path.isAbsolute(sibling.cfg.cache_dir)) {
+    if ((await isDirAsync(path.join(normalized, 'assets'))) || path.isAbsolute(siblingCacheDir)) {
       return {
         ...defaults,
         cacheDir: normalized,

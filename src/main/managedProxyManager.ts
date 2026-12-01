@@ -8,6 +8,7 @@ import type {
   ManagedProxyState,
 } from '@shared/types'
 import {
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
@@ -206,7 +207,10 @@ export class ManagedProxyManager {
   }
 
   private loadInitialFollowSetting(): boolean {
-    const result = readJsonFileWithQuarantine<Partial<PersistedManagedProxyConfig>>(this.statePath)
+    const result = readJsonFileWithQuarantine<Partial<PersistedManagedProxyConfig>>(
+      this.statePath,
+      { isValid: isPlainJsonObject },
+    )
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {

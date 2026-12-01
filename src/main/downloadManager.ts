@@ -23,6 +23,14 @@ export interface DownloadSessionLike {
     event: 'will-download',
     listener: (event: unknown, item: DownloadItemLike, webContents?: unknown) => void,
   ): unknown
+  removeListener?(
+    event: 'will-download',
+    listener: (event: unknown, item: DownloadItemLike, webContents?: unknown) => void,
+  ): unknown
+  off?(
+    event: 'will-download',
+    listener: (event: unknown, item: DownloadItemLike, webContents?: unknown) => void,
+  ): unknown
 }
 
 interface TrackedDownloadEntry {
@@ -42,7 +50,10 @@ const UPDATE_THROTTLE_MS = 150
  * or extension.
  */
 export class DownloadManager {
-  private readonly attachedSessions = new WeakSet<object>()
+  private readonly attachedListeners = new Map<
+    Session | DownloadSessionLike,
+    (event: unknown, item: DownloadItemLike, webContents?: unknown) => void
+  >()
   private readonly entries = new Map<string, TrackedDownloadEntry>()
   private readonly onChanged?: (items: DownloadItemInfo[]) => void
   private readonly onOriginResolved?: (sourceWebContents: unknown) => void
@@ -71,16 +82,17 @@ export class DownloadManager {
   }
 
   attachSession(ses: Session | DownloadSessionLike): void {
-    if (this.disposed || this.attachedSessions.has(ses)) return
-    this.attachedSessions.add(ses)
-
-    ses.on(
-      'will-download',
-      (_event: unknown, item: DownloadItem | DownloadItemLike, webContents?: unknown) => {
-        if (this.disposed) return
-        this.trackDownloadItem(item, webContents)
-      },
-    )
+    if (this.disposed || this.attachedListeners.has(ses)) return
+    const listener = (
+      _event: unknown,
+      item: DownloadItem | DownloadItemLike,
+      webContents?: unknown,
+    ) => {
+      if (this.disposed) return
+      this.trackDownloadItem(item, webContents)
+    }
+    this.attachedListeners.set(ses, listener)
+    ses.on('will-download', listener)
   }
 
   getDownloads(): DownloadItemInfo[] {
@@ -133,6 +145,18 @@ export class DownloadManager {
 
   dispose(): void {
     this.disposed = true
+    for (const [ses, listener] of this.attachedListeners.entries()) {
+      try {
+        if (typeof ses.removeListener === 'function') {
+          ses.removeListener('will-download', listener)
+        } else if (typeof ses.off === 'function') {
+          ses.off('will-download', listener)
+        }
+      } catch {
+        // Ignore teardown error
+      }
+    }
+    this.attachedListeners.clear()
     for (const entry of this.entries.values()) {
       if (entry.item && entry.info.state === 'progressing') {
         try {
@@ -142,6 +166,7 @@ export class DownloadManager {
         }
       }
       entry.item = null
+      entry.sourceWebContents = null
     }
     this.entries.clear()
   }
@@ -180,6 +205,7 @@ export class DownloadManager {
     this.pruneHistory()
     if (initiallyConfirmed) {
       this.onOriginResolved?.(sourceWebContents)
+      entry.sourceWebContents = null
       this.emitChanged()
     }
 
@@ -194,6 +220,7 @@ export class DownloadManager {
       if (justConfirmed) {
         current.confirmed = true
         this.onOriginResolved?.(current.sourceWebContents)
+        current.sourceWebContents = null
       }
 
       const nextReceived = Math.max(0, item.getReceivedBytes())
@@ -239,6 +266,7 @@ export class DownloadManager {
       const wasConfirmed = current.confirmed
       if (!wasConfirmed) {
         this.onOriginResolved?.(current.sourceWebContents)
+        current.sourceWebContents = null
         if (!finalSavePath && doneState === 'cancelled') {
           current.item = null
           this.entries.delete(id)
@@ -255,6 +283,7 @@ export class DownloadManager {
           : computeDownloadPercent(finalReceived, finalTotal)
 
       current.item = null
+      current.sourceWebContents = null
       current.lastEmittedAt = doneNow
       current.info = {
         ...current.info,

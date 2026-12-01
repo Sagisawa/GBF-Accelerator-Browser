@@ -3,7 +3,6 @@ import {
   extractRaidIdFromClipboard,
   isRaidIdInputPageUrl,
   RAID_ID_PASTE_COOLDOWN_MS,
-  RAID_ID_PREPARE_TTL_MS,
   RaidIdAutoPaster,
   type RaidIdPasteTarget,
 } from '../../src/main/raidIdAutoPaste'
@@ -215,61 +214,85 @@ describe('RaidIdAutoPaster', () => {
     expect(target.paste).not.toHaveBeenCalled()
   })
 
-  it('reuses a mouse-down clipboard read instead of reading again on click', async () => {
-    const target = makeTarget()
-    const paster = new RaidIdAutoPaster(() => 1000)
-    const read = vi.fn(async () => 'A1B2C3D4')
-    await paster.prepare({ senderId: 7, readClipboardText: read })
-
-    expect(await paster.tryPaste({ target, readClipboardText: read, senderId: 7 })).toBe('pasted')
-    expect(target.paste).toHaveBeenCalledTimes(1)
-    expect(read).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps the raw clipboard text from preparation for the insertText path', async () => {
-    const target = makeTarget()
-    const paster = new RaidIdAutoPaster(() => 1000)
-    const read = vi.fn(async () => ' A1B2C3D4\r\n')
-    await paster.prepare({ senderId: 7, readClipboardText: read })
-
-    expect(await paster.tryPaste({ target, readClipboardText: read, senderId: 7 })).toBe('pasted')
-    expect(target.paste).not.toHaveBeenCalled()
-    expect(target.insertText).toHaveBeenCalledWith('A1B2C3D4')
-    expect(read).toHaveBeenCalledTimes(1)
-  })
-
-  it('falls back to a fresh clipboard read when the preparation expired', async () => {
-    let now = 1000
+  it('reads the live clipboard atomically on every trigger so stale values are never reused', async () => {
+    let now = 10_000
     const target = makeTarget()
     const paster = new RaidIdAutoPaster(() => now)
-    const read = vi.fn(async () => 'A1B2C3D4')
-    await paster.prepare({ senderId: 7, readClipboardText: read })
+    let clip = 'A1B2C3D4'
+    const read = vi.fn(() => clip)
 
-    now += RAID_ID_PREPARE_TTL_MS + 1
-    expect(await paster.tryPaste({ target, readClipboardText: read, senderId: 7 })).toBe('pasted')
+    expect(await paster.tryPaste({ target, readClipboardText: read })).toBe('pasted')
+    expect(target.paste).toHaveBeenCalledTimes(1)
+
+    now += RAID_ID_PASTE_COOLDOWN_MS
+    clip = 'not-an-id'
+    expect(await paster.tryPaste({ target, readClipboardText: read })).toBe('invalid-clipboard')
     expect(read).toHaveBeenCalledTimes(2)
+    expect(target.paste).toHaveBeenCalledTimes(1)
   })
 
-  it('does not reuse a preparation from another WebContents', async () => {
+  it('normalizes whitespace-padded plain-text clipboards and falls back to native paste()', async () => {
     const target = makeTarget()
     const paster = new RaidIdAutoPaster(() => 1000)
-    await paster.prepare({ senderId: 7, readClipboardText: async () => 'A1B2C3D4' })
-    const freshRead = vi.fn(async () => ' E5F6A7B8 ')
+    const write = vi.fn()
 
-    expect(await paster.tryPaste({ target, readClipboardText: freshRead, senderId: 8 })).toBe('pasted')
-    expect(freshRead).toHaveBeenCalledTimes(1)
-    expect(target.insertText).toHaveBeenCalledWith('E5F6A7B8')
-    expect(target.paste).not.toHaveBeenCalled()
+    const result = await paster.tryPaste({
+      target,
+      readClipboardText: () => ' A1B2C3D4\r\n',
+      writeClipboardText: write,
+      canTrimClipboard: () => true,
+    })
+
+    expect(result).toBe('pasted')
+    expect(write).toHaveBeenCalledWith('A1B2C3D4')
+    expect(target.paste).toHaveBeenCalledTimes(1)
+    expect(target.insertText).not.toHaveBeenCalled()
   })
 
-  it('does not cache an invalid clipboard payload from mouse-down', async () => {
-    const target = makeTarget()
-    const paster = new RaidIdAutoPaster(() => 1000)
-    await paster.prepare({ senderId: 7, readClipboardText: async () => 'not-an-id' })
-    const freshRead = vi.fn(async () => 'A1B2C3D4')
+  it('falls back to insertText when clipboard carries non-text formats or write fails', async () => {
+    let now = 10_000
+    const target1 = makeTarget()
+    const paster = new RaidIdAutoPaster(() => now)
+    const write = vi.fn()
 
-    expect(await paster.tryPaste({ target, readClipboardText: freshRead, senderId: 7 })).toBe('pasted')
-    expect(freshRead).toHaveBeenCalledTimes(1)
+    expect(
+      await paster.tryPaste({
+        target: target1,
+        readClipboardText: () => ' A1B2C3D4 ',
+        writeClipboardText: write,
+        canTrimClipboard: () => false,
+      }),
+    ).toBe('pasted')
+    expect(write).not.toHaveBeenCalled()
+    expect(target1.paste).not.toHaveBeenCalled()
+    expect(target1.insertText).toHaveBeenCalledWith('A1B2C3D4')
+
+    now += RAID_ID_PASTE_COOLDOWN_MS
+    const target2 = makeTarget()
+    const throwingWrite = vi.fn(() => {
+      throw new Error('clipboard busy')
+    })
+    expect(
+      await paster.tryPaste({
+        target: target2,
+        readClipboardText: () => ' E5F6A7B8\n',
+        writeClipboardText: throwingWrite,
+        canTrimClipboard: () => true,
+      }),
+    ).toBe('pasted')
+    expect(throwingWrite).toHaveBeenCalledWith('E5F6A7B8')
+    expect(target2.paste).not.toHaveBeenCalled()
+    expect(target2.insertText).toHaveBeenCalledWith('E5F6A7B8')
+  })
+
+  it('deduplicates rapid focus/mousedown + click triggers within the cooldown window', async () => {
+    let now = 10_000
+    const target = makeTarget()
+    const paster = new RaidIdAutoPaster(() => now)
+
+    expect(await paster.tryPaste({ target, readClipboardText: () => 'A1B2C3D4' })).toBe('pasted')
+    now += 80
+    expect(await paster.tryPaste({ target, readClipboardText: () => 'A1B2C3D4' })).toBe('cooldown')
     expect(target.paste).toHaveBeenCalledTimes(1)
   })
 })

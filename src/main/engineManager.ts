@@ -152,6 +152,7 @@ export class EngineManager {
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
   private startPromise: Promise<EngineInfo> | null = null
+  private spawnedControlPort: number | null = null
   private stopping = false
   private unexpectedExitHandler:
     | ((details: { code: number | null; signal: string | null }) => void)
@@ -216,8 +217,10 @@ export class EngineManager {
     }
 
     const promise = this.loadCaFn(proxyPort, controlPort).then((bundle) => {
-      this.cachedCaBundle = { key, bundle }
-      this.info.caFingerprint256 = bundle.sha256
+      if (this.caFetchInFlight === entry && !this.stopping) {
+        this.cachedCaBundle = { key, bundle }
+        this.info.caFingerprint256 = bundle.sha256
+      }
       return bundle
     })
 
@@ -431,7 +434,7 @@ export class EngineManager {
           true,
         )
       } catch (err) {
-        if (err instanceof WatchStdinUnsupportedError) {
+        if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
           console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
           readyStatus = await this.spawnSidecarAndWait(
             bootstrap.binaryPath,
@@ -443,6 +446,11 @@ export class EngineManager {
         } else {
           throw err
         }
+      }
+
+      if (this.stopping) {
+        await this.stop()
+        throw new Error('Engine stopped during startup')
       }
 
       this.info = {
@@ -528,12 +536,18 @@ export class EngineManager {
       ? !(await this.isTcpPortOpenFn(controlPort))
       : true
 
+    if (this.stopping) {
+      throw new Error('Engine stopped before spawning sidecar')
+    }
+
+    this.spawnedControlPort = controlPort
     const child = this.spawnFn(binaryPath, args, {
       cwd: path.dirname(binaryPath),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     this.child = child
+    let startupSettled = false
     this.diagnosticsSink?.({
       category: 'engine',
       event: 'spawn-started',
@@ -561,9 +575,10 @@ export class EngineManager {
           stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
         },
       })
-      if (this.stopping || this.child !== child) return
+      if (this.stopping || this.child !== child || !startupSettled) return
       // Unexpected exit: drop the memoized start so recovery can respawn.
       this.child = null
+      this.spawnedControlPort = null
       this.startPromise = null
       this.info = {
         ...this.info,
@@ -593,6 +608,10 @@ export class EngineManager {
     let probeAttempts = 0
     let lastProbeError = ''
     while (Date.now() < deadline) {
+      if (this.stopping) {
+        await this.stop()
+        throw new Error('Engine stopped during startup probe')
+      }
       if (child.exitCode !== null) {
         await new Promise<void>((r) => setImmediate(r))
         const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
@@ -684,6 +703,7 @@ export class EngineManager {
         )
       }
     }
+    startupSettled = true
     return readyStatus
   }
 
@@ -692,6 +712,8 @@ export class EngineManager {
     this.cachedCaBundle = null
     this.caFetchInFlight = null
     this.startPromise = null
+    const quitControlPort = this.spawnedControlPort ?? this.info.controlPort
+    this.spawnedControlPort = null
     if (!this.child) {
       return
     }
@@ -704,7 +726,7 @@ export class EngineManager {
 
     // Best-effort control plane shutdown + stdin EOF signal
     try {
-      await fetch(`http://127.0.0.1:${this.info.controlPort}/api/app/quit`, {
+      await fetch(`http://127.0.0.1:${quitControlPort}/api/app/quit`, {
         method: 'POST',
         signal: AbortSignal.timeout(800),
       })

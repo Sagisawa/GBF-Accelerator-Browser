@@ -187,6 +187,10 @@ export function quarantineCorruptFile(filePath: string): string | null {
   }
 }
 
+export function isPlainJsonObject(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw)
+}
+
 /**
  * Reads and parses a JSON file without ever trading the original file for defaults.
  * Corrupt payloads are renamed to `<name>.corrupt-<timestamp>` before the caller

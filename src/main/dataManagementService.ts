@@ -288,7 +288,8 @@ export class DataManagementService {
         })
         if (resp.ok) {
           const data = (await resp.json()) as unknown
-          const sanitized = sanitizeEnginePolicy(data)
+          const rawConfig = isPlainObject(data) && isPlainObject(data.config) ? data.config : data
+          const sanitized = sanitizeEnginePolicy(rawConfig)
           if (sanitized) return sanitized
         }
       } catch {
@@ -303,13 +304,13 @@ export class DataManagementService {
     const info = this.deps.engineManager.getInfo()
     if (info.mode !== 'unavailable' && info.controlPort > 0) {
       try {
-        await this.fetchFn(`http://127.0.0.1:${info.controlPort}/api/config`, {
+        const resp = await this.fetchFn(`http://127.0.0.1:${info.controlPort}/api/config/apply`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(policy),
           signal: AbortSignal.timeout(2000),
         })
-        return
+        if (resp.ok) return
       } catch {
         // Fall back to updating local engine config file
       }

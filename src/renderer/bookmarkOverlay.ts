@@ -211,7 +211,7 @@ const anchorMetaMap = new WeakMap<HTMLAnchorElement, AnchorRenderMeta>()
 
 function makeSlotList(items: readonly IndexedBookmark[]): Array<IndexedBookmark | null> {
   if (items.length === 0) return []
-  const maxIdx = Math.max(30, Math.min(100, ...items.map((entry) => entry.item.index)))
+  const maxIdx = Math.max(30, Math.min(100, Math.max(...items.map((entry) => entry.item.index))))
   const slots: Array<IndexedBookmark | null> = new Array(maxIdx).fill(null)
   for (const entry of items) {
     const slotIdx = Math.max(0, Math.min(maxIdx - 1, (entry.item.index | 0) - 1))

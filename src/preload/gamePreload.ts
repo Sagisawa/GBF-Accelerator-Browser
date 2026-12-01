@@ -16,10 +16,14 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return
   }
   const isTargetDomain =
-    host.endsWith('granbluefantasy.jp') ||
-    host.endsWith('granbluefantasy.com') ||
-    host.endsWith('mbga.jp') ||
-    host.endsWith('mobage.jp')
+    host === 'granbluefantasy.jp' ||
+    host.endsWith('.granbluefantasy.jp') ||
+    host === 'granbluefantasy.com' ||
+    host.endsWith('.granbluefantasy.com') ||
+    host === 'mbga.jp' ||
+    host.endsWith('.mbga.jp') ||
+    host === 'mobage.jp' ||
+    host.endsWith('.mobage.jp')
   if (!isTargetDomain) {
     return
   }
@@ -30,6 +34,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   let scheduledTimerId: number | null = null
   let observersSettled = false
   let headObserverSettled = false
+  let bootstrapObserverSettled = false
   let bodyObserverAttached = false
   let headObserver: MutationObserver | null = null
   let bootstrapObserver: MutationObserver | null = null
@@ -242,12 +247,15 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   }
 
   function ensureBootstrapObserver(): void {
-    if (bootstrapObserver || !document.documentElement) return
+    if (bootstrapObserverSettled || bootstrapObserver || !document.documentElement) return
     const container =
       document.getElementById('mobage-game-container') ??
       document.getElementById('gree-game-container')
     const submenu = document.getElementById('submenu')
-    if (container && submenu) return
+    if (container && submenu) {
+      bootstrapObserverSettled = true
+      return
+    }
     bootstrapObserver = new MutationObserver(() => scheduleSync())
     bootstrapObserver.observe(document.documentElement, { childList: true, subtree: true })
   }
@@ -304,6 +312,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
     if (container && submenu) {
       disconnectHeadObserver()
+      bootstrapObserverSettled = true
       observersSettled = Boolean(bodyObserverAttached && wrapper)
       if (bootstrapObserver) {
         bootstrapObserver.disconnect()
@@ -377,6 +386,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     emitIfChanged()
     runSettleChecks()
     window.setTimeout(() => {
+      bootstrapObserverSettled = true
       if (bootstrapObserver) {
         bootstrapObserver.disconnect()
         bootstrapObserver = null
@@ -434,7 +444,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   }
 
   function onMouseMove(event: MouseEvent): void {
-    if (!tracking) return
+    if (!event.isTrusted || !tracking) return
     if ((event.buttons & 2) === 0) {
       cleanupDragListeners()
       ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'up')
@@ -450,7 +460,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   }
 
   function onMouseUp(event: MouseEvent): void {
-    if (!tracking) return
+    if (!event.isTrusted || !tracking) return
     if (event.button === 2 || (event.buttons & 2) === 0) {
       if (pendingMoveTimer) {
         flushPendingMove()
@@ -469,6 +479,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   window.addEventListener(
     'mousedown',
     (event: MouseEvent) => {
+      if (!event.isTrusted) return
       if (event.button === 3 || event.button === 4) {
         ipcRenderer.send('bookmark:mouseInput', {
           button: event.button,
@@ -503,10 +514,10 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return
   }
 
-  const RAID_ID_PREPARE_CHANNEL = 'game:raidIdInputPrepare'
   const RAID_ID_CLICK_CHANNEL = 'game:raidIdInputClicked'
   const RAID_ID_HASH_PREFIX = '#quest/assist_entry_id'
   const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'tel'])
+  const MOUSEDOWN_FOCUS_WINDOW_MS = 150
 
   function isEmptyRaidIdInput(target: EventTarget | null): target is HTMLInputElement {
     if (!(target instanceof HTMLInputElement)) return false
@@ -518,14 +529,68 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return window.location.hash.startsWith(RAID_ID_HASH_PREFIX)
   }
 
-  // Start the async clipboard read on mouse-down so it overlaps the rest of the click.
+  let pendingMouseDownInput: HTMLInputElement | null = null
+  let pendingMouseDownAt = 0
+  let sentForCurrentMouseDown = false
+
+  function sendIfReady(target: EventTarget | null): boolean {
+    if (!isRaidIdPage() || !isEmptyRaidIdInput(target)) return false
+    if (document.activeElement !== target) return false
+    sentForCurrentMouseDown = true
+    pendingMouseDownInput = null
+    ipcRenderer.send(RAID_ID_CLICK_CHANNEL)
+    return true
+  }
+
+  // Trigger as early as mouse-down once the empty raid input receives focus,
+  // shaving 60-120ms off mouse press-to-release while still gating on trusted hardware input.
   window.addEventListener(
     'mousedown',
     (event: MouseEvent) => {
       if (!event.isTrusted || event.button !== 0) return
       if (!isRaidIdPage()) return
-      if (!isEmptyRaidIdInput(event.target)) return
-      ipcRenderer.send(RAID_ID_PREPARE_CHANNEL)
+      if (!isEmptyRaidIdInput(event.target)) {
+        pendingMouseDownInput = null
+        sentForCurrentMouseDown = false
+        return
+      }
+      const target = event.target
+      pendingMouseDownInput = target
+      pendingMouseDownAt = Date.now()
+      sentForCurrentMouseDown = false
+      if (document.activeElement === target) {
+        queueMicrotask(() => {
+          if (!sentForCurrentMouseDown && pendingMouseDownInput === target) {
+            sendIfReady(target)
+          }
+        })
+      }
+    },
+    { capture: true, passive: true },
+  )
+
+  window.addEventListener(
+    'focus',
+    (event: FocusEvent) => {
+      if (sentForCurrentMouseDown) return
+      const target = event.target
+      if (!target || target !== pendingMouseDownInput) return
+      if (Date.now() - pendingMouseDownAt > MOUSEDOWN_FOCUS_WINDOW_MS) {
+        pendingMouseDownInput = null
+        return
+      }
+      sendIfReady(target)
+    },
+    { capture: true, passive: true },
+  )
+
+  window.addEventListener(
+    'mouseup',
+    () => {
+      // Clear pending focus arming after button release; click fallback handles any late focus.
+      if (sentForCurrentMouseDown) {
+        pendingMouseDownInput = null
+      }
     },
     { capture: true, passive: true },
   )
@@ -533,13 +598,13 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   window.addEventListener(
     'click',
     (event: MouseEvent) => {
+      const alreadySent = sentForCurrentMouseDown
+      sentForCurrentMouseDown = false
+      pendingMouseDownInput = null
+      if (alreadySent) return
       // Hardware input only: scripted/synthetic clicks are ignored.
       if (!event.isTrusted || event.button !== 0) return
-      if (!isRaidIdPage()) return
-      const target = event.target
-      if (!isEmptyRaidIdInput(target)) return
-      if (document.activeElement !== target) return
-      ipcRenderer.send(RAID_ID_CLICK_CHANNEL)
+      sendIfReady(event.target)
     },
     { capture: true, passive: true },
   )

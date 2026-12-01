@@ -423,8 +423,8 @@ onBeforeUnmount(() => {
         >
           <Loader2 class="w-5 h-5 text-sys-blue animate-spin" />
         </div>
-        <div class="text-[13px] font-medium text-sys-text">{{ t('startup.title') }}</div>
-        <div class="text-[11px] text-sys-textSecondary leading-relaxed">
+        <div class="text-[13px] font-medium text-label-primary">{{ t('startup.title') }}</div>
+        <div class="text-[11px] text-label-secondary leading-relaxed">
           {{ t('startup.hint') }}
         </div>
       </div>

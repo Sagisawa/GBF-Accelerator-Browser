@@ -16,6 +16,7 @@ import {
 import { normalizeAppLanguage, translate } from '@shared/i18n'
 import {
   AtomicJsonWriter,
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -160,7 +161,7 @@ export class AppSettingsManager {
   }
 
   private loadInitialSettings(): AppSettings {
-    const result = readJsonFileWithQuarantine(this.settingsPath)
+    const result = readJsonFileWithQuarantine(this.settingsPath, { isValid: isPlainJsonObject })
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {

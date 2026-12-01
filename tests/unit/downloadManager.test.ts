@@ -226,5 +226,6 @@ describe('download helpers and DownloadManager', () => {
     mgr.dispose()
     expect(item2.cancelled).toBe(true)
     expect(mgr.getDownloads()).toEqual([])
+    expect(ses.listenerCount('will-download')).toBe(0)
   })
 })

@@ -85,6 +85,7 @@ const runtimes = new Map<string, ProfileRuntime>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
+let shutdownPromise: Promise<void> | null = null
 let bootstrapCompleted = false
 let isRestarting = false
 let engineFallbackDialogOpen = false
@@ -260,7 +261,10 @@ function resolveRuntimeBySender(sender: WebContents): ProfileRuntime | null {
   return getPrimaryRuntime()
 }
 
-async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime | null> {
+async function launchProfileRuntime(
+  profileId: string,
+  options?: { skipSecondaryDock?: boolean },
+): Promise<ProfileRuntime | null> {
   if (!engineManager || !appSettingsManager || !profileManager || !bookmarkManager || !gestureManager) {
     return null
   }
@@ -351,7 +355,7 @@ async function launchProfileRuntime(profileId: string): Promise<ProfileRuntime |
     throw err
   }
 
-  if (primaryProfileId !== runtime.profileId) {
+  if (primaryProfileId !== runtime.profileId && !options?.skipSecondaryDock) {
     registerSecondaryWindowDock(runtime)
   }
 
@@ -464,6 +468,13 @@ async function switchProfile(
     return { ok: false, error: 'ProfileManager unavailable' }
   }
   const lang = appSettingsManager?.getSettings().language ?? 'zh'
+  if (switchingProfile) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: translate(lang, 'accounts.errTargetLaunchFailed'),
+    }
+  }
   const target = profileManager.getProfile(profileId)
   if (!target) {
     return {
@@ -496,7 +507,7 @@ async function switchProfile(
   const wasPrimary = Boolean(current && primaryProfileId === current.profileId)
   switchingProfile = true
   try {
-    const nextRuntime = await launchProfileRuntime(profileId)
+    const nextRuntime = await launchProfileRuntime(profileId, { skipSecondaryDock: wasPrimary })
     if (!nextRuntime) {
       return {
         ok: false,
@@ -976,43 +987,50 @@ async function restartApplication(): Promise<void> {
 }
 
 async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void> {
+  if (shutdownPromise) {
+    return shutdownPromise
+  }
   if (isQuitting) return
   isQuitting = true
 
-  appSettingsManager?.dispose()
-  appSettingsManager = null
+  shutdownPromise = (async () => {
+    appSettingsManager?.dispose()
+    appSettingsManager = null
 
-  ipcBridge?.dispose()
-  ipcBridge = null
+    ipcBridge?.dispose()
+    ipcBridge = null
 
-  const activeRuntimes = Array.from(runtimes.values())
-  runtimes.clear()
-  primaryProfileId = null
-  for (const runtime of activeRuntimes) {
-    await runtime.dispose().catch(() => {})
-  }
+    const activeRuntimes = Array.from(runtimes.values())
+    runtimes.clear()
+    primaryProfileId = null
+    for (const runtime of activeRuntimes) {
+      await runtime.dispose().catch(() => {})
+    }
 
-  bookmarkManager?.dispose()
-  bookmarkManager = null
-  gestureManager?.dispose()
-  gestureManager = null
-  tarouNotificationOverlay?.dispose()
-  tarouNotificationOverlay = null
-  updateDialogWindow?.dispose()
-  updateDialogWindow = null
-  if (!options?.keepUpdaterAlive) {
-    updaterManager?.dispose()
-    updaterManager = null
-  }
-  backgroundPowerBlocker?.dispose()
-  backgroundPowerBlocker = null
-  diagnostics.dispose()
+    bookmarkManager?.dispose()
+    bookmarkManager = null
+    gestureManager?.dispose()
+    gestureManager = null
+    tarouNotificationOverlay?.dispose()
+    tarouNotificationOverlay = null
+    updateDialogWindow?.dispose()
+    updateDialogWindow = null
+    if (!options?.keepUpdaterAlive) {
+      updaterManager?.dispose()
+      updaterManager = null
+    }
+    backgroundPowerBlocker?.dispose()
+    backgroundPowerBlocker = null
+    diagnostics.dispose()
 
-  if (engineManager) {
-    await engineManager.stop()
-    engineManager = null
-  }
-  managedProxyManager = null
+    if (engineManager) {
+      await engineManager.stop()
+      engineManager = null
+    }
+    managedProxyManager = null
+  })()
+
+  return shutdownPromise
 }
 
 if (gotLock) {

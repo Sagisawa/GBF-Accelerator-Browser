@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
@@ -269,17 +270,20 @@ export async function discoverTarouSourceDirAsync(options: {
 export function cleanStagedDirectorySafely(stagedDir: string): void {
   if (!fs.existsSync(stagedDir)) return
   const stagedAssets = path.join(stagedDir, 'assets')
+  let stat: fs.Stats | null = null
   try {
-    const stat = fs.lstatSync(stagedAssets)
-    if (stat.isSymbolicLink() || stat.isDirectory()) {
-      try {
-        fs.rmdirSync(stagedAssets)
-      } catch {
-        fs.unlinkSync(stagedAssets)
-      }
+    stat = fs.lstatSync(stagedAssets)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+      throw err
     }
-  } catch {
-    // assets entry absent
+  }
+  if (stat && (stat.isSymbolicLink() || stat.isDirectory())) {
+    try {
+      fs.rmdirSync(stagedAssets)
+    } catch {
+      fs.unlinkSync(stagedAssets)
+    }
   }
   fs.rmSync(stagedDir, { recursive: true, force: true })
 }
@@ -804,7 +808,7 @@ export function stageTarouExtension(options: {
   fs.mkdirSync(options.stagedDir, { recursive: true })
 
   // Junction assets/ without copying thousands of files or modifying sourceDir
-  const srcAssets = path.join(options.sourceDir, 'assets')
+  const srcAssets = path.resolve(options.sourceDir, 'assets')
   const dstAssets = path.join(options.stagedDir, 'assets')
   if (fs.existsSync(srcAssets)) {
     fs.symlinkSync(srcAssets, dstAssets, process.platform === 'win32' ? 'junction' : 'dir')
@@ -935,6 +939,7 @@ export class TarouExtensionHost {
     error: null,
   }
   private onStatusChange?: (status: TarouHostStatus) => void
+  private reloadChain: Promise<TarouHostStatus> = Promise.resolve({ ...this.status })
 
   constructor(options: {
     userDataDir: string
@@ -1102,7 +1107,13 @@ export class TarouExtensionHost {
     this.bridge.setExtensionMeta(null)
   }
 
-  private async loadOrReload(initialGameTabId: number): Promise<TarouHostStatus> {
+  private loadOrReload(initialGameTabId: number): Promise<TarouHostStatus> {
+    const run = this.reloadChain.then(() => this.loadOrReloadSerialized(initialGameTabId))
+    this.reloadChain = run.catch(() => this.getStatus())
+    return run
+  }
+
+  private async loadOrReloadSerialized(initialGameTabId: number): Promise<TarouHostStatus> {
     this.clearPendingTimers()
     if (!this.gameSession) {
       return this.getStatus()
@@ -1300,7 +1311,9 @@ export class TarouExtensionHost {
   }
 
   private loadConfig(): void {
-    const result = readJsonFileWithQuarantine<Partial<PersistedHostConfig>>(this.configPath)
+    const result = readJsonFileWithQuarantine<Partial<PersistedHostConfig>>(this.configPath, {
+      isValid: isPlainJsonObject,
+    })
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
       return

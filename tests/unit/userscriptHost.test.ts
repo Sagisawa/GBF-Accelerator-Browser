@@ -4,6 +4,8 @@ import path from 'node:path'
 import type { Extension, Session } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  isBlockedRemoteHostname,
+  MAX_RELAY_RESPONSE_BYTES,
   parseUserscriptMetadata,
   resolveUserscriptGbfScope,
   sanitizeUserscriptSourceUrl,
@@ -334,5 +336,92 @@ GM_setValue('hello', 'world');`
 
     host.dispose()
     expect(host.getRelayInfo().port).toBe(0)
+  })
+
+  it('blocks IPv6-mapped loopback, trailing-dot localhost, private/metadata IPs, redirects, path traversal, and oversized relay payloads', async () => {
+    expect(isBlockedRemoteHostname('localhost.')).toBe(true)
+    expect(isBlockedRemoteHostname('[::ffff:127.0.0.1]')).toBe(true)
+    expect(isBlockedRemoteHostname('[::ffff:7f00:1]')).toBe(true)
+    expect(isBlockedRemoteHostname('[0:0:0:0:0:0:0:1]')).toBe(true)
+    expect(isBlockedRemoteHostname('169.254.169.254')).toBe(true)
+    expect(isBlockedRemoteHostname('10.0.0.1')).toBe(true)
+    expect(isBlockedRemoteHostname('192.168.1.1')).toBe(true)
+    expect(isBlockedRemoteHostname('blhx.danmu9.com')).toBe(false)
+
+    expect(sanitizeUserscriptSourceUrl('https://[::ffff:127.0.0.1]/a.user.js')).toBeNull()
+    expect(sanitizeUserscriptSourceUrl('https://localhost./a.user.js')).toBeNull()
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-sec-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+    const outsideVictim = path.join(tmp, 'victim.user.js')
+    fs.writeFileSync(outsideVictim, 'keep-me', 'utf8')
+
+    const scriptFile = path.join(tmp, 'relay.user.js')
+    fs.writeFileSync(
+      scriptFile,
+      `// ==UserScript==\n// @name SecTest\n// @match https://game.granbluefantasy.jp/*\n// ==/UserScript==`,
+      'utf8',
+    )
+
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url.includes('redirect-local')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://127.0.0.1:8125/api/status' },
+        })
+      }
+      if (url.includes('too-big')) {
+        return new Response('ok', {
+          status: 200,
+          headers: { 'content-length': String(MAX_RELAY_RESPONSE_BYTES + 1) },
+        })
+      }
+      return new Response('ok', { status: 200 })
+    })
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir, fetchFn })
+    await host.init(session)
+    await host.importFile(scriptFile)
+    await host.setMasterEnabled(true)
+
+    const badRemove = await host.removeScript('../victim')
+    expect(badRemove.ok).toBe(false)
+    expect(fs.readFileSync(outsideVictim, 'utf8')).toBe('keep-me')
+
+    const { port, token } = host.getRelayInfo()
+    for (const badUrl of [
+      'http://[::ffff:127.0.0.1]:8125/api/status',
+      'http://localhost.:8125/api/status',
+      'http://169.254.169.254/latest/meta-data/',
+    ]) {
+      const resp = await fetch(`http://127.0.0.1:${port}/fetch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-userscript-token': token },
+        body: JSON.stringify({ url: badUrl }),
+      })
+      expect(resp.status).toBe(403)
+    }
+
+    const redirectResp = await fetch(`http://127.0.0.1:${port}/fetch`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-userscript-token': token },
+      body: JSON.stringify({ url: 'https://example.com/redirect-local' }),
+    })
+    const redirectJson = (await redirectResp.json()) as { ok: boolean; error?: string }
+    expect(redirectJson.ok).toBe(false)
+    expect(redirectJson.error).toContain('Blocked redirect target')
+
+    const bigResp = await fetch(`http://127.0.0.1:${port}/fetch`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-userscript-token': token },
+      body: JSON.stringify({ url: 'https://example.com/too-big' }),
+    })
+    const bigJson = (await bigResp.json()) as { ok: boolean; error?: string }
+    expect(bigJson.ok).toBe(false)
+    expect(bigJson.error).toContain('exceeds maximum size')
+
+    host.dispose()
   })
 })

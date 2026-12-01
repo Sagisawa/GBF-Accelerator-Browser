@@ -276,4 +276,37 @@ describe('cacheDiscovery', () => {
     expect(discovered.cacheDir).toBe(underscoreCache)
     expect(discovered.cacheSource).toBe('heuristic-scan')
   })
+
+  it('ignores null or non-object sibling config.json without crashing', async () => {
+    clearCacheDiscoveryCache()
+    const root = makeTempDir('gbf-null-cfg-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', 'Chrome.exe')
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub-chrome')
+    fs.writeFileSync(path.join(path.dirname(binPath), 'config.json'), 'null', 'utf8')
+
+    const syncRes = discoverEngineBootstrapConfig({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+      skipHeuristicScan: true,
+    })
+    expect(syncRes.cacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
+    expect(syncRes.upstreamProxy).toBe('auto')
+
+    const asyncRes = await discoverEngineBootstrapConfigAsync({
+      userDataDir,
+      appRootDir,
+      platform: 'win32',
+      env: {},
+      drives: [],
+      skipHeuristicScan: true,
+    })
+    expect(asyncRes.cacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
+    expect(asyncRes.upstreamProxy).toBe('auto')
+  })
 })

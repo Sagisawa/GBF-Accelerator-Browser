@@ -3,7 +3,8 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const SCRIPT_PATH = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(SCRIPT_PATH)
 const ROOT_DIR = path.resolve(__dirname, '..')
 const SRC_PATH = path.join(ROOT_DIR, 'native', 'mac_clip.mm')
 const OUT_DIR = path.join(ROOT_DIR, 'resources', 'native')
@@ -21,8 +22,9 @@ if (!fs.existsSync(SRC_PATH)) {
 const force = process.argv.includes('--force')
 if (!force && fs.existsSync(OUT_PATH)) {
   const srcStat = fs.statSync(SRC_PATH)
+  const scriptStat = fs.statSync(SCRIPT_PATH)
   const outStat = fs.statSync(OUT_PATH)
-  if (outStat.mtimeMs >= srcStat.mtimeMs) {
+  if (outStat.mtimeMs >= Math.max(srcStat.mtimeMs, scriptStat.mtimeMs)) {
     process.exit(0)
   }
 }
@@ -35,6 +37,7 @@ execFileSync(
     '-fPIC',
     '-fobjc-arc',
     '-O2',
+    '-mmacosx-version-min=12.0',
     '-arch',
     'arm64',
     '-arch',

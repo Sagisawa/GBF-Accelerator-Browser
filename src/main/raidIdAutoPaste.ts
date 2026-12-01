@@ -18,18 +18,10 @@ const RAID_ID_RE = /^[0-9A-Za-z]{8}$/
 
 const MAX_CLIPBOARD_LENGTH = 1000
 
-/** A mouse-down preparation is reused only for clicks inside this window. */
-export const RAID_ID_PREPARE_TTL_MS = 1500
-
-interface PreparedClipboard {
-  text: string
-  at: number
-}
-
 /** Route that hosts the "参戦ID入力" form. */
 const RAID_ID_INPUT_HASH_PREFIX = '#quest/assist_entry_id'
 
-/** Ignore repeated clicks inside this window (ms) to avoid double paste. */
+/** Ignore repeated triggers (e.g. mousedown/focus + click) inside this window (ms). */
 export const RAID_ID_PASTE_COOLDOWN_MS = 400
 
 export type RaidIdPasteResult =
@@ -72,41 +64,19 @@ export function extractRaidIdFromClipboard(text: unknown): string | null {
 export class RaidIdAutoPaster {
   private lastPasteAt = 0
   private inFlight = false
-  private readonly prepared = new Map<number, PreparedClipboard>()
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  /**
-   * Called on a trusted mouse-down, before the click, so the async clipboard read
-   * no longer sits on the critical path when the user releases the button.
-   */
-  async prepare(params: {
-    senderId: number
-    readClipboardText: () => string | Promise<string>
-  }): Promise<void> {
-    const { senderId, readClipboardText } = params
-    const startedAt = this.now()
-    for (const [id, entry] of this.prepared) {
-      if (startedAt - entry.at > RAID_ID_PREPARE_TTL_MS) this.prepared.delete(id)
-    }
-    try {
-      const raw = await readClipboardText()
-      if (extractRaidIdFromClipboard(raw)) {
-        this.prepared.set(senderId, { text: raw, at: startedAt })
-      }
-    } catch {
-      // Clipboard unavailable; the click handler will fall back to a fresh read.
-    }
-  }
-
   async tryPaste(params: {
     target: RaidIdPasteTarget
-    /** Electron's clipboard read is asynchronous; sync readers are accepted too (tests). */
+    /** Reads the live OS clipboard text atomically right before validation & paste. */
     readClipboardText: () => string | Promise<string>
-    /** WebContents id used to consume a mouse-down preparation, when available. */
-    senderId?: number
+    /** Optional writer used to trim surrounding whitespace on plain-text clipboards before native paste(). */
+    writeClipboardText?: (text: string) => Promise<void> | void
+    /** Optional check ensuring trimming will not clobber non-text clipboard formats (e.g. images). */
+    canTrimClipboard?: () => Promise<boolean> | boolean
   }): Promise<RaidIdPasteResult> {
-    const { target, readClipboardText, senderId } = params
+    const { target, readClipboardText, writeClipboardText, canTrimClipboard } = params
     if (target.isDestroyed()) return 'destroyed'
     if (!isRaidIdInputPageUrl(target.getURL())) return 'not-raid-page'
 
@@ -117,18 +87,11 @@ export class RaidIdAutoPaster {
     this.inFlight = true
     try {
       let raw: unknown
-      const cached = senderId === undefined ? undefined : this.prepared.get(senderId)
-      if (cached && this.now() - cached.at <= RAID_ID_PREPARE_TTL_MS) {
-        raw = cached.text
-      } else {
-        if (senderId !== undefined) this.prepared.delete(senderId)
-        try {
-          raw = await readClipboardText()
-        } catch {
-          return 'invalid-clipboard'
-        }
+      try {
+        raw = await readClipboardText()
+      } catch {
+        return 'invalid-clipboard'
       }
-      if (senderId !== undefined) this.prepared.delete(senderId)
       const raidId = extractRaidIdFromClipboard(raw)
       if (!raidId) return 'invalid-clipboard'
 
@@ -140,8 +103,23 @@ export class RaidIdAutoPaster {
       if (raw === raidId) {
         // Clean clipboard: use the exact same native command as the context-menu "Paste".
         target.paste()
+        return 'pasted'
+      }
+
+      // Clipboard carries surrounding whitespace/newlines: normalize plain text and prefer native paste().
+      let trimmedIntoClipboard = false
+      if (writeClipboardText && (!canTrimClipboard || (await canTrimClipboard()))) {
+        try {
+          await writeClipboardText(raidId)
+          trimmedIntoClipboard = true
+        } catch {
+          trimmedIntoClipboard = false
+        }
+      }
+
+      if (trimmedIntoClipboard) {
+        target.paste()
       } else {
-        // Clipboard carries surrounding whitespace/newlines: insert only the validated ID.
         try {
           await target.insertText(raidId)
         } catch {

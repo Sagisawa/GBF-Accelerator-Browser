@@ -1182,16 +1182,6 @@ export class IpcBridge {
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     })
-    ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_PREPARE, (event) => {
-      if (!this.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
-      if (!this.isRaidIdGameSender(event.sender)) return
-      void this.raidIdAutoPaster
-        .prepare({
-          senderId: event.sender.id,
-          readClipboardText: () => clipboard.readText(),
-        })
-        .catch(() => {})
-    })
     ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
       if (!this.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
       if (!this.isRaidIdGameSender(event.sender)) return
@@ -1200,7 +1190,14 @@ export class IpcBridge {
         .tryPaste({
           target: event.sender,
           readClipboardText: () => clipboard.readText(),
-          senderId: event.sender.id,
+          writeClipboardText: (text) => clipboard.writeText(text),
+          canTrimClipboard: async () => {
+            const items = await clipboard.read()
+            return (
+              items.length > 0 &&
+              items.every((item) => item.types.every((fmt) => fmt.toLowerCase().startsWith('text/')))
+            )
+          },
         })
         .catch(() => {})
     })

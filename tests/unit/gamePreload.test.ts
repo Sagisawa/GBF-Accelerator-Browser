@@ -290,4 +290,106 @@ describe('gamePreload', () => {
     expect(sentMessages).toHaveLength(3)
     expect((sentMessages[2].payload as { hasModalOverlay: boolean }).hasModalOverlay).toBe(true)
   })
+
+  it('does not resurrect bootstrap subtree observer after the 3s load timeout on non-game pages', async () => {
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: vi.fn(),
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const mutationRecords: MockObserverRecord[] = []
+    const winListeners = new Map<string, EventListener[]>()
+    const scheduledTimeouts: Array<{ delay: number; cb: () => void }> = []
+
+    const docEl = { tagName: 'HTML', parentElement: null }
+    const bodyEl = { tagName: 'BODY', parentElement: docEl, children: [] }
+    const headEl = { tagName: 'HEAD', parentElement: docEl }
+
+    const mockDocument = {
+      hidden: false,
+      head: headEl,
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'connect.mobage.jp', protocol: 'https:', hash: '' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn((cb: () => void, delay = 0) => {
+        scheduledTimeouts.push({ delay, cb })
+        return scheduledTimeouts.length
+      }),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      private record: MockObserverRecord
+      constructor(cb: MutationCallback) {
+        this.record = { target: null, options: undefined, callback: cb, disconnected: false }
+        mutationRecords.push(this.record)
+      }
+      observe(target: unknown, options?: MutationObserverInit) {
+        this.record.target = target
+        this.record.options = options
+      }
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    // Initial bootstrap subtree observer is active before load settles
+    expect(mutationRecords.some((r) => r.target === docEl && r.options?.subtree === true && !r.disconnected)).toBe(true)
+
+    for (const cb of winListeners.get('load') ?? []) {
+      cb({} as Event)
+    }
+
+    const timeout3s = scheduledTimeouts.find((t) => t.delay === 3000)
+    expect(timeout3s).toBeDefined()
+    timeout3s!.cb()
+
+    while (rafQueue.length > 0) {
+      rafQueue.shift()!(16)
+    }
+
+    // Trigger resize after 3s timeout: subtree bootstrap observer must stay permanently disconnected
+    for (const cb of winListeners.get('resize') ?? []) {
+      cb({} as Event)
+    }
+    while (rafQueue.length > 0) {
+      rafQueue.shift()!(32)
+    }
+
+    const subtreeObservers = mutationRecords.filter((r) => r.target === docEl && r.options?.subtree === true)
+    expect(subtreeObservers.length).toBeGreaterThanOrEqual(1)
+    expect(subtreeObservers.every((r) => r.disconnected)).toBe(true)
+  })
 })

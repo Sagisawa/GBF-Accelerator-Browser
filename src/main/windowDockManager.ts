@@ -1,5 +1,6 @@
 import path from 'node:path'
 import {
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
@@ -285,7 +286,7 @@ export class WindowDockManager {
   }
 
   private loadState(): DockState {
-    const result = readJsonFileWithQuarantine(this.dockStatePath)
+    const result = readJsonFileWithQuarantine(this.dockStatePath, { isValid: isPlainJsonObject })
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {

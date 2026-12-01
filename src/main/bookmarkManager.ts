@@ -22,6 +22,7 @@ import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
 import {
   AtomicJsonWriter,
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -124,7 +125,7 @@ export class BookmarkManager {
 
   private loadState(): BookmarkState {
     const language = this.getLanguage()
-    const result = readJsonFileWithQuarantine(this.storePath)
+    const result = readJsonFileWithQuarantine(this.storePath, { isValid: isPlainJsonObject })
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {

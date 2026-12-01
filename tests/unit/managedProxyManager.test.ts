@@ -286,4 +286,23 @@ describe('ManagedProxyManager storage recovery', () => {
     }
     expect(rewritten.followSystemProxy).toBe(true)
   })
+
+  it('quarantines a null JSON managed-proxy.json without crashing startup', () => {
+    const dir = makeTempDir()
+    const stateDir = path.join(dir, 'engine')
+    fs.mkdirSync(stateDir, { recursive: true })
+    const statePath = path.join(stateDir, 'managed-proxy.json')
+    fs.writeFileSync(statePath, 'null', 'utf8')
+
+    const reports: CorruptJsonFileReport[] = []
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo(),
+      onCorruptStorage: (report) => reports.push(report),
+    })
+
+    expect(reports).toHaveLength(1)
+    expect(reports[0].reason).toBe('invalid-shape')
+    expect(mgr.getState().followSystemProxy).toBe(true)
+  })
 })

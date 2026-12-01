@@ -3,6 +3,42 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
+const PRELOAD_ENTRY_NAMES = [
+  'shellPreload',
+  'gamePreload',
+  'diagnosticsPreload',
+  'gestureOverlayPreload',
+  'bookmarkOverlayPreload',
+  'floatingBallOverlayPreload',
+  'tarouNotificationPreload',
+  'tabOverflowMenuPreload',
+  'updateDialogPreload',
+] as const
+
+const EXPECTED_PRELOAD_FILES = new Set(PRELOAD_ENTRY_NAMES.map((name) => `${name}.js`))
+
+function assertSingleFilePreloadsPlugin() {
+  return {
+    name: 'assert-single-file-preloads',
+    generateBundle(_options: unknown, bundle: Record<string, { type: string; fileName: string; code?: string; imports?: string[] }>) {
+      for (const [fileName, output] of Object.entries(bundle)) {
+        if (output.type !== 'chunk') continue
+        if (!EXPECTED_PRELOAD_FILES.has(fileName)) {
+          throw new Error(
+            `[preload-guard] Unexpected shared chunk "${fileName}" in out/preload/. Sandboxed preloads must stay single-file.`,
+          )
+        }
+        const relImports = (output.imports ?? []).filter((imp) => imp.startsWith('.') || imp.includes('chunks/'))
+        if (relImports.length > 0 || (output.code && /\brequire\(\s*['"]\.\.?\//.test(output.code))) {
+          throw new Error(
+            `[preload-guard] "${fileName}" imports relative chunk(s) (${relImports.join(', ') || 'relative require'}), which fails under sandbox: true.`,
+          )
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -14,20 +50,12 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), assertSingleFilePreloadsPlugin()],
     build: {
       rollupOptions: {
-        input: {
-          shellPreload: resolve(__dirname, 'src/preload/shellPreload.ts'),
-          gamePreload: resolve(__dirname, 'src/preload/gamePreload.ts'),
-          diagnosticsPreload: resolve(__dirname, 'src/preload/diagnosticsPreload.ts'),
-          gestureOverlayPreload: resolve(__dirname, 'src/preload/gestureOverlayPreload.ts'),
-          bookmarkOverlayPreload: resolve(__dirname, 'src/preload/bookmarkOverlayPreload.ts'),
-          floatingBallOverlayPreload: resolve(__dirname, 'src/preload/floatingBallOverlayPreload.ts'),
-          tarouNotificationPreload: resolve(__dirname, 'src/preload/tarouNotificationPreload.ts'),
-          tabOverflowMenuPreload: resolve(__dirname, 'src/preload/tabOverflowMenuPreload.ts'),
-          updateDialogPreload: resolve(__dirname, 'src/preload/updateDialogPreload.ts'),
-        },
+        input: Object.fromEntries(
+          PRELOAD_ENTRY_NAMES.map((name) => [name, resolve(__dirname, `src/preload/${name}.ts`)]),
+        ),
       },
     },
     resolve: {

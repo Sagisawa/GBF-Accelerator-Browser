@@ -1,9 +1,10 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { isIP, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import {
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
@@ -23,6 +24,9 @@ import {
 } from '@shared/userscripts'
 
 export const MAX_USERSCRIPT_BYTES = 10 * 1024 * 1024
+export const MAX_RELAY_RESPONSE_BYTES = 20 * 1024 * 1024
+const SAFE_SCRIPT_ID_RE = /^[a-f0-9]{16}$/
+const MAX_SAFE_REDIRECTS = 5
 
 const GBF_SAMPLE_TARGETS: ReadonlyArray<{ pattern: (typeof ALLOWED_USERSCRIPT_ORIGIN_PATTERNS)[number]; sampleUrl: string }> = [
   { pattern: 'https://game.granbluefantasy.jp/*', sampleUrl: 'https://game.granbluefantasy.jp/#mypage' },
@@ -943,8 +947,183 @@ ${sourceText}
 `
 }
 
-const BLOCKED_REMOTE_HOST_RE = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1)$/i
 const REMOTE_FETCH_TIMEOUT_MS = 30_000
+
+function isBlockedIpv4Tuple(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  return false
+}
+
+function parseIpv4Parts(ip: string): [number, number, number, number] | null {
+  const parts = ip.split('.')
+  if (parts.length !== 4) return null
+  const nums: number[] = []
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null
+    const val = Number(part)
+    if (val < 0 || val > 255) return null
+    nums.push(val)
+  }
+  return [nums[0], nums[1], nums[2], nums[3]]
+}
+
+function expandIpv6ToWords(raw: string): number[] | null {
+  const zoneIdx = raw.indexOf('%')
+  const ip = zoneIdx >= 0 ? raw.slice(0, zoneIdx) : raw
+  const halves = ip.split('::')
+  if (halves.length > 2) return null
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return []
+    const tokens = side.split(':')
+    const words: number[] = []
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i]
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null
+        const v4 = parseIpv4Parts(tok)
+        if (!v4) return null
+        words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3])
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null
+        words.push(parseInt(tok, 16))
+      }
+    }
+    return words
+  }
+
+  const left = parseSide(halves[0])
+  if (!left) return null
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null
+  }
+  const right = parseSide(halves[1])
+  if (!right) return null
+  const missing = 8 - (left.length + right.length)
+  if (missing < 1) return null
+  return [...left, ...new Array<number>(missing).fill(0), ...right]
+}
+
+export function isBlockedRemoteHostname(rawHost: string): boolean {
+  let host = String(rawHost || '').trim().toLowerCase()
+  if (!host) return true
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.slice(1, -1)
+  }
+  while (host.endsWith('.')) {
+    host = host.slice(0, -1)
+  }
+  if (!host) return true
+
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    return true
+  }
+
+  const ipVersion = isIP(host)
+  if (ipVersion === 4) {
+    const v4 = parseIpv4Parts(host)
+    return v4 ? isBlockedIpv4Tuple(v4[0], v4[1]) : true
+  }
+  if (ipVersion === 6 || host.includes(':')) {
+    const words = expandIpv6ToWords(host)
+    if (!words) return true
+    const allZeroPrefix = words.slice(0, 7).every((w) => w === 0)
+    if (allZeroPrefix && (words[7] === 0 || words[7] === 1)) {
+      return true
+    }
+    // IPv4-mapped IPv6 (::ffff:a.b.c.d / ::ffff:7f00:1) and compatible (::a.b.c.d)
+    const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff
+    const isV4Compatible = words.slice(0, 6).every((w) => w === 0)
+    if (isV4Mapped || isV4Compatible) {
+      const a = (words[6] >> 8) & 0xff
+      const b = words[6] & 0xff
+      return isBlockedIpv4Tuple(a, b)
+    }
+    // Unique local (fc00::/7) and link-local (fe80::/10)
+    if ((words[0] & 0xfe00) === 0xfc00 || (words[0] & 0xffc0) === 0xfe80) {
+      return true
+    }
+  }
+
+  return false
+}
+
+async function readResponseBytesLimited(resp: Response, maxBytes: number): Promise<Buffer> {
+  const lenHeader = Number(resp.headers?.get?.('content-length') ?? 0)
+  if (Number.isFinite(lenHeader) && lenHeader > maxBytes) {
+    throw new Error(`Response exceeds maximum size (${maxBytes} bytes)`)
+  }
+  const body = resp.body as ReadableStream<Uint8Array> | null | undefined
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader()
+    const chunks: Buffer[] = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) {
+          total += value.byteLength
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {})
+            throw new Error(`Response exceeds maximum size (${maxBytes} bytes)`)
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+        }
+      }
+    } finally {
+      reader.releaseLock?.()
+    }
+    return Buffer.concat(chunks, total)
+  }
+  const buf = Buffer.from(await resp.arrayBuffer())
+  if (buf.byteLength > maxBytes) {
+    throw new Error(`Response exceeds maximum size (${maxBytes} bytes)`)
+  }
+  return buf
+}
+
+async function fetchWithSafeRedirects(
+  fetcher: (url: string, init?: RequestInit) => Promise<Response>,
+  initialUrl: string,
+  init: RequestInit,
+  options: { allowHttp: boolean },
+): Promise<Response> {
+  let currentUrl = initialUrl
+  let currentInit: RequestInit = { ...init, redirect: 'manual' }
+
+  for (let hop = 0; hop <= MAX_SAFE_REDIRECTS; hop += 1) {
+    const parsed = new URL(currentUrl)
+    const protocolOk = options.allowHttp
+      ? parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      : parsed.protocol === 'https:'
+    if (!protocolOk || isBlockedRemoteHostname(parsed.hostname)) {
+      throw new Error('Blocked redirect target')
+    }
+
+    const resp = await fetcher(currentUrl, currentInit)
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers?.get?.('location')
+      if (!location) return resp
+      if (hop >= MAX_SAFE_REDIRECTS) {
+        throw new Error('Too many redirects')
+      }
+      const nextUrl = new URL(location, currentUrl)
+      currentUrl = nextUrl.toString()
+      const method = (currentInit.method || 'GET').toUpperCase()
+      if (resp.status === 303 || ((resp.status === 301 || resp.status === 302) && method === 'POST')) {
+        currentInit = { ...currentInit, method: 'GET', body: undefined }
+      }
+      continue
+    }
+    return resp
+  }
+  throw new Error('Too many redirects')
+}
 
 function getElectronNetFetch(): ((url: string, init?: RequestInit) => Promise<Response>) | null {
   try {
@@ -964,7 +1143,7 @@ export function sanitizeUserscriptSourceUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(trimmed)
     if (parsed.protocol !== 'https:') return null
-    if (BLOCKED_REMOTE_HOST_RE.test(parsed.hostname)) return null
+    if (isBlockedRemoteHostname(parsed.hostname)) return null
     return parsed.toString()
   } catch {
     return null
@@ -981,6 +1160,14 @@ export class UserscriptHost {
   private loadedExtension: Extension | null = null
   private relayServer: http.Server | null = null
   private relayPort = 0
+  private relayStartPromise: Promise<number> | null = null
+  private syncChain: Promise<UserscriptHostStatus> = Promise.resolve({
+    masterEnabled: false,
+    loaded: false,
+    extensionId: null,
+    scripts: [],
+    error: null,
+  })
   private readonly relayToken = crypto.randomBytes(24).toString('hex')
   private getLanguage: () => AppLanguage
   private config: PersistedUserscriptsConfig = { masterEnabled: false, scripts: [] }
@@ -1032,8 +1219,23 @@ export class UserscriptHost {
     }
   }
 
+  private resolveSafeScriptFilePath(scriptId: string): string | null {
+    if (typeof scriptId !== 'string' || !SAFE_SCRIPT_ID_RE.test(scriptId)) {
+      return null
+    }
+    const baseDir = path.resolve(this.scriptsDir)
+    const candidate = path.resolve(baseDir, `${scriptId}.user.js`)
+    if (!candidate.startsWith(baseDir + path.sep)) {
+      return null
+    }
+    return candidate
+  }
+
   private loadConfig(): void {
-    const result = readJsonFileWithQuarantine<Partial<PersistedUserscriptsConfig>>(this.configPath)
+    const result = readJsonFileWithQuarantine<Partial<PersistedUserscriptsConfig>>(
+      this.configPath,
+      { isValid: isPlainJsonObject },
+    )
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
       this.config = { masterEnabled: false, scripts: [] }
@@ -1045,7 +1247,10 @@ export class UserscriptHost {
       this.config = {
         masterEnabled: Boolean(raw.masterEnabled),
         scripts: Array.isArray(raw.scripts)
-          ? raw.scripts.filter((item): item is UserscriptItem => Boolean(item && typeof item.id === 'string'))
+          ? raw.scripts.filter(
+              (item): item is UserscriptItem =>
+                Boolean(item && typeof item.id === 'string' && SAFE_SCRIPT_ID_RE.test(item.id)),
+            )
           : [],
       }
       this.status = {
@@ -1109,10 +1314,15 @@ export class UserscriptHost {
     }, REMOTE_FETCH_TIMEOUT_MS)
 
     try {
-      const resp = await fetcher(url, {
-        method: 'GET',
-        signal: controller.signal,
-      })
+      const resp = await fetchWithSafeRedirects(
+        fetcher,
+        url,
+        {
+          method: 'GET',
+          signal: controller.signal,
+        },
+        { allowHttp: false },
+      )
       if (!resp.ok) {
         return {
           ok: false,
@@ -1126,7 +1336,8 @@ export class UserscriptHost {
         return { ok: false, error: this.t('settings.userscripts.errFileTooLarge') }
       }
       const contentType = String(resp.headers?.get?.('content-type') ?? '').toLowerCase()
-      const text = await resp.text()
+      const buf = await readResponseBytesLimited(resp, MAX_USERSCRIPT_BYTES)
+      const text = buf.toString('utf8')
       return { ok: true, status: resp.status, contentType, text }
     } catch (err) {
       if (timedOut) {
@@ -1355,10 +1566,14 @@ export class UserscriptHost {
   }
 
   async removeScript(scriptId: string): Promise<UserscriptActionResult> {
+    const safePath = this.resolveSafeScriptFilePath(scriptId)
+    if (!safePath) {
+      return { ok: false, status: this.getStatus(), error: 'Invalid script id' }
+    }
     this.config.scripts = this.config.scripts.filter((s) => s.id !== scriptId)
     this.saveConfig()
     try {
-      fs.rmSync(path.join(this.scriptsDir, `${scriptId}.user.js`), { force: true })
+      fs.rmSync(safePath, { force: true })
     } catch {
       // Ignore cleanup errors
     }
@@ -1398,20 +1613,30 @@ export class UserscriptHost {
     if (this.relayServer && this.relayPort > 0) {
       return this.relayPort
     }
-    const server = http.createServer((req, res) => {
-      void this.handleRelayRequest(req, res)
-    })
-    server.unref()
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        server.removeListener('error', reject)
-        resolve()
+    if (this.relayStartPromise) {
+      return this.relayStartPromise
+    }
+    this.relayStartPromise = (async () => {
+      const server = http.createServer((req, res) => {
+        void this.handleRelayRequest(req, res)
       })
-    })
-    this.relayServer = server
-    this.relayPort = (server.address() as AddressInfo).port
-    return this.relayPort
+      server.unref()
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(0, '127.0.0.1', () => {
+          server.removeListener('error', reject)
+          resolve()
+        })
+      })
+      this.relayServer = server
+      this.relayPort = (server.address() as AddressInfo).port
+      return this.relayPort
+    })()
+    try {
+      return await this.relayStartPromise
+    } finally {
+      this.relayStartPromise = null
+    }
   }
 
   private stopRelayServer(): void {
@@ -1496,7 +1721,7 @@ export class UserscriptHost {
     }
     if (
       (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') ||
-      BLOCKED_REMOTE_HOST_RE.test(targetUrl.hostname)
+      isBlockedRemoteHostname(targetUrl.hostname)
     ) {
       writeJson(403, { ok: false, error: 'Blocked URL' })
       return
@@ -1547,7 +1772,9 @@ export class UserscriptHost {
               this.gameSession!.fetch(u, init as never) as unknown as Promise<Response>
           : fetch)
 
-      const resp = await fetcher(targetUrl.toString(), fetchInit)
+      const resp = await fetchWithSafeRedirects(fetcher, targetUrl.toString(), fetchInit, {
+        allowHttp: true,
+      })
       const responseHeadersArray: Array<[string, string]> = []
       const headerLines: string[] = []
       resp.headers.forEach((value, name) => {
@@ -1555,13 +1782,13 @@ export class UserscriptHost {
         headerLines.push(`${name}: ${value}`)
       })
 
+      const bodyBuf = await readResponseBytesLimited(resp, MAX_RELAY_RESPONSE_BYTES)
       let responseText = ''
       let responseBase64: string | null = null
       if (responseType === 'arraybuffer' || responseType === 'blob') {
-        const arrBuf = await resp.arrayBuffer()
-        responseBase64 = Buffer.from(arrBuf).toString('base64')
+        responseBase64 = bodyBuf.toString('base64')
       } else {
-        responseText = await resp.text()
+        responseText = bodyBuf.toString('utf8')
       }
 
       writeJson(200, {
@@ -1608,7 +1835,13 @@ export class UserscriptHost {
     }
   }
 
-  private async syncExtension(): Promise<UserscriptHostStatus> {
+  private syncExtension(): Promise<UserscriptHostStatus> {
+    const run = this.syncChain.then(() => this.syncExtensionSerialized())
+    this.syncChain = run.catch(() => this.getStatus())
+    return run
+  }
+
+  private async syncExtensionSerialized(): Promise<UserscriptHostStatus> {
     this.unloadExtension()
     this.cleanStagedDir()
 
@@ -1617,9 +1850,11 @@ export class UserscriptHost {
       return this.emitStatus(null)
     }
 
-    const activeScripts = this.config.scripts.filter(
-      (s) => s.enabled && s.effectiveMatches.length > 0 && fs.existsSync(path.join(this.scriptsDir, `${s.id}.user.js`)),
-    )
+    const activeScripts = this.config.scripts.filter((s) => {
+      if (!s.enabled || s.effectiveMatches.length === 0) return false
+      const safePath = this.resolveSafeScriptFilePath(s.id)
+      return Boolean(safePath && fs.existsSync(safePath))
+    })
     if (activeScripts.length === 0 || !this.gameSession) {
       this.stopRelayServer()
       return this.emitStatus(null)
@@ -1679,7 +1914,8 @@ export class UserscriptHost {
     ]
 
     for (const item of activeScripts) {
-      const scriptFile = path.join(this.scriptsDir, `${item.id}.user.js`)
+      const scriptFile = this.resolveSafeScriptFilePath(item.id)
+      if (!scriptFile) continue
       const sourceText = fs.readFileSync(scriptFile, 'utf8')
       const relRunner = `scripts/${item.id}.runner.js`
       fs.writeFileSync(

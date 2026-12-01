@@ -45,7 +45,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
 import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
-import { readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
+import { isPlainJsonObject, readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
@@ -419,7 +419,9 @@ export class WindowManager {
   }
 
   private loadPersistedLayout(): void {
-    const result = readJsonFileWithQuarantine<Partial<PersistedLayout>>(this.layoutPath)
+    const result = readJsonFileWithQuarantine<Partial<PersistedLayout>>(this.layoutPath, {
+      isValid: isPlainJsonObject,
+    })
     if (result.status === 'corrupt') {
       this.diagnosticsSink?.({
         category: 'app',

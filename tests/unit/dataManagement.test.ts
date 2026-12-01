@@ -281,14 +281,17 @@ function createTestHarness(userDataDir: string) {
       if (target.endsWith('/api/config') && (!init?.method || init.method === 'GET')) {
         return new Response(
           JSON.stringify({
-            cache_dir: 'D:\\SecretLocalCache',
-            ram_limit_mb: 1024,
-            enable_prefetch: true,
+            ok: true,
+            config: {
+              cache_dir: 'D:\\SecretLocalCache',
+              ram_limit_mb: 1024,
+              enable_prefetch: true,
+            },
           }),
           { status: 200 },
         )
       }
-      if (target.endsWith('/api/config') && init?.method === 'POST') {
+      if (target.endsWith('/api/config/apply') && init?.method === 'POST') {
         return new Response(JSON.stringify({ ok: true }), { status: 200 })
       }
       if (target.includes('/api/cache/clear')) {
@@ -515,5 +518,68 @@ describe('DataManagementService', () => {
     expect(fs.existsSync(h.profileManager.resolveProfileDataDir(alt.id))).toBe(false)
     expect(fs.readFileSync(path.join(srcTarou, 'assets', 'icon.png'), 'utf8')).toBe('SAFE_ASSET')
     expect(h.appSettingsManager.getSettings().onboardingCompleted).toBe(false)
+  })
+
+  it('falls back to updating engine/config.json when /api/config/apply returns non-2xx', async () => {
+    const dir = makeTempDir('data-mgmt-fallback-')
+    const engineDir = path.join(dir, 'engine')
+    fs.mkdirSync(engineDir, { recursive: true })
+    const configPath = path.join(engineDir, 'config.json')
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ listen_port: 8124, control_port: 8125, ram_limit_mb: 256 }),
+      'utf8',
+    )
+
+    const base = createTestHarness(dir)
+    const service = new DataManagementService({
+      userDataDir: dir,
+      appSettingsManager: base.appSettingsManager,
+      bookmarkManager: base.bookmarkManager,
+      gestureManager: base.gestureManager,
+      profileManager: base.profileManager,
+      managedProxyManager: {
+        getState: () => ({ followSystemProxy: true }),
+        setFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+      },
+      engineManager: {
+        getInfo: () => ({
+          mode: 'spawned',
+          proxyPort: 8124,
+          controlPort: 8125,
+          binaryPath: null,
+          baseDir: engineDir,
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: null,
+        }),
+      },
+      coordinator: {
+        getPrimaryRuntime: () => null,
+        getRuntime: () => null,
+        listRuntimes: () => [],
+        openProfile: async () => ({ ok: false }),
+        setProfileDockMode: () => ({ ...DEFAULT_DOCK_STATE, placements: {} }),
+      },
+      fetchFn: (async () => new Response('Method Not Allowed', { status: 405 })) as typeof fetch,
+    })
+
+    const res = await service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        exportedAt: new Date().toISOString(),
+        enginePolicy: { ram_limit_mb: 2048, enable_prefetch: false },
+      }),
+    )
+    expect(res.ok).toBe(true)
+
+    const updated = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+      ram_limit_mb?: number
+      enable_prefetch?: boolean
+    }
+    expect(updated.ram_limit_mb).toBe(2048)
+    expect(updated.enable_prefetch).toBe(false)
   })
 })

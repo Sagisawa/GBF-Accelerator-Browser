@@ -260,8 +260,12 @@ async function removeBookmark(listIndex: number): Promise<void> {
     .filter((_item, idx) => idx !== listIndex)
     .map((item) => ({ ...item }))
   await store.setBookmarkList(nextList)
-  if (editorOpen.value && editingListIndex.value === listIndex) {
-    closeEditor()
+  if (editorOpen.value) {
+    if (editingListIndex.value === listIndex) {
+      closeEditor()
+    } else if (listIndex < editingListIndex.value) {
+      editingListIndex.value -= 1
+    }
   }
 }
 

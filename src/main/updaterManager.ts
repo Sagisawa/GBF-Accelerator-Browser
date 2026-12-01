@@ -19,8 +19,8 @@ export interface AutoUpdaterLike {
   checkForUpdates(): Promise<unknown>
   downloadUpdate(): Promise<unknown>
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
-  on(event: string, listener: (...args: any[]) => void): unknown
-  removeListener?(event: string, listener: (...args: any[]) => void): unknown
+  on(event: string, listener: (...args: unknown[]) => void): unknown
+  removeListener?(event: string, listener: (...args: unknown[]) => void): unknown
 }
 
 export interface UpdaterManagerOptions {
@@ -234,11 +234,12 @@ export class UpdaterManager {
 
   private updater: AutoUpdaterLike | null = null
   private listenersBound = false
-  private boundHandlers: Array<[string, (...args: any[]) => void]> = []
+  private boundHandlers: Array<[string, (...args: unknown[]) => void]> = []
   private startupTimer: NodeJS.Timeout | null = null
   private disposed = false
   private lastCheckManual = false
   private promptInFlight = false
+  private installInProgress = false
   private releasePageUrl: string
   private state: UpdateStatusState
 
@@ -408,13 +409,44 @@ export class UpdaterManager {
       })
     }
 
-    const pairs: Array<[string, (...args: any[]) => void]> = [
-      ['checking-for-update', onChecking],
-      ['update-available', onAvailable],
-      ['update-not-available', onNotAvailable],
-      ['download-progress', onProgress],
-      ['update-downloaded', onDownloaded],
-      ['error', onError],
+    const pairs: Array<[string, (...args: unknown[]) => void]> = [
+      ['checking-for-update', () => onChecking()],
+      [
+        'update-available',
+        (info: unknown) =>
+          onAvailable(
+            (info && typeof info === 'object' ? info : {}) as {
+              version?: unknown
+              releaseDate?: unknown
+              releaseNotes?: unknown
+            },
+          ),
+      ],
+      ['update-not-available', () => onNotAvailable()],
+      [
+        'download-progress',
+        (info: unknown) =>
+          onProgress(
+            (info && typeof info === 'object' ? info : {}) as {
+              percent?: number
+              transferred?: number
+              total?: number
+              bytesPerSecond?: number
+            },
+          ),
+      ],
+      [
+        'update-downloaded',
+        (info: unknown) =>
+          onDownloaded(
+            (info && typeof info === 'object' ? info : {}) as {
+              version?: unknown
+              releaseDate?: unknown
+              releaseNotes?: unknown
+            },
+          ),
+      ],
+      ['error', (err: unknown) => onError(err)],
     ]
     for (const [event, handler] of pairs) {
       updater.on(event, handler)
@@ -562,10 +594,21 @@ export class UpdaterManager {
       if (!latestVersion) {
         throw new Error('Release tag_name missing')
       }
+      const fallbackPageUrl = `${this.repoUrl}/releases/tag/v${latestVersion}`
       if (typeof data.html_url === 'string' && data.html_url.trim()) {
-        this.releasePageUrl = data.html_url.trim()
+        const candidateUrl = data.html_url.trim()
+        try {
+          const parsedUrl = new URL(candidateUrl)
+          const isAllowedGithubUrl =
+            parsedUrl.protocol === 'https:' &&
+            (parsedUrl.hostname.toLowerCase() === 'github.com' ||
+              candidateUrl.startsWith(`${this.repoUrl}/`))
+          this.releasePageUrl = isAllowedGithubUrl ? parsedUrl.toString() : fallbackPageUrl
+        } catch {
+          this.releasePageUrl = fallbackPageUrl
+        }
       } else {
-        this.releasePageUrl = `${this.repoUrl}/releases/tag/v${latestVersion}`
+        this.releasePageUrl = fallbackPageUrl
       }
 
       if (compareSemver(latestVersion, this.currentVersion) > 0) {
@@ -637,6 +680,7 @@ export class UpdaterManager {
 
   async installUpdate(): Promise<{ ok: boolean; error?: string }> {
     if (this.disposed) return { ok: false, error: 'Updater disposed' }
+    if (this.installInProgress) return { ok: false, error: 'Install already in progress' }
     if (!this.canAutoInstall) {
       return this.openDownloadPage()
     }
@@ -644,12 +688,14 @@ export class UpdaterManager {
       return { ok: false, error: 'Update has not finished downloading' }
     }
 
+    this.installInProgress = true
     try {
       await this.onBeforeInstallShutdown?.()
       const updater = this.ensureAutoUpdater()
       updater.quitAndInstall(false, true)
       return { ok: true }
     } catch (err) {
+      this.installInProgress = false
       const msg = err instanceof Error ? err.message : String(err)
       this.setState({
         phase: 'error',

@@ -935,4 +935,38 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     const resZh = await host.setSourceDir(tmp, 1)
     expect(resZh.error).toBe('缺少 manifest.json 或 background.js')
   })
+
+  it('preserves source assets when cleaning staged directory and aborts if junction unlink fails', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-clean-safe-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(path.join(tmp, 'src-tarou'))
+    const stagedDir = path.join(tmp, 'staged')
+    stageTarouExtension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 10002,
+      bridgeToken: 'tok',
+      initialGameTabId: 1,
+    })
+    expect(fs.existsSync(path.join(stagedDir, 'assets', 'keep.txt'))).toBe(true)
+
+    const rmdirSpy = vi.spyOn(fs, 'rmdirSync').mockImplementationOnce(() => {
+      throw new Error('EBUSY')
+    })
+    const unlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => {
+      throw new Error('EPERM')
+    })
+
+    expect(() => cleanStagedDirectorySafely(stagedDir)).toThrow('EPERM')
+    expect(fs.existsSync(stagedDir)).toBe(true)
+    expect(fs.readFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'utf8')).toBe('IMPORTANT_SOURCE_ASSET')
+
+    rmdirSpy.mockRestore()
+    unlinkSpy.mockRestore()
+
+    cleanStagedDirectorySafely(stagedDir)
+    expect(fs.existsSync(stagedDir)).toBe(false)
+    expect(fs.readFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'utf8')).toBe('IMPORTANT_SOURCE_ASSET')
+  })
 })

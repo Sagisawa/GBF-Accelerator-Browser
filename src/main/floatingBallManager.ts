@@ -26,6 +26,7 @@ import { translate } from '@shared/i18n'
 import type { AppLanguage, AppTheme } from '@shared/types'
 import {
   AtomicJsonWriter,
+  isPlainJsonObject,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -108,7 +109,7 @@ export class FloatingBallManager {
   }
 
   private loadState(): FloatingBallState {
-    const result = readJsonFileWithQuarantine(this.storePath)
+    const result = readJsonFileWithQuarantine(this.storePath, { isValid: isPlainJsonObject })
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {
