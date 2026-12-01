@@ -297,4 +297,34 @@ describe('UpdaterManager lifecycle & user choices', () => {
     ])
     mgr.dispose()
   })
+
+  it('does not double-invoke download, dismiss, or skip when prompt resolves with handled', async () => {
+    const mockUpdater = new MockAutoUpdater()
+    let ignoredVersion: string | null = null
+    const mgr = new UpdaterManager({
+      currentVersion: '0.0.1',
+      isPackaged: true,
+      platform: 'win32',
+      customFeedUrl: 'http://127.0.0.1:18080',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => ignoredVersion,
+      setIgnoredVersion: (v) => {
+        ignoredVersion = v
+      },
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'handled',
+      updaterAdapter: mockUpdater,
+    })
+
+    await mgr.checkForUpdates({ manual: true })
+    mockUpdater.emit('update-available', { version: '1.1.0' })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(mockUpdater.downloadCalls).toBe(0)
+    expect(ignoredVersion).toBeNull()
+    expect(mgr.getState().phase).toBe('available')
+    expect(mgr.getState().dismissed).toBe(false)
+    mgr.dispose()
+  })
 })

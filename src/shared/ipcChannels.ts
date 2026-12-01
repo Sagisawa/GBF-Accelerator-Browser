@@ -69,7 +69,11 @@ export const IPC_CHANNELS = {
   UPDATE_DISMISS: 'update:dismiss',
   UPDATE_SKIP_VERSION: 'update:skipVersion',
   UPDATE_OPEN_DOWNLOAD_PAGE: 'update:openDownloadPage',
+  UPDATE_OPEN_DIALOG: 'update:openDialog',
   UPDATE_STATE_CHANGED: 'update:stateChanged',
+  UPDATE_DIALOG_GET_SNAPSHOT: 'updateDialog:getSnapshot',
+  UPDATE_DIALOG_SNAPSHOT: 'updateDialog:snapshot',
+  UPDATE_DIALOG_ACTION: 'updateDialog:action',
 
   // Multi-Profile Management
   PROFILE_LIST: 'profile:list',

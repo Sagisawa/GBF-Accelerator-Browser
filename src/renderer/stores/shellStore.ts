@@ -977,6 +977,13 @@ export const useShellStore = defineStore('shell', () => {
     return window.gbfShell.openUpdateDownloadPage()
   }
 
+  async function openUpdateDialog(): Promise<void> {
+    const res = await window.gbfShell.openUpdateDialog()
+    if (!res.ok) {
+      await openUpdateSettingsPanel()
+    }
+  }
+
   async function openUpdateSettingsPanel(): Promise<void> {
     if (layout.value.rightCollapsed) {
       await toggleRightCollapse()
@@ -1393,6 +1400,7 @@ export const useShellStore = defineStore('shell', () => {
     dismissUpdate,
     skipUpdateVersion,
     openUpdateDownloadPage,
+    openUpdateDialog,
     openUpdateSettingsPanel,
     refreshProfiles,
     createProfile,

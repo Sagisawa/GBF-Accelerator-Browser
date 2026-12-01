@@ -1,0 +1,265 @@
+import path from 'node:path'
+import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { UpdateDialogAction, UpdateDialogSnapshot } from '@shared/types'
+import { resolveAppIconPath } from './appIcon'
+
+export type UpdateDialogPromptOutcome = 'update' | 'not-now' | 'skip' | 'handled'
+
+export interface UpdateDialogWindowOptions {
+  preloadDir: string
+  rendererDir: string
+  getSnapshot: () => UpdateDialogSnapshot
+  getParentWindow: () => BaseWindow | null
+  onAction: (action: UpdateDialogAction) => Promise<{ ok: boolean; error?: string }>
+}
+
+const DIALOG_WIDTH = 468
+const DIALOG_HEIGHT = 520
+const SCREEN_MARGIN = 12
+
+function themeBackgroundColor(theme: UpdateDialogSnapshot['theme']): string {
+  return theme === 'dark' ? '#090e18' : '#eef2f7'
+}
+
+export class UpdateDialogWindow {
+  private readonly preloadDir: string
+  private readonly rendererDir: string
+  private readonly getSnapshot: () => UpdateDialogSnapshot
+  private readonly getParentWindow: () => BaseWindow | null
+  private readonly onAction: (action: UpdateDialogAction) => Promise<{ ok: boolean; error?: string }>
+
+  private win: BrowserWindow | null = null
+  private loaded = false
+  private disposed = false
+  private pendingPrompt: {
+    promise: Promise<UpdateDialogPromptOutcome>
+    resolve: (outcome: UpdateDialogPromptOutcome) => void
+  } | null = null
+
+  constructor(options: UpdateDialogWindowOptions) {
+    this.preloadDir = options.preloadDir
+    this.rendererDir = options.rendererDir
+    this.getSnapshot = options.getSnapshot
+    this.getParentWindow = options.getParentWindow
+    this.onAction = options.onAction
+  }
+
+  open(): void {
+    if (this.disposed) return
+    const snapshot = this.getSnapshot()
+    const existing = this.win && !this.win.isDestroyed() ? this.win : null
+    if (existing) {
+      if (existing.isMinimized()) existing.restore()
+      this.pushSnapshot(snapshot)
+      if (this.loaded) {
+        existing.show()
+        existing.focus()
+      }
+      return
+    }
+    this.createAndLoadWindow(snapshot)
+  }
+
+  prompt(): Promise<UpdateDialogPromptOutcome> {
+    if (this.disposed) {
+      return Promise.resolve('not-now')
+    }
+    if (this.pendingPrompt) {
+      this.open()
+      return this.pendingPrompt.promise
+    }
+    let resolveFn!: (outcome: UpdateDialogPromptOutcome) => void
+    const promise = new Promise<UpdateDialogPromptOutcome>((resolve) => {
+      resolveFn = resolve
+    })
+    this.pendingPrompt = { promise, resolve: resolveFn }
+    this.open()
+    return promise
+  }
+
+  pushSnapshot(snapshot: UpdateDialogSnapshot): void {
+    if (snapshot.state.phase !== 'available') {
+      this.resolvePendingPrompt('handled')
+    }
+    const win = this.win
+    if (!win || win.isDestroyed()) return
+    win.setBackgroundColor(themeBackgroundColor(snapshot.theme))
+    if (this.loaded && !win.webContents.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.UPDATE_DIALOG_SNAPSHOT, snapshot)
+    }
+  }
+
+  owns(webContents: WebContents): boolean {
+    return Boolean(this.win && !this.win.isDestroyed() && this.win.webContents === webContents)
+  }
+
+  handleGetSnapshot(webContents: WebContents): UpdateDialogSnapshot | null {
+    if (!this.owns(webContents)) return null
+    return this.getSnapshot()
+  }
+
+  async handleAction(
+    webContents: WebContents,
+    action: UpdateDialogAction,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.owns(webContents)) {
+      return { ok: false, error: 'Unauthorized' }
+    }
+    this.resolvePendingPrompt('handled')
+
+    const beforeSnapshot = this.getSnapshot()
+    const shouldClose =
+      action === 'not-now' ||
+      action === 'skip' ||
+      action === 'close' ||
+      (action === 'open-page' &&
+        beforeSnapshot.state.phase === 'available' &&
+        !beforeSnapshot.state.canAutoInstall)
+
+    const result = await this.onAction(action)
+    if (shouldClose) {
+      this.close()
+    }
+    return result
+  }
+
+  close(): void {
+    const win = this.win
+    if (!win || win.isDestroyed()) {
+      this.win = null
+      this.loaded = false
+      return
+    }
+    this.win = null
+    this.loaded = false
+    win.destroy()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.resolvePendingPrompt('handled')
+    this.close()
+  }
+
+  private resolvePendingPrompt(outcome: UpdateDialogPromptOutcome): void {
+    const pending = this.pendingPrompt
+    if (!pending) return
+    this.pendingPrompt = null
+    pending.resolve(outcome)
+  }
+
+  private computeCenteredBounds(parent: BaseWindow | null): Electron.Rectangle {
+    let anchorBounds: Electron.Rectangle | null = null
+    if (parent && !parent.isDestroyed()) {
+      try {
+        anchorBounds = parent.getBounds()
+      } catch {
+        anchorBounds = null
+      }
+    }
+
+    const display = anchorBounds
+      ? screen.getDisplayMatching(anchorBounds)
+      : screen.getPrimaryDisplay()
+    const area = display.workArea
+
+    const rawX = anchorBounds
+      ? Math.round(anchorBounds.x + (anchorBounds.width - DIALOG_WIDTH) / 2)
+      : Math.round(area.x + (area.width - DIALOG_WIDTH) / 2)
+    const rawY = anchorBounds
+      ? Math.round(anchorBounds.y + (anchorBounds.height - DIALOG_HEIGHT) / 2)
+      : Math.round(area.y + (area.height - DIALOG_HEIGHT) / 2)
+
+    const minX = area.x + SCREEN_MARGIN
+    const maxX = Math.max(minX, area.x + area.width - DIALOG_WIDTH - SCREEN_MARGIN)
+    const minY = area.y + SCREEN_MARGIN
+    const maxY = Math.max(minY, area.y + area.height - DIALOG_HEIGHT - SCREEN_MARGIN)
+
+    return {
+      x: Math.max(minX, Math.min(maxX, rawX)),
+      y: Math.max(minY, Math.min(maxY, rawY)),
+      width: DIALOG_WIDTH,
+      height: DIALOG_HEIGHT,
+    }
+  }
+
+  private createAndLoadWindow(snapshot: UpdateDialogSnapshot): void {
+    const rawParent = this.getParentWindow()
+    const parent = rawParent && !rawParent.isDestroyed() ? rawParent : undefined
+    const bounds = this.computeCenteredBounds(parent ?? null)
+
+    this.loaded = false
+    const win = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      parent,
+      modal: false,
+      frame: false,
+      transparent: false,
+      resizable: false,
+      minimizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      show: false,
+      backgroundColor: themeBackgroundColor(snapshot.theme),
+      icon: resolveAppIconPath(),
+      webPreferences: {
+        preload: path.join(this.preloadDir, 'updateDialogPreload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+
+    win.setMenuBarVisibility(false)
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+    const baseUrl = process.env.ELECTRON_RENDERER_URL
+    const allowedPrefix = baseUrl
+      ? new URL('updateDialog.html', baseUrl).toString()
+      : `file://${path.join(this.rendererDir, 'updateDialog.html').replace(/\\/g, '/')}`
+
+    win.webContents.on('will-navigate', (event, targetUrl) => {
+      const normalized = targetUrl.replace(/\\/g, '/')
+      if (!normalized.startsWith(allowedPrefix)) {
+        event.preventDefault()
+      }
+    })
+
+    let shown = false
+    const revealWindow = () => {
+      if (shown || this.disposed || this.win !== win || win.isDestroyed()) return
+      shown = true
+      this.loaded = true
+      win.webContents.send(IPC_CHANNELS.UPDATE_DIALOG_SNAPSHOT, this.getSnapshot())
+      win.show()
+      win.focus()
+    }
+
+    win.once('ready-to-show', revealWindow)
+    win.webContents.once('did-finish-load', revealWindow)
+
+    win.on('closed', () => {
+      if (this.win === win) {
+        this.win = null
+        this.loaded = false
+      }
+      if (this.pendingPrompt) {
+        const outcome: UpdateDialogPromptOutcome =
+          this.getSnapshot().state.phase === 'available' ? 'not-now' : 'handled'
+        this.resolvePendingPrompt(outcome)
+      }
+    })
+
+    this.win = win
+    if (baseUrl) {
+      const url = new URL('updateDialog.html', baseUrl)
+      void win.loadURL(url.toString())
+    } else {
+      void win.loadFile(path.join(this.rendererDir, 'updateDialog.html'))
+    }
+  }
+}

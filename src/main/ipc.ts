@@ -38,6 +38,7 @@ import {
   type SetProfileDockModeInput,
   type SetProfileGameEntryInput,
   type TarouViewTarget,
+  type UpdateDialogAction,
   type WindowDockSide,
 } from '@shared/types'
 import type {
@@ -61,6 +62,7 @@ import type { ProfileRuntime } from './profileRuntime'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
 import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
+import type { UpdateDialogWindow } from './updateDialogWindow'
 import type { UpdaterManager } from './updaterManager'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 
@@ -115,6 +117,7 @@ export class IpcBridge {
   private readonly gestureManager: GestureManager
   private readonly dataManagementService: DataManagementService | null
   private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
+  private readonly updateDialogWindow: UpdateDialogWindow | null
   private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -139,6 +142,7 @@ export class IpcBridge {
     gestureManager: GestureManager
     dataManagementService?: DataManagementService | null
     tarouNotificationOverlay?: TarouNotificationOverlay | null
+    updateDialogWindow?: UpdateDialogWindow | null
     updaterManager?: UpdaterManager | null
     coordinator: RuntimeCoordinator
     diagnosticsSink?: DiagnosticsSink
@@ -151,6 +155,7 @@ export class IpcBridge {
     this.gestureManager = deps.gestureManager
     this.dataManagementService = deps.dataManagementService ?? null
     this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
+    this.updateDialogWindow = deps.updateDialogWindow ?? null
     this.updaterManager = deps.updaterManager ?? null
     this.coordinator = deps.coordinator
     this.diagnosticsSink = deps.diagnosticsSink
@@ -720,6 +725,33 @@ export class IpcBridge {
       this.updaterManager
         ? this.updaterManager.openDownloadPage()
         : { ok: false, error: 'UpdaterManager unavailable' },
+    )
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DIALOG, () => {
+      if (!this.updateDialogWindow || !this.updaterManager) {
+        return { ok: false }
+      }
+      const phase = this.updaterManager.getState().phase
+      if (
+        phase === 'available' ||
+        phase === 'downloading' ||
+        phase === 'downloaded' ||
+        phase === 'error'
+      ) {
+        this.updateDialogWindow.open()
+        return { ok: true }
+      }
+      return { ok: false }
+    })
+    ipcMain.handle(
+      IPC_CHANNELS.UPDATE_DIALOG_GET_SNAPSHOT,
+      (event) => this.updateDialogWindow?.handleGetSnapshot(event.sender) ?? null,
+    )
+    ipcMain.handle(
+      IPC_CHANNELS.UPDATE_DIALOG_ACTION,
+      (event, action: UpdateDialogAction) =>
+        this.updateDialogWindow
+          ? this.updateDialogWindow.handleAction(event.sender, action)
+          : { ok: false, error: 'Update dialog unavailable' },
     )
 
     // Multi-Profile Management

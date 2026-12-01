@@ -26,7 +26,7 @@
 
 ## 打包、数据目录与自动更新
 - **Windows 分发与数据目录分流**: `electron-builder.yml` 同时产出 NSIS `Setup.exe` 与便携 `.zip`。`portableUserData.ts` 仅在 Windows 打包态、程序目录无 `Uninstall*.exe` 且 `<exeDir>\data` 可写时，于 `app.requestSingleInstanceLock()` 与 `app.whenReady()` 前将 `userData` 与 `sessionData` 重定向至 `<exeDir>\data`；Setup 安装版、开发态（`!app.isPackaged`）及 macOS 保持系统默认 `userData`。
-- **自动更新克制与退出协调**: `updaterManager.ts` 严禁开启 `autoDownload` 或 `autoInstallOnAppQuit`；发现新版本与重启安装必须由用户确认（支持“暂不更新”与“跳过此版本”），提示仅走原生对话框与外壳工具栏/设置页（严禁遮挡或隐藏 `gameView`）。`electron-builder.yml` 各打包目标须显式配置无空格连字符 `artifactName`，避免 GitHub 上传将空格转为 `.` 后与 `latest*.yml` 脱节导致 404；`quitAndInstall` 前须先执行 `shutdown({ keepUpdaterAlive: true })` 释放 `engineManager` (`Chrome.exe`) 文件锁并置位 `isQuitting` 与 `isInstallingUpdate`，防止 `before-quit` 中的 `app.exit(0)` 或 `window-all-closed` 在安装器拉起前提前退出进程。
+- **自动更新克制与退出协调**: `updaterManager.ts` 严禁开启 `autoDownload` 或 `autoInstallOnAppQuit`；发现新版本与重启安装必须由用户确认（支持“暂不更新”与“跳过此版本”），提示仅走独立自绘更新窗口（或回退原生对话框）与外壳工具栏/设置页（严禁遮挡或隐藏 `gameView`）。`electron-builder.yml` 各打包目标须显式配置无空格连字符 `artifactName`，避免 GitHub 上传将空格转为 `.` 后与 `latest*.yml` 脱节导致 404；`quitAndInstall` 前须先执行 `shutdown({ keepUpdaterAlive: true })` 释放 `engineManager` (`Chrome.exe`) 文件锁并置位 `isQuitting` 与 `isInstallingUpdate`，防止 `before-quit` 中的 `app.exit(0)` 或 `window-all-closed` 在安装器拉起前提前退出进程。
 - **更新测试隔离**: 本地模拟升级仅通过环境变量 `GBF_UPDATE_FEED_URL` 指向临时静态服务验证，严禁将测试 URL 或私有仓库 `GH_TOKEN` 硬编码进源码或 `electron-builder.yml`。
 
 ## 测试、校验与提交规范

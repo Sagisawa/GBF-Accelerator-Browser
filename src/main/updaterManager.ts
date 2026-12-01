@@ -47,7 +47,7 @@ export interface UpdaterManagerOptions {
     releaseNotes: string | null
     canAutoInstall: boolean
     language: AppLanguage
-  }) => Promise<'update' | 'not-now' | 'skip'>
+  }) => Promise<'update' | 'not-now' | 'skip' | 'handled'>
   fetchFn?: typeof fetch
   updaterAdapter?: AutoUpdaterLike
   fsExistsSync?: (p: string) => boolean
@@ -126,7 +126,7 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
     .replace(/\r?\n{3,}/g, '\n\n')
     .trim()
   if (!plain) return null
-  return plain.length > 1000 ? `${plain.slice(0, 997)}...` : plain
+  return plain.length > 4000 ? `${plain.slice(0, 3997)}...` : plain
 }
 
 export function detectCanAutoInstall(params: {
@@ -464,6 +464,9 @@ export class UpdaterManager {
         language: this.getLanguage(),
       })
       if (this.disposed) return
+      if (choice === 'handled') {
+        return
+      }
       if (choice === 'update') {
         if (this.canAutoInstall) {
           await this.downloadUpdate()

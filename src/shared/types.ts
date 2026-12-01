@@ -392,6 +392,27 @@ export interface UpdateStatusState {
   error: string | null
 }
 
+export type UpdateDialogAction =
+  | 'download'
+  | 'open-page'
+  | 'not-now'
+  | 'skip'
+  | 'install'
+  | 'retry'
+  | 'close'
+
+export interface UpdateDialogSnapshot {
+  state: UpdateStatusState
+  theme: AppTheme
+  language: AppLanguage
+}
+
+export interface UpdateDialogApi {
+  getSnapshot(): Promise<UpdateDialogSnapshot | null>
+  onSnapshot(cb: (snapshot: UpdateDialogSnapshot) => void): () => void
+  performAction(action: UpdateDialogAction): Promise<{ ok: boolean; error?: string }>
+}
+
 export type WindowDockSide = 'none' | 'left' | 'right'
 
 export type DockWindowKind = 'tarouPopup' | 'companion' | 'profileWindow'

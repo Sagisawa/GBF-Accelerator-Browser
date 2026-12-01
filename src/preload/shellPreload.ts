@@ -111,6 +111,7 @@ export interface GbfShellApi {
   dismissUpdate(): Promise<UpdateStatusState>
   skipUpdateVersion(version?: string | null): Promise<UpdateStatusState>
   openUpdateDownloadPage(): Promise<{ ok: boolean; error?: string }>
+  openUpdateDialog(): Promise<{ ok: boolean }>
   onUpdateStateChanged(cb: (state: UpdateStatusState) => void): () => void
 
   listProfiles(): Promise<ProfileInfo[]>
@@ -261,6 +262,7 @@ const api: GbfShellApi = {
   dismissUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DISMISS),
   skipUpdateVersion: (version) => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_SKIP_VERSION, version),
   openUpdateDownloadPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE),
+  openUpdateDialog: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DIALOG),
   onUpdateStateChanged: (cb) => subscribe(IPC_CHANNELS.UPDATE_STATE_CHANGED, cb),
 
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST),

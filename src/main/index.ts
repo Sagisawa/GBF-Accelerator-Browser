@@ -36,6 +36,7 @@ import { resolvePortableUserDataDir } from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import { UpdateDialogWindow } from './updateDialogWindow'
 import { UpdaterManager } from './updaterManager'
 
 if (process.platform === 'win32') {
@@ -75,6 +76,7 @@ let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
 let tarouNotificationOverlay: TarouNotificationOverlay | null = null
+let updateDialogWindow: UpdateDialogWindow | null = null
 let updaterManager: UpdaterManager | null = null
 let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
 let ipcBridge: IpcBridge | null = null
@@ -671,6 +673,13 @@ async function bootstrap(): Promise<void> {
       backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
       bookmarkManager?.syncLanguage()
       syncMacApplicationMenu(settings.language)
+      if (updaterManager) {
+        updateDialogWindow?.pushSnapshot({
+          state: updaterManager.getState(),
+          theme: settings.theme,
+          language: settings.language,
+        })
+      }
     },
   })
   appSettingsManager.initBossKey()
@@ -790,6 +799,72 @@ async function bootstrap(): Promise<void> {
     },
   })
 
+  updateDialogWindow = new UpdateDialogWindow({
+    preloadDir: PRELOAD_DIR,
+    rendererDir: RENDERER_DIR,
+    getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    getSnapshot: () => {
+      const settings = appSettingsManager?.getSettings()
+      return {
+        state: updaterManager
+          ? updaterManager.getState()
+          : {
+              phase: 'idle',
+              currentVersion: resolveAppVersion(appRootDir),
+              availableVersion: null,
+              releaseDate: null,
+              releaseNotes: null,
+              progress: null,
+              canAutoInstall: false,
+              isPackaged: app.isPackaged,
+              dismissed: false,
+              lastCheckedAt: null,
+              error: null,
+            },
+        theme: settings?.theme ?? 'light',
+        language: settings?.language ?? 'zh',
+      }
+    },
+    onAction: async (action) => {
+      if (!updaterManager) {
+        return { ok: false, error: 'UpdaterManager unavailable' }
+      }
+      const state = updaterManager.getState()
+      switch (action) {
+        case 'download': {
+          if (state.canAutoInstall) {
+            await updaterManager.downloadUpdate()
+            return { ok: true }
+          }
+          return updaterManager.openDownloadPage()
+        }
+        case 'open-page':
+          return updaterManager.openDownloadPage()
+        case 'not-now':
+          updaterManager.dismissUpdate()
+          return { ok: true }
+        case 'skip':
+          updaterManager.skipVersion()
+          return { ok: true }
+        case 'install':
+          return updaterManager.installUpdate()
+        case 'retry': {
+          if (state.availableVersion && state.canAutoInstall) {
+            await updaterManager.downloadUpdate()
+          } else {
+            await updaterManager.checkForUpdates({ manual: true })
+          }
+          return { ok: true }
+        }
+        case 'close':
+          if (state.phase === 'available') {
+            updaterManager.dismissUpdate()
+          }
+          return { ok: true }
+      }
+    },
+  })
+
   updaterManager = new UpdaterManager({
     currentVersion: resolveAppVersion(appRootDir),
     isPackaged: app.isPackaged,
@@ -802,8 +877,16 @@ async function bootstrap(): Promise<void> {
     },
     getLanguage,
     getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    showPromptDialogFn: () =>
+      updateDialogWindow ? updateDialogWindow.prompt() : Promise.resolve('not-now'),
     onStateChanged: (state) => {
       broadcastToAllShells(IPC_CHANNELS.UPDATE_STATE_CHANGED, state)
+      const settings = appSettingsManager?.getSettings()
+      updateDialogWindow?.pushSnapshot({
+        state,
+        theme: settings?.theme ?? 'light',
+        language: settings?.language ?? 'zh',
+      })
     },
     onBeforeInstallShutdown: async () => {
       isInstallingUpdate = true
@@ -826,6 +909,7 @@ async function bootstrap(): Promise<void> {
     gestureManager,
     dataManagementService,
     tarouNotificationOverlay,
+    updateDialogWindow,
     updaterManager,
     coordinator,
     diagnosticsSink: diagnostics.getSink(),
@@ -914,6 +998,8 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
   gestureManager = null
   tarouNotificationOverlay?.dispose()
   tarouNotificationOverlay = null
+  updateDialogWindow?.dispose()
+  updateDialogWindow = null
   if (!options?.keepUpdaterAlive) {
     updaterManager?.dispose()
     updaterManager = null
@@ -954,6 +1040,8 @@ if (gotLock) {
   })
 
   app.on('will-quit', () => {
+    updateDialogWindow?.dispose()
+    updateDialogWindow = null
     updaterManager?.dispose()
     updaterManager = null
     backgroundPowerBlocker?.dispose()

@@ -34,6 +34,7 @@ import {
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import BrandLogo from '../components/ui/BrandLogo.vue'
+import ReleaseNotesView from '../components/ReleaseNotesView.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -511,24 +512,40 @@ async function handleConfirmClearAllData(): Promise<void> {
           </UiBadge>
         </template>
         <template #actions>
-          <UiButton
-            size="xs"
-            variant="desktop"
-            :disabled="updateBusy"
-            @click="store.checkForUpdates()"
-          >
-            <template #icon>
-              <RefreshCw
-                class="w-3 h-3 text-sys-blue"
-                :class="store.updateState.phase === 'checking' ? 'animate-spin' : ''"
-              />
-            </template>
-            {{
-              store.updateState.phase === 'checking'
-                ? t('settings.update.checkingBtn')
-                : t('settings.update.checkBtn')
-            }}
-          </UiButton>
+          <div class="flex items-center gap-1.5">
+            <UiButton
+              v-if="
+                store.updateState.phase === 'available' ||
+                store.updateState.phase === 'downloading' ||
+                store.updateState.phase === 'downloaded' ||
+                store.updateState.phase === 'error'
+              "
+              size="xs"
+              variant="ghost"
+              @click="store.openUpdateDialog()"
+            >
+              <template #icon><ExternalLink class="w-3 h-3" /></template>
+              {{ t('settings.update.openDialogBtn') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              variant="desktop"
+              :disabled="updateBusy"
+              @click="store.checkForUpdates()"
+            >
+              <template #icon>
+                <RefreshCw
+                  class="w-3 h-3 text-sys-blue"
+                  :class="store.updateState.phase === 'checking' ? 'animate-spin' : ''"
+                />
+              </template>
+              {{
+                store.updateState.phase === 'checking'
+                  ? t('settings.update.checkingBtn')
+                  : t('settings.update.checkBtn')
+              }}
+            </UiButton>
+          </div>
         </template>
       </UiCardHeader>
 
@@ -621,9 +638,9 @@ async function handleConfirmClearAllData(): Promise<void> {
                 store.updateState.phase === 'downloaded') &&
               store.updateState.releaseNotes
             "
-            class="text-[11px] opacity-85 whitespace-pre-wrap max-h-24 overflow-y-auto leading-relaxed"
+            class="max-h-36 overflow-y-auto pr-1"
           >
-            {{ store.updateState.releaseNotes }}
+            <ReleaseNotesView :notes="store.updateState.releaseNotes" />
           </div>
 
           <p

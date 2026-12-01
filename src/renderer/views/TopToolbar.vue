@@ -173,7 +173,7 @@ function openMoreMenu(event: MouseEvent): void {
                 version: store.updateState.availableVersion ?? '',
               })
         "
-        @click="store.openUpdateSettingsPanel()"
+        @click="store.openUpdateDialog()"
       >
         <Download class="w-3 h-3 shrink-0" />
         <span class="hidden min-[520px]:inline whitespace-nowrap">
