@@ -2684,11 +2684,15 @@ export class WindowManager {
    * a drag step is logged regardless of the throttle, because that is the event under suspicion.
    */
   private logWindowMove(): void {
+    // This runs on every `move` event, i.e. once per frame while the user drags the window, and
+    // diagnostics is off for almost every session. Bail out before the native bounds read so the
+    // disabled case costs a boolean check instead of a synchronous call.
+    if (!this.diagnosticsSink?.isEnabled()) return
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     const bounds = this.mainWindow.getBounds()
     const previous = this.lastMoveBounds
     this.lastMoveBounds = { ...bounds }
-    if (!this.diagnosticsSink || !previous) return
+    if (!previous) return
     const dx = bounds.x - previous.x
     const dy = bounds.y - previous.y
     const jump = Math.abs(dx) >= WINDOW_MOVE_JUMP_PX || Math.abs(dy) >= WINDOW_MOVE_JUMP_PX
