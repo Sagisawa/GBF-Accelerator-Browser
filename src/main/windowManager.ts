@@ -58,6 +58,7 @@ import {
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
+  WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
 import {
   isAllowedPopupUrl,
@@ -115,10 +116,19 @@ const IGNORED_RESIZE_LOG_INTERVAL_MS = 500
  * cursor, which is the relocation this guard exists to prevent.
  */
 const WINDOW_GEOMETRY_QUIET_MS = 400
+/** Short echo suppression window after a programmatic bounds write so async OS echoes are ignored. */
+const PROGRAMMATIC_RESIZE_ECHO_MS = 80
+const PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX = 2
+/** Upper bound on deferring the post-unmaximize grow fit so continuous moves cannot starve it forever. */
+const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
+const WM_ENTERSIZEMOVE = 0x0231
+const WM_EXITSIZEMOVE = 0x0232
+const MIN_WINDOW_HEIGHT = 640
 
 interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
   contentW: number
+  contentH: number
   frameExtraW: number
   currentBounds: Rectangle
   workArea: Rectangle
@@ -216,6 +226,10 @@ export class WindowManager {
   private lastGameBounds: Rectangle | null = null
   private lastSidePanelBounds: Rectangle | null = null
   private isProgrammaticResize = false
+  private programmaticResizeEcho: { width: number; height: number; expiresAt: number } | null = null
+  private nonConvergentFit: { targetContentWidth: number; observedContentWidth: number } | null = null
+  private isNativeSizeMoveActive = false
+  private pendingSettleAfterSizeMove = false
   private resizeSettleTimer: NodeJS.Timeout | null = null
   private boundsSaveTimer: NodeJS.Timeout | null = null
   private lastAppliedMinimumSize: { width: number; height: number } | null = null
@@ -233,7 +247,6 @@ export class WindowManager {
     | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
     | null = null
   private recreateGameViewImmediate: NodeJS.Immediate | null = null
-  private programmaticResizeImmediate: NodeJS.Immediate | null = null
   private isClosing = false
   private isDisposed = false
   private isDragging = false
@@ -1036,11 +1049,11 @@ export class WindowManager {
       clearImmediate(this.recreateGameViewImmediate)
       this.recreateGameViewImmediate = null
     }
-    if (this.programmaticResizeImmediate) {
-      clearImmediate(this.programmaticResizeImmediate)
-      this.programmaticResizeImmediate = null
-      this.isProgrammaticResize = false
-    }
+    this.isProgrammaticResize = false
+    this.programmaticResizeEcho = null
+    this.nonConvergentFit = null
+    this.isNativeSizeMoveActive = false
+    this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
       clearTimeout(this.unmaximizeFitTimer)
       this.unmaximizeFitTimer = null
@@ -1154,6 +1167,10 @@ export class WindowManager {
     this.lastObservedWindowSize = null
     this.autoFitSuppressedUntil = 0
     this.lastUserGeometryAt = 0
+    this.programmaticResizeEcho = null
+    this.nonConvergentFit = null
+    this.isNativeSizeMoveActive = false
+    this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
       clearTimeout(this.unmaximizeFitTimer)
       this.unmaximizeFitTimer = null
@@ -1180,6 +1197,11 @@ export class WindowManager {
       this.logWindowMove()
     })
     mainWindow.on('maximize', () => {
+      if (this.unmaximizeFitTimer) {
+        clearTimeout(this.unmaximizeFitTimer)
+        this.unmaximizeFitTimer = null
+      }
+      this.autoFitSuppressedUntil = 0
       this.captureCurrentWindowBounds(true)
       this.updateViewBounds()
     })
@@ -1193,6 +1215,23 @@ export class WindowManager {
       this.updateViewBounds()
       this.schedulePostRestoreGrowFit()
     })
+    if (
+      process.platform === 'win32' &&
+      'hookWindowMessage' in mainWindow &&
+      typeof mainWindow.hookWindowMessage === 'function'
+    ) {
+      mainWindow.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
+        this.isNativeSizeMoveActive = true
+      })
+      mainWindow.hookWindowMessage(WM_EXITSIZEMOVE, () => {
+        this.isNativeSizeMoveActive = false
+        this.lastUserGeometryAt = Date.now()
+        if (this.pendingSettleAfterSizeMove) {
+          this.pendingSettleAfterSizeMove = false
+          this.scheduleResizeSettle()
+        }
+      })
+    }
     mainWindow.on('enter-full-screen', () => {
       this.isFullScreen = true
       this.updateViewBounds()
@@ -2344,7 +2383,7 @@ export class WindowManager {
   private buildWindowFitPlan(allowShrink: boolean): WindowFitContext | null {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return null
     const [outerW] = this.mainWindow.getSize()
-    const [contentW] = this.mainWindow.getContentSize()
+    const [contentW, contentH] = this.mainWindow.getContentSize()
     const frameExtraW = Math.max(0, outerW - contentW)
     const currentBounds = this.mainWindow.getBounds()
     const workArea = screen.getDisplayMatching(currentBounds).workArea
@@ -2366,7 +2405,7 @@ export class WindowManager {
       metrics: this.gameMetrics,
     })
 
-    return { plan, contentW, frameExtraW, currentBounds, workArea }
+    return { plan, contentW, contentH, frameExtraW, currentBounds, workArea }
   }
 
   private isWindowSnapped(): boolean {
@@ -2451,6 +2490,45 @@ export class WindowManager {
     return true
   }
 
+  private isMatchingProgrammaticResizeEcho(): boolean {
+    const echo = this.programmaticResizeEcho
+    if (!echo || !this.mainWindow || this.mainWindow.isDestroyed()) return false
+    if (Date.now() > echo.expiresAt) {
+      this.programmaticResizeEcho = null
+      return false
+    }
+    const [width, height] = this.mainWindow.getSize()
+    return (
+      Math.abs(width - echo.width) <= PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX &&
+      Math.abs(height - echo.height) <= PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX
+    )
+  }
+
+  private runProgrammaticBoundsWrite(
+    write: () => void,
+    persistAfter = false,
+  ): { boundsAfter: Rectangle; contentSizeAfter: [number, number] } {
+    const win = this.mainWindow!
+    this.isProgrammaticResize = true
+    try {
+      write()
+    } finally {
+      this.isProgrammaticResize = false
+    }
+    const boundsAfter = win.getBounds()
+    const contentSizeAfter = win.getContentSize() as [number, number]
+    this.programmaticResizeEcho = {
+      width: boundsAfter.width,
+      height: boundsAfter.height,
+      expiresAt: Date.now() + PROGRAMMATIC_RESIZE_ECHO_MS,
+    }
+    this.lastObservedWindowSize = { width: boundsAfter.width, height: boundsAfter.height }
+    if (persistAfter && !this.isClosing && !this.isDisposed) {
+      this.captureCurrentWindowBounds(true)
+    }
+    return { boundsAfter, contentSizeAfter }
+  }
+
   /**
    * Pins the window back to the recorded geometry while the restore transient is in flight.
    * Only inflation is corrected, and the guard lifts as soon as the transient has passed, so a
@@ -2467,14 +2545,8 @@ export class WindowManager {
 
     if (inflated) {
       transition.sawInflation = true
-      this.isProgrammaticResize = true
-      this.mainWindow.setBounds(transition.bounds)
-      if (this.programmaticResizeImmediate) {
-        clearImmediate(this.programmaticResizeImmediate)
-      }
-      this.programmaticResizeImmediate = setImmediate(() => {
-        this.programmaticResizeImmediate = null
-        this.isProgrammaticResize = false
+      this.runProgrammaticBoundsWrite(() => {
+        this.mainWindow?.setBounds(transition.bounds)
       })
       this.updateViewBounds()
       return
@@ -2495,7 +2567,12 @@ export class WindowManager {
     // Sampled before any early return so the tracker never goes stale behind a programmatic
     // resize; the result is only acted on once the transitions below have had their say.
     const sizeChanged = this.trackObservedWindowSize()
-    if (this.isProgrammaticResize || this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
+    if (
+      this.isProgrammaticResize ||
+      this.isMatchingProgrammaticResizeEcho() ||
+      this.mainWindow.isMaximized() ||
+      this.mainWindow.isFullScreen()
+    ) {
       this.updateViewBounds()
       return
     }
@@ -2555,7 +2632,10 @@ export class WindowManager {
     }
 
     this.updateViewBounds()
+    this.scheduleResizeSettle()
+  }
 
+  private scheduleResizeSettle(): void {
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
     }
@@ -2571,6 +2651,10 @@ export class WindowManager {
       ) {
         return
       }
+      if (this.isNativeSizeMoveActive) {
+        this.pendingSettleAfterSizeMove = true
+        return
+      }
       if (Date.now() < this.autoFitSuppressedUntil) {
         this.diagnosticsSink?.({
           category: 'viewport',
@@ -2584,11 +2668,11 @@ export class WindowManager {
         return
       }
       if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+        this.savePersistedLayout()
         if (!this.tryConsumeResizeSyncBudget()) {
           return
         }
-        this.savePersistedLayout()
-        this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
+        this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped(), fromResizeSettle: true })
       }
     }, 160)
   }
@@ -2620,7 +2704,10 @@ export class WindowManager {
    * chose, so it is only ever widened to reach the layout target and never narrowed below it.
    * That also preserves a Windows Snap width, which is the reason `allowShrink: false` exists.
    */
-  private schedulePostRestoreGrowFit(delayMs = AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS): void {
+  private schedulePostRestoreGrowFit(
+    delayMs = AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS,
+    deadlineAt = Date.now() + POST_RESTORE_FIT_MAX_WAIT_MS,
+  ): void {
     if (this.unmaximizeFitTimer) {
       clearTimeout(this.unmaximizeFitTimer)
     }
@@ -2642,13 +2729,27 @@ export class WindowManager {
       if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
         return
       }
+      const now = Date.now()
+      if (now >= deadlineAt) {
+        return
+      }
+      if (this.isNativeSizeMoveActive) {
+        this.schedulePostRestoreGrowFit(
+          Math.min(WINDOW_GEOMETRY_QUIET_MS, Math.max(16, deadlineAt - now)),
+          deadlineAt,
+        )
+        return
+      }
       // Restoring from maximize can start a title-bar drag that lasts over a second, so the fixed
       // delay alone would land mid-drag. Writing bounds then resizes the window under the cursor
       // and, on an on-screen window, clamps `x` as well — the relocation this guard exists to
       // prevent, just delayed. Wait for the geometry to go quiet instead.
-      const quietFor = Date.now() - this.lastUserGeometryAt
+      const quietFor = now - this.lastUserGeometryAt
       if (quietFor < WINDOW_GEOMETRY_QUIET_MS) {
-        this.schedulePostRestoreGrowFit(WINDOW_GEOMETRY_QUIET_MS - quietFor)
+        this.schedulePostRestoreGrowFit(
+          Math.min(WINDOW_GEOMETRY_QUIET_MS - quietFor, Math.max(16, deadlineAt - now)),
+          deadlineAt,
+        )
         return
       }
       this.syncWindowToLayout({ allowShrink: false })
@@ -2661,7 +2762,7 @@ export class WindowManager {
    * they are not user intent, and counting them would make a fit postpone itself.
    */
   private trackUserGeometryChange(): void {
-    if (this.isProgrammaticResize) return
+    if (this.isProgrammaticResize || this.isMatchingProgrammaticResizeEcho()) return
     this.lastUserGeometryAt = Date.now()
   }
 
@@ -2736,11 +2837,14 @@ export class WindowManager {
     return false
   }
 
-  private syncWindowToLayout(options?: { allowShrink?: boolean }): void {
+  private syncWindowToLayout(options?: { allowShrink?: boolean; fromResizeSettle?: boolean }): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     if (this.resizeSettleTimer) {
       clearTimeout(this.resizeSettleTimer)
       this.resizeSettleTimer = null
+    }
+    if (!options?.fromResizeSettle) {
+      this.nonConvergentFit = null
     }
 
     if (!this.mainWindow.isMaximized() && !this.mainWindow.isFullScreen()) {
@@ -2750,6 +2854,27 @@ export class WindowManager {
         this.applyMinimumWindowSize(plan.minContentWidth + frameExtraW)
 
         if (plan.shouldResizeWidth) {
+          if (
+            this.nonConvergentFit &&
+            this.nonConvergentFit.targetContentWidth === plan.targetContentWidth &&
+            Math.abs(ctx.contentW - this.nonConvergentFit.observedContentWidth) <=
+              WINDOW_FIT_WIDTH_TOLERANCE_PX
+          ) {
+            this.diagnosticsSink?.({
+              category: 'viewport',
+              event: 'window-fit-loop-guard',
+              data: {
+                reason: 'non-convergent',
+                targetContentWidth: plan.targetContentWidth,
+                contentWidth: ctx.contentW,
+                contentHeight: ctx.contentH,
+              },
+            })
+            this.updateViewBounds()
+            return
+          }
+          this.nonConvergentFit = null
+
           const targetOuterWidth = plan.targetContentWidth + frameExtraW
           const workRight = workArea.x + workArea.width
           const overflowBefore = currentBounds.x + currentBounds.width - workRight
@@ -2762,23 +2887,45 @@ export class WindowManager {
           const targetX = clampedX
             ? Math.max(workArea.x, workRight - targetOuterWidth)
             : currentBounds.x
-          this.reportWindowFit(ctx, targetOuterWidth, options, { targetX, overflowBefore, clampedX })
-          this.isProgrammaticResize = true
-          this.mainWindow.setBounds({
+          // On Windows with `titleBarStyle: 'hidden'`, outer height rounds 1 DIP above contentHeight
+          // at fractional DPI (e.g. 1.75x). Passing `currentBounds.height` back into `setBounds`
+          // inflates contentHeight by +1 DIP per call; passing `contentH` + 1-shot drift check
+          // preserves exact contentHeight across repeated width fits.
+          const baseHeight = process.platform === 'win32' ? ctx.contentH : currentBounds.height
+          const requestedBounds: Rectangle = {
             x: targetX,
             y: currentBounds.y,
             width: targetOuterWidth,
-            height: currentBounds.height,
-          })
-          if (this.programmaticResizeImmediate) {
-            clearImmediate(this.programmaticResizeImmediate)
+            height: baseHeight,
           }
-          this.programmaticResizeImmediate = setImmediate(() => {
-            this.programmaticResizeImmediate = null
-            this.isProgrammaticResize = false
-            if (!this.isClosing && !this.isDisposed) {
-              this.captureCurrentWindowBounds(true)
+          const { boundsAfter, contentSizeAfter } = this.runProgrammaticBoundsWrite(() => {
+            this.mainWindow!.setBounds(requestedBounds)
+            const [, afterCH] = this.mainWindow!.getContentSize()
+            const heightDrift = afterCH - ctx.contentH
+            if (heightDrift > 0) {
+              const compensatedHeight = Math.max(MIN_WINDOW_HEIGHT, baseHeight - heightDrift)
+              if (compensatedHeight < baseHeight) {
+                this.mainWindow!.setBounds({
+                  ...requestedBounds,
+                  height: compensatedHeight,
+                })
+              }
             }
+          }, true)
+          const distBefore = Math.abs(ctx.contentW - plan.targetContentWidth)
+          const distAfter = Math.abs(contentSizeAfter[0] - plan.targetContentWidth)
+          if (distAfter > WINDOW_FIT_WIDTH_TOLERANCE_PX && distAfter >= distBefore) {
+            this.nonConvergentFit = {
+              targetContentWidth: plan.targetContentWidth,
+              observedContentWidth: contentSizeAfter[0],
+            }
+          }
+          this.reportWindowFit(ctx, targetOuterWidth, options, {
+            requestedBounds,
+            boundsAfter,
+            contentSizeAfter,
+            overflowBefore,
+            clampedX,
           })
         }
       }
@@ -2791,7 +2938,7 @@ export class WindowManager {
   private applyMinimumWindowSize(contentWidth: number): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     const width = Math.max(1, Math.round(contentWidth))
-    const height = 640
+    const height = MIN_WINDOW_HEIGHT
     if (
       this.lastAppliedMinimumSize &&
       this.lastAppliedMinimumSize.width === width &&
@@ -2807,7 +2954,13 @@ export class WindowManager {
     ctx: WindowFitContext,
     targetOuterWidth: number,
     options?: { allowShrink?: boolean },
-    write?: { targetX: number; overflowBefore: number; clampedX: boolean },
+    write?: {
+      requestedBounds: Rectangle
+      boundsAfter: Rectangle
+      contentSizeAfter: [number, number]
+      overflowBefore: number
+      clampedX: boolean
+    },
   ): void {
     if (!this.diagnosticsSink) return
     const display = screen.getDisplayMatching(ctx.currentBounds)
@@ -2817,19 +2970,18 @@ export class WindowManager {
       data: {
         allowShrink: options?.allowShrink ?? true,
         currentContentWidth: ctx.contentW,
+        currentContentHeight: ctx.contentH,
         targetContentWidth: ctx.plan.targetContentWidth,
         currentOuterWidth: ctx.currentBounds.width,
         targetOuterWidth,
         frameExtraW: ctx.frameExtraW,
         outerBounds: ctx.currentBounds,
-        boundsAfter: write
-          ? {
-              x: write.targetX,
-              y: ctx.currentBounds.y,
-              width: targetOuterWidth,
-              height: ctx.currentBounds.height,
-            }
+        requestedBounds: write?.requestedBounds ?? null,
+        boundsAfter: write?.boundsAfter ?? null,
+        contentSizeAfter: write
+          ? { width: write.contentSizeAfter[0], height: write.contentSizeAfter[1] }
           : null,
+        heightDelta: write ? write.contentSizeAfter[1] - ctx.contentH : null,
         overflowBefore: write?.overflowBefore ?? null,
         clampedX: write?.clampedX ?? null,
         workArea: ctx.workArea,

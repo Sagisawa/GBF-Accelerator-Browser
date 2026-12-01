@@ -15,6 +15,7 @@ const {
     bounds: { x: number; y: number; width: number; height: number }
     setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
     gameWc: MockWebContents
+    win: MockBrowserWindow
   }> = []
   const createdViews: MockWebContentsView[] = []
 
@@ -104,6 +105,17 @@ const {
     readonly contentView = new MockView()
     bounds: { x: number; y: number; width: number; height: number }
     setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }> = []
+    contentExtraH = 0
+    maximized = false
+    windowMessageHooks = new Map<number, () => void>()
+    onSetBounds:
+      | ((next: { x: number; y: number; width: number; height: number }) => {
+          x: number
+          y: number
+          width: number
+          height: number
+        } | void)
+      | null = null
     private destroyed = false
 
     constructor(opts: { x?: number; y?: number; width?: number; height?: number } = {}) {
@@ -118,6 +130,7 @@ const {
         bounds: this.bounds,
         setBoundsCalls: this.setBoundsCalls,
         gameWc: this.webContents,
+        win: this,
       })
     }
 
@@ -125,7 +138,7 @@ const {
       return this.destroyed
     }
     isMaximized(): boolean {
-      return false
+      return this.maximized
     }
     minimized = false
     isMinimized(): boolean {
@@ -150,6 +163,12 @@ const {
     setTitle(): void {}
     setMinimumSize(): void {}
     setTitleBarOverlay(): void {}
+    hookWindowMessage(message: number, callback: () => void): void {
+      this.windowMessageHooks.set(message, callback)
+    }
+    triggerWindowMessage(message: number): void {
+      this.windowMessageHooks.get(message)?.()
+    }
     focus(): void {}
     async loadFile(): Promise<void> {}
     async loadURL(): Promise<void> {}
@@ -166,11 +185,12 @@ const {
       return [this.bounds.width, this.bounds.height]
     }
     getContentSize(): [number, number] {
-      return [this.bounds.width, this.bounds.height]
+      return [this.bounds.width, this.bounds.height - this.contentExtraH]
     }
     setBounds(next: { x: number; y: number; width: number; height: number }): void {
-      this.bounds = { ...next }
       this.setBoundsCalls.push({ ...next })
+      const applied = this.onSetBounds?.(next)
+      this.bounds = applied ? { ...applied } : { ...next }
     }
     close(): void {
       this.destroyed = true
@@ -996,6 +1016,287 @@ describe('WindowManager auto-fit reposition guard', () => {
       expect(events.some((e) => e.event === 'window-fit')).toBe(false)
     } finally {
       wm.dispose()
+    }
+  })
+
+  it('preserves contentHeight across repeated fits under Windows fractional DPI inflation', () => {
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    const extWin = win as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      contentExtraH: number
+      onSetBounds:
+        | ((next: { x: number; y: number; width: number; height: number }) => {
+            x: number
+            y: number
+            width: number
+            height: number
+          })
+        | null
+      getContentSize: () => [number, number]
+    }
+    try {
+      // Simulate Win32 hidden-titlebar 1.75x DPI: outerHeight = contentHeight + 1, and each
+      // setBounds adds +1 DIP unless compensated.
+      extWin.contentExtraH = 1
+      extWin.bounds = { x: 100, y: 100, width: 1240, height: 865 }
+      extWin.onSetBounds = (req) => ({
+        x: req.x,
+        y: req.y,
+        width: req.width,
+        height: req.height + 1,
+      })
+
+      events.length = 0
+      for (let i = 0; i < 6; i += 1) {
+        wm.toggleRightCollapse()
+      }
+
+      expect(extWin.getContentSize()[1]).toBe(864)
+      const fit = events.filter((e) => e.event === 'window-fit').at(-1)
+      expect(fit?.data).toMatchObject({
+        heightDelta: 0,
+        boundsAfter: { x: 100, y: 100, width: 1240, height: 865 },
+        contentSizeAfter: { width: 1240, height: 864 },
+      })
+      expect(fit?.data?.requestedBounds).not.toEqual(fit?.data?.boundsAfter)
+    } finally {
+      extWin.onSetBounds = null
+      wm.dispose()
+    }
+  })
+
+  it('compensates in one shot when setBounds unexpectedly inflates contentHeight by +1', () => {
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    const extWin = win as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      contentExtraH: number
+      onSetBounds:
+        | ((next: { x: number; y: number; width: number; height: number }) => {
+            x: number
+            y: number
+            width: number
+            height: number
+          })
+        | null
+      getContentSize: () => [number, number]
+    }
+    try {
+      extWin.contentExtraH = 0
+      extWin.bounds = { x: 100, y: 100, width: 1240, height: 864 }
+      extWin.onSetBounds = (req) => ({
+        x: req.x,
+        y: req.y,
+        width: req.width,
+        height: req.height + 1,
+      })
+
+      wm.toggleRightCollapse()
+      expect(extWin.getContentSize()[1]).toBe(864)
+      const fit = events.filter((e) => e.event === 'window-fit').at(-1)
+      expect(fit?.data).toMatchObject({
+        heightDelta: 0,
+        contentSizeAfter: { width: 480, height: 864 },
+      })
+    } finally {
+      extWin.onSetBounds = null
+      wm.dispose()
+    }
+  })
+
+  it('suppresses async programmatic resize echoes so rightWidth is not overwritten', () => {
+    vi.useFakeTimers()
+    const { wm, win } = setup()
+    try {
+      // Start at 800 so setRightWidth(373) actually issues a programmatic setBounds to 853.
+      win.bounds = { x: 100, y: 100, width: 800, height: 900 }
+      wm.setRightWidth(373)
+      // Programmatic resize wrote 853 synchronously; isProgrammaticResize is already false.
+      expect((wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize).toBe(false)
+      expect(win.setBoundsCalls.length).toBe(1)
+
+      // Simulated Windows fractional-DPI echo arriving 16ms later (854px instead of 853px).
+      vi.advanceTimersByTime(16)
+      win.bounds = { x: 100, y: 100, width: 854, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+
+      expect(wm.getLayoutState().rightWidth).toBe(373)
+      expect(win.setBoundsCalls.length).toBe(1)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('persists layout even when resize-sync budget trips and latches non-convergent fits', () => {
+    vi.useFakeTimers()
+    const events: RecordedEvent[] = []
+    const dir = makeTempDir('non-convergent-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: Object.assign(
+        (input: RecordedEvent) => {
+          events.push(input)
+        },
+        { isEnabled: () => true },
+      ),
+    })
+    const win = wm.createWindows().mainWindow as unknown as TestWindow & {
+      onSetBounds:
+        | ((next: { x: number; y: number; width: number; height: number }) => {
+            x: number
+            y: number
+            width: number
+            height: number
+          })
+        | null
+    }
+    try {
+      wm.updateGameMetrics(GAME_METRICS)
+      wm.setRightWidth(500)
+      win.setBoundsCalls.length = 0
+
+      // Force OS to keep landing on 700 whenever 980 is requested (non-convergent).
+      win.onSetBounds = (req) => ({ x: req.x, y: req.y, width: 700, height: req.height })
+      win.bounds = { x: 100, y: 100, width: 700, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls.length).toBe(1)
+
+      // A follow-up resize that still reads 702 (within tolerance of observed 700) must latch
+      // immediately without issuing another setBounds.
+      vi.advanceTimersByTime(100)
+      win.bounds = { x: 100, y: 100, width: 702, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls.length).toBe(1)
+      expect(
+        events.some(
+          (e) =>
+            e.event === 'window-fit-loop-guard' &&
+            e.data?.reason === 'non-convergent',
+        ),
+      ).toBe(true)
+
+      // Even when the burst budget is exhausted, user rightWidth changes still persist to disk.
+      win.onSetBounds = null
+      wm.setRightWidth(420)
+      for (let i = 0; i < 8; i += 1) {
+        win.bounds = { x: 100, y: 100, width: 920 + (i % 2 === 0 ? 10 : 20), height: 900 }
+        win.emit('resize')
+        vi.advanceTimersByTime(160)
+      }
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+        rightWidth: number
+      }
+      expect(saved.rightWidth).toBe(460)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('defers settle and post-restore fits during native size/move and bounds post-restore wait', () => {
+    vi.useFakeTimers()
+    const { wm, win } = setup()
+    const extWin = win as unknown as TestWindow & {
+      maximized: boolean
+      triggerWindowMessage: (msg: number) => void
+    }
+    try {
+      // 1. Native size/move loop (WM_ENTERSIZEMOVE 0x0231 .. WM_EXITSIZEMOVE 0x0232) holds back settle.
+      if (process.platform === 'win32') {
+        extWin.triggerWindowMessage(0x0231)
+        win.bounds = { x: 100, y: 100, width: 700, height: 900 }
+        win.emit('resize')
+        vi.advanceTimersByTime(300)
+        expect(win.setBoundsCalls.length).toBe(0)
+
+        extWin.triggerWindowMessage(0x0232)
+        vi.advanceTimersByTime(160)
+        expect(win.setBoundsCalls.at(-1)?.width).toBe(1240)
+        win.setBoundsCalls.length = 0
+      }
+
+      // 2. Re-maximizing cancels a pending post-restore grow fit.
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      win.emit('unmaximize')
+      extWin.maximized = true
+      win.emit('maximize')
+      vi.advanceTimersByTime(2000)
+      expect(win.setBoundsCalls.length).toBe(0)
+      extWin.maximized = false
+
+      // 3. Continuous move events past POST_RESTORE_FIT_MAX_WAIT_MS (10s) terminate cleanly.
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      win.emit('unmaximize')
+      for (let i = 0; i < 60; i += 1) {
+        win.emit('move')
+        vi.advanceTimersByTime(200)
+      }
+      expect(win.setBoundsCalls.length).toBe(0)
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls.length).toBe(0)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('applies height-drift compensation and right-edge overflow guard to companion windows', () => {
+    const dir = makeTempDir('companion-fit-guard-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+    })
+
+    try {
+      companionMgr.open({ mobageBarVisible: true })
+      const winRecord = createdCompanionWindows.at(-1)!
+      const gameView = createdWebContentsViews.at(-1)!
+
+      // Park companion window past the right edge (overflowBefore = 260 > 8) and inflate height by +1.
+      winRecord.win.bounds = { x: 1700, y: 100, width: 480, height: 780 }
+      winRecord.win.onSetBounds = (req) => ({
+        x: req.x,
+        y: req.y,
+        width: req.width,
+        height: req.height + 1,
+      })
+
+      companionMgr.handleGameMetrics(gameView.webContents as unknown as Electron.WebContents, {
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      // Width updated to 544 (64 + 480), x kept at 1700 (not relocated), height kept at 780.
+      expect(winRecord.win.bounds).toEqual({ x: 1700, y: 100, width: 544, height: 780 })
+      expect(winRecord.setBoundsCalls.length).toBe(2)
+    } finally {
+      companionMgr.closeAll()
     }
   })
 })

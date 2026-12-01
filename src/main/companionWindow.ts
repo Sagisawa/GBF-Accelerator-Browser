@@ -48,6 +48,7 @@ const DEFAULT_COMPANION_WIDTH = 360
 const DEFAULT_COMPANION_HEIGHT = 780
 const MIN_COMPANION_WIDTH = 320
 const MIN_COMPANION_HEIGHT = 480
+const WORK_AREA_OVERFLOW_TOLERANCE_PX = 8
 const ZOOM_PRESETS = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5] as const
 
 export interface CompanionWindowManagerOptions {
@@ -113,7 +114,6 @@ interface CompanionWindowEntry {
   gbfSubmenuVisible: boolean
   currentUrl: string
   isProgrammaticResize: boolean
-  programmaticResizeImmediate: NodeJS.Immediate | null
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
@@ -346,7 +346,6 @@ export class CompanionWindowManager {
       ),
       currentUrl: targetUrl,
       isProgrammaticResize: false,
-      programmaticResizeImmediate: null,
       childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
@@ -401,10 +400,6 @@ export class CompanionWindowManager {
     })
     win.on('closed', () => {
       entry.macClipper.reset(entry.win)
-      if (entry.programmaticResizeImmediate) {
-        clearImmediate(entry.programmaticResizeImmediate)
-        entry.programmaticResizeImmediate = null
-      }
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -997,7 +992,7 @@ export class CompanionWindowManager {
 
     if (!entry.win.isMaximized() && !entry.win.isFullScreen()) {
       const [outerW] = entry.win.getSize()
-      const [contentW] = entry.win.getContentSize()
+      const [contentW, contentH] = entry.win.getContentSize()
       const frameExtraW = Math.max(0, outerW - contentW)
       const currentBounds = entry.win.getBounds()
       const workArea = screen.getDisplayMatching(currentBounds).workArea
@@ -1024,26 +1019,41 @@ export class CompanionWindowManager {
           MIN_COMPANION_WIDTH,
           Math.min(workArea.width, plan.targetContentWidth + frameExtraW),
         )
-        let targetX = currentBounds.x
-        if (targetX + targetOuterWidth > workArea.x + workArea.width) {
-          targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
-        }
+        const workRight = workArea.x + workArea.width
+        const overflowBefore = currentBounds.x + currentBounds.width - workRight
+        const clampedX =
+          currentBounds.x + targetOuterWidth > workRight &&
+          overflowBefore <= WORK_AREA_OVERFLOW_TOLERANCE_PX
+        const targetX = clampedX
+          ? Math.max(workArea.x, workRight - targetOuterWidth)
+          : currentBounds.x
         entry.isProgrammaticResize = true
-        entry.win.setBounds({
-          x: targetX,
-          y: currentBounds.y,
-          width: targetOuterWidth,
-          height: currentBounds.height,
-        })
-        if (entry.programmaticResizeImmediate) {
-          clearImmediate(entry.programmaticResizeImmediate)
-        }
-        entry.programmaticResizeImmediate = setImmediate(() => {
-          entry.programmaticResizeImmediate = null
-          if (!entry.win.isDestroyed()) {
-            entry.isProgrammaticResize = false
+        try {
+          entry.win.setBounds({
+            x: targetX,
+            y: currentBounds.y,
+            width: targetOuterWidth,
+            height: currentBounds.height,
+          })
+          const [, afterCH] = entry.win.getContentSize()
+          const heightDrift = afterCH - contentH
+          if (heightDrift > 0) {
+            const compensatedHeight = Math.max(
+              MIN_COMPANION_HEIGHT,
+              currentBounds.height - heightDrift,
+            )
+            if (compensatedHeight < currentBounds.height) {
+              entry.win.setBounds({
+                x: targetX,
+                y: currentBounds.y,
+                width: targetOuterWidth,
+                height: compensatedHeight,
+              })
+            }
           }
-        })
+        } finally {
+          entry.isProgrammaticResize = false
+        }
         if (entry.dockSide !== 'none') {
           this.dockManager.syncAllDockedWindows()
         }
@@ -1349,10 +1359,6 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
-      if (entry.programmaticResizeImmediate) {
-        clearImmediate(entry.programmaticResizeImmediate)
-        entry.programmaticResizeImmediate = null
-      }
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
