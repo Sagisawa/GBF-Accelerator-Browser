@@ -508,6 +508,50 @@ describe('gameViewport', () => {
         workArea,
       }),
     ).toBe(false)
+
+    // 5. Tall floating window near workArea height & left edge (e.g. 1440p @ 150% secondary monitor
+    //    from user debug report: workArea=1708x930, window=762x929 at x=1709, y=5) must NOT lock
+    //    auto-shrink when collapsing the side panel.
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1709, y: 5, width: 762, height: 930 },
+        normalBounds: { x: 1709, y: 5, width: 762, height: 930 },
+        contentBounds: { x: 1709, y: 5, width: 762, height: 929 },
+        workArea: { x: 1707, y: 0, width: 1708, height: 930 },
+      }),
+    ).toBe(false)
+
+    // 6. Half-height floating window near left edge that does not align to a snap column width
+    //    (e.g. y slightly offset from workArea.y)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1709, y: 6, width: 762, height: 465 },
+        normalBounds: { x: 1709, y: 6, width: 762, height: 465 },
+        contentBounds: { x: 1709, y: 6, width: 762, height: 465 },
+        workArea: { x: 1707, y: 0, width: 1708, height: 930 },
+      }),
+    ).toBe(false)
+
+    // 7. Restored Win11 1/3-column full-height snap layout
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1707, y: 0, width: 569, height: 930 },
+        normalBounds: { x: 1707, y: 0, width: 569, height: 930 },
+        contentBounds: { x: 1707, y: 0, width: 569, height: 930 },
+        workArea: { x: 1707, y: 0, width: 1708, height: 930 },
+      }),
+    ).toBe(true)
+
+    // 8. Win11 Snap Group right pane resized via divider (from user debug log: 70% right, flush
+    //    with top/bottom/right edges at x=763, width=1796 on 2560x1392)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 763, y: 0, width: 1796, height: 1391 },
+        normalBounds: { x: 763, y: 0, width: 1796, height: 1391 },
+        contentBounds: { x: 763, y: 0, width: 1796, height: 1391 },
+        workArea: { x: 0, y: 0, width: 2560, height: 1392 },
+      }),
+    ).toBe(true)
   })
 
   it('resets game metrics only for committed non-GBF navigations (e.g. Steam/DMM/Yahoo OAuth)', () => {
