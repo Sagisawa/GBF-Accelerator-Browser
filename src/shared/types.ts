@@ -462,3 +462,19 @@ export interface OpenCompanionInput {
   url?: string
   dockSide?: WindowDockSide
 }
+
+export type DownloadItemState = 'progressing' | 'completed' | 'cancelled' | 'interrupted'
+
+export interface DownloadItemInfo {
+  id: string
+  filename: string
+  url: string
+  savePath: string
+  receivedBytes: number
+  totalBytes: number
+  percent: number | null
+  speedBytesPerSec: number
+  state: DownloadItemState
+  startedAt: number
+  updatedAt: number
+}

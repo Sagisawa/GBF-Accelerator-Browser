@@ -9,6 +9,7 @@ import type {
   BossKeyConfig,
   CreateProfileInput,
   DockState,
+  DownloadItemInfo,
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
@@ -143,6 +144,13 @@ export interface GbfShellApi {
   copyCurrentUrl(): Promise<string>
   popupToolbarMoreMenu(anchorX?: number): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
+  getDownloads(): Promise<DownloadItemInfo[]>
+  onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
+  popupDownloadsMenu(anchorX?: number): Promise<void>
+  cancelDownload(id: string): Promise<boolean>
+  openDownloadFile(id: string): Promise<boolean>
+  showDownloadInFolder(id: string): Promise<boolean>
+  clearFinishedDownloads(): Promise<DownloadItemInfo[]>
   openTabOverflowMenu(
     items: Array<{ id: ActiveRightTab; label: string }>,
     anchor: { left: number; top: number; right: number; bottom: number },
@@ -297,6 +305,14 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX),
   popupToolbarProfileMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
+  getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
+  onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
+  popupDownloadsMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_POPUP_MENU, anchorX),
+  cancelDownload: (id) => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_CANCEL, id),
+  openDownloadFile: (id) => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, id),
+  showDownloadInFolder: (id) => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER, id),
+  clearFinishedDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED),
   openTabOverflowMenu: (items, anchor, theme) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW, { items, anchor, theme }),
 

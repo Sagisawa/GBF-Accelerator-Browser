@@ -47,6 +47,7 @@ import type {
   ExportConfigInput,
   ImportConfigInput,
 } from '@shared/dataManagement'
+import { formatDownloadBytes } from '@shared/downloads'
 import { translate } from '@shared/i18n'
 import type { GestureConfig } from '@shared/gestures'
 import type { AppSettingsManager } from './appSettingsManager'
@@ -1335,6 +1336,102 @@ export class IpcBridge {
     ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_SET_INTERACTIVE, (event, interactive: boolean) => {
       if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
       this.tarouNotificationOverlay.setInteractive(Boolean(interactive))
+    })
+
+    // Session Download Progress
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_GET_LIST, (event) => {
+      return this.resolveRuntime(event.sender)?.downloadManager.getDownloads() ?? []
+    })
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CANCEL, (event, id: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.cancel(id)
+    })
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, async (event, id: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.openFile(id)
+    })
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER, (event, id: string) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.showInFolder(id)
+    })
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED, (event) => {
+      return this.resolveRuntime(event.sender)?.downloadManager.clearFinished() ?? []
+    })
+    ipcMain.handle(IPC_CHANNELS.DOWNLOADS_POPUP_MENU, (event, anchorX?: number) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      const items = runtime.downloadManager.getDownloads().slice(0, 10)
+      const template: MenuItemConstructorOptions[] = []
+      if (items.length === 0) {
+        template.push({ label: this.t('menus.downloads.empty'), enabled: false })
+      } else {
+        for (const item of items) {
+          if (item.state === 'progressing') {
+            const pctText =
+              item.percent !== null
+                ? `${item.percent}%`
+                : formatDownloadBytes(item.receivedBytes)
+            const speedText =
+              item.speedBytesPerSec > 0
+                ? ` · ${formatDownloadBytes(item.speedBytesPerSec)}/s`
+                : ''
+            template.push({
+              label: `${item.filename} — ${pctText}${speedText}`,
+              submenu: [
+                {
+                  label: this.t('menus.downloads.cancelDownload'),
+                  click: () => {
+                    runtime.downloadManager.cancel(item.id)
+                  },
+                },
+              ],
+            })
+          } else if (item.state === 'completed') {
+            const sizeText = formatDownloadBytes(item.totalBytes || item.receivedBytes)
+            template.push({
+              label: `${item.filename} — ${this.t('menus.downloads.completed')} (${sizeText})`,
+              submenu: [
+                {
+                  label: this.t('menus.downloads.openFile'),
+                  click: () => {
+                    void runtime.downloadManager.openFile(item.id)
+                  },
+                },
+                {
+                  label: this.t('menus.downloads.showInFolder'),
+                  click: () => {
+                    runtime.downloadManager.showInFolder(item.id)
+                  },
+                },
+              ],
+            })
+          } else {
+            const stateLabel =
+              item.state === 'cancelled'
+                ? this.t('menus.downloads.cancelled')
+                : this.t('menus.downloads.interrupted')
+            template.push({
+              label: `${item.filename} — ${stateLabel}`,
+              enabled: false,
+            })
+          }
+        }
+        if (items.some((item) => item.state !== 'progressing')) {
+          template.push(
+            { type: 'separator' },
+            {
+              label: this.t('menus.downloads.clearFinished'),
+              click: () => {
+                runtime.downloadManager.clearFinished()
+              },
+            },
+          )
+        }
+      }
+      runtime.windowManager.popupToolbarMenu(template, anchorX)
     })
   }
 

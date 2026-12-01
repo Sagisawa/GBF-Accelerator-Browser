@@ -23,6 +23,7 @@ import {
   type BossKeyConfig,
   type CreateProfileInput,
   type DockState,
+  type DownloadItemInfo,
   type EngineInfo,
   type GameEntryId,
   type HomePageConfig,
@@ -283,6 +284,7 @@ export const useShellStore = defineStore('shell', () => {
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
+  const downloads = ref<DownloadItemInfo[]>([])
   const tarouToast = ref<{ title: string; message: string } | null>(null)
   let toastTimer: number | null = null
 
@@ -315,6 +317,7 @@ export const useShellStore = defineStore('shell', () => {
     'gestureConfig',
     'bookmarkState',
     'floatingBallState',
+    'downloads',
   ] as const)
 
   function isAcceleratorViewActive(): boolean {
@@ -377,6 +380,7 @@ export const useShellStore = defineStore('shell', () => {
       nextFloatingBallState,
       nextUpdateState,
       nextUserscriptStatus,
+      nextDownloads,
     ] = await Promise.all([
       api.getEngineInfo(),
       api.getManagedProxyState(),
@@ -390,6 +394,7 @@ export const useShellStore = defineStore('shell', () => {
       api.getFloatingBallState(),
       api.getUpdateState(),
       api.getUserscriptStatus(),
+      api.getDownloads(),
     ])
     engineInfo.value = info
     pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManagedProxy, (v) => {
@@ -427,6 +432,9 @@ export const useShellStore = defineStore('shell', () => {
     })
     pushTracker.applyIfUnchanged('userscriptStatus', startEpochs, nextUserscriptStatus, (v) => {
       userscriptStatus.value = v
+    })
+    pushTracker.applyIfUnchanged('downloads', startEpochs, nextDownloads, (v) => {
+      downloads.value = v
     })
   }
 
@@ -506,6 +514,10 @@ export const useShellStore = defineStore('shell', () => {
       api.onFloatingBallStateChanged((nextFloatingBall) => {
         pushTracker.markPush('floatingBallState')
         floatingBallState.value = nextFloatingBall
+      }),
+      api.onDownloadsChanged((nextDownloads) => {
+        pushTracker.markPush('downloads')
+        downloads.value = nextDownloads
       }),
       api.onOpenBookmarkManager((editIndex) => {
         if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
@@ -1402,6 +1414,7 @@ export const useShellStore = defineStore('shell', () => {
     userscriptStatus,
     isDraggingSplitter,
     statusMessage,
+    downloads,
     tarouToast,
     hitRatePercent,
     init,

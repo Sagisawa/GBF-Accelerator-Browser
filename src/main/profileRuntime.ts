@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import type { BaseWindow, WebContents } from 'electron'
+import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import type { GameEntryId, ProfileInfo } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
@@ -7,6 +7,7 @@ import type { BookmarkManager } from './bookmarkManager'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import { CompanionWindowManager } from './companionWindow'
 import type { LocalCaBundle } from './certVerifier'
+import { DownloadManager } from './downloadManager'
 import type { EngineManager } from './engineManager'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { FloatingBallManager } from './floatingBallManager'
@@ -58,6 +59,7 @@ export class ProfileRuntime {
   readonly gestureOverlay: GestureOverlay
   readonly bookmarkOverlay: BookmarkOverlay
   readonly floatingBallOverlay: FloatingBallOverlay
+  readonly downloadManager: DownloadManager
 
   private readonly engineManager: EngineManager
   private readonly appSettingsManager: AppSettingsManager
@@ -97,6 +99,25 @@ export class ProfileRuntime {
     fs.mkdirSync(this.profileDataDir, { recursive: true })
 
     this.sessionCtrl = new GameSessionController(this.profile.partition, options.diagnosticsSink)
+    this.downloadManager = new DownloadManager({
+      onChanged: (items) => {
+        this.sendToMainWindow(IPC_CHANNELS.DOWNLOADS_CHANGED, items)
+      },
+      onOriginResolved: (sourceWc) => {
+        if (!sourceWc || typeof sourceWc !== 'object') return
+        const wc = sourceWc as WebContents
+        if (wc.isDestroyed()) return
+        const win = BrowserWindow.fromWebContents(wc)
+        if (!win || win.isDestroyed()) return
+        if (win === this.windowManager.getMainWindow()) return
+        if (win.webContents !== wc) return
+        const currentUrl = wc.getURL()
+        if (currentUrl && currentUrl !== 'about:blank') return
+        if (wc.navigationHistory?.canGoBack()) return
+        win.close()
+      },
+    })
+    this.downloadManager.attachSession(this.sessionCtrl.getSession())
     this.windowDockManager = new WindowDockManager({
       profileDataDir: this.profileDataDir,
       onCorruptStorage: this.reportCorruptStorage,
@@ -612,6 +633,7 @@ export class ProfileRuntime {
     this.companionWindows.dispose()
     this.windowDockManager.dispose()
     this.windowManager.dispose()
+    this.downloadManager.dispose()
     this.tarouHost.dispose()
     this.userscriptHost.dispose()
 

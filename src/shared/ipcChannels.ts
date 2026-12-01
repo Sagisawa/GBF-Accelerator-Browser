@@ -175,4 +175,13 @@ export const IPC_CHANNELS = {
   DIAGNOSTICS_SAVE_REPORT: 'diagnostics:saveReport',
   DIAGNOSTICS_COPY_REPORT: 'diagnostics:copyReport',
   DIAGNOSTICS_OPEN_GAME_DEVTOOLS: 'diagnostics:openGameDevTools',
+
+  // Session Download Progress (generic, decoupled from extensions)
+  DOWNLOADS_GET_LIST: 'downloads:getList',
+  DOWNLOADS_CHANGED: 'downloads:changed',
+  DOWNLOADS_POPUP_MENU: 'downloads:popupMenu',
+  DOWNLOADS_CANCEL: 'downloads:cancel',
+  DOWNLOADS_OPEN_FILE: 'downloads:openFile',
+  DOWNLOADS_SHOW_IN_FOLDER: 'downloads:showInFolder',
+  DOWNLOADS_CLEAR_FINISHED: 'downloads:clearFinished',
 } as const
