@@ -18,6 +18,14 @@ const RAID_ID_RE = /^[0-9A-Za-z]{8}$/
 
 const MAX_CLIPBOARD_LENGTH = 1000
 
+/** A mouse-down preparation is reused only for clicks inside this window. */
+export const RAID_ID_PREPARE_TTL_MS = 1500
+
+interface PreparedClipboard {
+  text: string
+  at: number
+}
+
 /** Route that hosts the "参戦ID入力" form. */
 const RAID_ID_INPUT_HASH_PREFIX = '#quest/assist_entry_id'
 
@@ -64,15 +72,41 @@ export function extractRaidIdFromClipboard(text: unknown): string | null {
 export class RaidIdAutoPaster {
   private lastPasteAt = 0
   private inFlight = false
+  private readonly prepared = new Map<number, PreparedClipboard>()
 
   constructor(private readonly now: () => number = () => Date.now()) {}
+
+  /**
+   * Called on a trusted mouse-down, before the click, so the async clipboard read
+   * no longer sits on the critical path when the user releases the button.
+   */
+  async prepare(params: {
+    senderId: number
+    readClipboardText: () => string | Promise<string>
+  }): Promise<void> {
+    const { senderId, readClipboardText } = params
+    const startedAt = this.now()
+    for (const [id, entry] of this.prepared) {
+      if (startedAt - entry.at > RAID_ID_PREPARE_TTL_MS) this.prepared.delete(id)
+    }
+    try {
+      const raw = await readClipboardText()
+      if (extractRaidIdFromClipboard(raw)) {
+        this.prepared.set(senderId, { text: raw, at: startedAt })
+      }
+    } catch {
+      // Clipboard unavailable; the click handler will fall back to a fresh read.
+    }
+  }
 
   async tryPaste(params: {
     target: RaidIdPasteTarget
     /** Electron's clipboard read is asynchronous; sync readers are accepted too (tests). */
     readClipboardText: () => string | Promise<string>
+    /** WebContents id used to consume a mouse-down preparation, when available. */
+    senderId?: number
   }): Promise<RaidIdPasteResult> {
-    const { target, readClipboardText } = params
+    const { target, readClipboardText, senderId } = params
     if (target.isDestroyed()) return 'destroyed'
     if (!isRaidIdInputPageUrl(target.getURL())) return 'not-raid-page'
 
@@ -83,11 +117,18 @@ export class RaidIdAutoPaster {
     this.inFlight = true
     try {
       let raw: unknown
-      try {
-        raw = await readClipboardText()
-      } catch {
-        return 'invalid-clipboard'
+      const cached = senderId === undefined ? undefined : this.prepared.get(senderId)
+      if (cached && this.now() - cached.at <= RAID_ID_PREPARE_TTL_MS) {
+        raw = cached.text
+      } else {
+        if (senderId !== undefined) this.prepared.delete(senderId)
+        try {
+          raw = await readClipboardText()
+        } catch {
+          return 'invalid-clipboard'
+        }
       }
+      if (senderId !== undefined) this.prepared.delete(senderId)
       const raidId = extractRaidIdFromClipboard(raw)
       if (!raidId) return 'invalid-clipboard'
 

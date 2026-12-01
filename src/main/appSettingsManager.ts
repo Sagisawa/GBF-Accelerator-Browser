@@ -45,6 +45,7 @@ interface PersistedAppSettings {
   homePage?: HomePageConfig
   tarouToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
+  raidIdAutoPasteEnabled?: boolean
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -116,6 +117,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.overlayPersistentWhenUnfocused === 'boolean'
         ? obj.overlayPersistentWhenUnfocused
         : DEFAULT_APP_SETTINGS.overlayPersistentWhenUnfocused,
+    raidIdAutoPasteEnabled:
+      typeof obj.raidIdAutoPasteEnabled === 'boolean'
+        ? obj.raidIdAutoPasteEnabled
+        : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
   }
 }
 
@@ -199,6 +204,7 @@ export class AppSettingsManager {
       homePage: { ...target.homePage },
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
+      raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
     }))
   }
 
@@ -222,6 +228,7 @@ export class AppSettingsManager {
       homePage: { ...this.settings.homePage },
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
+      raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
     }
   }
 
@@ -379,6 +386,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.raidIdAutoPasteEnabled === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      raidIdAutoPasteEnabled: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -417,6 +438,7 @@ export class AppSettingsManager {
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
+    raidIdAutoPasteEnabled?: boolean
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -445,6 +467,10 @@ export class AppSettingsManager {
         typeof input.overlayPersistentWhenUnfocused === 'boolean'
           ? input.overlayPersistentWhenUnfocused
           : this.settings.overlayPersistentWhenUnfocused,
+      raidIdAutoPasteEnabled:
+        typeof input.raidIdAutoPasteEnabled === 'boolean'
+          ? input.raidIdAutoPasteEnabled
+          : this.settings.raidIdAutoPasteEnabled,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

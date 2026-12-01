@@ -58,6 +58,7 @@ export const IPC_CHANNELS = {
   APP_SET_HOME_PAGE: 'app:setHomePage',
   APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED: 'app:setTarouToolbarButtonEnabled',
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
+  APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater
@@ -144,6 +145,7 @@ export const IPC_CHANNELS = {
   BOOKMARK_MOUSE_INPUT: 'bookmark:mouseInput',
   BOOKMARK_OPEN_MANAGER: 'bookmark:openManager',
   GAME_INPUT_FOCUS_CHANGED: 'game:inputFocusChanged',
+  GAME_RAID_ID_INPUT_PREPARE: 'game:raidIdInputPrepare',
   GAME_RAID_ID_INPUT_CLICKED: 'game:raidIdInputClicked',
 
   // Floating Ball (Quick Save & Return)

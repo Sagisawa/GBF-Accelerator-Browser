@@ -112,6 +112,11 @@ export const en: TranslationSchema = {
       gameEntryShortSteam: 'Steam',
       gameEntryHint: 'Switching navigates to the selected entry origin (per-account overrides available in Accounts).',
     },
+    gameInput: {
+      title: 'Game Input',
+      raidAutoPaste: 'Raid ID Auto-Paste',
+      raidAutoPasteHint: 'On by default. Pastes an 8-character raid ID from the clipboard when you click the input on the raid ID page. Turn off to use native paste only.',
+    },
     bossKey: {
       title: 'Boss Key',
       ariaLabel: 'Enable Boss Key',

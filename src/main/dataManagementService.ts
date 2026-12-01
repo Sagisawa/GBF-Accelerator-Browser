@@ -554,6 +554,7 @@ export class DataManagementService {
         autoCheckUpdates: settings.autoCheckUpdates,
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
+        raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -638,6 +639,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
           ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }
+          : {}),
+        ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
+          ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }
           : {}),
         ...(bossKey
           ? {

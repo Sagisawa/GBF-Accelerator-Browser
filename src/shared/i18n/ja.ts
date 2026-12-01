@@ -112,6 +112,11 @@ export const ja: TranslationSchema = {
       gameEntryShortSteam: 'Steam版',
       gameEntryHint: '切り替えると選択した入口へ移動します（アカウントごとに個別上書きも可能）。',
     },
+    gameInput: {
+      title: 'ゲーム入力',
+      raidAutoPaste: '参戦ID 自動貼り付け',
+      raidAutoPasteHint: '既定で有効。参戦ID入力ページで入力欄をクリックすると、クリップボードの8文字の参戦IDを自動で貼り付けます。オフにすると通常の貼り付けのみになります。',
+    },
     bossKey: {
       title: 'ボスキー',
       ariaLabel: 'ボスキーを有効化',

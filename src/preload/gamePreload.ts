@@ -503,21 +503,42 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return
   }
 
+  const RAID_ID_PREPARE_CHANNEL = 'game:raidIdInputPrepare'
   const RAID_ID_CLICK_CHANNEL = 'game:raidIdInputClicked'
   const RAID_ID_HASH_PREFIX = '#quest/assist_entry_id'
   const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'tel'])
+
+  function isEmptyRaidIdInput(target: EventTarget | null): target is HTMLInputElement {
+    if (!(target instanceof HTMLInputElement)) return false
+    if (!TEXT_INPUT_TYPES.has((target.type || 'text').toLowerCase())) return false
+    return !target.disabled && !target.readOnly && target.value === ''
+  }
+
+  function isRaidIdPage(): boolean {
+    return window.location.hash.startsWith(RAID_ID_HASH_PREFIX)
+  }
+
+  // Start the async clipboard read on mouse-down so it overlaps the rest of the click.
+  window.addEventListener(
+    'mousedown',
+    (event: MouseEvent) => {
+      if (!event.isTrusted || event.button !== 0) return
+      if (!isRaidIdPage()) return
+      if (!isEmptyRaidIdInput(event.target)) return
+      ipcRenderer.send(RAID_ID_PREPARE_CHANNEL)
+    },
+    { capture: true, passive: true },
+  )
 
   window.addEventListener(
     'click',
     (event: MouseEvent) => {
       // Hardware input only: scripted/synthetic clicks are ignored.
       if (!event.isTrusted || event.button !== 0) return
-      if (!window.location.hash.startsWith(RAID_ID_HASH_PREFIX)) return
+      if (!isRaidIdPage()) return
       const target = event.target
-      if (!(target instanceof HTMLInputElement)) return
+      if (!isEmptyRaidIdInput(target)) return
       if (document.activeElement !== target) return
-      if (!TEXT_INPUT_TYPES.has((target.type || 'text').toLowerCase())) return
-      if (target.disabled || target.readOnly || target.value !== '') return
       ipcRenderer.send(RAID_ID_CLICK_CHANNEL)
     },
     { capture: true, passive: true },

@@ -839,6 +839,22 @@ async function handleConfirmClearAllData(): Promise<void> {
       </div>
     </UiCard>
 
+    <!-- Game Input Card -->
+    <UiCard>
+      <UiCardHeader :title="t('settings.gameInput.title')">
+        <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
+      </UiCardHeader>
+
+      <div class="flex flex-col gap-3 text-[12px]">
+        <UiSettingRow
+          :label="t('settings.gameInput.raidAutoPaste')"
+          :description="t('settings.gameInput.raidAutoPasteHint')"
+          :model-value="store.appSettings.raidIdAutoPasteEnabled"
+          @update:model-value="store.setRaidIdAutoPasteEnabled($event)"
+        />
+      </div>
+    </UiCard>
+
     <!-- Boss Key Card -->
     <UiCard>
       <UiCardHeader :title="t('settings.bossKey.title')">

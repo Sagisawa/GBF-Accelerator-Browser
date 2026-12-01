@@ -165,6 +165,15 @@ export class IpcBridge {
     return this.coordinator.resolveRuntimeBySender(sender)
   }
 
+  private isRaidIdGameSender(sender: WebContents): boolean {
+    const runtime = this.resolveRuntime(sender)
+    if (!runtime) return false
+    return (
+      sender === runtime.windowManager.getAliveGameWebContents() ||
+      runtime.companionWindows.isAliveGameWebContents(sender)
+    )
+  }
+
   private readAppVersion(): string {
     if (this.cachedAppVersion !== null) {
       return this.cachedAppVersion
@@ -648,6 +657,10 @@ export class IpcBridge {
       IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED,
       (_event, enabled: boolean) =>
         this.appSettingsManager.setOverlayPersistentWhenUnfocused(Boolean(enabled)),
+    )
+    ipcMain.handle(
+      IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED,
+      (_event, enabled: boolean) => this.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled)),
     )
     ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
       this.appSettingsManager.updateBossKey(patch),
@@ -1136,17 +1149,25 @@ export class IpcBridge {
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     })
+    ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_PREPARE, (event) => {
+      if (!this.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
+      if (!this.isRaidIdGameSender(event.sender)) return
+      void this.raidIdAutoPaster
+        .prepare({
+          senderId: event.sender.id,
+          readClipboardText: () => clipboard.readText(),
+        })
+        .catch(() => {})
+    })
     ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) return
-      const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
-      const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
-      if (!isMainGame && !isCompanionGame) return
+      if (!this.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
+      if (!this.isRaidIdGameSender(event.sender)) return
       // Native edit command only: same path as the context-menu "Paste" (works on Windows and macOS).
       void this.raidIdAutoPaster
         .tryPaste({
           target: event.sender,
           readClipboardText: () => clipboard.readText(),
+          senderId: event.sender.id,
         })
         .catch(() => {})
     })

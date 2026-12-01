@@ -892,6 +892,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setRaidIdAutoPasteEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -1373,6 +1379,7 @@ export const useShellStore = defineStore('shell', () => {
     setLanguage,
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
+    setRaidIdAutoPasteEnabled,
     openEngineConsole,
     openAppRepo,
     updateBossKey,

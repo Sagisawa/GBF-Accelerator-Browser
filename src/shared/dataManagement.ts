@@ -78,6 +78,7 @@ export interface BrowserConfigBundle {
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
+    raidIdAutoPasteEnabled?: boolean
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

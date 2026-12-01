@@ -334,6 +334,8 @@ export interface AppSettings {
    * above other applications when the window itself is pinned on top.
    */
   overlayPersistentWhenUnfocused: boolean
+  /** Paste a validated raid ID when clicking the empty input on the raid ID page. */
+  raidIdAutoPasteEnabled: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -357,6 +359,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   homePage: { ...DEFAULT_HOME_PAGE },
   tarouToolbarButtonEnabled: false,
   overlayPersistentWhenUnfocused: true,
+  raidIdAutoPasteEnabled: true,
 }
 
 export type UpdatePhase =

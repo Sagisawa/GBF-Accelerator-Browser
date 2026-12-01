@@ -188,6 +188,7 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
+      raidIdAutoPasteEnabled: true,
     })
 
     expect(
@@ -215,6 +216,7 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
+      raidIdAutoPasteEnabled: true,
     })
   })
 
@@ -258,6 +260,28 @@ describe('AppSettingsManager', () => {
     mgr.setOverlayPersistentWhenUnfocused(true)
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().overlayPersistentWhenUnfocused,
+    ).toBe(true)
+  })
+
+  it('defaults raidIdAutoPasteEnabled to true and persists opt-out changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().raidIdAutoPasteEnabled).toBe(true)
+
+    const disabled = mgr.setRaidIdAutoPasteEnabled(false)
+    expect(disabled.raidIdAutoPasteEnabled).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ raidIdAutoPasteEnabled: false }),
+    )
+
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().raidIdAutoPasteEnabled,
+    ).toBe(false)
+
+    mgr.setRaidIdAutoPasteEnabled(true)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().raidIdAutoPasteEnabled,
     ).toBe(true)
   })
 
