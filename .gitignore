@@ -1,7 +1,7 @@
 node_modules/
 out/
 dist/
-release/
+release*/
 resources/engine/
 resources/diagnostics-enabled.marker
 resources/native/*.node
@@ -19,8 +19,6 @@ coverage/
 # Local diagnostic captures and packaged smoke-test builds (~1GB combined, never commit)
 debug-artifacts/
 debug-artifacts-v2/
-release-debug-check/
-release-marker-check/
 
 # Agent workspace notes (local paths, session logs)
 .workbuddy-ai/
