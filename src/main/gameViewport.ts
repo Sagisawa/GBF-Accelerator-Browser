@@ -94,29 +94,50 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
     return false
   }
 
-  const touchesTop = Math.abs(visible.y - workArea.y) <= 8
-  const touchesBottom =
-    Math.abs(visible.y + visible.height - (workArea.y + workArea.height)) <= 8
-  if (touchesTop && touchesBottom) {
+  const workRight = workArea.x + workArea.width
+  const workBottom = workArea.y + workArea.height
+  const visibleRight = visible.x + visible.width
+  const visibleBottom = visible.y + visible.height
+
+  const touchesTopTight = Math.abs(visible.y - workArea.y) <= 3
+  const touchesBottomTight = Math.abs(visibleBottom - workBottom) <= 3
+  const touchesTopLoose = Math.abs(visible.y - workArea.y) <= 8
+  const touchesBottomLoose = Math.abs(visibleBottom - workBottom) <= 8
+  const touchesLeft = Math.abs(visible.x - workArea.x) <= 8
+  const touchesRight = Math.abs(visibleRight - workRight) <= 8
+  const isHalfHeight = Math.abs(visible.height - workArea.height / 2) <= 16
+
+  // Windows Snap / Snap Groups (including divider-resized splits like 30%/70%) sit flush against
+  // the top/bottom/side edges of workArea within 0–3px, whereas floating tall windows leave a
+  // visible offset and do not hug the outer screen edge unless aligned to standard Snap columns.
+  if (touchesTopTight && touchesBottomTight && (touchesLeft || touchesRight)) {
+    return true
+  }
+  if ((touchesTopTight || touchesBottomTight) && isHalfHeight && (touchesLeft || touchesRight)) {
     return true
   }
 
-  const isHalfHeight = Math.abs(visible.height - workArea.height / 2) <= 16
-  if ((touchesTop || touchesBottom) && isHalfHeight) {
-    const visibleRight = visible.x + visible.width
-    const workRight = workArea.x + workArea.width
-    const workMidX = workArea.x + workArea.width / 2
-    const alignedHorizontally =
-      Math.abs(visible.x - workArea.x) <= 16 ||
-      Math.abs(visibleRight - workRight) <= 16 ||
-      Math.abs(visible.x - workMidX) <= 16 ||
-      Math.abs(visibleRight - workMidX) <= 16
-    if (alignedHorizontally) {
-      return true
-    }
+  const verticallySnappedLoose =
+    (touchesTopLoose && touchesBottomLoose) ||
+    ((touchesTopLoose || touchesBottomLoose) && isHalfHeight)
+  if (!verticallySnappedLoose) {
+    return false
   }
 
-  return false
+  const snapEdgesX = [
+    workArea.x,
+    workArea.x + workArea.width / 3,
+    workArea.x + workArea.width / 2,
+    workArea.x + (workArea.width * 2) / 3,
+    workRight,
+  ]
+  const leftEdgeIdx = snapEdgesX.findIndex((edge) => Math.abs(visible.x - edge) <= 16)
+  if (leftEdgeIdx < 0) {
+    return false
+  }
+  return snapEdgesX.some(
+    (edge, idx) => idx > leftEdgeIdx && Math.abs(visibleRight - edge) <= 16,
+  )
 }
 
 export interface WindowFitPlan {
