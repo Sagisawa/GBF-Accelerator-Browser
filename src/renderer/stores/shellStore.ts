@@ -77,6 +77,7 @@ import type {
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { resolveInitialPlatform } from '@shared/platform'
 import { applyDomTheme, getStoredTheme } from '../utils/theme'
+import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnapshotSync'
 
 export interface GoTelemetrySummary {
   enabled?: boolean
@@ -302,6 +303,19 @@ export const useShellStore = defineStore('shell', () => {
   let pendingSseStatus: GoRuntimeStatus | null = null
   let pendingSseLogs: LogEntry[] = []
   const unsubs: Array<() => void> = []
+  const pushTracker = createPushEpochTracker([
+    'managedProxyState',
+    'layout',
+    'tarouStatus',
+    'userscriptStatus',
+    'appSettings',
+    'updateState',
+    'profiles',
+    'dockState',
+    'gestureConfig',
+    'bookmarkState',
+    'floatingBallState',
+  ] as const)
 
   function isAcceleratorViewActive(): boolean {
     return (
@@ -349,6 +363,7 @@ export const useShellStore = defineStore('shell', () => {
 
   async function refreshAllSnapshots(): Promise<void> {
     const api = window.gbfShell
+    const startEpochs = pushTracker.capture()
     const [
       info,
       nextManagedProxy,
@@ -377,34 +392,50 @@ export const useShellStore = defineStore('shell', () => {
       api.getUserscriptStatus(),
     ])
     engineInfo.value = info
-    managedProxyState.value = nextManagedProxy
-    layout.value = layoutState
-    tarouStatus.value = tarouState
-    gestureConfig.value = nextGestureConfig
-    bookmarkState.value = nextBookmarkState
-    appSettings.value = nextAppSettings
-    applyDomTheme(nextAppSettings.theme)
-    applyDomLanguage(nextAppSettings.language)
-    appSettingsLoaded.value = true
-    profiles.value = nextProfiles
-    dockState.value = nextDockState
-    floatingBallState.value = nextFloatingBallState
-    updateState.value = nextUpdateState
-    userscriptStatus.value = nextUserscriptStatus
+    pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManagedProxy, (v) => {
+      managedProxyState.value = v
+    })
+    pushTracker.applyIfUnchanged('layout', startEpochs, layoutState, (v) => {
+      layout.value = v
+    })
+    pushTracker.applyIfUnchanged('tarouStatus', startEpochs, tarouState, (v) => {
+      tarouStatus.value = v
+    })
+    pushTracker.applyIfUnchanged('gestureConfig', startEpochs, nextGestureConfig, (v) => {
+      gestureConfig.value = v
+    })
+    pushTracker.applyIfUnchanged('bookmarkState', startEpochs, nextBookmarkState, (v) => {
+      bookmarkState.value = v
+    })
+    pushTracker.applyIfUnchanged('appSettings', startEpochs, nextAppSettings, (v) => {
+      appSettings.value = v
+      applyDomTheme(v.theme)
+      applyDomLanguage(v.language)
+      appSettingsLoaded.value = true
+    })
+    pushTracker.applyIfUnchanged('profiles', startEpochs, nextProfiles, (v) => {
+      profiles.value = v
+    })
+    pushTracker.applyIfUnchanged('dockState', startEpochs, nextDockState, (v) => {
+      dockState.value = v
+    })
+    pushTracker.applyIfUnchanged('floatingBallState', startEpochs, nextFloatingBallState, (v) => {
+      floatingBallState.value = v
+    })
+    pushTracker.applyIfUnchanged('updateState', startEpochs, nextUpdateState, (v) => {
+      updateState.value = v
+    })
+    pushTracker.applyIfUnchanged('userscriptStatus', startEpochs, nextUserscriptStatus, (v) => {
+      userscriptStatus.value = v
+    })
   }
 
-  async function init(): Promise<void> {
-    if (initialized) return
-    initialized = true
-
-    const api = window.gbfShell
-    const [meta] = await Promise.all([api.getAppMeta(), refreshAllSnapshots()])
-    appMeta.value = meta
-
-    await refreshEngineState()
-
+  function registerSubscriptions(api: typeof window.gbfShell): void {
+    // Subscribe before fetching initial snapshots so events emitted during
+    // startup (such as tarouHost.init finishing) are never missed or overwritten.
     unsubs.push(
       api.onManagedProxyStateChanged((nextManaged) => {
+        pushTracker.markPush('managedProxyState')
         managedProxyState.value = nextManaged
         void refreshEngineState()
       }),
@@ -432,16 +463,20 @@ export const useShellStore = defineStore('shell', () => {
         flushPendingSseLogs()
       }),
       api.onGameStateChanged((nextLayout) => {
+        pushTracker.markPush('layout')
         layout.value = nextLayout
         flushPendingSse()
       }),
       api.onTarouStatusChanged((nextTarou) => {
+        pushTracker.markPush('tarouStatus')
         tarouStatus.value = nextTarou
       }),
       api.onUserscriptStatusChanged((nextUserscripts) => {
+        pushTracker.markPush('userscriptStatus')
         userscriptStatus.value = nextUserscripts
       }),
       api.onAppSettingsChanged((nextSettings) => {
+        pushTracker.markPush('appSettings')
         appSettings.value = nextSettings
         applyDomTheme(nextSettings.theme)
         applyDomLanguage(nextSettings.language)
@@ -449,21 +484,27 @@ export const useShellStore = defineStore('shell', () => {
         flushPendingSse()
       }),
       api.onUpdateStateChanged((nextUpdate) => {
+        pushTracker.markPush('updateState')
         updateState.value = nextUpdate
       }),
       api.onProfileListChanged((nextList) => {
+        pushTracker.markPush('profiles')
         profiles.value = nextList
       }),
       api.onDockStateChanged((nextDock) => {
+        pushTracker.markPush('dockState')
         dockState.value = nextDock
       }),
       api.onGestureConfigChanged((nextGesture) => {
+        pushTracker.markPush('gestureConfig')
         gestureConfig.value = nextGesture
       }),
       api.onBookmarkStateChanged((nextBookmark) => {
+        pushTracker.markPush('bookmarkState')
         bookmarkState.value = nextBookmark
       }),
       api.onFloatingBallStateChanged((nextFloatingBall) => {
+        pushTracker.markPush('floatingBallState')
         floatingBallState.value = nextFloatingBall
       }),
       api.onOpenBookmarkManager((editIndex) => {
@@ -480,13 +521,32 @@ export const useShellStore = defineStore('shell', () => {
         }, 3500)
       }),
     )
+  }
 
-    pollTimer = window.setInterval(() => {
-      if (engineInfo.value.mode === 'unavailable') return
-      if (Date.now() - lastSseStatusAt < 5000) return
-      if (!isAcceleratorViewActive()) return
-      void refreshStatusOnly()
-    }, 3000)
+  async function init(): Promise<void> {
+    if (initialized) return
+    initialized = true
+
+    const api = window.gbfShell
+    await runOrderedShellStartup({
+      registerSubscriptions: () => registerSubscriptions(api),
+      fetchInitialSnapshots: async () => {
+        const [meta] = await Promise.all([api.getAppMeta(), refreshAllSnapshots()])
+        if (initialized) {
+          appMeta.value = meta
+        }
+      },
+      isStillInitialized: () => initialized,
+      onSnapshotsReady: () => refreshEngineState(),
+      onReady: () => {
+        pollTimer = window.setInterval(() => {
+          if (engineInfo.value.mode === 'unavailable') return
+          if (Date.now() - lastSseStatusAt < 5000) return
+          if (!isAcceleratorViewActive()) return
+          void refreshStatusOnly()
+        }, 3000)
+      },
+    })
   }
 
   function dispose(): void {
@@ -520,12 +580,15 @@ export const useShellStore = defineStore('shell', () => {
 
   async function refreshEngineState(): Promise<void> {
     const api = window.gbfShell
+    const startEpochs = pushTracker.capture()
     const [nextInfo, nextManaged] = await Promise.all([
       api.getEngineInfo(),
       api.getManagedProxyState(),
     ])
     engineInfo.value = nextInfo
-    managedProxyState.value = nextManaged
+    pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManaged, (v) => {
+      managedProxyState.value = v
+    })
     if (engineInfo.value.mode === 'unavailable') return
 
     const [statusResp, cfgResp, logsResp] = await Promise.all([
