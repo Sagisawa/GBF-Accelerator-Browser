@@ -9,10 +9,9 @@ on:
 permissions:
   contents: write
 
-env:
-  # Pinned on purpose: building the engine from a moving branch makes the same tag
-  # produce different binaries. Bump this together with resources/engine/.engine-meta.json.
-  GBF_ENGINE_REF: v2.6.0
+# The engine ref lives in engine-ref.txt, not here. `pnpm engine:sync` rewrites that file from the
+# release it just installed, so the pin travels with the commit and cannot drift out of date.
+# It is still a pin, not a branch: the same tag keeps building the same binary.
 
 jobs:
   build:
@@ -33,11 +32,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve Go Accelerator engine ref
+        id: engine-ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="$(tr -d '[:space:]' < engine-ref.txt)"
+          if [ -z "$ref" ]; then
+            echo "engine-ref.txt is empty; run 'pnpm engine:sync' and commit the result" >&2
+            exit 1
+          fi
+          echo "Using Go Accelerator engine ref: $ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Checkout Go Accelerator engine source
         uses: actions/checkout@v4
         with:
           repository: Sagisawa/GBF-Accelerator
-          ref: ${{ env.GBF_ENGINE_REF }}
+          ref: ${{ steps.engine-ref.outputs.ref }}
           path: .ci-go-accelerator
 
       - name: Setup Go

@@ -186,6 +186,27 @@ function writeMeta(metaPath, meta) {
   fs.writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
 }
 
+/**
+ * Records the engine ref the browser build should be paired with, in a file CI can read.
+ *
+ * The workflow used to hard-code this, which silently drifted: the pin said v2.6.0 while the
+ * local engine had already moved to v2.6.1, so a tagged release would have shipped an older
+ * engine than the build that was tested. Writing it here keeps the pin in the repository (so a
+ * tag stays reproducible) without anyone having to remember to bump it by hand.
+ */
+const ENGINE_REF_FILE = path.join(REPO_ROOT, 'engine-ref.txt')
+
+function writeEngineRef(tag) {
+  const next = `${tag}\n`
+  try {
+    if (fs.readFileSync(ENGINE_REF_FILE, 'utf8') === next) return
+  } catch {
+    // Missing or unreadable; rewrite below.
+  }
+  fs.writeFileSync(ENGINE_REF_FILE, next, 'utf8')
+  console.log(`[sync-engine] Recorded engine ref ${tag} -> engine-ref.txt`)
+}
+
 function findLocalCandidate(platform, explicitLocalPath) {
   const exeName = getBinaryName(platform)
   if (explicitLocalPath) {
@@ -473,6 +494,7 @@ async function syncFromRelease(destPath, metaPath, opts) {
       binarySha256: binHash,
       syncedAt: new Date().toISOString(),
     })
+    writeEngineRef(release.tag_name)
     console.log(`[sync-engine] Installed ${release.tag_name} -> ${destPath} (${binHash.slice(0, 12)})`)
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })

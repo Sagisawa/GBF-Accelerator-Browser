@@ -8,7 +8,7 @@ on:
         description: 'GBF-Accelerator engine ref (pin to the version used by the failing release)'
         required: true
         type: string
-        default: 'v2.6.0'
+        default: 'v2.6.1'
       retention_days:
         description: 'Actions artifact retention days'
         required: true
