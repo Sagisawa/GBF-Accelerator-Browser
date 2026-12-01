@@ -15,6 +15,16 @@ import type { DiagnosticsSink } from './diagnostics'
 
 export const GAME_PARTITION = 'persist:gbf-game'
 
+function isExtensionOrigin(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'chrome-extension:' && Boolean(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
 export class GameSessionController {
   private readonly partition: string
   private readonly gameSession: Session
@@ -159,7 +169,7 @@ export class GameSessionController {
     })
 
     this.gameSession.setPermissionCheckHandler(
-      (_webContents, permission, requestingOrigin, details) => {
+      (webContents, permission, requestingOrigin, details) => {
         if (permission === 'storage-access' || permission === 'top-level-storage-access') {
           const originOk = isTrustedAuthOrigin(requestingOrigin)
           const embedOk = details.embeddingOrigin
@@ -176,6 +186,14 @@ export class GameSessionController {
               },
             })
           }
+          return originOk && embedOk
+        }
+        if (permission === 'clipboard-sanitized-write') {
+          const targetUrl = requestingOrigin || webContents?.getURL() || ''
+          const originOk = isExtensionOrigin(targetUrl)
+          const embedOk = details.embeddingOrigin
+            ? isExtensionOrigin(details.embeddingOrigin)
+            : true
           return originOk && embedOk
         }
         return false
@@ -195,6 +213,19 @@ export class GameSessionController {
                 permission,
                 targetUrl: redactUrlForDiagnostics(targetUrl),
               },
+            })
+          }
+          callback(allowed)
+          return
+        }
+        if (permission === 'clipboard-sanitized-write') {
+          const targetUrl = details.requestingUrl || webContents.getURL()
+          const allowed = isExtensionOrigin(targetUrl)
+          if (!allowed) {
+            this.onDiagnostics?.({
+              category: 'session',
+              event: 'permission-request-denied',
+              data: { permission, targetUrl: redactUrlForDiagnostics(targetUrl) },
             })
           }
           callback(allowed)

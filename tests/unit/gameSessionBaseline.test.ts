@@ -50,4 +50,76 @@ describe('GameSessionController baseline', () => {
     expect(controller.isProxyConfigured()).toBe(false)
     expect(loadCa).toHaveBeenCalledTimes(3)
   }, 10_000)
+
+  it('allows clipboard-sanitized-write only for chrome-extension origins while keeping web origins denied', async () => {
+    fake.session.setPermissionCheckHandler.mockClear()
+    fake.session.setPermissionRequestHandler.mockClear()
+
+    const controller = new GameSessionController('persist:test-permissions')
+    await controller.configure(8124, 8125, async () => ({
+      caCert: {} as never,
+      sha256: 'test-sha256',
+    }))
+
+    expect(fake.session.setPermissionCheckHandler).toHaveBeenCalledTimes(1)
+    expect(fake.session.setPermissionRequestHandler).toHaveBeenCalledTimes(1)
+
+    const checkHandler = fake.session.setPermissionCheckHandler.mock.calls[0][0] as (
+      wc: { getURL?: () => string } | null,
+      permission: string,
+      requestingOrigin: string,
+      details: { embeddingOrigin?: string },
+    ) => boolean
+
+    const requestHandler = fake.session.setPermissionRequestHandler.mock.calls[0][0] as (
+      wc: { getURL: () => string },
+      permission: string,
+      callback: (granted: boolean) => void,
+      details: { requestingUrl?: string },
+    ) => void
+
+    expect(
+      checkHandler(null, 'clipboard-sanitized-write', 'chrome-extension://tarouid/', {}),
+    ).toBe(true)
+    expect(
+      checkHandler(
+        { getURL: () => 'chrome-extension://tarouid/src/views/popup/main.html' },
+        'clipboard-sanitized-write',
+        '',
+        {},
+      ),
+    ).toBe(true)
+    expect(
+      checkHandler(null, 'clipboard-sanitized-write', 'chrome-extension://tarouid/', {
+        embeddingOrigin: 'https://evil.example',
+      }),
+    ).toBe(false)
+    expect(
+      checkHandler(null, 'clipboard-sanitized-write', 'https://game.granbluefantasy.jp/', {}),
+    ).toBe(false)
+    expect(checkHandler(null, 'clipboard-read', 'chrome-extension://tarouid/', {})).toBe(false)
+    expect(
+      checkHandler(null, 'storage-access', 'https://connect.mobage.jp/', {
+        embeddingOrigin: 'https://game.granbluefantasy.jp/',
+      }),
+    ).toBe(true)
+
+    const cbExt = vi.fn()
+    requestHandler(
+      { getURL: () => 'chrome-extension://tarouid/src/views/popup/main.html' },
+      'clipboard-sanitized-write',
+      cbExt,
+      { requestingUrl: 'chrome-extension://tarouid/src/views/popup/main.html' },
+    )
+    expect(cbExt).toHaveBeenCalledWith(true)
+
+    const cbWeb = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://game.granbluefantasy.jp/' },
+      'clipboard-sanitized-write',
+      cbWeb,
+      { requestingUrl: 'https://game.granbluefantasy.jp/' },
+    )
+    expect(cbWeb).toHaveBeenCalledWith(false)
+  })
 })
