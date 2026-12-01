@@ -1035,7 +1035,9 @@ describe('WindowManager auto-fit reposition guard', () => {
         | null
       getContentSize: () => [number, number]
     }
+    const originalPlatform = process.platform
     try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
       // Simulate Win32 hidden-titlebar 1.75x DPI: outerHeight = contentHeight + 1, and each
       // setBounds adds +1 DIP unless compensated.
       extWin.contentExtraH = 1
@@ -1061,6 +1063,7 @@ describe('WindowManager auto-fit reposition guard', () => {
       })
       expect(fit?.data?.requestedBounds).not.toEqual(fit?.data?.boundsAfter)
     } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
       extWin.onSetBounds = null
       wm.dispose()
     }
