@@ -108,6 +108,13 @@ const WINDOW_MOVE_JUMP_PX = 48
 const WINDOW_MOVE_LOG_INTERVAL_MS = 400
 /** Throttles the "size did not change" resize note. */
 const IGNORED_RESIZE_LOG_INTERVAL_MS = 500
+/**
+ * How long the window has to stay put before a deferred auto-fit may write bounds. Restoring from
+ * maximize can start a title-bar drag that lasts well over a second, so a fixed delay is not
+ * enough: the fit has to wait for the geometry to go quiet or it resizes the window under the
+ * cursor, which is the relocation this guard exists to prevent.
+ */
+const WINDOW_GEOMETRY_QUIET_MS = 400
 
 interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
@@ -216,6 +223,8 @@ export class WindowManager {
   private lastResizeSyncAt = 0
   private lastObservedWindowSize: { width: number; height: number } | null = null
   private autoFitSuppressedUntil = 0
+  private unmaximizeFitTimer: NodeJS.Timeout | null = null
+  private lastUserGeometryAt = 0
   private lastIgnoredResizeLogAt = 0
   private lastMoveBounds: Rectangle | null = null
   private lastMoveLogAt = 0
@@ -1032,6 +1041,10 @@ export class WindowManager {
       this.programmaticResizeImmediate = null
       this.isProgrammaticResize = false
     }
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+      this.unmaximizeFitTimer = null
+    }
   }
 
   dispose(): void {
@@ -1140,6 +1153,11 @@ export class WindowManager {
     // Geometry trackers belong to the previous native window; a fresh one must re-seed them.
     this.lastObservedWindowSize = null
     this.autoFitSuppressedUntil = 0
+    this.lastUserGeometryAt = 0
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+      this.unmaximizeFitTimer = null
+    }
     this.lastMoveBounds = null
     this.lastMoveLogAt = 0
 
@@ -1151,10 +1169,12 @@ export class WindowManager {
     }
 
     mainWindow.on('resize', () => {
+      this.trackUserGeometryChange()
       this.handleWindowResize()
       this.scheduleBoundsPersist()
     })
     mainWindow.on('move', () => {
+      this.trackUserGeometryChange()
       this.onOverlayBoundsChanged?.()
       this.scheduleBoundsPersist()
       this.logWindowMove()
@@ -1165,12 +1185,13 @@ export class WindowManager {
     })
     mainWindow.on('unmaximize', () => {
       this.captureCurrentWindowBounds(true)
-      // Do not re-fit here. A restore from maximize is the one path that only ever grows the
-      // window (`allowShrink: false`), and growing it while it sits near the work-area edge used
-      // to shift `x` under the cursor. The restored geometry is already the one the user chose,
-      // so leave it alone and let the suppression below absorb the resize storm that follows.
+      // Do not re-fit synchronously here. A restore from maximize is the one path that only ever
+      // grows the window (`allowShrink: false`), and doing it while the restore resize storm is
+      // still running both fights the OS and can shift `x` under the cursor. The suppression
+      // absorbs the storm; the grow-only pass scheduled below runs once it has settled.
       this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
       this.updateViewBounds()
+      this.schedulePostRestoreGrowFit()
     })
     mainWindow.on('enter-full-screen', () => {
       this.isFullScreen = true
@@ -2583,6 +2604,65 @@ export class WindowManager {
     this.lastObservedWindowSize = { width, height }
     if (!previous) return true
     return previous.width !== width || previous.height !== height
+  }
+
+  /**
+   * Runs one grow-only fit once a restore from maximize has settled.
+   *
+   * Suppressing auto-fit for the whole restore left the window permanently narrow whenever the
+   * layout target grew while the window was maximised: a zoom change, the side panel opening, or
+   * a new GBF column all raise `targetContentWidth`, and after the suppression window there are no
+   * resize events left to trigger a fit — the only ones that would have are the ones being
+   * dropped. The window then sits below the target, the game column gets clipped, and GBF sees a
+   * viewport narrower than its own layout.
+   *
+   * Growing is safe in a way shrinking is not: the restored geometry is the width the user just
+   * chose, so it is only ever widened to reach the layout target and never narrowed below it.
+   * That also preserves a Windows Snap width, which is the reason `allowShrink: false` exists.
+   */
+  private schedulePostRestoreGrowFit(delayMs = AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS): void {
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+    }
+    this.unmaximizeFitTimer = setTimeout(() => {
+      this.unmaximizeFitTimer = null
+      if (
+        !this.mainWindow ||
+        this.mainWindow.isDestroyed() ||
+        this.isDisposed ||
+        this.isClosing ||
+        this.isDragging ||
+        this.mainWindow.isMaximized() ||
+        this.mainWindow.isFullScreen() ||
+        this.mainWindow.isMinimized() ||
+        this.isRestoreTransitionActive()
+      ) {
+        return
+      }
+      if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
+        return
+      }
+      // Restoring from maximize can start a title-bar drag that lasts over a second, so the fixed
+      // delay alone would land mid-drag. Writing bounds then resizes the window under the cursor
+      // and, on an on-screen window, clamps `x` as well — the relocation this guard exists to
+      // prevent, just delayed. Wait for the geometry to go quiet instead.
+      const quietFor = Date.now() - this.lastUserGeometryAt
+      if (quietFor < WINDOW_GEOMETRY_QUIET_MS) {
+        this.schedulePostRestoreGrowFit(WINDOW_GEOMETRY_QUIET_MS - quietFor)
+        return
+      }
+      this.syncWindowToLayout({ allowShrink: false })
+    }, delayMs)
+  }
+
+  /**
+   * Remembers when the window last moved or resized on its own, so deferred fits can tell a
+   * settled window from one the user is still dragging. Our own `setBounds` writes are ignored:
+   * they are not user intent, and counting them would make a fit postpone itself.
+   */
+  private trackUserGeometryChange(): void {
+    if (this.isProgrammaticResize) return
+    this.lastUserGeometryAt = Date.now()
   }
 
   private logIgnoredResize(): void {

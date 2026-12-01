@@ -920,6 +920,66 @@ describe('WindowManager auto-fit reposition guard', () => {
     }
   })
 
+  it('grows a restored window once the suppression lifts, without waiting for another resize', () => {
+    vi.useFakeTimers()
+    const { wm, win } = setup()
+    try {
+      // Restored well short of the layout target, as when the side panel was opened (or the zoom
+      // changed) while the window was maximised. Nothing emits a resize after the restore storm,
+      // so without the scheduled pass the window would stay 760px too narrow for good.
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      win.emit('unmaximize')
+      expect(win.setBoundsCalls.length).toBe(0)
+
+      vi.advanceTimersByTime(800)
+      expect(win.setBoundsCalls.at(-1)).toEqual({ x: 100, y: 100, width: 1240, height: 900 })
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for the window to stop moving before growing it', () => {
+    vi.useFakeTimers()
+    const { wm, win } = setup()
+    try {
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      win.emit('unmaximize')
+
+      // A restore from maximize can start a title-bar drag that outlasts the suppression window.
+      // The fit must not write bounds underneath the cursor, so it keeps postponing while the
+      // window is still moving.
+      for (let i = 0; i < 5; i += 1) {
+        win.emit('move')
+        vi.advanceTimersByTime(200)
+      }
+      expect(win.setBoundsCalls.length).toBe(0)
+
+      // Once the drag stops, one quiet interval later the grow-only pass runs.
+      vi.advanceTimersByTime(600)
+      expect(win.setBoundsCalls.at(-1)).toEqual({ x: 100, y: 100, width: 1240, height: 900 })
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('never shrinks a restored window that is already wider than the layout target', () => {
+    vi.useFakeTimers()
+    const { wm, win } = setup()
+    try {
+      // A Windows Snap width, wider than the 1240px target. The post-restore pass is grow-only so
+      // the width the user just chose survives.
+      win.bounds = { x: 0, y: 100, width: 1600, height: 900 }
+      win.emit('unmaximize')
+      vi.advanceTimersByTime(800)
+      expect(win.setBoundsCalls.length).toBe(0)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('records a jump-sized move so an external relocation can be told apart from a fit', () => {
     const events: RecordedEvent[] = []
     const { wm, win } = setup(events)
