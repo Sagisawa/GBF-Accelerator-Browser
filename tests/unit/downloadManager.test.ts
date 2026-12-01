@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { computeDownloadPercent, formatDownloadBytes } from '@shared/downloads'
 import { DownloadManager, type DownloadItemLike, type DownloadSessionLike } from '@main/downloadManager'
@@ -113,7 +115,8 @@ describe('download helpers and DownloadManager', () => {
 
     // User clicks Save -> savePath populated -> immediately surfaces progress & resolves origin
     nowMs = 1250
-    item.savePath = 'D:\\Downloads\\renamed.zip'
+    const renamedSavePath = path.join(os.tmpdir(), 'renamed.zip')
+    item.savePath = renamedSavePath
     item.receivedBytes = 250
     item.speed = 5000
     item.emit('updated', {}, 'progressing')
@@ -122,7 +125,7 @@ describe('download helpers and DownloadManager', () => {
     expect(snapshots[0][0]).toMatchObject({
       filename: 'renamed.zip',
       url: 'https://example.com/releases/archive.zip',
-      savePath: 'D:\\Downloads\\renamed.zip',
+      savePath: renamedSavePath,
       receivedBytes: 250,
       percent: 25,
       speedBytesPerSec: 5000,
@@ -159,10 +162,10 @@ describe('download helpers and DownloadManager', () => {
     })
 
     expect(await mgr.openFile(dlId)).toBe(true)
-    expect(openPath).toHaveBeenCalledWith('D:\\Downloads\\renamed.zip')
+    expect(openPath).toHaveBeenCalledWith(renamedSavePath)
 
     expect(mgr.showInFolder(dlId)).toBe(true)
-    expect(showItemInFolder).toHaveBeenCalledWith('D:\\Downloads\\renamed.zip')
+    expect(showItemInFolder).toHaveBeenCalledWith(renamedSavePath)
 
     expect(mgr.clearFinished()).toEqual([])
   })
@@ -200,7 +203,7 @@ describe('download helpers and DownloadManager', () => {
     const item1 = new FakeDownloadItem({
       filename: 'unknown-size.bin',
       url: 'https://example.com/unknown-size.bin',
-      savePath: 'D:\\Downloads\\unknown-size.bin',
+      savePath: path.join(os.tmpdir(), 'unknown-size.bin'),
       totalBytes: 0,
     })
     ses.emit('will-download', {}, item1)
@@ -217,7 +220,7 @@ describe('download helpers and DownloadManager', () => {
     const item2 = new FakeDownloadItem({
       filename: 'active.zip',
       url: 'https://example.com/active.zip',
-      savePath: 'D:\\Downloads\\active.zip',
+      savePath: path.join(os.tmpdir(), 'active.zip'),
       totalBytes: 500,
     })
     ses.emit('will-download', {}, item2)
