@@ -178,8 +178,8 @@ export class ProfileRuntime {
       getDockManager: () => this.windowDockManager,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
-      onContextMenuItemsChanged: (items) => {
-        this.windowManager.setTarouContextMenuItems(items)
+      onContextMenuItemsChanged: (items, extensionName) => {
+        this.windowManager.setTarouContextMenuItems(items, extensionName)
         this.tarouHost.saveContextMenuItems(items)
       },
       onNotification: (payload) => {

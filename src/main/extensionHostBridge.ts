@@ -16,8 +16,12 @@ import { translate } from '@shared/i18n'
 import type { TarouNotificationItem } from '@shared/tarouNotification'
 import type { AppLanguage, GameEntryId, WindowDockSide } from '@shared/types'
 import {
+  DEFAULT_EXTENSION_BADGE_ICON_SIZES,
+  findLoadedExtensionForUrl,
   resolveAppIconPath,
   resolveAppNotificationIconPath,
+  resolveExtensionAssetFilePath,
+  resolveExtensionWindowIconPath,
   scheduleDevNotificationShortcutCleanup,
 } from './appIcon'
 import {
@@ -50,7 +54,7 @@ export interface BridgeHostAdapter {
   getLanguage?(): AppLanguage
   getKeepRunningInBackground?(): boolean
   onBadgeChanged?(badgeText: string): void
-  onContextMenuItemsChanged?(items: TarouContextMenuItem[]): void
+  onContextMenuItemsChanged?(items: TarouContextMenuItem[], extensionName?: string): void
   onNotification?(payload: { title: string; message: string }): void
   showDesktopNotification?(payload: Omit<TarouNotificationItem, 'profileId'>): void
 }
@@ -155,7 +159,7 @@ export class ExtensionHostBridge {
   private extBaseUrl = ''
   private extOrigin = ''
   private extDir: string | null = null
-  private extName = 'Tarou'
+  private extName = 'Extension'
   private badgeIconDataUrl: string | null | undefined = undefined
   private notificationIconCache = new Map<string, string>()
   private badgeText = ''
@@ -281,13 +285,33 @@ export class ExtensionHostBridge {
       this.extBaseUrl = ''
       this.extOrigin = ''
       this.extDir = null
-      this.extName = 'Tarou'
+      this.extName = 'Extension'
       return
     }
     this.extBaseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
     this.extOrigin = new URL(this.extBaseUrl).origin
     this.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
-    this.extName = options?.extensionName?.trim() || 'Tarou'
+    this.extName = options?.extensionName?.trim() || 'Extension'
+    if (this.menuItems.size > 0) {
+      this.emitContextMenuItemsChanged()
+    }
+  }
+
+  private resolveExtensionDisplayName(targetUrl?: string): string {
+    const url = targetUrl ?? this.extBaseUrl
+    if (url) {
+      const loaded = findLoadedExtensionForUrl(this.adapter.getGameSession(), url)
+      const loadedName = loaded?.name?.trim()
+      if (loadedName) return loadedName
+    }
+    return this.extName || 'Extension'
+  }
+
+  private emitContextMenuItemsChanged(): void {
+    this.adapter.onContextMenuItemsChanged?.(
+      this.getContextMenuItems(),
+      this.resolveExtensionDisplayName(),
+    )
   }
 
   async start(): Promise<{ port: number; token: string }> {
@@ -457,7 +481,7 @@ export class ExtensionHostBridge {
     this.menuItems.clear()
     this.badgeText = ''
     this.logicalDebuggerWebContents = new WeakSet<WebContents>()
-    this.adapter.onContextMenuItemsChanged?.([])
+    this.emitContextMenuItemsChanged()
     this.adapter.onBadgeChanged?.('')
   }
 
@@ -472,7 +496,7 @@ export class ExtensionHostBridge {
         })
       }
     }
-    this.adapter.onContextMenuItemsChanged?.(this.getContextMenuItems())
+    this.emitContextMenuItemsChanged()
   }
 
   attachToGameWebContents(wc: WebContents): void {
@@ -535,18 +559,15 @@ export class ExtensionHostBridge {
     if (this.badgeIconDataUrl !== undefined) {
       return this.badgeIconDataUrl ?? undefined
     }
-    const candidates: string[] = []
-    if (this.extDir) {
-      candidates.push(
-        path.join(this.extDir, 'assets', 'icon-48.png'),
-        path.join(this.extDir, 'assets', 'icon-128.png'),
-        path.join(this.extDir, 'assets', 'icon-16.png'),
-      )
-    }
     let resolved: string | undefined
-    for (const candidate of candidates) {
-      resolved = readImageFileAsDataUrl(candidate)
-      if (resolved) break
+    const iconPath = resolveExtensionWindowIconPath({
+      url: this.extBaseUrl,
+      session: this.adapter.getGameSession(),
+      fallbackExtensionDir: this.extDir,
+      preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
+    })
+    if (iconPath) {
+      resolved = readImageFileAsDataUrl(iconPath)
     }
     if (!resolved) {
       try {
@@ -573,15 +594,8 @@ export class ExtensionHostBridge {
         return undefined
       }
     }
-    relPath = relPath.replace(/^[./\\]+/, '').split(/[?#]/)[0]
-    if (!relPath) return undefined
-
-    const baseResolved = path.resolve(this.extDir)
-    const targetPath = path.resolve(baseResolved, relPath)
-    if (targetPath !== baseResolved && !targetPath.startsWith(baseResolved + path.sep)) {
-      return undefined
-    }
-    return readImageFileAsDataUrl(targetPath)
+    const targetPath = resolveExtensionAssetFilePath(this.extDir, relPath)
+    return targetPath ? readImageFileAsDataUrl(targetPath) : undefined
   }
 
   private async resolveNotificationIconDataUrl(rawIconUrl?: string): Promise<string | undefined> {
@@ -646,7 +660,8 @@ export class ExtensionHostBridge {
     iconUrl?: string
     silent?: boolean
   }): Promise<void> {
-    const title = params.title || this.extName || 'Tarou'
+    const sourceName = this.resolveExtensionDisplayName()
+    const title = params.title || sourceName
     const silent = params.silent ?? true
     this.adapter.onNotification?.({ title, message: params.message })
 
@@ -656,8 +671,8 @@ export class ExtensionHostBridge {
         Promise.resolve(this.getExtensionBadgeIconDataUrl()),
       ])
       this.adapter.showDesktopNotification({
-        id: params.id || `tarou-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        sourceName: this.extName || 'Tarou',
+        id: params.id || `ext-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sourceName,
         title,
         message: params.message,
         iconDataUrl,
@@ -669,7 +684,13 @@ export class ExtensionHostBridge {
     }
 
     if (Notification.isSupported()) {
-      const iconPath = resolveAppNotificationIconPath()
+      const iconPath =
+        resolveExtensionWindowIconPath({
+          url: this.extBaseUrl,
+          session: this.adapter.getGameSession(),
+          fallbackExtensionDir: this.extDir,
+          preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
+        }) ?? resolveAppNotificationIconPath()
       new Notification({
         title,
         body: params.message,
@@ -1278,14 +1299,14 @@ export class ExtensionHostBridge {
             title: opts.title,
             contexts: Array.isArray(opts.contexts) ? opts.contexts : ['all'],
           })
-          this.adapter.onContextMenuItemsChanged?.(this.getContextMenuItems())
+          this.emitContextMenuItemsChanged()
         }
         return opts.id ?? 'menu'
       }
 
       case 'contextMenus.removeAll': {
         this.menuItems.clear()
-        this.adapter.onContextMenuItemsChanged?.([])
+        this.emitContextMenuItemsChanged()
         return undefined
       }
 
@@ -1296,9 +1317,9 @@ export class ExtensionHostBridge {
         const notifId =
           typeof args[0] === 'string' && args[0]
             ? args[0]
-            : `tarou-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            : `ext-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         if (opts?.message) {
-          const title = opts.title || this.extName || 'Tarou'
+          const title = opts.title || this.resolveExtensionDisplayName()
           void this.emitNotificationAsync({
             id: notifId,
             title,
@@ -1476,7 +1497,14 @@ export class ExtensionHostBridge {
           }
 
     const keepRunningInBackground = this.adapter.getKeepRunningInBackground?.() ?? true
-    const iconPath = resolveAppIconPath()
+    const gameSession = this.adapter.getGameSession()
+    const iconPath =
+      resolveExtensionWindowIconPath({
+        url: fullUrl,
+        session: gameSession,
+        fallbackExtensionDir: this.extDir,
+      }) ?? resolveAppIconPath()
+    const initialTitle = this.resolveExtensionDisplayName(fullUrl)
     const win = new BrowserWindow({
       width: initialBounds.width,
       height: initialBounds.height,
@@ -1485,9 +1513,9 @@ export class ExtensionHostBridge {
       ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
-      title: 'Tarou',
+      title: initialTitle,
       webPreferences: {
-        session: this.adapter.getGameSession(),
+        session: gameSession,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -1524,7 +1552,20 @@ export class ExtensionHostBridge {
       if (this.openGbfUrlInCompanionOrMain(url, this.adapter.getGameTabInfo().url, true)) {
         return { action: 'deny' }
       }
-      return { action: 'allow' }
+      const childIconPath =
+        resolveExtensionWindowIconPath({
+          url,
+          session: this.adapter.getGameSession(),
+          fallbackExtensionDir: this.extDir,
+        }) ?? resolveAppIconPath()
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          ...(childIconPath ? { icon: childIconPath } : {}),
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0f17',
+        },
+      }
     })
 
     win.webContents.on('context-menu', (_e, params) => {

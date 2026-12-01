@@ -43,6 +43,10 @@ vi.mock('electron', () => ({
 }))
 
 import { BrowserWindow } from 'electron'
+import {
+  resolveExtensionIconFromDir,
+  resolveExtensionWindowIconPath,
+} from '@main/appIcon'
 import { ExtensionHostBridge } from '@main/extensionHostBridge'
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -392,6 +396,284 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     expect(navigateGame).toHaveBeenCalledWith(
       'https://game.granbluefantasy.jp/#quest/supporter/12345/28',
     )
+  })
+
+  it('resolves generic extension icons from session.extensions and manifest.json with traversal protection', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-icon-'))
+    tempDirs.push(tmp)
+
+    const outsideSecret = path.join(tmp, 'secret.png')
+    fs.writeFileSync(outsideSecret, Buffer.from([1, 2, 3, 4]))
+
+    const extA = path.join(tmp, 'ext-a')
+    fs.mkdirSync(path.join(extA, 'images'), { recursive: true })
+    fs.writeFileSync(path.join(extA, 'images', 'logo-48.png'), Buffer.from([1, 2, 3, 4]))
+    fs.writeFileSync(path.join(extA, 'images', 'logo-128.png'), Buffer.from([1, 2, 3, 4]))
+    fs.writeFileSync(
+      path.join(extA, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Custom Ext A',
+        icons: {
+          '48': './images/logo-48.png',
+          '128': './images/logo-128.png',
+        },
+      }),
+      'utf8',
+    )
+
+    const extB = path.join(tmp, 'ext-b')
+    fs.mkdirSync(path.join(extB, 'icons'), { recursive: true })
+    fs.writeFileSync(path.join(extB, 'icons', 'action.png'), Buffer.from([1, 2, 3, 4]))
+    fs.writeFileSync(
+      path.join(extB, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Custom Ext B',
+        icons: { '128': '../secret.png' },
+        action: { default_icon: '/icons/action.png' },
+      }),
+      'utf8',
+    )
+
+    expect(resolveExtensionIconFromDir(extA)).toBe(path.join(extA, 'images', 'logo-128.png'))
+    expect(resolveExtensionIconFromDir(extB)).toBe(path.join(extB, 'icons', 'action.png'))
+
+    const fakeSession = {
+      extensions: {
+        getExtension: (id: string) =>
+          id === 'extbid'
+            ? {
+                id: 'extbid',
+                name: 'Custom Ext B',
+                url: 'chrome-extension://extbid/',
+                path: extB,
+                manifest: {
+                  icons: { '128': '../secret.png' },
+                  action: { default_icon: 'icons/action.png' },
+                },
+              }
+            : null,
+        getAllExtensions: () => [],
+      },
+    }
+
+    expect(
+      resolveExtensionWindowIconPath({
+        url: 'chrome-extension://extbid/popup.html',
+        session: fakeSession,
+        fallbackExtensionDir: extA,
+      }),
+    ).toBe(path.join(extB, 'icons', 'action.png'))
+
+    expect(
+      resolveExtensionWindowIconPath({
+        url: 'https://example.com/popup.html',
+        session: fakeSession,
+        fallbackExtensionDir: extA,
+      }),
+    ).toBeUndefined()
+  })
+
+  it('uses the loaded extension native icon and name for extension popup BrowserWindows', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-popup-icon-'))
+    tempDirs.push(tmp)
+
+    const extDir = path.join(tmp, 'generic-ext')
+    fs.mkdirSync(path.join(extDir, 'custom'), { recursive: true })
+    const customIconPath = path.join(extDir, 'custom', 'badge-128.png')
+    fs.writeFileSync(customIconPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Generic Helper',
+        icons: { '128': './custom/badge-128.png' },
+      }),
+      'utf8',
+    )
+
+    let capturedOptions: Record<string, unknown> | undefined
+    const mockPopupWin = {
+      id: 88,
+      isDestroyed: () => false,
+      isAlwaysOnTop: () => false,
+      isFocused: () => true,
+      setAlwaysOnTop: vi.fn(),
+      getBounds: () => ({ x: 0, y: 0, width: 380, height: 780 }),
+      on: vi.fn(),
+      once: vi.fn(),
+      close: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      webContents: {
+        id: 880,
+        isDestroyed: () => false,
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setZoomFactor: vi.fn(),
+        insertCSS: vi.fn(async () => ''),
+        getURL: () => 'chrome-extension://genext/src/views/popup/main.html?WindowPanel1',
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+      },
+    }
+    vi.mocked(BrowserWindow).mockImplementationOnce(((opts: Record<string, unknown>) => {
+      capturedOptions = opts
+      return mockPopupWin
+    }) as never)
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () =>
+        ({
+          extensions: {
+            getExtension: (id: string) =>
+              id === 'genext'
+                ? {
+                    id: 'genext',
+                    name: 'Generic Helper',
+                    url: 'chrome-extension://genext/',
+                    path: extDir,
+                    manifest: {
+                      name: 'Generic Helper',
+                      icons: { '128': './custom/badge-128.png' },
+                    },
+                  }
+                : null,
+          },
+        }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    bridge.setExtensionMeta('chrome-extension://genext/', {
+      extensionDir: extDir,
+      extensionName: 'Generic Helper',
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+
+    bridge.openExtensionPopup('src/views/popup/main.html?WindowPanel1')
+    expect(capturedOptions).toBeDefined()
+    expect(capturedOptions?.icon).toBe(customIconPath)
+    expect(capturedOptions?.title).toBe('Generic Helper')
+  })
+
+  it('propagates generic extension display name to context menus and notifications', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-meta-generic-'))
+    tempDirs.push(tmp)
+
+    const extDir = path.join(tmp, 'ext')
+    fs.mkdirSync(path.join(extDir, 'icons'), { recursive: true })
+    const badgeBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    fs.writeFileSync(path.join(extDir, 'icons', 'badge.png'), badgeBytes)
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'My Generic Ext',
+        icons: { '48': './icons/badge.png' },
+      }),
+      'utf8',
+    )
+
+    const menuUpdates: Array<{ items: Array<{ id: string; title: string }>; name?: string }> = []
+    const desktopPayloads: Array<{
+      id: string
+      sourceName: string
+      title: string
+      message: string
+      badgeIconDataUrl?: string
+    }> = []
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () =>
+        ({
+          extensions: {
+            getExtension: (id: string) =>
+              id === 'myext'
+                ? {
+                    id: 'myext',
+                    name: 'My Generic Ext',
+                    url: 'chrome-extension://myext/',
+                    path: extDir,
+                    manifest: {
+                      name: 'My Generic Ext',
+                      icons: { '48': './icons/badge.png' },
+                    },
+                  }
+                : null,
+          },
+        }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      onContextMenuItemsChanged: (items, extensionName) => {
+        menuUpdates.push({ items, name: extensionName })
+      },
+      showDesktopNotification: (payload) => {
+        desktopPayloads.push(payload)
+      },
+    })
+    bridge.setExtensionMeta('chrome-extension://myext/', {
+      extensionDir: extDir,
+      extensionName: 'My Generic Ext',
+    })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'contextMenus.create',
+        args: [{ id: 'openTool', title: 'Open Tool', contexts: ['all'] }],
+      }),
+    })
+    expect(menuUpdates).toEqual([
+      {
+        items: [{ id: 'openTool', title: 'Open Tool', contexts: ['all'] }],
+        name: 'My Generic Ext',
+      },
+    ])
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: ['', { message: 'Ready' }],
+      }),
+    })
+
+    await vi.waitFor(() => {
+      expect(desktopPayloads.length).toBe(1)
+    })
+    expect(desktopPayloads[0]).toMatchObject({
+      sourceName: 'My Generic Ext',
+      title: 'My Generic Ext',
+      message: 'Ready',
+      badgeIconDataUrl: `data:image/png;base64,${badgeBytes.toString('base64')}`,
+    })
+    expect(desktopPayloads[0].id.startsWith('ext-')).toBe(true)
   })
 })
 

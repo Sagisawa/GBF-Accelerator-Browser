@@ -44,7 +44,7 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
-import { resolveAppIconPath } from './appIcon'
+import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
 import { readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
@@ -274,6 +274,7 @@ export class WindowManager {
   private tarouSidePanelUrl: string | null = null
   private sidePanelSession: Session | null = null
   private tarouContextMenuItems: TarouContextMenuItem[] = []
+  private extensionContextMenuTitle = 'Extension'
   private persistedWindowBounds: PersistedWindowBounds | undefined
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
   private alwaysOnTop = false
@@ -395,8 +396,12 @@ export class WindowManager {
     this.onAlwaysOnTopChanged = cb
   }
 
-  setTarouContextMenuItems(items: TarouContextMenuItem[]): void {
+  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
     this.tarouContextMenuItems = items
+    const trimmed = extensionName?.trim()
+    if (trimmed) {
+      this.extensionContextMenuTitle = trimmed
+    }
   }
 
   private buildWindowTitle(): string {
@@ -1405,11 +1410,17 @@ export class WindowManager {
         }
         return { action: 'deny' }
       }
+      const childIconPath =
+        resolveExtensionWindowIconPath({
+          url,
+          session: this.sidePanelSession,
+        }) ?? resolveAppIconPath()
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           width: 900,
           height: 760,
+          ...(childIconPath ? { icon: childIconPath } : {}),
           autoHideMenuBar: true,
           backgroundColor: '#0b0f17',
         },
@@ -1924,7 +1935,7 @@ export class WindowManager {
           template.push(
             { type: 'separator' },
             {
-              label: 'Tarou',
+              label: this.extensionContextMenuTitle,
               submenu: matchingTarouItems.map((item) => ({
                 label: item.title,
                 click: () => {

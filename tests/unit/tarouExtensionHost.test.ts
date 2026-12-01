@@ -512,6 +512,16 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     fs.mkdirSync(path.join(extDir, 'assets'), { recursive: true })
     const badgePngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])
     fs.writeFileSync(path.join(extDir, 'assets', 'icon-48.png'), badgePngBytes)
+    fs.writeFileSync(
+      path.join(extDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Tarou',
+        version: '1.0.0',
+        icons: { '48': './assets/icon-48.png' },
+      }),
+      'utf8',
+    )
 
     const outsideSecret = path.join(tmp, 'secret.png')
     fs.writeFileSync(outsideSecret, Buffer.from([9, 9, 9, 9]))
