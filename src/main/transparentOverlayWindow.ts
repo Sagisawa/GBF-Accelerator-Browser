@@ -70,6 +70,17 @@ export function shouldPollCursor(platform: NodeJS.Platform, forwardMouseEvents: 
   return platform === 'win32' && forwardMouseEvents
 }
 
+/**
+ * macOS transparent child windows pass clicks/moves on alpha=0 pixels through to the parent
+ * window even when `setIgnoreMouseEvents(false)` and do not reliably emit `mouseExited`, so
+ * cursor forwarding must stay active while interactive (`mac_clip.mm` already suppresses callbacks
+ * during button presses). Windows delivers native `WM_MOUSEMOVE`/`WM_MOUSELEAVE` across the full
+ * HWND and must suppress the 80ms poller while interactive to avoid breaking drags.
+ */
+export function shouldForwardCursorWhileInteractive(platform: NodeJS.Platform): boolean {
+  return platform === 'darwin'
+}
+
 export interface TransparentOverlayWindowOptions {
   preloadDir: string
   rendererDir: string
@@ -265,6 +276,10 @@ export class TransparentOverlayWindow {
       // even though the pointer never moved. Without this, the renderer never re-runs its hit
       // test and the overlay stays click-through forever after a single click.
       this.lastForwardedLocal = null
+    } else if (shouldForwardCursorWhileInteractive(process.platform)) {
+      // Mark the pointer as inside so leaving to transparent/outer regions dispatches mouseLeave
+      // even if interactive mode was triggered by a native enter event without a forwarded move.
+      this.cursorWasInside = true
     } else {
       // Native OS events reach the overlay while interactive; discard any synthetic cursor state.
       this.cursorWasInside = false
@@ -341,7 +356,7 @@ export class TransparentOverlayWindow {
       pt.y >= bounds.y &&
       pt.y < bounds.y + bounds.height
 
-    if (this.interactive) {
+    if (this.interactive && !shouldForwardCursorWhileInteractive(process.platform)) {
       this.cursorWasInside = false
       this.lastForwardedLocal = null
       // Un-wedge an occluded unfocused overlay if the cursor moved outside its bounds

@@ -482,7 +482,8 @@ static void ensureAlwaysActiveMouseTracking(NSWindow* win, bool accepts) {
     gTrackingTarget = [[GBFMouseTrackingTarget alloc] init];
   }
   NSTrackingAreaOptions opts =
-      NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect;
+      NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+      NSTrackingInVisibleRect;
   NSTrackingArea* area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
                                                       options:opts
                                                         owner:gTrackingTarget
