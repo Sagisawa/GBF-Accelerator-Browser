@@ -761,9 +761,10 @@ async function handleConfirmClearAllData(): Promise<void> {
             <button
               type="button"
               class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+              :title="t('settings.window.gameZoomResetTip', { percent: zoomPercent })"
               @click="store.setGameZoom(DEFAULT_GAME_ZOOM_FACTOR)"
             >
-              100%
+              {{ zoomPercent }}%
             </button>
             <button
               type="button"

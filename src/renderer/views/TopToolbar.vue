@@ -75,7 +75,7 @@ function openMoreMenu(event: MouseEvent): void {
 <template>
   <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows titleBarOverlay) -->
   <header
-    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
+    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden select-none"
     :class="
       isMac
         ? isMacWindowed
@@ -137,7 +137,7 @@ function openMoreMenu(event: MouseEvent): void {
       <button
         v-if="store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer max-[290px]:hidden"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
@@ -191,7 +191,7 @@ function openMoreMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[420px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px]"
+        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[520px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px]"
         :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"
       >
@@ -243,9 +243,13 @@ function openMoreMenu(event: MouseEvent): void {
         />
       </button>
 
+      <!-- Below 290px the titlebar cannot hold both this and the overflow menu inside the space
+           Windows leaves after its caption buttons (4px pad + 86px nav + 20px "..." + 138px
+           reserve = 256px, while showing this button too needs 278px). The toggle moves into the
+           "..." menu so a 256px window stays usable. -->
       <button
         type="button"
-        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0"
+        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
         :class="
           !store.layout.rightCollapsed
             ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
@@ -255,7 +259,7 @@ function openMoreMenu(event: MouseEvent): void {
         @click="toggleRightCollapse"
       >
         <ExtensionIcon class="w-4 h-4 shrink-0" :stroke-width="1.85" />
-        <span class="hidden min-[460px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
+        <span class="hidden min-[560px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
           t('toolbar.panelLabel')
         }}</span>
       </button>

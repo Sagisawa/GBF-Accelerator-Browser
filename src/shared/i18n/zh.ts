@@ -93,6 +93,7 @@ export const zh = {
     window: {
       title: '窗口',
       gameZoom: '游戏画面缩放 ({percent}%)',
+      gameZoomResetTip: '当前缩放 {percent}%（点击重置为 100%）',
       alwaysOnTop: '主窗口始终置顶 (Pin)',
       keepRunningInBackground: '后台保持运行（禁用节流）',
       keepRunningInBackgroundHint: '最小化、被遮挡或老板键隐藏时，仍保持游戏动画与定时器运行（如 FA 战斗），关闭可降低后台功耗。',
@@ -668,6 +669,8 @@ export const zh = {
       copyUrl: '复制当前网址',
       mute: '静音',
       alwaysOnTop: '窗口始终置顶',
+      expandPanel: '展开右侧功能面板',
+      collapsePanel: '收起右侧功能面板',
       showMobageBar: '显示 Mobage 左侧栏',
       showGbfSubmenu: '显示游戏右侧菜单',
     },

@@ -455,7 +455,9 @@ export class IpcBridge {
         (layout.profileId === 'default' && layout.profileName === DEFAULT_PROFILE_NAME)
           ? this.t('common.defaultAccount')
           : layout.profileName
-      if (contentWidth > 0 && contentWidth < 420) {
+      // Matches the profile pill's breakpoint in TopToolbar.vue: below it the pill is hidden, so
+      // the account switcher has to live in this menu or it becomes unreachable.
+      if (contentWidth > 0 && contentWidth < 520) {
         template.push(
           {
             label: this.t('menus.toolbar.currentAccount', { name: profileName }),
@@ -488,6 +490,16 @@ export class IpcBridge {
           },
         },
         { type: 'separator' },
+        {
+          // The titlebar hides this toggle below 340px, so the menu has to carry it or the panel
+          // becomes unreachable on the narrow windows the game column fit produces.
+          label: layout.rightCollapsed
+            ? this.t('menus.toolbar.expandPanel')
+            : this.t('menus.toolbar.collapsePanel'),
+          click: () => {
+            runtime.windowManager.toggleRightCollapse()
+          },
+        },
         {
           label: this.t('menus.toolbar.showMobageBar'),
           type: 'checkbox',

@@ -95,6 +95,7 @@ export const en: TranslationSchema = {
     window: {
       title: 'Window',
       gameZoom: 'Game Viewport Zoom ({percent}%)',
+      gameZoomResetTip: 'Currently {percent}% (click to reset to 100%)',
       alwaysOnTop: 'Always on Top (Pin)',
       keepRunningInBackground: 'Keep Running in Background',
       keepRunningInBackgroundHint: 'Disable background timer and animation throttling when minimized, occluded, or hidden by Boss Key (e.g. Full Auto); turn off to save power.',
@@ -671,6 +672,8 @@ export const en: TranslationSchema = {
       copyUrl: 'Copy Current URL',
       mute: 'Mute',
       alwaysOnTop: 'Always on Top',
+      expandPanel: 'Show Side Panel',
+      collapsePanel: 'Hide Side Panel',
       showMobageBar: 'Show Mobage Left Sidebar',
       showGbfSubmenu: 'Show Game Right Submenu',
     },

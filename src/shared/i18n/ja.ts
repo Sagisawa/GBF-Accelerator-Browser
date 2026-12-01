@@ -95,6 +95,7 @@ export const ja: TranslationSchema = {
     window: {
       title: 'ウィンドウ',
       gameZoom: 'ゲーム画面倍率 ({percent}%)',
+      gameZoomResetTip: '現在 {percent}%（クリックで 100% に戻す）',
       alwaysOnTop: 'メインウィンドウを常に手前に表示',
       keepRunningInBackground: 'バックグラウンド動作を維持（スロットリング無効）',
       keepRunningInBackgroundHint: '最小化・他ウィンドウの背面・ボスキー非表示中でもゲームの描画更新とタイマーを止めずに進行します（フルオート等）。オフで省電力になります。',
@@ -671,6 +672,8 @@ export const ja: TranslationSchema = {
       copyUrl: '現在の URL をコピー',
       mute: 'ミュート',
       alwaysOnTop: 'ウィンドウを常に手前に表示',
+      expandPanel: 'サイドパネルを開く',
+      collapsePanel: 'サイドパネルを閉じる',
       showMobageBar: 'Mobage 左側バーを表示',
       showGbfSubmenu: 'ゲーム右側メニューを表示',
     },
