@@ -96,6 +96,7 @@ export class TransparentOverlayWindow {
   private readonly onClosed?: () => void
 
   private overlayWindow: BrowserWindow | null = null
+  private parentWindow: BaseWindow | null = null
   private ready = false
   private lastBounds: Rectangle | null = null
   private interactive = false
@@ -166,13 +167,11 @@ export class TransparentOverlayWindow {
     })
 
     overlay.on('closed', () => {
-      this.unregisterMacMouseListener?.()
-      this.unregisterMacMouseListener = null
-      this.unregisterCursorPoller?.()
-      this.unregisterCursorPoller = null
+      this.stopCursorTracking()
       this.cursorWasInside = false
       this.lastForwardedLocal = null
       this.overlayWindow = null
+      this.parentWindow = null
       this.ready = false
       this.lastBounds = null
       this.interactive = false
@@ -187,22 +186,40 @@ export class TransparentOverlayWindow {
       void overlay.loadFile(path.join(this.rendererDir, this.htmlFile))
     }
 
+    this.parentWindow = parent ?? null
     this.overlayWindow = overlay
     if (process.platform === 'darwin' && this.forwardMouseEvents) {
       if (parent && !parent.isDestroyed()) {
         setMacWindowAcceptsMouseMoved(parent, true)
       }
       setMacWindowAcceptsMouseMoved(overlay, true)
-      this.unregisterMacMouseListener?.()
-      this.unregisterMacMouseListener = registerMacMouseMoveListener(() => {
-        this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
-      })
-    } else if (shouldPollCursor(process.platform, this.forwardMouseEvents)) {
-      this.unregisterCursorPoller?.()
-      this.unregisterCursorPoller = sharedCursorPoller.subscribe((point) => {
-        this.forwardCursorAtScreenPoint(point)
-      })
     }
+  }
+
+  private startCursorTracking(): void {
+    if (!this.overlayWindow || this.overlayWindow.isDestroyed() || !this.forwardMouseEvents) {
+      return
+    }
+    if (process.platform === 'darwin') {
+      if (!this.unregisterMacMouseListener) {
+        this.unregisterMacMouseListener = registerMacMouseMoveListener(() => {
+          this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
+        })
+      }
+    } else if (shouldPollCursor(process.platform, this.forwardMouseEvents)) {
+      if (!this.unregisterCursorPoller) {
+        this.unregisterCursorPoller = sharedCursorPoller.subscribe((point) => {
+          this.forwardCursorAtScreenPoint(point)
+        })
+      }
+    }
+  }
+
+  private stopCursorTracking(): void {
+    this.unregisterMacMouseListener?.()
+    this.unregisterMacMouseListener = null
+    this.unregisterCursorPoller?.()
+    this.unregisterCursorPoller = null
   }
 
   isAlive(): boolean {
@@ -271,9 +288,11 @@ export class TransparentOverlayWindow {
     if (!this.overlayWindow.isVisible()) {
       this.overlayWindow.showInactive()
     }
+    this.startCursorTracking()
   }
 
   hide(): void {
+    this.stopCursorTracking()
     this.cursorWasInside = false
     this.lastForwardedLocal = null
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
@@ -289,16 +308,14 @@ export class TransparentOverlayWindow {
   }
 
   dispose(): void {
-    this.unregisterMacMouseListener?.()
-    this.unregisterMacMouseListener = null
-    this.unregisterCursorPoller?.()
-    this.unregisterCursorPoller = null
+    this.stopCursorTracking()
     this.cursorWasInside = false
     this.lastForwardedLocal = null
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.destroy()
     }
     this.overlayWindow = null
+    this.parentWindow = null
     this.ready = false
     this.lastBounds = null
     this.interactive = false
@@ -306,7 +323,6 @@ export class TransparentOverlayWindow {
 
   private forwardCursorAtScreenPoint(pt: Electron.Point): void {
     if (
-      this.interactive ||
       !this.isReady() ||
       !this.isVisible() ||
       !this.overlayWindow ||
@@ -324,6 +340,23 @@ export class TransparentOverlayWindow {
       pt.x < bounds.x + bounds.width &&
       pt.y >= bounds.y &&
       pt.y < bounds.y + bounds.height
+
+    if (this.interactive) {
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
+      // Un-wedge an occluded unfocused overlay if the cursor moved outside its bounds
+      // and never delivered native mouseleave, while leaving focused drags and inside clicks intact.
+      if (
+        !inside &&
+        this.parentWindow &&
+        !this.parentWindow.isDestroyed() &&
+        typeof this.parentWindow.isFocused === 'function' &&
+        !this.parentWindow.isFocused()
+      ) {
+        this.setInteractive(false)
+      }
+      return
+    }
 
     if (inside) {
       this.cursorWasInside = true

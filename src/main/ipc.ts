@@ -171,6 +171,19 @@ export class IpcBridge {
     return this.coordinator.resolveRuntimeBySender(sender)
   }
 
+  private resolveShellRuntime(sender: WebContents): ProfileRuntime | null {
+    for (const runtime of this.coordinator.listRuntimes()) {
+      if (runtime.windowManager?.getShellWebContents?.() === sender) {
+        return runtime
+      }
+    }
+    return null
+  }
+
+  private isShellSender(sender: WebContents): boolean {
+    return this.resolveShellRuntime(sender) !== null
+  }
+
   private isRaidIdGameSender(sender: WebContents): boolean {
     const runtime = this.resolveRuntime(sender)
     if (!runtime) return false
@@ -208,11 +221,13 @@ export class IpcBridge {
     ipcMain.handle(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
       this.managedProxyManager.getState(),
     )
-    ipcMain.handle(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (_event, enabled: boolean) => {
+    ipcMain.handle(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (event, enabled: boolean) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
       const res = await this.managedProxyManager.setFollowSystemProxy(Boolean(enabled))
       return res.state
     })
-    ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async () => {
+    ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
       const res = await this.managedProxyManager.syncIfNeeded({ force: true })
       return res.state
     })
@@ -229,7 +244,10 @@ export class IpcBridge {
 
     ipcMain.handle(
       IPC_CHANNELS.ENGINE_CONTROL_REQUEST,
-      async (_event, req: EngineControlRequest): Promise<EngineControlResponse> => {
+      async (event, req: EngineControlRequest): Promise<EngineControlResponse> => {
+        if (!this.isShellSender(event.sender)) {
+          return { ok: false, status: 403, data: null, error: 'Unauthorized IPC sender' }
+        }
         if (!req || typeof req !== 'object') {
           return { ok: false, status: 400, data: null, error: 'Invalid control request' }
         }
@@ -321,7 +339,11 @@ export class IpcBridge {
     )
 
     ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async (event) => {
-      const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+      const shellRuntime = this.resolveShellRuntime(event.sender)
+      if (!shellRuntime) {
+        return { canceled: true, path: null }
+      }
+      const win = shellRuntime.getMainWindow() ?? null
       const title = this.t('menus.selectCacheDirTitle')
       const result = win
         ? await dialog.showOpenDialog(win, {
@@ -339,7 +361,10 @@ export class IpcBridge {
       return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
     })
 
-    ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async () => {
+    ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
       const info = this.engineManager.getInfo()
       if (info.mode === 'spawned') {
         return { ok: false, error: this.t('accelerator.consoleSpawnedOnly') }
@@ -700,34 +725,48 @@ export class IpcBridge {
       lastCheckedAt: null,
       error: null,
     })
-    ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () =>
-      this.updaterManager ? this.updaterManager.getState() : fallbackUpdateState(),
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () =>
-      this.updaterManager
+    ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager ? this.updaterManager.getState() : fallbackUpdateState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager
         ? this.updaterManager.checkForUpdates({ manual: true })
-        : fallbackUpdateState(),
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () =>
-      this.updaterManager ? this.updaterManager.downloadUpdate() : fallbackUpdateState(),
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () =>
-      this.updaterManager
+        : fallbackUpdateState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager ? this.updaterManager.downloadUpdate() : fallbackUpdateState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
         ? this.updaterManager.installUpdate()
-        : { ok: false, error: 'UpdaterManager unavailable' },
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_DISMISS, () =>
-      this.updaterManager ? this.updaterManager.dismissUpdate() : fallbackUpdateState(),
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_SKIP_VERSION, (_event, version?: string | null) =>
-      this.updaterManager ? this.updaterManager.skipVersion(version) : fallbackUpdateState(),
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE, () =>
-      this.updaterManager
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_DISMISS, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager ? this.updaterManager.dismissUpdate() : fallbackUpdateState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_SKIP_VERSION, (event, version?: string | null) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager ? this.updaterManager.skipVersion(version) : fallbackUpdateState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
         ? this.updaterManager.openDownloadPage()
-        : { ok: false, error: 'UpdaterManager unavailable' },
-    )
-    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DIALOG, () => {
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DIALOG, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false }
+      }
       if (!this.updateDialogWindow || !this.updaterManager) {
         return { ok: false }
       }
@@ -756,11 +795,20 @@ export class IpcBridge {
     )
 
     // Multi-Profile Management
-    ipcMain.handle(IPC_CHANNELS.PROFILE_LIST, () => this.profileManager.listProfiles())
-    ipcMain.handle(IPC_CHANNELS.PROFILE_CREATE, (_event, input: CreateProfileInput) =>
-      this.profileManager.createProfile(input),
-    )
-    ipcMain.handle(IPC_CHANNELS.PROFILE_RENAME, (_event, input: RenameProfileInput) => {
+    ipcMain.handle(IPC_CHANNELS.PROFILE_LIST, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.profileManager.listProfiles()
+    })
+    ipcMain.handle(IPC_CHANNELS.PROFILE_CREATE, (event, input: CreateProfileInput) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.profileManager.createProfile(input)
+    })
+    ipcMain.handle(IPC_CHANNELS.PROFILE_RENAME, (event, input: RenameProfileInput) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
       const res = this.profileManager.renameProfile(input)
       if (res.ok && res.profile) {
         this.coordinator.getRuntime(res.profile.id)?.updateProfileInfo(res.profile)
@@ -769,7 +817,10 @@ export class IpcBridge {
     })
     ipcMain.handle(
       IPC_CHANNELS.PROFILE_SET_GAME_ENTRY,
-      (_event, input: SetProfileGameEntryInput) => {
+      (event, input: SetProfileGameEntryInput) => {
+        if (!this.isShellSender(event.sender)) {
+          return { ok: false, error: 'Unauthorized IPC sender' }
+        }
         const res = this.profileManager.setProfileGameEntry(input)
         if (res.ok && res.profile) {
           this.coordinator
@@ -779,7 +830,10 @@ export class IpcBridge {
         return res
       },
     )
-    ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, async (_event, id: string) => {
+    ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, async (event, id: string) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
       const res = await this.profileManager.deleteProfile(id)
       if (res.ok) {
         const primaryDock = this.coordinator.getPrimaryRuntime()?.windowDockManager as
@@ -789,15 +843,29 @@ export class IpcBridge {
       }
       return res
     })
-    ipcMain.handle(IPC_CHANNELS.PROFILE_OPEN, (_event, id: string) =>
-      this.coordinator.openProfile(id),
-    )
-    ipcMain.handle(IPC_CHANNELS.PROFILE_SWITCH, (event, id: string) =>
-      this.coordinator.switchProfile(id, this.resolveRuntime(event.sender)),
-    )
+    ipcMain.handle(IPC_CHANNELS.PROFILE_OPEN, (event, id: string) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.coordinator.openProfile(id)
+    })
+    ipcMain.handle(IPC_CHANNELS.PROFILE_SWITCH, (event, id: string) => {
+      const shellRuntime = this.resolveShellRuntime(event.sender)
+      if (!shellRuntime) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.coordinator.switchProfile(id, shellRuntime)
+    })
     ipcMain.handle(
       IPC_CHANNELS.PROFILE_CLEAR_SESSION,
-      (_event, input: ClearProfileSessionInput) => {
+      (event, input: ClearProfileSessionInput) => {
+        if (!this.isShellSender(event.sender)) {
+          return {
+            ok: false,
+            profileId: input?.profileId ?? '',
+            error: 'Unauthorized IPC sender',
+          }
+        }
         if (!this.dataManagementService) {
           return { ok: false, profileId: input.profileId, error: 'DataManagementService unavailable' }
         }
@@ -809,10 +877,14 @@ export class IpcBridge {
     ipcMain.handle(
       IPC_CHANNELS.DATA_EXPORT_BROWSER_CONFIG,
       async (event, input?: ExportConfigInput) => {
+        const shellRuntime = this.resolveShellRuntime(event.sender)
+        if (!shellRuntime) {
+          return { ok: false, error: 'Unauthorized IPC sender' }
+        }
         if (!this.dataManagementService) {
           return { ok: false, error: 'DataManagementService unavailable' }
         }
-        const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+        const win = shellRuntime.getMainWindow() ?? null
         const opts: Electron.SaveDialogOptions = {
           title: this.t('menus.exportBrowserConfigTitle'),
           defaultPath: 'GBF-Browser-Config.json',
@@ -840,10 +912,14 @@ export class IpcBridge {
     ipcMain.handle(
       IPC_CHANNELS.DATA_IMPORT_BROWSER_CONFIG,
       async (event, input?: ImportConfigInput) => {
+        const shellRuntime = this.resolveShellRuntime(event.sender)
+        if (!shellRuntime) {
+          return { ok: false, error: 'Unauthorized IPC sender' }
+        }
         if (!this.dataManagementService) {
           return { ok: false, error: 'DataManagementService unavailable' }
         }
-        const win = this.resolveRuntime(event.sender)?.getMainWindow() ?? null
+        const win = shellRuntime.getMainWindow() ?? null
         const opts: Electron.OpenDialogOptions = {
           title: this.t('menus.importBrowserConfigTitle'),
           properties: ['openFile'],
@@ -871,13 +947,19 @@ export class IpcBridge {
         }
       },
     )
-    ipcMain.handle(IPC_CHANNELS.DATA_RESET_BROWSER_SETTINGS, () => {
+    ipcMain.handle(IPC_CHANNELS.DATA_RESET_BROWSER_SETTINGS, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
       if (!this.dataManagementService) {
         return { ok: false, error: 'DataManagementService unavailable' }
       }
       return this.dataManagementService.resetBrowserSettings()
     })
-    ipcMain.handle(IPC_CHANNELS.DATA_CLEAR_ALL, (_event, input?: ClearAllDataInput) => {
+    ipcMain.handle(IPC_CHANNELS.DATA_CLEAR_ALL, (event, input?: ClearAllDataInput) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
       if (!this.dataManagementService) {
         return { ok: false, error: 'DataManagementService unavailable' }
       }
@@ -908,14 +990,14 @@ export class IpcBridge {
 
     // Tarou Extension Compatibility Host (per ProfileRuntime)
     ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.tarouHost.getStatus()
     })
 
     ipcMain.handle(IPC_CHANNELS.TAROU_SELECT_DIR, async (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       const win = runtime.getMainWindow()
       const dialogOpts: Electron.OpenDialogOptions = {
         title: this.t('menus.selectTarouDirTitle'),
@@ -938,8 +1020,8 @@ export class IpcBridge {
     })
 
     ipcMain.handle(IPC_CHANNELS.TAROU_SET_ENABLED, async (event, enabled: boolean) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       const gameTabId = runtime.windowManager.getGameTabInfo().id
       const status = await runtime.tarouHost.setEnabled(enabled, gameTabId)
       runtime.windowManager.mountTarouSidePanel(
@@ -950,14 +1032,14 @@ export class IpcBridge {
     })
 
     ipcMain.handle(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, (event, enabled: boolean) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.setTarouSoundEnabled(Boolean(enabled))
     })
 
     ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       const gameTabId = runtime.windowManager.getGameTabInfo().id
       const status = await runtime.tarouHost.reload(gameTabId)
       runtime.windowManager.mountTarouSidePanel(
@@ -968,7 +1050,7 @@ export class IpcBridge {
     })
 
     ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (event, target: TarouViewTarget) => {
-      const runtime = this.resolveRuntime(event.sender)
+      const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime) return
       const status = runtime.tarouHost.getStatus()
       if (!status.loaded) return
@@ -985,23 +1067,23 @@ export class IpcBridge {
 
     // Experimental Local Userscript Host (Opt-in, per ProfileRuntime)
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.userscriptHost.getStatus()
     })
 
     ipcMain.handle(
       IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED,
       async (event, enabled: boolean) => {
-        const runtime = this.resolveRuntime(event.sender)
-        if (!runtime) throw new Error('No active profile runtime')
+        const runtime = this.resolveShellRuntime(event.sender)
+        if (!runtime) throw new Error('Unauthorized IPC sender')
         return runtime.userscriptHost.setMasterEnabled(Boolean(enabled))
       },
     )
 
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       const win = runtime.getMainWindow()
       const dialogOpts: Electron.OpenDialogOptions = {
         title: this.t('menus.selectUserscriptTitle'),
@@ -1022,29 +1104,29 @@ export class IpcBridge {
     })
 
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, async (event, rawUrl: string) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.userscriptHost.importUrl(String(rawUrl || ''))
     })
 
     ipcMain.handle(
       IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED,
       async (event, scriptId: string, enabled: boolean) => {
-        const runtime = this.resolveRuntime(event.sender)
-        if (!runtime) throw new Error('No active profile runtime')
+        const runtime = this.resolveShellRuntime(event.sender)
+        if (!runtime) throw new Error('Unauthorized IPC sender')
         return runtime.userscriptHost.setScriptEnabled(String(scriptId || ''), Boolean(enabled))
       },
     )
 
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, async (event, scriptId: string) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.userscriptHost.reloadScriptFromSource(String(scriptId || ''))
     })
 
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, async (event, scriptId: string) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = this.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.userscriptHost.removeScript(String(scriptId || ''))
     })
 
@@ -1337,28 +1419,28 @@ export class IpcBridge {
 
     // Session Download Progress
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_GET_LIST, (event) => {
-      return this.resolveRuntime(event.sender)?.downloadManager.getDownloads() ?? []
+      return this.resolveShellRuntime(event.sender)?.downloadManager.getDownloads() ?? []
     })
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CANCEL, (event, id: string) => {
-      const runtime = this.resolveRuntime(event.sender)
+      const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime || typeof id !== 'string') return false
       return runtime.downloadManager.cancel(id)
     })
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, async (event, id: string) => {
-      const runtime = this.resolveRuntime(event.sender)
+      const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime || typeof id !== 'string') return false
       return runtime.downloadManager.openFile(id)
     })
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER, (event, id: string) => {
-      const runtime = this.resolveRuntime(event.sender)
+      const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime || typeof id !== 'string') return false
       return runtime.downloadManager.showInFolder(id)
     })
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED, (event) => {
-      return this.resolveRuntime(event.sender)?.downloadManager.clearFinished() ?? []
+      return this.resolveShellRuntime(event.sender)?.downloadManager.clearFinished() ?? []
     })
     ipcMain.handle(IPC_CHANNELS.DOWNLOADS_POPUP_MENU, (event, anchorX?: number) => {
-      const runtime = this.resolveRuntime(event.sender)
+      const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime) return
       const items = runtime.downloadManager.getDownloads().slice(0, 10)
       const template: MenuItemConstructorOptions[] = []

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildCleanChromeUserAgent,
   isAllowedPopupUrl,
@@ -11,7 +13,11 @@ import {
   sanitizeMobageAuthSetCookieHeaders,
   shouldResetMobageChipsCookies,
 } from '@main/gbfDomains'
-import { normalizeFingerprint, verifyPinnedLocalCert } from '@main/certVerifier'
+import {
+  loadAndVerifyLocalCa,
+  normalizeFingerprint,
+  verifyPinnedLocalCert,
+} from '@main/certVerifier'
 import { buildSyntheticX509Pem } from './helpers/x509TestHelper'
 
 describe('gbfDomains (aligned with Go proxy.go)', () => {
@@ -291,5 +297,96 @@ describe('certVerifier cryptographic CA pinning', () => {
         now.getTime(),
       ),
     ).toBe(-2)
+  })
+})
+
+describe('loadAndVerifyLocalCa (cross-plane SHA-256 pinning)', () => {
+  const activeServers: http.Server[] = []
+
+  afterEach(async () => {
+    while (activeServers.length > 0) {
+      const srv = activeServers.pop()!
+      srv.closeAllConnections?.()
+      await new Promise<void>((resolve) => srv.close(() => resolve()))
+    }
+  })
+
+  async function startServer(
+    handler: http.RequestListener,
+  ): Promise<number> {
+    const srv = http.createServer(handler)
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve))
+    activeServers.push(srv)
+    return (srv.address() as AddressInfo).port
+  }
+
+  function makeTestCaPem(commonName: string): string {
+    const keys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+    return buildSyntheticX509Pem({
+      commonName,
+      issuerName: commonName,
+      issuerPrivateKey: keys.privateKey,
+      subjectPublicKey: keys.publicKey,
+      notBefore: new Date('2026-11-20T00:00:00Z'),
+      notAfter: new Date('2027-11-20T00:00:00Z'),
+      isCa: true,
+      serial: 1,
+    })
+  }
+
+  it('resolves when control plane sha256 matches data plane /ca.crt X509 fingerprint', async () => {
+    const certPem = makeTestCaPem('GBF Test Local CA')
+    const expectedFp = normalizeFingerprint(new crypto.X509Certificate(certPem).fingerprint256)
+
+    const controlPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ sha256: expectedFp.toUpperCase() }))
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-pem-file' })
+      res.end(certPem)
+    })
+
+    const bundle = await loadAndVerifyLocalCa(proxyPort, controlPort)
+    expect(bundle.sha256).toBe(expectedFp)
+    expect(normalizeFingerprint(bundle.caCert.fingerprint256)).toBe(expectedFp)
+  })
+
+  it('rejects when control plane sha256 does not match /ca.crt certificate', async () => {
+    const pemA = makeTestCaPem('CA A')
+    const pemB = makeTestCaPem('CA B')
+    const fpA = normalizeFingerprint(new crypto.X509Certificate(pemA).fingerprint256)
+
+    const controlPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ sha256: fpA }))
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-pem-file' })
+      res.end(pemB)
+    })
+
+    await expect(loadAndVerifyLocalCa(proxyPort, controlPort)).rejects.toThrow(
+      /fingerprint mismatch/,
+    )
+  })
+
+  it('rejects when /api/cert/status omits sha256 or returns HTTP error', async () => {
+    const certPem = makeTestCaPem('GBF Test Local CA')
+    const controlPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({}))
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-pem-file' })
+      res.end(certPem)
+    })
+    await expect(loadAndVerifyLocalCa(proxyPort, controlPort)).rejects.toThrow(/missing sha256/)
+
+    const badControlPort = await startServer((_req, res) => {
+      res.writeHead(503)
+      res.end()
+    })
+    await expect(loadAndVerifyLocalCa(proxyPort, badControlPort)).rejects.toThrow(/HTTP 503/)
   })
 })

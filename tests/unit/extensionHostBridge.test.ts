@@ -716,6 +716,11 @@ describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
       error: null,
     }
 
+    const fakeShellWc = { id: 101 }
+    const fakeOtherWc = { id: 999 }
+    const shellEvent = { sender: fakeShellWc }
+    const unauthEvent = { sender: fakeOtherWc }
+
     const bridge = new IpcBridge({
       engineManager: {
         getInfo: () => engineInfo,
@@ -741,7 +746,13 @@ describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
             windowDockManager: { removePlacement },
           }) as never,
         getRuntime: () => null,
-        listRuntimes: () => [{ sendToMainWindow }] as never,
+        listRuntimes: () =>
+          [
+            {
+              sendToMainWindow,
+              windowManager: { getShellWebContents: () => fakeShellWc },
+            },
+          ] as never,
         resolveRuntimeBySender: () => null,
         openProfile: vi.fn(),
         switchProfile: vi.fn(),
@@ -759,42 +770,50 @@ describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ version: '0.0.1' }), 'utf8')
     expect((getMeta({}) as { version: string }).version).toBe('9.8.7')
 
-    // PROFILE_DELETE cleans up leftover dock placement on success only
+    // PROFILE_DELETE cleans up leftover dock placement on success only and rejects non-shell senders
     const handleDelete = ipcHandlers.get(IPC_CHANNELS.PROFILE_DELETE)!
-    await handleDelete({}, 'missing')
+    await expect(handleDelete(unauthEvent, 'alt1')).resolves.toMatchObject({ ok: false })
+    expect(deleteProfile).not.toHaveBeenCalled()
+    await handleDelete(shellEvent, 'missing')
     expect(removePlacement).not.toHaveBeenCalled()
-    await handleDelete({}, 'alt1')
+    await handleDelete(shellEvent, 'alt1')
     expect(removePlacement).toHaveBeenCalledWith('profile:alt1')
 
-    // ENGINE_CONTROL_REQUEST validation
+    // ENGINE_CONTROL_REQUEST validation & sender check
     engineInfo = { ...engineInfo, mode: 'spawned', controlPort: addr.port }
     const handleCtrl = ipcHandlers.get(IPC_CHANNELS.ENGINE_CONTROL_REQUEST)!
 
-    const badMethod = (await handleCtrl({}, { method: 'TRACE', path: '/api/status' })) as {
+    const deniedCtrl = (await handleCtrl(unauthEvent, {
+      method: 'GET',
+      path: '/api/status',
+    })) as { ok: boolean; status: number }
+    expect(deniedCtrl).toMatchObject({ ok: false, status: 403 })
+
+    const badMethod = (await handleCtrl(shellEvent, { method: 'TRACE', path: '/api/status' })) as {
       ok: boolean
       status: number
     }
     expect(badMethod).toMatchObject({ ok: false, status: 400 })
 
-    const protoRel = (await handleCtrl({}, { method: 'GET', path: '//evil.example/api/status' })) as {
+    const protoRel = (await handleCtrl(shellEvent, { method: 'GET', path: '//evil.example/api/status' })) as {
       ok: boolean
       status: number
     }
     expect(protoRel).toMatchObject({ ok: false, status: 400 })
 
-    const nonApi = (await handleCtrl({}, { method: 'GET', path: '/secret' })) as {
+    const nonApi = (await handleCtrl(shellEvent, { method: 'GET', path: '/secret' })) as {
       ok: boolean
       status: number
     }
     expect(nonApi).toMatchObject({ ok: false, status: 400 })
 
-    const traversal = (await handleCtrl({}, { method: 'GET', path: '/api/../secret' })) as {
+    const traversal = (await handleCtrl(shellEvent, { method: 'GET', path: '/api/../secret' })) as {
       ok: boolean
       status: number
     }
     expect(traversal).toMatchObject({ ok: false, status: 400 })
 
-    const validPatch = (await handleCtrl({}, { method: 'PATCH', path: 'api/status' })) as {
+    const validPatch = (await handleCtrl(shellEvent, { method: 'PATCH', path: 'api/status' })) as {
       ok: boolean
       status: number
       data: { method: string; url: string }

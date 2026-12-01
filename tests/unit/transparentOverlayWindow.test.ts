@@ -36,6 +36,7 @@ const { createdWindows, MockOverlayBrowserWindow, cursorState } = vi.hoisted(() 
     hide = vi.fn(() => {
       this.visible = false
     })
+    isFocused = vi.fn(() => true)
     destroy = vi.fn(() => {
       this.destroyed = true
       this.webContents.destroyMock()
@@ -501,6 +502,71 @@ describe('win32 cursor forwarding', () => {
         x: 60,
         y: 70,
       })
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('pauses cursor polling while hidden and un-wedges unfocused interactive overlays when cursor leaves bounds', () => {
+    withWin32()
+    vi.useFakeTimers()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+
+    try {
+      host.init(parent as unknown as Electron.BrowserWindow)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+
+      // Before showInactive(): cursor poller is not active yet
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS * 3)
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      host.showInactive()
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+
+      // hide() unsubscribes polling so idle CPU stays zero
+      host.hide()
+      cursorState.x = 130
+      cursorState.y = 130
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS * 3)
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+
+      // Resume polling on showInactive()
+      host.showInactive()
+      host.setInteractive(true)
+      win.setIgnoreMouseEvents.mockClear()
+
+      // Moving outside bounds while parent IS focused keeps interactive=true (drag-safe)
+      cursorState.x = 10
+      cursorState.y = 10
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+
+      // Moving inside bounds while parent is unfocused keeps interactive=true (unfocused click-safe)
+      parent.isFocused.mockReturnValue(false)
+      cursorState.x = 150
+      cursorState.y = 150
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+
+      // Moving outside bounds while parent is unfocused resets interactive=false (anti-wedge)
+      cursorState.x = 10
+      cursorState.y = 10
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true })
     } finally {
       host.dispose()
     }
