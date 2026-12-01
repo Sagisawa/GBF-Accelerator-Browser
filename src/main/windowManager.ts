@@ -58,6 +58,7 @@ import {
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
   sanitizeGamePageMetrics,
+  WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
 import {
   isAllowedPopupUrl,
@@ -82,6 +83,21 @@ const MAX_RIGHT_WIDTH = 760
 const RESTORE_TRANSITION_MS = 800
 const RESTORE_TRANSITION_GRACE_MS = 300
 const RESTORE_BOUNDS_TOLERANCE_PX = 2
+/**
+ * Caps how many layout syncs one resize storm may trigger. Even with the width tolerance in
+ * `computeWindowFitPlan`, a persistent disagreement between the requested and achieved width
+ * would keep re-arming the 160ms settle timer forever.
+ */
+const RESIZE_SYNC_BURST_WINDOW_MS = 2000
+const RESIZE_SYNC_BURST_LIMIT = 6
+
+interface WindowFitContext {
+  plan: ReturnType<typeof computeWindowFitPlan>
+  contentW: number
+  frameExtraW: number
+  currentBounds: Rectangle
+  workArea: Rectangle
+}
 const MIN_CENTER_WIDTH = 320
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 
@@ -177,6 +193,9 @@ export class WindowManager {
   private isProgrammaticResize = false
   private resizeSettleTimer: NodeJS.Timeout | null = null
   private boundsSaveTimer: NodeJS.Timeout | null = null
+  private lastAppliedMinimumSize: { width: number; height: number } | null = null
+  private resizeSyncBurst = 0
+  private lastResizeSyncAt = 0
   private pendingRestoreBounds: Rectangle | null = null
   private restoreTransition:
     | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
@@ -1091,6 +1110,10 @@ export class WindowManager {
 
     this.mainWindow = mainWindow
     this.shellView = null
+    // A fresh native window has its own minimum size, so the cached value must not short-circuit.
+    this.lastAppliedMinimumSize = null
+    this.resizeSyncBurst = 0
+    this.lastResizeSyncAt = 0
 
     if (savedBounds?.isMaximized) {
       mainWindow.maximize()
@@ -2263,7 +2286,7 @@ export class WindowManager {
     return true
   }
 
-  private buildWindowFitPlan(allowShrink: boolean) {
+  private buildWindowFitPlan(allowShrink: boolean): WindowFitContext | null {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return null
     const [outerW] = this.mainWindow.getSize()
     const [contentW] = this.mainWindow.getContentSize()
@@ -2482,10 +2505,43 @@ export class WindowManager {
         return
       }
       if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+        if (!this.tryConsumeResizeSyncBudget()) {
+          return
+        }
         this.savePersistedLayout()
         this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
       }
     }, 160)
+  }
+
+  /**
+   * Bounds how many layout syncs a single resize storm may trigger. Returns false once the burst
+   * budget is exhausted so a self-sustaining setBounds ↔ resize loop cannot creep the window.
+   */
+  private tryConsumeResizeSyncBudget(): boolean {
+    const now = Date.now()
+    if (now - this.lastResizeSyncAt > RESIZE_SYNC_BURST_WINDOW_MS) {
+      this.resizeSyncBurst = 0
+    }
+    this.lastResizeSyncAt = now
+    this.resizeSyncBurst += 1
+    if (this.resizeSyncBurst <= RESIZE_SYNC_BURST_LIMIT) {
+      return true
+    }
+    if (this.resizeSyncBurst === RESIZE_SYNC_BURST_LIMIT + 1) {
+      const [contentWidth, contentHeight] = this.mainWindow?.getContentSize() ?? [0, 0]
+      this.diagnosticsSink?.({
+        category: 'viewport',
+        event: 'window-fit-loop-guard',
+        data: {
+          burst: this.resizeSyncBurst,
+          windowMs: RESIZE_SYNC_BURST_WINDOW_MS,
+          contentWidth,
+          contentHeight,
+        },
+      })
+    }
+    return false
   }
 
   private syncWindowToLayout(options?: { allowShrink?: boolean }): void {
@@ -2499,36 +2555,87 @@ export class WindowManager {
       const ctx = this.buildWindowFitPlan(options?.allowShrink ?? true)
       if (ctx) {
         const { plan, frameExtraW, currentBounds, workArea } = ctx
-        this.mainWindow.setMinimumSize(plan.minContentWidth + frameExtraW, 640)
+        this.applyMinimumWindowSize(plan.minContentWidth + frameExtraW)
 
         if (plan.shouldResizeWidth) {
           const targetOuterWidth = plan.targetContentWidth + frameExtraW
-          let targetX = currentBounds.x
-          if (targetX + targetOuterWidth > workArea.x + workArea.width) {
-            targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
-          }
-          this.isProgrammaticResize = true
-          this.mainWindow.setBounds({
-            x: targetX,
-            y: currentBounds.y,
-            width: targetOuterWidth,
-            height: currentBounds.height,
-          })
-          if (this.programmaticResizeImmediate) {
-            clearImmediate(this.programmaticResizeImmediate)
-          }
-          this.programmaticResizeImmediate = setImmediate(() => {
-            this.programmaticResizeImmediate = null
-            this.isProgrammaticResize = false
-            if (!this.isClosing && !this.isDisposed) {
-              this.captureCurrentWindowBounds(true)
+          // Re-check against the real outer width: Windows may round the width we ask for, and a
+          // 1–6px disagreement must not be re-applied forever.
+          if (
+            Math.abs(targetOuterWidth - currentBounds.width) <= WINDOW_FIT_WIDTH_TOLERANCE_PX
+          ) {
+            this.reportWindowFit('skipped-tolerance', ctx, targetOuterWidth, options)
+          } else {
+            let targetX = currentBounds.x
+            if (targetX + targetOuterWidth > workArea.x + workArea.width) {
+              targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
             }
-          })
+            this.reportWindowFit('applied', ctx, targetOuterWidth, options)
+            this.isProgrammaticResize = true
+            this.mainWindow.setBounds({
+              x: targetX,
+              y: currentBounds.y,
+              width: targetOuterWidth,
+              height: currentBounds.height,
+            })
+            if (this.programmaticResizeImmediate) {
+              clearImmediate(this.programmaticResizeImmediate)
+            }
+            this.programmaticResizeImmediate = setImmediate(() => {
+              this.programmaticResizeImmediate = null
+              this.isProgrammaticResize = false
+              if (!this.isClosing && !this.isDisposed) {
+                this.captureCurrentWindowBounds(true)
+              }
+            })
+          }
         }
       }
     }
 
     this.updateViewBounds()
+  }
+
+  /** Only touches the native minimum size when it actually changes, so it cannot re-trigger WM_SIZE. */
+  private applyMinimumWindowSize(contentWidth: number): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    const width = Math.max(1, Math.round(contentWidth))
+    const height = 640
+    if (
+      this.lastAppliedMinimumSize &&
+      this.lastAppliedMinimumSize.width === width &&
+      this.lastAppliedMinimumSize.height === height
+    ) {
+      return
+    }
+    this.lastAppliedMinimumSize = { width, height }
+    this.mainWindow.setMinimumSize(width, height)
+  }
+
+  private reportWindowFit(
+    reason: 'applied' | 'skipped-tolerance',
+    ctx: WindowFitContext,
+    targetOuterWidth: number,
+    options?: { allowShrink?: boolean },
+  ): void {
+    if (!this.diagnosticsSink) return
+    const display = screen.getDisplayMatching(ctx.currentBounds)
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-fit',
+      data: {
+        reason,
+        allowShrink: options?.allowShrink ?? true,
+        currentContentWidth: ctx.contentW,
+        targetContentWidth: ctx.plan.targetContentWidth,
+        currentOuterWidth: ctx.currentBounds.width,
+        targetOuterWidth,
+        frameExtraW: ctx.frameExtraW,
+        outerBounds: ctx.currentBounds,
+        workArea: ctx.workArea,
+        scaleFactor: display.scaleFactor ?? 1,
+      },
+    })
   }
 
   private static boundsEqual(a: Rectangle | null, b: Rectangle): boolean {

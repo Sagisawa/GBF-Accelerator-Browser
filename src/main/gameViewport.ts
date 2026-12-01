@@ -15,6 +15,14 @@ export const DEFAULT_GAME_METRICS: GamePageMetrics = {
 
 export const STABLE_GBF_VIEW_MIN_WIDTH = 1280
 export const LOGIN_FALLBACK_CENTER_WIDTH = 760
+/**
+ * Windows can only land the window on a handful of outer widths: DWM frame insets and fractional
+ * display scaling round differently at every size, so asking for a 480px content width can come
+ * back as 481–484. Comparing with a strict `!==` turned that slack into an endless
+ * setBounds ↔ resize feedback loop (the window crept larger on its own). Anything within this
+ * many pixels is treated as already fitted.
+ */
+export const WINDOW_FIT_WIDTH_TOLERANCE_PX = 6
 
 export interface GameViewportInput {
   contentWidth: number
@@ -242,7 +250,9 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
     const rightAlloc = input.rightCollapsed ? 0 : input.splitterWidth + input.rightWidth
     const targetContentWidth = Math.min(input.maxContentWidth, input.leftSidebarWidth + baseCenter + rightAlloc)
     return {
-      shouldResizeWidth: m.hasModalOverlay && input.currentContentWidth < targetContentWidth,
+      shouldResizeWidth:
+        m.hasModalOverlay &&
+        input.currentContentWidth < targetContentWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX,
       targetContentWidth,
       minContentWidth: Math.min(input.maxContentWidth, 420),
       maxRightPanelWidth: input.maxRightWidth,
@@ -280,11 +290,12 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
   )
 
   const allowShrink = input.allowShrink ?? true
+  const widthDelta = input.currentContentWidth - targetContentWidth
 
   return {
     shouldResizeWidth: allowShrink
-      ? input.currentContentWidth !== targetContentWidth
-      : input.currentContentWidth < targetContentWidth,
+      ? Math.abs(widthDelta) > WINDOW_FIT_WIDTH_TOLERANCE_PX
+      : widthDelta < -WINDOW_FIT_WIDTH_TOLERANCE_PX,
     targetContentWidth,
     minContentWidth,
     maxRightPanelWidth,

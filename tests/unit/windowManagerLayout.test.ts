@@ -638,6 +638,48 @@ describe('WindowManager frozen storage', () => {
   })
 })
 
+describe('WindowManager width fit tolerance', () => {
+  const GAME_METRICS = {
+    hasGameColumn: true,
+    hasMobageBar: false,
+    leftOffsetPx: 0,
+    gameWidthPx: 480,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.5,
+  }
+
+  it('skips setBounds when Windows lands within tolerance of the fitted width', () => {
+    const dir = makeTempDir('fit-tolerance-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.createWindows()
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+    }
+
+    // Collapse the right pane so the fitted width is the game column alone (480).
+    wm.toggleRightCollapse()
+    // Windows reported 484 for a requested 480 — the exact drift seen in the field logs.
+    win.bounds = { x: 100, y: 100, width: 484, height: 900 }
+    const callsBefore = win.setBoundsCalls.length
+
+    wm.updateGameMetrics(GAME_METRICS)
+    expect(win.setBoundsCalls.length).toBe(callsBefore)
+
+    // A real deviation must still be corrected.
+    win.bounds = { x: 100, y: 100, width: 520, height: 900 }
+    const callsBeforeWide = win.setBoundsCalls.length
+    wm.updateGameMetrics(GAME_METRICS)
+    expect(win.setBoundsCalls.length).toBeGreaterThan(callsBeforeWide)
+    expect(win.setBoundsCalls.at(-1)?.width).toBe(480)
+
+    wm.dispose()
+  })
+})
+
 describe('WindowManager minimize/restore transition', () => {
   it('restores the pre-minimize geometry instead of adopting the inflated restore size', () => {
     const dir = makeTempDir()

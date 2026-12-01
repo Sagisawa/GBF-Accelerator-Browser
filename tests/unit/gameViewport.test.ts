@@ -430,6 +430,42 @@ describe('gameViewport', () => {
     })
   })
 
+  it('treats sub-tolerance width drift as already fitted so rounding cannot loop the window', () => {
+    const collapsedInput = {
+      maxContentWidth: 1900,
+      leftSidebarWidth: 0,
+      rightWidth: 373,
+      minRightWidth: 280,
+      maxRightWidth: 760,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: BASE_METRICS,
+    }
+
+    // desiredClipWidth is 480; Windows lands on 481–484 because of DWM frame rounding.
+    for (const achieved of [480, 481, 483, 484]) {
+      const fit = computeWindowFitPlan({ ...collapsedInput, currentContentWidth: achieved })
+      expect(fit.targetContentWidth).toBe(480)
+      expect(fit.shouldResizeWidth).toBe(false)
+    }
+
+    // Snapped / allowShrink=false windows must not be widened for the same slack either.
+    expect(
+      computeWindowFitPlan({ ...collapsedInput, currentContentWidth: 484, allowShrink: false })
+        .shouldResizeWidth,
+    ).toBe(false)
+
+    // A genuine deviation still resizes in both directions.
+    expect(
+      computeWindowFitPlan({ ...collapsedInput, currentContentWidth: 520 }).shouldResizeWidth,
+    ).toBe(true)
+    expect(
+      computeWindowFitPlan({ ...collapsedInput, currentContentWidth: 430 }).shouldResizeWidth,
+    ).toBe(true)
+  })
+
   it('distinguishes OS Windows Snap arrangements from manual floating border resizes', () => {
     const workArea = { x: 0, y: 0, width: 1920, height: 1032 }
 
