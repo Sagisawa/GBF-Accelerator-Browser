@@ -752,6 +752,9 @@ describe('WindowManager width fit tolerance', () => {
       const callsBefore = win.setBoundsCalls.length
 
       for (let i = 0; i < 8; i += 1) {
+        // Every storm event has to carry a real size change: a resize with an unchanged size is
+        // now ignored outright (move-only events), so it would never reach the sync budget.
+        win.bounds = { x: 100, y: 100, width: i % 2 === 0 ? 481 : 480, height: 900 }
         win.emit('resize')
         vi.advanceTimersByTime(160)
       }
@@ -761,6 +764,177 @@ describe('WindowManager width fit tolerance', () => {
     } finally {
       wm.dispose()
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('WindowManager auto-fit reposition guard', () => {
+  const GAME_METRICS = {
+    hasGameColumn: true,
+    hasMobageBar: false,
+    leftOffsetPx: 0,
+    gameWidthPx: 480,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.5,
+  }
+  // Work area is mocked at 1920x1080; game column 480 + right pane 760 => target content width 1240.
+
+  interface TestWindow {
+    bounds: { x: number; y: number; width: number; height: number }
+    setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+    emit: (event: string) => void
+  }
+
+  type RecordedEvent = { event: string; data?: Record<string, unknown> }
+
+  function setup(events?: RecordedEvent[]): { wm: WindowManager; win: TestWindow } {
+    const dir = makeTempDir('auto-fit-guard-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      ...(events
+        ? {
+            diagnosticsSink: Object.assign(
+              (input: RecordedEvent) => {
+                events.push(input)
+              },
+              { isEnabled: () => true },
+            ),
+          }
+        : {}),
+    })
+    wm.createWindows()
+    wm.updateGameMetrics(GAME_METRICS)
+    wm.setRightWidth(760)
+    const win = wm.getMainWindow() as unknown as TestWindow
+    // `setImmediate` never runs under the fake clock, so clear the guard the setup write armed.
+    ;(wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize = false
+    win.setBoundsCalls.length = 0
+    return { wm, win }
+  }
+
+  it('keeps a window parked past the right screen edge in place when the width must change', () => {
+    vi.useFakeTimers()
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    try {
+      // Right edge sits 260px outside the work area, as when the user parks the window off-screen.
+      win.bounds = { x: 1700, y: 100, width: 480, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+
+      expect(win.setBoundsCalls.at(-1)).toEqual({ x: 1700, y: 100, width: 1240, height: 900 })
+      const fit = events.filter((e) => e.event === 'window-fit').at(-1)
+      expect(fit?.data).toMatchObject({
+        clampedX: false,
+        overflowBefore: 260,
+        boundsAfter: { x: 1700, y: 100, width: 1240, height: 900 },
+      })
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('still pulls an on-screen window back so a grown panel stays visible', () => {
+    vi.useFakeTimers()
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    try {
+      // Right edge flush with the work area: the fit is allowed to clamp.
+      win.bounds = { x: 1440, y: 100, width: 480, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+
+      expect(win.setBoundsCalls.at(-1)).toEqual({ x: 680, y: 100, width: 1240, height: 900 })
+      const fit = events.filter((e) => e.event === 'window-fit').at(-1)
+      expect(fit?.data).toMatchObject({ clampedX: true, overflowBefore: 0 })
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores resize events that only reflect a move', () => {
+    vi.useFakeTimers()
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    try {
+      // Sit exactly on the fitted width so any fit attempt would be a no-op anyway; what matters
+      // is that the settle timer never runs, so the resize-sync budget is never consumed.
+      win.bounds = { x: 100, y: 100, width: 1240, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      events.length = 0
+
+      for (let i = 0; i < 8; i += 1) {
+        win.emit('resize')
+        vi.advanceTimersByTime(160)
+      }
+
+      expect(win.setBoundsCalls.length).toBe(0)
+      expect(events.some((e) => e.event === 'window-resize-ignored')).toBe(true)
+      expect(events.some((e) => e.event === 'window-fit-loop-guard')).toBe(false)
+      expect(events.some((e) => e.event === 'window-fit')).toBe(false)
+
+      // A genuine size change still fits the window. Kept below 480 + MIN_RIGHT_WIDTH so the
+      // right-pane derivation cannot re-target the layout to whatever width the window has.
+      win.bounds = { x: 100, y: 100, width: 700, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls.at(-1)?.width).toBe(1240)
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not fit a window right after it is restored from maximize', () => {
+    vi.useFakeTimers()
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    try {
+      win.bounds = { x: 100, y: 100, width: 480, height: 900 }
+      win.emit('unmaximize')
+      // The restore itself must not rewrite the geometry the user just chose.
+      expect(win.setBoundsCalls.length).toBe(0)
+
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls.length).toBe(0)
+      expect(events.some((e) => e.event === 'window-auto-fit-suppressed')).toBe(true)
+
+      // The suppression lifts once the restore storm has passed.
+      vi.advanceTimersByTime(900)
+      win.bounds = { x: 100, y: 100, width: 520, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls.at(-1)).toEqual({ x: 100, y: 100, width: 1240, height: 900 })
+    } finally {
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('records a jump-sized move so an external relocation can be told apart from a fit', () => {
+    const events: RecordedEvent[] = []
+    const { wm, win } = setup(events)
+    try {
+      events.length = 0
+      win.bounds = { x: 232, y: 385, width: 480, height: 640 }
+      win.emit('move')
+      win.bounds = { x: 427, y: 385, width: 480, height: 640 }
+      win.emit('move')
+
+      const move = events.filter((e) => e.event === 'window-move').at(-1)
+      expect(move?.data).toMatchObject({ dx: 195, dy: 0, jump: true })
+      expect(events.some((e) => e.event === 'window-fit')).toBe(false)
+    } finally {
+      wm.dispose()
     }
   })
 })

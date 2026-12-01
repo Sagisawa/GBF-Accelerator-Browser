@@ -89,6 +89,25 @@ const RESTORE_BOUNDS_TOLERANCE_PX = 2
  */
 const RESIZE_SYNC_BURST_WINDOW_MS = 2000
 const RESIZE_SYNC_BURST_LIMIT = 6
+/**
+ * How far outside the work area a window may already sit before an automatic width fit is still
+ * allowed to move it. Growing a window that the user parked past the screen edge used to shift
+ * `x` so the right edge snapped back to the work area, which reads as the window teleporting the
+ * moment the drag ends. Inside the tolerance the clamp still keeps an on-screen window visible.
+ */
+const WORK_AREA_OVERFLOW_TOLERANCE_PX = 8
+/**
+ * Automatic fits stay off for this long after a window is restored from maximize. The restored
+ * geometry (including a Windows Snap width) is what the user just chose; re-fitting it here both
+ * resizes and can relocate the window under the cursor.
+ */
+const AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS = 800
+/** A single move event this large is a jump, not a drag, so it is always logged. */
+const WINDOW_MOVE_JUMP_PX = 48
+/** Throttles routine move logging so a drag cannot flood the diagnostics ring buffer. */
+const WINDOW_MOVE_LOG_INTERVAL_MS = 400
+/** Throttles the "size did not change" resize note. */
+const IGNORED_RESIZE_LOG_INTERVAL_MS = 500
 
 interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
@@ -195,6 +214,11 @@ export class WindowManager {
   private lastAppliedMinimumSize: { width: number; height: number } | null = null
   private resizeSyncBurst = 0
   private lastResizeSyncAt = 0
+  private lastObservedWindowSize: { width: number; height: number } | null = null
+  private autoFitSuppressedUntil = 0
+  private lastIgnoredResizeLogAt = 0
+  private lastMoveBounds: Rectangle | null = null
+  private lastMoveLogAt = 0
   private pendingRestoreBounds: Rectangle | null = null
   private restoreTransition:
     | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
@@ -1113,6 +1137,11 @@ export class WindowManager {
     this.lastAppliedMinimumSize = null
     this.resizeSyncBurst = 0
     this.lastResizeSyncAt = 0
+    // Geometry trackers belong to the previous native window; a fresh one must re-seed them.
+    this.lastObservedWindowSize = null
+    this.autoFitSuppressedUntil = 0
+    this.lastMoveBounds = null
+    this.lastMoveLogAt = 0
 
     if (savedBounds?.isMaximized) {
       mainWindow.maximize()
@@ -1128,6 +1157,7 @@ export class WindowManager {
     mainWindow.on('move', () => {
       this.onOverlayBoundsChanged?.()
       this.scheduleBoundsPersist()
+      this.logWindowMove()
     })
     mainWindow.on('maximize', () => {
       this.captureCurrentWindowBounds(true)
@@ -1135,7 +1165,12 @@ export class WindowManager {
     })
     mainWindow.on('unmaximize', () => {
       this.captureCurrentWindowBounds(true)
-      this.syncWindowToLayout({ allowShrink: false })
+      // Do not re-fit here. A restore from maximize is the one path that only ever grows the
+      // window (`allowShrink: false`), and growing it while it sits near the work-area edge used
+      // to shift `x` under the cursor. The restored geometry is already the one the user chose,
+      // so leave it alone and let the suppression below absorb the resize storm that follows.
+      this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
+      this.updateViewBounds()
     })
     mainWindow.on('enter-full-screen', () => {
       this.isFullScreen = true
@@ -2436,6 +2471,9 @@ export class WindowManager {
 
   private handleWindowResize(): void {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    // Sampled before any early return so the tracker never goes stale behind a programmatic
+    // resize; the result is only acted on once the transitions below have had their say.
+    const sizeChanged = this.trackObservedWindowSize()
     if (this.isProgrammaticResize || this.mainWindow.isMaximized() || this.mainWindow.isFullScreen()) {
       this.updateViewBounds()
       return
@@ -2452,6 +2490,15 @@ export class WindowManager {
     }
     if (this.isRestoreTransitionActive()) {
       this.applyRestoreTransitionBounds()
+      return
+    }
+
+    if (!sizeChanged) {
+      // Windows emits resize on some drags even though nothing changed. Treating that as a user
+      // resize re-derives `rightWidth` from the current content width and re-arms the fit timer,
+      // which is how a plain move ends up rewriting the window geometry (and layout.json).
+      this.logIgnoredResize()
+      this.updateViewBounds()
       return
     }
 
@@ -2503,6 +2550,18 @@ export class WindowManager {
       ) {
         return
       }
+      if (Date.now() < this.autoFitSuppressedUntil) {
+        this.diagnosticsSink?.({
+          category: 'viewport',
+          event: 'window-auto-fit-suppressed',
+          data: {
+            reason: 'unmaximize',
+            remainingMs: this.autoFitSuppressedUntil - Date.now(),
+            bounds: this.mainWindow.getBounds(),
+          },
+        })
+        return
+      }
       if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
         if (!this.tryConsumeResizeSyncBudget()) {
           return
@@ -2511,6 +2570,56 @@ export class WindowManager {
         this.syncWindowToLayout({ allowShrink: !this.isWindowSnapped() })
       }
     }, 160)
+  }
+
+  /**
+   * Records the last native window size and reports whether this resize event actually changed
+   * it. A `false` means the event was emitted for a move or for some other geometry-free reason.
+   */
+  private trackObservedWindowSize(): boolean {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return true
+    const [width, height] = this.mainWindow.getSize()
+    const previous = this.lastObservedWindowSize
+    this.lastObservedWindowSize = { width, height }
+    if (!previous) return true
+    return previous.width !== width || previous.height !== height
+  }
+
+  private logIgnoredResize(): void {
+    if (!this.diagnosticsSink || !this.mainWindow || this.mainWindow.isDestroyed()) return
+    const now = Date.now()
+    if (now - this.lastIgnoredResizeLogAt < IGNORED_RESIZE_LOG_INTERVAL_MS) return
+    this.lastIgnoredResizeLogAt = now
+    const bounds = this.mainWindow.getBounds()
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-resize-ignored',
+      data: { reason: 'size-unchanged', bounds },
+    })
+  }
+
+  /**
+   * Logs main-window moves so a remote report can tell an app-side `setBounds` (which always
+   * emits `window-fit`) from something outside the app relocating the window. A jump larger than
+   * a drag step is logged regardless of the throttle, because that is the event under suspicion.
+   */
+  private logWindowMove(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    const bounds = this.mainWindow.getBounds()
+    const previous = this.lastMoveBounds
+    this.lastMoveBounds = { ...bounds }
+    if (!this.diagnosticsSink || !previous) return
+    const dx = bounds.x - previous.x
+    const dy = bounds.y - previous.y
+    const jump = Math.abs(dx) >= WINDOW_MOVE_JUMP_PX || Math.abs(dy) >= WINDOW_MOVE_JUMP_PX
+    const now = Date.now()
+    if (!jump && now - this.lastMoveLogAt < WINDOW_MOVE_LOG_INTERVAL_MS) return
+    this.lastMoveLogAt = now
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-move',
+      data: { bounds, previous, dx, dy, jump },
+    })
   }
 
   /**
@@ -2558,11 +2667,18 @@ export class WindowManager {
 
         if (plan.shouldResizeWidth) {
           const targetOuterWidth = plan.targetContentWidth + frameExtraW
-          let targetX = currentBounds.x
-          if (targetX + targetOuterWidth > workArea.x + workArea.width) {
-            targetX = Math.max(workArea.x, workArea.x + workArea.width - targetOuterWidth)
-          }
-          this.reportWindowFit(ctx, targetOuterWidth, options)
+          const workRight = workArea.x + workArea.width
+          const overflowBefore = currentBounds.x + currentBounds.width - workRight
+          // Only pull the window back when it was (essentially) inside the work area already. A
+          // window parked past the edge keeps its `x`: the fit may change the width, but it must
+          // never relocate the window the user just placed.
+          const clampedX =
+            currentBounds.x + targetOuterWidth > workRight &&
+            overflowBefore <= WORK_AREA_OVERFLOW_TOLERANCE_PX
+          const targetX = clampedX
+            ? Math.max(workArea.x, workRight - targetOuterWidth)
+            : currentBounds.x
+          this.reportWindowFit(ctx, targetOuterWidth, options, { targetX, overflowBefore, clampedX })
           this.isProgrammaticResize = true
           this.mainWindow.setBounds({
             x: targetX,
@@ -2607,6 +2723,7 @@ export class WindowManager {
     ctx: WindowFitContext,
     targetOuterWidth: number,
     options?: { allowShrink?: boolean },
+    write?: { targetX: number; overflowBefore: number; clampedX: boolean },
   ): void {
     if (!this.diagnosticsSink) return
     const display = screen.getDisplayMatching(ctx.currentBounds)
@@ -2621,6 +2738,16 @@ export class WindowManager {
         targetOuterWidth,
         frameExtraW: ctx.frameExtraW,
         outerBounds: ctx.currentBounds,
+        boundsAfter: write
+          ? {
+              x: write.targetX,
+              y: ctx.currentBounds.y,
+              width: targetOuterWidth,
+              height: ctx.currentBounds.height,
+            }
+          : null,
+        overflowBefore: write?.overflowBefore ?? null,
+        clampedX: write?.clampedX ?? null,
         workArea: ctx.workArea,
         scaleFactor: display.scaleFactor ?? 1,
       },
