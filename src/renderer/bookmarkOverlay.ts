@@ -473,8 +473,16 @@ function findBookmarkAnchorAt(clientX: number, clientY: number): HTMLAnchorEleme
   return el.closest<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')
 }
 
-function isPointerInsideExpandedColumn(clientX: number): boolean {
+function isPointerInsideExpandedColumn(clientX: number, clientY: number): boolean {
   if (!currentState) return false
+  if (
+    clientX < 0 ||
+    clientY < 0 ||
+    clientX >= window.innerWidth ||
+    clientY >= window.innerHeight
+  ) {
+    return false
+  }
   const outerWidth =
     (getBookmarkItemOuterWidth(currentState.config.size, currentState.config.customWidth) + 12) *
     currentEffectiveScale
@@ -517,7 +525,7 @@ function handlePointerAt(clientX: number, clientY: number): void {
 
   setHoveredIndexSafe(null)
 
-  if (isExpanded && isPointerInsideExpandedColumn(clientX)) {
+  if (isExpanded && isPointerInsideExpandedColumn(clientX, clientY)) {
     setInteractiveSafe(false)
     if (collapseGraceTimer === null) {
       collapseGraceTimer = window.setTimeout(() => {

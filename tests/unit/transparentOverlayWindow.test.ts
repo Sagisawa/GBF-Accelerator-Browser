@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { createdWindows, MockOverlayBrowserWindow, cursorState } = vi.hoisted(() => {
+const {
+  createdWindows,
+  MockOverlayBrowserWindow,
+  cursorState,
+  macMouseListeners,
+  mockSetMacWindowAcceptsMouseMoved,
+  mockRegisterMacMouseMoveListener,
+} = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
 
@@ -54,9 +61,29 @@ const { createdWindows, MockOverlayBrowserWindow, cursorState } = vi.hoisted(() 
   }
 
   const cursor = { x: 0, y: 0 }
+  const listeners = new Set<() => void>()
+  const setAcceptsMouseMoved = vi.fn()
+  const registerMouseMoveListener = vi.fn((listener: () => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  })
 
-  return { createdWindows: windows, MockOverlayBrowserWindow: MockWindow, cursorState: cursor }
+  return {
+    createdWindows: windows,
+    MockOverlayBrowserWindow: MockWindow,
+    cursorState: cursor,
+    macMouseListeners: listeners,
+    mockSetMacWindowAcceptsMouseMoved: setAcceptsMouseMoved,
+    mockRegisterMacMouseMoveListener: registerMouseMoveListener,
+  }
 })
+
+vi.mock('../../src/main/macClipHelper', () => ({
+  setMacWindowAcceptsMouseMoved: mockSetMacWindowAcceptsMouseMoved,
+  registerMacMouseMoveListener: mockRegisterMacMouseMoveListener,
+}))
 
 vi.mock('electron', () => ({
   BrowserWindow: MockOverlayBrowserWindow,
@@ -71,6 +98,7 @@ import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
 import {
   CURSOR_POLL_INTERVAL_MS,
   CursorPollRegistry,
+  shouldForwardCursorWhileInteractive,
   shouldPollCursor,
   TransparentOverlayWindow,
 } from '../../src/main/transparentOverlayWindow'
@@ -79,6 +107,9 @@ import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared
 
 afterEach(() => {
   createdWindows.length = 0
+  macMouseListeners.clear()
+  mockSetMacWindowAcceptsMouseMoved.mockClear()
+  mockRegisterMacMouseMoveListener.mockClear()
   delete process.env.ELECTRON_RENDERER_URL
 })
 
@@ -399,6 +430,12 @@ describe('CursorPollRegistry', () => {
     expect(shouldPollCursor('darwin', true)).toBe(false)
     expect(shouldPollCursor('linux', true)).toBe(false)
   })
+
+  it('forwards cursor while interactive only on darwin', () => {
+    expect(shouldForwardCursorWhileInteractive('darwin')).toBe(true)
+    expect(shouldForwardCursorWhileInteractive('win32')).toBe(false)
+    expect(shouldForwardCursorWhileInteractive('linux')).toBe(false)
+  })
 })
 
 describe('win32 cursor forwarding', () => {
@@ -501,6 +538,118 @@ describe('win32 cursor forwarding', () => {
         x: 60,
         y: 70,
       })
+    } finally {
+      host.dispose()
+    }
+  })
+})
+
+describe('darwin cursor forwarding', () => {
+  const originalPlatform = process.platform
+
+  function withDarwin(): void {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+  }
+
+  function emitMacMouseMove(): void {
+    for (const listener of Array.from(macMouseListeners)) {
+      listener()
+    }
+  }
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', {
+      value: originalPlatform,
+      configurable: true,
+    })
+  })
+
+  it('keeps forwarding deduplicated inside moves while interactive on darwin', () => {
+    withDarwin()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+
+      expect(mockRegisterMacMouseMoveListener).toHaveBeenCalledTimes(1)
+      expect(macMouseListeners.size).toBe(1)
+
+      host.setInteractive(true)
+      cursorState.x = 170
+      cursorState.y = 150
+      emitMacMouseMove()
+      emitMacMouseMove()
+
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+      expect(win.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: 70,
+        y: 50,
+      })
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('dispatches mouseMove(-1, -1) and mouseLeave(-1, -1) once when leaving bounds while interactive', () => {
+    withDarwin()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+
+      // Simulate native hover entering and flipping interactive=true without any prior forwarded move.
+      host.setInteractive(true)
+
+      cursorState.x = 360
+      cursorState.y = 150
+      emitMacMouseMove()
+
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(2)
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(1, {
+        type: 'mouseMove',
+        x: -1,
+        y: -1,
+      })
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(2, {
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
+
+      // Subsequent moves outside must not spam leave events.
+      cursorState.x = 400
+      cursorState.y = 200
+      emitMacMouseMove()
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(2)
     } finally {
       host.dispose()
     }
