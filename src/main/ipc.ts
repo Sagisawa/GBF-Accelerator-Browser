@@ -1288,7 +1288,11 @@ export class IpcBridge {
       (event, ballId: string, position: FloatingBallPosition) => {
         const runtime = this.resolveRuntime(event.sender)
         if (!runtime) return
-        runtime.floatingBallManager.commitPosition(ballId, position)
+        runtime.floatingBallManager.commitPosition(
+          ballId,
+          position,
+          runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+        )
       },
     )
     ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, (event, interactive: boolean) => {

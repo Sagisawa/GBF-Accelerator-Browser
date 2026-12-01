@@ -315,4 +315,85 @@ describe('FloatingBallManager', () => {
       position: { xRatio: 0.3, yRatio: 0.7 },
     })
   })
+
+  it('focuses the interacted unfocused host window on navigate, save, and drag commit', () => {
+    const dir = makeTempDir('fb-focus-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+
+    const makeWin = (opts?: { focused?: boolean; minimized?: boolean; destroyed?: boolean }) => ({
+      isDestroyed: vi.fn(() => opts?.destroyed ?? false),
+      isMinimized: vi.fn(() => opts?.minimized ?? false),
+      isFocused: vi.fn(() => opts?.focused ?? false),
+      focus: vi.fn(),
+    })
+
+    const mainWin = makeWin({ focused: false })
+    const compWin = makeWin({ focused: false })
+    const focusedWin = makeWin({ focused: true })
+    const minimizedWin = makeWin({ focused: false, minimized: true })
+    const destroyedWin = makeWin({ focused: false, destroyed: true })
+
+    let activeMainWin = mainWin
+    const mainOv = createMockOverlay()
+    const compOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#mypage')
+    const compHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+
+    mgr.registerRuntime('default', mainOv.overlay, {
+      ...mainHandlers.handlers,
+      getHostWindow: () => activeMainWin as never,
+    })
+    mgr.registerRuntime('default::companion:1', compOv.overlay, {
+      ...compHandlers.handlers,
+      getHostWindow: () => compWin as never,
+    })
+
+    const ballId = mgr.getState().balls[0].id
+
+    // Empty click on main still focuses main without touching companion
+    expect(mgr.navigateSaved(ballId, 'default')).toEqual({
+      ok: false,
+      navigated: false,
+      reason: 'empty',
+    })
+    expect(mainWin.focus).toHaveBeenCalledTimes(1)
+    expect(compWin.focus).not.toHaveBeenCalled()
+
+    // Long-press save on companion focuses companion only
+    expect(mgr.saveCurrentUrl(ballId, 'default::companion:1').ok).toBe(true)
+    expect(compWin.focus).toHaveBeenCalledTimes(1)
+    expect(mainWin.focus).toHaveBeenCalledTimes(1)
+
+    // Same-URL click on companion focuses companion
+    expect(mgr.navigateSaved(ballId, 'default::companion:1')).toEqual({
+      ok: true,
+      navigated: false,
+      reason: 'sameUrl',
+    })
+    expect(compWin.focus).toHaveBeenCalledTimes(2)
+
+    // Navigating click on main focuses main
+    expect(mgr.navigateSaved(ballId, 'default')).toEqual({ ok: true, navigated: true })
+    expect(mainWin.focus).toHaveBeenCalledTimes(2)
+
+    // Drag commit with runtimeId focuses that runtime's window only
+    mgr.commitPosition(ballId, { xRatio: 0.4, yRatio: 0.6 }, 'default::companion:1')
+    expect(compWin.focus).toHaveBeenCalledTimes(3)
+    expect(mainWin.focus).toHaveBeenCalledTimes(2)
+
+    // Already focused, minimized, or destroyed windows do not call focus()
+    activeMainWin = focusedWin
+    mgr.navigateSaved(ballId, 'default')
+    expect(focusedWin.focus).not.toHaveBeenCalled()
+
+    activeMainWin = minimizedWin
+    mgr.saveCurrentUrl(ballId, 'default')
+    expect(minimizedWin.focus).not.toHaveBeenCalled()
+
+    activeMainWin = destroyedWin
+    mgr.commitPosition(ballId, { xRatio: 0.5, yRatio: 0.5 }, 'default')
+    expect(destroyedWin.focus).not.toHaveBeenCalled()
+
+    mgr.dispose()
+  })
 })

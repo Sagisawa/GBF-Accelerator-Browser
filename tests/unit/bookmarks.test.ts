@@ -435,4 +435,81 @@ describe('bookmarks', () => {
 
     manager.dispose()
   })
+
+  it('focuses an unfocused, non-minimized host window on bookmark click only', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-focus-'))
+    tempDirs.push(userDataDir)
+
+    const makeWin = (opts?: { focused?: boolean; minimized?: boolean; destroyed?: boolean }) => ({
+      isDestroyed: vi.fn(() => opts?.destroyed ?? false),
+      isMinimized: vi.fn(() => opts?.minimized ?? false),
+      isFocused: vi.fn(() => opts?.focused ?? false),
+      focus: vi.fn(),
+    })
+
+    const mainWin = makeWin({ focused: false })
+    const compWin = makeWin({ focused: false })
+    const alreadyFocusedWin = makeWin({ focused: true })
+    const minimizedWin = makeWin({ focused: false, minimized: true })
+    const destroyedWin = makeWin({ focused: false, destroyed: true })
+
+    let activeMainWin = mainWin
+    const manager = new BookmarkManager({
+      userDataDir,
+      persistDebounceMs: 0,
+    })
+
+    manager.registerRuntime('default', { syncLayout: vi.fn() } as never, {
+      getMainWindow: () => activeMainWin as never,
+      getOverlayBounds: () => null,
+      shouldShowOverlay: () => false,
+      getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+      navigate: vi.fn(),
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+      reload: vi.fn(),
+      openBookmarkManager: vi.fn(),
+    })
+    manager.registerRuntime('default::companion:1', { syncLayout: vi.fn() } as never, {
+      getMainWindow: () => compWin as never,
+      getOverlayBounds: () => null,
+      shouldShowOverlay: () => false,
+      getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#quest/assist',
+      navigate: vi.fn(),
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+      reload: vi.fn(),
+      openBookmarkManager: vi.fn(),
+    })
+
+    // Unfocused main window focuses on bookmark click, without focusing companion
+    manager.activateBookmarkByIndex(0, 'default')
+    expect(mainWin.focus).toHaveBeenCalledTimes(1)
+    expect(compWin.focus).not.toHaveBeenCalled()
+
+    // Even when reloadOnSameUrl is disabled, same-URL click still focuses the host window
+    manager.updateConfig({ reloadOnSameUrl: false })
+    manager.activateBookmarkByIndex(0, 'default')
+    expect(mainWin.focus).toHaveBeenCalledTimes(2)
+
+    // Unfocused companion window focuses on its own bookmark click
+    manager.activateBookmarkByIndex(0, 'default::companion:1')
+    expect(compWin.focus).toHaveBeenCalledTimes(1)
+    expect(mainWin.focus).toHaveBeenCalledTimes(2)
+
+    // Already focused, minimized, or destroyed windows do not call focus()
+    activeMainWin = alreadyFocusedWin
+    manager.activateBookmarkByIndex(0, 'default')
+    expect(alreadyFocusedWin.focus).not.toHaveBeenCalled()
+
+    activeMainWin = minimizedWin
+    manager.activateBookmarkByIndex(0, 'default')
+    expect(minimizedWin.focus).not.toHaveBeenCalled()
+
+    activeMainWin = destroyedWin
+    manager.activateBookmarkByIndex(0, 'default')
+    expect(destroyedWin.focus).not.toHaveBeenCalled()
+
+    manager.dispose()
+  })
 })

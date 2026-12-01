@@ -295,9 +295,21 @@ export class FloatingBallManager {
     return this.getState()
   }
 
-  commitPosition(ballId: string, position: FloatingBallPosition): FloatingBallState {
+  private focusHostWindow(ctx: RuntimeFloatingBallContext | null): void {
+    const win = ctx?.handlers.getHostWindow()
+    if (!win || win.isDestroyed() || win.isMinimized() || win.isFocused()) {
+      return
+    }
+    win.focus()
+  }
+
+  commitPosition(ballId: string, position: FloatingBallPosition, runtimeId?: string): FloatingBallState {
     const idx = this.findBallIndex(ballId)
     if (idx < 0) return this.getState()
+
+    if (runtimeId) {
+      this.focusHostWindow(this.resolveContext(runtimeId))
+    }
 
     const current = this.state.balls[idx]
     return this.replaceBallAt(idx, {
@@ -324,6 +336,7 @@ export class FloatingBallManager {
       return { ok: false, state: this.getState() }
     }
     const ctx = this.resolveContext(runtimeId)
+    this.focusHostWindow(ctx)
     const rawUrl = ctx?.handlers.getCurrentGameUrl() ?? ''
     const cleanUrl = sanitizeFloatingBallUrl(rawUrl)
     if (!cleanUrl) {
@@ -379,6 +392,7 @@ export class FloatingBallManager {
     if (idx < 0) {
       return { ok: false, navigated: false, reason: 'notFound' }
     }
+    this.focusHostWindow(ctx)
     const ball = this.state.balls[idx]
     const savedUrl = ball.savedUrl
     if (!savedUrl) {

@@ -325,6 +325,14 @@ export class BookmarkManager {
     ctx.gameInputFocused = focused
   }
 
+  private focusHostWindow(ctx: RuntimeBookmarkContext): void {
+    const win = ctx.handlers.getMainWindow()
+    if (!win || win.isDestroyed() || win.isMinimized() || win.isFocused()) {
+      return
+    }
+    win.focus()
+  }
+
   activateBookmarkByIndex(index: number, runtimeId?: string): void {
     if (!Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
       return
@@ -333,6 +341,7 @@ export class BookmarkManager {
     if (!item) return
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
+    this.focusHostWindow(ctx)
     this.activateBookmarkItem(item, ctx)
   }
 
