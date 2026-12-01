@@ -105,7 +105,7 @@ export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   opacity: 1,
   keymapEnabled: true,
   hoverBindEnabled: true,
-  reloadOnSameUrl: false,
+  reloadOnSameUrl: true,
 }
 
 interface DefaultBookmarkPreset {

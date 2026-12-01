@@ -495,7 +495,7 @@ export const en: TranslationSchema = {
     keymapDesc: 'Supports keyboard and middle/side mouse buttons (yields in inputs)',
     hoverBindLabel: 'Bind Key or Mouse by Hovering',
     reloadOnSameUrlLabel: 'Refresh When Re-Clicking Same-Page Bookmark',
-    reloadOnSameUrlDesc: 'Off by default. When a bookmark target exactly matches the current page URL, clicking it again reloads the game page.',
+    reloadOnSameUrlDesc: 'When a bookmark target exactly matches the current page URL, clicking it again reloads the game page.',
     addTitle: 'Add Bookmark',
     editTitle: 'Edit Bookmark',
     nameLabel: 'Label',

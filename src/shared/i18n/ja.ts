@@ -495,7 +495,7 @@ export const ja: TranslationSchema = {
     keymapDesc: 'キーボードおよびマウス中・側ボタンに対応（入力欄では自動回避）',
     hoverBindLabel: '栞にカーソルを合わせてキー/マウスで割り当て',
     reloadOnSameUrlLabel: '同一ページの栞を再クリックでリロード',
-    reloadOnSameUrlDesc: '既定はオフ。栞の遷移先が現在のページ URL と完全一致する場合、その栞をもう一度押すとゲームページをリロードします。',
+    reloadOnSameUrlDesc: '栞の遷移先が現在のページ URL と完全一致する場合、その栞をもう一度押すとゲームページをリロードします。',
     addTitle: '栞を追加',
     editTitle: '栞を編集',
     nameLabel: '表示名',

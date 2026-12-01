@@ -80,7 +80,7 @@ describe('bookmarks', () => {
       opacity: 1,
       keymapEnabled: true,
       hoverBindEnabled: true,
-      reloadOnSameUrl: false,
+      reloadOnSameUrl: true,
     })
   })
 
@@ -210,7 +210,7 @@ describe('bookmarks', () => {
       opacity: 1,
       keymapEnabled: true,
       hoverBindEnabled: true,
-      reloadOnSameUrl: false,
+      reloadOnSameUrl: true,
     })
     expect(warnings).toHaveLength(2)
     expect(warnings.some((w) => w.includes('leftClickKey'))).toBe(true)
@@ -317,14 +317,14 @@ describe('bookmarks', () => {
       persistDebounceMs: 0,
     })
 
-    // Off by default: activating the bookmark for the page already shown is a no-op
-    expect(manager.getState().config.reloadOnSameUrl).toBe(false)
+    // On by default: activating the bookmark for the page already shown refreshes it
+    expect(manager.getState().config.reloadOnSameUrl).toBe(true)
     manager.activateBookmarkByIndex(0)
+    expect(reloaded).toHaveBeenCalledTimes(1)
     expect(navigated).toEqual([])
-    expect(reloaded).not.toHaveBeenCalled()
 
-    // Opt-in: same-URL bookmark refreshes the page
-    manager.updateConfig({ reloadOnSameUrl: true })
+    // Opt-out: same-URL activation becomes a no-op
+    manager.updateConfig({ reloadOnSameUrl: false })
     manager.activateBookmarkByIndex(0)
     expect(reloaded).toHaveBeenCalledTimes(1)
     expect(navigated).toEqual([])
