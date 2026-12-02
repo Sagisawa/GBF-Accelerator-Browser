@@ -616,4 +616,126 @@ describe('gameViewport', () => {
       computeGameViewportScale({ ...BASE_METRICS, gameWidthPx: 640, zoom: 2 }, 1.25),
     ).toBe(2.5)
   })
+
+  it('keeps gameBounds.width fixed at 1280 when right panel pushes contentWidth above 1280', () => {
+    const narrowStart = computeGameViewportLayout({
+      contentWidth: 1059,
+      contentHeight: 702,
+      topBarHeight: 32,
+      leftSidebarWidth: 0,
+      rightWidth: 739,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: {
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      },
+    })
+    const zoomedWithWideRight = computeGameViewportLayout({
+      contentWidth: 1321,
+      contentHeight: 702,
+      topBarHeight: 32,
+      leftSidebarWidth: 0,
+      rightWidth: 739,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: {
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 582,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.81818,
+      },
+    })
+    expect(narrowStart.clipBounds.width).toBe(320)
+    expect(narrowStart.gameBounds.width).toBe(STABLE_GBF_VIEW_MIN_WIDTH)
+    expect(zoomedWithWideRight.clipBounds.width).toBe(582)
+    expect(zoomedWithWideRight.gameBounds.width).toBe(STABLE_GBF_VIEW_MIN_WIDTH)
+  })
+
+  it('latches minStableGameWidth across transient reload metrics and keeps modal unclipped', () => {
+    const latched = computeGameViewportLayout({
+      contentWidth: 1321,
+      contentHeight: 702,
+      leftSidebarWidth: 0,
+      rightWidth: 739,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: {
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 582,
+        hasSubmenu: true,
+        submenuOpen: false,
+        submenuWidthPx: 116,
+        hasModalOverlay: false,
+        zoom: 1.81818,
+      },
+    })
+    // 64 + 582 + round(384 * 1.81818) = 1344 > 1280
+    expect(latched.gameBounds.width).toBe(1344)
+
+    const transientReload = computeGameViewportLayout({
+      contentWidth: 1059,
+      contentHeight: 702,
+      leftSidebarWidth: 0,
+      rightWidth: 739,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      minStableGameWidth: latched.gameBounds.width,
+      metrics: {
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      },
+    })
+    expect(transientReload.gameBounds.width).toBe(1344)
+
+    const modalWide = computeGameViewportLayout({
+      contentWidth: 1500,
+      contentHeight: 900,
+      leftSidebarWidth: 56,
+      rightWidth: 0,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      metrics: {
+        ...BASE_METRICS,
+        hasModalOverlay: true,
+      },
+    })
+    expect(modalWide.gameBounds.width).toBeGreaterThanOrEqual(64 + (1500 - 56))
+  })
 })

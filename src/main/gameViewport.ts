@@ -36,6 +36,8 @@ export interface GameViewportInput {
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
   webZoomFactor?: number
+  /** Latched GBF webContents width so transient reload metrics cannot shrink it back. */
+  minStableGameWidth?: number
   metrics: GamePageMetrics
 }
 
@@ -366,12 +368,15 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
   const leftBarPx = m.hasMobageBar ? m.leftOffsetPx : 0
   const gameColPx = m.gameWidthPx > 0 ? m.gameWidthPx : Math.round(320 * m.zoom)
   const maxOpenSubmenuPx = m.hasSubmenu ? Math.round(384 * m.zoom) : 0
-  const stableGameWidth = Math.max(
+  const baseStableWidth = Math.max(
     STABLE_GBF_VIEW_MIN_WIDTH,
+    Math.round(input.minStableGameWidth ?? STABLE_GBF_VIEW_MIN_WIDTH),
     leftBarPx + gameColPx + maxOpenSubmenuPx,
-    input.contentWidth,
   )
   const cropLeft = input.mobageBarVisible ? 0 : leftBarPx
+  const stableGameWidth = m.hasModalOverlay
+    ? Math.max(baseStableWidth, cropLeft + availableCenterWidth)
+    : baseStableWidth
 
   if (m.hasModalOverlay) {
     return {

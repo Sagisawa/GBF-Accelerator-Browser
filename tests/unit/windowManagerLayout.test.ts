@@ -1439,3 +1439,89 @@ describe('WindowManager overlay focus policy', () => {
     expect(wm.shouldShowFloatingBallOverlay()).toBe(false)
   })
 })
+
+describe('WindowManager stable game width anti-reload guard', () => {
+  it('never expands gameView.width to contentWidth across 1.818x zoom + wide right panel transitions', async () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { gameView } = wm.createWindows()
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+    const setBoundsSpy = vi.spyOn(
+      gameView as unknown as { setBounds: (b: { width: number }) => void },
+      'setBounds',
+    )
+
+    await wm.applyLayoutPreferences({
+      rightCollapsed: false,
+      rightWidth: 739,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+    })
+    win.bounds = { x: 119, y: 56, width: 1321, height: 702 }
+    setBoundsSpy.mockClear()
+
+    // 1. Initial load before GBF zoom applies (320px + 739px = 1059px)
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 320,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    expect(win.bounds.width).toBe(1059)
+
+    // 2. GBF zoom 1.81818x applies (582px + 739px = 1321px > 1280px)
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 582,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1.81818,
+    })
+    expect(win.bounds.width).toBe(1321)
+
+    // 3. Mobage bar + submenu attach at 1.81818x -> latches stable width to 1344
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 582,
+      leftOffsetPx: 64,
+      hasMobageBar: true,
+      hasSubmenu: true,
+      submenuOpen: false,
+      submenuWidthPx: 116,
+      hasModalOverlay: false,
+      zoom: 1.81818,
+    })
+
+    // 4. Transient zoom=1 metrics on subsequent navigation must not shrink width back down
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 320,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+
+    const recordedWidths = setBoundsSpy.mock.calls.map(([b]) => b.width)
+    expect(recordedWidths).not.toContain(1321)
+    expect(recordedWidths[0]).toBe(1280)
+    expect(recordedWidths[recordedWidths.length - 1]).toBe(1344)
+    for (let i = 1; i < recordedWidths.length; i += 1) {
+      expect(recordedWidths[i]).toBeGreaterThanOrEqual(recordedWidths[i - 1])
+    }
+  })
+})
