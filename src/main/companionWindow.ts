@@ -105,6 +105,7 @@ interface CompanionWindowEntry {
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
   metrics: GamePageMetrics
+  stableGbfGameWidth: number
   lastClipBounds: Rectangle | null
   lastGameBounds: Rectangle | null
   dockSide: WindowDockSide
@@ -333,6 +334,7 @@ export class CompanionWindowManager {
       floatingBallOverlay,
       gestureOverlay,
       metrics: { ...DEFAULT_GAME_METRICS },
+      stableGbfGameWidth: 0,
       lastClipBounds: null,
       lastGameBounds: null,
       dockSide: initial.dockSide,
@@ -688,6 +690,7 @@ export class CompanionWindowManager {
       // gameView never triggers GBF's outgoing window.onresize reload handler.
       if (shouldResetGameMetricsForUrl(url)) {
         entry.metrics = { ...DEFAULT_GAME_METRICS }
+        entry.stableGbfGameWidth = 0
         this.updateEntryViewBounds(entry)
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1081,8 +1084,12 @@ export class CompanionWindowManager {
       mobageBarVisible: entry.mobageBarVisible,
       gbfSubmenuVisible: entry.gbfSubmenuVisible,
       webZoomFactor: entry.zoomFactor,
+      minStableGameWidth: entry.stableGbfGameWidth,
       metrics: entry.metrics,
     })
+    if (entry.metrics.hasGameColumn && !entry.metrics.hasModalOverlay) {
+      entry.stableGbfGameWidth = Math.max(entry.stableGbfGameWidth, layout.gameBounds.width)
+    }
 
     const clipChanged = !boundsEqual(entry.lastClipBounds, layout.clipBounds)
     const clipSizeChanged =

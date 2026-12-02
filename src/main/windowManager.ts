@@ -222,6 +222,7 @@ export class WindowManager {
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
   private gameMetrics: GamePageMetrics = { ...DEFAULT_GAME_METRICS }
+  private stableGbfGameWidth = 0
   private lastClipBounds: Rectangle | null = null
   private lastGameBounds: Rectangle | null = null
   private lastSidePanelBounds: Rectangle | null = null
@@ -1173,6 +1174,7 @@ export class WindowManager {
     this.resizeSyncBurst = 0
     this.lastResizeSyncAt = 0
     // Geometry trackers belong to the previous native window; a fresh one must re-seed them.
+    this.stableGbfGameWidth = 0
     this.lastObservedWindowSize = null
     this.autoFitSuppressedUntil = 0
     this.lastUserGeometryAt = 0
@@ -1790,6 +1792,7 @@ export class WindowManager {
       if (shouldResetGameMetricsForUrl(url)) {
         const prevHoleWidth = this.getGameHoleWidth()
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.stableGbfGameWidth = 0
         this.updateViewBounds()
         if (this.getGameHoleWidth() !== prevHoleWidth) {
           this.emitLayoutState()
@@ -1981,6 +1984,7 @@ export class WindowManager {
         this.macClipper.reset(this.mainWindow)
         this.isDevToolsOpen = false
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.stableGbfGameWidth = 0
         this.lastClipBounds = null
         this.lastGameBounds = null
         this.emitLayoutState()
@@ -2648,6 +2652,7 @@ export class WindowManager {
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         webZoomFactor: this.gameZoomFactor,
+        minStableGameWidth: this.stableGbfGameWidth,
         metrics: this.gameMetrics,
       })
       const draggedRight = contentWidth - LEFT_SIDEBAR_WIDTH - layout.desiredClipWidth - SPLITTER_WIDTH
@@ -3043,8 +3048,12 @@ export class WindowManager {
       mobageBarVisible: this.mobageBarVisible,
       gbfSubmenuVisible: this.gbfSubmenuVisible,
       webZoomFactor: this.gameZoomFactor,
+      minStableGameWidth: this.stableGbfGameWidth,
       metrics: this.gameMetrics,
     })
+    if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+      this.stableGbfGameWidth = Math.max(this.stableGbfGameWidth, layout.gameBounds.width)
+    }
 
     const clipChanged = !WindowManager.boundsEqual(this.lastClipBounds, layout.clipBounds)
     const clipSizeChanged =
