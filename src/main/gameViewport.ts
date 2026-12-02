@@ -221,6 +221,25 @@ export function computeGameViewportScale(
 }
 
 /**
+ * Computes the initial window height on first launch without persisted bounds so compact
+ * displays (e.g. 1440p @ 150% = 930px, MacBook = 805px) do not start flush against top/bottom
+ * workArea edges and falsely trigger OS Snap height heuristics.
+ */
+export function computeDefaultWindowHeight(
+  workAreaHeight: number,
+  minHeight = 640,
+  maxHeight = 920,
+): number {
+  if (!Number.isFinite(workAreaHeight) || workAreaHeight <= 0) {
+    return maxHeight
+  }
+  const safeWorkHeight = Math.max(1, Math.round(workAreaHeight))
+  const cappedMax = Math.min(maxHeight, safeWorkHeight)
+  const target = Math.round(safeWorkHeight * 0.85)
+  return Math.min(cappedMax, Math.max(Math.min(minHeight, safeWorkHeight), target))
+}
+
+/**
  * Clamps persisted window bounds into an active display workArea so windows restored
  * after monitor disconnection or resolution shrinkage remain visible and usable.
  */

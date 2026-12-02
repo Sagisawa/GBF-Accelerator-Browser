@@ -3,6 +3,7 @@ import { shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
+  computeDefaultWindowHeight,
   computeGameViewportLayout,
   computeGameViewportScale,
   computeWindowFitPlan,
@@ -737,5 +738,23 @@ describe('gameViewport', () => {
       },
     })
     expect(modalWide.gameBounds.width).toBeGreaterThanOrEqual(64 + (1500 - 56))
+  })
+})
+
+describe('computeDefaultWindowHeight', () => {
+  it('caps default height at 85% of workArea height while keeping bounds on large and tiny screens', () => {
+    expect(computeDefaultWindowHeight(1392)).toBe(920)
+    expect(computeDefaultWindowHeight(1080)).toBe(918)
+    expect(computeDefaultWindowHeight(1032)).toBe(877)
+    expect(computeDefaultWindowHeight(930)).toBe(791)
+    expect(computeDefaultWindowHeight(805)).toBe(684)
+    expect(computeDefaultWindowHeight(720)).toBe(640)
+    expect(computeDefaultWindowHeight(600)).toBe(600)
+  })
+
+  it('falls back to maxHeight for invalid workArea heights', () => {
+    expect(computeDefaultWindowHeight(0)).toBe(920)
+    expect(computeDefaultWindowHeight(-100)).toBe(920)
+    expect(computeDefaultWindowHeight(Number.NaN)).toBe(920)
   })
 })

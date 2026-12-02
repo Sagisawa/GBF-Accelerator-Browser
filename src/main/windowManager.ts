@@ -51,6 +51,7 @@ import { GAME_PARTITION } from './gameSession'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
+  computeDefaultWindowHeight,
   computeDesiredClipWidth,
   computeGameViewportLayout,
   computeGameViewportScale,
@@ -1137,6 +1138,9 @@ export class WindowManager {
         )
       : null
 
+    const defaultHeight = restoredBounds
+      ? 920
+      : computeDefaultWindowHeight(screen.getPrimaryDisplay().workArea.height, 640)
     const iconPath = resolveAppIconPath(this.theme)
     const baseWindowOptions = {
       ...(restoredBounds
@@ -1149,7 +1153,7 @@ export class WindowManager {
           }
         : {
             width: initialContentWidth,
-            height: 920,
+            height: defaultHeight,
             useContentSize: true,
           }),
       minWidth: 420,
