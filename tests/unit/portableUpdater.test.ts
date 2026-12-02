@@ -1,0 +1,324 @@
+import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  allocateUniqueFilePath,
+  buildWindowsPortableSwapScript,
+  classifyReleaseAssets,
+  downloadAssetToFile,
+  isTrustedGithubDownloadUrl,
+  pickPreferredAsset,
+  stageWindowsPortableZip,
+} from '../../src/main/portableUpdater'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'portable-updater-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('portableUpdater asset classification & selection', () => {
+  const rawAssets = [
+    {
+      name: 'latest.yml',
+      browser_download_url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/latest.yml',
+      size: 400,
+    },
+    {
+      name: 'GBF-Accelerator-Browser-Setup-1.2.0.exe.blockmap',
+      browser_download_url:
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-Setup-1.2.0.exe.blockmap',
+      size: 120000,
+    },
+    {
+      name: 'GBF-Accelerator-Browser-Setup-1.2.0.exe',
+      browser_download_url:
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-Setup-1.2.0.exe',
+      size: 95000000,
+      digest: 'sha256:' + 'a'.repeat(64),
+    },
+    {
+      name: 'GBF-Accelerator-Browser-1.2.0-win.zip',
+      browser_download_url:
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-win.zip',
+      size: 130000000,
+      digest: 'sha256:' + 'b'.repeat(64),
+    },
+    {
+      name: 'GBF-Accelerator-Browser-1.2.0-universal.dmg',
+      browser_download_url:
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-universal.dmg',
+      size: 150000000,
+    },
+    {
+      name: 'GBF-Accelerator-Browser-1.2.0-universal-mac.zip',
+      browser_download_url:
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-universal-mac.zip',
+      size: 145000000,
+    },
+    {
+      name: 'evil-win.zip',
+      browser_download_url: 'https://evil.example.com/evil-win.zip',
+      size: 100,
+    },
+  ]
+
+  it('ignores metadata/blockmap/untrusted assets and classifies supported binaries', () => {
+    const assets = classifyReleaseAssets(rawAssets)
+    expect(assets.map((a) => [a.kind, a.name, a.sha256])).toEqual([
+      ['nsis', 'GBF-Accelerator-Browser-Setup-1.2.0.exe', 'a'.repeat(64)],
+      ['win-zip', 'GBF-Accelerator-Browser-1.2.0-win.zip', 'b'.repeat(64)],
+      ['mac-dmg', 'GBF-Accelerator-Browser-1.2.0-universal.dmg', null],
+      ['mac-zip', 'GBF-Accelerator-Browser-1.2.0-universal-mac.zip', null],
+    ])
+  })
+
+  it('picks preferred assets per platform and installMode (macOS prefers .dmg with .zip fallback)', () => {
+    const assets = classifyReleaseAssets(rawAssets)
+
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'x64',
+        installMode: 'nsis',
+      })?.kind,
+    ).toBe('nsis')
+
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'x64',
+        installMode: 'portable',
+      })?.kind,
+    ).toBe('win-zip')
+
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'darwin',
+        arch: 'arm64',
+        installMode: 'download-only',
+      })?.kind,
+    ).toBe('mac-dmg')
+
+    // Falls back to legacy mac-zip if a release lacks .dmg
+    const zipOnly = assets.filter((a) => a.kind !== 'mac-dmg')
+    expect(
+      pickPreferredAsset(zipOnly, {
+        platform: 'darwin',
+        arch: 'arm64',
+        installMode: 'download-only',
+      })?.kind,
+    ).toBe('mac-zip')
+  })
+})
+
+describe('portableUpdater URL validation & file allocation', () => {
+  it('validates trusted GitHub hosts and rejects insecure or untrusted URLs', () => {
+    const ghUrl =
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip'
+    expect(isTrustedGithubDownloadUrl(ghUrl)).toBe(true)
+    expect(
+      isTrustedGithubDownloadUrl('https://release-assets.githubusercontent.com/file.zip'),
+    ).toBe(true)
+    expect(isTrustedGithubDownloadUrl('https://untrusted.example.org/file.zip')).toBe(false)
+    expect(isTrustedGithubDownloadUrl('http://github.com/file.zip')).toBe(false)
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip')).toBe(true)
+  })
+
+  it('allocates unique file paths without overwriting existing downloads', () => {
+    const dir = makeTempDir()
+    expect(allocateUniqueFilePath(dir, 'update.dmg')).toBe(path.join(dir, 'update.dmg'))
+
+    fs.writeFileSync(path.join(dir, 'update.dmg'), 'v1')
+    expect(allocateUniqueFilePath(dir, 'update.dmg')).toBe(path.join(dir, 'update (1).dmg'))
+
+    fs.writeFileSync(path.join(dir, 'update (1).dmg'), 'v2')
+    expect(allocateUniqueFilePath(dir, 'update.dmg')).toBe(path.join(dir, 'update (2).dmg'))
+  })
+})
+
+describe('portableUpdater download, staging, and swap script', () => {
+  it('streams download, reports progress, and verifies SHA-256', async () => {
+    const dir = makeTempDir()
+    const payload = Buffer.from('hello-gbf-portable-archive-payload')
+    const expectedSha = crypto.createHash('sha256').update(payload).digest('hex')
+    const destPath = path.join(dir, 'app-win.zip')
+
+    const progressEvents: number[] = []
+    const res = await downloadAssetToFile({
+      url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip',
+      destPath,
+      expectedSize: payload.byteLength,
+      expectedSha256: expectedSha,
+      fetchFn: (async () =>
+        new Response(payload, {
+          status: 200,
+          headers: { 'content-length': String(payload.byteLength) },
+        })) as typeof fetch,
+      onProgress: (p) => progressEvents.push(p.percent),
+    })
+
+    expect(res.filePath).toBe(destPath)
+    expect(res.size).toBe(payload.byteLength)
+    expect(res.sha256).toBe(expectedSha)
+    expect(fs.readFileSync(destPath)).toEqual(payload)
+    expect(fs.existsSync(`${destPath}.part`)).toBe(false)
+    expect(progressEvents.at(-1)).toBe(100)
+  })
+
+  it('cleans up .part file on SHA-256 mismatch or abort', async () => {
+    const dir = makeTempDir()
+    const destPath = path.join(dir, 'app-win.zip')
+    const payload = Buffer.from('corrupt-bytes')
+
+    await expect(
+      downloadAssetToFile({
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip',
+        destPath,
+        expectedSize: payload.byteLength,
+        expectedSha256: '0'.repeat(64),
+        fetchFn: (async () => new Response(payload, { status: 200 })) as typeof fetch,
+      }),
+    ).rejects.toThrow(/SHA-256/)
+    expect(fs.existsSync(destPath)).toBe(false)
+    expect(fs.existsSync(`${destPath}.part`)).toBe(false)
+
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      downloadAssetToFile({
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip',
+        destPath,
+        signal: controller.signal,
+        fetchFn: (async () => {
+          throw new DOMException('Aborted', 'AbortError')
+        }) as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fs.existsSync(`${destPath}.part`)).toBe(false)
+    expect(fs.readdirSync(dir).some((name) => name.endsWith('.part'))).toBe(false)
+  })
+
+  it('unblocks promptly when aborted mid-stream during stalled reader.read() and removes .part files', async () => {
+    const dir = makeTempDir()
+    const destPath = path.join(dir, 'app-win.zip')
+    const controller = new AbortController()
+    let notifyFirstChunkDelivered!: () => void
+    const firstChunkDelivered = new Promise<void>((resolve) => {
+      notifyFirstChunkDelivered = resolve
+    })
+
+    let pullCount = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        pullCount += 1
+        if (pullCount === 1) {
+          ctrl.enqueue(new Uint8Array([1, 2, 3, 4]))
+          notifyFirstChunkDelivered()
+          return
+        }
+        // Stall subsequent reads indefinitely until canceled/aborted
+        return new Promise<void>(() => {})
+      },
+    })
+
+    const downloadPromise = downloadAssetToFile({
+      url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip',
+      destPath,
+      expectedSize: 1024,
+      signal: controller.signal,
+      fetchFn: (async () =>
+        new Response(stream, {
+          status: 200,
+          headers: { 'content-length': '1024' },
+        })) as typeof fetch,
+    })
+
+    await firstChunkDelivered
+    controller.abort()
+
+    await expect(downloadPromise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fs.existsSync(destPath)).toBe(false)
+    expect(fs.readdirSync(dir).some((name) => name.endsWith('.part'))).toBe(false)
+  })
+
+  it('stages extracted portable files and unwraps single top-level directory', async () => {
+    const stagingDir = makeTempDir()
+    const zipPath = path.join(stagingDir, 'app-win.zip')
+    fs.writeFileSync(zipPath, 'fake-zip')
+
+    const staged = await stageWindowsPortableZip({
+      zipPath,
+      stagingDir,
+      expectedExeName: 'GBF Accelerator Browser.exe',
+      execFileFn: async (_file, args) => {
+        const outDir = args[args.indexOf('-C') + 1]
+        const nested = path.join(outDir, 'GBF-Accelerator-Browser-1.2.0-win')
+        fs.mkdirSync(path.join(nested, 'resources'), { recursive: true })
+        fs.writeFileSync(path.join(nested, 'GBF Accelerator Browser.exe'), 'exe')
+        fs.writeFileSync(path.join(nested, 'resources', 'app.asar'), 'asar')
+        return { stdout: '', stderr: '' }
+      },
+    })
+
+    expect(staged.exeName).toBe('GBF Accelerator Browser.exe')
+    expect(staged.unpackedRootDir).toBe(
+      path.join(stagingDir, 'unpacked', 'GBF-Accelerator-Browser-1.2.0-win'),
+    )
+  })
+
+  it('builds a safe Windows PowerShell swap script that preserves data/ and passes PS parser', () => {
+    const ps = buildWindowsPortableSwapScript({
+      pid: 4321,
+      targetDir: "D:\\Games\\O'Brien 100%Portable\\中文目录",
+      unpackedDir: "D:\\Games\\O'Brien 100%Portable\\中文目录\\data\\_update_staging\\unpacked",
+      stagingDir: "D:\\Games\\O'Brien 100%Portable\\中文目录\\data\\_update_staging",
+      exeName: 'GBF Accelerator Browser.exe',
+    })
+
+    expect(ps).toContain('WaitForExit(30000)')
+    expect(ps).toContain('StartsWith($TargetDirPrefix')
+    expect(ps).toContain("O''Brien 100%Portable")
+    expect(ps).toContain('/XD data resources locales')
+    expect(ps).toContain('& robocopy.exe $resSrc $resDst /MIR')
+    expect(ps).toContain('Start-Process -FilePath $exePath')
+
+    if (process.platform === 'win32') {
+      const tmpDir = makeTempDir()
+      const scriptPath = path.join(tmpDir, 'syntax-check.ps1')
+      fs.writeFileSync(scriptPath, `\uFEFF${ps}`, 'utf8')
+      const errors = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${scriptPath.replace(/'/g, "''")}', [ref]$null, [ref]$e); $e.Count`,
+        ],
+        { encoding: 'utf8' },
+      ).trim()
+      expect(errors).toBe('0')
+    }
+
+    expect(() =>
+      buildWindowsPortableSwapScript({
+        pid: 4321,
+        targetDir: 'D:\\Bad\nPath',
+        unpackedDir: 'D:\\Good',
+        stagingDir: 'D:\\Good',
+        exeName: 'app.exe',
+      }),
+    ).toThrow(/unsafe characters/)
+  })
+})

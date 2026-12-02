@@ -17,7 +17,7 @@
 
 > 📥 **下载开箱即用版**：前往 [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) 获取预构建包：
 > - **Windows (`x64`)**：提供 **NSIS 安装包（`Setup.exe`）** 与 **便携版（`.zip`）**，均内置 Go 加速核心二进制。
-> - **macOS (`Universal 2`)**：提供 **`.dmg`** 与 **`.zip`**（原生双兼容 Apple Silicon M 系列与 Intel Mac）。
+> - **macOS (`Universal 2`)**：提供 **`.dmg`**（原生双兼容 Apple Silicon M 系列与 Intel Mac）。
 
 ---
 
@@ -172,8 +172,8 @@ flowchart TD
 2. 双击启动后，按首次引导确认：**默认游戏入口**、**静态缓存目录**、**上游代理模式**与 **Tarou 扩展解包目录**。
 
 #### macOS (`Universal 2`: Apple Silicon & Intel)
-1. 前往 [Releases 页面](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) 下载 `.dmg` 或 `.zip`。
-2. 解压或打开 `.dmg`，将 `GBF Accelerator Browser.app` 拖入「应用程序」目录。
+1. 前往 [Releases 页面](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) 下载 `.dmg`。
+2. 打开 `.dmg`，将 `GBF Accelerator Browser.app` 拖入「应用程序」目录。
 3. **未公证提示**：由于未配置付费 Apple Developer 公证证书，首次打开若被 Gatekeeper 拦截，请在「系统设置 -> 隐私与安全性」点击“仍要打开”，或在终端执行：
    ```bash
    xattr -cr "/Applications/GBF Accelerator Browser.app"
@@ -262,7 +262,7 @@ pnpm dist:win
 ```bash
 pnpm typecheck && pnpm test && pnpm build
 
-# 打包 Universal 2 (.dmg + .zip)
+# 打包 Universal 2 (.dmg)
 pnpm dist:mac
 
 # 本地 Apple Silicon 快速验证打包（仅 arm64 目录）
@@ -298,7 +298,7 @@ pnpm exec electron-builder --mac --arm64 --dir
   - **macOS (`feat/macos-compatibility` 合入 `main`)**：已在 Apple Silicon 实机完成 `BaseWindow` + `mac_clip.mm` 合成器裁切、透明浮窗鼠标追踪、Option 老板键、三语菜单及右键手势延迟适配的开发与提交。
 - **需随版本/环境持续复核 (Environment-Dependent)**：
   - **最新首帧同步平台识别提交（`7167378`）** 已在 Windows 完成全量编译、单测与探针验证，macOS 真机冷启动视觉效果建议在 Mac 端 `git pull` 后顺手复核。
-  - **未签名 macOS `.dmg` / `.zip`**：受各版本 macOS Gatekeeper 策略影响，首次安装需按文档清除隔离属性。
+  - **未签名 macOS `.dmg`**：受各版本 macOS Gatekeeper 策略影响，首次安装需按文档清除隔离属性。
 
 ---
 

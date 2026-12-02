@@ -70,9 +70,6 @@ mac:
     - target: dmg
       arch:
         - universal
-    - target: zip
-      arch:
-        - universal
 
 dmg:
   artifactName: GBF-Accelerator-Browser-${version}-${arch}.${ext}

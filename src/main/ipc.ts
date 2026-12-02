@@ -39,6 +39,7 @@ import {
   type SetProfileGameEntryInput,
   type TarouViewTarget,
   type UpdateDialogAction,
+  type UpdateDialogActionPayload,
   type WindowDockSide,
 } from '@shared/types'
 import type {
@@ -721,6 +722,13 @@ export class IpcBridge {
       releaseNotes: null,
       progress: null,
       canAutoInstall: false,
+      installMode: 'none' as const,
+      selectedAsset: null,
+      availableAssets: [],
+      platform: process.platform,
+      downloadedFilePath: null,
+      canOpenDownloadedFile: false,
+      stageNote: null,
       isPackaged: app.isPackaged,
       dismissed: false,
       lastCheckedAt: null,
@@ -738,7 +746,13 @@ export class IpcBridge {
     })
     ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, (event) => {
       if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
-      return this.updaterManager ? this.updaterManager.downloadUpdate() : fallbackUpdateState()
+      if (!this.updaterManager) return fallbackUpdateState()
+      void this.updaterManager.downloadUpdate().catch(() => {})
+      return this.updaterManager.getState()
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_CANCEL_DOWNLOAD, (event) => {
+      if (!this.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+      return this.updaterManager ? this.updaterManager.cancelDownload() : fallbackUpdateState()
     })
     ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, (event) => {
       if (!this.isShellSender(event.sender)) {
@@ -746,6 +760,38 @@ export class IpcBridge {
       }
       return this.updaterManager
         ? this.updaterManager.installUpdate()
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_DOWNLOADED, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
+        ? this.updaterManager.openDownloadedFile()
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_REVEAL_DOWNLOADED, (event) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
+        ? this.updaterManager.revealDownloadedFile()
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_COPY_DOWNLOAD_URL, (event, assetUrl?: string) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
+        ? this.updaterManager.copyAssetDownloadUrl(assetUrl)
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    })
+    ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_ASSET_URL, (event, assetUrl?: string) => {
+      if (!this.isShellSender(event.sender)) {
+        return { ok: false, error: 'Unauthorized IPC sender' }
+      }
+      return this.updaterManager
+        ? this.updaterManager.openAssetDownloadUrl(assetUrl)
         : { ok: false, error: 'UpdaterManager unavailable' }
     })
     ipcMain.handle(IPC_CHANNELS.UPDATE_DISMISS, (event) => {
@@ -789,9 +835,9 @@ export class IpcBridge {
     )
     ipcMain.handle(
       IPC_CHANNELS.UPDATE_DIALOG_ACTION,
-      (event, action: UpdateDialogAction) =>
+      (event, action: UpdateDialogAction, payload?: UpdateDialogActionPayload) =>
         this.updateDialogWindow
-          ? this.updateDialogWindow.handleAction(event.sender, action)
+          ? this.updateDialogWindow.handleAction(event.sender, action, payload)
           : { ok: false, error: 'Update dialog unavailable' },
     )
 

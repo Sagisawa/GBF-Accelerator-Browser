@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   UpdateDialogAction,
+  UpdateDialogActionPayload,
   UpdateDialogApi,
   UpdateDialogSnapshot,
 } from '@shared/types'
@@ -18,8 +19,8 @@ const api: UpdateDialogApi = {
     ipcRenderer.on(CHANNEL_SNAPSHOT, listener)
     return () => ipcRenderer.removeListener(CHANNEL_SNAPSHOT, listener)
   },
-  performAction: (action: UpdateDialogAction) =>
-    ipcRenderer.invoke(CHANNEL_ACTION, action) as Promise<{ ok: boolean; error?: string }>,
+  performAction: (action: UpdateDialogAction, payload?: UpdateDialogActionPayload) =>
+    ipcRenderer.invoke(CHANNEL_ACTION, action, payload) as Promise<{ ok: boolean; error?: string }>,
 }
 
 contextBridge.exposeInMainWorld('updateDialog', api)

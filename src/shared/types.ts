@@ -313,6 +313,18 @@ export interface BossKeyConfig {
   muteOnHide: boolean
 }
 
+export type UpdateInstallMode = 'nsis' | 'portable' | 'download-only' | 'none'
+
+export type UpdateReleaseAssetKind = 'nsis' | 'win-zip' | 'mac-dmg' | 'mac-zip'
+
+export interface UpdateReleaseAssetInfo {
+  name: string
+  url: string
+  size: number
+  sha256: string | null
+  kind: UpdateReleaseAssetKind
+}
+
 export interface AppSettings {
   onboardingCompleted: boolean
   gameEntry: GameEntryId
@@ -386,6 +398,13 @@ export interface UpdateStatusState {
   releaseNotes: string | null
   progress: UpdateProgressInfo | null
   canAutoInstall: boolean
+  installMode: UpdateInstallMode
+  selectedAsset: UpdateReleaseAssetInfo | null
+  availableAssets: UpdateReleaseAssetInfo[]
+  platform: NodeJS.Platform
+  downloadedFilePath: string | null
+  canOpenDownloadedFile: boolean
+  stageNote?: 'verifying' | 'extracting' | null
   isPackaged: boolean
   dismissed: boolean
   lastCheckedAt: number | null
@@ -394,12 +413,21 @@ export interface UpdateStatusState {
 
 export type UpdateDialogAction =
   | 'download'
+  | 'cancel-download'
   | 'open-page'
   | 'not-now'
   | 'skip'
   | 'install'
+  | 'open-downloaded'
+  | 'reveal-downloaded'
+  | 'copy-asset-url'
+  | 'open-asset-url'
   | 'retry'
   | 'close'
+
+export interface UpdateDialogActionPayload {
+  assetUrl?: string
+}
 
 export interface UpdateDialogSnapshot {
   state: UpdateStatusState
@@ -410,7 +438,10 @@ export interface UpdateDialogSnapshot {
 export interface UpdateDialogApi {
   getSnapshot(): Promise<UpdateDialogSnapshot | null>
   onSnapshot(cb: (snapshot: UpdateDialogSnapshot) => void): () => void
-  performAction(action: UpdateDialogAction): Promise<{ ok: boolean; error?: string }>
+  performAction(
+    action: UpdateDialogAction,
+    payload?: UpdateDialogActionPayload,
+  ): Promise<{ ok: boolean; error?: string }>
 }
 
 export type WindowDockSide = 'none' | 'left' | 'right'

@@ -17,7 +17,7 @@
 
 > 📥 **ビルド済みパッケージのダウンロード**：[GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から入手できます：
 > - **Windows (`x64`)**：**NSIS インストーラー（`Setup.exe`）** および **ポータブル版（`.zip`）** を提供（Go 加速コア同梱）。
-> - **macOS (`Universal 2`)**：**`.dmg`** および **`.zip`** を提供（Apple Silicon / Intel Mac 両対応のネイティブバイナリ）。
+> - **macOS (`Universal 2`)**：**`.dmg`** を提供（Apple Silicon / Intel Mac 両対応のネイティブバイナリ）。
 
 ---
 
@@ -172,7 +172,7 @@ flowchart TD
 2. 初回起動時のガイドに従い、**ゲーム入口**・**キャッシュディレクトリ**・**上流プロキシ**・**Tarou 展開フォルダ**を設定します。
 
 #### macOS (`Universal 2`: Apple Silicon & Intel)
-1. [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から `.dmg` または `.zip` をダウンロードします。
+1. [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から `.dmg` をダウンロードします。
 2. `GBF Accelerator Browser.app` を「アプリケーション」フォルダへドラッグします。
 3. **未公証ビルドに関する注意**：Apple Developer による公証を行っていないため、初回起動時に Gatekeeper でブロックされた場合は「システム設定 -> プライバシーとセキュリティ」から許可するか、以下を実行してください：
    ```bash
@@ -261,7 +261,7 @@ pnpm dist:win
 ```bash
 pnpm typecheck && pnpm test && pnpm build
 
-# Universal 2 (.dmg + .zip)
+# Universal 2 (.dmg)
 pnpm dist:mac
 
 # Apple Silicon ローカル高速ビルド
@@ -297,7 +297,7 @@ pnpm exec electron-builder --mac --arm64 --dir
   - **macOS (`feat/macos-compatibility` を `main` へ統合)**：Apple Silicon 実機にて `BaseWindow` + `mac_clip.mm` コンポジタクリッピング、透過オーバーレイのカーソル追従、Option ボスキー、3 言語ネイティブメニュー、右クリック遅延メニューを実装・検証。
 - **環境依存の再確認項目 (Environment-Dependent)**：
   - 初回フレームの同期プラットフォーム判定（`7167378`）は Windows で全ビルド／単テスト／探針を通過済みです。macOS 実機側では `main` を pull 後にコールドスタート時の見た目をご確認いただくことを推奨します。
-  - 未署名 macOS `.dmg` / `.zip` はご利用環境の Gatekeeper ポリシーに応じて隔離属性解除が必要です。
+  - 未署名 macOS `.dmg` はご利用環境の Gatekeeper ポリシーに応じて隔離属性解除が必要です。
 
 ---
 

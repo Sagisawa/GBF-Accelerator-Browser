@@ -109,7 +109,12 @@ export interface GbfShellApi {
   getUpdateState(): Promise<UpdateStatusState>
   checkForUpdates(): Promise<UpdateStatusState>
   downloadUpdate(): Promise<UpdateStatusState>
+  cancelUpdateDownload(): Promise<UpdateStatusState>
   installUpdate(): Promise<{ ok: boolean; error?: string }>
+  openDownloadedUpdate(): Promise<{ ok: boolean; error?: string }>
+  revealDownloadedUpdate(): Promise<{ ok: boolean; error?: string }>
+  copyUpdateDownloadUrl(assetUrl?: string): Promise<{ ok: boolean; url?: string; error?: string }>
+  openUpdateAssetUrl(assetUrl?: string): Promise<{ ok: boolean; error?: string }>
   dismissUpdate(): Promise<UpdateStatusState>
   skipUpdateVersion(version?: string | null): Promise<UpdateStatusState>
   openUpdateDownloadPage(): Promise<{ ok: boolean; error?: string }>
@@ -268,7 +273,14 @@ const api: GbfShellApi = {
   getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
   downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DOWNLOAD),
+  cancelUpdateDownload: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CANCEL_DOWNLOAD),
   installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+  openDownloadedUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DOWNLOADED),
+  revealDownloadedUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_REVEAL_DOWNLOADED),
+  copyUpdateDownloadUrl: (assetUrl) =>
+    ipcRenderer.invoke(IPC_CHANNELS.UPDATE_COPY_DOWNLOAD_URL, assetUrl),
+  openUpdateAssetUrl: (assetUrl) =>
+    ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_ASSET_URL, assetUrl),
   dismissUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DISMISS),
   skipUpdateVersion: (version) => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_SKIP_VERSION, version),
   openUpdateDownloadPage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_DOWNLOAD_PAGE),

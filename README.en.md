@@ -17,7 +17,7 @@ Scope boundary: **The `main` branch hosts exclusively the browser shell, Go acce
 
 > 📥 **Download Ready-to-Use Releases**: Visit [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases):
 > - **Windows (`x64`)**: Available as both **NSIS Installer (`Setup.exe`)** and **Portable (`.zip`)**, bundled with the Go accelerator binary.
-> - **macOS (`Universal 2`)**: Available as **`.dmg`** and **`.zip`** (native support for both Apple Silicon and Intel Macs).
+> - **macOS (`Universal 2`)**: Available as **`.dmg`** (native support for both Apple Silicon and Intel Macs).
 
 ---
 
@@ -172,7 +172,7 @@ flowchart TD
 2. On first launch, follow the onboarding wizard to confirm your **game entry**, **cache folder**, **upstream proxy**, and **unpacked Tarou folder**.
 
 #### macOS (`Universal 2`: Apple Silicon & Intel)
-1. Download the `.dmg` or `.zip` from [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases).
+1. Download the `.dmg` from [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases).
 2. Drag `GBF Accelerator Browser.app` into **Applications**.
 3. **Unsigned Build Notice**: Releases are not Apple-notarized. If Gatekeeper blocks first launch, allow it in **System Settings -> Privacy & Security** or run:
    ```bash
@@ -261,7 +261,7 @@ pnpm dist:win
 ```bash
 pnpm typecheck && pnpm test && pnpm build
 
-# Universal 2 (.dmg + .zip)
+# Universal 2 (.dmg)
 pnpm dist:mac
 
 # Fast local Apple Silicon build
@@ -297,7 +297,7 @@ The repository includes **25 Vitest unit test files (157 tests)** plus build/san
   - **macOS (`feat/macos-compatibility` merged into `main`)**: Apple Silicon implementation and verification of `BaseWindow` + `mac_clip.mm` compositor clipping, transparent overlay cursor tracking, Option Boss Key, trilingual native menu, and right-click gesture deferral.
 - **Environment-Dependent**:
   - Synchronous initial platform resolution (`7167378`) has been verified across build, unit tests, and Electron preload probe on Windows; cold-start visual check on macOS should be reconfirmed after pulling `main`.
-  - Unsigned macOS `.dmg` / `.zip` launch behavior depends on local macOS Gatekeeper settings.
+  - Unsigned macOS `.dmg` launch behavior depends on local macOS Gatekeeper settings.
 
 ---
 

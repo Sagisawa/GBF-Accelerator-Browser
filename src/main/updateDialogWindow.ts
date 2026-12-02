@@ -2,7 +2,11 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { UpdateDialogAction, UpdateDialogSnapshot } from '@shared/types'
+import type {
+  UpdateDialogAction,
+  UpdateDialogActionPayload,
+  UpdateDialogSnapshot,
+} from '@shared/types'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 
 export type UpdateDialogPromptOutcome = 'update' | 'not-now' | 'skip' | 'handled'
@@ -12,11 +16,14 @@ export interface UpdateDialogWindowOptions {
   rendererDir: string
   getSnapshot: () => UpdateDialogSnapshot
   getParentWindow: () => BaseWindow | null
-  onAction: (action: UpdateDialogAction) => Promise<{ ok: boolean; error?: string }>
+  onAction: (
+    action: UpdateDialogAction,
+    payload?: UpdateDialogActionPayload,
+  ) => Promise<{ ok: boolean; error?: string }>
 }
 
 const DIALOG_WIDTH = 468
-const DIALOG_HEIGHT = 520
+const DIALOG_HEIGHT = 568
 const SCREEN_MARGIN = 12
 
 function themeBackgroundColor(theme: UpdateDialogSnapshot['theme']): string {
@@ -28,7 +35,10 @@ export class UpdateDialogWindow {
   private readonly rendererDir: string
   private readonly getSnapshot: () => UpdateDialogSnapshot
   private readonly getParentWindow: () => BaseWindow | null
-  private readonly onAction: (action: UpdateDialogAction) => Promise<{ ok: boolean; error?: string }>
+  private readonly onAction: (
+    action: UpdateDialogAction,
+    payload?: UpdateDialogActionPayload,
+  ) => Promise<{ ok: boolean; error?: string }>
 
   private win: BrowserWindow | null = null
   private loaded = false
@@ -108,11 +118,14 @@ export class UpdateDialogWindow {
   async handleAction(
     webContents: WebContents,
     action: UpdateDialogAction,
+    payload?: UpdateDialogActionPayload,
   ): Promise<{ ok: boolean; error?: string }> {
     if (!this.owns(webContents)) {
       return { ok: false, error: 'Unauthorized' }
     }
-    this.resolvePendingPrompt('handled')
+    if (action !== 'copy-asset-url') {
+      this.resolvePendingPrompt('handled')
+    }
 
     const beforeSnapshot = this.getSnapshot()
     const shouldClose =
@@ -121,9 +134,10 @@ export class UpdateDialogWindow {
       action === 'close' ||
       (action === 'open-page' &&
         beforeSnapshot.state.phase === 'available' &&
+        beforeSnapshot.state.installMode === 'none' &&
         !beforeSnapshot.state.canAutoInstall)
 
-    const result = await this.onAction(action)
+    const result = await this.onAction(action, payload)
     if (shouldClose) {
       this.close()
     }

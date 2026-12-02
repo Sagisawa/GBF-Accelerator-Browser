@@ -1,14 +1,29 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { app, BaseWindow, dialog, shell } from 'electron'
+import { app, BaseWindow, clipboard, dialog, shell } from 'electron'
 import { translate } from '@shared/i18n'
 import {
   APP_REPO_SLUG,
   APP_REPO_URL,
   type AppLanguage,
+  type UpdateInstallMode,
+  type UpdateReleaseAssetInfo,
   type UpdateStatusState,
 } from '@shared/types'
-import { hasWindowsNsisUninstaller } from './portableUserData'
+import {
+  allocateUniqueFilePath,
+  classifyReleaseAssets,
+  downloadAssetToFile,
+  isTrustedGithubDownloadUrl,
+  launchWindowsPortableSwapper,
+  pickPreferredAsset,
+  stageWindowsPortableZip,
+} from './portableUpdater'
+import {
+  hasWindowsNsisUninstaller,
+  isDirectoryWritable,
+} from './portableUserData'
 
 export interface AutoUpdaterLike {
   autoDownload: boolean
@@ -27,8 +42,11 @@ export interface UpdaterManagerOptions {
   currentVersion: string
   isPackaged?: boolean
   platform?: NodeJS.Platform
+  arch?: string
   resourcesPath?: string
   execPath?: string
+  downloadsPath?: string
+  userDataPath?: string
   customFeedUrl?: string | null
   repoSlug?: string
   repoUrl?: string
@@ -39,19 +57,27 @@ export interface UpdaterManagerOptions {
   getParentWindow?: () => BaseWindow | null
   onStateChanged?: (state: UpdateStatusState) => void
   onBeforeInstallShutdown?: () => Promise<void>
+  onAfterDetachedLaunch?: () => void
   openExternalFn?: (url: string) => Promise<void>
+  openPathFn?: (targetPath: string) => Promise<string>
+  showItemInFolderFn?: (targetPath: string) => void
+  copyTextFn?: (text: string) => void
   showPromptDialogFn?: (options: {
     parentWindow: BaseWindow | null
     version: string
     currentVersion: string
     releaseNotes: string | null
     canAutoInstall: boolean
+    installMode: UpdateInstallMode
     language: AppLanguage
   }) => Promise<'update' | 'not-now' | 'skip' | 'handled'>
   fetchFn?: typeof fetch
   updaterAdapter?: AutoUpdaterLike
   fsExistsSync?: (p: string) => boolean
   fsReaddirSync?: (p: string) => string[]
+  isDirWritableFn?: (dirPath: string) => boolean
+  stagePortableZipFn?: typeof stageWindowsPortableZip
+  launchPortableSwapperFn?: typeof launchWindowsPortableSwapper
 }
 
 export function normalizeVersionString(raw: unknown): string | null {
@@ -98,7 +124,10 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
     text = raw
       .map((item) => {
         if (!item || typeof item !== 'object') return ''
-        const note = typeof (item as { note?: unknown }).note === 'string' ? (item as { note: string }).note : ''
+        const note =
+          typeof (item as { note?: unknown }).note === 'string'
+            ? (item as { note: string }).note
+            : ''
         return note.trim()
       })
       .filter(Boolean)
@@ -116,11 +145,15 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
       const code = Number.parseInt(hex, 16)
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : ''
     })
-    .replace(/&#([0-9]+);/g, (_, dec: string) => {
+    .replace(/&#([0-9]+);/gi, (_, dec: string) => {
       const code = Number.parseInt(dec, 10)
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : ''
     })
     .replace(/&amp;/gi, '&')
     .replace(/\r?\n{3,}/g, '\n\n')
@@ -146,7 +179,7 @@ export function detectCanAutoInstall(params: {
   }
   if (params.platform !== 'win32') {
     // macOS Squirrel.Mac requires valid Apple Developer signing + notarization;
-    // fall back to opening the Release page when unsigned.
+    // fall back to in-app download + manual drag/replace when unsigned.
     return false
   }
   const existsFn = params.fsExistsSync ?? fs.existsSync
@@ -158,11 +191,46 @@ export function detectCanAutoInstall(params: {
   return hasWindowsNsisUninstaller(path.dirname(params.execPath), readdirFn)
 }
 
+export function detectUpdateInstallMode(params: {
+  isPackaged: boolean
+  platform: NodeJS.Platform
+  resourcesPath?: string
+  execPath?: string
+  customFeedUrl?: string | null
+  fsExistsSync?: (p: string) => boolean
+  fsReaddirSync?: (p: string) => string[]
+  isDirWritableFn?: (dirPath: string) => boolean
+}): UpdateInstallMode {
+  if (detectCanAutoInstall(params)) {
+    return 'nsis'
+  }
+  if (!params.isPackaged) {
+    return 'none'
+  }
+  if (params.platform === 'win32') {
+    const execDir = params.execPath ? path.dirname(params.execPath) : ''
+    const checkWritable = params.isDirWritableFn ?? isDirectoryWritable
+    if (execDir && checkWritable(execDir)) {
+      return 'portable'
+    }
+    return 'download-only'
+  }
+  if (params.platform === 'darwin') {
+    return 'download-only'
+  }
+  return 'none'
+}
+
 function loadDefaultAutoUpdater(): AutoUpdaterLike {
   // Lazy-require so unit tests in pure Node don't touch Electron internals unless needed
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const mod = require('electron-updater') as { autoUpdater: AutoUpdaterLike }
   return mod.autoUpdater
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  return (err as { name?: unknown }).name === 'AbortError'
 }
 
 async function defaultPromptDialog(options: {
@@ -171,18 +239,20 @@ async function defaultPromptDialog(options: {
   currentVersion: string
   releaseNotes: string | null
   canAutoInstall: boolean
+  installMode: UpdateInstallMode
   language: AppLanguage
 }): Promise<'update' | 'not-now' | 'skip'> {
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(options.language, key, params)
+  const canDownload = options.installMode !== 'none'
   const detailLines = [
-    options.canAutoInstall ? t('settings.update.promptDetailInstaller') : t('settings.update.promptDetailPortable'),
+    canDownload ? t('settings.update.promptDetailInstaller') : t('settings.update.promptDetailPortable'),
   ]
   if (options.releaseNotes) {
     detailLines.push('', t('settings.update.promptNotesPrefix'), options.releaseNotes)
   }
 
-  const primaryLabel = options.canAutoInstall
+  const primaryLabel = canDownload
     ? t('settings.update.promptUpdateBtn')
     : t('settings.update.promptOpenPageBtn')
   const notNowLabel = t('settings.update.promptNotNowBtn')
@@ -216,10 +286,15 @@ export class UpdaterManager {
   private readonly currentVersion: string
   private readonly isPackaged: boolean
   private readonly platform: NodeJS.Platform
+  private readonly arch: string
+  private readonly execPath: string
+  private readonly downloadsPath: string
+  private readonly userDataPath: string
   private readonly customFeedUrl: string | null
   private readonly repoSlug: string
   private readonly repoUrl: string
   private readonly canAutoInstall: boolean
+  private readonly installMode: UpdateInstallMode
   private readonly getAutoCheckUpdates: () => boolean
   private readonly getIgnoredVersion: () => string | null
   private readonly setIgnoredVersion: (version: string | null) => void
@@ -227,10 +302,17 @@ export class UpdaterManager {
   private readonly getParentWindow?: () => BaseWindow | null
   private readonly onStateChanged?: (state: UpdateStatusState) => void
   private readonly onBeforeInstallShutdown?: () => Promise<void>
+  private readonly onAfterDetachedLaunch?: () => void
   private readonly openExternalFn: (url: string) => Promise<void>
+  private readonly openPathFn: (targetPath: string) => Promise<string>
+  private readonly showItemInFolderFn: (targetPath: string) => void
+  private readonly copyTextFn: (text: string) => void
   private readonly showPromptDialogFn: NonNullable<UpdaterManagerOptions['showPromptDialogFn']>
   private readonly fetchFn: typeof fetch
   private readonly updaterAdapterFactory: () => AutoUpdaterLike
+  private readonly fsExistsSyncFn: (p: string) => boolean
+  private readonly stagePortableZipFn: typeof stageWindowsPortableZip
+  private readonly launchPortableSwapperFn: typeof launchWindowsPortableSwapper
 
   private updater: AutoUpdaterLike | null = null
   private listenersBound = false
@@ -241,26 +323,48 @@ export class UpdaterManager {
   private promptInFlight = false
   private installInProgress = false
   private releasePageUrl: string
+  private downloadAbortController: AbortController | null = null
+  private stagedPortable: {
+    targetDir: string
+    unpackedDir: string
+    stagingDir: string
+    exeName: string
+  } | null = null
   private state: UpdateStatusState
 
   constructor(options: UpdaterManagerOptions) {
     this.currentVersion = normalizeVersionString(options.currentVersion) ?? '0.0.0'
     this.isPackaged = options.isPackaged ?? app?.isPackaged ?? false
     this.platform = options.platform ?? process.platform
+    this.arch = options.arch ?? process.arch
+    this.execPath = options.execPath ?? process.execPath ?? ''
+    this.downloadsPath = options.downloadsPath ?? os.tmpdir()
+    this.userDataPath = options.userDataPath ?? os.tmpdir()
     const rawCustomUrl = options.customFeedUrl ?? process.env.GBF_UPDATE_FEED_URL ?? null
     this.customFeedUrl = rawCustomUrl && rawCustomUrl.trim() ? rawCustomUrl.trim() : null
     this.repoSlug = options.repoSlug ?? APP_REPO_SLUG
     this.repoUrl = options.repoUrl ?? APP_REPO_URL
     this.releasePageUrl = `${this.repoUrl}/releases`
 
+    this.fsExistsSyncFn = options.fsExistsSync ?? fs.existsSync
     this.canAutoInstall = detectCanAutoInstall({
       isPackaged: this.isPackaged,
       platform: this.platform,
       resourcesPath: options.resourcesPath ?? process.resourcesPath,
-      execPath: options.execPath ?? process.execPath,
+      execPath: this.execPath,
       customFeedUrl: this.customFeedUrl,
-      fsExistsSync: options.fsExistsSync,
+      fsExistsSync: this.fsExistsSyncFn,
       fsReaddirSync: options.fsReaddirSync,
+    })
+    this.installMode = detectUpdateInstallMode({
+      isPackaged: this.isPackaged,
+      platform: this.platform,
+      resourcesPath: options.resourcesPath ?? process.resourcesPath,
+      execPath: this.execPath,
+      customFeedUrl: this.customFeedUrl,
+      fsExistsSync: this.fsExistsSyncFn,
+      fsReaddirSync: options.fsReaddirSync,
+      isDirWritableFn: options.isDirWritableFn,
     })
 
     this.getAutoCheckUpdates = options.getAutoCheckUpdates
@@ -270,12 +374,19 @@ export class UpdaterManager {
     this.getParentWindow = options.getParentWindow
     this.onStateChanged = options.onStateChanged
     this.onBeforeInstallShutdown = options.onBeforeInstallShutdown
+    this.onAfterDetachedLaunch = options.onAfterDetachedLaunch
     this.openExternalFn = options.openExternalFn ?? ((url) => shell.openExternal(url))
+    this.openPathFn = options.openPathFn ?? ((targetPath) => shell.openPath(targetPath))
+    this.showItemInFolderFn =
+      options.showItemInFolderFn ?? ((targetPath) => shell.showItemInFolder(targetPath))
+    this.copyTextFn = options.copyTextFn ?? ((text) => clipboard.writeText(text))
     this.showPromptDialogFn = options.showPromptDialogFn ?? defaultPromptDialog
     this.fetchFn = options.fetchFn ?? fetch
     this.updaterAdapterFactory = options.updaterAdapter
       ? () => options.updaterAdapter!
       : loadDefaultAutoUpdater
+    this.stagePortableZipFn = options.stagePortableZipFn ?? stageWindowsPortableZip
+    this.launchPortableSwapperFn = options.launchPortableSwapperFn ?? launchWindowsPortableSwapper
 
     this.state = {
       phase: 'idle',
@@ -285,6 +396,13 @@ export class UpdaterManager {
       releaseNotes: null,
       progress: null,
       canAutoInstall: this.canAutoInstall,
+      installMode: this.installMode,
+      selectedAsset: null,
+      availableAssets: [],
+      platform: this.platform,
+      downloadedFilePath: null,
+      canOpenDownloadedFile: false,
+      stageNote: null,
       isPackaged: this.isPackaged,
       dismissed: false,
       lastCheckedAt: null,
@@ -296,6 +414,8 @@ export class UpdaterManager {
     return {
       ...this.state,
       progress: this.state.progress ? { ...this.state.progress } : null,
+      selectedAsset: this.state.selectedAsset ? { ...this.state.selectedAsset } : null,
+      availableAssets: this.state.availableAssets.map((a) => ({ ...a })),
     }
   }
 
@@ -307,6 +427,14 @@ export class UpdaterManager {
     const snapshot = this.getState()
     this.onStateChanged?.(snapshot)
     return snapshot
+  }
+
+  private pickSelectedAsset(assets: readonly UpdateReleaseAssetInfo[]): UpdateReleaseAssetInfo | null {
+    return pickPreferredAsset(assets, {
+      platform: this.platform,
+      arch: this.arch,
+      installMode: this.installMode,
+    })
   }
 
   private ensureAutoUpdater(): AutoUpdaterLike {
@@ -348,17 +476,27 @@ export class UpdaterManager {
         version: nextVersion,
         releaseDate,
         releaseNotes: notes,
+        assets: [],
         manual: this.lastCheckManual,
       })
+      if (!this.customFeedUrl && nextVersion) {
+        void this.populateReleaseAssetsBestEffort(nextVersion)
+      }
     }
     const onNotAvailable = () => {
       if (this.disposed) return
+      this.resetReleaseAssetsState()
       this.setState({
         phase: 'not-available',
         availableVersion: null,
         releaseDate: null,
         releaseNotes: null,
         progress: null,
+        selectedAsset: null,
+        availableAssets: [],
+        downloadedFilePath: null,
+        canOpenDownloadedFile: false,
+        stageNote: null,
         dismissed: false,
         lastCheckedAt: Date.now(),
         error: null,
@@ -379,10 +517,11 @@ export class UpdaterManager {
           total: Number(info?.total ?? 0),
           bytesPerSecond: Number(info?.bytesPerSecond ?? 0),
         },
+        stageNote: null,
         error: null,
       })
     }
-    const onDownloaded = (info: { version?: unknown; releaseDate?: unknown; releaseNotes?: unknown }) => {
+    const onDownloaded = (info: { version?: unknown }) => {
       if (this.disposed) return
       const downloadedVer =
         normalizeVersionString(info?.version) ?? this.state.availableVersion ?? this.currentVersion
@@ -395,6 +534,9 @@ export class UpdaterManager {
           total: this.state.progress?.total ?? 0,
           bytesPerSecond: 0,
         },
+        downloadedFilePath: null,
+        canOpenDownloadedFile: false,
+        stageNote: null,
         dismissed: false,
         error: null,
       })
@@ -404,6 +546,7 @@ export class UpdaterManager {
       const msg = err instanceof Error ? err.message : String(err)
       this.setState({
         phase: 'error',
+        stageNote: null,
         lastCheckedAt: Date.now(),
         error: msg,
       })
@@ -441,8 +584,6 @@ export class UpdaterManager {
           onDownloaded(
             (info && typeof info === 'object' ? info : {}) as {
               version?: unknown
-              releaseDate?: unknown
-              releaseNotes?: unknown
             },
           ),
       ],
@@ -454,14 +595,47 @@ export class UpdaterManager {
     }
   }
 
+  private resetReleaseAssetsState(): void {
+    this.stagedPortable = null
+  }
+
+  private async populateReleaseAssetsBestEffort(version: string): Promise<void> {
+    try {
+      const resp = await this.fetchFn(
+        `https://api.github.com/repos/${this.repoSlug}/releases/tags/v${encodeURIComponent(version)}`,
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'gbf-accelerator-browser-updater',
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+      )
+      if (!resp.ok || this.disposed) return
+      const data = (await resp.json()) as { assets?: unknown }
+      const assets = classifyReleaseAssets(data.assets, this.customFeedUrl)
+      if (this.disposed || assets.length === 0) return
+      if (this.state.availableVersion !== version) return
+      this.setState({
+        availableAssets: assets,
+        selectedAsset: this.pickSelectedAsset(assets),
+      })
+    } catch {
+      // Best-effort metadata enrichment for NSIS direct link drawer
+    }
+  }
+
   private async handleAvailableVersion(params: {
     version: string
     releaseDate: string | null
     releaseNotes: string | null
+    assets: UpdateReleaseAssetInfo[]
     manual: boolean
   }): Promise<void> {
     const ignored = normalizeVersionString(this.getIgnoredVersion())
     const shouldSuppressPrompt = !params.manual && Boolean(ignored && ignored === params.version)
+    const selectedAsset = this.pickSelectedAsset(params.assets)
+    this.resetReleaseAssetsState()
 
     this.setState({
       phase: 'available',
@@ -469,6 +643,11 @@ export class UpdaterManager {
       releaseDate: params.releaseDate,
       releaseNotes: params.releaseNotes,
       progress: null,
+      selectedAsset,
+      availableAssets: [...params.assets],
+      downloadedFilePath: null,
+      canOpenDownloadedFile: false,
+      stageNote: null,
       dismissed: shouldSuppressPrompt,
       lastCheckedAt: Date.now(),
       error: null,
@@ -493,6 +672,7 @@ export class UpdaterManager {
         currentVersion: this.currentVersion,
         releaseNotes: this.state.releaseNotes,
         canAutoInstall: this.canAutoInstall,
+        installMode: this.installMode,
         language: this.getLanguage(),
       })
       if (this.disposed) return
@@ -500,7 +680,7 @@ export class UpdaterManager {
         return
       }
       if (choice === 'update') {
-        if (this.canAutoInstall) {
+        if (this.canAutoInstall || this.state.selectedAsset) {
           await this.downloadUpdate()
         } else {
           await this.openDownloadPage()
@@ -589,6 +769,7 @@ export class UpdaterManager {
         published_at?: unknown
         body?: unknown
         html_url?: unknown
+        assets?: unknown
       }
       const latestVersion = normalizeVersionString(data.tag_name)
       if (!latestVersion) {
@@ -612,19 +793,27 @@ export class UpdaterManager {
       }
 
       if (compareSemver(latestVersion, this.currentVersion) > 0) {
+        const assets = classifyReleaseAssets(data.assets, this.customFeedUrl)
         await this.handleAvailableVersion({
           version: latestVersion,
           releaseDate: typeof data.published_at === 'string' ? data.published_at : null,
           releaseNotes: normalizeReleaseNotes(data.body),
+          assets,
           manual,
         })
       } else {
+        this.resetReleaseAssetsState()
         this.setState({
           phase: 'not-available',
           availableVersion: null,
           releaseDate: null,
           releaseNotes: null,
           progress: null,
+          selectedAsset: null,
+          availableAssets: [],
+          downloadedFilePath: null,
+          canOpenDownloadedFile: false,
+          stageNote: null,
           dismissed: false,
           lastCheckedAt: Date.now(),
           error: null,
@@ -633,6 +822,7 @@ export class UpdaterManager {
     } catch (err) {
       this.setState({
         phase: 'error',
+        stageNote: null,
         lastCheckedAt: Date.now(),
         error: err instanceof Error ? err.message : String(err),
       })
@@ -643,10 +833,6 @@ export class UpdaterManager {
 
   async downloadUpdate(): Promise<UpdateStatusState> {
     if (this.disposed) return this.getState()
-    if (!this.canAutoInstall) {
-      await this.openDownloadPage()
-      return this.getState()
-    }
     if (this.state.phase === 'downloading' || this.state.phase === 'downloaded') {
       return this.getState()
     }
@@ -654,38 +840,223 @@ export class UpdaterManager {
       return this.getState()
     }
 
-    const updater = this.ensureAutoUpdater()
+    if (this.canAutoInstall) {
+      const updater = this.ensureAutoUpdater()
+      this.setState({
+        phase: 'downloading',
+        dismissed: false,
+        stageNote: null,
+        progress: this.state.progress ?? {
+          percent: 0,
+          transferred: 0,
+          total: 0,
+          bytesPerSecond: 0,
+        },
+        error: null,
+      })
+
+      try {
+        await updater.downloadUpdate()
+      } catch (err) {
+        this.setState({
+          phase: 'error',
+          stageNote: null,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+      return this.getState()
+    }
+
+    const asset = this.state.selectedAsset
+    if (!asset) {
+      await this.openDownloadPage()
+      return this.getState()
+    }
+
+    if (!isTrustedGithubDownloadUrl(asset.url, this.customFeedUrl)) {
+      return this.setState({
+        phase: 'error',
+        stageNote: null,
+        error: 'Untrusted release asset download URL',
+      })
+    }
+
+    const isPortableSelfUpdate = this.installMode === 'portable'
+    const stagingDir = path.join(this.userDataPath || os.tmpdir(), '_update_staging')
+    const destPath = isPortableSelfUpdate
+      ? path.join(stagingDir, path.basename(asset.name))
+      : allocateUniqueFilePath(
+          this.downloadsPath || os.tmpdir(),
+          path.basename(asset.name),
+          this.fsExistsSyncFn,
+        )
+
+    const controller = new AbortController()
+    this.downloadAbortController = controller
+    this.resetReleaseAssetsState()
+
     this.setState({
       phase: 'downloading',
       dismissed: false,
-      progress: this.state.progress ?? {
+      downloadedFilePath: null,
+      canOpenDownloadedFile: false,
+      stageNote: null,
+      progress: {
         percent: 0,
         transferred: 0,
-        total: 0,
+        total: asset.size,
         bytesPerSecond: 0,
       },
       error: null,
     })
 
     try {
-      await updater.downloadUpdate()
-    } catch (err) {
-      this.setState({
-        phase: 'error',
-        error: err instanceof Error ? err.message : String(err),
+      const downloaded = await downloadAssetToFile({
+        url: asset.url,
+        destPath,
+        expectedSize: asset.size,
+        expectedSha256: asset.sha256,
+        fetchFn: this.fetchFn,
+        signal: controller.signal,
+        validateFinalUrl: (finalUrl) => isTrustedGithubDownloadUrl(finalUrl, this.customFeedUrl),
+        onProgress: (progress) => {
+          if (this.disposed || this.downloadAbortController !== controller) return
+          this.setState({
+            phase: 'downloading',
+            progress,
+            error: null,
+          })
+        },
       })
+
+      if (this.disposed || this.downloadAbortController !== controller) {
+        return this.getState()
+      }
+
+      if (isPortableSelfUpdate) {
+        this.setState({
+          phase: 'downloading',
+          stageNote: 'extracting',
+          progress: {
+            percent: 100,
+            transferred: downloaded.size,
+            total: downloaded.size,
+            bytesPerSecond: 0,
+          },
+          error: null,
+        })
+
+        const expectedExeName =
+          path.basename(this.execPath) || 'GBF Accelerator Browser.exe'
+        const staged = await this.stagePortableZipFn({
+          zipPath: downloaded.filePath,
+          stagingDir,
+          expectedExeName,
+        })
+        if (this.disposed || this.downloadAbortController !== controller) {
+          return this.getState()
+        }
+        this.stagedPortable = {
+          targetDir: path.dirname(this.execPath),
+          unpackedDir: staged.unpackedRootDir,
+          stagingDir,
+          exeName: staged.exeName,
+        }
+      }
+
+      this.setState({
+        phase: 'downloaded',
+        progress: {
+          percent: 100,
+          transferred: downloaded.size,
+          total: downloaded.size,
+          bytesPerSecond: 0,
+        },
+        downloadedFilePath: downloaded.filePath,
+        canOpenDownloadedFile: this.installMode === 'download-only',
+        stageNote: null,
+        dismissed: false,
+        error: null,
+      })
+    } catch (err) {
+      if (this.disposed || this.downloadAbortController !== controller) return this.getState()
+      if (isAbortError(err) || controller.signal.aborted) {
+        this.setState({
+          phase: 'available',
+          progress: null,
+          stageNote: null,
+          error: null,
+        })
+      } else {
+        this.setState({
+          phase: 'error',
+          stageNote: null,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    } finally {
+      if (this.downloadAbortController === controller) {
+        this.downloadAbortController = null
+      }
     }
+
     return this.getState()
+  }
+
+  cancelDownload(): UpdateStatusState {
+    if (this.disposed || this.state.phase !== 'downloading') {
+      return this.getState()
+    }
+    if (this.downloadAbortController) {
+      this.downloadAbortController.abort()
+      this.downloadAbortController = null
+    }
+    return this.setState({
+      phase: 'available',
+      progress: null,
+      stageNote: null,
+      error: null,
+    })
   }
 
   async installUpdate(): Promise<{ ok: boolean; error?: string }> {
     if (this.disposed) return { ok: false, error: 'Updater disposed' }
     if (this.installInProgress) return { ok: false, error: 'Install already in progress' }
-    if (!this.canAutoInstall) {
-      return this.openDownloadPage()
-    }
     if (this.state.phase !== 'downloaded') {
       return { ok: false, error: 'Update has not finished downloading' }
+    }
+
+    if (this.installMode === 'download-only') {
+      return this.openDownloadedFile()
+    }
+
+    if (this.installMode === 'portable') {
+      const staged = this.stagedPortable
+      if (!staged) {
+        return { ok: false, error: 'Portable staging directory unavailable' }
+      }
+      this.installInProgress = true
+      try {
+        await this.onBeforeInstallShutdown?.()
+        this.launchPortableSwapperFn({
+          pid: process.pid,
+          targetDir: staged.targetDir,
+          unpackedDir: staged.unpackedDir,
+          stagingDir: staged.stagingDir,
+          exeName: staged.exeName,
+        })
+        this.onAfterDetachedLaunch?.()
+        return { ok: true }
+      } catch (err) {
+        this.installInProgress = false
+        const msg = err instanceof Error ? err.message : String(err)
+        this.setState({ phase: 'error', error: msg })
+        return { ok: false, error: msg }
+      }
+    }
+
+    if (!this.canAutoInstall) {
+      return this.openDownloadPage()
     }
 
     this.installInProgress = true
@@ -702,6 +1073,84 @@ export class UpdaterManager {
         error: msg,
       })
       return { ok: false, error: msg }
+    }
+  }
+
+  async openDownloadedFile(): Promise<{ ok: boolean; error?: string }> {
+    const target = this.state.downloadedFilePath
+    if (!target || !this.fsExistsSyncFn(target)) {
+      return { ok: false, error: 'Downloaded file not found' }
+    }
+    try {
+      const errMsg = await this.openPathFn(target)
+      if (errMsg) {
+        return { ok: false, error: errMsg }
+      }
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  revealDownloadedFile(): { ok: boolean; error?: string } {
+    const target = this.state.downloadedFilePath
+    if (!target || !this.fsExistsSyncFn(target)) {
+      return { ok: false, error: 'Downloaded file not found' }
+    }
+    try {
+      this.showItemInFolderFn(target)
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  getAssetDownloadUrl(rawAssetUrl?: string): { ok: boolean; url?: string; error?: string } {
+    const candidate = rawAssetUrl?.trim() || this.state.selectedAsset?.url || ''
+    if (!candidate) {
+      return { ok: true, url: this.releasePageUrl }
+    }
+    if (!isTrustedGithubDownloadUrl(candidate, this.customFeedUrl)) {
+      return { ok: false, error: 'Untrusted release asset download URL' }
+    }
+    return { ok: true, url: candidate }
+  }
+
+  copyAssetDownloadUrl(rawAssetUrl?: string): { ok: boolean; url?: string; error?: string } {
+    const resolved = this.getAssetDownloadUrl(rawAssetUrl)
+    if (!resolved.ok || !resolved.url) {
+      return resolved
+    }
+    try {
+      this.copyTextFn(resolved.url)
+      return { ok: true, url: resolved.url }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async openAssetDownloadUrl(rawAssetUrl?: string): Promise<{ ok: boolean; error?: string }> {
+    const resolved = this.getAssetDownloadUrl(rawAssetUrl)
+    if (!resolved.ok || !resolved.url) {
+      return { ok: false, error: resolved.error }
+    }
+    try {
+      await this.openExternalFn(resolved.url)
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
     }
   }
 
@@ -735,6 +1184,10 @@ export class UpdaterManager {
 
   dispose(): void {
     this.disposed = true
+    if (this.downloadAbortController) {
+      this.downloadAbortController.abort()
+      this.downloadAbortController = null
+    }
     if (this.startupTimer) {
       clearTimeout(this.startupTimer)
       this.startupTimer = null

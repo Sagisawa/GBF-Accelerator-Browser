@@ -252,9 +252,14 @@ function openDownloadsMenu(event: MouseEvent): void {
         "
         :title="
           store.updateState.phase === 'downloaded'
-            ? t('toolbar.updateDownloadedTip', {
-                version: store.updateState.availableVersion ?? '',
-              })
+            ? t(
+                store.updateState.installMode === 'download-only'
+                  ? 'toolbar.updateDownloadedOpenTip'
+                  : 'toolbar.updateDownloadedTip',
+                {
+                  version: store.updateState.availableVersion ?? '',
+                },
+              )
             : t('toolbar.updateAvailableTip', {
                 version: store.updateState.availableVersion ?? '',
               })
@@ -265,7 +270,11 @@ function openDownloadsMenu(event: MouseEvent): void {
         <span class="hidden min-[520px]:inline whitespace-nowrap">
           {{
             store.updateState.phase === 'downloaded'
-              ? t('toolbar.updateReadyShort')
+              ? t(
+                  store.updateState.installMode === 'download-only'
+                    ? 'toolbar.updateDownloadedOpenShort'
+                    : 'toolbar.updateReadyShort',
+                )
               : store.updateState.phase === 'downloading'
                 ? `${Math.round(store.updateState.progress?.percent ?? 0)}%`
                 : t('toolbar.updateAvailableShort', {

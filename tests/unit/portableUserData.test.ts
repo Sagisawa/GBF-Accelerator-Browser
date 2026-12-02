@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   hasWindowsNsisUninstaller,
+  isDirectoryWritable,
   resolvePortableUserDataDir,
 } from '../../src/main/portableUserData'
 
@@ -91,5 +92,19 @@ describe('portableUserData', () => {
     })
 
     expect(resolved).toBeNull()
+  })
+
+  it('probes directory writability cleanly', () => {
+    const writableDir = makeTempDir()
+    expect(isDirectoryWritable(writableDir)).toBe(true)
+    expect(fs.readdirSync(writableDir)).toEqual([])
+
+    expect(
+      isDirectoryWritable('C:\\Program Files\\ReadOnly', {
+        fsWriteFileSync: () => {
+          throw new Error('EACCES')
+        },
+      }),
+    ).toBe(false)
   })
 })

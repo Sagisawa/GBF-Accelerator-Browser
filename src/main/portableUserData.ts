@@ -16,6 +16,34 @@ export function hasWindowsNsisUninstaller(
   }
 }
 
+/**
+ * Probes whether an existing directory (e.g. Windows portable executable folder) is writable.
+ */
+export function isDirectoryWritable(
+  dirPath: string,
+  deps?: {
+    fsWriteFileSync?: (p: string, data: string) => void
+    fsRmSync?: (p: string, options: { force: boolean }) => void
+  },
+): boolean {
+  const trimmed = dirPath?.trim()
+  if (!trimmed) return false
+  const writeFn = deps?.fsWriteFileSync ?? fs.writeFileSync
+  const rmFn = deps?.fsRmSync ?? fs.rmSync
+  const probePath = path.join(trimmed, `.write-probe-${process.pid}-${Date.now()}`)
+  try {
+    writeFn(probePath, '')
+    try {
+      rmFn(probePath, { force: true })
+    } catch {
+      // Ignore cleanup error for probe file if write succeeded
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 export interface ResolvePortableUserDataOptions {
   isPackaged: boolean
   platform: NodeJS.Platform

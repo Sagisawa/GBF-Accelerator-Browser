@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
@@ -6,17 +9,23 @@ vi.mock('electron', () => ({
     isPackaged: false,
   },
   BrowserWindow: class {},
+  clipboard: {
+    writeText: vi.fn(),
+  },
   dialog: {
     showMessageBox: vi.fn(async () => ({ response: 1 })),
   },
   shell: {
     openExternal: vi.fn(async () => {}),
+    openPath: vi.fn(async () => ''),
+    showItemInFolder: vi.fn(),
   },
 }))
 
 import {
   compareSemver,
   detectCanAutoInstall,
+  detectUpdateInstallMode,
   normalizeReleaseNotes,
   UpdaterManager,
   type AutoUpdaterLike,
@@ -326,5 +335,364 @@ describe('UpdaterManager lifecycle & user choices', () => {
     expect(mgr.getState().phase).toBe('available')
     expect(mgr.getState().dismissed).toBe(false)
     mgr.dispose()
+  })
+
+  it('detects installMode across nsis, writable portable, read-only portable, and macOS', () => {
+    expect(
+      detectUpdateInstallMode({
+        isPackaged: true,
+        platform: 'win32',
+        resourcesPath: 'C:\\App\\resources',
+        execPath: 'C:\\App\\GBF.exe',
+        fsExistsSync: (p) => p.endsWith('app-update.yml'),
+        fsReaddirSync: () => ['GBF.exe', 'Uninstall GBF.exe'],
+      }),
+    ).toBe('nsis')
+
+    expect(
+      detectUpdateInstallMode({
+        isPackaged: true,
+        platform: 'win32',
+        resourcesPath: 'C:\\Portable\\resources',
+        execPath: 'C:\\Portable\\GBF.exe',
+        fsExistsSync: () => false,
+        fsReaddirSync: () => ['GBF.exe'],
+        isDirWritableFn: () => true,
+      }),
+    ).toBe('portable')
+
+    expect(
+      detectUpdateInstallMode({
+        isPackaged: true,
+        platform: 'win32',
+        resourcesPath: 'C:\\Program Files\\GBF\\resources',
+        execPath: 'C:\\Program Files\\GBF\\GBF.exe',
+        fsExistsSync: () => false,
+        fsReaddirSync: () => ['GBF.exe'],
+        isDirWritableFn: () => false,
+      }),
+    ).toBe('download-only')
+
+    expect(
+      detectUpdateInstallMode({
+        isPackaged: true,
+        platform: 'darwin',
+        execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+      }),
+    ).toBe('download-only')
+  })
+
+  it('supports in-app portable zip download, staging, and data-preserving swapper launch', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-portable-e2e-'))
+    try {
+      const zipPayload = Buffer.from('portable-zip-bytes')
+      const callOrder: string[] = []
+      const swapCalls: Array<{ pid: number; targetDir: string; exeName: string }> = []
+
+      const mgr = new UpdaterManager({
+        currentVersion: '1.0.0',
+        isPackaged: true,
+        platform: 'win32',
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        userDataPath: path.join(tempDir, 'data'),
+        fsExistsSync: (p) => fs.existsSync(p),
+        fsReaddirSync: () => ['GBF Accelerator Browser.exe'],
+        isDirWritableFn: () => true,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'handled',
+        onBeforeInstallShutdown: async () => {
+          callOrder.push('shutdown')
+        },
+        onAfterDetachedLaunch: () => {
+          callOrder.push('exit')
+        },
+        stagePortableZipFn: async ({ stagingDir, expectedExeName }) => {
+          callOrder.push('stage')
+          return {
+            unpackedRootDir: path.join(stagingDir, 'unpacked'),
+            exeName: expectedExeName,
+          }
+        },
+        launchPortableSwapperFn: (opts) => {
+          callOrder.push('swap')
+          swapCalls.push({ pid: opts.pid, targetDir: opts.targetDir, exeName: opts.exeName })
+          return 'mock.cmd'
+        },
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v1.2.0',
+                body: 'Portable notes',
+                assets: [
+                  {
+                    name: 'GBF-Accelerator-Browser-1.2.0-win.zip',
+                    browser_download_url:
+                      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-win.zip',
+                    size: zipPayload.byteLength,
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          return new Response(zipPayload, { status: 200 })
+        }) as typeof fetch,
+      })
+
+      const avail = await mgr.checkForUpdates({ manual: true })
+      expect(avail.phase).toBe('available')
+      expect(avail.installMode).toBe('portable')
+      expect(avail.selectedAsset?.name).toBe('GBF-Accelerator-Browser-1.2.0-win.zip')
+
+      const dl = await mgr.downloadUpdate()
+      expect(dl.phase).toBe('downloaded')
+      expect(dl.canOpenDownloadedFile).toBe(false)
+
+      const installRes = await mgr.installUpdate()
+      expect(installRes.ok).toBe(true)
+      expect(callOrder).toEqual(['stage', 'shutdown', 'swap', 'exit'])
+      expect(swapCalls[0]?.exeName).toBe('GBF Accelerator Browser.exe')
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('selects macOS .dmg, copies direct URL, downloads, and opens package', async () => {
+    const downloadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-dl-'))
+    try {
+      const dmgBytes = Buffer.from('dmg-binary-data')
+      const openedPaths: string[] = []
+      const revealedPaths: string[] = []
+      const copiedTexts: string[] = []
+
+      const mgr = new UpdaterManager({
+        currentVersion: '1.0.0',
+        isPackaged: true,
+        platform: 'darwin',
+        arch: 'arm64',
+        execPath: '/Applications/GBF Accelerator Browser.app/Contents/MacOS/GBF Accelerator Browser',
+        downloadsPath: downloadsDir,
+        fsExistsSync: (p) => fs.existsSync(p),
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'handled',
+        openPathFn: async (p) => {
+          openedPaths.push(p)
+          return ''
+        },
+        showItemInFolderFn: (p) => {
+          revealedPaths.push(p)
+        },
+        copyTextFn: (text) => {
+          copiedTexts.push(text)
+        },
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v1.3.0',
+                assets: [
+                  {
+                    name: 'GBF-Accelerator-Browser-1.3.0-universal.dmg',
+                    browser_download_url:
+                      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.3.0/GBF-Accelerator-Browser-1.3.0-universal.dmg',
+                    size: dmgBytes.byteLength,
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          return new Response(dmgBytes, { status: 200 })
+        }) as typeof fetch,
+      })
+
+      const avail = await mgr.checkForUpdates({ manual: true })
+      expect(avail.installMode).toBe('download-only')
+      expect(avail.platform).toBe('darwin')
+      expect(avail.selectedAsset?.kind).toBe('mac-dmg')
+
+      const copyRes = mgr.copyAssetDownloadUrl()
+      expect(copyRes.ok).toBe(true)
+      expect(copiedTexts[0]).toBe(
+        'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.3.0/GBF-Accelerator-Browser-1.3.0-universal.dmg',
+      )
+
+      const dl = await mgr.downloadUpdate()
+      expect(dl.phase).toBe('downloaded')
+      expect(dl.canOpenDownloadedFile).toBe(true)
+      expect(dl.downloadedFilePath).toBe(
+        path.join(downloadsDir, 'GBF-Accelerator-Browser-1.3.0-universal.dmg'),
+      )
+
+      expect(mgr.revealDownloadedFile().ok).toBe(true)
+      expect(revealedPaths).toEqual([dl.downloadedFilePath])
+
+      const installRes = await mgr.installUpdate()
+      expect(installRes.ok).toBe(true)
+      expect(openedPaths).toEqual([dl.downloadedFilePath])
+      mgr.dispose()
+    } finally {
+      fs.rmSync(downloadsDir, { recursive: true, force: true })
+    }
+  })
+
+  it('aborts an in-flight streamed download and resets phase cleanly to available', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-cancel-'))
+    try {
+      let notifyDownloadFetch!: () => void
+      const downloadFetchStarted = new Promise<void>((resolve) => {
+        notifyDownloadFetch = resolve
+      })
+
+      const mgr = new UpdaterManager({
+        currentVersion: '1.0.0',
+        isPackaged: true,
+        platform: 'darwin',
+        execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+        downloadsPath: dir,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'en',
+        showPromptDialogFn: async () => 'handled',
+        fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v2.0.0',
+                assets: [
+                  {
+                    name: 'GBF-Accelerator-Browser-2.0.0-universal.dmg',
+                    browser_download_url:
+                      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v2.0.0/GBF-Accelerator-Browser-2.0.0-universal.dmg',
+                    size: 1000,
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          notifyDownloadFetch()
+          if (init?.signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError')
+          }
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            })
+          })
+        }) as typeof fetch,
+      })
+
+      await mgr.checkForUpdates({ manual: true })
+      const downloadPromise = mgr.downloadUpdate()
+      await downloadFetchStarted
+      const canceled = mgr.cancelDownload()
+      expect(canceled.phase).toBe('available')
+      const finalState = await downloadPromise
+      expect(finalState.phase).toBe('available')
+      expect(finalState.error).toBeNull()
+      mgr.dispose()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not let a canceled mid-stream download overwrite state when restarted immediately', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-cancel-restart-'))
+    try {
+      const payload = Buffer.from('complete-dmg-payload')
+      let downloadCall = 0
+      let notifyFirstChunk!: () => void
+      const firstChunkDelivered = new Promise<void>((resolve) => {
+        notifyFirstChunk = resolve
+      })
+
+      const mgr = new UpdaterManager({
+        currentVersion: '1.0.0',
+        isPackaged: true,
+        platform: 'darwin',
+        execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+        downloadsPath: dir,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'en',
+        showPromptDialogFn: async () => 'handled',
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v2.0.0',
+                assets: [
+                  {
+                    name: 'GBF-Accelerator-Browser-2.0.0-universal.dmg',
+                    browser_download_url:
+                      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v2.0.0/GBF-Accelerator-Browser-2.0.0-universal.dmg',
+                    size: payload.byteLength,
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+
+          downloadCall += 1
+          if (downloadCall === 1) {
+            let pulled = 0
+            const stalledStream = new ReadableStream<Uint8Array>({
+              pull(ctrl) {
+                pulled += 1
+                if (pulled === 1) {
+                  ctrl.enqueue(new Uint8Array([1, 2]))
+                  notifyFirstChunk()
+                  return
+                }
+                return new Promise<void>(() => {})
+              },
+            })
+            return new Response(stalledStream, {
+              status: 200,
+              headers: { 'content-length': String(payload.byteLength) },
+            })
+          }
+
+          return new Response(payload, {
+            status: 200,
+            headers: { 'content-length': String(payload.byteLength) },
+          })
+        }) as typeof fetch,
+      })
+
+      await mgr.checkForUpdates({ manual: true })
+
+      const firstDownload = mgr.downloadUpdate()
+      await firstChunkDelivered
+
+      const canceled = mgr.cancelDownload()
+      expect(canceled.phase).toBe('available')
+
+      const secondDownload = mgr.downloadUpdate()
+      const [, secondResult] = await Promise.all([firstDownload, secondDownload])
+
+      expect(secondResult.phase).toBe('downloaded')
+      expect(mgr.getState().phase).toBe('downloaded')
+      expect(fs.readFileSync(secondResult.downloadedFilePath!)).toEqual(payload)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

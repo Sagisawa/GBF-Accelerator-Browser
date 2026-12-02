@@ -4,9 +4,15 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Copy,
   Download,
   ExternalLink,
+  FolderOpen,
+  Package,
+  PackageOpen,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -19,13 +25,19 @@ import {
   type AppLanguage,
   type AppTheme,
   type UpdateDialogAction,
+  type UpdateDialogActionPayload,
   type UpdateDialogSnapshot,
 } from '@shared/types'
+import {
+  canDownloadInApp,
+  formatAssetKindBadge,
+  isDownloadCancellable,
+  resolveAvailableHintKey,
+} from '../utils/updateUi'
 import ReleaseNotesView from '../components/ReleaseNotesView.vue'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
-import { applyDomTheme, applyDomThemeWithTransition } from '../utils/theme'
 
 const snapshot = ref<UpdateDialogSnapshot>({
   state: {
@@ -36,6 +48,13 @@ const snapshot = ref<UpdateDialogSnapshot>({
     releaseNotes: null,
     progress: null,
     canAutoInstall: false,
+    installMode: 'none',
+    selectedAsset: null,
+    availableAssets: [],
+    platform: 'win32',
+    downloadedFilePath: null,
+    canOpenDownloadedFile: false,
+    stageNote: null,
     isPackaged: true,
     dismissed: false,
     lastCheckedAt: null,
@@ -48,18 +67,15 @@ const snapshot = ref<UpdateDialogSnapshot>({
 const actionPending = ref(false)
 const installing = ref(false)
 const localError = ref<string | null>(null)
+const linksOpen = ref(false)
+const copiedAssetUrl = ref<string | null>(null)
 
 let unsubSnapshot: (() => void) | null = null
-let hasInitializedAppearance = false
+let copiedResetTimer: ReturnType<typeof setTimeout> | null = null
 
 function applyDocumentAppearance(theme: AppTheme, language: AppLanguage): void {
   const root = document.documentElement
-  if (hasInitializedAppearance) {
-    applyDomThemeWithTransition(theme)
-  } else {
-    hasInitializedAppearance = true
-    applyDomTheme(theme)
-  }
+  root.classList.toggle('dark', theme === 'dark')
   root.lang = language === 'zh' ? 'zh-CN' : language
 }
 
@@ -78,23 +94,26 @@ function t(key: string, params?: Record<string, string | number>): string {
   return translate(snapshot.value.language, key, params)
 }
 
-const phase = computed(() => snapshot.value.state.phase)
+const state = computed(() => snapshot.value.state)
+const phase = computed(() => state.value.phase)
 const nextVersion = computed(
-  () => snapshot.value.state.availableVersion ?? snapshot.value.state.currentVersion,
+  () => state.value.availableVersion ?? state.value.currentVersion,
 )
 const formattedDate = computed(() =>
-  formatReleaseDate(snapshot.value.state.releaseDate, snapshot.value.language),
+  formatReleaseDate(state.value.releaseDate, snapshot.value.language),
 )
+const isMac = computed(() => state.value.platform === 'darwin')
+const hasDirectAssets = computed(() => state.value.availableAssets.length > 0)
 
 const progressPercent = computed(() =>
-  Math.max(0, Math.min(100, Math.round(snapshot.value.state.progress?.percent ?? 0))),
+  Math.max(0, Math.min(100, Math.round(state.value.progress?.percent ?? 0))),
 )
 const transferredLabel = computed(() =>
-  formatByteSize(snapshot.value.state.progress?.transferred ?? 0),
+  formatByteSize(state.value.progress?.transferred ?? 0),
 )
-const totalLabel = computed(() => formatByteSize(snapshot.value.state.progress?.total ?? 0))
+const totalLabel = computed(() => formatByteSize(state.value.progress?.total ?? 0))
 const speedLabel = computed(() =>
-  formatByteSize(snapshot.value.state.progress?.bytesPerSecond ?? 0),
+  formatByteSize(state.value.progress?.bytesPerSecond ?? 0),
 )
 
 const headline = computed(() => {
@@ -102,7 +121,9 @@ const headline = computed(() => {
     case 'downloading':
       return t('settings.update.badgeDownloading')
     case 'downloaded':
-      return t('settings.update.badgeReady')
+      return state.value.installMode === 'download-only'
+        ? t('settings.update.badgeReadyOpen')
+        : t('settings.update.badgeReady')
     case 'error':
       return t('settings.update.title')
     default:
@@ -134,21 +155,56 @@ const heroRingClass = computed(() => {
   }
 })
 
-const errorMessage = computed(
-  () => localError.value || snapshot.value.state.error || t('common.unknownError'),
+const downloadedTitleText = computed(() => {
+  if (state.value.installMode === 'portable') {
+    return t('settings.update.statusDownloadedPortable', { version: nextVersion.value })
+  }
+  if (state.value.installMode === 'download-only') {
+    return t('settings.update.statusDownloadedPackage', { version: nextVersion.value })
+  }
+  return t('settings.update.statusDownloaded', { version: nextVersion.value })
+})
+
+const downloadedHintText = computed(() => {
+  if (state.value.installMode === 'portable') {
+    return t('settings.update.dialogReadyPortableHint')
+  }
+  if (state.value.installMode === 'download-only') {
+    return t('settings.update.dialogReadyPackageHint')
+  }
+  return t('settings.update.dialogReadyHint')
+})
+
+const revealBtnLabel = computed(() =>
+  isMac.value
+    ? t('settings.update.revealInFinderBtn')
+    : t('settings.update.revealInFolderBtn'),
 )
 
-async function trigger(action: UpdateDialogAction): Promise<void> {
-  if (actionPending.value) return
+const errorMessage = computed(
+  () => localError.value || state.value.error || t('common.unknownError'),
+)
+
+const canDownloadNow = computed(() => canDownloadInApp(state.value))
+const canCancelNow = computed(() => isDownloadCancellable(state.value))
+
+async function trigger(
+  action: UpdateDialogAction,
+  payload?: UpdateDialogActionPayload,
+): Promise<void> {
+  const isInterruptAction = action === 'close' || action === 'cancel-download'
+  if (!isInterruptAction && actionPending.value) return
   if (installing.value && !(action === 'close' && localError.value)) return
   if (!window.updateDialog) return
-  actionPending.value = true
+  if (!isInterruptAction) {
+    actionPending.value = true
+  }
   if (action === 'install') {
     installing.value = true
     localError.value = null
   }
   try {
-    const res = await window.updateDialog.performAction(action)
+    const res = await window.updateDialog.performAction(action, payload)
     if (!res.ok) {
       installing.value = false
       if (res.error) {
@@ -159,8 +215,22 @@ async function trigger(action: UpdateDialogAction): Promise<void> {
     installing.value = false
     localError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    actionPending.value = false
+    if (!isInterruptAction) {
+      actionPending.value = false
+    }
   }
+}
+
+async function copyAssetUrl(assetUrl: string): Promise<void> {
+  await trigger('copy-asset-url', { assetUrl })
+  copiedAssetUrl.value = assetUrl
+  if (copiedResetTimer) {
+    clearTimeout(copiedResetTimer)
+  }
+  copiedResetTimer = setTimeout(() => {
+    copiedAssetUrl.value = null
+    copiedResetTimer = null
+  }, 1600)
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -185,6 +255,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  if (copiedResetTimer) {
+    clearTimeout(copiedResetTimer)
+    copiedResetTimer = null
+  }
   unsubSnapshot?.()
   unsubSnapshot = null
 })
@@ -215,16 +289,14 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- Main Content -->
-    <main class="flex-1 min-h-0 flex flex-col gap-3 px-4 pt-3.5 pb-3 overflow-hidden">
+    <main class="flex-1 min-h-0 flex flex-col gap-2.5 px-4 pt-3.5 pb-3 overflow-hidden">
       <!-- Hero Summary -->
       <section class="flex items-start gap-3.5 shrink-0">
         <div
           class="w-[46px] h-[46px] rounded-2xl frosted-card flex items-center justify-center shrink-0 p-1.5 border"
           :class="heroRingClass"
         >
-          <BrandLogo
-            class="w-full h-full drop-shadow-[0_3px_10px_rgba(251,114,153,0.35)] dark:drop-shadow-[0_3px_10px_rgba(56,189,248,0.35)]"
-          />
+          <BrandLogo class="w-full h-full drop-shadow-[0_3px_10px_rgba(251,114,153,0.35)]" />
         </div>
 
         <div class="min-w-0 flex-1">
@@ -236,13 +308,13 @@ onBeforeUnmount(() => {
           </p>
 
           <div
-            v-if="snapshot.state.availableVersion"
+            v-if="state.availableVersion"
             class="mt-2 flex items-center gap-1.5 flex-wrap text-[11px] tnum"
           >
             <span
               class="px-2 py-0.5 rounded-full font-mono bg-surface-active border border-hairline text-label-tertiary"
             >
-              v{{ snapshot.state.currentVersion }}
+              v{{ state.currentVersion }}
             </span>
             <ArrowRight class="w-3 h-3 text-label-tertiary shrink-0" />
             <span
@@ -253,7 +325,7 @@ onBeforeUnmount(() => {
                   : 'bg-sys-blueBg text-sys-blue border-sky-500/25'
               "
             >
-              v{{ snapshot.state.availableVersion }}
+              v{{ state.availableVersion }}
             </span>
             <span
               v-if="formattedDate"
@@ -275,13 +347,15 @@ onBeforeUnmount(() => {
         <div class="flex items-center justify-between gap-2 text-[12px] tnum">
           <span class="font-semibold">
             {{
-              t('settings.update.statusDownloading', {
-                version: nextVersion,
-                percent: progressPercent,
-              })
+              state.stageNote === 'extracting'
+                ? t('settings.update.statusExtracting', { version: nextVersion })
+                : t('settings.update.statusDownloading', {
+                    version: nextVersion,
+                    percent: progressPercent,
+                  })
             }}
           </span>
-          <span class="font-mono text-[11px] opacity-90">
+          <span v-if="state.stageNote !== 'extracting'" class="font-mono text-[11px] opacity-90">
             {{ speedLabel }}/s
           </span>
         </div>
@@ -289,6 +363,7 @@ onBeforeUnmount(() => {
         <div class="w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
           <div
             class="h-full bg-sky-500 rounded-full transition-[width] duration-200 ease-out"
+            :class="state.stageNote === 'extracting' ? 'animate-pulse' : ''"
             :style="{ width: `${progressPercent}%` }"
           />
         </div>
@@ -296,7 +371,7 @@ onBeforeUnmount(() => {
         <div class="flex items-center justify-between gap-2 text-[11px] opacity-85 tnum">
           <span>{{ t('settings.update.dialogBackgroundHint') }}</span>
           <span
-            v-if="(snapshot.state.progress?.total ?? 0) > 0"
+            v-if="(state.progress?.total ?? 0) > 0"
             class="font-mono shrink-0 whitespace-nowrap"
           >
             {{ transferredLabel }} / {{ totalLabel }}
@@ -310,12 +385,19 @@ onBeforeUnmount(() => {
         class="shrink-0 flex items-start gap-2 px-3 py-2.5 text-[12px]"
       >
         <CheckCircle2 class="w-4 h-4 shrink-0 mt-0.5" />
-        <div class="min-w-0 leading-snug">
+        <div class="min-w-0 flex-1 leading-snug">
           <div class="font-semibold">
-            {{ t('settings.update.statusDownloaded', { version: nextVersion }) }}
+            {{ downloadedTitleText }}
           </div>
           <div class="text-[11px] opacity-85 mt-0.5">
-            {{ t('settings.update.dialogReadyHint') }}
+            {{ downloadedHintText }}
+          </div>
+          <div
+            v-if="state.installMode === 'download-only' && state.downloadedFilePath"
+            class="mt-1 text-[10.5px] font-mono opacity-80 truncate"
+            :title="state.downloadedFilePath"
+          >
+            {{ t('settings.update.savedToLabel', { path: state.downloadedFilePath }) }}
           </div>
         </div>
       </UiInsetPanel>
@@ -331,22 +413,117 @@ onBeforeUnmount(() => {
         </div>
       </UiInsetPanel>
 
-      <UiInsetPanel
-        v-else-if="phase === 'available' && !snapshot.state.canAutoInstall"
-        tone="neutral"
-        class="shrink-0 px-3 py-2 text-[11.5px] text-label-secondary leading-snug"
+      <!-- Package Info & Collapsible Direct Links -->
+      <section
+        v-if="phase === 'available' || phase === 'error'"
+        class="shrink-0 inset-panel rounded-xl px-3 py-2 flex flex-col gap-1.5"
       >
-        {{
-          snapshot.state.isPackaged
-            ? t('settings.update.portableHint')
-            : t('settings.update.devModeHint')
-        }}
-      </UiInsetPanel>
+        <div class="flex items-center justify-between gap-2 min-w-0">
+          <div class="flex items-center gap-1.5 min-w-0 flex-1">
+            <Package class="w-3.5 h-3.5 text-sys-blue shrink-0" />
+            <span
+              v-if="state.selectedAsset"
+              class="font-mono text-[11px] font-medium text-label-primary truncate"
+              :title="state.selectedAsset.name"
+            >
+              {{ state.selectedAsset.name }}
+            </span>
+            <span v-else class="text-[11px] text-label-secondary truncate">
+              {{ t(resolveAvailableHintKey(state)) }}
+            </span>
+            <span
+              v-if="state.selectedAsset && state.selectedAsset.size > 0"
+              class="text-[10.5px] text-label-tertiary font-mono tnum shrink-0"
+            >
+              {{ formatByteSize(state.selectedAsset.size) }}
+            </span>
+          </div>
+
+          <button
+            v-if="hasDirectAssets"
+            type="button"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-hairline bg-surface-active text-label-secondary hover:text-label-primary transition-colors cursor-pointer select-none shrink-0"
+            @click="linksOpen = !linksOpen"
+          >
+            <span>{{ t('settings.update.downloadOptionsToggle') }}</span>
+            <ChevronDown
+              class="w-3 h-3 transition-transform duration-200"
+              :class="linksOpen ? 'rotate-180' : ''"
+            />
+          </button>
+        </div>
+
+        <p
+          v-if="state.selectedAsset"
+          class="m-0 text-[11px] text-label-tertiary leading-snug"
+        >
+          {{ t(resolveAvailableHintKey(state)) }}
+        </p>
+
+        <div
+          v-if="linksOpen && hasDirectAssets"
+          class="pt-2 mt-0.5 hairline-t flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5"
+        >
+          <div class="text-[10.5px] font-semibold text-label-tertiary">
+            {{ t('settings.update.allAssetsTitle') }}
+          </div>
+          <div
+            v-for="asset in state.availableAssets"
+            :key="asset.name"
+            class="rounded-lg px-2 py-1 bg-surface-active border border-hairline flex items-center justify-between gap-2"
+          >
+            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+              <span class="code-chip text-[10px] font-bold shrink-0">
+                {{ formatAssetKindBadge(asset.kind) }}
+              </span>
+              <span
+                class="font-mono text-[11px] text-label-primary truncate"
+                :title="asset.name"
+              >
+                {{ asset.name }}
+              </span>
+              <span
+                v-if="asset.size > 0"
+                class="text-[10px] text-label-tertiary font-mono tnum shrink-0"
+              >
+                {{ formatByteSize(asset.size) }}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="w-6 h-6 rounded-md ui-control flex items-center justify-center cursor-pointer active:scale-95"
+                :title="
+                  copiedAssetUrl === asset.url
+                    ? t('settings.update.copiedLinkBtn')
+                    : t('settings.update.copyLinkBtn')
+                "
+                @click="copyAssetUrl(asset.url)"
+              >
+                <Check
+                  v-if="copiedAssetUrl === asset.url"
+                  class="w-3 h-3 text-sys-green"
+                />
+                <Copy v-else class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                class="w-6 h-6 rounded-md ui-control flex items-center justify-center cursor-pointer active:scale-95"
+                :title="t('settings.update.browserDownloadBtn')"
+                @click="trigger('open-asset-url', { assetUrl: asset.url })"
+              >
+                <ExternalLink class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <UiInsetPanel
         v-if="localError && phase !== 'error'"
         tone="rose"
-        class="shrink-0 flex items-start gap-2 px-3 py-2.5 text-[12px]"
+        class="shrink-0 flex items-start gap-2 px-3 py-2 text-[12px]"
       >
         <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
         <div class="min-w-0 break-words leading-snug">
@@ -372,7 +549,7 @@ onBeforeUnmount(() => {
 
         <div class="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 select-text">
           <ReleaseNotesView
-            :notes="snapshot.state.releaseNotes"
+            :notes="state.releaseNotes"
             :empty-text="t('settings.update.dialogNotesEmpty')"
           />
         </div>
@@ -400,7 +577,7 @@ onBeforeUnmount(() => {
             {{ t('settings.update.notNowBtn') }}
           </UiButton>
           <UiButton
-            v-if="snapshot.state.canAutoInstall"
+            v-if="canDownloadNow"
             size="sm"
             variant="primary"
             :loading="actionPending"
@@ -426,33 +603,72 @@ onBeforeUnmount(() => {
         <span class="text-[11px] text-label-tertiary tnum">
           {{ progressPercent }}%
         </span>
-        <UiButton size="sm" variant="desktop" @click="trigger('close')">
-          {{ t('settings.update.dialogBackgroundBtn') }}
-        </UiButton>
+        <div class="flex items-center gap-2">
+          <UiButton
+            v-if="canCancelNow && state.stageNote !== 'extracting'"
+            size="sm"
+            variant="ghost"
+            @click="trigger('cancel-download')"
+          >
+            {{ t('settings.update.cancelDownloadBtn') }}
+          </UiButton>
+          <UiButton size="sm" variant="desktop" @click="trigger('close')">
+            {{ t('settings.update.dialogBackgroundBtn') }}
+          </UiButton>
+        </div>
       </template>
 
       <template v-else-if="phase === 'downloaded'">
-        <UiButton
-          size="sm"
-          variant="desktop"
-          :disabled="installing"
-          @click="trigger('close')"
-        >
-          {{ t('settings.update.dialogLaterBtn') }}
-        </UiButton>
-        <UiButton
-          size="sm"
-          variant="success"
-          :loading="installing"
-          @click="trigger('install')"
-        >
-          <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
-          {{
-            installing
-              ? t('settings.update.dialogInstallingBtn')
-              : t('settings.update.installNowBtn')
-          }}
-        </UiButton>
+        <template v-if="state.installMode === 'download-only'">
+          <UiButton size="sm" variant="ghost" @click="trigger('close')">
+            {{ t('settings.update.dialogCloseDownloadedBtn') }}
+          </UiButton>
+          <div class="flex items-center gap-2">
+            <UiButton
+              size="sm"
+              variant="desktop"
+              :disabled="actionPending"
+              @click="trigger('reveal-downloaded')"
+            >
+              <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+              {{ revealBtnLabel }}
+            </UiButton>
+            <UiButton
+              size="sm"
+              variant="success"
+              :loading="actionPending"
+              @click="trigger('open-downloaded')"
+            >
+              <template #icon><PackageOpen class="w-3.5 h-3.5" /></template>
+              {{ t('settings.update.openPackageBtn') }}
+            </UiButton>
+          </div>
+        </template>
+        <template v-else>
+          <UiButton
+            size="sm"
+            variant="desktop"
+            :disabled="installing"
+            @click="trigger('close')"
+          >
+            {{ t('settings.update.dialogLaterBtn') }}
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="success"
+            :loading="installing"
+            @click="trigger('install')"
+          >
+            <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
+            {{
+              installing
+                ? t('settings.update.dialogInstallingBtn')
+                : state.installMode === 'portable'
+                  ? t('settings.update.restartAndUpdateBtn')
+                  : t('settings.update.installNowBtn')
+            }}
+          </UiButton>
+        </template>
       </template>
 
       <template v-else-if="phase === 'error'">

@@ -304,7 +304,7 @@ export const useShellStore = defineStore('shell', () => {
     version: '1.0.2',
     repoSlug: APP_REPO_SLUG,
     repoUrl: APP_REPO_URL,
-    platform: resolveInitialPlatform(),
+    platform: resolveInitialPlatform() ?? 'win32',
   })
 
   const appSettings = ref<AppSettings>({
@@ -323,6 +323,13 @@ export const useShellStore = defineStore('shell', () => {
     releaseNotes: null,
     progress: null,
     canAutoInstall: false,
+    installMode: 'none',
+    selectedAsset: null,
+    availableAssets: [],
+    platform: resolveInitialPlatform() ?? 'win32',
+    downloadedFilePath: null,
+    canOpenDownloadedFile: false,
+    stageNote: null,
     isPackaged: false,
     dismissed: false,
     lastCheckedAt: null,
@@ -1300,8 +1307,32 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function cancelUpdateDownload(): Promise<UpdateStatusState> {
+    const next = await window.gbfShell.cancelUpdateDownload()
+    updateState.value = next
+    return next
+  }
+
   async function installUpdate(): Promise<{ ok: boolean; error?: string }> {
     return window.gbfShell.installUpdate()
+  }
+
+  async function openDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.openDownloadedUpdate()
+  }
+
+  async function revealDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.revealDownloadedUpdate()
+  }
+
+  async function copyUpdateDownloadUrl(
+    assetUrl?: string,
+  ): Promise<{ ok: boolean; url?: string; error?: string }> {
+    return window.gbfShell.copyUpdateDownloadUrl(assetUrl)
+  }
+
+  async function openUpdateAssetUrl(assetUrl?: string): Promise<{ ok: boolean; error?: string }> {
+    return window.gbfShell.openUpdateAssetUrl(assetUrl)
   }
 
   async function dismissUpdate(): Promise<UpdateStatusState> {
@@ -1765,7 +1796,12 @@ export const useShellStore = defineStore('shell', () => {
     setTarouToolbarButtonEnabled,
     checkForUpdates,
     downloadUpdate,
+    cancelUpdateDownload,
     installUpdate,
+    openDownloadedUpdate,
+    revealDownloadedUpdate,
+    copyUpdateDownloadUrl,
+    openUpdateAssetUrl,
     dismissUpdate,
     skipUpdateVersion,
     openUpdateDownloadPage,

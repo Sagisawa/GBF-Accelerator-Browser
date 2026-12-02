@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BaseWindow, BrowserWindow, dialog, type WebContents } from 'electron'
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, net, shell, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { DiagnosticsEnvironment } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
@@ -840,6 +840,13 @@ async function bootstrap(): Promise<void> {
               releaseNotes: null,
               progress: null,
               canAutoInstall: false,
+              installMode: 'none',
+              selectedAsset: null,
+              availableAssets: [],
+              platform: process.platform,
+              downloadedFilePath: null,
+              canOpenDownloadedFile: false,
+              stageNote: null,
               isPackaged: app.isPackaged,
               dismissed: false,
               lastCheckedAt: null,
@@ -849,19 +856,22 @@ async function bootstrap(): Promise<void> {
         language: settings?.language ?? 'zh',
       }
     },
-    onAction: async (action) => {
+    onAction: async (action, payload) => {
       if (!updaterManager) {
         return { ok: false, error: 'UpdaterManager unavailable' }
       }
       const state = updaterManager.getState()
       switch (action) {
         case 'download': {
-          if (state.canAutoInstall) {
-            await updaterManager.downloadUpdate()
+          if (state.canAutoInstall || state.selectedAsset) {
+            void updaterManager.downloadUpdate().catch(() => {})
             return { ok: true }
           }
           return updaterManager.openDownloadPage()
         }
+        case 'cancel-download':
+          updaterManager.cancelDownload()
+          return { ok: true }
         case 'open-page':
           return updaterManager.openDownloadPage()
         case 'not-now':
@@ -872,11 +882,21 @@ async function bootstrap(): Promise<void> {
           return { ok: true }
         case 'install':
           return updaterManager.installUpdate()
+        case 'open-downloaded':
+          return updaterManager.openDownloadedFile()
+        case 'reveal-downloaded':
+          return updaterManager.revealDownloadedFile()
+        case 'copy-asset-url': {
+          const res = updaterManager.copyAssetDownloadUrl(payload?.assetUrl)
+          return { ok: res.ok, error: res.error }
+        }
+        case 'open-asset-url':
+          return updaterManager.openAssetDownloadUrl(payload?.assetUrl)
         case 'retry': {
-          if (state.availableVersion && state.canAutoInstall) {
-            await updaterManager.downloadUpdate()
+          if (state.availableVersion && (state.canAutoInstall || state.selectedAsset)) {
+            void updaterManager.downloadUpdate().catch(() => {})
           } else {
-            await updaterManager.checkForUpdates({ manual: true })
+            void updaterManager.checkForUpdates({ manual: true }).catch(() => {})
           }
           return { ok: true }
         }
@@ -894,6 +914,8 @@ async function bootstrap(): Promise<void> {
     isPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     execPath: process.execPath,
+    downloadsPath: app.getPath('downloads'),
+    userDataPath: userDataDir,
     getAutoCheckUpdates: () => appSettingsManager?.getSettings().autoCheckUpdates ?? true,
     getIgnoredVersion: () => appSettingsManager?.getSettings().ignoredUpdateVersion ?? null,
     setIgnoredVersion: (version) => {
@@ -901,6 +923,10 @@ async function bootstrap(): Promise<void> {
     },
     getLanguage,
     getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    fetchFn: net.fetch as unknown as typeof fetch,
+    copyTextFn: (text) => clipboard.writeText(text),
+    openPathFn: (targetPath) => shell.openPath(targetPath),
+    showItemInFolderFn: (targetPath) => shell.showItemInFolder(targetPath),
     showPromptDialogFn: () =>
       updateDialogWindow ? updateDialogWindow.prompt() : Promise.resolve('not-now'),
     onStateChanged: (state) => {
@@ -921,6 +947,9 @@ async function bootstrap(): Promise<void> {
         }
       }, 5000)
       fallbackQuitTimer.unref?.()
+    },
+    onAfterDetachedLaunch: () => {
+      app.exit(0)
     },
   })
 
