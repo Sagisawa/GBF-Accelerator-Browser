@@ -1712,11 +1712,6 @@ describe('WindowManager stable game width anti-reload guard', () => {
     expect(wm.getGameClipScreenBounds()?.y).toBe(34)
     expect(gv.bounds.width).toBe(widthBefore)
 
-    wm.setAutoFitZoomForHeight(true)
-    win.bounds.height = 590
-    mainWindow.emit('resize')
-    expect(wm.getLayoutState().gameZoomFactor).toBeLessThan(1)
-
     wm.dispose()
   })
 

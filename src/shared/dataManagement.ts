@@ -81,7 +81,6 @@ export interface BrowserConfigBundle {
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
-    autoFitZoomForHeight?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode
   }
   bookmarks: BookmarkExportPayload

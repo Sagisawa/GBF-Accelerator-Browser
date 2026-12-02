@@ -272,8 +272,6 @@ export const PROFILE_PRESET_COLORS: readonly string[] = [
   '#f97316',
 ]
 
-export type WorkspacePresetId = 'standard' | 'dualBox' | 'mainPlusTarou'
-
 export interface ProfileInfo {
   id: string
   name: string
@@ -357,8 +355,6 @@ export interface AppSettings {
   overlayPersistentWhenUnfocused: boolean
   /** Paste a validated raid ID when clicking the empty input on the raid ID page. */
   raidIdAutoPasteEnabled: boolean
-  /** Automatically scale gameZoomFactor down when available window height is tight (opt-in). */
-  autoFitZoomForHeight: boolean
   /** Where the functional tool panel lives: separate dockable window or inline right pane. */
   toolPanelAttachment: ToolPanelAttachmentMode
 }
@@ -385,7 +381,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   tarouToolbarButtonEnabled: false,
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
-  autoFitZoomForHeight: false,
   toolPanelAttachment: 'detached',
 }
 

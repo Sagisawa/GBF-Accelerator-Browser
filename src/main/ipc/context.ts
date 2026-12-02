@@ -4,7 +4,6 @@ import type {
   DockState,
   ProfileActionResult,
   SetProfileDockModeInput,
-  WorkspacePresetId,
 } from '@shared/types'
 import type { AppSettingsManager } from '../appSettingsManager'
 import type { BookmarkManager } from '../bookmarkManager'
@@ -40,10 +39,6 @@ export interface RuntimeCoordinator {
     profileId: string,
     senderRuntime: ProfileRuntime | null,
   ) => Promise<ProfileActionResult>
-  applyWorkspacePreset?: (
-    preset: WorkspacePresetId,
-    senderRuntime: ProfileRuntime | null,
-  ) => Promise<DockState>
 }
 
 export interface IpcBridgeDeps {

@@ -12,7 +12,6 @@ import {
   type DockState,
   type ProfileActionResult,
   type SetProfileDockModeInput,
-  type WorkspacePresetId,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
 import type { CorruptJsonFileReport } from './atomicFile'
@@ -621,46 +620,6 @@ async function hibernateProfile(
   }
 }
 
-async function applyWorkspacePreset(
-  preset: WorkspacePresetId,
-  senderRuntime: ProfileRuntime | null,
-): Promise<DockState> {
-  const target = senderRuntime ?? getPrimaryRuntime()
-  if (!target) {
-    return { ...DEFAULT_DOCK_STATE, placements: {} }
-  }
-  if (preset === 'dualBox') {
-    target.windowDockManager.setModes({
-      toolPanelMode: 'none',
-      companionMode: 'right',
-    })
-    await target.windowManager.applyLayoutPreferences({ rightCollapsed: true })
-    target.companionWindows.open({
-      url: target.windowManager.getGameTabInfo().url,
-      dockSide: 'right',
-    })
-  } else if (preset === 'mainPlusTarou') {
-    target.companionWindows.closeAll()
-    target.windowDockManager.setModes({
-      toolPanelMode: 'right',
-      companionMode: 'none',
-    })
-    await target.windowManager.applyLayoutPreferences({
-      rightCollapsed: false,
-      activeTab: 'tarou',
-    })
-    target.windowManager.setTarouManageOpen(false)
-  } else {
-    target.windowDockManager.setModes({
-      toolPanelMode: 'right',
-      companionMode: 'none',
-    })
-    await target.windowManager.applyLayoutPreferences({ rightCollapsed: false })
-  }
-  target.windowDockManager.syncAllDockedWindows()
-  return getEffectiveDockState(target)
-}
-
 function resolveAppVersion(appRootDir: string): string {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(appRootDir, 'package.json'), 'utf8')) as {
@@ -769,7 +728,6 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
         )
-        runtime.windowManager.setAutoFitZoomForHeight(settings.autoFitZoomForHeight)
         runtime.windowManager.setToolPanelAttachmentMode(settings.toolPanelAttachment)
         runtime.companionWindows.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
@@ -903,7 +861,6 @@ async function bootstrap(): Promise<void> {
     setProfileDockMode,
     getEffectiveDockState,
     hibernateProfile,
-    applyWorkspacePreset,
   }
 
   const dataManagementService = new DataManagementService({

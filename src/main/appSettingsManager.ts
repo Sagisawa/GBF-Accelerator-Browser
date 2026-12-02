@@ -48,7 +48,6 @@ interface PersistedAppSettings {
   tarouToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
-  autoFitZoomForHeight?: boolean
   toolPanelAttachment?: ToolPanelAttachmentMode
 }
 
@@ -129,10 +128,6 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.raidIdAutoPasteEnabled === 'boolean'
         ? obj.raidIdAutoPasteEnabled
         : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
-    autoFitZoomForHeight:
-      typeof obj.autoFitZoomForHeight === 'boolean'
-        ? obj.autoFitZoomForHeight
-        : DEFAULT_APP_SETTINGS.autoFitZoomForHeight,
     toolPanelAttachment: sanitizeToolPanelAttachment(obj.toolPanelAttachment),
   }
 }
@@ -218,7 +213,6 @@ export class AppSettingsManager {
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
-      autoFitZoomForHeight: target.autoFitZoomForHeight,
       toolPanelAttachment: target.toolPanelAttachment,
     }))
   }
@@ -244,7 +238,6 @@ export class AppSettingsManager {
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
-      autoFitZoomForHeight: this.settings.autoFitZoomForHeight,
       toolPanelAttachment: this.settings.toolPanelAttachment,
     }
   }
@@ -417,20 +410,6 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
-  setAutoFitZoomForHeight(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.autoFitZoomForHeight === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      autoFitZoomForHeight: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): AppSettings {
     const next = sanitizeToolPanelAttachment(mode)
     if (this.settings.toolPanelAttachment === next) {
@@ -484,7 +463,6 @@ export class AppSettingsManager {
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
-    autoFitZoomForHeight?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode
   }): AppSettings {
     const nextOnboarding =
@@ -518,10 +496,6 @@ export class AppSettingsManager {
         typeof input.raidIdAutoPasteEnabled === 'boolean'
           ? input.raidIdAutoPasteEnabled
           : this.settings.raidIdAutoPasteEnabled,
-      autoFitZoomForHeight:
-        typeof input.autoFitZoomForHeight === 'boolean'
-          ? input.autoFitZoomForHeight
-          : this.settings.autoFitZoomForHeight,
       toolPanelAttachment:
         input.toolPanelAttachment !== undefined
           ? sanitizeToolPanelAttachment(input.toolPanelAttachment)

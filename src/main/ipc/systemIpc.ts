@@ -85,10 +85,6 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (_event, enabled: boolean) => ctx.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled)),
   )
   ipcMain.handle(
-    IPC_CHANNELS.APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT,
-    (_event, enabled: boolean) => ctx.appSettingsManager.setAutoFitZoomForHeight(Boolean(enabled)),
-  )
-  ipcMain.handle(
     IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT,
     (_event, mode: ToolPanelAttachmentMode) =>
       ctx.appSettingsManager.setToolPanelAttachment(mode),

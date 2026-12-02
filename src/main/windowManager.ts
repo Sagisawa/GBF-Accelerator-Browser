@@ -43,7 +43,6 @@ import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
   clampWindowBoundsToWorkArea,
-  computeAutoFitZoomForHeight,
   computeDefaultWindowHeight,
   computeGameViewportLayout,
 } from './gameViewport'
@@ -205,8 +204,6 @@ export class WindowManager {
   private immersiveToolbarRevealed = false
   private isToolbarMenuOpen = false
   private immersiveHoverTimer: NodeJS.Timeout | null = null
-  private autoFitZoomForHeight = false
-  private applyingAutoFitZoom = false
 
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onShouldSuppressContextMenu?: () => boolean
@@ -286,8 +283,6 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().keepRunningInBackground ?? true
     this.overlayPersistentWhenUnfocused =
       options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? true
-    this.autoFitZoomForHeight =
-      options.appSettingsManager?.getSettings().autoFitZoomForHeight ?? false
     this.toolPanelAttachment =
       options.appSettingsManager?.getSettings().toolPanelAttachment ?? 'detached'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
@@ -1515,41 +1510,6 @@ export class WindowManager {
     this.onOverlayBoundsChanged?.()
   }
 
-  setAutoFitZoomForHeight(enabled: boolean): void {
-    const next = Boolean(enabled)
-    if (this.autoFitZoomForHeight === next) return
-    this.autoFitZoomForHeight = next
-    if (next) {
-      this.applyAutoFitZoomIfNeeded()
-    }
-  }
-
-  private applyAutoFitZoomIfNeeded(): boolean {
-    if (!this.autoFitZoomForHeight || this.applyingAutoFitZoom) return false
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false
-    const metrics = this.gameViewCtrl.getGameMetrics()
-    if (!metrics.hasGameColumn || metrics.hasModalOverlay) return false
-    const [, contentHeight] = this.mainWindow.getContentSize()
-    const availableHeight = Math.max(0, contentHeight - this.getEffectiveTopBarHeight())
-    const currentZoom = this.gameViewCtrl.getGameZoomFactor()
-    const nextZoom = computeAutoFitZoomForHeight({ availableHeight, currentZoom })
-    if (Math.abs(nextZoom - currentZoom) < 0.01) return false
-
-    this.applyingAutoFitZoom = true
-    try {
-      this.gameViewCtrl.setGameZoomFactorValue(nextZoom)
-      this.savePersistedLayout()
-      this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-        allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
-      })
-      this.emitLayoutState()
-      this.onOverlayBoundsChanged?.()
-    } finally {
-      this.applyingAutoFitZoom = false
-    }
-    return true
-  }
-
   toggleImmersiveMode(): LayoutState {
     this.immersiveMode = !this.immersiveMode
     this.immersiveToolbarRevealed = false
@@ -1573,7 +1533,6 @@ export class WindowManager {
   updateGameMetrics(raw: unknown): void {
     const prevScrollXAnomaly = this.isScrollXAnomaly()
     this.gameViewCtrl.updateGameMetrics(raw, this.mobageBarVisible, this.gbfSubmenuVisible)
-    this.applyAutoFitZoomIfNeeded()
     if (this.isScrollXAnomaly() !== prevScrollXAnomaly) {
       this.emitLayoutState()
     }
@@ -1812,7 +1771,6 @@ export class WindowManager {
     if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isDragging) {
       return
     }
-    this.applyAutoFitZoomIfNeeded()
     const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
     const inline = this.toolPanelAttachment === 'inline'
     const topBarHeight = this.getEffectiveTopBarHeight()

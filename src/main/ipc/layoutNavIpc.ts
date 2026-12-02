@@ -7,7 +7,6 @@ import {
   type OpenCompanionInput,
   type SetProfileDockModeInput,
   type WindowDockSide,
-  type WorkspacePresetId,
 } from '@shared/types'
 import type { IpcContext } from './context'
 
@@ -327,16 +326,6 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE,
     (event, input: SetProfileDockModeInput) =>
       ctx.coordinator.setProfileDockMode(input, ctx.resolveRuntime(event.sender)),
-  )
-  ipcMain.handle(
-    IPC_CHANNELS.DOCK_APPLY_WORKSPACE_PRESET,
-    async (event, preset: WorkspacePresetId) => {
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!ctx.coordinator.applyWorkspacePreset) {
-        return ctx.coordinator.getEffectiveDockState(runtime)
-      }
-      return ctx.coordinator.applyWorkspacePreset(preset, runtime)
-    },
   )
   ipcMain.handle(IPC_CHANNELS.TOOL_PANEL_CLOSE, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)

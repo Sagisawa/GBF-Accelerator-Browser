@@ -14,58 +14,6 @@ export const DEFAULT_GAME_METRICS: GamePageMetrics = {
   scrollX: 0,
 }
 
-export const DEFAULT_AUTO_FIT_HEIGHT_BASELINE_PX = 740
-
-export interface AutoFitHeightZoomInput {
-  availableHeight: number
-  currentZoom: number
-  baselineHeight?: number
-  minZoom?: number
-  maxZoom?: number
-  hysteresisPx?: number
-}
-
-/**
- * Computes a target game webZoomFactor that prevents vertical scrollbars on short
- * displays/laptops, using stepped 5% rounding and hysteresis to prevent resize jitter.
- */
-export function computeAutoFitZoomForHeight(input: AutoFitHeightZoomInput): number {
-  const baseline = Math.max(
-    320,
-    Math.round(input.baselineHeight ?? DEFAULT_AUTO_FIT_HEIGHT_BASELINE_PX),
-  )
-  const minZoom = clampGameZoomFactor(input.minZoom ?? 0.5)
-  const maxZoom = clampGameZoomFactor(input.maxZoom ?? 1.0)
-  const hysteresis = Math.max(0, input.hysteresisPx ?? 12)
-  const currentZoom = clampGameZoomFactor(input.currentZoom)
-
-  if (!Number.isFinite(input.availableHeight) || input.availableHeight <= 0) {
-    return currentZoom
-  }
-
-  if (input.availableHeight >= baseline) {
-    if (currentZoom < maxZoom && input.availableHeight < baseline + hysteresis) {
-      return currentZoom
-    }
-    return maxZoom
-  }
-
-  const rawZoom = input.availableHeight / baseline
-  const stepped = Math.floor(rawZoom * 20) / 20
-  const candidate = Math.max(minZoom, Math.min(maxZoom, clampGameZoomFactor(stepped)))
-
-  // Avoid flip-flopping by +/- 1 step when availableHeight sits right on the boundary
-  const currentBandHeight = Math.round(currentZoom * baseline)
-  if (
-    candidate > currentZoom &&
-    input.availableHeight < currentBandHeight + hysteresis
-  ) {
-    return currentZoom
-  }
-
-  return candidate
-}
-
 export const STABLE_GBF_VIEW_MIN_WIDTH = 1280
 export const LOGIN_FALLBACK_CENTER_WIDTH = 760
 /**

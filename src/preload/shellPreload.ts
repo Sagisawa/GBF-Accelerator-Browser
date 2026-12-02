@@ -29,7 +29,6 @@ import type {
   ToolPanelAttachmentMode,
   UpdateStatusState,
   WindowDockSide,
-  WorkspacePresetId,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
 import type {
@@ -104,7 +103,6 @@ export interface GbfShellApi {
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
-  setAutoFitZoomForHeight(enabled: boolean): Promise<AppSettings>
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
@@ -149,7 +147,6 @@ export interface GbfShellApi {
   setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState>
   setProfileWindowDockMode(input: SetProfileDockModeInput): Promise<DockState>
   setCompanionDockMode(mode: WindowDockSide): Promise<DockState>
-  applyWorkspacePreset(preset: WorkspacePresetId): Promise<DockState>
   onDockStateChanged(cb: (state: DockState) => void): () => void
 
   navigate(url: string): void
@@ -276,8 +273,6 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
   setRaidIdAutoPasteEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
-  setAutoFitZoomForHeight: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT, Boolean(enabled)),
   setToolPanelAttachment: (mode) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
@@ -328,8 +323,6 @@ const api: GbfShellApi = {
   setProfileWindowDockMode: (input) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE, input),
   setCompanionDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, mode),
-  applyWorkspacePreset: (preset) =>
-    ipcRenderer.invoke(IPC_CHANNELS.DOCK_APPLY_WORKSPACE_PRESET, preset),
   onDockStateChanged: (cb) => subscribe(IPC_CHANNELS.DOCK_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),

@@ -123,13 +123,7 @@ describe('useShellStore (happy-dom)', () => {
       setImmersiveToolbarRevealed: vi.fn(async (revealed: boolean) =>
         makeLayout({ immersiveMode: true, immersiveToolbarRevealed: revealed }),
       ),
-      setAutoFitZoomForHeight: vi.fn(async (enabled: boolean) => ({
-        ...DEFAULT_APP_SETTINGS,
-        onboardingCompleted: true,
-        autoFitZoomForHeight: enabled,
-      })),
       hibernateProfile: vi.fn(async (id: string) => ({ ok: true, profiles: [{ id, isRunning: false, isHibernated: true }] })),
-      applyWorkspacePreset: vi.fn(async () => ({ ...DEFAULT_DOCK_STATE, companionMode: 'right' as const })),
       getTarouStatus: vi.fn(async () => makeTarouStatus()),
       getGestureConfig: vi.fn(async () => ({ ...DEFAULT_GESTURE_CONFIG })),
       getBookmarkState: vi.fn(async () => ({
@@ -302,12 +296,6 @@ describe('useShellStore (happy-dom)', () => {
 
     await store.toggleImmersiveMode()
     expect(store.layout.immersiveMode).toBe(true)
-
-    await store.setAutoFitZoomForHeight(true)
-    expect(store.appSettings.autoFitZoomForHeight).toBe(true)
-
-    await store.applyWorkspacePreset('dualBox')
-    expect(store.dockState.companionMode).toBe('right')
 
     const hibRes = await store.hibernateProfile('alt1')
     expect(hibRes.ok).toBe(true)

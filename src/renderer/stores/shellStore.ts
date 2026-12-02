@@ -41,7 +41,6 @@ import {
   type TarouViewTarget,
   type UpdateStatusState,
   type WindowDockSide,
-  type WorkspacePresetId,
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
 import {
@@ -1268,12 +1267,6 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
-  async function setAutoFitZoomForHeight(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setAutoFitZoomForHeight(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -1562,12 +1555,6 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
-  async function applyWorkspacePreset(preset: WorkspacePresetId): Promise<DockState> {
-    const next = await window.gbfShell.applyWorkspacePreset(preset)
-    dockState.value = next
-    return next
-  }
-
   async function updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig> {
     const plainPatch: Partial<GestureConfig> = {
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
@@ -1846,7 +1833,6 @@ export const useShellStore = defineStore('shell', () => {
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
     setRaidIdAutoPasteEnabled,
-    setAutoFitZoomForHeight,
     openEngineConsole,
     openAppRepo,
     updateBossKey,
@@ -1885,7 +1871,6 @@ export const useShellStore = defineStore('shell', () => {
     setTarouPopupDockMode,
     setProfileWindowDockMode,
     setCompanionDockMode,
-    applyWorkspacePreset,
     updateGestureConfig,
     resetGestureConfig,
     updateBookmarkConfig,

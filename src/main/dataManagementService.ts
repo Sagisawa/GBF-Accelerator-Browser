@@ -560,7 +560,6 @@ export class DataManagementService {
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
-        autoFitZoomForHeight: settings.autoFitZoomForHeight,
         toolPanelAttachment: settings.toolPanelAttachment,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
@@ -649,9 +648,6 @@ export class DataManagementService {
           : {}),
         ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
           ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }
-          : {}),
-        ...(typeof s.autoFitZoomForHeight === 'boolean'
-          ? { autoFitZoomForHeight: s.autoFitZoomForHeight }
           : {}),
         ...(s.toolPanelAttachment !== undefined
           ? { toolPanelAttachment: sanitizeToolPanelAttachment(s.toolPanelAttachment) }
