@@ -28,6 +28,7 @@ import {
   type UpstreamCandidate,
 } from '../stores/shellStore'
 import { useI18n } from '../i18n'
+import { isDarwinStandardAppCacheDir } from '@shared/platform'
 import AccelStatusIcon from '../components/ui/AccelStatusIcon.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -147,11 +148,21 @@ watch(
 
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 const isAttached = computed(() => store.engineInfo.mode === 'attached')
+const activeCacheDir = computed(
+  () =>
+    store.runtimeStatus?.cache?.cache_dir ||
+    store.goConfig?.cache_dir ||
+    store.engineInfo.detectedCacheDir ||
+    '',
+)
 const isDarwinNonStandardCache = computed(
   () =>
     isConnected.value &&
     (store.appMeta.platform === 'darwin' || store.runtimeStatus?.platform === 'darwin') &&
-    store.runtimeStatus?.cache?.is_standard_dir === false,
+    store.runtimeStatus?.cache?.is_standard_dir === false &&
+    !isDarwinStandardAppCacheDir(activeCacheDir.value, {
+      engineBaseDir: store.engineInfo.baseDir,
+    }),
 )
 const showDarwinMigrateBanner = computed(
   () =>
@@ -764,7 +775,7 @@ onBeforeUnmount(() => {
       </UiCardHeader>
 
       <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all leading-relaxed px-3 py-2">
-        {{ store.runtimeStatus?.cache?.cache_dir || store.goConfig?.cache_dir || store.engineInfo.detectedCacheDir || '-' }}
+        {{ activeCacheDir || '-' }}
       </UiInsetPanel>
 
       <div class="grid grid-cols-3 gap-2">

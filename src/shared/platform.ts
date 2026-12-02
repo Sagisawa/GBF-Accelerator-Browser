@@ -30,3 +30,62 @@ export function resolveInitialPlatform(options?: {
   }
   return undefined
 }
+
+const DARWIN_STANDARD_CACHE_RE =
+  /^\/Users\/[^/]+\/Library\/(?:Application Support|Caches)\/[^/]+(?:\/|$)/
+const DARWIN_APP_LIBRARY_BASE_RE = /\/Library\/(?:Application Support|Caches)\/[^/]+$/
+
+function normalizePosixPath(raw: string): string {
+  const trimmed = raw.trim().replace(/\\/g, '/')
+  if (!trimmed) return ''
+  const isAbs = trimmed.startsWith('/')
+  const parts: string[] = []
+  for (const seg of trimmed.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length > 0 && parts[parts.length - 1] !== '..') {
+        parts.pop()
+      } else if (!isAbs) {
+        parts.push('..')
+      }
+    } else {
+      parts.push(seg)
+    }
+  }
+  return (isAbs ? '/' : '') + parts.join('/')
+}
+
+/**
+ * Returns true when `cacheDir` already resides inside a standard macOS
+ * application support / caches directory (including this browser's `userData`
+ * folder), preventing false-positive migration warnings on older Go sidecars.
+ */
+export function isDarwinStandardAppCacheDir(
+  cacheDir: string,
+  options?: { engineBaseDir?: string; userDataDir?: string },
+): boolean {
+  const cleanCache = normalizePosixPath(cacheDir)
+  if (!cleanCache.startsWith('/')) {
+    return false
+  }
+  if (DARWIN_STANDARD_CACHE_RE.test(cleanCache)) {
+    return true
+  }
+
+  let rawUserData = options?.userDataDir ?? ''
+  if (!rawUserData && options?.engineBaseDir) {
+    const cleanEngineBase = normalizePosixPath(options.engineBaseDir)
+    if (cleanEngineBase.endsWith('/engine')) {
+      rawUserData = cleanEngineBase.slice(0, -'/engine'.length)
+    }
+  }
+  const cleanUserData = normalizePosixPath(rawUserData)
+  if (
+    cleanUserData.startsWith('/') &&
+    DARWIN_APP_LIBRARY_BASE_RE.test(cleanUserData) &&
+    (cleanCache === cleanUserData || cleanCache.startsWith(`${cleanUserData}/`))
+  ) {
+    return true
+  }
+  return false
+}
