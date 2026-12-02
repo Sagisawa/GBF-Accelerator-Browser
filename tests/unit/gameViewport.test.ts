@@ -550,6 +550,30 @@ describe('gameViewport', () => {
         normalBounds: { x: 763, y: 0, width: 1796, height: 1391 },
         contentBounds: { x: 763, y: 0, width: 1796, height: 1391 },
         workArea: { x: 0, y: 0, width: 2560, height: 1392 },
+        platform: 'win32',
+      }),
+    ).toBe(true)
+
+    // 9. macOS MacBook (1440x805 workArea) clamps default 920px height to 804px; dragging the
+    //    right border to the screen edge at y=30 (x=393, w=1046) must still auto-shrink.
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 393, y: 30, width: 1046, height: 804 },
+        normalBounds: { x: 393, y: 30, width: 1046, height: 804 },
+        contentBounds: { x: 393, y: 30, width: 1046, height: 804 },
+        workArea: { x: 0, y: 30, width: 1440, height: 805 },
+        platform: 'darwin',
+      }),
+    ).toBe(false)
+
+    // 10. macOS standard right-half window tiling still preserves tiled width
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 720, y: 30, width: 720, height: 805 },
+        normalBounds: { x: 720, y: 30, width: 720, height: 805 },
+        contentBounds: { x: 720, y: 30, width: 720, height: 805 },
+        workArea: { x: 0, y: 30, width: 1440, height: 805 },
+        platform: 'darwin',
       }),
     ).toBe(true)
   })

@@ -67,6 +67,7 @@ export interface WindowSnapCheckInput {
   normalBounds?: WindowBounds | null
   contentBounds?: WindowBounds | null
   workArea: WindowBounds
+  platform?: NodeJS.Platform
 }
 
 function boundsDiffer(a: WindowBounds, b: WindowBounds, tolerancePx = 4): boolean {
@@ -110,11 +111,16 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
   // Windows Snap / Snap Groups (including divider-resized splits like 30%/70%) sit flush against
   // the top/bottom/side edges of workArea within 0–3px, whereas floating tall windows leave a
   // visible offset and do not hug the outer screen edge unless aligned to standard Snap columns.
-  if (touchesTopTight && touchesBottomTight && (touchesLeft || touchesRight)) {
-    return true
-  }
-  if ((touchesTopTight || touchesBottomTight) && isHalfHeight && (touchesLeft || touchesRight)) {
-    return true
+  // macOS window tiling uses standard columns (halves/thirds/full/quarters) and does not have
+  // arbitrary-width Snap Group dividers, while MacBook workAreas often clamp default heights
+  // to full workArea height (e.g. 804px on 805px); keep darwin on strict column alignment.
+  if (input.platform !== 'darwin') {
+    if (touchesTopTight && touchesBottomTight && (touchesLeft || touchesRight)) {
+      return true
+    }
+    if ((touchesTopTight || touchesBottomTight) && isHalfHeight && (touchesLeft || touchesRight)) {
+      return true
+    }
   }
 
   const verticallySnappedLoose =

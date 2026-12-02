@@ -2442,6 +2442,7 @@ export class WindowManager {
       normalBounds,
       contentBounds,
       workArea,
+      platform: process.platform,
     })
   }
 
