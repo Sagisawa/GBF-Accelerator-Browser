@@ -1,0 +1,85 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_DOCK_STATE,
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+} from '@shared/types'
+import { translate } from '@shared/i18n'
+import { useShellStore } from '@renderer/stores/shellStore'
+import App from '@renderer/App.vue'
+
+vi.mock('@renderer/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
+  }),
+}))
+
+describe('App.vue inline vs detached tool panel mode', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('mounts inline right pane and splitter only when toolPanelAttachment is inline and expanded, without Back button', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettingsLoaded = true
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      toolPanelAttachment: 'detached',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      rightWidth: 420,
+      rightCollapsed: false,
+      activeTab: 'tarou',
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      isStarting: false,
+      gameLoadError: null,
+    })
+    store.dockState = reactive({ ...DEFAULT_DOCK_STATE })
+
+    const wrapper = mount(App, {
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+
+    // Detached mode: no inline <aside> in App.vue and no Back button in TopToolbar
+    expect(wrapper.find('aside').exists()).toBe(false)
+    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(false)
+
+    // Switch to inline mode: renders splitter + <aside> with configured rightWidth
+    store.appSettings.toolPanelAttachment = 'inline'
+    await flushPromises()
+    const aside = wrapper.find('aside')
+    expect(aside.exists()).toBe(true)
+    expect(aside.attributes('style')).toContain('width: 420px')
+    expect(wrapper.find('aside div[role="separator"]').exists()).toBe(true)
+    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(false)
+
+    // Collapsing inline panel hides <aside>
+    store.layout.rightCollapsed = true
+    await flushPromises()
+    expect(wrapper.find('aside').exists()).toBe(false)
+  })
+})

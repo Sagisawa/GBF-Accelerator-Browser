@@ -1,7 +1,6 @@
 import path from 'node:path'
 import {
   BrowserWindow,
-  Menu,
   WebContentsView,
   type Rectangle,
   type Session,
@@ -16,10 +15,9 @@ import {
   type ProfileInfo,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
-import { applyWindowIconForTheme, resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
+import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import type { DiagnosticsSink } from './diagnostics'
-import { isAllowedPopupUrl, resolveTarouGbfWindowOpenUrl } from './gbfDomains'
-import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
+import { createTarouSidePanelView } from './tarouSidePanelView'
 import type { WindowDockManager } from './windowDockManager'
 
 export const TOOL_PANEL_TOP_BAR_HEIGHT = 34
@@ -564,77 +562,22 @@ export class ToolPanelWindow {
       this.unmountTarouSidePanel(true)
     }
 
-    const panelView = new WebContentsView({
-      webPreferences: {
-        session: gameSession,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        backgroundThrottling: !this.keepRunningInBackground,
-      },
+    const panelView = createTarouSidePanelView({
+      gameSession,
+      getMenuWindow: () => this.getWindow(),
+      getTheme: () => this.theme,
+      getLanguage: () => this.language,
+      getGameEntry: () => this.gameEntry,
+      getKeepRunningInBackground: () => this.keepRunningInBackground,
+      getAudioMuted: () => this.options.getGameMuted() || !this.tarouSoundEnabled,
+      getGameTabInfo: () => this.options.getGameTabInfo(),
+      navigateGame: (url) => this.options.navigateGame(url),
+      onCompanionOpenRequested: this.options.onCompanionOpenRequested,
+      trackPopupWindow: this.options.trackPopupWindow,
     })
-    panelView.setBackgroundColor('#0f1623')
-    panelView.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
-    panelView.webContents.setAudioMuted(this.options.getGameMuted() || !this.tarouSoundEnabled)
-    attachTarouSidePanelNormalization(panelView.webContents)
     win.contentView.addChildView(panelView)
     this.tarouSidePanelView = panelView
     this.tarouSidePanelUrl = sidePanelUrl
-
-    panelView.webContents.setWindowOpenHandler(({ url }) => {
-      if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-      const targetGbfUrl = resolveTarouGbfWindowOpenUrl(
-        url,
-        this.options.getGameTabInfo().url,
-        this.gameEntry,
-      )
-      if (targetGbfUrl) {
-        if (this.options.onCompanionOpenRequested) {
-          this.options.onCompanionOpenRequested(targetGbfUrl)
-        } else {
-          this.options.navigateGame(targetGbfUrl)
-        }
-        return { action: 'deny' }
-      }
-      const extensionIconPath = resolveExtensionWindowIconPath({
-        url,
-        session: this.sidePanelSession,
-      })
-      const childIconPath = extensionIconPath ?? resolveAppIconPath(this.theme)
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 900,
-          height: 760,
-          ...(childIconPath ? { icon: childIconPath } : {}),
-          autoHideMenuBar: true,
-          backgroundColor: '#0b0f17',
-        },
-      }
-    })
-
-    panelView.webContents.on('did-create-window', (childWin) => {
-      childWin.setMenuBarVisibility(false)
-      childWin.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
-      const isExtensionUrl = childWin.webContents.getURL().startsWith('chrome-extension://')
-      this.options.trackPopupWindow?.(childWin, { usesAppIcon: !isExtensionUrl })
-    })
-
-    panelView.webContents.on('context-menu', (_e, params) => {
-      const menu = Menu.buildFromTemplate([
-        { label: this.t('menus.tarouPanelMenu.reloadPanel'), click: () => panelView.webContents.reload() },
-        {
-          label: this.t('menus.tarouPanelMenu.openDevTools'),
-          click: () => panelView.webContents.openDevTools({ mode: 'detach' }),
-        },
-        { type: 'separator' },
-        { role: 'copy', label: this.t('menus.tarouPanelMenu.copy'), enabled: Boolean(params.selectionText) },
-        { role: 'paste', label: this.t('menus.tarouPanelMenu.paste'), enabled: params.isEditable },
-      ])
-      if (!win.isDestroyed()) {
-        menu.popup({ window: win })
-      }
-    })
 
     this.updateSidePanelBounds()
     void panelView.webContents.loadURL(sidePanelUrl)

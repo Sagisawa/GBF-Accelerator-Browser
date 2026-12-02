@@ -1719,4 +1719,101 @@ describe('WindowManager stable game width anti-reload guard', () => {
 
     wm.dispose()
   })
+
+  it('supports switching between detached and inline toolPanelAttachment with sidePanel & zero gameWidth drift', () => {
+    const dir = makeTempDir('inline-mode-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow, gameView } = wm.createWindows()
+    const win = mainWindow as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+    win.bounds = { x: 100, y: 80, width: 480, height: 820 }
+
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+
+    const delegate = {
+      getWindow: vi.fn(() => null),
+      getWebContents: vi.fn(() => null),
+      getTarouSidePanelWebContents: vi.fn(() => null),
+      getSidePanelInfo: vi.fn(() => ({ mounted: false, url: null })),
+      show: vi.fn(),
+      hide: vi.fn(),
+      setPanelWidth: vi.fn(),
+      setActiveTabState: vi.fn(),
+      mountTarouSidePanel: vi.fn(),
+      unmountTarouSidePanel: vi.fn(),
+      setTarouSoundEnabled: vi.fn(),
+      syncGameMuted: vi.fn(),
+      playAudioInSidePanel: vi.fn(),
+      setKeepRunningInBackground: vi.fn(),
+      syncAlwaysOnTop: vi.fn(),
+      setTheme: vi.fn(),
+      setLanguage: vi.fn(),
+      setProfile: vi.fn(),
+      setGameEntry: vi.fn(),
+    }
+    wm.setToolPanelDelegate(delegate)
+    wm.mountTarouSidePanel('chrome-extension://tarou/sidepanel.html', {} as never)
+
+    const gv = gameView as unknown as { bounds: { width: number } }
+    const gameWidthBefore = gv.bounds.width
+    const viewsBefore = createdWebContentsViews.length
+
+    // Switch to inline mode -> hides detached delegate, widens mainWindow, mounts inline Tarou view
+    wm.setToolPanelAttachmentMode('inline')
+    expect(wm.isInlineToolPanel()).toBe(true)
+    expect(delegate.hide).toHaveBeenCalled()
+    expect(delegate.unmountTarouSidePanel).toHaveBeenCalled()
+    expect(win.bounds.width).toBe(480 + 400)
+    expect(gv.bounds.width).toBe(gameWidthBefore)
+    expect(createdWebContentsViews.length).toBe(viewsBefore + 1)
+    expect(wm.getSidePanelInfo()).toEqual({
+      mounted: true,
+      url: 'chrome-extension://tarou/sidepanel.html',
+    })
+    const inlineSideView = createdWebContentsViews[createdWebContentsViews.length - 1]
+    expect(inlineSideView.visible).toBe(true)
+    expect(inlineSideView.bounds).toEqual({
+      x: 484,
+      y: 78,
+      width: 396,
+      height: 820 - 78,
+    })
+
+    // Collapsing inline pane shrinks mainWindow back without changing gameView width
+    wm.toggleRightCollapse()
+    expect(wm.getLayoutState().rightCollapsed).toBe(true)
+    expect(win.bounds.width).toBe(480)
+    expect(gv.bounds.width).toBe(gameWidthBefore)
+    expect(inlineSideView.visible).toBe(false)
+
+    // Expanding inline pane restores width & Tarou side panel
+    wm.toggleRightCollapse()
+    expect(wm.getLayoutState().rightCollapsed).toBe(false)
+    expect(win.bounds.width).toBe(480 + 400)
+    expect(inlineSideView.visible).toBe(true)
+
+    // Switching back to detached unmounts inline view, shrinks mainWindow, and shows detached delegate
+    wm.setToolPanelAttachmentMode('detached')
+    expect(wm.isInlineToolPanel()).toBe(false)
+    expect(win.bounds.width).toBe(480)
+    expect(gv.bounds.width).toBe(gameWidthBefore)
+    expect(delegate.mountTarouSidePanel).toHaveBeenCalledWith(
+      'chrome-extension://tarou/sidepanel.html',
+      expect.anything(),
+    )
+    expect(delegate.show).toHaveBeenCalledWith({ focus: true })
+
+    wm.dispose()
+  })
 })

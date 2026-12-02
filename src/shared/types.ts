@@ -314,6 +314,8 @@ export type AppTheme = 'dark' | 'light'
 
 export type AppLanguage = 'zh' | 'ja' | 'en'
 
+export type ToolPanelAttachmentMode = 'detached' | 'inline'
+
 export interface BossKeyConfig {
   enabled: boolean
   accelerator: string
@@ -357,6 +359,8 @@ export interface AppSettings {
   raidIdAutoPasteEnabled: boolean
   /** Automatically scale gameZoomFactor down when available window height is tight (opt-in). */
   autoFitZoomForHeight: boolean
+  /** Where the functional tool panel lives: separate dockable window or inline right pane. */
+  toolPanelAttachment: ToolPanelAttachmentMode
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -382,6 +386,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
   autoFitZoomForHeight: false,
+  toolPanelAttachment: 'detached',
 }
 
 export type UpdatePhase =

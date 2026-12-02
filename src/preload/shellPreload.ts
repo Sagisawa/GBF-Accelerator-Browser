@@ -26,6 +26,7 @@ import type {
   SetProfileGameEntryInput,
   TarouHostStatus,
   TarouViewTarget,
+  ToolPanelAttachmentMode,
   UpdateStatusState,
   WindowDockSide,
   WorkspacePresetId,
@@ -104,6 +105,7 @@ export interface GbfShellApi {
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
   setAutoFitZoomForHeight(enabled: boolean): Promise<AppSettings>
+  setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -276,6 +278,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
   setAutoFitZoomForHeight: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT, Boolean(enabled)),
+  setToolPanelAttachment: (mode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),

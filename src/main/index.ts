@@ -770,6 +770,7 @@ async function bootstrap(): Promise<void> {
           settings.overlayPersistentWhenUnfocused,
         )
         runtime.windowManager.setAutoFitZoomForHeight(settings.autoFitZoomForHeight)
+        runtime.windowManager.setToolPanelAttachmentMode(settings.toolPanelAttachment)
         runtime.companionWindows.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
         )

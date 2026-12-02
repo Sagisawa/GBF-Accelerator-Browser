@@ -33,6 +33,7 @@ import {
   type OpenCompanionInput,
   type ProfileActionResult,
   type ProfileInfo,
+  type ToolPanelAttachmentMode,
   type RenameProfileInput,
   type SetProfileDockModeInput,
   type SetProfileGameEntryInput,
@@ -1320,6 +1321,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
+    const next = await window.gbfShell.setToolPanelAttachment(mode)
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -1847,6 +1854,7 @@ export const useShellStore = defineStore('shell', () => {
     setDebugMode,
     setHomePage,
     setTarouToolbarButtonEnabled,
+    setToolPanelAttachment,
     checkForUpdates,
     downloadUpdate,
     cancelUpdateDownload,

@@ -37,7 +37,7 @@ import {
   type SetProfileDockModeInput,
   type WindowDockSide,
 } from '@shared/types'
-import type { AppSettingsManager } from './appSettingsManager'
+import { sanitizeToolPanelAttachment, type AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import type { GestureManager } from './gestureManager'
 import type { ProfileManager } from './profileManager'
@@ -561,6 +561,7 @@ export class DataManagementService {
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
         autoFitZoomForHeight: settings.autoFitZoomForHeight,
+        toolPanelAttachment: settings.toolPanelAttachment,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -651,6 +652,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.autoFitZoomForHeight === 'boolean'
           ? { autoFitZoomForHeight: s.autoFitZoomForHeight }
+          : {}),
+        ...(s.toolPanelAttachment !== undefined
+          ? { toolPanelAttachment: sanitizeToolPanelAttachment(s.toolPanelAttachment) }
           : {}),
         ...(bossKey
           ? {

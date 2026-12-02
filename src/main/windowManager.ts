@@ -18,6 +18,7 @@ import type {
   LayoutState,
   PersistedWindowBounds,
   ProfileInfo,
+  ToolPanelAttachmentMode,
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import type { DiagnosticsSink } from './diagnostics'
@@ -47,6 +48,7 @@ import {
   computeGameViewportLayout,
 } from './gameViewport'
 import { MacViewClipper } from './macClipHelper'
+import { createTarouSidePanelView } from './tarouSidePanelView'
 import {
   TOOL_PANEL_DEFAULT_WIDTH,
   TOOL_PANEL_MAX_WIDTH,
@@ -58,6 +60,8 @@ import { WindowOverlayCoordinator } from './window/windowOverlayCoordinator'
 
 const LEFT_SIDEBAR_WIDTH = 0
 const TITLE_BAR_HEIGHT = 34
+const RIGHT_HEADER_HEIGHT = 44
+const RIGHT_SPLITTER_INSET = 4
 const SPLITTER_WIDTH = 0
 const MIN_RIGHT_WIDTH = TOOL_PANEL_MIN_WIDTH
 const MAX_RIGHT_WIDTH = TOOL_PANEL_MAX_WIDTH
@@ -154,6 +158,12 @@ export class WindowManager {
   private mainWindow: BaseWindow | null = null
   private shellView: WebContentsView | null = null
   private toolPanelDelegate: ToolPanelDelegate | null = null
+  private inlineTarouSidePanelView: WebContentsView | null = null
+  private inlineTarouSidePanelUrl: string | null = null
+  private tarouSidePanelUrl: string | null = null
+  private sidePanelSession: Session | null = null
+  private lastInlineSidePanelBounds: Rectangle | null = null
+  private toolPanelAttachment: ToolPanelAttachmentMode = 'detached'
   private readonly profileDataDir: string
   private readonly layoutPath: string
   private readonly preloadDir: string
@@ -217,24 +227,31 @@ export class WindowManager {
 
   private readonly boundsHost: BoundsControllerHost = {
     getMainWindow: () => this.mainWindow,
-    getLayoutInputs: () => ({
-      titleBarHeight: this.getEffectiveTopBarHeight(),
-      leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
-      rightWidth: 0,
-      minRightWidth: 0,
-      maxRightWidth: 0,
-      rightCollapsed: true,
-      splitterWidth: SPLITTER_WIDTH,
-      minCenterWidth: MIN_CENTER_WIDTH,
-      mobageBarVisible: this.mobageBarVisible,
-      gbfSubmenuVisible: this.gbfSubmenuVisible,
-      gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
-      stableGbfGameWidth: this.gameViewCtrl.getStableGbfGameWidth(),
-      metrics: this.gameViewCtrl.getGameMetrics(),
-      isDragging: this.isDragging,
-    }),
+    getLayoutInputs: () => {
+      const inline = this.toolPanelAttachment === 'inline'
+      return {
+        titleBarHeight: this.getEffectiveTopBarHeight(),
+        leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
+        rightWidth: inline ? this.rightWidth : 0,
+        minRightWidth: inline ? MIN_RIGHT_WIDTH : 0,
+        maxRightWidth: inline ? MAX_RIGHT_WIDTH : 0,
+        rightCollapsed: inline ? this.rightCollapsed : true,
+        splitterWidth: SPLITTER_WIDTH,
+        minCenterWidth: MIN_CENTER_WIDTH,
+        mobageBarVisible: this.mobageBarVisible,
+        gbfSubmenuVisible: this.gbfSubmenuVisible,
+        gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
+        stableGbfGameWidth: this.gameViewCtrl.getStableGbfGameWidth(),
+        metrics: this.gameViewCtrl.getGameMetrics(),
+        isDragging: this.isDragging,
+      }
+    },
     isClosingOrDisposed: () => this.isClosing || this.isDisposed,
-    onRightWidthDragged: () => {},
+    onRightWidthDragged: (nextWidth) => {
+      if (this.toolPanelAttachment !== 'inline') return
+      this.rightWidth = nextWidth
+      this.emitLayoutState()
+    },
     saveLayout: () => this.savePersistedLayout(),
     updateViewBounds: () => this.updateViewBounds(),
   }
@@ -271,6 +288,8 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? true
     this.autoFitZoomForHeight =
       options.appSettingsManager?.getSettings().autoFitZoomForHeight ?? false
+    this.toolPanelAttachment =
+      options.appSettingsManager?.getSettings().toolPanelAttachment ?? 'detached'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.diagnosticsSink = options.diagnosticsSink
@@ -475,6 +494,7 @@ export class WindowManager {
       const needsDetachedPanelMigration = data.detachedPanelMigrated !== true
       if (
         needsDetachedPanelMigration &&
+        this.toolPanelAttachment !== 'inline' &&
         restoredBounds &&
         !restoredBounds.isMaximized &&
         !this.rightCollapsed
@@ -539,11 +559,19 @@ export class WindowManager {
     return null
   }
 
+  isInlineToolPanel(): boolean {
+    return this.toolPanelAttachment === 'inline'
+  }
+
   getGameView(): WebContentsView | null {
     return this.gameViewCtrl.getGameView()
   }
 
   getTarouSidePanelWebContents(): WebContents | null {
+    if (this.toolPanelAttachment === 'inline') {
+      const wc = this.inlineTarouSidePanelView?.webContents
+      return wc && !wc.isDestroyed() ? wc : null
+    }
     return this.toolPanelDelegate?.getTarouSidePanelWebContents() ?? null
   }
 
@@ -552,6 +580,10 @@ export class WindowManager {
     if (shellWc && shellWc === wc) return true
     const gameView = this.gameViewCtrl.getGameView()
     if (gameView && !gameView.webContents.isDestroyed() && gameView.webContents === wc) {
+      return true
+    }
+    const inlineSideWc = this.inlineTarouSidePanelView?.webContents
+    if (inlineSideWc && !inlineSideWc.isDestroyed() && inlineSideWc === wc) {
       return true
     }
     return false
@@ -607,13 +639,15 @@ export class WindowManager {
   }
 
   private focusToolPanelWindow(): void {
-    const panelWin = this.toolPanelDelegate?.getWindow()
-    if (panelWin && !panelWin.isDestroyed()) {
-      if (panelWin.isMinimized()) {
-        panelWin.restore()
+    if (this.toolPanelAttachment !== 'inline') {
+      const panelWin = this.toolPanelDelegate?.getWindow()
+      if (panelWin && !panelWin.isDestroyed()) {
+        if (panelWin.isMinimized()) {
+          panelWin.restore()
+        }
+        panelWin.focus()
+        return
       }
-      panelWin.focus()
-      return
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       if (this.mainWindow.isMinimized()) {
@@ -626,7 +660,10 @@ export class WindowManager {
   openBookmarkManager(editIndex?: number): void {
     this.setActiveTab('bookmarks')
     this.focusToolPanelWindow()
-    const targetWc = this.toolPanelDelegate?.getWebContents() ?? this.getShellWebContents()
+    const targetWc =
+      this.toolPanelAttachment === 'inline'
+        ? this.getShellWebContents()
+        : this.toolPanelDelegate?.getWebContents() ?? this.getShellWebContents()
     targetWc?.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
   }
 
@@ -636,11 +673,25 @@ export class WindowManager {
   }
 
   getSidePanelInfo(): { mounted: boolean; url: string | null } {
+    if (this.toolPanelAttachment === 'inline') {
+      const wc = this.inlineTarouSidePanelView?.webContents
+      const mounted = Boolean(
+        this.isInlineTarouActiveMode() && wc && !wc.isDestroyed() && this.tarouSidePanelUrl,
+      )
+      return {
+        mounted,
+        url: mounted ? this.tarouSidePanelUrl : null,
+      }
+    }
     return this.toolPanelDelegate?.getSidePanelInfo() ?? { mounted: false, url: null }
   }
 
   setTarouSoundEnabled(enabled: boolean): void {
     this.tarouSoundEnabled = Boolean(enabled)
+    const inlineWc = this.inlineTarouSidePanelView?.webContents
+    if (inlineWc && !inlineWc.isDestroyed()) {
+      inlineWc.setAudioMuted(this.gameViewCtrl.isMutedState() || !this.tarouSoundEnabled)
+    }
     this.toolPanelDelegate?.setTarouSoundEnabled(this.tarouSoundEnabled)
   }
 
@@ -659,6 +710,21 @@ export class WindowManager {
 
   playAudioInSidePanel(audioUrl: string, volume = 1): void {
     if (!this.tarouSoundEnabled || this.gameViewCtrl.isMutedState()) return
+    if (this.toolPanelAttachment === 'inline') {
+      const inlineWc = this.inlineTarouSidePanelView?.webContents
+      if (inlineWc && !inlineWc.isDestroyed()) {
+        const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
+        if (safeVolume <= 0) return
+        void inlineWc
+          .executeJavaScript(
+            `(() => { const a = new Audio(${JSON.stringify(audioUrl)}); a.volume = ${safeVolume}; void a.play().catch(() => {}); })()`,
+          )
+          .catch(() => {})
+        return
+      }
+      this.playAudioFallback(audioUrl, volume)
+      return
+    }
     if (this.toolPanelDelegate) {
       this.toolPanelDelegate.playAudioInSidePanel(audioUrl, volume)
       return
@@ -782,6 +848,7 @@ export class WindowManager {
     }
     this.syncCenterSlotVisibility()
     if (!next) {
+      this.syncInlineTarouSidePanel()
       this.updateViewBounds()
     }
     this.onOverlayBoundsChanged?.()
@@ -905,6 +972,14 @@ export class WindowManager {
       this.gameViewCtrl.getGameLoadError() !== null ||
       this.gameViewCtrl.isStartupPending()
     this.gameViewCtrl.syncVisibility(hideCenter)
+    if (
+      hideCenter &&
+      this.inlineTarouSidePanelView &&
+      !this.inlineTarouSidePanelView.webContents.isDestroyed()
+    ) {
+      this.inlineTarouSidePanelView.setVisible(false)
+      this.lastInlineSidePanelBounds = null
+    }
     if (this.shellView) {
       this.macShellHoleClipper.sync(
         this.mainWindow,
@@ -958,6 +1033,9 @@ export class WindowManager {
   dispose(): void {
     this.isDisposed = true
     this.clearPendingLifecycleTasks()
+    this.unmountInlineTarouSidePanel(false)
+    this.tarouSidePanelUrl = null
+    this.sidePanelSession = null
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
     this.macShellHoleClipper.reset(this.mainWindow)
     this.shellView = null
@@ -1007,7 +1085,11 @@ export class WindowManager {
   }): { mainWindow: BaseWindow; gameView: WebContentsView } {
     this.isClosing = false
     this.isDisposed = false
-    const initialContentWidth = LEFT_SIDEBAR_WIDTH + DEFAULT_GAME_COLUMN_ESTIMATE
+    const inlineRight =
+      this.toolPanelAttachment === 'inline' && !this.rightCollapsed
+        ? this.rightWidth + SPLITTER_WIDTH
+        : 0
+    const initialContentWidth = LEFT_SIDEBAR_WIDTH + DEFAULT_GAME_COLUMN_ESTIMATE + inlineRight
 
     const savedBounds = this.boundsCtrl.getPersistedWindowBounds()
     const restoredBounds = savedBounds
@@ -1181,21 +1263,154 @@ export class WindowManager {
     return { mainWindow, gameView }
   }
 
+  private isInlineTarouActiveMode(): boolean {
+    return (
+      !this.isDisposed &&
+      !this.isClosing &&
+      this.toolPanelAttachment === 'inline' &&
+      !this.rightCollapsed &&
+      this.activeTab === 'tarou' &&
+      !this.tarouManageOpen &&
+      Boolean(this.mainWindow && !this.mainWindow.isDestroyed())
+    )
+  }
+
+  private unmountInlineTarouSidePanel(keepUrl = false): void {
+    if (!keepUrl) {
+      this.inlineTarouSidePanelUrl = null
+    }
+    const view = this.inlineTarouSidePanelView
+    if (!view) return
+    this.inlineTarouSidePanelView = null
+    this.lastInlineSidePanelBounds = null
+    try {
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.contentView.removeChildView(view)
+      }
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close()
+      }
+    } catch {
+      // Ignore teardown errors
+    }
+  }
+
+  private syncInlineTarouSidePanel(): void {
+    if (this.toolPanelAttachment !== 'inline') return
+    const url = this.tarouSidePanelUrl
+    const session = this.sidePanelSession
+    if (!url || !session) {
+      this.unmountInlineTarouSidePanel(false)
+      return
+    }
+    if (!this.isInlineTarouActiveMode()) {
+      return
+    }
+    const win = this.mainWindow
+    if (!win || win.isDestroyed()) return
+
+    if (this.inlineTarouSidePanelView && !this.inlineTarouSidePanelView.webContents.isDestroyed()) {
+      if (this.inlineTarouSidePanelUrl !== url) {
+        this.inlineTarouSidePanelUrl = url
+        void this.inlineTarouSidePanelView.webContents.loadURL(url)
+      }
+      return
+    }
+    this.unmountInlineTarouSidePanel(true)
+
+    const panelView = createTarouSidePanelView({
+      gameSession: session,
+      getMenuWindow: () => this.mainWindow,
+      getTheme: () => this.theme,
+      getLanguage: () => this.language,
+      getGameEntry: () => this.gameEntry,
+      getKeepRunningInBackground: () => this.keepRunningInBackground,
+      getAudioMuted: () => this.gameViewCtrl.isMutedState() || !this.tarouSoundEnabled,
+      getGameTabInfo: () => this.getGameTabInfo(),
+      navigateGame: (targetUrl) => this.navigate(targetUrl),
+      onCompanionOpenRequested: this.onCompanionOpenRequested,
+      trackPopupWindow: (popup, opts) => this.trackPopupWindow(popup, opts),
+    })
+    win.contentView.addChildView(panelView)
+    this.inlineTarouSidePanelView = panelView
+    this.inlineTarouSidePanelUrl = url
+    void panelView.webContents.loadURL(url)
+  }
+
+  setToolPanelAttachmentMode(mode: ToolPanelAttachmentMode): void {
+    const next: ToolPanelAttachmentMode = mode === 'inline' ? 'inline' : 'detached'
+    if (this.toolPanelAttachment === next) return
+    this.toolPanelAttachment = next
+
+    if (next === 'inline') {
+      this.toolPanelDelegate?.unmountTarouSidePanel(true)
+      this.toolPanelDelegate?.hide()
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      }
+      this.syncInlineTarouSidePanel()
+      this.updateViewBounds()
+    } else {
+      this.unmountInlineTarouSidePanel(true)
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+          allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+        })
+      }
+      if (this.tarouSidePanelUrl && this.sidePanelSession) {
+        this.toolPanelDelegate?.mountTarouSidePanel(this.tarouSidePanelUrl, this.sidePanelSession)
+      }
+      this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.tarouManageOpen)
+      this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
+      if (!this.rightCollapsed) {
+        this.toolPanelDelegate?.show({ focus: true })
+      }
+      this.updateViewBounds()
+    }
+    this.emitLayoutState()
+    this.onOverlayBoundsChanged?.()
+  }
+
   mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void {
+    this.tarouSidePanelUrl = sidePanelUrl
+    this.sidePanelSession = sidePanelUrl ? gameSession : null
+    if (this.toolPanelAttachment === 'inline') {
+      this.toolPanelDelegate?.unmountTarouSidePanel(false)
+      if (!sidePanelUrl) {
+        this.unmountInlineTarouSidePanel(false)
+      } else {
+        this.syncInlineTarouSidePanel()
+        this.updateViewBounds()
+      }
+      return
+    }
+    this.unmountInlineTarouSidePanel(true)
     this.toolPanelDelegate?.mountTarouSidePanel(sidePanelUrl, gameSession)
   }
 
   unmountTarouSidePanel(keepUrl = false): void {
+    if (!keepUrl) {
+      this.tarouSidePanelUrl = null
+      this.sidePanelSession = null
+    }
+    this.unmountInlineTarouSidePanel(keepUrl)
     this.toolPanelDelegate?.unmountTarouSidePanel(keepUrl)
   }
 
   closeSidePanelForWindowPanel(): void {
     if (!this.rightCollapsed) {
       this.rightCollapsed = true
+      if (this.toolPanelAttachment === 'inline') {
+        const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+        this.updateViewBounds()
+      }
       this.savePersistedLayout()
       this.emitLayoutState()
     }
-    this.toolPanelDelegate?.hide()
+    if (this.toolPanelAttachment !== 'inline') {
+      this.toolPanelDelegate?.hide()
+    }
   }
 
   markUserHiddenToolPanel(): void {
@@ -1219,8 +1434,14 @@ export class WindowManager {
       this.tarouManageOpen = false
       changed = true
     }
-    this.toolPanelDelegate?.setActiveTabState('tarou', false)
-    this.toolPanelDelegate?.show({ focus: true })
+    if (this.toolPanelAttachment === 'inline') {
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      this.syncInlineTarouSidePanel()
+      this.updateViewBounds()
+    } else {
+      this.toolPanelDelegate?.setActiveTabState('tarou', false)
+      this.toolPanelDelegate?.show({ focus: true })
+    }
     if (changed) {
       this.savePersistedLayout()
       this.emitLayoutState()
@@ -1233,6 +1454,10 @@ export class WindowManager {
     const allowThrottling = !next
     const wc = this.getAliveGameWebContents()
     if (wc) wc.setBackgroundThrottling(allowThrottling)
+    const inlineWc = this.inlineTarouSidePanelView?.webContents
+    if (inlineWc && !inlineWc.isDestroyed()) {
+      inlineWc.setBackgroundThrottling(allowThrottling)
+    }
     this.toolPanelDelegate?.setKeepRunningInBackground(next)
     this.overlayCoord.setKeepRunningInBackground(next)
   }
@@ -1248,6 +1473,20 @@ export class WindowManager {
     this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, width)))
     if (options?.dragging === false) {
       this.isDragging = false
+    }
+    if (this.toolPanelAttachment === 'inline') {
+      const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+      this.savePersistedLayout()
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+      this.syncCenterSlotVisibility()
+      this.updateViewBounds()
+      this.emitLayoutState()
+      if (options?.dragging === false) {
+        this.onOverlayBoundsChanged?.()
+      }
+      return this.getLayoutState()
+    }
+    if (options?.dragging === false) {
       this.syncCenterSlotVisibility()
     }
     if (!options?.fromPanelWindow) {
@@ -1267,6 +1506,11 @@ export class WindowManager {
       this.onGestureCancel?.()
     }
     this.syncCenterSlotVisibility()
+    if (!dragging && this.toolPanelAttachment === 'inline') {
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+        allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+      })
+    }
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
   }
@@ -1354,19 +1598,29 @@ export class WindowManager {
   }
 
   setActiveTab(tab: ActiveRightTab): LayoutState {
+    const wasCollapsed = this.rightCollapsed
     this.activeTab = tab
     this.tarouManageOpen = false
     if (this.rightCollapsed) {
       this.rightCollapsed = false
     }
-    this.toolPanelDelegate?.setActiveTabState(this.activeTab, false)
-    this.toolPanelDelegate?.show({ focus: true })
+    if (this.toolPanelAttachment === 'inline') {
+      if (wasCollapsed) {
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      }
+      this.syncInlineTarouSidePanel()
+      this.updateViewBounds()
+    } else {
+      this.toolPanelDelegate?.setActiveTabState(this.activeTab, false)
+      this.toolPanelDelegate?.show({ focus: true })
+    }
     this.savePersistedLayout()
     this.emitLayoutState()
     return this.getLayoutState()
   }
 
   setTarouManageOpen(open: boolean): LayoutState {
+    const wasCollapsed = this.rightCollapsed
     this.tarouManageOpen = Boolean(open)
     if (this.activeTab !== 'tarou') {
       this.activeTab = 'tarou'
@@ -1374,14 +1628,34 @@ export class WindowManager {
     if (this.rightCollapsed) {
       this.rightCollapsed = false
     }
-    this.toolPanelDelegate?.setActiveTabState('tarou', this.tarouManageOpen)
-    this.toolPanelDelegate?.show({ focus: true })
+    if (this.toolPanelAttachment === 'inline') {
+      if (wasCollapsed) {
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      }
+      this.syncInlineTarouSidePanel()
+      this.updateViewBounds()
+    } else {
+      this.toolPanelDelegate?.setActiveTabState('tarou', this.tarouManageOpen)
+      this.toolPanelDelegate?.show({ focus: true })
+    }
     this.emitLayoutState()
     return this.getLayoutState()
   }
 
   toggleRightCollapse(): LayoutState {
     this.rightCollapsed = !this.rightCollapsed
+    if (this.toolPanelAttachment === 'inline') {
+      const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+      this.savePersistedLayout()
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+      if (!this.rightCollapsed) {
+        this.syncInlineTarouSidePanel()
+      }
+      this.updateViewBounds()
+      this.emitLayoutState()
+      this.onOverlayBoundsChanged?.()
+      return this.getLayoutState()
+    }
     if (this.rightCollapsed) {
       this.toolPanelDelegate?.hide()
     } else {
@@ -1447,12 +1721,17 @@ export class WindowManager {
       this.syncOverlaysAlwaysOnTop()
       this.onAlwaysOnTopChanged?.(this.alwaysOnTop)
     }
-    this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.tarouManageOpen)
-    this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
-    if (this.rightCollapsed) {
+    if (this.toolPanelAttachment === 'inline') {
       this.toolPanelDelegate?.hide()
+      this.syncInlineTarouSidePanel()
     } else {
-      this.toolPanelDelegate?.show({ focus: false })
+      this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.tarouManageOpen)
+      this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
+      if (this.rightCollapsed) {
+        this.toolPanelDelegate?.hide()
+      } else {
+        this.toolPanelDelegate?.show({ focus: false })
+      }
     }
     this.savePersistedLayout()
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
@@ -1481,6 +1760,10 @@ export class WindowManager {
 
   commitGameNavigation(url?: string): void {
     this.gameViewCtrl.commitGameNavigation(url)
+    if (this.toolPanelAttachment === 'inline') {
+      this.syncInlineTarouSidePanel()
+      this.updateViewBounds()
+    }
   }
 
   isGameNavigationCommitted(): boolean {
@@ -1531,13 +1814,15 @@ export class WindowManager {
     }
     this.applyAutoFitZoomIfNeeded()
     const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
+    const inline = this.toolPanelAttachment === 'inline'
+    const topBarHeight = this.getEffectiveTopBarHeight()
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
-      topBarHeight: this.getEffectiveTopBarHeight(),
+      topBarHeight,
       leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
-      rightWidth: 0,
-      rightCollapsed: true,
+      rightWidth: inline ? this.rightWidth : 0,
+      rightCollapsed: inline ? this.rightCollapsed : true,
       splitterWidth: SPLITTER_WIDTH,
       minCenterWidth: MIN_CENTER_WIDTH,
       mobageBarVisible: this.mobageBarVisible,
@@ -1566,6 +1851,38 @@ export class WindowManager {
         height: Math.max(1, contentHeight),
       })
       this.macShellHoleClipper.sync(this.mainWindow, layout.clipBounds, !hideCenter)
+    }
+
+    if (this.inlineTarouSidePanelView && !this.inlineTarouSidePanelView.webContents.isDestroyed()) {
+      const shouldShowSidePanel =
+        !hideCenter &&
+        !this.gameViewCtrl.isStartupPending() &&
+        this.isInlineTarouActiveMode() &&
+        Boolean(this.tarouSidePanelUrl) &&
+        layout.effectiveRightWidth > 0
+      if (shouldShowSidePanel) {
+        const topOffset = topBarHeight + RIGHT_HEADER_HEIGHT
+        const sidePanelBounds: Rectangle = {
+          x: Math.max(0, contentWidth - layout.effectiveRightWidth + RIGHT_SPLITTER_INSET),
+          y: topOffset,
+          width: Math.max(1, layout.effectiveRightWidth - RIGHT_SPLITTER_INSET),
+          height: Math.max(0, contentHeight - topOffset),
+        }
+        this.inlineTarouSidePanelView.setVisible(true)
+        if (
+          !this.lastInlineSidePanelBounds ||
+          this.lastInlineSidePanelBounds.x !== sidePanelBounds.x ||
+          this.lastInlineSidePanelBounds.y !== sidePanelBounds.y ||
+          this.lastInlineSidePanelBounds.width !== sidePanelBounds.width ||
+          this.lastInlineSidePanelBounds.height !== sidePanelBounds.height
+        ) {
+          this.inlineTarouSidePanelView.setBounds(sidePanelBounds)
+          this.lastInlineSidePanelBounds = sidePanelBounds
+        }
+      } else {
+        this.inlineTarouSidePanelView.setVisible(false)
+        this.lastInlineSidePanelBounds = null
+      }
     }
 
     this.syncCenterSlotVisibility()

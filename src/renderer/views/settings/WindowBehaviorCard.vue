@@ -5,6 +5,7 @@ import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
   type GameEntryId,
+  type ToolPanelAttachmentMode,
   type WindowDockSide,
 } from '@shared/types'
 import { useI18n } from '../../i18n'
@@ -25,6 +26,13 @@ const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: s
   { value: 'none', label: t('settings.window.dockFree') },
   { value: 'left', label: t('settings.window.dockLeft') },
   { value: 'right', label: t('settings.window.dockRight') },
+])
+
+const toolPanelAttachmentOptions = computed<
+  ReadonlyArray<{ value: ToolPanelAttachmentMode; label: string }>
+>(() => [
+  { value: 'detached', label: t('settings.window.attachmentDetached') },
+  { value: 'inline', label: t('settings.window.attachmentInline') },
 ])
 
 const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
@@ -226,7 +234,28 @@ function applyBossKeyPreset(acc: string): void {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5">
+      <div class="flex flex-col gap-1.5 pt-0.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-label-secondary font-medium shrink-0">{{
+            t('settings.window.toolPanelAttachment')
+          }}</span>
+          <UiSegmentedControl
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="store.appSettings.toolPanelAttachment"
+            :options="toolPanelAttachmentOptions"
+            @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
+          />
+        </div>
+        <p class="text-[11px] text-label-tertiary leading-snug">
+          {{ t('settings.window.attachmentHint') }}
+        </p>
+      </div>
+
+      <div
+        v-if="store.appSettings.toolPanelAttachment !== 'inline'"
+        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5"
+      >
         <span class="text-label-secondary font-medium shrink-0">{{
           t('settings.window.toolPanelDock')
         }}</span>

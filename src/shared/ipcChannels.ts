@@ -63,6 +63,7 @@ export const IPC_CHANNELS = {
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT: 'app:setAutoFitZoomForHeight',
+  APP_SET_TOOL_PANEL_ATTACHMENT: 'app:setToolPanelAttachment',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

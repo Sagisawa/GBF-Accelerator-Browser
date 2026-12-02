@@ -12,6 +12,7 @@ import {
   type BossKeyConfig,
   type GameEntryId,
   type HomePageConfig,
+  type ToolPanelAttachmentMode,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
 import {
@@ -48,6 +49,11 @@ interface PersistedAppSettings {
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
   autoFitZoomForHeight?: boolean
+  toolPanelAttachment?: ToolPanelAttachmentMode
+}
+
+export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
+  return raw === 'inline' ? 'inline' : 'detached'
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -127,6 +133,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.autoFitZoomForHeight === 'boolean'
         ? obj.autoFitZoomForHeight
         : DEFAULT_APP_SETTINGS.autoFitZoomForHeight,
+    toolPanelAttachment: sanitizeToolPanelAttachment(obj.toolPanelAttachment),
   }
 }
 
@@ -212,6 +219,7 @@ export class AppSettingsManager {
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
       autoFitZoomForHeight: target.autoFitZoomForHeight,
+      toolPanelAttachment: target.toolPanelAttachment,
     }))
   }
 
@@ -237,6 +245,7 @@ export class AppSettingsManager {
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
       autoFitZoomForHeight: this.settings.autoFitZoomForHeight,
+      toolPanelAttachment: this.settings.toolPanelAttachment,
     }
   }
 
@@ -422,6 +431,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setToolPanelAttachment(mode: ToolPanelAttachmentMode): AppSettings {
+    const next = sanitizeToolPanelAttachment(mode)
+    if (this.settings.toolPanelAttachment === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      toolPanelAttachment: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -462,6 +485,7 @@ export class AppSettingsManager {
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     autoFitZoomForHeight?: boolean
+    toolPanelAttachment?: ToolPanelAttachmentMode
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -498,6 +522,10 @@ export class AppSettingsManager {
         typeof input.autoFitZoomForHeight === 'boolean'
           ? input.autoFitZoomForHeight
           : this.settings.autoFitZoomForHeight,
+      toolPanelAttachment:
+        input.toolPanelAttachment !== undefined
+          ? sanitizeToolPanelAttachment(input.toolPanelAttachment)
+          : this.settings.toolPanelAttachment,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

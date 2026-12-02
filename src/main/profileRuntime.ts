@@ -399,7 +399,7 @@ export class ProfileRuntime {
       deferGameNavigation: true,
     })
     this.windowDockManager.setAnchorWindow(mainWindow)
-    if (!this.windowManager.getLayoutState().rightCollapsed) {
+    if (!this.windowManager.getLayoutState().rightCollapsed && !this.windowManager.isInlineToolPanel()) {
       this.toolPanelWindow.show({ focus: false })
     }
     const windowsCreatedAtMs = Math.round(process.uptime() * 1000)

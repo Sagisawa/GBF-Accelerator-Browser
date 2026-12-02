@@ -17,9 +17,78 @@ import UiInsetPanel from './components/ui/UiInsetPanel.vue'
 import TopToolbar from './views/TopToolbar.vue'
 
 const OnboardingOverlay = defineAsyncComponent(() => import('./components/OnboardingOverlay.vue'))
+const ToolPanelWorkspace = defineAsyncComponent(() => import('./views/ToolPanelWorkspace.vue'))
 
 const store = useShellStore()
 const { t } = useI18n()
+
+const DEFAULT_RIGHT_WIDTH = 400
+const MIN_RIGHT_WIDTH = 300
+const MAX_RIGHT_WIDTH = 960
+const draggingRightWidth = ref<number | null>(null)
+const isResizingRightPane = ref(false)
+let activeResizePointerId: number | null = null
+
+const isInlinePanelExpanded = computed(
+  () => store.appSettings.toolPanelAttachment === 'inline' && !store.layout.rightCollapsed,
+)
+const effectiveRightWidth = computed(() => draggingRightWidth.value ?? store.layout.rightWidth)
+
+function clampRightPaneWidth(rawWidth: number): number {
+  return Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, rawWidth)))
+}
+
+function updateRightWidthFromClientX(clientX: number): void {
+  draggingRightWidth.value = clampRightPaneWidth(window.innerWidth - clientX)
+}
+
+function onSplitterPointerDown(e: PointerEvent): void {
+  if (e.button !== 0 || !isInlinePanelExpanded.value) return
+  e.preventDefault()
+  const target = e.currentTarget as HTMLElement | null
+  activeResizePointerId = e.pointerId
+  isResizingRightPane.value = true
+  const startWidth = clampRightPaneWidth(store.layout.rightWidth)
+  draggingRightWidth.value = startWidth
+  target?.setPointerCapture?.(e.pointerId)
+  void store.setRightWidthAsync(startWidth, { dragging: true })
+}
+
+function onSplitterPointerMove(e: PointerEvent): void {
+  if (!isResizingRightPane.value || activeResizePointerId !== e.pointerId) return
+  updateRightWidthFromClientX(e.clientX)
+}
+
+async function finishRightPaneResize(commit: boolean): Promise<void> {
+  if (!isResizingRightPane.value) return
+  const targetWidth = clampRightPaneWidth(
+    draggingRightWidth.value ?? store.layout.rightWidth ?? DEFAULT_RIGHT_WIDTH,
+  )
+  activeResizePointerId = null
+  isResizingRightPane.value = false
+  draggingRightWidth.value = null
+  if (commit) {
+    await store.setRightWidthAsync(targetWidth, { dragging: false })
+  } else {
+    await store.setRightWidthAsync(store.layout.rightWidth, { dragging: false })
+  }
+}
+
+function onSplitterPointerUp(e: PointerEvent): void {
+  if (activeResizePointerId !== e.pointerId) return
+  updateRightWidthFromClientX(e.clientX)
+  void finishRightPaneResize(true)
+}
+
+function onSplitterPointerCancel(e: PointerEvent): void {
+  if (activeResizePointerId !== e.pointerId) return
+  void finishRightPaneResize(false)
+}
+
+function resetRightPaneWidth(): void {
+  if (!isInlinePanelExpanded.value) return
+  void store.setRightWidthAsync(DEFAULT_RIGHT_WIDTH)
+}
 
 const isMacOverlay = computed(() => store.appMeta.platform === 'darwin')
 const isCenterCovered = computed(
@@ -209,6 +278,39 @@ onBeforeUnmount(() => {
           <span>{{ store.tarouToast.message }}</span>
         </div>
       </main>
+
+      <!-- Inline Right Tool Panel (optional mode replicating integrated layout) -->
+      <aside
+        v-if="isInlinePanelExpanded"
+        class="relative shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
+        :style="{
+          width: `${effectiveRightWidth}px`,
+          maxWidth: 'calc(100vw - 320px)',
+        }"
+      >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          :aria-label="t('tabs.splitterTip')"
+          :title="t('tabs.splitterTip')"
+          class="group absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-col-resize select-none touch-none"
+          @pointerdown="onSplitterPointerDown"
+          @pointermove="onSplitterPointerMove"
+          @pointerup="onSplitterPointerUp"
+          @pointercancel="onSplitterPointerCancel"
+          @dblclick="resetRightPaneWidth"
+        >
+          <div
+            class="w-[2px] h-full transition-colors duration-150"
+            :class="
+              isResizingRightPane
+                ? 'bg-sky-500/75'
+                : 'bg-transparent group-hover:bg-sky-500/45'
+            "
+          />
+        </div>
+        <ToolPanelWorkspace class="flex-1 min-h-0" />
+      </aside>
     </div>
 
     <!-- Single-screen Onboarding Card (unmounted once completed) -->

@@ -190,6 +190,7 @@ describe('AppSettingsManager', () => {
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       autoFitZoomForHeight: false,
+      toolPanelAttachment: 'detached',
     })
 
     expect(
@@ -219,6 +220,7 @@ describe('AppSettingsManager', () => {
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       autoFitZoomForHeight: false,
+      toolPanelAttachment: 'detached',
     })
   })
 
@@ -459,5 +461,27 @@ describe('AppSettingsManager', () => {
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().keepRunningInBackground,
     ).toBe(true)
+  })
+
+  it('defaults toolPanelAttachment to detached, sanitizes invalid values, and persists inline mode', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().toolPanelAttachment).toBe('detached')
+
+    const inline = mgr.setToolPanelAttachment('inline')
+    expect(inline.toolPanelAttachment).toBe('inline')
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ toolPanelAttachment: 'inline' }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().toolPanelAttachment).toBe('inline')
+
+    // @ts-expect-error testing invalid runtime input sanitization
+    expect(reloaded.setToolPanelAttachment('invalid').toolPanelAttachment).toBe('detached')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().toolPanelAttachment).toBe(
+      'detached',
+    )
   })
 })

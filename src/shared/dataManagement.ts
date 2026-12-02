@@ -7,6 +7,7 @@ import type {
   AppTheme,
   BossKeyConfig,
   GameEntryId,
+  ToolPanelAttachmentMode,
   WindowDockSide,
 } from './types'
 
@@ -81,6 +82,7 @@ export interface BrowserConfigBundle {
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     autoFitZoomForHeight?: boolean
+    toolPanelAttachment?: ToolPanelAttachmentMode
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig
