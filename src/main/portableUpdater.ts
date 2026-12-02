@@ -431,7 +431,7 @@ export async function stageWindowsPortableZip(options: {
 
 function assertSafeScriptPath(p: string, label: string): string {
   const trimmed = p.trim()
-  if (!trimmed || !path.isAbsolute(trimmed)) {
+  if (!trimmed || !path.win32.isAbsolute(trimmed)) {
     throw new Error(`${label} must be a non-empty absolute path`)
   }
   if (/[\r\n\0]/.test(trimmed)) {
@@ -463,7 +463,7 @@ export function buildWindowsPortableSwapScript(options: {
   const stagingDir = escapePowerShellSingleQuoted(
     assertSafeScriptPath(options.stagingDir, 'stagingDir'),
   )
-  const exeNameRaw = path.basename(options.exeName.trim())
+  const exeNameRaw = path.win32.basename(options.exeName.trim())
   if (!exeNameRaw || /[\r\n\0/\\]/.test(exeNameRaw)) {
     throw new Error('Invalid executable name')
   }
