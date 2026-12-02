@@ -290,9 +290,10 @@ export class IpcBridge {
         }
 
         try {
-          const timeoutMs =
-            targetUrl.pathname.startsWith('/api/latency-test') ||
-            targetUrl.pathname.startsWith('/api/cache/clear')
+          const timeoutMs = targetUrl.pathname.startsWith('/api/cache/migrate-standard')
+            ? 120000
+            : targetUrl.pathname.startsWith('/api/latency-test') ||
+                targetUrl.pathname.startsWith('/api/cache/clear')
               ? 15000
               : 8000
           const resp = await fetch(targetUrl.toString(), {

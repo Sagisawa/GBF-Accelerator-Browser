@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Eraser,
   ExternalLink,
+  FolderInput,
   FolderOpen,
   FolderUp,
   Gauge,
@@ -15,12 +17,15 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  X,
   Zap,
 } from 'lucide-vue-next'
 import {
+  formatByteSize,
   useShellStore,
   type GoConfig,
   type LatencyTestResult,
+  type MigrateStandardMode,
   type UpstreamCandidate,
 } from '../stores/shellStore'
 import { useI18n } from '../i18n'
@@ -50,8 +55,26 @@ const upstreamInputFocused = ref(false)
 let patchQueue: Promise<void> = Promise.resolve()
 let lastSubmittedUpstream: string | null = null
 
-const cacheActionBusy = ref(false)
+const SLIM_KEEP_VERSIONS = 8
+const DARWIN_MIGRATE_DISMISS_KEY = 'gbf_dismiss_darwin_cache_migrate'
+type CacheActionKind = 'ram' | 'audit' | 'slim' | 'clearAll'
+const busyCacheAction = ref<CacheActionKind | null>(null)
+const cancellingTask = ref(false)
+const confirmSlimOld = ref(false)
 const confirmClearAll = ref(false)
+const migratingStandard = ref(false)
+const migrateConflictTargetDir = ref<string | null>(null)
+const confirmMigrateOverwrite = ref(false)
+const dismissedDarwinMigrate = ref(readDarwinMigrateDismissed())
+let taskPollTimer: number | null = null
+
+function readDarwinMigrateDismissed(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(DARWIN_MIGRATE_DISMISS_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 const detectingUpstream = ref(false)
 const detectedProxies = ref<UpstreamCandidate[]>([])
@@ -124,6 +147,24 @@ watch(
 
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 const isAttached = computed(() => store.engineInfo.mode === 'attached')
+const isDarwinNonStandardCache = computed(
+  () =>
+    isConnected.value &&
+    (store.appMeta.platform === 'darwin' || store.runtimeStatus?.platform === 'darwin') &&
+    store.runtimeStatus?.cache?.is_standard_dir === false,
+)
+const showDarwinMigrateBanner = computed(
+  () =>
+    isDarwinNonStandardCache.value &&
+    !dismissedDarwinMigrate.value &&
+    migrateConflictTargetDir.value === null,
+)
+const showCompactDarwinMigrateAction = computed(
+  () =>
+    isDarwinNonStandardCache.value &&
+    dismissedDarwinMigrate.value &&
+    migrateConflictTargetDir.value === null,
+)
 
 const engineModeLabel = computed(() => {
   if (store.engineInfo.mode === 'attached') return t('accelerator.modeAttached')
@@ -179,14 +220,110 @@ const totalApisText = computed(() => {
   return (store.runtimeStatus?.requests?.total_apis ?? 0).toLocaleString()
 })
 
-const isAuditingCache = computed(() => Boolean(store.runtimeStatus?.is_auditing_cache))
-const isSlimmingCache = computed(() => Boolean(store.runtimeStatus?.is_slimming_cache))
-const isMaintenanceBusy = computed(() => isAuditingCache.value || isSlimmingCache.value)
+const isAuditingCache = computed(() =>
+  Boolean(
+    store.cacheTaskStatus?.is_auditing ??
+      store.runtimeStatus?.is_auditing ??
+      store.runtimeStatus?.is_auditing_cache,
+  ),
+)
+const isSlimmingCache = computed(() =>
+  Boolean(
+    store.cacheTaskStatus?.is_slimming ??
+      store.runtimeStatus?.is_slimming ??
+      store.runtimeStatus?.is_slimming_cache,
+  ),
+)
+const isOtherCacheTaskBusy = computed(() =>
+  Boolean(
+    store.cacheTaskStatus?.is_scanning ||
+      store.cacheTaskStatus?.is_clearing_category ||
+      store.cacheTaskStatus?.is_boosting ||
+      store.runtimeStatus?.is_boosting_cache,
+  ),
+)
+const isMaintenanceBusy = computed(
+  () => isAuditingCache.value || isSlimmingCache.value || isOtherCacheTaskBusy.value,
+)
 
 const activeMaintenanceLabel = computed(() => {
   if (isAuditingCache.value) return t('accelerator.auditing')
   if (isSlimmingCache.value) return t('accelerator.slimming')
   return t('accelerator.maintaining')
+})
+
+const auditProgressDetail = computed(() => {
+  if (!isAuditingCache.value) return null
+  const prog = store.cacheTaskStatus?.audit_progress
+  return t('accelerator.auditProgressDetail', {
+    scanned: (prog?.scanned ?? 0).toLocaleString(),
+    healthy: (prog?.healthy ?? 0).toLocaleString(),
+    corrupted: (prog?.corrupted ?? 0).toLocaleString(),
+  })
+})
+
+const slimProgressPercent = computed(() => {
+  if (!isSlimmingCache.value) return null
+  const prog = store.cacheTaskStatus?.slim_progress
+  const total = prog?.total_dirs ?? 0
+  const current = prog?.current_idx ?? 0
+  if (total <= 0) return null
+  return Math.max(0, Math.min(100, Math.round((current / total) * 100)))
+})
+
+const slimProgressDetail = computed(() => {
+  if (!isSlimmingCache.value) return null
+  const prog = store.cacheTaskStatus?.slim_progress
+  return t('accelerator.slimProgressDetail', {
+    current: (prog?.current_idx ?? 0).toLocaleString(),
+    total: (prog?.total_dirs ?? 0).toLocaleString(),
+    files: (prog?.deleted_files ?? 0).toLocaleString(),
+    size: formatByteSize(prog?.freed_bytes ?? 0),
+  })
+})
+
+function stopTaskPolling(): void {
+  if (taskPollTimer !== null) {
+    clearInterval(taskPollTimer)
+    taskPollTimer = null
+  }
+}
+
+watch(
+  isMaintenanceBusy,
+  (busy) => {
+    if (busy) {
+      confirmSlimOld.value = false
+      confirmClearAll.value = false
+      if (taskPollTimer === null) {
+        taskPollTimer = window.setInterval(() => {
+          void store.refreshCacheTaskStatus()
+        }, 800)
+      }
+    } else {
+      stopTaskPolling()
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  isConnected,
+  (connected) => {
+    if (connected) {
+      void store.refreshCacheTaskStatus()
+    } else {
+      stopTaskPolling()
+    }
+  },
+  { immediate: true },
+)
+
+watch(isDarwinNonStandardCache, (nonStandard) => {
+  if (!nonStandard) {
+    migrateConflictTargetDir.value = null
+    confirmMigrateOverwrite.value = false
+  }
 })
 
 const ramLimitPresetValue = computed(() => {
@@ -278,28 +415,122 @@ function onSelectRamPreset(value: string): void {
   void patchGoConfig({ ram_cache_max_mb: parsed })
 }
 
+const latencyWarmStats = computed(() => {
+  const res = latencyResult.value
+  if (!res || !res.ok || res.error) return null
+  const samples = Array.isArray(res.warm_samples)
+    ? res.warm_samples
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        .map((v) => Math.round(v))
+        .sort((a, b) => a - b)
+    : []
+  const min =
+    typeof res.warm_min_ms === 'number' && Number.isFinite(res.warm_min_ms)
+      ? Math.round(res.warm_min_ms)
+      : (samples[0] ?? null)
+  const mid =
+    typeof res.warm_mid_ms === 'number' && Number.isFinite(res.warm_mid_ms)
+      ? Math.round(res.warm_mid_ms)
+      : samples.length > 0
+        ? samples[Math.floor(samples.length / 2)]
+        : null
+  const max =
+    typeof res.warm_max_ms === 'number' && Number.isFinite(res.warm_max_ms)
+      ? Math.round(res.warm_max_ms)
+      : samples.length > 0
+        ? samples[samples.length - 1]
+        : null
+  if (min === null && mid === null && max === null) return null
+  return {
+    min: min ?? mid ?? max ?? 0,
+    mid: mid ?? min ?? max ?? 0,
+    max: max ?? mid ?? min ?? 0,
+    multi: samples.length > 1 || (min !== null && max !== null && min !== max),
+  }
+})
+
 const latencyBadgeToneClass = computed(() => {
   const res = latencyResult.value
   if (!res || !res.ok || res.error) return 'text-sys-red'
-  const warm = res.warm_mid_ms ?? res.cold_ms ?? 0
+  const warm = latencyWarmStats.value?.mid ?? res.warm_mid_ms ?? res.cold_ms ?? 0
   if (warm <= 250) return 'text-sys-green'
   if (warm <= 600) return 'text-sys-amber'
   return 'text-sys-red'
 })
 
-async function runCacheAction(action: () => Promise<unknown>): Promise<void> {
-  if (!isConnected.value || cacheActionBusy.value) return
-  cacheActionBusy.value = true
+async function runCacheAction(kind: CacheActionKind, action: () => Promise<unknown>): Promise<void> {
+  if (!isConnected.value || busyCacheAction.value !== null) return
+  busyCacheAction.value = kind
   try {
     await action()
   } finally {
-    cacheActionBusy.value = false
+    busyCacheAction.value = null
   }
+}
+
+function openSlimOldConfirm(): void {
+  confirmClearAll.value = false
+  confirmSlimOld.value = true
+}
+
+function openClearAllConfirm(): void {
+  confirmSlimOld.value = false
+  confirmClearAll.value = true
+}
+
+async function confirmAndSlimOld(): Promise<void> {
+  confirmSlimOld.value = false
+  await runCacheAction('slim', () => store.slimEngineCache(SLIM_KEEP_VERSIONS))
 }
 
 async function confirmAndClearAll(): Promise<void> {
   confirmClearAll.value = false
-  await runCacheAction(() => store.clearEngineCache(false))
+  await runCacheAction('clearAll', () => store.clearEngineCache(false))
+}
+
+async function handleCancelCacheTask(): Promise<void> {
+  if (!isConnected.value || cancellingTask.value) return
+  cancellingTask.value = true
+  try {
+    await store.cancelEngineCacheTask()
+  } finally {
+    cancellingTask.value = false
+  }
+}
+
+async function handleMigrateStandard(mode: MigrateStandardMode = 'migrate'): Promise<void> {
+  if (!isConnected.value || migratingStandard.value) return
+  migratingStandard.value = true
+  try {
+    const res = await store.migrateCacheToStandardDir(mode)
+    if (res.conflict) {
+      migrateConflictTargetDir.value = res.targetDir ?? ''
+      confirmMigrateOverwrite.value = false
+      return
+    }
+    if (res.ok) {
+      migrateConflictTargetDir.value = null
+      confirmMigrateOverwrite.value = false
+    }
+  } finally {
+    migratingStandard.value = false
+  }
+}
+
+function cancelMigrateConflict(): void {
+  migrateConflictTargetDir.value = null
+  confirmMigrateOverwrite.value = false
+}
+
+function dismissDarwinMigrateTip(): void {
+  dismissedDarwinMigrate.value = true
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DARWIN_MIGRATE_DISMISS_KEY, 'true')
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 async function handleDetectUpstream(): Promise<void> {
@@ -360,6 +591,7 @@ async function handleRefreshSystemProxy(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  stopTaskPolling()
   upstreamInputFocused.value = false
   void commitUpstreamProxy()
 })
@@ -545,11 +777,11 @@ onBeforeUnmount(() => {
       </UiInsetPanel>
 
       <div class="grid grid-cols-3 gap-2">
-        <UiButton variant="desktop" :disabled="!isConnected" @click="store.pickAndApplyCacheDir()">
+        <UiButton variant="desktop" :disabled="!isConnected || migratingStandard" @click="store.pickAndApplyCacheDir()">
           <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.selectDir') }}
         </UiButton>
-        <UiButton variant="desktop" :disabled="!isConnected" @click="store.detectAndApplyAcgPowerCache()">
+        <UiButton variant="desktop" :disabled="!isConnected || migratingStandard" @click="store.detectAndApplyAcgPowerCache()">
           <template #icon><Search class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.autoDetect') }}
         </UiButton>
@@ -560,50 +792,229 @@ onBeforeUnmount(() => {
       </div>
 
       <UiInsetPanel
+        v-if="showDarwinMigrateBanner"
+        tone="amber"
+        class="space-y-2 text-[12px]"
+      >
+        <div class="flex items-start gap-2 leading-relaxed">
+          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{{ t('accelerator.nonStandardMacDirWarn') }}</span>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <UiButton
+            size="xs"
+            variant="ghost"
+            :disabled="migratingStandard"
+            @click="dismissDarwinMigrateTip"
+          >
+            {{ t('accelerator.dismissTip') }}
+          </UiButton>
+          <UiButton
+            size="xs"
+            variant="primary"
+            :loading="migratingStandard"
+            :disabled="isMaintenanceBusy || busyCacheAction !== null"
+            @click="handleMigrateStandard('migrate')"
+          >
+            {{ migratingStandard ? t('accelerator.migratingStandard') : t('accelerator.migrateStandard') }}
+          </UiButton>
+        </div>
+      </UiInsetPanel>
+
+      <div
+        v-if="showCompactDarwinMigrateAction"
+        class="flex justify-end"
+      >
+        <UiButton
+          size="xs"
+          variant="desktop"
+          :loading="migratingStandard"
+          :disabled="isMaintenanceBusy || busyCacheAction !== null"
+          @click="handleMigrateStandard('migrate')"
+        >
+          <template #icon><FolderInput class="w-3.5 h-3.5 text-sys-amber" /></template>
+          {{ migratingStandard ? t('accelerator.migratingStandard') : t('accelerator.migrateStandard') }}
+        </UiButton>
+      </div>
+
+      <UiInsetPanel
+        v-if="migrateConflictTargetDir !== null"
+        :tone="confirmMigrateOverwrite ? 'rose' : 'amber'"
+        class="space-y-2 text-[12px]"
+      >
+        <template v-if="confirmMigrateOverwrite">
+          <div class="leading-relaxed">
+            {{ t('accelerator.migrateOverwriteConfirm') }}
+          </div>
+          <div
+            v-if="migrateConflictTargetDir"
+            class="font-mono text-[11px] break-all opacity-90"
+          >
+            {{ migrateConflictTargetDir }}
+          </div>
+          <div class="flex items-center justify-end gap-2">
+            <UiButton
+              size="xs"
+              variant="desktop"
+              :disabled="migratingStandard"
+              @click="confirmMigrateOverwrite = false"
+            >
+              {{ t('common.cancel') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              variant="danger"
+              :loading="migratingStandard"
+              :disabled="isMaintenanceBusy || busyCacheAction !== null"
+              @click="handleMigrateStandard('overwrite')"
+            >
+              {{ t('accelerator.confirmOverwrite') }}
+            </UiButton>
+          </div>
+        </template>
+        <template v-else>
+          <div class="leading-relaxed">
+            {{ t('accelerator.migrateConflictPrompt') }}
+          </div>
+          <div
+            v-if="migrateConflictTargetDir"
+            class="font-mono text-[11px] break-all opacity-90"
+          >
+            {{ migrateConflictTargetDir }}
+          </div>
+          <div class="flex items-center justify-end gap-1.5 flex-wrap">
+            <UiButton
+              size="xs"
+              variant="ghost"
+              :disabled="migratingStandard"
+              @click="cancelMigrateConflict"
+            >
+              {{ t('common.cancel') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              variant="desktop"
+              :disabled="migratingStandard || isMaintenanceBusy || busyCacheAction !== null"
+              @click="confirmMigrateOverwrite = true"
+            >
+              {{ t('accelerator.migrateOverwrite') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              variant="success"
+              :loading="migratingStandard"
+              :disabled="isMaintenanceBusy || busyCacheAction !== null"
+              @click="handleMigrateStandard('switch_only')"
+            >
+              {{ t('accelerator.migrateSwitchOnly') }}
+            </UiButton>
+          </div>
+        </template>
+      </UiInsetPanel>
+
+      <UiInsetPanel
         v-if="isMaintenanceBusy"
         tone="sky"
-        class="flex items-center justify-between gap-2 text-[12px]"
+        class="space-y-2 text-[12px]"
       >
-        <span class="truncate font-medium">{{ activeMaintenanceLabel }}</span>
-        <UiButton size="xs" variant="desktop" @click="store.cancelEngineCacheTask()">
-          {{ t('accelerator.cancel') }}
-        </UiButton>
+        <div class="flex items-center justify-between gap-2">
+          <span class="flex items-center gap-1.5 min-w-0 font-medium">
+            <RefreshCw class="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span class="truncate">{{ activeMaintenanceLabel }}</span>
+          </span>
+          <UiButton
+            size="xs"
+            variant="desktop"
+            :loading="cancellingTask"
+            @click="handleCancelCacheTask"
+          >
+            {{ t('accelerator.cancel') }}
+          </UiButton>
+        </div>
+
+        <div
+          v-if="isSlimmingCache"
+          class="w-full h-1.5 rounded-full bg-sky-500/20 overflow-hidden"
+        >
+          <div
+            v-if="slimProgressPercent !== null"
+            class="h-full bg-sky-500 transition-all duration-300"
+            :style="{ width: `${slimProgressPercent}%` }"
+          />
+          <div v-else class="h-full w-1/2 bg-sky-500/80 rounded-full animate-pulse" />
+        </div>
+        <div
+          v-else-if="isAuditingCache"
+          class="w-full h-1.5 rounded-full bg-sky-500/20 overflow-hidden"
+        >
+          <div class="h-full w-1/2 bg-sky-500/80 rounded-full animate-pulse" />
+        </div>
+
+        <div
+          v-if="auditProgressDetail || slimProgressDetail"
+          class="font-mono tnum text-[11px] leading-relaxed opacity-90"
+        >
+          {{ auditProgressDetail || slimProgressDetail }}
+        </div>
       </UiInsetPanel>
 
       <div class="grid grid-cols-2 gap-2">
         <UiButton
           variant="desktop"
-          :disabled="!isConnected || isMaintenanceBusy || cacheActionBusy"
-          @click="runCacheAction(() => store.clearEngineCache(true))"
+          :loading="busyCacheAction === 'ram'"
+          :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+          @click="runCacheAction('ram', () => store.clearEngineCache(true))"
         >
           <template #icon><Eraser class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.clearRam') }}
         </UiButton>
         <UiButton
           variant="desktop"
-          :disabled="!isConnected || isMaintenanceBusy || cacheActionBusy"
-          @click="runCacheAction(() => store.auditEngineCache())"
+          :loading="busyCacheAction === 'audit' || isAuditingCache"
+          :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+          @click="runCacheAction('audit', () => store.auditEngineCache())"
         >
           <template #icon><ShieldCheck class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.auditRepair') }}
         </UiButton>
         <UiButton
           variant="desktop"
-          :disabled="!isConnected || isMaintenanceBusy || cacheActionBusy"
-          @click="runCacheAction(() => store.slimEngineCache(8))"
+          :loading="busyCacheAction === 'slim' || isSlimmingCache"
+          :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+          @click="openSlimOldConfirm"
         >
           <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
           {{ t('accelerator.slimOld') }}
         </UiButton>
         <UiButton
           variant="desktop"
-          :disabled="!isConnected || isMaintenanceBusy || cacheActionBusy"
-          @click="confirmClearAll = true"
+          :loading="busyCacheAction === 'clearAll'"
+          :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+          @click="openClearAllConfirm"
         >
           <template #icon><Trash2 class="w-3.5 h-3.5 text-sys-red" /></template>
           {{ t('accelerator.clearAll') }}
         </UiButton>
       </div>
+
+      <UiInsetPanel v-if="confirmSlimOld" tone="amber" class="space-y-2 text-[12px]">
+        <div class="leading-relaxed">
+          {{ t('accelerator.slimOldConfirm', { keep: SLIM_KEEP_VERSIONS }) }}
+        </div>
+        <div class="flex justify-end gap-2">
+          <UiButton size="xs" variant="desktop" @click="confirmSlimOld = false">
+            {{ t('common.cancel') }}
+          </UiButton>
+          <UiButton
+            size="xs"
+            variant="primary"
+            :loading="busyCacheAction === 'slim'"
+            @click="confirmAndSlimOld"
+          >
+            {{ t('accelerator.confirmSlim') }}
+          </UiButton>
+        </div>
+      </UiInsetPanel>
 
       <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-[12px]">
         <div class="leading-relaxed">
@@ -616,12 +1027,28 @@ onBeforeUnmount(() => {
           <UiButton
             size="xs"
             variant="danger"
-            :loading="cacheActionBusy"
+            :loading="busyCacheAction === 'clearAll'"
             @click="confirmAndClearAll"
           >
             {{ t('accelerator.confirmClear') }}
           </UiButton>
         </div>
+      </UiInsetPanel>
+
+      <UiInsetPanel
+        v-if="store.cacheFeedback"
+        :tone="store.cacheFeedback.tone"
+        class="flex items-start justify-between gap-2 text-[12px] leading-relaxed"
+      >
+        <span class="min-w-0 break-words">{{ store.cacheFeedback.text }}</span>
+        <button
+          type="button"
+          class="shrink-0 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          :aria-label="t('common.close')"
+          @click="store.clearCacheFeedback()"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
       </UiInsetPanel>
     </UiCard>
 
@@ -675,28 +1102,6 @@ onBeforeUnmount(() => {
             {{ t('accelerator.latencyTest') }}
           </UiButton>
         </div>
-
-        <UiInsetPanel
-          v-if="latencyResult"
-          :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
-          borderless
-          class="text-[12px] space-y-1 px-3 py-2"
-        >
-          <div class="text-label-tertiary text-[11px] truncate">
-            {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
-          </div>
-          <div
-            v-if="latencyResult.ok && !latencyResult.error"
-            class="font-mono tnum font-semibold"
-            :class="latencyBadgeToneClass"
-          >
-            {{ t('accelerator.coldLabel') }} {{ Math.round(latencyResult.cold_ms ?? 0) }} ms · {{ t('accelerator.warmLabel') }}
-            {{ Math.round(latencyResult.warm_mid_ms ?? latencyResult.warm_min_ms ?? 0) }} ms
-          </div>
-          <div v-else class="text-sys-red break-all">
-            {{ latencyResult.error || t('accelerator.latencyFailed') }}
-          </div>
-        </UiInsetPanel>
       </div>
 
       <div v-else class="flex flex-col gap-2">
@@ -756,29 +1161,42 @@ onBeforeUnmount(() => {
         <div v-else-if="detectProxyNote" class="text-[12px] text-label-tertiary leading-relaxed">
           {{ detectProxyNote }}
         </div>
-
-        <UiInsetPanel
-          v-if="latencyResult"
-          :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
-          borderless
-          class="text-[12px] space-y-1 px-3 py-2"
-        >
-          <div class="text-label-tertiary text-[11px] truncate">
-            {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
-          </div>
-          <div
-            v-if="latencyResult.ok && !latencyResult.error"
-            class="font-mono tnum font-semibold"
-            :class="latencyBadgeToneClass"
-          >
-            {{ t('accelerator.coldLabel') }} {{ Math.round(latencyResult.cold_ms ?? 0) }} ms · {{ t('accelerator.warmLabel') }}
-            {{ Math.round(latencyResult.warm_mid_ms ?? latencyResult.warm_min_ms ?? 0) }} ms
-          </div>
-          <div v-else class="text-sys-red break-all">
-            {{ latencyResult.error || t('accelerator.latencyFailed') }}
-          </div>
-        </UiInsetPanel>
       </div>
+
+      <UiInsetPanel
+        v-if="latencyResult"
+        :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
+        borderless
+        class="text-[12px] space-y-1.5 px-3 py-2"
+      >
+        <div class="text-label-tertiary text-[11px] truncate">
+          {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
+        </div>
+        <div
+          v-if="latencyResult.ok && !latencyResult.error"
+          class="font-mono tnum font-semibold space-y-0.5"
+          :class="latencyBadgeToneClass"
+        >
+          <div>
+            {{ t('accelerator.coldLabel') }} {{ Math.round(latencyResult.cold_ms ?? 0) }} ms
+          </div>
+          <div v-if="latencyWarmStats">
+            {{ t('accelerator.warmLabel') }}
+            {{
+              latencyWarmStats.multi
+                ? t('accelerator.warmStats', {
+                    min: latencyWarmStats.min,
+                    mid: latencyWarmStats.mid,
+                    max: latencyWarmStats.max,
+                  })
+                : `${latencyWarmStats.mid} ms`
+            }}
+          </div>
+        </div>
+        <div v-else class="text-sys-red break-all">
+          {{ latencyResult.error || t('accelerator.latencyFailed') }}
+        </div>
+      </UiInsetPanel>
 
       <div class="flex flex-col">
         <UiSettingRow
