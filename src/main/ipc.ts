@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, clipboard, dialog, ipcMain, shell, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { UserscriptMenuCommand } from '@shared/userscripts'
 import {
   describeMouseButton,
   type BookmarkConfig,
@@ -562,6 +563,16 @@ export class IpcBridge {
           },
         },
       )
+      const userscriptCommands = runtime.userscriptHost.getMenuCommands?.() ?? []
+      if (userscriptCommands.length > 0) {
+        template.push(
+          { type: 'separator' },
+          {
+            label: this.t('menus.toolbar.userscriptCommands'),
+            submenu: this.buildUserscriptMenuTemplate(runtime, userscriptCommands),
+          },
+        )
+      }
       runtime.windowManager.popupToolbarMenu(template, anchorX)
     })
 
@@ -1732,6 +1743,45 @@ export class IpcBridge {
       if (this.inactiveLogStreams.has(runtime.profileId)) continue
       runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
     }
+  }
+
+  private buildUserscriptMenuTemplate(
+    runtime: ProfileRuntime,
+    commands: UserscriptMenuCommand[],
+  ): MenuItemConstructorOptions[] {
+    const escapeMenuLabel = (text: string): string => text.replace(/&/g, '&&')
+    const grouped = new Map<string, { scriptName: string; items: UserscriptMenuCommand[] }>()
+    for (const cmd of commands) {
+      let group = grouped.get(cmd.scriptId)
+      if (!group) {
+        group = { scriptName: cmd.scriptName || cmd.scriptId, items: [] }
+        grouped.set(cmd.scriptId, group)
+      }
+      group.items.push(cmd)
+    }
+
+    const toMenuItem = (cmd: UserscriptMenuCommand): MenuItemConstructorOptions => ({
+      label: escapeMenuLabel(cmd.caption),
+      ...(cmd.title ? { toolTip: cmd.title } : {}),
+      click: () => {
+        runtime.userscriptHost.invokeMenuCommand?.(cmd.pageId, cmd.scriptId, cmd.menuId)
+      },
+    })
+
+    const groups = Array.from(grouped.values())
+    if (groups.length === 1) {
+      const only = groups[0]
+      return [
+        { label: escapeMenuLabel(only.scriptName), enabled: false },
+        { type: 'separator' },
+        ...only.items.map(toMenuItem),
+      ]
+    }
+
+    return groups.map((group) => ({
+      label: escapeMenuLabel(group.scriptName),
+      submenu: group.items.map(toMenuItem),
+    }))
   }
 
   private buildProfileMenuTemplate(runtime: ProfileRuntime): MenuItemConstructorOptions[] {

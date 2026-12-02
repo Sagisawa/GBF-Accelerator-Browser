@@ -44,6 +44,7 @@ vi.mock('electron', () => ({
 
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { UserscriptMenuCommand } from '@shared/userscripts'
 
 afterEach(() => {
   ipcHandlers.clear()
@@ -68,6 +69,16 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         getShellWebContents: () => shellWc,
         getAliveGameWebContents: () => gameWc,
         updateGameMetrics,
+        getLayoutState: () => ({
+          profileId: 'default',
+          profileName: 'Default',
+          isMuted: false,
+          alwaysOnTop: false,
+          rightCollapsed: false,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+        }),
+        popupToolbarMenu: vi.fn(),
       },
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
@@ -93,6 +104,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         setScriptEnabled: vi.fn(async () => ({ ok: true })),
         reloadScriptFromSource: vi.fn(async () => ({ ok: true })),
         removeScript: vi.fn(async () => ({ ok: true })),
+        getMenuCommands: vi.fn((): UserscriptMenuCommand[] => []),
+        invokeMenuCommand: vi.fn(() => true),
       },
       downloadManager: {
         getDownloads: vi.fn(() => []),
@@ -315,6 +328,90 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     listener(gameEvent, { hasGameColumn: true })
     expect(updateGameMetrics).toHaveBeenCalledTimes(1)
     expect(updateGameMetrics).toHaveBeenCalledWith({ hasGameColumn: true })
+
+    bridge.dispose()
+  })
+
+  it('hides userscript commands submenu in More menu when empty and shows grouped commands when present', async () => {
+    const { bridge, runtime, shellEvent } = setupBridge()
+    const popupMore = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+
+    // Empty commands -> no userscript submenu
+    await popupMore(shellEvent, 100)
+    const emptyTemplate = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      submenu?: unknown[]
+    }>
+    expect(emptyTemplate.some((item) => item.label === '用户脚本命令')).toBe(false)
+
+    // Single script registering a command with '&'
+    runtime.userscriptHost.getMenuCommands.mockReturnValueOnce([
+      {
+        scriptId: 'aaaaaaaaaaaaaaaa',
+        scriptName: 'A & B Script',
+        pageId: 'page-1',
+        menuId: 'aaaaaaaaaaaaaaaa:menu:1',
+        caption: 'Open & Panel',
+        title: 'Open control panel',
+        accessKey: '',
+        updatedAt: 100,
+      },
+    ])
+    await popupMore(shellEvent, 100)
+    const singleTemplate = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      submenu?: Array<{ label?: string; enabled?: boolean; click?: () => void }>
+    }>
+    const usEntry = singleTemplate.find((item) => item.label === '用户脚本命令')
+    expect(usEntry).toBeDefined()
+    expect(usEntry?.submenu?.[0]).toMatchObject({ label: 'A && B Script', enabled: false })
+    const cmdItem = usEntry?.submenu?.[2]
+    expect(cmdItem?.label).toBe('Open && Panel')
+    cmdItem?.click?.()
+    expect(runtime.userscriptHost.invokeMenuCommand).toHaveBeenCalledWith(
+      'page-1',
+      'aaaaaaaaaaaaaaaa',
+      'aaaaaaaaaaaaaaaa:menu:1',
+    )
+
+    // Multiple scripts -> nested script submenus
+    runtime.userscriptHost.getMenuCommands.mockReturnValueOnce([
+      {
+        scriptId: 'aaaaaaaaaaaaaaaa',
+        scriptName: 'Script One',
+        pageId: 'page-1',
+        menuId: 'aaaaaaaaaaaaaaaa:menu:1',
+        caption: 'Panel One',
+        title: '',
+        accessKey: '',
+        updatedAt: 100,
+      },
+      {
+        scriptId: 'bbbbbbbbbbbbbbbb',
+        scriptName: 'Script Two',
+        pageId: 'page-1',
+        menuId: 'bbbbbbbbbbbbbbbb:menu:1',
+        caption: 'Panel Two',
+        title: '',
+        accessKey: '',
+        updatedAt: 200,
+      },
+    ])
+    await popupMore(shellEvent, 100)
+    const multiTemplate = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      submenu?: Array<{ label?: string; submenu?: Array<{ label?: string; click?: () => void }> }>
+    }>
+    const multiEntry = multiTemplate.find((item) => item.label === '用户脚本命令')
+    expect(multiEntry?.submenu).toHaveLength(2)
+    expect(multiEntry?.submenu?.[0]?.label).toBe('Script One')
+    expect(multiEntry?.submenu?.[1]?.label).toBe('Script Two')
+    multiEntry?.submenu?.[1]?.submenu?.[0]?.click?.()
+    expect(runtime.userscriptHost.invokeMenuCommand).toHaveBeenLastCalledWith(
+      'page-1',
+      'bbbbbbbbbbbbbbbb',
+      'bbbbbbbbbbbbbbbb:menu:1',
+    )
 
     bridge.dispose()
   })

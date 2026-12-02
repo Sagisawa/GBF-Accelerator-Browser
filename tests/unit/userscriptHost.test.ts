@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 import type { Extension, Session } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -491,6 +492,330 @@ GM_setValue('hello', 'world');`
 
     await host.resetConfig()
     expect(host.getStatus().clipboardReadEnabled).toBe(false)
+    host.dispose()
+  })
+
+  it('registers, deduplicates, invokes, and cleans up GM_registerMenuCommand entries over authenticated WebSocket', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-menu-'))
+    tempDirs.push(tmp)
+
+    const userDataDir = path.join(tmp, 'profile-data')
+    const scriptA = path.join(tmp, 'panel-a.user.js')
+    const scriptB = path.join(tmp, 'panel-b.user.js')
+    fs.writeFileSync(
+      scriptA,
+      `// ==UserScript==\n// @name Script A\n// @match https://game.granbluefantasy.jp/*\n// @grant GM_registerMenuCommand\n// @grant GM_unregisterMenuCommand\n// ==/UserScript==\nGM_registerMenuCommand('打开控制面板', () => {});`,
+      'utf8',
+    )
+    fs.writeFileSync(
+      scriptB,
+      `// ==UserScript==\n// @name Script B\n// @match https://game.granbluefantasy.jp/*\n// @grant GM.registerMenuCommand\n// ==/UserScript==`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+    const resA = await host.importFile(scriptA)
+    const resB = await host.importFile(scriptB)
+    const idA = resA.item!.id
+    const idB = resB.item!.id
+
+    expect(host.getMenuCommands()).toEqual([])
+    await host.setMasterEnabled(true)
+
+    const stagedDir = path.join(userDataDir, 'userscripts-staged')
+    const bgText = fs.readFileSync(path.join(stagedDir, 'background.js'), 'utf8')
+    const bridgeText = fs.readFileSync(path.join(stagedDir, 'bridge.js'), 'utf8')
+    const runnerText = fs.readFileSync(path.join(stagedDir, 'scripts', `${idA}.runner.js`), 'utf8')
+    expect(bgText).toContain('/menu-ws?token=')
+    expect(bridgeText).toContain('gbf-us-menu:')
+    expect(runnerText).toContain('GM_registerMenuCommand')
+    expect(runnerText).toContain('GM_unregisterMenuCommand')
+    expect(runnerText).toContain('unregisterMenuCommand')
+
+    const { port, token } = host.getRelayInfo()
+    expect(port).toBeGreaterThan(0)
+
+    // Reject unauthorized WebSocket upgrade
+    await expect(
+      new Promise<void>((resolve, reject) => {
+        const badWs = new WebSocket(`ws://127.0.0.1:${port}/menu-ws?token=wrong`)
+        badWs.addEventListener('open', () => {
+          badWs.close()
+          reject(new Error('Should not open with wrong token'))
+        })
+        badWs.addEventListener('error', () => resolve())
+        badWs.addEventListener('close', () => resolve())
+      }),
+    ).resolves.toBeUndefined()
+
+    // Connect authenticated WebSocket client simulating background.js
+    const receivedMessages: Array<{ type: string; pageId?: string; scriptId?: string; menuId?: string }> = []
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const client = new WebSocket(`ws://127.0.0.1:${port}/menu-ws?token=${encodeURIComponent(token)}`)
+      client.addEventListener('open', () => resolve(client))
+      client.addEventListener('error', (err) => reject(err))
+      client.addEventListener('message', (event) => {
+        if (typeof event.data === 'string') {
+          receivedMessages.push(JSON.parse(event.data) as (typeof receivedMessages)[number])
+        }
+      })
+    })
+
+    const waitUntil = async (pred: () => boolean) => {
+      const deadline = Date.now() + 2000
+      while (!pred()) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for condition')
+        await new Promise((r) => setTimeout(r, 15))
+      }
+    }
+
+    ws.send(
+      JSON.stringify({
+        type: 'menu.syncAll',
+        pages: [
+          {
+            pageId: 'page-1',
+            menus: [
+              {
+                scriptId: idB,
+                scriptName: 'Spoofed Name',
+                menuId: `${idB}:menu:1`,
+                caption: 'Settings B',
+                title: 'Open B',
+                accessKey: 'b',
+              },
+              {
+                scriptId: idA,
+                scriptName: 'Script A',
+                menuId: `${idA}:menu:1`,
+                caption: '打开控制面板',
+                title: '面板提示',
+                accessKey: 'p',
+              },
+            ],
+          },
+        ],
+      }),
+    )
+
+    await waitUntil(() => host.getMenuCommands().length === 2)
+    const cmds = host.getMenuCommands()
+    // Ordered by script registration order (A then B) and scriptName comes from trusted host metadata
+    expect(cmds[0]).toMatchObject({
+      scriptId: idA,
+      scriptName: 'Script A',
+      pageId: 'page-1',
+      menuId: `${idA}:menu:1`,
+      caption: '打开控制面板',
+      title: '面板提示',
+    })
+    expect(cmds[1]).toMatchObject({
+      scriptId: idB,
+      scriptName: 'Script B',
+      caption: 'Settings B',
+    })
+
+    // Invoke menu command over WebSocket
+    expect(host.invokeMenuCommand('page-1', idA, `${idA}:menu:1`)).toBe(true)
+    await waitUntil(() => receivedMessages.some((m) => m.type === 'menu.invoke'))
+    expect(receivedMessages.find((m) => m.type === 'menu.invoke')).toEqual({
+      type: 'menu.invoke',
+      pageId: 'page-1',
+      scriptId: idA,
+      menuId: `${idA}:menu:1`,
+    })
+
+    // Unregister one command
+    ws.send(JSON.stringify({ type: 'menu.unregister', pageId: 'page-1', scriptId: idB, menuId: `${idB}:menu:1` }))
+    await waitUntil(() => host.getMenuCommands().length === 1)
+
+    // Clear page removes remaining command
+    ws.send(JSON.stringify({ type: 'menu.clearPage', pageId: 'page-1' }))
+    await waitUntil(() => host.getMenuCommands().length === 0)
+
+    // Re-register and verify socket disconnect or script disable cleans up
+    ws.send(
+      JSON.stringify({
+        type: 'menu.register',
+        pageId: 'page-2',
+        item: {
+          scriptId: idA,
+          scriptName: 'Script A',
+          menuId: `${idA}:menu:2`,
+          caption: '面板',
+        },
+      }),
+    )
+    await waitUntil(() => host.getMenuCommands().length === 1)
+
+    ws.close()
+    await waitUntil(() => host.getMenuCommands().length === 0)
+
+    await host.setMasterEnabled(false)
+    expect(host.getMenuCommands()).toEqual([])
+    host.dispose()
+  })
+
+  it('deduplicates, updates, unregisters, and invokes runner GM_registerMenuCommand callbacks cleanly', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-runner-menu-'))
+    tempDirs.push(tmp)
+
+    const userDataDir = path.join(tmp, 'profile-data')
+    const scriptFile = path.join(tmp, 'runner-menu.user.js')
+    fs.writeFileSync(
+      scriptFile,
+      `// ==UserScript==
+// @name Runner Menu Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_registerMenuCommand
+// @grant GM_unregisterMenuCommand
+// @grant GM.registerMenuCommand
+// @grant GM.unregisterMenuCommand
+// ==/UserScript==
+const calls = [];
+const id1 = GM_registerMenuCommand('打开控制面板', () => calls.push('first'));
+const id1Dup = GM_registerMenuCommand('打开控制面板', () => calls.push('updated'));
+const id2 = GM_registerMenuCommand('初始标题', () => calls.push('id2-a'), { id: 'custom-slot', title: 'tip-1' });
+const id2Upd = GM_registerMenuCommand('新标题', () => calls.push('id2-b'), { id: 'custom-slot', title: 'tip-2', accessKey: 'k' });
+globalThis.__menuTest = { id1, id1Dup, id2, id2Upd, calls, unregister: GM_unregisterMenuCommand, gm: GM };
+`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+    const imported = await host.importFile(scriptFile)
+    const scriptId = imported.item!.id
+    await host.setMasterEnabled(true)
+
+    const runnerCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${scriptId}.runner.js`),
+      'utf8',
+    )
+    const bridgeCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'bridge.js'),
+      'utf8',
+    )
+    const reqMatch = /const REQ_EVENT = ("[^"]+");/.exec(bridgeCode)
+    const resMatch = /const RES_EVENT = ("[^"]+");/.exec(bridgeCode)
+    expect(reqMatch).not.toBeNull()
+    expect(resMatch).not.toBeNull()
+    const reqEvent = JSON.parse(reqMatch![1]) as string
+    const resEvent = JSON.parse(resMatch![1]) as string
+
+    const listeners = new Map<string, Array<(ev: unknown) => void>>()
+    const notices: Array<{ type: string; menuId?: string; caption?: string; title?: string }> = []
+    class FakeCustomEvent {
+      type: string
+      detail: string
+      constructor(type: string, init?: { detail?: string }) {
+        this.type = type
+        this.detail = init?.detail ?? ''
+      }
+    }
+    const fakeWindow = {
+      location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+      fetch: async () => new Response('ok'),
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      removeEventListener: () => {},
+      dispatchEvent: (ev: FakeCustomEvent) => {
+        if (ev.type === reqEvent) {
+          const parsed = JSON.parse(ev.detail) as { message?: { type: string; menuId?: string; caption?: string; title?: string } }
+          if (parsed.message) notices.push(parsed.message)
+        }
+        for (const fn of listeners.get(ev.type) ?? []) {
+          fn(ev)
+        }
+        return true
+      },
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: fakeWindow,
+      document: {
+        readyState: 'complete',
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      CustomEvent: FakeCustomEvent,
+      MouseEvent: class {
+        type: string
+        constructor(type: string) {
+          this.type = type
+        }
+      },
+      URL,
+      URLSearchParams,
+      Headers,
+      Response,
+      console,
+    }
+    sandbox.globalThis = sandbox
+    vm.runInNewContext(runnerCode, sandbox)
+
+    const testState = sandbox.__menuTest as {
+      id1: string
+      id1Dup: string
+      id2: string
+      id2Upd: string
+      calls: string[]
+      unregister: (id: string) => void
+      gm: {
+        registerMenuCommand: (c: string, cb: () => void) => Promise<string>
+        unregisterMenuCommand: (id: string) => Promise<void>
+      }
+    }
+
+    expect(testState.id1).toBe(testState.id1Dup)
+    expect(testState.id2).toBe(testState.id2Upd)
+    expect(notices.some((n) => n.type === 'gm.menu.register' && n.caption === '新标题' && n.title === 'tip-2')).toBe(true)
+
+    // Invoke menu 1 and menu 2 via RES_EVENT
+    fakeWindow.dispatchEvent(
+      new FakeCustomEvent(resEvent, {
+        detail: JSON.stringify({ type: 'gm.menu.invoke', scriptId, menuId: testState.id1 }),
+      }),
+    )
+    fakeWindow.dispatchEvent(
+      new FakeCustomEvent(resEvent, {
+        detail: JSON.stringify({ type: 'gm.menu.invoke', scriptId, menuId: testState.id2 }),
+      }),
+    )
+    expect(testState.calls).toEqual(['updated', 'id2-b'])
+
+    // Unregister by explicit id ('custom-slot') and verify subsequent invoke is a no-op
+    testState.unregister('custom-slot')
+    expect(notices.some((n) => n.type === 'gm.menu.unregister' && n.menuId === testState.id2)).toBe(true)
+    fakeWindow.dispatchEvent(
+      new FakeCustomEvent(resEvent, {
+        detail: JSON.stringify({ type: 'gm.menu.invoke', scriptId, menuId: testState.id2 }),
+      }),
+    )
+    expect(testState.calls).toEqual(['updated', 'id2-b'])
+
+    // Async GM.registerMenuCommand + GM.unregisterMenuCommand
+    const gmId = await testState.gm.registerMenuCommand('Async Cmd', () => testState.calls.push('async'))
+    fakeWindow.dispatchEvent(
+      new FakeCustomEvent(resEvent, {
+        detail: JSON.stringify({ type: 'gm.menu.invoke', scriptId, menuId: gmId }),
+      }),
+    )
+    expect(testState.calls).toEqual(['updated', 'id2-b', 'async'])
+    await testState.gm.unregisterMenuCommand(gmId)
+    expect(notices.some((n) => n.type === 'gm.menu.unregister' && n.menuId === gmId)).toBe(true)
+
+    await host.setMasterEnabled(false)
     host.dispose()
   })
 })

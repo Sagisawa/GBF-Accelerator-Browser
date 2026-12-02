@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import { isIP, type AddressInfo } from 'node:net'
+import { isIP, type AddressInfo, type Socket } from 'node:net'
 import path from 'node:path'
 import {
   isPlainJsonObject,
@@ -9,6 +9,14 @@ import {
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
+import {
+  buildWsHandshakeResponse,
+  consumeWsFrames,
+  DEFAULT_MAX_WS_BUFFER_BYTES,
+  DEFAULT_MAX_WS_FRAME_BYTES,
+  encodeWsFrame,
+  encodeWsTextFrame,
+} from './wsCodec'
 import type { Extension, Session } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
@@ -19,6 +27,7 @@ import {
   type UserscriptActionResult,
   type UserscriptHostStatus,
   type UserscriptItem,
+  type UserscriptMenuCommand,
   type UserscriptMetadata,
   type UserscriptRunAt,
 } from '@shared/userscripts'
@@ -27,6 +36,7 @@ export const MAX_USERSCRIPT_BYTES = 10 * 1024 * 1024
 export const MAX_RELAY_RESPONSE_BYTES = 20 * 1024 * 1024
 const SAFE_SCRIPT_ID_RE = /^[a-f0-9]{16}$/
 const MAX_SAFE_REDIRECTS = 5
+const MAX_MENU_COMMANDS_PER_SOCKET = 64
 
 const GBF_SAMPLE_TARGETS: ReadonlyArray<{ pattern: (typeof ALLOWED_USERSCRIPT_ORIGIN_PATTERNS)[number]; sampleUrl: string }> = [
   { pattern: 'https://game.granbluefantasy.jp/*', sampleUrl: 'https://game.granbluefantasy.jp/#mypage' },
@@ -287,6 +297,187 @@ function buildBackgroundScript(relayPort: number, relayToken: string): string {
   }
 
   const activeControllers = new Map();
+  const menuPorts = new Map();
+  let menuWs = null;
+  let menuWsConnected = false;
+  let menuWsReconnectTimer = null;
+  let menuWsPingTimer = null;
+
+  function countTotalMenus() {
+    let total = 0;
+    for (const entry of menuPorts.values()) {
+      total += entry.menus.size;
+    }
+    return total;
+  }
+
+  function sendMenuWsJson(payload) {
+    if (menuWs && menuWs.readyState === 1) {
+      try {
+        menuWs.send(JSON.stringify(payload));
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function syncAllMenusOverWs() {
+    const pages = [];
+    for (const [pageId, entry] of menuPorts.entries()) {
+      if (entry.menus.size > 0) {
+        pages.push({ pageId, menus: Array.from(entry.menus.values()) });
+      }
+    }
+    sendMenuWsJson({ type: 'menu.syncAll', pages });
+  }
+
+  function closeMenuWs() {
+    if (menuWsReconnectTimer) {
+      clearTimeout(menuWsReconnectTimer);
+      menuWsReconnectTimer = null;
+    }
+    if (menuWsPingTimer) {
+      clearInterval(menuWsPingTimer);
+      menuWsPingTimer = null;
+    }
+    const ws = menuWs;
+    menuWs = null;
+    menuWsConnected = false;
+    if (ws) {
+      try { ws.close(1000, 'idle'); } catch {}
+    }
+  }
+
+  function ensureMenuWs() {
+    if (!(RELAY_PORT > 0 && RELAY_TOKEN) || countTotalMenus() === 0) return;
+    if (menuWs && (menuWs.readyState === 0 || menuWs.readyState === 1)) return;
+    if (menuWsReconnectTimer) {
+      clearTimeout(menuWsReconnectTimer);
+      menuWsReconnectTimer = null;
+    }
+    try {
+      const ws = new WebSocket(
+        'ws://127.0.0.1:' + RELAY_PORT + '/menu-ws?token=' + encodeURIComponent(RELAY_TOKEN),
+      );
+      menuWs = ws;
+      ws.addEventListener('open', () => {
+        if (menuWs !== ws) return;
+        menuWsConnected = true;
+        if (countTotalMenus() === 0) {
+          closeMenuWs();
+          return;
+        }
+        syncAllMenusOverWs();
+        if (menuWsPingTimer) clearInterval(menuWsPingTimer);
+        menuWsPingTimer = setInterval(() => {
+          if (countTotalMenus() === 0) {
+            closeMenuWs();
+            return;
+          }
+          sendMenuWsJson({ type: 'menu.ping' });
+        }, 20000);
+      });
+      ws.addEventListener('message', (event) => {
+        if (menuWs !== ws || typeof event.data !== 'string') return;
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg && msg.type === 'menu.invoke') {
+          const target = menuPorts.get(String(msg.pageId || ''));
+          if (target && target.port) {
+            try {
+              target.port.postMessage({
+                type: 'menu.invoke',
+                scriptId: msg.scriptId,
+                menuId: msg.menuId,
+              });
+            } catch {}
+          }
+        }
+      });
+      const handleClose = () => {
+        if (menuWs !== ws) return;
+        menuWs = null;
+        menuWsConnected = false;
+        if (menuWsPingTimer) {
+          clearInterval(menuWsPingTimer);
+          menuWsPingTimer = null;
+        }
+        if (countTotalMenus() > 0 && !menuWsReconnectTimer) {
+          menuWsReconnectTimer = setTimeout(() => {
+            menuWsReconnectTimer = null;
+            ensureMenuWs();
+          }, 500);
+        }
+      };
+      ws.addEventListener('close', handleClose);
+      ws.addEventListener('error', handleClose);
+    } catch {
+      menuWs = null;
+      menuWsConnected = false;
+    }
+  }
+
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || typeof port.name !== 'string' || !port.name.startsWith('gbf-us-menu:')) return;
+    const pageId = port.name.slice('gbf-us-menu:'.length);
+    if (!pageId) return;
+
+    const pageEntry = { port, menus: new Map() };
+    menuPorts.set(pageId, pageEntry);
+
+    port.onMessage.addListener((msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'menu.register' && msg.item && typeof msg.item === 'object') {
+        const key = String(msg.item.scriptId || '') + '\\0' + String(msg.item.menuId || '');
+        pageEntry.menus.set(key, {
+          scriptId: String(msg.item.scriptId || ''),
+          scriptName: String(msg.item.scriptName || ''),
+          pageId,
+          menuId: String(msg.item.menuId || ''),
+          caption: String(msg.item.caption || ''),
+          title: String(msg.item.title || ''),
+          accessKey: String(msg.item.accessKey || ''),
+        });
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.register', pageId, item: pageEntry.menus.get(key) });
+        } else {
+          ensureMenuWs();
+        }
+      } else if (msg.type === 'menu.unregister') {
+        const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+        pageEntry.menus.delete(key);
+        if (menuWsConnected) {
+          sendMenuWsJson({
+            type: 'menu.unregister',
+            pageId,
+            scriptId: String(msg.scriptId || ''),
+            menuId: String(msg.menuId || ''),
+          });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      } else if (msg.type === 'menu.clearPage') {
+        pageEntry.menus.clear();
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.clearPage', pageId });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      }
+    });
+
+    port.onDisconnect.addListener(() => {
+      if (menuPorts.get(pageId) === pageEntry) {
+        menuPorts.delete(pageId);
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.clearPage', pageId });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      }
+    });
+  });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return false;
@@ -471,6 +662,84 @@ function buildIsolatedBridgeScript(reqEvent: string, resEvent: string): string {
   return `(() => {
   const REQ_EVENT = ${JSON.stringify(reqEvent)};
   const RES_EVENT = ${JSON.stringify(resEvent)};
+  const PAGE_ID = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID()
+    : ('page-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
+
+  const activeMenus = new Map();
+  let menuPort = null;
+  let reconnectTimer = null;
+  let pageUnloading = false;
+
+  function connectMenuPort() {
+    if (pageUnloading || menuPort || activeMenus.size === 0) return menuPort;
+    try {
+      const port = chrome.runtime.connect({ name: 'gbf-us-menu:' + PAGE_ID });
+      menuPort = port;
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'menu.invoke') {
+          window.dispatchEvent(new CustomEvent(RES_EVENT, {
+            detail: JSON.stringify({
+              type: 'gm.menu.invoke',
+              scriptId: msg.scriptId,
+              menuId: msg.menuId,
+            }),
+          }));
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (menuPort === port) menuPort = null;
+        if (!pageUnloading && activeMenus.size > 0 && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            const reconnected = connectMenuPort();
+            if (reconnected) {
+              for (const item of activeMenus.values()) {
+                try { reconnected.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+              }
+            }
+          }, 500);
+        }
+      });
+      return port;
+    } catch {
+      menuPort = null;
+      return null;
+    }
+  }
+
+  function disconnectMenuPort() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    const port = menuPort;
+    menuPort = null;
+    if (port) {
+      try { port.postMessage({ type: 'menu.clearPage', pageId: PAGE_ID }); } catch {}
+      try { port.disconnect(); } catch {}
+    }
+  }
+
+  window.addEventListener('pagehide', () => {
+    pageUnloading = true;
+    disconnectMenuPort();
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (pageUnloading) {
+      pageUnloading = false;
+    }
+    if (event && event.persisted && activeMenus.size > 0) {
+      const port = connectMenuPort();
+      if (port) {
+        for (const item of activeMenus.values()) {
+          try { port.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+        }
+      }
+    }
+  });
 
   window.addEventListener(REQ_EVENT, (event) => {
     if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
@@ -480,9 +749,48 @@ function buildIsolatedBridgeScript(reqEvent: string, resEvent: string): string {
     } catch {
       return;
     }
-    if (!payload || typeof payload !== 'object' || typeof payload.rpcId !== 'string') return;
+    if (!payload || typeof payload !== 'object' || !payload.message) return;
 
-    chrome.runtime.sendMessage(payload.message, (response) => {
+    const msg = payload.message;
+    if (msg.type === 'gm.menu.register') {
+      const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+      const item = {
+        scriptId: String(msg.scriptId || ''),
+        scriptName: String(msg.scriptName || ''),
+        menuId: String(msg.menuId || ''),
+        caption: String(msg.caption || ''),
+        title: String(msg.title || ''),
+        accessKey: String(msg.accessKey || ''),
+      };
+      activeMenus.set(key, item);
+      const port = connectMenuPort();
+      if (port) {
+        try { port.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+      }
+      return;
+    }
+    if (msg.type === 'gm.menu.unregister') {
+      const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+      activeMenus.delete(key);
+      if (menuPort) {
+        try {
+          menuPort.postMessage({
+            type: 'menu.unregister',
+            pageId: PAGE_ID,
+            scriptId: String(msg.scriptId || ''),
+            menuId: String(msg.menuId || ''),
+          });
+        } catch {}
+      }
+      if (activeMenus.size === 0) {
+        disconnectMenuPort();
+      }
+      return;
+    }
+
+    if (typeof payload.rpcId !== 'string') return;
+
+    chrome.runtime.sendMessage(msg, (response) => {
       const err = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
       const reply = {
         rpcId: payload.rpcId,
@@ -526,6 +834,8 @@ function buildUserscriptRunner(params: {
 
   const pendingRpcs = new Map();
   let rpcCounter = 0;
+  const menuRegistry = new Map();
+  let menuSeq = 0;
 
   window.addEventListener(RES_EVENT, (event) => {
     if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
@@ -535,13 +845,32 @@ function buildUserscriptRunner(params: {
     } catch {
       return;
     }
-    if (!reply || typeof reply.rpcId !== 'string') return;
+    if (!reply || typeof reply !== 'object') return;
+    if (reply.type === 'gm.menu.invoke' && reply.scriptId === SCRIPT_ID) {
+      const entry = menuRegistry.get(String(reply.menuId || ''));
+      if (entry && typeof entry.callback === 'function') {
+        try {
+          const clickEvt = typeof MouseEvent === 'function' ? new MouseEvent('click') : undefined;
+          entry.callback(clickEvt);
+        } catch (err) {
+          console.error('[Userscript:' + SCRIPT_META.name + ']', err);
+        }
+      }
+      return;
+    }
+    if (typeof reply.rpcId !== 'string') return;
     const resolve = pendingRpcs.get(reply.rpcId);
     if (resolve) {
       pendingRpcs.delete(reply.rpcId);
       resolve(reply.response);
     }
   });
+
+  function postBridgeNotice(message) {
+    window.dispatchEvent(new CustomEvent(REQ_EVENT, {
+      detail: JSON.stringify({ message }),
+    }));
+  }
 
   function sendBridgeRpc(message) {
     return new Promise((resolve) => {
@@ -753,8 +1082,93 @@ function buildUserscriptRunner(params: {
     }
   }
 
-  function GM_registerMenuCommand() { return 0; }
-  function GM_unregisterMenuCommand() {}
+  function GM_registerMenuCommand(caption, callback, optionsOrAccessKey) {
+    if (typeof callback !== 'function') return 0;
+    const cleanCaption = String(caption ?? '');
+    if (!cleanCaption.trim()) return 0;
+
+    let explicitId = null;
+    let title = '';
+    let accessKey = '';
+    if (typeof optionsOrAccessKey === 'string') {
+      accessKey = optionsOrAccessKey;
+    } else if (optionsOrAccessKey && typeof optionsOrAccessKey === 'object') {
+      if (optionsOrAccessKey.id !== undefined && optionsOrAccessKey.id !== null) {
+        explicitId = String(optionsOrAccessKey.id);
+      }
+      if (typeof optionsOrAccessKey.title === 'string') {
+        title = optionsOrAccessKey.title;
+      }
+      if (typeof optionsOrAccessKey.accessKey === 'string') {
+        accessKey = optionsOrAccessKey.accessKey;
+      }
+    }
+
+    let targetEntry = null;
+    for (const existing of menuRegistry.values()) {
+      if (explicitId !== null) {
+        if (existing.explicitId === explicitId) {
+          targetEntry = existing;
+          break;
+        }
+      } else if (existing.explicitId === null && existing.caption === cleanCaption) {
+        targetEntry = existing;
+        break;
+      }
+    }
+
+    if (targetEntry) {
+      targetEntry.caption = cleanCaption;
+      targetEntry.title = title;
+      targetEntry.accessKey = accessKey;
+      targetEntry.callback = callback;
+    } else {
+      menuSeq += 1;
+      const menuId = SCRIPT_ID + ':menu:' + menuSeq;
+      targetEntry = {
+        menuId,
+        explicitId,
+        caption: cleanCaption,
+        title,
+        accessKey,
+        callback,
+      };
+      menuRegistry.set(menuId, targetEntry);
+    }
+
+    postBridgeNotice({
+      type: 'gm.menu.register',
+      scriptId: SCRIPT_ID,
+      scriptName: SCRIPT_META.name,
+      menuId: targetEntry.menuId,
+      caption: targetEntry.caption,
+      title: targetEntry.title,
+      accessKey: targetEntry.accessKey,
+    });
+    return targetEntry.menuId;
+  }
+
+  function GM_unregisterMenuCommand(menuCmdId) {
+    const key = String(menuCmdId ?? '');
+    if (!key) return;
+    let target = menuRegistry.get(key) || null;
+    if (!target) {
+      for (const entry of menuRegistry.values()) {
+        if (entry.explicitId === key) {
+          target = entry;
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    menuRegistry.delete(target.menuId);
+    postBridgeNotice({
+      type: 'gm.menu.unregister',
+      scriptId: SCRIPT_ID,
+      menuId: target.menuId,
+    });
+  }
+
   function GM_notification() {}
   function GM_log(...args) { console.log('[Userscript:' + SCRIPT_META.name + ']', ...args); }
 
@@ -774,7 +1188,9 @@ function buildUserscriptRunner(params: {
     xmlHttpRequest: (details) => GM_xmlhttpRequest(details),
     openInTab: (url) => GM_openInTab(url),
     setClipboard: async (text) => GM_setClipboard(text),
-    registerMenuCommand: async () => 0,
+    registerMenuCommand: async (caption, callback, optionsOrAccessKey) =>
+      GM_registerMenuCommand(caption, callback, optionsOrAccessKey),
+    unregisterMenuCommand: async (menuCmdId) => GM_unregisterMenuCommand(menuCmdId),
     notification: async () => {},
   };
 
@@ -1186,6 +1602,8 @@ export class UserscriptHost {
     error: null,
   }
   private onStatusChange?: (status: UserscriptHostStatus) => void
+  private menuSockets = new Set<Socket>()
+  private menuCommandsBySocket = new Map<Socket, Map<string, UserscriptMenuCommand>>()
 
   constructor(options: {
     userDataDir: string
@@ -1667,6 +2085,226 @@ export class UserscriptHost {
     return { port: this.relayPort, token: this.relayToken }
   }
 
+  getMenuCommands(): UserscriptMenuCommand[] {
+    if (!this.config.masterEnabled) return []
+    const enabledOrder = new Map<string, number>()
+    this.config.scripts.forEach((script, idx) => {
+      if (script.enabled) {
+        enabledOrder.set(script.id, idx)
+      }
+    })
+    if (enabledOrder.size === 0) return []
+
+    const commands: UserscriptMenuCommand[] = []
+    for (const socketMap of this.menuCommandsBySocket.values()) {
+      for (const cmd of socketMap.values()) {
+        if (enabledOrder.has(cmd.scriptId)) {
+          commands.push({ ...cmd })
+        }
+      }
+    }
+    commands.sort((a, b) => {
+      const orderDiff = (enabledOrder.get(a.scriptId) ?? 0) - (enabledOrder.get(b.scriptId) ?? 0)
+      if (orderDiff !== 0) return orderDiff
+      return a.updatedAt - b.updatedAt
+    })
+    return commands
+  }
+
+  invokeMenuCommand(pageId: string, scriptId: string, menuId: string): boolean {
+    if (!this.config.masterEnabled) return false
+    const key = this.makeMenuKey(pageId, scriptId, menuId)
+    for (const [socket, socketMap] of this.menuCommandsBySocket.entries()) {
+      if (!socketMap.has(key)) continue
+      if (socket.destroyed || !socket.writable) return false
+      try {
+        socket.write(
+          encodeWsTextFrame(
+            JSON.stringify({
+              type: 'menu.invoke',
+              pageId,
+              scriptId,
+              menuId,
+            }),
+          ),
+        )
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
+  private makeMenuKey(pageId: string, scriptId: string, menuId: string): string {
+    return `${pageId}\0${scriptId}\0${menuId}`
+  }
+
+  private closeAllMenuSockets(): void {
+    for (const socket of this.menuSockets) {
+      try {
+        socket.destroy()
+      } catch {
+        // Ignore socket destroy error
+      }
+    }
+    this.menuSockets.clear()
+    this.menuCommandsBySocket.clear()
+  }
+
+  private upsertMenuCommandForSocket(
+    socket: Socket,
+    rawPageId: unknown,
+    rawItem: unknown,
+  ): void {
+    if (!this.config.masterEnabled) return
+    if (!rawItem || typeof rawItem !== 'object') return
+    const item = rawItem as Record<string, unknown>
+    const pageId = typeof rawPageId === 'string' ? rawPageId.trim().slice(0, 128) : ''
+    const scriptId = typeof item.scriptId === 'string' ? item.scriptId.trim() : ''
+    const menuId = typeof item.menuId === 'string' ? item.menuId.trim().slice(0, 128) : ''
+    const caption = typeof item.caption === 'string' ? item.caption.slice(0, 120) : ''
+    if (!pageId || !scriptId || !menuId || !caption.trim()) return
+
+    const script = this.config.scripts.find((s) => s.id === scriptId && s.enabled)
+    if (!script) return
+
+    let socketMap = this.menuCommandsBySocket.get(socket)
+    if (!socketMap) {
+      socketMap = new Map()
+      this.menuCommandsBySocket.set(socket, socketMap)
+    }
+
+    const key = this.makeMenuKey(pageId, scriptId, menuId)
+    const existing = socketMap.get(key)
+    if (!existing && socketMap.size >= MAX_MENU_COMMANDS_PER_SOCKET) {
+      return
+    }
+
+    socketMap.set(key, {
+      scriptId,
+      scriptName: script.meta.name || String(item.scriptName || scriptId),
+      pageId,
+      menuId,
+      caption,
+      title: typeof item.title === 'string' ? item.title.slice(0, 240) : '',
+      accessKey: typeof item.accessKey === 'string' ? item.accessKey.slice(0, 16) : '',
+      updatedAt: existing?.updatedAt ?? Date.now(),
+    })
+  }
+
+  private handleMenuWsMessage(socket: Socket, rawText: string): void {
+    let parsed: Record<string, unknown>
+    try {
+      const obj = JSON.parse(rawText) as unknown
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return
+      parsed = obj as Record<string, unknown>
+    } catch {
+      return
+    }
+
+    const msgType = parsed.type
+    if (msgType === 'menu.ping') return
+
+    const socketMap = this.menuCommandsBySocket.get(socket)
+    if (!socketMap) return
+
+    if (msgType === 'menu.syncAll') {
+      socketMap.clear()
+      const pages = Array.isArray(parsed.pages) ? parsed.pages : []
+      for (const page of pages) {
+        if (!page || typeof page !== 'object') continue
+        const p = page as { pageId?: unknown; menus?: unknown }
+        const menus = Array.isArray(p.menus) ? p.menus : []
+        for (const item of menus) {
+          this.upsertMenuCommandForSocket(socket, p.pageId, item)
+        }
+      }
+      return
+    }
+
+    if (msgType === 'menu.register') {
+      this.upsertMenuCommandForSocket(socket, parsed.pageId, parsed.item)
+      return
+    }
+
+    if (msgType === 'menu.unregister') {
+      const pageId = typeof parsed.pageId === 'string' ? parsed.pageId.trim() : ''
+      const scriptId = typeof parsed.scriptId === 'string' ? parsed.scriptId.trim() : ''
+      const menuId = typeof parsed.menuId === 'string' ? parsed.menuId.trim() : ''
+      if (pageId && scriptId && menuId) {
+        socketMap.delete(this.makeMenuKey(pageId, scriptId, menuId))
+      }
+      return
+    }
+
+    if (msgType === 'menu.clearPage') {
+      const pageId = typeof parsed.pageId === 'string' ? parsed.pageId.trim() : ''
+      if (!pageId) return
+      for (const [key, cmd] of socketMap.entries()) {
+        if (cmd.pageId === pageId) {
+          socketMap.delete(key)
+        }
+      }
+    }
+  }
+
+  private handleRelayUpgrade(req: http.IncomingMessage, socket: Socket): void {
+    let reqUrl: URL
+    try {
+      reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+    } catch {
+      socket.destroy()
+      return
+    }
+    if (reqUrl.pathname !== '/menu-ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const key = req.headers['sec-websocket-key']
+    if (
+      !this.verifyRelayToken(reqUrl.searchParams.get('token') ?? undefined) ||
+      typeof key !== 'string'
+    ) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      socket.destroy()
+      return
+    }
+
+    socket.write(buildWsHandshakeResponse(key))
+    this.menuSockets.add(socket)
+    this.menuCommandsBySocket.set(socket, new Map())
+
+    let buf: Buffer = Buffer.alloc(0)
+    socket.on('data', (chunk: Buffer) => {
+      const parsed = consumeWsFrames(buf, chunk, {
+        maxFrameBytes: DEFAULT_MAX_WS_FRAME_BYTES,
+        maxBufferBytes: DEFAULT_MAX_WS_BUFFER_BYTES,
+      })
+      buf = parsed.nextBuffer
+      if (parsed.overflow || parsed.closed) {
+        buf = Buffer.alloc(0)
+        socket.destroy()
+        return
+      }
+      for (const pingPayload of parsed.pingPayloads) {
+        socket.write(encodeWsFrame(0xA, pingPayload))
+      }
+      for (const text of parsed.textMessages) {
+        this.handleMenuWsMessage(socket, text)
+      }
+    })
+
+    const cleanup = () => {
+      buf = Buffer.alloc(0)
+      this.menuSockets.delete(socket)
+      this.menuCommandsBySocket.delete(socket)
+    }
+    socket.on('close', cleanup)
+    socket.on('error', cleanup)
+  }
+
   private async ensureRelayServer(): Promise<number> {
     if (this.relayServer && this.relayPort > 0) {
       return this.relayPort
@@ -1677,6 +2315,9 @@ export class UserscriptHost {
     this.relayStartPromise = (async () => {
       const server = http.createServer((req, res) => {
         void this.handleRelayRequest(req, res)
+      })
+      server.on('upgrade', (req, socket) => {
+        this.handleRelayUpgrade(req, socket as Socket)
       })
       server.unref()
       await new Promise<void>((resolve, reject) => {
@@ -1698,6 +2339,7 @@ export class UserscriptHost {
   }
 
   private stopRelayServer(): void {
+    this.closeAllMenuSockets()
     const srv = this.relayServer
     this.relayServer = null
     this.relayPort = 0
@@ -1875,6 +2517,7 @@ export class UserscriptHost {
   }
 
   private unloadExtension(): void {
+    this.closeAllMenuSockets()
     if (this.gameSession && this.loadedExtension) {
       try {
         this.gameSession.extensions.removeExtension(this.loadedExtension.id)

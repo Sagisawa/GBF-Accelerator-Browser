@@ -750,6 +750,7 @@ export const zh = {
       collapsePanel: '收起右侧功能面板',
       showMobageBar: '显示 Mobage 左侧栏',
       showGbfSubmenu: '显示游戏右侧菜单',
+      userscriptCommands: '用户脚本命令',
     },
     downloads: {
       empty: '当前没有下载记录',

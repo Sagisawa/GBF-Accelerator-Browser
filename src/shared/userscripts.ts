@@ -66,3 +66,14 @@ export interface UserscriptActionResult {
   status: UserscriptHostStatus
   error?: string
 }
+
+export interface UserscriptMenuCommand {
+  scriptId: string
+  scriptName: string
+  pageId: string
+  menuId: string
+  caption: string
+  title: string
+  accessKey: string
+  updatedAt: number
+}

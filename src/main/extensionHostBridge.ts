@@ -31,6 +31,16 @@ import {
 } from './extensionCompatProfile'
 import { isAllowedPopupUrl } from './gbfDomains'
 import type { WindowDockManager } from './windowDockManager'
+import {
+  buildWsHandshakeResponse,
+  consumeWsFrames,
+  DEFAULT_MAX_WS_BUFFER_BYTES,
+  DEFAULT_MAX_WS_FRAME_BYTES,
+  encodeWsFrame,
+  encodeWsTextFrame,
+} from './wsCodec'
+
+export { encodeWsFrame, encodeWsTextFrame }
 
 export type TarouContextMenuItem = ExtensionContextMenuItem
 
@@ -64,11 +74,10 @@ interface PopupWindowEntry {
   wasMutedBeforeBossKey: boolean
 }
 
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
 const MAX_RESOURCE_BUFFER_BYTES = 4 * 1024 * 1024
-const MAX_WS_FRAME_BYTES = 4 * 1024 * 1024
-const MAX_WS_BUFFER_BYTES = MAX_WS_FRAME_BYTES + 64
+const MAX_WS_FRAME_BYTES = DEFAULT_MAX_WS_FRAME_BYTES
+const MAX_WS_BUFFER_BYTES = DEFAULT_MAX_WS_BUFFER_BYTES
 const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
 const MAX_NOTIFICATION_ICON_CACHE = 64
 
@@ -96,31 +105,6 @@ function readImageFileAsDataUrl(filePath: string): string | undefined {
   } catch {
     return undefined
   }
-}
-
-export function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
-  const len = payload.length
-  let header: Buffer
-  if (len < 126) {
-    header = Buffer.alloc(2)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = len
-  } else if (len <= 0xffff) {
-    header = Buffer.alloc(4)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = 126
-    header.writeUInt16BE(len, 2)
-  } else {
-    header = Buffer.alloc(10)
-    header[0] = 0x80 | (opcode & 0x0f)
-    header[1] = 127
-    header.writeBigUInt64BE(BigInt(len), 2)
-  }
-  return Buffer.concat([header, payload])
-}
-
-export function encodeWsTextFrame(text: string): Buffer {
-  return encodeWsFrame(0x1, Buffer.from(text, 'utf8'))
 }
 
 function matchesChromeUrlPattern(targetUrl: string, pattern: string): boolean {
@@ -914,16 +898,7 @@ export class ExtensionHostBridge {
       return
     }
 
-    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64')
-    socket.write(
-      [
-        'HTTP/1.1 101 Switching Protocols',
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Accept: ${accept}`,
-        '\r\n',
-      ].join('\r\n'),
-    )
+    socket.write(buildWsHandshakeResponse(key))
 
     const role = reqUrl.searchParams.get('role')
     this.wsClients.add(socket)
@@ -937,56 +912,18 @@ export class ExtensionHostBridge {
     let buf: Buffer = Buffer.alloc(0)
 
     socket.on('data', (chunk: Buffer) => {
-      if (buf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+      const parsed = consumeWsFrames(buf, chunk, {
+        maxFrameBytes: MAX_WS_FRAME_BYTES,
+        maxBufferBytes: MAX_WS_BUFFER_BYTES,
+      })
+      buf = parsed.nextBuffer
+      if (parsed.overflow || parsed.closed) {
         buf = Buffer.alloc(0)
         socket.destroy()
         return
       }
-      buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
-      while (buf.length >= 2) {
-        const opcode = buf[0] & 0x0f
-        const masked = (buf[1] & 0x80) !== 0
-        let payloadLen = buf[1] & 0x7f
-        let offset = 2
-        if (payloadLen === 126) {
-          if (buf.length < 4) return
-          payloadLen = buf.readUInt16BE(2)
-          offset = 4
-        } else if (payloadLen === 127) {
-          if (buf.length < 10) return
-          const bigLen = buf.readBigUInt64BE(2)
-          if (bigLen > BigInt(MAX_WS_FRAME_BYTES) || bigLen > BigInt(Number.MAX_SAFE_INTEGER)) {
-            buf = Buffer.alloc(0)
-            socket.destroy()
-            return
-          }
-          payloadLen = Number(bigLen)
-          offset = 10
-        }
-        if (payloadLen > MAX_WS_FRAME_BYTES) {
-          buf = Buffer.alloc(0)
-          socket.destroy()
-          return
-        }
-        const maskLen = masked ? 4 : 0
-        if (buf.length < offset + maskLen + payloadLen) return
-        const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen))
-        if (masked) {
-          const mask = buf.subarray(offset, offset + 4)
-          for (let i = 0; i < payload.length; i++) {
-            payload[i] ^= mask[i % 4]
-          }
-        }
-        buf = buf.subarray(offset + maskLen + payloadLen)
-
-        if (opcode === 0x8) {
-          buf = Buffer.alloc(0)
-          socket.destroy()
-          return
-        }
-        if (opcode === 0x9) {
-          socket.write(encodeWsFrame(0xA, payload))
-        }
+      for (const pingPayload of parsed.pingPayloads) {
+        socket.write(encodeWsFrame(0xA, pingPayload))
       }
     })
 

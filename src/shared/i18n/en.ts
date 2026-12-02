@@ -753,6 +753,7 @@ export const en: TranslationSchema = {
       collapsePanel: 'Hide Side Panel',
       showMobageBar: 'Show Mobage Left Sidebar',
       showGbfSubmenu: 'Show Game Right Submenu',
+      userscriptCommands: 'Userscript Commands',
     },
     downloads: {
       empty: 'No downloads in this session',

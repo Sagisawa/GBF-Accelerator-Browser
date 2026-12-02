@@ -753,6 +753,7 @@ export const ja: TranslationSchema = {
       collapsePanel: 'サイドパネルを閉じる',
       showMobageBar: 'Mobage 左側バーを表示',
       showGbfSubmenu: 'ゲーム右側メニューを表示',
+      userscriptCommands: 'ユーザースクリプトコマンド',
     },
     downloads: {
       empty: 'ダウンロード履歴はありません',
