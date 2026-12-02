@@ -493,7 +493,6 @@ export const en: TranslationSchema = {
     clearLogs: 'Clear',
     noLogs: 'No live logs yet...',
     configApplyFailed: 'Failed to apply configuration',
-    configSaved: 'Configuration saved and applied',
     acgpNotFound: 'No ACGPower cache found in standard locations',
     openFolderFailed: 'Failed to open cache folder',
     clearedRam: 'Flushed RAM hot cache',

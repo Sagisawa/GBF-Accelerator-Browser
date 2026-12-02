@@ -493,7 +493,6 @@ export const ja: TranslationSchema = {
     clearLogs: '消去',
     noLogs: 'ログはまだありません...',
     configApplyFailed: '設定の適用に失敗しました',
-    configSaved: '設定を保存し適用しました',
     acgpNotFound: '標準パスから ACGPower キャッシュを検出できませんでした',
     openFolderFailed: 'キャッシュフォルダを開けませんでした',
     clearedRam: 'RAM ホットキャッシュをクリアしました',

@@ -651,7 +651,6 @@ export const useShellStore = defineStore('shell', () => {
         resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('accelerator.configApplyFailed')
       return false
     }
-    statusMessage.value = tr('accelerator.configSaved')
     await refreshEngineState()
     return true
   }

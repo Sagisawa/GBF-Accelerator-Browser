@@ -490,7 +490,6 @@ export const zh = {
     clearLogs: '清屏',
     noLogs: '暂无实时日志...',
     configApplyFailed: '配置应用失败',
-    configSaved: '配置已保存并生效',
     acgpNotFound: '未在标准位置检测到 ACGPower 缓存目录',
     openFolderFailed: '打开缓存目录失败',
     clearedRam: '已清空 RAM 热缓存',
