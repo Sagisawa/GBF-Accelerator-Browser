@@ -489,8 +489,6 @@ export const en: TranslationSchema = {
     shimakazeDesc: 'Enable only when chaining through Shimakaze Go with its specific TLS behavior',
     verifyTlsLabel: 'Verify Upstream TLS Certificates',
     verifyTlsDesc: 'Recommended on to ensure origin transport integrity',
-    applying: 'Applying...',
-    saveAndApply: 'Save & Apply',
     logsTitle: 'Live Engine Logs',
     clearLogs: 'Clear',
     noLogs: 'No live logs yet...',

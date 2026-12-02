@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import {
   ChevronDown,
   ChevronUp,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import {
   useShellStore,
+  type GoConfig,
   type LatencyTestResult,
   type UpstreamCandidate,
 } from '../stores/shellStore'
@@ -44,7 +45,10 @@ const enableRamWarmup = ref(false)
 const shimakazeMode = ref(false)
 const verifyUpstreamTls = ref(true)
 const showAdvanced = ref(false)
-const saving = ref(false)
+const pendingPatchCount = ref(0)
+const upstreamInputFocused = ref(false)
+let patchQueue: Promise<void> = Promise.resolve()
+let lastSubmittedUpstream: string | null = null
 
 const cacheActionBusy = ref(false)
 const confirmClearAll = ref(false)
@@ -93,20 +97,27 @@ const RAM_LIMIT_OPTIONS = [
   { value: '1024', label: '1024M' },
 ] as const
 
+function syncFromGoConfig(cfg: GoConfig, options?: { preserveUpstreamInput?: boolean }): void {
+  if (!options?.preserveUpstreamInput && !upstreamInputFocused.value) {
+    upstreamInput.value = cfg.upstream_proxy ?? ''
+  }
+  directMode.value = Boolean(cfg.direct_mode)
+  enableRamCache.value = Boolean(cfg.enable_ram_cache)
+  if (typeof cfg.ram_cache_max_mb === 'number' && Number.isFinite(cfg.ram_cache_max_mb) && cfg.ram_cache_max_mb > 0) {
+    ramCacheMaxMb.value = cfg.ram_cache_max_mb
+  }
+  enablePrefetch.value = Boolean(cfg.enable_prefetch)
+  enableRamWarmup.value = Boolean(cfg.enable_ram_warmup)
+  shimakazeMode.value = Boolean(cfg.shimakaze_mode)
+  verifyUpstreamTls.value = cfg.verify_upstream_tls !== false
+}
+
 watch(
   () => store.goConfig,
   (cfg) => {
-    if (!cfg) return
-    upstreamInput.value = cfg.upstream_proxy ?? ''
-    directMode.value = Boolean(cfg.direct_mode)
-    enableRamCache.value = Boolean(cfg.enable_ram_cache)
-    if (typeof cfg.ram_cache_max_mb === 'number' && Number.isFinite(cfg.ram_cache_max_mb) && cfg.ram_cache_max_mb > 0) {
-      ramCacheMaxMb.value = cfg.ram_cache_max_mb
-    }
-    enablePrefetch.value = Boolean(cfg.enable_prefetch)
-    enableRamWarmup.value = Boolean(cfg.enable_ram_warmup)
-    shimakazeMode.value = Boolean(cfg.shimakaze_mode)
-    verifyUpstreamTls.value = cfg.verify_upstream_tls !== false
+    if (!cfg || pendingPatchCount.value > 0) return
+    lastSubmittedUpstream = null
+    syncFromGoConfig(cfg)
   },
   { immediate: true },
 )
@@ -183,11 +194,88 @@ const ramLimitPresetValue = computed(() => {
   return RAM_LIMIT_OPTIONS.some((opt) => opt.value === current) ? current : ''
 })
 
+type BooleanGoConfigKey =
+  | 'direct_mode'
+  | 'enable_ram_cache'
+  | 'enable_prefetch'
+  | 'enable_ram_warmup'
+  | 'shimakaze_mode'
+  | 'verify_upstream_tls'
+
+const booleanConfigRefs: Record<BooleanGoConfigKey, Ref<boolean>> = {
+  direct_mode: directMode,
+  enable_ram_cache: enableRamCache,
+  enable_prefetch: enablePrefetch,
+  enable_ram_warmup: enableRamWarmup,
+  shimakaze_mode: shimakazeMode,
+  verify_upstream_tls: verifyUpstreamTls,
+}
+
+function patchGoConfig(patch: Partial<GoConfig>): Promise<boolean> {
+  if (!isConnected.value) return Promise.resolve(false)
+  pendingPatchCount.value += 1
+  const task = patchQueue.then(async () => {
+    let ok = false
+    try {
+      ok = await store.applyConfigPatch(patch)
+      return ok
+    } finally {
+      pendingPatchCount.value = Math.max(0, pendingPatchCount.value - 1)
+      if (!ok && 'upstream_proxy' in patch) {
+        lastSubmittedUpstream = null
+      }
+      if (pendingPatchCount.value === 0 && store.goConfig) {
+        syncFromGoConfig(store.goConfig, {
+          preserveUpstreamInput: !ok && 'upstream_proxy' in patch,
+        })
+        if (ok) {
+          lastSubmittedUpstream = null
+        }
+      }
+    }
+  })
+  patchQueue = task.then(
+    () => undefined,
+    () => undefined,
+  )
+  return task
+}
+
+function setBooleanConfig(key: BooleanGoConfigKey, next: boolean): void {
+  if (!isConnected.value) return
+  const targetRef = booleanConfigRefs[key]
+  if (targetRef.value === next) return
+  targetRef.value = next
+  void patchGoConfig({ [key]: next })
+}
+
+function commitUpstreamProxy(): Promise<boolean> {
+  if (!isConnected.value || directMode.value) return Promise.resolve(false)
+  const next = upstreamInput.value.trim()
+  upstreamInput.value = next
+  const current = (store.goConfig?.upstream_proxy ?? '').trim()
+  if (next === (lastSubmittedUpstream ?? current)) return Promise.resolve(true)
+  lastSubmittedUpstream = next
+  return patchGoConfig({ upstream_proxy: next })
+}
+
+function onUpstreamBlur(): void {
+  upstreamInputFocused.value = false
+  void commitUpstreamProxy()
+}
+
+function selectUpstreamCandidate(url: string): void {
+  if (!isConnected.value || directMode.value) return
+  upstreamInput.value = url
+  void commitUpstreamProxy()
+}
+
 function onSelectRamPreset(value: string): void {
+  if (!isConnected.value) return
   const parsed = Number(value)
-  if (Number.isFinite(parsed) && parsed > 0) {
-    ramCacheMaxMb.value = parsed
-  }
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed === ramCacheMaxMb.value) return
+  ramCacheMaxMb.value = parsed
+  void patchGoConfig({ ram_cache_max_mb: parsed })
 }
 
 const latencyBadgeToneClass = computed(() => {
@@ -228,6 +316,7 @@ async function handleDetectUpstream(): Promise<void> {
     if (res.found && res.primary) {
       if (!directMode.value && !upstreamInput.value.trim()) {
         upstreamInput.value = res.primary
+        await commitUpstreamProxy()
       }
     } else {
       detectProxyNote.value = t('accelerator.detectProxyNone')
@@ -270,31 +359,10 @@ async function handleRefreshSystemProxy(): Promise<void> {
   }
 }
 
-async function saveNetworkConfig(): Promise<void> {
-  saving.value = true
-  try {
-    const basePatch = {
-      enable_ram_cache: enableRamCache.value,
-      ram_cache_max_mb: ramCacheMaxMb.value,
-      enable_prefetch: enablePrefetch.value,
-      enable_ram_warmup: enableRamWarmup.value,
-      shimakaze_mode: shimakazeMode.value,
-      verify_upstream_tls: verifyUpstreamTls.value,
-    }
-    if (isManagedFollowSystemProxy.value) {
-      await store.applyConfigPatch(basePatch)
-      await store.refreshSystemProxy()
-    } else {
-      await store.applyConfigPatch({
-        ...basePatch,
-        upstream_proxy: upstreamInput.value.trim(),
-        direct_mode: directMode.value,
-      })
-    }
-  } finally {
-    saving.value = false
-  }
-}
+onBeforeUnmount(() => {
+  upstreamInputFocused.value = false
+  void commitUpstreamProxy()
+})
 </script>
 
 <template>
@@ -639,9 +707,12 @@ async function saveNetworkConfig(): Promise<void> {
           <input
             v-model="upstreamInput"
             type="text"
-            :disabled="directMode"
+            :disabled="!isConnected || directMode"
             placeholder="socks5://127.0.0.1:7897"
             class="flex-1 px-2.5 py-1 font-mono text-[12px]"
+            @focus="upstreamInputFocused = true"
+            @blur="onUpstreamBlur"
+            @keydown.enter="commitUpstreamProxy"
           />
         </UiCompoundField>
 
@@ -673,10 +744,10 @@ async function saveNetworkConfig(): Promise<void> {
             v-for="cand in detectedProxies"
             :key="cand.url"
             type="button"
-            :disabled="directMode"
+            :disabled="!isConnected || directMode"
             class="px-2.5 py-1 rounded-full text-[11px] font-mono border border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary transition-colors cursor-pointer disabled:opacity-50"
             :title="cand.url"
-            @click="upstreamInput = cand.url"
+            @click="selectUpstreamCandidate(cand.url)"
           >
             {{ cand.name ? `${cand.name}: ${cand.url}` : cand.url }}
           </button>
@@ -712,14 +783,18 @@ async function saveNetworkConfig(): Promise<void> {
       <div class="flex flex-col">
         <UiSettingRow
           v-if="!isManagedFollowSystemProxy"
-          v-model="directMode"
+          :model-value="directMode"
+          :disabled="!isConnected"
           :label="t('accelerator.directModeLabel')"
           :description="t('accelerator.directModeDesc')"
+          @update:model-value="setBooleanConfig('direct_mode', $event)"
         />
         <UiSettingRow
-          v-model="enableRamCache"
+          :model-value="enableRamCache"
+          :disabled="!isConnected"
           :label="t('accelerator.ramCacheLabel')"
           :description="t('accelerator.ramCacheDesc')"
+          @update:model-value="setBooleanConfig('enable_ram_cache', $event)"
         >
           <div v-if="enableRamCache" class="pt-1 space-y-2">
             <div class="flex items-center justify-between text-[12px]">
@@ -731,15 +806,18 @@ async function saveNetworkConfig(): Promise<void> {
             <UiSegmentedControl
               :model-value="ramLimitPresetValue"
               :options="RAM_LIMIT_OPTIONS"
+              :disabled="!isConnected"
               size="xs"
               @update:model-value="onSelectRamPreset"
             />
           </div>
         </UiSettingRow>
         <UiSettingRow
-          v-model="enablePrefetch"
+          :model-value="enablePrefetch"
+          :disabled="!isConnected"
           :label="t('accelerator.prefetchLabel')"
           :description="t('accelerator.prefetchDesc')"
+          @update:model-value="setBooleanConfig('enable_prefetch', $event)"
         />
       </div>
 
@@ -755,32 +833,27 @@ async function saveNetworkConfig(): Promise<void> {
 
       <div v-if="showAdvanced" class="flex flex-col pl-1">
         <UiSettingRow
-          v-model="enableRamWarmup"
+          :model-value="enableRamWarmup"
+          :disabled="!isConnected"
           :label="t('accelerator.warmupLabel')"
           :description="t('accelerator.warmupDesc')"
+          @update:model-value="setBooleanConfig('enable_ram_warmup', $event)"
         />
         <UiSettingRow
-          v-model="shimakazeMode"
+          :model-value="shimakazeMode"
+          :disabled="!isConnected"
           :label="t('accelerator.shimakazeLabel')"
           :description="t('accelerator.shimakazeDesc')"
+          @update:model-value="setBooleanConfig('shimakaze_mode', $event)"
         />
         <UiSettingRow
-          v-model="verifyUpstreamTls"
+          :model-value="verifyUpstreamTls"
+          :disabled="!isConnected"
           :label="t('accelerator.verifyTlsLabel')"
           :description="t('accelerator.verifyTlsDesc')"
+          @update:model-value="setBooleanConfig('verify_upstream_tls', $event)"
         />
       </div>
-
-      <UiButton
-        variant="primary"
-        size="md"
-        class="w-full"
-        :loading="saving"
-        :disabled="!isConnected"
-        @click="saveNetworkConfig"
-      >
-        {{ saving ? t('accelerator.applying') : t('accelerator.saveAndApply') }}
-      </UiButton>
 
       <UiInsetPanel v-if="store.statusMessage" tone="sky" class="text-[12px]">
         {{ store.statusMessage }}

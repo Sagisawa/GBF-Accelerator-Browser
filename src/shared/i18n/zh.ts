@@ -486,8 +486,6 @@ export const zh = {
     shimakazeDesc: '仅当上游走岛风 Go 且需兼容其特定证书校验行为时开启',
     verifyTlsLabel: '校验上游 TLS 证书',
     verifyTlsDesc: '默认开启，保护回源链路真实性',
-    applying: '应用中...',
-    saveAndApply: '保存并应用配置',
     logsTitle: '实时引擎日志',
     clearLogs: '清屏',
     noLogs: '暂无实时日志...',

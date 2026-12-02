@@ -489,8 +489,6 @@ export const ja: TranslationSchema = {
     shimakazeDesc: '上流に島風 Go を使用し、特有の証明書検証挙動を合わせる場合のみ有効化',
     verifyTlsLabel: '上流 TLS 証明書を検証',
     verifyTlsDesc: '通常はオン推奨。オリジン通信の正当性を保護します',
-    applying: '適用中...',
-    saveAndApply: '設定を保存して適用',
     logsTitle: 'リアルタイムログ',
     clearLogs: '消去',
     noLogs: 'ログはまだありません...',
