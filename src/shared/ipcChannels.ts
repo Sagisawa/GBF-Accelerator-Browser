@@ -118,6 +118,7 @@ export const IPC_CHANNELS = {
   // Experimental Local Userscript Host (Opt-in, Default Disabled)
   USERSCRIPTS_GET_STATUS: 'userscripts:getStatus',
   USERSCRIPTS_SET_MASTER_ENABLED: 'userscripts:setMasterEnabled',
+  USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED: 'userscripts:setClipboardReadEnabled',
   USERSCRIPTS_IMPORT_FILE: 'userscripts:importFile',
   USERSCRIPTS_IMPORT_URL: 'userscripts:importUrl',
   USERSCRIPTS_SET_SCRIPT_ENABLED: 'userscripts:setScriptEnabled',

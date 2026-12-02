@@ -98,7 +98,11 @@ export class ProfileRuntime {
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
 
-    this.sessionCtrl = new GameSessionController(this.profile.partition, options.diagnosticsSink)
+    this.sessionCtrl = new GameSessionController(this.profile.partition, {
+      onDiagnostics: options.diagnosticsSink,
+      canAllowUserscriptClipboard: (targetUrl, details) =>
+        this.userscriptHost?.canAllowClipboardAccess(targetUrl, details) ?? false,
+    })
     this.downloadManager = new DownloadManager({
       onChanged: (items) => {
         this.sendToMainWindow(IPC_CHANNELS.DOWNLOADS_CHANGED, items)

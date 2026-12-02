@@ -424,4 +424,73 @@ GM_setValue('hello', 'world');`
 
     host.dispose()
   })
+
+  it('keeps clipboard access disabled by default and restricts opt-in clipboardReadEnabled to matched GBF main frames', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-clipboard-'))
+    tempDirs.push(tmp)
+
+    const userDataDir = path.join(tmp, 'profile-data')
+    const scriptFile = path.join(tmp, 'clip.user.js')
+    fs.writeFileSync(
+      scriptFile,
+      `// ==UserScript==\n// @name ClipTest\n// @match https://game.granbluefantasy.jp/*\n// ==/UserScript==`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+    const imported = await host.importFile(scriptFile)
+    const scriptId = imported.item!.id
+
+    expect(host.getStatus().clipboardReadEnabled).toBe(false)
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+
+    await host.setMasterEnabled(true)
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+
+    const enabledClip = await host.setClipboardReadEnabled(true)
+    expect(enabledClip.ok).toBe(true)
+    expect(enabledClip.status.clipboardReadEnabled).toBe(true)
+
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(true)
+    expect(
+      host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage', {
+        embeddingOrigin: 'https://game.granbluefantasy.jp',
+        isMainFrame: true,
+      }),
+    ).toBe(true)
+    // Unmatched GBF origin, Mobage auth origin, insecure scheme, cross-origin embedder, and subframes stay denied
+    expect(host.canAllowClipboardAccess('https://gbf.game.mbga.jp/#mypage')).toBe(false)
+    expect(host.canAllowClipboardAccess('https://connect.mobage.jp/login')).toBe(false)
+    expect(host.canAllowClipboardAccess('http://game.granbluefantasy.jp/#mypage')).toBe(false)
+    expect(
+      host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage', {
+        isMainFrame: false,
+      }),
+    ).toBe(false)
+    expect(
+      host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage', {
+        embeddingOrigin: 'https://evil.example',
+      }),
+    ).toBe(false)
+
+    // Persists across reload, and immediately denies when script or master switch is disabled
+    const reloadedHost = new UserscriptHost({ userDataDir })
+    expect(reloadedHost.getStatus().clipboardReadEnabled).toBe(true)
+    reloadedHost.dispose()
+
+    await host.setScriptEnabled(scriptId, false)
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+
+    await host.setScriptEnabled(scriptId, true)
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(true)
+
+    await host.setMasterEnabled(false)
+    expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+
+    await host.resetConfig()
+    expect(host.getStatus().clipboardReadEnabled).toBe(false)
+    host.dispose()
+  })
 })

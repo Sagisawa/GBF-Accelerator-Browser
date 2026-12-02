@@ -79,8 +79,16 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         reload: vi.fn(async () => ({ enabled: true, loaded: false, sidePanelUrl: null })),
       },
       userscriptHost: {
-        getStatus: vi.fn(() => ({ masterEnabled: false, loaded: false, extensionId: null, scripts: [], error: null })),
+        getStatus: vi.fn(() => ({
+          masterEnabled: false,
+          clipboardReadEnabled: false,
+          loaded: false,
+          extensionId: null,
+          scripts: [],
+          error: null,
+        })),
         setMasterEnabled: vi.fn(async () => ({ ok: true, status: {} })),
+        setClipboardReadEnabled: vi.fn(async () => ({ ok: true, status: {} })),
         importUrl: vi.fn(async () => ({ ok: true })),
         setScriptEnabled: vi.fn(async () => ({ ok: true })),
         reloadScriptFromSource: vi.fn(async () => ({ ok: true })),
@@ -252,6 +260,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED)!(badEvent, true)).rejects.toThrow(
         'Unauthorized IPC sender',
       )
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED)!(badEvent, true),
+      ).rejects.toThrow('Unauthorized IPC sender')
       await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE)!(badEvent)).rejects.toThrow(
         'Unauthorized IPC sender',
       )

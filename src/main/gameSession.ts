@@ -15,6 +15,21 @@ import type { DiagnosticsSink } from './diagnostics'
 
 export const GAME_PARTITION = 'persist:gbf-game'
 
+const USERSCRIPT_CLIPBOARD_PERMISSIONS = new Set([
+  'clipboard-read',
+  'clipboard-sanitized-write',
+])
+
+export type UserscriptClipboardPermissionChecker = (
+  targetUrl: string,
+  details?: { embeddingOrigin?: string; isMainFrame?: boolean },
+) => boolean
+
+export interface GameSessionOptions {
+  onDiagnostics?: DiagnosticsSink
+  canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
+}
+
 function isExtensionOrigin(rawUrl: string): boolean {
   if (!rawUrl) return false
   try {
@@ -33,11 +48,20 @@ export class GameSessionController {
   private handlersRegistered = false
   private baselineHeadersRegistered = false
   private readonly onDiagnostics?: DiagnosticsSink
+  private readonly canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
 
-  constructor(partition: string = GAME_PARTITION, onDiagnostics?: DiagnosticsSink) {
+  constructor(
+    partition: string = GAME_PARTITION,
+    onDiagnosticsOrOptions?: DiagnosticsSink | GameSessionOptions,
+  ) {
     this.partition = partition.trim() || GAME_PARTITION
     this.gameSession = session.fromPartition(this.partition)
-    this.onDiagnostics = onDiagnostics
+    if (typeof onDiagnosticsOrOptions === 'function') {
+      this.onDiagnostics = onDiagnosticsOrOptions
+    } else if (onDiagnosticsOrOptions) {
+      this.onDiagnostics = onDiagnosticsOrOptions.onDiagnostics
+      this.canAllowUserscriptClipboard = onDiagnosticsOrOptions.canAllowUserscriptClipboard
+    }
   }
 
   getPartition(): string {
@@ -143,6 +167,20 @@ export class GameSessionController {
     return this.pinnedSha256
   }
 
+  private isClipboardPermissionAllowed(
+    permission: string,
+    targetUrl: string,
+    details: { embeddingOrigin?: string; isMainFrame?: boolean },
+  ): boolean {
+    if (!USERSCRIPT_CLIPBOARD_PERMISSIONS.has(permission)) {
+      return false
+    }
+    if (permission === 'clipboard-sanitized-write' && isExtensionOrigin(targetUrl)) {
+      return details.embeddingOrigin ? isExtensionOrigin(details.embeddingOrigin) : true
+    }
+    return Boolean(this.canAllowUserscriptClipboard?.(targetUrl, details))
+  }
+
   private registerSecurityAndPermissionHandlers(): void {
     this.gameSession.setCertificateVerifyProc((request, callback) => {
       const code = verifyPinnedLocalCert(
@@ -188,13 +226,12 @@ export class GameSessionController {
           }
           return originOk && embedOk
         }
-        if (permission === 'clipboard-sanitized-write') {
-          const targetUrl = requestingOrigin || webContents?.getURL() || ''
-          const originOk = isExtensionOrigin(targetUrl)
-          const embedOk = details.embeddingOrigin
-            ? isExtensionOrigin(details.embeddingOrigin)
-            : true
-          return originOk && embedOk
+        if (USERSCRIPT_CLIPBOARD_PERMISSIONS.has(permission)) {
+          const targetUrl = requestingOrigin || details.requestingUrl || webContents?.getURL() || ''
+          return this.isClipboardPermissionAllowed(permission, targetUrl, {
+            embeddingOrigin: details.embeddingOrigin,
+            isMainFrame: details.isMainFrame,
+          })
         }
         return false
       },
@@ -218,9 +255,11 @@ export class GameSessionController {
           callback(allowed)
           return
         }
-        if (permission === 'clipboard-sanitized-write') {
+        if (USERSCRIPT_CLIPBOARD_PERMISSIONS.has(permission)) {
           const targetUrl = details.requestingUrl || webContents.getURL()
-          const allowed = isExtensionOrigin(targetUrl)
+          const allowed = this.isClipboardPermissionAllowed(permission, targetUrl, {
+            isMainFrame: details.isMainFrame,
+          })
           if (!allowed) {
             this.onDiagnostics?.({
               category: 'session',

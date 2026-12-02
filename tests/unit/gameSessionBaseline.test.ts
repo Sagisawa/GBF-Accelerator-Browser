@@ -122,4 +122,100 @@ describe('GameSessionController baseline', () => {
     )
     expect(cbWeb).toHaveBeenCalledWith(false)
   })
+
+  it('allows clipboard-read and clipboard-sanitized-write for matched GBF origins only when userscript clipboard opt-in allows it', async () => {
+    fake.session.setPermissionCheckHandler.mockClear()
+    fake.session.setPermissionRequestHandler.mockClear()
+
+    let allowUserscriptClipboard = false
+    const canAllowUserscriptClipboard = vi.fn(
+      (targetUrl: string, details?: { embeddingOrigin?: string; isMainFrame?: boolean }) =>
+        allowUserscriptClipboard &&
+        details?.isMainFrame !== false &&
+        targetUrl.startsWith('https://game.granbluefantasy.jp'),
+    )
+
+    const controller = new GameSessionController('persist:test-userscript-clipboard', {
+      canAllowUserscriptClipboard,
+    })
+    await controller.configure(8124, 8125, async () => ({
+      caCert: {} as never,
+      sha256: 'test-sha256',
+    }))
+
+    const checkHandler = fake.session.setPermissionCheckHandler.mock.calls[0][0] as (
+      wc: { getURL?: () => string } | null,
+      permission: string,
+      requestingOrigin: string,
+      details: { embeddingOrigin?: string; isMainFrame?: boolean },
+    ) => boolean
+
+    const requestHandler = fake.session.setPermissionRequestHandler.mock.calls[0][0] as (
+      wc: { getURL: () => string },
+      permission: string,
+      callback: (granted: boolean) => void,
+      details: { requestingUrl?: string; isMainFrame?: boolean },
+    ) => void
+
+    // Default off -> denied
+    expect(
+      checkHandler(null, 'clipboard-read', 'https://game.granbluefantasy.jp/', {
+        isMainFrame: true,
+      }),
+    ).toBe(false)
+    const cbDenied = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://game.granbluefantasy.jp/#mypage' },
+      'clipboard-read',
+      cbDenied,
+      { requestingUrl: 'https://game.granbluefantasy.jp/#mypage', isMainFrame: true },
+    )
+    expect(cbDenied).toHaveBeenCalledWith(false)
+
+    // Opt-in enabled -> allows clipboard-read and clipboard-sanitized-write on matched main frame only
+    allowUserscriptClipboard = true
+    expect(
+      checkHandler(null, 'clipboard-read', 'https://game.granbluefantasy.jp/', {
+        isMainFrame: true,
+      }),
+    ).toBe(true)
+    expect(
+      checkHandler(null, 'clipboard-sanitized-write', 'https://game.granbluefantasy.jp/', {
+        isMainFrame: true,
+      }),
+    ).toBe(true)
+    expect(
+      checkHandler(null, 'clipboard-read', 'https://game.granbluefantasy.jp/', {
+        isMainFrame: false,
+      }),
+    ).toBe(false)
+    expect(
+      checkHandler(null, 'notifications', 'https://game.granbluefantasy.jp/', {
+        isMainFrame: true,
+      }),
+    ).toBe(false)
+    expect(
+      checkHandler(null, 'clipboard-read', 'https://connect.mobage.jp/', {
+        isMainFrame: true,
+      }),
+    ).toBe(false)
+
+    const cbAllowed = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://game.granbluefantasy.jp/#mypage' },
+      'clipboard-read',
+      cbAllowed,
+      { requestingUrl: 'https://game.granbluefantasy.jp/#mypage', isMainFrame: true },
+    )
+    expect(cbAllowed).toHaveBeenCalledWith(true)
+
+    const cbSubframeDenied = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://game.granbluefantasy.jp/#mypage' },
+      'clipboard-read',
+      cbSubframeDenied,
+      { requestingUrl: 'https://game.granbluefantasy.jp/#mypage', isMainFrame: false },
+    )
+    expect(cbSubframeDenied).toHaveBeenCalledWith(false)
+  })
 })

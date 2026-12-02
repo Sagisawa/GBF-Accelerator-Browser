@@ -267,6 +267,26 @@ function cancelEnableUserscripts(): void {
   pendingUserscriptRiskConfirm.value = false
 }
 
+async function handleToggleUserscriptClipboardRead(enabled: boolean): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.setUserscriptsClipboardReadEnabled(enabled)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else {
+      userscriptFeedback.value = {
+        type: enabled ? 'warn' : 'ok',
+        text: enabled
+          ? t('settings.userscripts.clipboardReadEnabledMsg')
+          : t('settings.userscripts.clipboardReadDisabledMsg'),
+      }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
 async function handleImportUserscript(): Promise<void> {
   if (userscriptControlsDisabled.value) return
   userscriptBusy.value = true
@@ -1200,6 +1220,21 @@ async function handleConfirmClearAllData(): Promise<void> {
             </div>
           </UiInsetPanel>
         </div>
+
+        <label
+          class="flex items-start gap-2 text-[11.5px] text-label-tertiary select-none pt-0.5"
+          :class="userscriptControlsDisabled ? 'cursor-not-allowed' : 'cursor-pointer'"
+          :title="t('settings.userscripts.clipboardReadDesc')"
+        >
+          <input
+            type="checkbox"
+            class="mt-0.5 accent-amber-500 cursor-pointer"
+            :checked="store.userscriptStatus.clipboardReadEnabled"
+            :disabled="userscriptControlsDisabled"
+            @change="handleToggleUserscriptClipboardRead(($event.target as HTMLInputElement).checked)"
+          />
+          <span>{{ t('settings.userscripts.clipboardReadLabel') }}</span>
+        </label>
       </div>
 
       <UiInsetPanel

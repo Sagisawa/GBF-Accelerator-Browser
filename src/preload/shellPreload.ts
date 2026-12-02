@@ -168,6 +168,7 @@ export interface GbfShellApi {
 
   getUserscriptStatus(): Promise<UserscriptHostStatus>
   setUserscriptsMasterEnabled(enabled: boolean): Promise<UserscriptActionResult>
+  setUserscriptsClipboardReadEnabled(enabled: boolean): Promise<UserscriptActionResult>
   importUserscriptFile(): Promise<ImportUserscriptResult>
   importUserscriptUrl(url: string): Promise<ImportUserscriptResult>
   setUserscriptEnabled(scriptId: string, enabled: boolean): Promise<UserscriptActionResult>
@@ -329,6 +330,8 @@ const api: GbfShellApi = {
   getUserscriptStatus: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_GET_STATUS),
   setUserscriptsMasterEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED, Boolean(enabled)),
+  setUserscriptsClipboardReadEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED, Boolean(enabled)),
   importUserscriptFile: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE),
   importUserscriptUrl: (url) => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, url),
   setUserscriptEnabled: (scriptId, enabled) =>

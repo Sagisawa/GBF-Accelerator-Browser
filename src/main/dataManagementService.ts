@@ -97,6 +97,7 @@ export interface DataManagementRuntimeLike {
   }
   userscriptHost?: {
     setMasterEnabled(enabled: boolean): Promise<unknown>
+    setClipboardReadEnabled?(enabled: boolean): Promise<unknown>
     resetConfig(): Promise<unknown>
   }
   sessionCtrl: {
@@ -768,6 +769,7 @@ export class DataManagementService {
       this.deps.coordinator.getPrimaryRuntime()
     if (defaultRuntime) {
       await defaultRuntime.windowManager.resetLayoutPreferences()
+      await defaultRuntime.userscriptHost?.setClipboardReadEnabled?.(false).catch(() => {})
       await defaultRuntime.userscriptHost?.setMasterEnabled(false).catch(() => {})
       defaultRuntime.floatingBallManager.resetDefaults()
       defaultRuntime.windowDockManager.resetDefaults()

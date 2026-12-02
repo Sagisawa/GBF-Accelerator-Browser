@@ -1081,6 +1081,15 @@ export class IpcBridge {
       },
     )
 
+    ipcMain.handle(
+      IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED,
+      async (event, enabled: boolean) => {
+        const runtime = this.resolveShellRuntime(event.sender)
+        if (!runtime) throw new Error('Unauthorized IPC sender')
+        return runtime.userscriptHost.setClipboardReadEnabled(Boolean(enabled))
+      },
+    )
+
     ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
       const runtime = this.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')

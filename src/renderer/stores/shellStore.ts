@@ -276,6 +276,7 @@ export const useShellStore = defineStore('shell', () => {
   const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
   const userscriptStatus = ref<UserscriptHostStatus>({
     masterEnabled: false,
+    clipboardReadEnabled: false,
     loaded: false,
     extensionId: null,
     scripts: [],
@@ -1360,6 +1361,12 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function setUserscriptsClipboardReadEnabled(enabled: boolean): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.setUserscriptsClipboardReadEnabled(Boolean(enabled))
+    userscriptStatus.value = res.status
+    return res
+  }
+
   async function importUserscriptFile(): Promise<ImportUserscriptResult> {
     const res = await window.gbfShell.importUserscriptFile()
     userscriptStatus.value = res.status
@@ -1510,6 +1517,7 @@ export const useShellStore = defineStore('shell', () => {
     clearFloatingBallUrl,
     resetFloatingBallPosition,
     setUserscriptsMasterEnabled,
+    setUserscriptsClipboardReadEnabled,
     importUserscriptFile,
     importUserscriptUrl,
     setUserscriptEnabled,

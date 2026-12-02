@@ -46,6 +46,7 @@ export interface UserscriptItem {
 
 export interface UserscriptHostStatus {
   masterEnabled: boolean
+  clipboardReadEnabled: boolean
   loaded: boolean
   extensionId: string | null
   scripts: UserscriptItem[]

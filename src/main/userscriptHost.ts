@@ -36,6 +36,7 @@ const GBF_SAMPLE_TARGETS: ReadonlyArray<{ pattern: (typeof ALLOWED_USERSCRIPT_OR
 
 interface PersistedUserscriptsConfig {
   masterEnabled: boolean
+  clipboardReadEnabled?: boolean
   scripts: UserscriptItem[]
 }
 
@@ -1163,6 +1164,7 @@ export class UserscriptHost {
   private relayStartPromise: Promise<number> | null = null
   private syncChain: Promise<UserscriptHostStatus> = Promise.resolve({
     masterEnabled: false,
+    clipboardReadEnabled: false,
     loaded: false,
     extensionId: null,
     scripts: [],
@@ -1170,9 +1172,14 @@ export class UserscriptHost {
   })
   private readonly relayToken = crypto.randomBytes(24).toString('hex')
   private getLanguage: () => AppLanguage
-  private config: PersistedUserscriptsConfig = { masterEnabled: false, scripts: [] }
+  private config: PersistedUserscriptsConfig = {
+    masterEnabled: false,
+    clipboardReadEnabled: false,
+    scripts: [],
+  }
   private status: UserscriptHostStatus = {
     masterEnabled: false,
+    clipboardReadEnabled: false,
     loaded: false,
     extensionId: null,
     scripts: [],
@@ -1238,7 +1245,7 @@ export class UserscriptHost {
     )
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
-      this.config = { masterEnabled: false, scripts: [] }
+      this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
       return
     }
     if (result.status !== 'ok') return
@@ -1246,6 +1253,7 @@ export class UserscriptHost {
       const raw = result.value
       this.config = {
         masterEnabled: Boolean(raw.masterEnabled),
+        clipboardReadEnabled: Boolean(raw.clipboardReadEnabled),
         scripts: Array.isArray(raw.scripts)
           ? raw.scripts.filter(
               (item): item is UserscriptItem =>
@@ -1255,13 +1263,14 @@ export class UserscriptHost {
       }
       this.status = {
         masterEnabled: this.config.masterEnabled,
+        clipboardReadEnabled: Boolean(this.config.clipboardReadEnabled),
         loaded: false,
         extensionId: null,
         scripts: this.config.scripts,
         error: null,
       }
     } catch {
-      this.config = { masterEnabled: false, scripts: [] }
+      this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
     }
   }
 
@@ -1276,6 +1285,7 @@ export class UserscriptHost {
   private emitStatus(error: string | null = this.status.error): UserscriptHostStatus {
     this.status = {
       masterEnabled: this.config.masterEnabled,
+      clipboardReadEnabled: Boolean(this.config.clipboardReadEnabled),
       loaded: Boolean(this.loadedExtension),
       extensionId: this.loadedExtension?.id ?? null,
       scripts: this.config.scripts,
@@ -1300,6 +1310,54 @@ export class UserscriptHost {
       status,
       ...(status.error ? { error: status.error } : {}),
     }
+  }
+
+  async setClipboardReadEnabled(enabled: boolean): Promise<UserscriptActionResult> {
+    this.config.clipboardReadEnabled = Boolean(enabled)
+    this.saveConfig()
+    const status = this.emitStatus(this.status.error)
+    return {
+      ok: !status.error,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  canAllowClipboardAccess(
+    rawUrl: string,
+    details?: { embeddingOrigin?: string; isMainFrame?: boolean },
+  ): boolean {
+    if (!this.config.masterEnabled || !this.config.clipboardReadEnabled || !this.loadedExtension) {
+      return false
+    }
+    if (details?.isMainFrame === false) {
+      return false
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(String(rawUrl || ''))
+    } catch {
+      return false
+    }
+    if (parsed.protocol !== 'https:') {
+      return false
+    }
+    if (details?.embeddingOrigin) {
+      try {
+        const embedParsed = new URL(details.embeddingOrigin)
+        if (embedParsed.protocol !== 'https:' || embedParsed.origin !== parsed.origin) {
+          return false
+        }
+      } catch {
+        return false
+      }
+    }
+    const originHome = `${parsed.origin}/`
+    return this.config.scripts.some(
+      (script) =>
+        script.enabled &&
+        script.effectiveMatches.some((pattern) => matchesUserscriptPattern(pattern, originHome)),
+    )
   }
 
   private async fetchTextWithTimeout(
@@ -1595,7 +1653,7 @@ export class UserscriptHost {
     } catch {
       // Ignore cleanup errors
     }
-    this.config = { masterEnabled: false, scripts: [] }
+    this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
     return this.emitStatus(null)
   }
 
