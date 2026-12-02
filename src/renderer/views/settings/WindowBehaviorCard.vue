@@ -170,13 +170,6 @@ function applyBossKeyPreset(acc: string): void {
 
       <div class="flex flex-col">
         <UiSettingRow
-          :label="t('settings.window.autoFitZoom')"
-          :title="t('settings.window.autoFitZoomHint')"
-          :model-value="store.appSettings.autoFitZoomForHeight"
-          @update:model-value="store.setAutoFitZoomForHeight($event)"
-        />
-
-        <UiSettingRow
           :label="t('settings.window.alwaysOnTop')"
           :model-value="store.layout.alwaysOnTop"
           @update:model-value="store.toggleAlwaysOnTop()"
