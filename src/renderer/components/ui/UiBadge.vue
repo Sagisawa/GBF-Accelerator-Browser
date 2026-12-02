@@ -51,7 +51,7 @@ const styleMap = computed(() => {
 
 <template>
   <span
-    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border leading-tight select-none whitespace-nowrap"
+    class="inline-flex shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border leading-tight select-none whitespace-nowrap"
     :class="[styleMap.bg, mono ? 'font-mono tnum' : '']"
   >
     <span

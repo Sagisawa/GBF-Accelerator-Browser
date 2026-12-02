@@ -31,6 +31,7 @@ export const en: TranslationSchema = {
     settings: 'Settings',
     settingsTitle: 'Appearance, Language, Window, Boss Key & Experimental',
     sidePanelPlaceholder: 'Displaying Tarou SidePanel...',
+    splitterTip: 'Drag to resize panel (double-click to reset)',
     openWindowPanel: 'Open Tarou Battle Window',
     reloadTarou: 'Reload Tarou Extension',
     manageTarou: 'Tarou Extension & Folder Settings',

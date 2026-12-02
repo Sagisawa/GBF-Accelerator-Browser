@@ -75,7 +75,7 @@ export interface GbfShellApi {
   setEngineLogStreamActive(active: boolean): void
 
   getLayoutState(): Promise<LayoutState>
-  setRightWidth(width: number): Promise<LayoutState>
+  setRightWidth(width: number, options?: { dragging?: boolean }): Promise<LayoutState>
   setActiveTab(tab: ActiveRightTab): Promise<LayoutState>
   toggleRightCollapse(): Promise<LayoutState>
   toggleMobageBar(): Promise<LayoutState>
@@ -232,7 +232,8 @@ const api: GbfShellApi = {
   },
 
   getLayoutState: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_GET_STATE),
-  setRightWidth: (width) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width),
+  setRightWidth: (width, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width, options),
   setActiveTab: (tab) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, tab),
   toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
   toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),

@@ -110,7 +110,75 @@ watch(
   { flush: 'post' },
 )
 
-const effectiveRightWidth = computed(() => store.layout.rightWidth)
+const DEFAULT_RIGHT_WIDTH = 400
+const MIN_RIGHT_WIDTH = 280
+const MAX_RIGHT_WIDTH = 760
+const draggingRightWidth = ref<number | null>(null)
+const isResizingRightPane = ref(false)
+let activeResizePointerId: number | null = null
+
+const effectiveRightWidth = computed(() => draggingRightWidth.value ?? store.layout.rightWidth)
+
+function clampRightPaneWidth(rawWidth: number): number {
+  return Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, rawWidth)))
+}
+
+function updateRightWidthFromClientX(clientX: number): void {
+  draggingRightWidth.value = clampRightPaneWidth(window.innerWidth - clientX)
+}
+
+function onSplitterPointerDown(e: PointerEvent): void {
+  if (e.button !== 0 || store.layout.rightCollapsed) return
+  e.preventDefault()
+  const target = e.currentTarget as HTMLElement | null
+  activeResizePointerId = e.pointerId
+  isResizingRightPane.value = true
+  const startWidth = clampRightPaneWidth(store.layout.rightWidth)
+  draggingRightWidth.value = startWidth
+  target?.setPointerCapture?.(e.pointerId)
+  void store.setRightWidthAsync(startWidth, { dragging: true })
+}
+
+function onSplitterPointerMove(e: PointerEvent): void {
+  if (!isResizingRightPane.value || activeResizePointerId !== e.pointerId) return
+  updateRightWidthFromClientX(e.clientX)
+}
+
+async function finishRightPaneResize(commit: boolean): Promise<void> {
+  if (!isResizingRightPane.value) return
+  const targetWidth = draggingRightWidth.value
+  const fallbackWidth = clampRightPaneWidth(store.layout.rightWidth)
+  isResizingRightPane.value = false
+  activeResizePointerId = null
+  draggingRightWidth.value = null
+  const finalWidth = commit && typeof targetWidth === 'number' ? targetWidth : fallbackWidth
+  await store.setRightWidthAsync(finalWidth, { dragging: false })
+}
+
+function onSplitterPointerUp(e: PointerEvent): void {
+  if (!isResizingRightPane.value || activeResizePointerId !== e.pointerId) return
+  const target = e.currentTarget as HTMLElement | null
+  if (target?.hasPointerCapture?.(e.pointerId)) {
+    target.releasePointerCapture(e.pointerId)
+  }
+  updateRightWidthFromClientX(e.clientX)
+  void finishRightPaneResize(true)
+}
+
+function onSplitterPointerCancel(e: PointerEvent): void {
+  if (!isResizingRightPane.value || activeResizePointerId !== e.pointerId) return
+  void finishRightPaneResize(false)
+}
+
+function resetRightPaneWidth(): void {
+  void store.setRightWidthAsync(DEFAULT_RIGHT_WIDTH)
+}
+
+function onWindowBlurForResize(): void {
+  if (isResizingRightPane.value) {
+    void finishRightPaneResize(true)
+  }
+}
 const hasTarouHeaderActions = computed(
   () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
 )
@@ -362,10 +430,15 @@ watch(
 )
 
 onMounted(() => {
+  window.addEventListener('blur', onWindowBlurForResize)
   void store.init()
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('blur', onWindowBlurForResize)
+  if (isResizingRightPane.value) {
+    void finishRightPaneResize(false)
+  }
   document.documentElement.classList.remove('mac-overlay')
   if (tabOverflowTimer) {
     clearTimeout(tabOverflowTimer)
@@ -502,12 +575,33 @@ onBeforeUnmount(() => {
     <!-- Right Tarou & Accelerator Pane -->
     <aside
       v-if="!store.layout.rightCollapsed"
-      class="shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
+      class="relative shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
       :style="{
-        width: `${store.layout.rightWidth}px`,
+        width: `${effectiveRightWidth}px`,
         maxWidth: 'calc(100vw - 320px)',
       }"
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        :aria-label="t('tabs.splitterTip')"
+        :title="t('tabs.splitterTip')"
+        class="group absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-col-resize select-none touch-none"
+        @pointerdown="onSplitterPointerDown"
+        @pointermove="onSplitterPointerMove"
+        @pointerup="onSplitterPointerUp"
+        @pointercancel="onSplitterPointerCancel"
+        @dblclick="resetRightPaneWidth"
+      >
+        <div
+          class="w-[2px] h-full transition-colors duration-150"
+          :class="
+            isResizingRightPane
+              ? 'bg-sky-500/75'
+              : 'bg-transparent group-hover:bg-sky-500/45'
+          "
+        />
+      </div>
       <!-- Right Header (44px, synchronized with RIGHT_HEADER_HEIGHT in windowManager.ts) -->
       <header class="shrink-0 h-[44px] px-3 pt-1 flex items-center justify-between gap-2">
         <nav

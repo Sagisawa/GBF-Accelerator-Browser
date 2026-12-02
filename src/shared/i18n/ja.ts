@@ -31,6 +31,7 @@ export const ja: TranslationSchema = {
     settings: '設定',
     settingsTitle: '外観・言語・ウィンドウ・ボスキー・実験的機能',
     sidePanelPlaceholder: 'Tarou SidePanel を表示中...',
+    splitterTip: 'ドラッグでパネル幅を調整（ダブルクリックでリセット）',
     openWindowPanel: 'Tarou 独立戦闘ウィンドウを開く',
     reloadTarou: 'Tarou 拡張をリロード',
     manageTarou: 'Tarou 拡張の設定とフォルダ管理',

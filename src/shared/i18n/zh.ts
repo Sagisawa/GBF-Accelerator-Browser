@@ -29,6 +29,7 @@ export const zh = {
     settings: '设置',
     settingsTitle: '外观、语言、窗口、老板键与实验性设置',
     sidePanelPlaceholder: '正在显示 Tarou SidePanel...',
+    splitterTip: '拖拽调整面板宽度（双击恢复默认）',
     openWindowPanel: '打开太郎独立战斗窗',
     reloadTarou: '重载太郎插件',
     manageTarou: '太郎插件设置与目录管理',

@@ -391,11 +391,14 @@ export class IpcBridge {
       if (!runtime) throw new Error('No active profile runtime')
       return runtime.windowManager.getLayoutState()
     })
-    ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, (event, width: number) => {
-      const runtime = this.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
-      return runtime.windowManager.setRightWidth(width)
-    })
+    ipcMain.handle(
+      IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH,
+      (event, width: number, options?: { dragging?: boolean }) => {
+        const runtime = this.resolveRuntime(event.sender)
+        if (!runtime) throw new Error('No active profile runtime')
+        return runtime.windowManager.setRightWidth(width, options)
+      },
+    )
     ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (event, tab: ActiveRightTab) => {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')

@@ -72,6 +72,7 @@ import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
 const LEFT_SIDEBAR_WIDTH = 0
 const TITLE_BAR_HEIGHT = 34
 const SPLITTER_WIDTH = 0
+const RIGHT_SPLITTER_INSET = 4
 const RIGHT_HEADER_HEIGHT = 44
 const MIN_RIGHT_WIDTH = 280
 const MAX_RIGHT_WIDTH = 760
@@ -2086,15 +2087,26 @@ export class WindowManager {
     return false
   }
 
-  setRightWidth(width: number): LayoutState {
+  setRightWidth(width: number, options?: { dragging?: boolean }): LayoutState {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return this.getLayoutState()
+    }
+    if (options?.dragging === true) {
+      this.setDragging(true)
       return this.getLayoutState()
     }
     const allowShrink = !this.isWindowSnapped()
     this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, width)))
+    if (options?.dragging === false) {
+      this.isDragging = false
+    }
     this.savePersistedLayout()
     this.syncWindowToLayout({ allowShrink })
+    this.syncCenterSlotVisibility()
     this.emitLayoutState()
+    if (options?.dragging === false) {
+      this.onOverlayBoundsChanged?.()
+    }
     return this.getLayoutState()
   }
 
@@ -3134,9 +3146,9 @@ export class WindowManager {
       if (shouldShowSidePanel) {
         this.tarouSidePanelView.setVisible(true)
         const sidePanelBounds: Rectangle = {
-          x: Math.max(0, contentWidth - layout.effectiveRightWidth),
+          x: Math.max(0, contentWidth - layout.effectiveRightWidth + RIGHT_SPLITTER_INSET),
           y: TITLE_BAR_HEIGHT + RIGHT_HEADER_HEIGHT,
-          width: layout.effectiveRightWidth,
+          width: Math.max(1, layout.effectiveRightWidth - RIGHT_SPLITTER_INSET),
           height: Math.max(0, contentHeight - TITLE_BAR_HEIGHT - RIGHT_HEADER_HEIGHT),
         }
         if (!WindowManager.boundsEqual(this.lastSidePanelBounds, sidePanelBounds)) {

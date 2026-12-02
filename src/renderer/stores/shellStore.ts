@@ -1091,8 +1091,11 @@ export const useShellStore = defineStore('shell', () => {
     logs.value = []
   }
 
-  async function setRightWidthAsync(width: number): Promise<void> {
-    layout.value = await window.gbfShell.setRightWidth(width)
+  async function setRightWidthAsync(
+    width: number,
+    options?: { dragging?: boolean },
+  ): Promise<void> {
+    layout.value = await window.gbfShell.setRightWidth(width, options)
   }
 
   async function setActiveTab(tab: ActiveRightTab): Promise<void> {

@@ -1524,4 +1524,53 @@ describe('WindowManager stable game width anti-reload guard', () => {
       expect(recordedWidths[i]).toBeGreaterThanOrEqual(recordedWidths[i - 1])
     }
   })
+
+  it('supports resizing rightWidth via setDragging + setRightWidth while maximized without reloading gameView', async () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { gameView } = wm.createWindows()
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+      maximized: boolean
+      setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+    }
+    const gv = gameView as unknown as {
+      visible: boolean
+      bounds: { width: number }
+    }
+
+    await wm.applyLayoutPreferences({
+      rightCollapsed: false,
+      rightWidth: 292,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+    })
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 64,
+      hasMobageBar: true,
+      hasSubmenu: true,
+      submenuOpen: false,
+      submenuWidthPx: 96,
+      hasModalOverlay: false,
+      zoom: 1.5,
+    })
+
+    win.maximized = true
+    win.bounds = { x: 0, y: 0, width: 1707, height: 930 }
+    win.setBoundsCalls.length = 0
+    const initialGameWidth = gv.bounds.width
+
+    wm.setRightWidth(292, { dragging: true })
+    expect(wm.getLayoutState().isDragging).toBe(true)
+    expect(gv.visible).toBe(false)
+
+    wm.setRightWidth(520, { dragging: false })
+    expect(wm.getLayoutState().rightWidth).toBe(520)
+    expect(wm.getLayoutState().isDragging).toBe(false)
+    expect(gv.visible).toBe(true)
+    expect(win.setBoundsCalls).toHaveLength(0)
+    expect(gv.bounds.width).toBe(initialGameWidth)
+  })
 })

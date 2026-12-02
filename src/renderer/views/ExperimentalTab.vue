@@ -870,27 +870,30 @@ async function handleConfirmClearAllData(): Promise<void> {
       </UiCardHeader>
 
       <div class="flex flex-col gap-3 text-[12px]">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <span class="text-label-secondary shrink-0">{{ t('settings.appearance.themeLabel') }}</span>
           <UiSegmentedControl
+            class="max-w-full ml-auto"
             size="xs"
             :model-value="store.appSettings.theme"
             :options="themeOptions"
             @update:model-value="(val, ev) => store.setTheme(val as AppTheme, ev)"
           />
         </div>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <span class="text-label-secondary shrink-0">{{ t('settings.appearance.languageLabel') }}</span>
           <UiSegmentedControl
+            class="max-w-full ml-auto"
             size="xs"
             :model-value="store.appSettings.language"
             :options="LANGUAGE_OPTIONS"
             @update:model-value="store.setLanguage($event as AppLanguage)"
           />
         </div>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <span class="text-label-secondary shrink-0">{{ t('settings.appearance.homeLabel') }}</span>
           <UiSegmentedControl
+            class="max-w-full ml-auto"
             size="xs"
             :model-value="store.appSettings.homePage.mode"
             :options="homePageOptions"
@@ -922,11 +925,11 @@ async function handleConfirmClearAllData(): Promise<void> {
       </UiCardHeader>
 
       <div class="flex flex-col gap-3 text-[12px]">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <span class="text-label-secondary font-medium tnum">{{
             t('settings.window.gameZoom', { percent: zoomPercent })
           }}</span>
-          <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5">
+          <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
             <button
               type="button"
               class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95"
@@ -974,12 +977,13 @@ async function handleConfirmClearAllData(): Promise<void> {
           @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
         />
 
-        <div class="flex items-center justify-between gap-2 pt-0.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5">
           <span class="text-label-secondary font-medium shrink-0">{{
             t('settings.window.companionDock')
           }}</span>
-          <div class="flex items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5 ml-auto max-w-full">
             <UiSegmentedControl
+              class="max-w-full"
               size="xs"
               :model-value="store.dockState.companionMode"
               :options="dockSideOptions"
@@ -997,11 +1001,12 @@ async function handleConfirmClearAllData(): Promise<void> {
         </div>
 
         <div class="hairline-t pt-2.5 flex flex-col gap-1.5">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <span class="text-label-secondary font-medium shrink-0">{{
               t('settings.window.gameEntry')
             }}</span>
             <UiSegmentedControl
+              class="max-w-full ml-auto"
               size="xs"
               :model-value="store.appSettings.gameEntry"
               :options="gameEntryOptions"
