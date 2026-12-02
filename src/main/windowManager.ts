@@ -227,6 +227,7 @@ export class WindowManager {
   private lastSidePanelBounds: Rectangle | null = null
   private isProgrammaticResize = false
   private programmaticResizeEcho: { width: number; height: number; expiresAt: number } | null = null
+  private programmaticNonSnappedBounds: Rectangle | null = null
   private nonConvergentFit: { targetContentWidth: number; observedContentWidth: number } | null = null
   private isNativeSizeMoveActive = false
   private pendingSettleAfterSizeMove = false
@@ -1058,6 +1059,7 @@ export class WindowManager {
     }
     this.isProgrammaticResize = false
     this.programmaticResizeEcho = null
+    this.programmaticNonSnappedBounds = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -1175,6 +1177,7 @@ export class WindowManager {
     this.autoFitSuppressedUntil = 0
     this.lastUserGeometryAt = 0
     this.programmaticResizeEcho = null
+    this.programmaticNonSnappedBounds = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -2431,6 +2434,18 @@ export class WindowManager {
       return false
     }
     const bounds = this.mainWindow.getBounds()
+    if (this.programmaticNonSnappedBounds) {
+      const p = this.programmaticNonSnappedBounds
+      const matchesProgrammatic =
+        Math.abs(bounds.x - p.x) <= 4 &&
+        Math.abs(bounds.y - p.y) <= 4 &&
+        Math.abs(bounds.width - p.width) <= 4 &&
+        Math.abs(bounds.height - p.height) <= 4
+      if (matchesProgrammatic) {
+        return false
+      }
+      this.programmaticNonSnappedBounds = null
+    }
     const contentBounds = this.mainWindow.getContentBounds()
     const normalBounds =
       typeof this.mainWindow.getNormalBounds === 'function'
@@ -2912,6 +2927,7 @@ export class WindowManager {
             width: targetOuterWidth,
             height: baseHeight,
           }
+          const wasSnappedBeforeFit = this.isWindowSnapped()
           const { boundsAfter, contentSizeAfter } = this.runProgrammaticBoundsWrite(() => {
             this.mainWindow!.setBounds(requestedBounds)
             const [, afterCH] = this.mainWindow!.getContentSize()
@@ -2926,6 +2942,7 @@ export class WindowManager {
               }
             }
           }, true)
+          this.programmaticNonSnappedBounds = wasSnappedBeforeFit ? null : { ...boundsAfter }
           const distBefore = Math.abs(ctx.contentW - plan.targetContentWidth)
           const distAfter = Math.abs(contentSizeAfter[0] - plan.targetContentWidth)
           if (distAfter > WINDOW_FIT_WIDTH_TOLERANCE_PX && distAfter >= distBefore) {

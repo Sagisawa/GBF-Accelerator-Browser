@@ -576,6 +576,18 @@ describe('gameViewport', () => {
         platform: 'darwin',
       }),
     ).toBe(true)
+
+    // 11. macOS 1440px MacBook expanded panel clamped to x=480, w=960 (coincidentally 2/3 of
+    //     1440px) is not treated as built-in macOS tiling
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 480, y: 30, width: 960, height: 799 },
+        normalBounds: { x: 480, y: 30, width: 960, height: 799 },
+        contentBounds: { x: 480, y: 30, width: 960, height: 799 },
+        workArea: { x: 0, y: 30, width: 1440, height: 799 },
+        platform: 'darwin',
+      }),
+    ).toBe(false)
   })
 
   it('resets game metrics only for committed non-GBF navigations (e.g. Steam/DMM/Yahoo OAuth)', () => {

@@ -130,13 +130,16 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
     return false
   }
 
-  const snapEdgesX = [
-    workArea.x,
-    workArea.x + workArea.width / 3,
-    workArea.x + workArea.width / 2,
-    workArea.x + (workArea.width * 2) / 3,
-    workRight,
-  ]
+  const snapEdgesX =
+    input.platform === 'darwin'
+      ? [workArea.x, workArea.x + workArea.width / 2, workRight]
+      : [
+          workArea.x,
+          workArea.x + workArea.width / 3,
+          workArea.x + workArea.width / 2,
+          workArea.x + (workArea.width * 2) / 3,
+          workRight,
+        ]
   const leftEdgeIdx = snapEdgesX.findIndex((edge) => Math.abs(visible.x - edge) <= 16)
   if (leftEdgeIdx < 0) {
     return false

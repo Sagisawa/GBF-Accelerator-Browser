@@ -1354,6 +1354,46 @@ describe('WindowManager minimize/restore transition', () => {
 
     expect(win.setBoundsCalls.length).toBe(callsAfterMinimize)
   })
+
+  it('still shrinks back when expanding a floating panel clamps onto a snap column edge', async () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    wm.createWindows()
+
+    const win = wm.getMainWindow() as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+
+    // Start collapsed with a 480px game column at full workArea height (1080 on mocked 1920x1080)
+    await wm.applyLayoutPreferences({
+      rightCollapsed: true,
+      rightWidth: 480,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+    })
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+
+    // Park near the right edge so expanding by +480px clamps x to 1920 - 960 = 960 (1/2 column)
+    win.bounds = { x: 1000, y: 0, width: 480, height: 1080 }
+
+    wm.toggleRightCollapse()
+    expect(win.bounds.x).toBe(960)
+    expect(win.bounds.width).toBe(960)
+
+    // Collapsing again must recognize the bounds came from our own fit, not OS Snap
+    wm.toggleRightCollapse()
+    expect(win.bounds.width).toBe(480)
+  })
 })
 
 describe('WindowManager overlay focus policy', () => {
