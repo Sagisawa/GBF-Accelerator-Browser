@@ -47,6 +47,7 @@ import {
   computeGameViewportLayout,
 } from './gameViewport'
 import { MacViewClipper } from './macClipHelper'
+import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createTarouSidePanelView } from './tarouSidePanelView'
 import {
   TOOL_PANEL_DEFAULT_WIDTH,
@@ -123,6 +124,7 @@ export interface WindowManagerOptions {
   partition?: string
   gameEntry?: GameEntryId
   appSettingsManager?: AppSettingsManager
+  getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
   diagnosticsSink?: DiagnosticsSink
@@ -220,6 +222,7 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private diagnosticsSink?: DiagnosticsSink
 
   private readonly boundsHost: BoundsControllerHost = {
@@ -287,6 +290,7 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().toolPanelAttachment ?? 'detached'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
+    this.getExtensionCompatProfile = options.getExtensionCompatProfile
     this.diagnosticsSink = options.diagnosticsSink
 
     this.boundsCtrl = new WindowBoundsController({
@@ -1323,6 +1327,7 @@ export class WindowManager {
       getAudioMuted: () => this.gameViewCtrl.isMutedState() || !this.tarouSoundEnabled,
       getGameTabInfo: () => this.getGameTabInfo(),
       navigateGame: (targetUrl) => this.navigate(targetUrl),
+      getCompatProfile: this.getExtensionCompatProfile,
       onCompanionOpenRequested: this.onCompanionOpenRequested,
       trackPopupWindow: (popup, opts) => this.trackPopupWindow(popup, opts),
     })

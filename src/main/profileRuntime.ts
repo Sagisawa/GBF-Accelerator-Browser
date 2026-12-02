@@ -138,6 +138,7 @@ export class ProfileRuntime {
       rendererDir: options.rendererDir,
       appSettingsManager: this.appSettingsManager,
       diagnosticsSink: options.diagnosticsSink,
+      getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
       onCompanionOpenRequested: (url) => {
         this.companionWindows.open({ url })
       },
@@ -168,6 +169,7 @@ export class ProfileRuntime {
       getGameMuted: () => this.windowManager.getLayoutState().isMuted,
       getGameTabInfo: () => this.windowManager.getGameTabInfo(),
       navigateGame: (url) => this.windowManager.navigate(url),
+      getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
       onCompanionOpenRequested: (url) => {
         this.companionWindows.open({ url })
       },
@@ -232,7 +234,10 @@ export class ProfileRuntime {
         const status = this.tarouHost.getStatus()
         if (!status.loaded) return
         const gameTabId = this.windowManager.getGameTabInfo().id
-        this.extensionBridge.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
+        const viewPath = this.extensionBridge.resolveQuickViewPath('WindowPanel', gameTabId)
+        if (viewPath) {
+          this.extensionBridge.openExtensionPopup(viewPath)
+        }
       },
     })
 

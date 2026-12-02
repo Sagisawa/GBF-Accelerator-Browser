@@ -21,9 +21,11 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
       loadUrlCalls: string[] = []
       windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
       isDestroyed = () => this.destroyed
+      getURL = () => this.loadUrlCalls.at(-1) ?? ''
       setBackgroundThrottling = vi.fn()
       setAudioMuted = vi.fn()
       setZoomFactor = vi.fn()
+      insertCSS = vi.fn(async () => '')
       setWindowOpenHandler = (fn: (details: { url: string }) => { action: string }) => {
         this.windowOpenHandler = fn
       }
@@ -158,6 +160,11 @@ vi.mock('../../src/main/tarouPanelStyle', () => ({
 }))
 
 import { TOOL_PANEL_TAROU_TOP_OFFSET, ToolPanelWindow } from '../../src/main/toolPanelWindow'
+import {
+  createTarouCompatProfile,
+  GENERIC_EXTENSION_COMPAT_PROFILE,
+} from '../../src/main/extensionCompatProfile'
+import { attachTarouSidePanelNormalization } from '../../src/main/tarouPanelStyle'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 
 const tempDirs: string[] = []
@@ -357,6 +364,69 @@ describe('ToolPanelWindow', () => {
     expect(callOrder[0]).toBe('setBounds:520')
     expect(callOrder[1]).toBe('show:520')
     expect(win.getBounds()).toEqual({ x: 520, y: 80, width: 420, height: 860 })
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('routes sidePanel normalization and URL interception through compatProfile', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const navigateGeneric = vi.fn()
+    let activeProfile = GENERIC_EXTENSION_COMPAT_PROFILE
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      initialActiveTab: 'tarou',
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: navigateGeneric,
+      getExtensionCompatProfile: () => activeProfile,
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    panel.show()
+
+    // 1. Generic profile: no Tarou CSS normalization and no GBF URL interception
+    panel.mountTarouSidePanel('chrome-extension://generic/panel.html', {} as never)
+    const genericView = createdViews[0]
+    expect(attachTarouSidePanelNormalization).not.toHaveBeenCalled()
+    const genericOpenRes = genericView.webContents.windowOpenHandler?.({
+      url: 'https://game.granbluefantasy.jp/#quest',
+    })
+    expect(genericOpenRes?.action).toBe('allow')
+    expect(navigateGeneric).not.toHaveBeenCalled()
+
+    // 2. Switch to Tarou profile and remount: normalizes Tarou sidePanel and intercepts GBF URLs
+    activeProfile = createTarouCompatProfile()
+    panel.unmountTarouSidePanel(false)
+    panel.mountTarouSidePanel('chrome-extension://tarou/src/views/sidePanel/main.html', {} as never)
+    const tarouView = createdViews[1]
+    expect(attachTarouSidePanelNormalization).toHaveBeenCalledTimes(1)
+    expect(attachTarouSidePanelNormalization).toHaveBeenCalledWith(tarouView.webContents)
+    const tarouOpenRes = tarouView.webContents.windowOpenHandler?.({
+      url: 'https://game.granbluefantasy.jp/#quest',
+    })
+    expect(tarouOpenRes?.action).toBe('deny')
+    expect(navigateGeneric).toHaveBeenCalledWith('https://game.granbluefantasy.jp/#quest')
 
     panel.dispose()
     dockManager.dispose()

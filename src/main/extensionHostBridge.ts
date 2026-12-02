@@ -789,6 +789,14 @@ export class ExtensionHostBridge {
     return { id: created.id, url: created.url }
   }
 
+  resolveQuickViewPath(target: string, gameTabId = this.adapter.getGameTabInfo().id): string | null {
+    return this.compatProfile.resolveQuickViewPath?.(target, gameTabId) ?? null
+  }
+
+  getSidePanelPath(): string | null {
+    return this.dynamicSidePanelPath
+  }
+
   private writeFrameToSockets(sockets: Set<Socket>, frame: Buffer): void {
     for (const sock of sockets) {
       if (sock.destroyed) {
@@ -1392,9 +1400,13 @@ export class ExtensionHostBridge {
     type: 'popup'
     tabs: Array<{ id: number; windowId: number; active: boolean; url: string }>
   } {
-    const rawUrl = opts.url || this.actionPopupPath || this.dynamicSidePanelPath || 'src/views/popup/main.html'
+    const rawUrl =
+      (typeof opts.url === 'string' && opts.url.trim()) ||
+      this.compatProfile.defaultPopupPath ||
+      'about:blank'
     const normalizedPath = rawUrl.startsWith('/') ? rawUrl.slice(1) : rawUrl
     const fullUrl =
+      normalizedPath === 'about:blank' ||
       normalizedPath.startsWith('http://') ||
       normalizedPath.startsWith('https://') ||
       normalizedPath.startsWith('chrome-extension://')

@@ -47,6 +47,7 @@ import {
   resolveExtensionIconFromDir,
   resolveExtensionWindowIconPath,
 } from '@main/appIcon'
+import { resolveExtensionCompatProfile } from '@main/extensionCompatProfile'
 import { ExtensionHostBridge } from '@main/extensionHostBridge'
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -565,6 +566,86 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     expect(capturedOptions).toBeDefined()
     expect(capturedOptions?.icon).toBe(customIconPath)
     expect(capturedOptions?.title).toBe('Generic Helper')
+  })
+
+  it('keeps url-less windows.create separate from actionPopupPath/sidePanelPath and delegates quick views via compatProfile', async () => {
+    const createMockPopup = (id: number, currentUrl: string) => ({
+      id,
+      isDestroyed: () => false,
+      isAlwaysOnTop: () => false,
+      isFocused: () => true,
+      setAlwaysOnTop: vi.fn(),
+      getBounds: () => ({ x: 0, y: 0, width: 820, height: 760 }),
+      on: vi.fn(),
+      once: vi.fn(),
+      close: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      webContents: {
+        id: id * 10,
+        isDestroyed: () => false,
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setZoomFactor: vi.fn(),
+        insertCSS: vi.fn(async () => ''),
+        getURL: () => currentUrl,
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+      },
+    })
+
+    const blankWin = createMockPopup(91, 'about:blank')
+    const actionWin = createMockPopup(92, 'chrome-extension://genext/ui/popup.html')
+    vi.mocked(BrowserWindow)
+      .mockImplementationOnce((() => blankWin) as never)
+      .mockImplementationOnce((() => actionWin) as never)
+
+    const genericProfile = resolveExtensionCompatProfile({ name: 'Plain Helper' })
+    const tarouProfile = resolveExtensionCompatProfile({ name: 'Tarou' })
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 7,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      compatProfile: genericProfile,
+    })
+    bridge.setExtensionMeta('chrome-extension://genext/', {
+      extensionName: 'Plain Helper',
+      actionPopupPath: 'ui/popup.html',
+      sidePanelPath: 'ui/side.html',
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    expect(bridge.resolveQuickViewPath('WindowPanel', 7)).toBeNull()
+    expect(tarouProfile.resolveQuickViewPath?.('WindowPanel', 7)).toBe(
+      'src/views/popup/main.html?WindowPanel7',
+    )
+    expect(tarouProfile.resolveQuickViewPath?.('ArtifactBox', 7)).toBe(
+      'src/views/popup/main.html?ArtifactBox',
+    )
+
+    // Calling windows.create({}) without url must NOT open actionPopupPath or sidePanelPath
+    const winRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({ method: 'windows.create', args: [{}] }),
+    })
+    expect(winRes.status).toBe(200)
+    expect(blankWin.loadURL).toHaveBeenCalledWith('about:blank')
+
+    // Clicking extension action opens explicit actionPopupPath
+    bridge.dispatchActionClicked()
+    expect(actionWin.loadURL).toHaveBeenCalledWith('chrome-extension://genext/ui/popup.html')
   })
 
   it('propagates generic extension display name to context menus and notifications', async () => {

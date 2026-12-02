@@ -111,14 +111,9 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     const status = runtime.tarouHost.getStatus()
     if (!status.loaded) return
     const gameTabId = runtime.windowManager.getGameTabInfo().id
-    const pathMap: Record<TarouViewTarget, string> = {
-      WindowPanel: `src/views/popup/main.html?WindowPanel${gameTabId}`,
-      ArtifactBox: 'src/views/popup/main.html?ArtifactBox',
-      BuildCompare: 'src/views/popup/main.html?BuildCompare',
-      options: 'src/views/options/main.html',
-      panel: 'src/views/panel/main.html',
-    }
-    runtime.extensionBridge.openExtensionPopup(pathMap[target] ?? pathMap.panel)
+    const viewPath = runtime.extensionBridge.resolveQuickViewPath?.(target, gameTabId)
+    if (!viewPath) return
+    runtime.extensionBridge.openExtensionPopup(viewPath)
   })
 
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {

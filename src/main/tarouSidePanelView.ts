@@ -8,8 +8,8 @@ import {
 import type { AppLanguage, AppTheme, GameEntryId } from '@shared/types'
 import { translate } from '@shared/i18n'
 import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
-import { isAllowedPopupUrl, resolveTarouGbfWindowOpenUrl } from './gbfDomains'
-import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
+import { createTarouCompatProfile, type ExtensionCompatProfile } from './extensionCompatProfile'
+import { isAllowedPopupUrl } from './gbfDomains'
 
 export interface CreateTarouSidePanelViewOptions {
   gameSession: Session
@@ -21,17 +21,25 @@ export interface CreateTarouSidePanelViewOptions {
   getAudioMuted: () => boolean
   getGameTabInfo: () => { id: number; windowId: number; url: string; title: string }
   navigateGame: (url: string) => void
+  compatProfile?: ExtensionCompatProfile | null
+  getCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
 }
 
 /**
- * Creates a sandboxed WebContentsView for Tarou's sidePanel page with standard
- * GBF domain interception, popup tracking, and context menu actions.
+ * Creates a sandboxed WebContentsView for an extension's sidePanel page and applies
+ * extension-specific behaviors via its resolved ExtensionCompatProfile.
  */
 export function createTarouSidePanelView(
   options: CreateTarouSidePanelViewOptions,
 ): WebContentsView {
+  const resolveCompatProfile = (): ExtensionCompatProfile | null => {
+    if (options.compatProfile !== undefined) return options.compatProfile
+    if (options.getCompatProfile) return options.getCompatProfile()
+    return createTarouCompatProfile()
+  }
+
   const keepRunning = options.getKeepRunningInBackground()
   const panelView = new WebContentsView({
     webPreferences: {
@@ -46,20 +54,21 @@ export function createTarouSidePanelView(
   panelView.setBackgroundColor('#0f1623')
   panelView.webContents.setBackgroundThrottling(!keepRunning)
   panelView.webContents.setAudioMuted(options.getAudioMuted())
-  attachTarouSidePanelNormalization(panelView.webContents)
+  resolveCompatProfile()?.onPopupCreated?.(panelView.webContents)
 
   panelView.webContents.setWindowOpenHandler(({ url }) => {
     if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-    const targetGbfUrl = resolveTarouGbfWindowOpenUrl(
-      url,
-      options.getGameTabInfo().url,
-      options.getGameEntry(),
-    )
-    if (targetGbfUrl) {
+    const targetInterceptedUrl =
+      resolveCompatProfile()?.resolveInterceptedTabUrl?.(
+        url,
+        options.getGameTabInfo().url,
+        options.getGameEntry(),
+      ) ?? null
+    if (targetInterceptedUrl) {
       if (options.onCompanionOpenRequested) {
-        options.onCompanionOpenRequested(targetGbfUrl)
+        options.onCompanionOpenRequested(targetInterceptedUrl)
       } else {
-        options.navigateGame(targetGbfUrl)
+        options.navigateGame(targetInterceptedUrl)
       }
       return { action: 'deny' }
     }

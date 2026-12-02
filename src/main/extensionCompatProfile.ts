@@ -37,6 +37,8 @@ export interface ExtensionContextMenuDispatchParams {
 export interface ExtensionCompatProfile {
   readonly id: string
   readonly fallbackSidePanelPath: string | null
+  readonly defaultPopupPath?: string | null
+  resolveQuickViewPath?(target: string, gameTabId: number): string | null
   getDefaultContextMenus?(language: AppLanguage): ExtensionContextMenuItem[]
   dispatchContextMenuClick?(params: ExtensionContextMenuDispatchParams): boolean
   isWindowPanelPopup?(entry: { metaUrl: string; liveUrl: string }): boolean
@@ -60,6 +62,7 @@ const GENERIC_DEFAULT_POPUP_BOUNDS = { width: 820, height: 760 }
 export const GENERIC_EXTENSION_COMPAT_PROFILE: ExtensionCompatProfile = {
   id: 'generic',
   fallbackSidePanelPath: null,
+  defaultPopupPath: null,
   getPopupDockKey(popupKey: string): string {
     return `extPopup:${popupKey}`
   },
@@ -72,6 +75,23 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
   return {
     id: 'tarou',
     fallbackSidePanelPath: 'src/views/sidePanel/main.html',
+    defaultPopupPath: 'src/views/popup/main.html',
+    resolveQuickViewPath(target: string, gameTabId: number): string | null {
+      switch (target) {
+        case 'WindowPanel':
+          return `src/views/popup/main.html?WindowPanel${gameTabId}`
+        case 'ArtifactBox':
+          return 'src/views/popup/main.html?ArtifactBox'
+        case 'BuildCompare':
+          return 'src/views/popup/main.html?BuildCompare'
+        case 'options':
+          return 'src/views/options/main.html'
+        case 'panel':
+          return 'src/views/panel/main.html'
+        default:
+          return null
+      }
+    },
     getDefaultContextMenus(language: AppLanguage): ExtensionContextMenuItem[] {
       return [
         { id: 'openSidePanel', title: translate(language, 'tarou.ctxOpenSidePanel'), contexts: ['all'] },

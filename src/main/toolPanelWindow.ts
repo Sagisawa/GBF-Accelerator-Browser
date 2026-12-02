@@ -17,6 +17,7 @@ import {
 import { translate } from '@shared/i18n'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import type { DiagnosticsSink } from './diagnostics'
+import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createTarouSidePanelView } from './tarouSidePanelView'
 import type { WindowDockManager } from './windowDockManager'
 
@@ -69,6 +70,7 @@ export interface ToolPanelWindowOptions {
   getGameMuted: () => boolean
   getGameTabInfo: () => { id: number; windowId: number; url: string; title: string }
   navigateGame: (url: string) => void
+  getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onUserHidden: () => void
   onPanelWidthCommitted: (width: number) => void
@@ -572,6 +574,7 @@ export class ToolPanelWindow {
       getAudioMuted: () => this.options.getGameMuted() || !this.tarouSoundEnabled,
       getGameTabInfo: () => this.options.getGameTabInfo(),
       navigateGame: (url) => this.options.navigateGame(url),
+      getCompatProfile: this.options.getExtensionCompatProfile,
       onCompanionOpenRequested: this.options.onCompanionOpenRequested,
       trackPopupWindow: this.options.trackPopupWindow,
     })
