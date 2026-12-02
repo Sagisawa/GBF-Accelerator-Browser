@@ -176,4 +176,28 @@ describe('IpcBridge SSE log stream gating', () => {
 
     expect(runtime.sendToMainWindow).not.toHaveBeenCalled()
   })
+
+  it('wakeSseBridge resolves pending backoff sleep immediately and is a no-op after dispose', async () => {
+    vi.useFakeTimers()
+    const { bridge } = createBridge()
+
+    const waitPromise = (
+      bridge as unknown as { waitSseRetry(ms: number): Promise<void> }
+    ).waitSseRetry(2000)
+
+    let settled = false
+    void waitPromise.then(() => {
+      settled = true
+    })
+
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    bridge.wakeSseBridge()
+    await waitPromise
+    expect(settled).toBe(true)
+
+    bridge.dispose()
+    expect(() => bridge.wakeSseBridge()).not.toThrow()
+  })
 })

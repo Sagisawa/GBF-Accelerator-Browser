@@ -35,7 +35,7 @@ export async function probeRunningEngine(controlPort: number): Promise<GoStatusS
   }
 }
 
-async function isTcpPortOpen(port: number): Promise<boolean> {
+export async function isTcpPortOpen(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host: '127.0.0.1', port })
     socket.setTimeout(500)
@@ -97,7 +97,36 @@ export function isUnsupportedWatchStdinStderr(stderr: string): boolean {
 
 export interface FastProbeResult {
   ok: true
-  sha256: string
+  sha256?: string
+}
+
+/**
+ * Lightweight liveness probe that reads the in-memory Go config endpoint
+ * (~5 ms) and avoids both macOS `networksetup` (`/api/status`) and macOS
+ * Keychain `security` CLI (`/api/cert/status`).
+ */
+export async function probeConfigReady(
+  controlPort: number,
+  timeoutMs = 1000,
+): Promise<FastProbeResult | null> {
+  try {
+    const resp = await fetch(`http://127.0.0.1:${controlPort}/api/config`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!resp.ok) return null
+    const body = (await resp.json()) as { ok?: unknown; config?: unknown }
+    if (
+      body &&
+      typeof body.config === 'object' &&
+      body.config !== null &&
+      !Array.isArray(body.config)
+    ) {
+      return { ok: true }
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -106,7 +135,7 @@ export interface FastProbeResult {
  */
 export async function probeCertStatus(
   controlPort: number,
-  timeoutMs = 400,
+  timeoutMs = 1000,
 ): Promise<FastProbeResult | null> {
   try {
     const resp = await fetch(`http://127.0.0.1:${controlPort}/api/cert/status`, {
@@ -114,7 +143,9 @@ export async function probeCertStatus(
     })
     if (!resp.ok) return null
     const body = (await resp.json()) as { ok?: unknown; sha256?: unknown }
-    if (body?.ok !== true || typeof body.sha256 !== 'string') return null
+    if (body?.ok === false || typeof body?.sha256 !== 'string' || !body.sha256.trim()) {
+      return null
+    }
     return { ok: true, sha256: body.sha256 }
   } catch {
     return null
@@ -127,7 +158,11 @@ export interface EngineManagerDeps {
   allocateFreePortFn?: typeof allocateFreePort
   loadCaFn?: typeof loadAndVerifyLocalCa
   isTcpPortOpenFn?: typeof isTcpPortOpen
+  /** Opt-in TCP check before the initial attach probe on port 8125. */
+  attachPortCheckFn?: typeof isTcpPortOpen
   readyTimeoutMs?: number
+  /** Grace window before falling back from fastProbeFn to /api/status while port is still closed. */
+  fastProbeFallbackDelayMs?: number
   /** Opt-in fast probe; when omitted the manager keeps the legacy probe only. */
   fastProbeFn?: typeof probeCertStatus
   /** Optional background status fetch used to fill in details the fast probe lacks. */
@@ -145,13 +180,17 @@ export class EngineManager {
   private readonly allocateFreePortFn: typeof allocateFreePort
   private readonly loadCaFn: typeof loadAndVerifyLocalCa
   private readonly isTcpPortOpenFn: typeof isTcpPortOpen
+  private readonly attachPortCheckFn?: typeof isTcpPortOpen
   private readonly readyTimeoutMs: number
+  private readonly fastProbeFallbackDelayMs: number
   private readonly fastProbeFn?: typeof probeCertStatus
   private readonly statusDetailFn?: typeof probeRunningEngine
   private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
   private startPromise: Promise<EngineInfo> | null = null
+  private bootstrapDispatchedPromise: Promise<void> | null = null
+  private resolveBootstrapDispatched: (() => void) | null = null
   private spawnedControlPort: number | null = null
   private stopping = false
   private unexpectedExitHandler:
@@ -173,7 +212,9 @@ export class EngineManager {
     this.allocateFreePortFn = options.deps?.allocateFreePortFn ?? allocateFreePort
     this.loadCaFn = options.deps?.loadCaFn ?? loadAndVerifyLocalCa
     this.isTcpPortOpenFn = options.deps?.isTcpPortOpenFn ?? isTcpPortOpen
+    this.attachPortCheckFn = options.deps?.attachPortCheckFn
     this.readyTimeoutMs = options.deps?.readyTimeoutMs ?? 12_000
+    this.fastProbeFallbackDelayMs = options.deps?.fastProbeFallbackDelayMs ?? 1_500
     this.fastProbeFn = options.deps?.fastProbeFn
     this.statusDetailFn = options.deps?.statusDetailFn
     this.diagnosticsSink = options.diagnosticsSink
@@ -248,13 +289,48 @@ export class EngineManager {
     }
   }
 
+  private markBootstrapDispatched(): void {
+    const resolve = this.resolveBootstrapDispatched
+    this.resolveBootstrapDispatched = null
+    resolve?.()
+  }
+
+  /**
+   * Waits briefly for the initial engine dispatch decision (either sidecar
+   * `spawn()` fired, an external control port was detected, or startup settled)
+   * so Go warm-up overlaps window creation without delaying attached mode.
+   */
+  async waitForBootstrapDispatch(timeoutMs = 150): Promise<void> {
+    const pending = this.bootstrapDispatchedPromise
+    if (!pending) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      await Promise.race([
+        pending,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs)
+          timer.unref?.()
+        }),
+      ])
+    } finally {
+      if (timer) {
+        clearTimeout(timer)
+      }
+    }
+  }
+
   /**
    * Memoized start so callers can await the same boot attempt from different
    * places (bootstrap, profile runtime) without spawning twice.
    */
   start(): Promise<EngineInfo> {
     if (!this.startPromise) {
+      this.bootstrapDispatchedPromise = new Promise<void>((resolve) => {
+        this.resolveBootstrapDispatched = resolve
+      })
       this.startPromise = this.startInternal().catch((err) => {
+        this.markBootstrapDispatched()
+        this.bootstrapDispatchedPromise = null
         // Allow an explicit retry after a failed attempt
         this.startPromise = null
         throw err
@@ -283,205 +359,227 @@ export class EngineManager {
     this.stopping = false
     this.cachedCaBundle = null
     this.caFetchInFlight = null
-    const engineBaseDir = path.join(this.userDataDir, 'engine')
-    const cfgPath = path.join(engineBaseDir, 'config.json')
+    try {
+      const engineBaseDir = path.join(this.userDataDir, 'engine')
+      const cfgPath = path.join(engineBaseDir, 'config.json')
 
-    // Probe running instance and read persisted engine config before any drive scan
-    const [running, existingCfg] = await Promise.all([
-      this.probeFn(8125),
-      this.readExistingConfig(cfgPath),
-    ])
+      // Probe running instance and read persisted engine config before any drive scan
+      let running: GoStatusSnippet | null
+      let existingCfg: Record<string, unknown>
+      if (this.attachPortCheckFn) {
+        const [controlPortOccupied, cfg] = await Promise.all([
+          this.attachPortCheckFn(8125),
+          this.readExistingConfig(cfgPath),
+        ])
+        existingCfg = cfg
+        if (controlPortOccupied) {
+          // Attached mode may call /api/status (slow networksetup on macOS),
+          // so unblock window creation before running the attach probe.
+          this.markBootstrapDispatched()
+          running = await this.probeFn(8125)
+        } else {
+          running = null
+        }
+      } else {
+        ;[running, existingCfg] = await Promise.all([
+          this.probeFn(8125),
+          this.readExistingConfig(cfgPath),
+        ])
+      }
 
-    // 1. Check if a standalone GBF-Accelerator instance is already running on 8125
-    if (running && typeof running.listen_port === 'number') {
-      const attachedCacheDir = running.cache?.cache_dir
+      // 1. Check if a standalone GBF-Accelerator instance is already running on 8125
+      if (running && typeof running.listen_port === 'number') {
+        const attachedCacheDir = running.cache?.cache_dir
+        const bootstrap = await discoverEngineBootstrapConfigAsync({
+          userDataDir: this.userDataDir,
+          resourcesPath: this.resourcesPath,
+          appRootDir: this.appRootDir,
+          skipHeuristicScan: Boolean(attachedCacheDir),
+        })
+        this.info = {
+          mode: 'attached',
+          proxyPort: running.listen_port,
+          controlPort: running.control_port ?? 8125,
+          binaryPath: bootstrap.binaryPath,
+          baseDir: engineBaseDir,
+          detectedCacheDir: attachedCacheDir ?? bootstrap.cacheDir,
+          cacheSource: 'attached-instance',
+          caFingerprint256: null,
+          error: null,
+        }
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'engine-ready',
+          data: {
+            mode: 'attached',
+            version: running.version ?? null,
+            proxyPort: running.listen_port,
+            controlPort: running.control_port ?? 8125,
+          },
+        })
+        return this.getInfo()
+      }
+
+      const persistedCacheDir =
+        typeof existingCfg.cache_dir === 'string' && existingCfg.cache_dir.trim().length > 0
+          ? existingCfg.cache_dir.trim()
+          : null
+
       const bootstrap = await discoverEngineBootstrapConfigAsync({
         userDataDir: this.userDataDir,
         resourcesPath: this.resourcesPath,
         appRootDir: this.appRootDir,
-        skipHeuristicScan: Boolean(attachedCacheDir),
+        skipHeuristicScan: Boolean(persistedCacheDir),
       })
-      this.info = {
-        mode: 'attached',
-        proxyPort: running.listen_port,
-        controlPort: running.control_port ?? 8125,
-        binaryPath: bootstrap.binaryPath,
-        baseDir: engineBaseDir,
-        detectedCacheDir: attachedCacheDir ?? bootstrap.cacheDir,
-        cacheSource: 'attached-instance',
-        caFingerprint256: null,
-        error: null,
-      }
+      const effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
+
       this.diagnosticsSink?.({
         category: 'engine',
-        event: 'engine-ready',
+        event: 'bootstrap-summary',
         data: {
-          mode: 'attached',
-          version: running.version ?? null,
-          proxyPort: running.listen_port,
-          controlPort: running.control_port ?? 8125,
+          binary: bootstrap.binaryPath ? path.basename(bootstrap.binaryPath) : null,
+          binaryExists: Boolean(bootstrap.binaryPath && fs.existsSync(bootstrap.binaryPath)),
+          baseDir: path.basename(engineBaseDir),
+          cacheDir: path.basename(effectiveCacheDir),
+          cacheSource: bootstrap.cacheSource,
+          persistedConfig: Boolean(persistedCacheDir),
+          attachedInstance: Boolean(running),
         },
       })
-      return this.getInfo()
-    }
 
-    const persistedCacheDir =
-      typeof existingCfg.cache_dir === 'string' && existingCfg.cache_dir.trim().length > 0
-        ? existingCfg.cache_dir.trim()
-        : null
+      // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
+      if (!bootstrap.binaryPath) {
+        this.info = {
+          ...this.info,
+          mode: 'unavailable',
+          detectedCacheDir: effectiveCacheDir,
+          cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
+          error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
+        }
+        return this.getInfo()
+      }
 
-    const bootstrap = await discoverEngineBootstrapConfigAsync({
-      userDataDir: this.userDataDir,
-      resourcesPath: this.resourcesPath,
-      appRootDir: this.appRootDir,
-      skipHeuristicScan: Boolean(persistedCacheDir),
-    })
-    const effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
-
-    this.diagnosticsSink?.({
-      category: 'engine',
-      event: 'bootstrap-summary',
-      data: {
-        binary: bootstrap.binaryPath ? path.basename(bootstrap.binaryPath) : null,
-        binaryExists: Boolean(bootstrap.binaryPath && fs.existsSync(bootstrap.binaryPath)),
-        baseDir: path.basename(engineBaseDir),
-        cacheDir: path.basename(effectiveCacheDir),
-        cacheSource: bootstrap.cacheSource,
-        persistedConfig: Boolean(persistedCacheDir),
-        attachedInstance: Boolean(running),
-      },
-    })
-
-    // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
-    if (!bootstrap.binaryPath) {
       this.info = {
         ...this.info,
         mode: 'unavailable',
+        binaryPath: bootstrap.binaryPath,
+        baseDir: engineBaseDir,
         detectedCacheDir: effectiveCacheDir,
         cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
-        error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
+        error: null,
       }
-      return this.getInfo()
-    }
 
-    this.info = {
-      ...this.info,
-      mode: 'unavailable',
-      binaryPath: bootstrap.binaryPath,
-      baseDir: engineBaseDir,
-      detectedCacheDir: effectiveCacheDir,
-      cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
-      error: null,
-    }
-
-    try {
-      const proxyPort = await this.allocateFreePortFn(8124)
-      const controlPort = await this.allocateFreePortFn(8125, proxyPort)
-      await Promise.all([
-        fs.promises.mkdir(engineBaseDir, { recursive: true }),
-        fs.promises.mkdir(effectiveCacheDir, { recursive: true }),
-      ])
-
-      // Seed initial settings on first launch, and ALWAYS disable system-global side effects
-      const mergedCfg: Record<string, unknown> = {
-        listen_host: '127.0.0.1',
-        allow_lan: false,
-        upstream_proxy: bootstrap.upstreamProxy,
-        direct_mode: bootstrap.directMode,
-        cache_dir: effectiveCacheDir,
-        enable_ram_cache: bootstrap.enableRamCache,
-        ram_cache_max_mb: bootstrap.ramCacheMaxMb,
-        enable_browser_cache: true,
-        enable_auto_repair: true,
-        enable_prefetch: bootstrap.enablePrefetch,
-        enable_ram_warmup: bootstrap.enableRamWarmup,
-        ram_warmup_max_items: bootstrap.ramWarmupMaxItems,
-        verify_upstream_tls: bootstrap.verifyUpstreamTls,
-        shimakaze_mode: bootstrap.shimakazeMode,
-        enable_api_telemetry: true,
-        ...existingCfg,
-        // Managed sidecar invariants
-        listen_port: proxyPort,
-        control_port: controlPort,
-        clean_zombies: false,
-        auto_system_proxy: false,
-        auto_start: false,
-      }
-      await writeJsonAtomic(cfgPath, mergedCfg)
-
-      this.diagnosticsSink?.({
-        category: 'engine',
-        event: 'config-written',
-        data: {
-          config: path.basename(cfgPath),
-          proxyPort,
-          controlPort,
-          cacheDir: path.basename(effectiveCacheDir),
-          hasUpstreamProxy: Boolean(mergedCfg.upstream_proxy),
-          cleanZombies: false,
-          autoSystemProxy: false,
-          autoStart: false,
-        },
-      })
-
-      let readyStatus: GoStatusSnippet
       try {
-        readyStatus = await this.spawnSidecarAndWait(
-          bootstrap.binaryPath,
-          engineBaseDir,
-          proxyPort,
-          controlPort,
-          true,
-        )
-      } catch (err) {
-        if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
-          console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
+        const proxyPort = await this.allocateFreePortFn(8124)
+        const controlPort = await this.allocateFreePortFn(8125, proxyPort)
+        await Promise.all([
+          fs.promises.mkdir(engineBaseDir, { recursive: true }),
+          fs.promises.mkdir(effectiveCacheDir, { recursive: true }),
+        ])
+
+        // Seed initial settings on first launch, and ALWAYS disable system-global side effects
+        const mergedCfg: Record<string, unknown> = {
+          listen_host: '127.0.0.1',
+          allow_lan: false,
+          upstream_proxy: bootstrap.upstreamProxy,
+          direct_mode: bootstrap.directMode,
+          cache_dir: effectiveCacheDir,
+          enable_ram_cache: bootstrap.enableRamCache,
+          ram_cache_max_mb: bootstrap.ramCacheMaxMb,
+          enable_browser_cache: true,
+          enable_auto_repair: true,
+          enable_prefetch: bootstrap.enablePrefetch,
+          enable_ram_warmup: bootstrap.enableRamWarmup,
+          ram_warmup_max_items: bootstrap.ramWarmupMaxItems,
+          verify_upstream_tls: bootstrap.verifyUpstreamTls,
+          shimakaze_mode: bootstrap.shimakazeMode,
+          enable_api_telemetry: true,
+          ...existingCfg,
+          // Managed sidecar invariants
+          listen_port: proxyPort,
+          control_port: controlPort,
+          clean_zombies: false,
+          auto_system_proxy: false,
+          auto_start: false,
+        }
+        await writeJsonAtomic(cfgPath, mergedCfg)
+
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'config-written',
+          data: {
+            config: path.basename(cfgPath),
+            proxyPort,
+            controlPort,
+            cacheDir: path.basename(effectiveCacheDir),
+            hasUpstreamProxy: Boolean(mergedCfg.upstream_proxy),
+            cleanZombies: false,
+            autoSystemProxy: false,
+            autoStart: false,
+          },
+        })
+
+        let readyStatus: GoStatusSnippet
+        try {
           readyStatus = await this.spawnSidecarAndWait(
             bootstrap.binaryPath,
             engineBaseDir,
             proxyPort,
             controlPort,
-            false,
+            true,
           )
-        } else {
-          throw err
+        } catch (err) {
+          if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
+            console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
+            readyStatus = await this.spawnSidecarAndWait(
+              bootstrap.binaryPath,
+              engineBaseDir,
+              proxyPort,
+              controlPort,
+              false,
+            )
+          } else {
+            throw err
+          }
         }
-      }
 
-      if (this.stopping) {
-        await this.stop()
-        throw new Error('Engine stopped during startup')
-      }
+        if (this.stopping) {
+          await this.stop()
+          throw new Error('Engine stopped during startup')
+        }
 
-      this.info = {
-        mode: 'spawned',
-        proxyPort,
-        controlPort,
-        binaryPath: bootstrap.binaryPath,
-        baseDir: engineBaseDir,
-        detectedCacheDir: readyStatus.cache?.cache_dir ?? effectiveCacheDir,
-        cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
-        caFingerprint256: null,
-        error: null,
-      }
-      this.diagnosticsSink?.({
-        category: 'engine',
-        event: 'engine-ready',
-        data: {
+        this.info = {
           mode: 'spawned',
-          version: readyStatus.version ?? null,
           proxyPort,
           controlPort,
-        },
-      })
-      return this.getInfo()
-    } catch (err) {
-      this.info = {
-        ...this.info,
-        mode: 'unavailable',
-        error: err instanceof Error ? err.message : String(err),
+          binaryPath: bootstrap.binaryPath,
+          baseDir: engineBaseDir,
+          detectedCacheDir: readyStatus.cache?.cache_dir ?? effectiveCacheDir,
+          cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
+          caFingerprint256: null,
+          error: null,
+        }
+        this.diagnosticsSink?.({
+          category: 'engine',
+          event: 'engine-ready',
+          data: {
+            mode: 'spawned',
+            version: readyStatus.version ?? null,
+            proxyPort,
+            controlPort,
+          },
+        })
+        return this.getInfo()
+      } catch (err) {
+        this.info = {
+          ...this.info,
+          mode: 'unavailable',
+          error: err instanceof Error ? err.message : String(err),
+        }
+        throw err
       }
-      throw err
+    } finally {
+      this.markBootstrapDispatched()
     }
   }
 
@@ -553,6 +651,7 @@ export class EngineManager {
       event: 'spawn-started',
       data: { pid: child.pid ?? null, useWatchStdin },
     })
+    this.markBootstrapDispatched()
 
     let stderrTail = ''
     let stdoutTail = ''
@@ -580,6 +679,8 @@ export class EngineManager {
       this.child = null
       this.spawnedControlPort = null
       this.startPromise = null
+      this.markBootstrapDispatched()
+      this.bootstrapDispatchedPromise = null
       this.info = {
         ...this.info,
         mode: 'unavailable',
@@ -607,6 +708,7 @@ export class EngineManager {
     let readyStatus: GoStatusSnippet | null = null
     let probeAttempts = 0
     let lastProbeError = ''
+    let openPortFastProbeMisses = 0
     while (Date.now() < deadline) {
       if (this.stopping) {
         await this.stop()
@@ -623,40 +725,54 @@ export class EngineManager {
         }
         throw new Error(msg)
       }
+      let shouldRunLegacyProbe = true
       if (this.fastProbeFn && portWasFreeBeforeSpawn) {
         const fast = await this.fastProbeFn(controlPort)
-        if (fast && (await this.isTcpPortOpenFn(proxyPort))) {
-          readyStatus = { engine: 'go', listen_port: proxyPort, control_port: controlPort }
-          this.diagnosticsSink?.({
-            category: 'engine',
-            event: 'ready-by-fast-probe',
-            data: { controlPort, proxyPort, elapsedMs: Date.now() - probeStartedAtMs },
-          })
-          if (this.statusDetailFn) {
-            // Off the critical path: fill in version/cache details that
-            // /api/cert/status does not expose.
-            void this.statusDetailFn(controlPort)
-              .then((detail) => {
-                if (!detail?.version) return
-                this.diagnosticsSink?.({
-                  category: 'engine',
-                  event: 'engine-version',
-                  data: { version: detail.version, source: 'fast-probe' },
+        if (fast) {
+          openPortFastProbeMisses = 0
+          if (await this.isTcpPortOpenFn(proxyPort)) {
+            readyStatus = { engine: 'go', listen_port: proxyPort, control_port: controlPort }
+            this.diagnosticsSink?.({
+              category: 'engine',
+              event: 'ready-by-fast-probe',
+              data: { controlPort, proxyPort, elapsedMs: Date.now() - probeStartedAtMs },
+            })
+            if (this.statusDetailFn) {
+              // Off the critical path: fill in version/cache details that
+              // the fast probe does not expose.
+              void this.statusDetailFn(controlPort)
+                .then((detail) => {
+                  if (!detail?.version) return
+                  this.diagnosticsSink?.({
+                    category: 'engine',
+                    event: 'engine-version',
+                    data: { version: detail.version, source: 'fast-probe' },
+                  })
                 })
-              })
-              .catch(() => {})
+                .catch(() => {})
+            }
+            break
           }
-          break
+          // Control plane answered the fast probe; wait for the proxy port instead of calling /api/status.
+          shouldRunLegacyProbe = false
+        } else {
+          const elapsedMs = Date.now() - probeStartedAtMs
+          const controlPortOpen = await this.isTcpPortOpenFn(controlPort)
+          openPortFastProbeMisses = controlPortOpen ? openPortFastProbeMisses + 1 : 0
+          shouldRunLegacyProbe =
+            openPortFastProbeMisses >= 2 || elapsedMs >= this.fastProbeFallbackDelayMs
         }
       }
-      probeAttempts += 1
-      try {
-        readyStatus = await this.probeFn(controlPort)
-      } catch (error) {
-        lastProbeError = error instanceof Error ? error.message : String(error)
-        readyStatus = null
+      if (shouldRunLegacyProbe) {
+        probeAttempts += 1
+        try {
+          readyStatus = await this.probeFn(controlPort)
+        } catch (error) {
+          lastProbeError = error instanceof Error ? error.message : String(error)
+          readyStatus = null
+        }
+        if (readyStatus) break
       }
-      if (readyStatus) break
       const waitMs = probeDelaysMs[Math.min(probeAttempt, probeDelaysMs.length - 1)]
       probeAttempt += 1
       await new Promise((r) => setTimeout(r, waitMs))
@@ -712,6 +828,8 @@ export class EngineManager {
     this.cachedCaBundle = null
     this.caFetchInFlight = null
     this.startPromise = null
+    this.markBootstrapDispatched()
+    this.bootstrapDispatchedPromise = null
     const quitControlPort = this.spawnedControlPort ?? this.info.controlPort
     this.spawnedControlPort = null
     if (!this.child) {

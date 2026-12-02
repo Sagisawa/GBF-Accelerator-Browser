@@ -1545,6 +1545,16 @@ export class IpcBridge {
     })
   }
 
+  /** Wakes the SSE reconnect backoff immediately once the engine finishes starting. */
+  wakeSseBridge(): void {
+    if (this.disposed) return
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer)
+      this.sseRetryTimer = null
+    }
+    this.sseRetryResolve?.()
+  }
+
   startSseBridge(): void {
     if (this.disposed || this.sseStarted) return
     this.sseStarted = true

@@ -26,7 +26,7 @@ import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
-import { EngineManager, probeCertStatus, probeRunningEngine } from './engineManager'
+import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { shouldQuitAfterWindowClose } from './lifecycle'
@@ -703,7 +703,11 @@ async function bootstrap(): Promise<void> {
     resourcesPath: process.resourcesPath,
     appRootDir,
     diagnosticsSink: diagnostics.getSink(),
-    deps: { fastProbeFn: probeCertStatus, statusDetailFn: probeRunningEngine },
+    deps: {
+      attachPortCheckFn: isTcpPortOpen,
+      fastProbeFn: probeConfigReady,
+      statusDetailFn: probeRunningEngine,
+    },
   })
   engineManager.setOnUnexpectedExit(() => {
     void recoverEngine('unexpected-exit')
@@ -776,7 +780,13 @@ async function bootstrap(): Promise<void> {
   })
   // Shell/window creation must not wait for the engine. The first managed-proxy
   // sync is chained here because syncIfNeeded() is a no-op until mode=spawned.
-  engineSessionReady = engineStartPromise.then(async () => {
+  engineSessionReady = engineStartPromise.then(async (info) => {
+    if (info.mode !== 'unavailable') {
+      void engineManager
+        ?.getOrLoadPinnedCa({ proxyPort: info.proxyPort, controlPort: info.controlPort })
+        .catch(() => {})
+      ipcBridge?.wakeSseBridge()
+    }
     await managedProxyManager?.syncIfNeeded({ force: true }).catch((err) => {
       console.warn('[ManagedProxy] Initial sync failed:', err)
     })
@@ -928,6 +938,7 @@ async function bootstrap(): Promise<void> {
   ipcBridge.registerHandlers()
   ipcBridge.startSseBridge()
 
+  await engineManager.waitForBootstrapDispatch(150)
   const defaultProfile = profileManager.getDefaultProfile()
   await launchProfileRuntime(defaultProfile.id)
   diagnostics.record({

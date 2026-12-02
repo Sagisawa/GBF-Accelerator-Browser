@@ -1,10 +1,16 @@
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EngineManager, isUnsupportedWatchStdinStderr } from '@main/engineManager'
+import {
+  EngineManager,
+  isUnsupportedWatchStdinStderr,
+  probeCertStatus,
+  probeConfigReady,
+} from '@main/engineManager'
 import type { DiagnosticsSink } from '@main/diagnostics'
 import type { DiagnosticsEntryInput } from '@shared/diagnostics'
 
@@ -583,5 +589,246 @@ describe('EngineManager', () => {
     await expect(startPromise).rejects.toThrow()
     expect(spawnSpy).not.toHaveBeenCalled()
     expect(manager.getInfo().mode).toBe('unavailable')
+  })
+
+  it('probeConfigReady validates /api/config and probeCertStatus accepts payloads without ok field', async () => {
+    let mode: 'valid' | 'not-found' | 'invalid-json' = 'valid'
+    const server = http.createServer((req, res) => {
+      if (req.url === '/api/config') {
+        if (mode === 'not-found') {
+          res.writeHead(404)
+          res.end()
+          return
+        }
+        if (mode === 'invalid-json') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end('{not-json')
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, config: { listen_port: 8124 } }))
+        return
+      }
+      if (req.url === '/api/cert/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ installed: false, sha256: 'AA:BB:CC' }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+
+    try {
+      await expect(probeConfigReady(port)).resolves.toEqual({ ok: true })
+      await expect(probeCertStatus(port)).resolves.toEqual({ ok: true, sha256: 'AA:BB:CC' })
+
+      mode = 'not-found'
+      await expect(probeConfigReady(port)).resolves.toBeNull()
+
+      mode = 'invalid-json'
+      await expect(probeConfigReady(port)).resolves.toBeNull()
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('stays on fastProbeFn while child is booting and never calls /api/status during startup', async () => {
+    const root = makeTempDir('gbf-em-fast-booting-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink = Object.assign((entry: DiagnosticsEntryInput) => events.push(entry), {
+      isEnabled: () => true,
+    })
+
+    let fastCalls = 0
+    const probeFn = vi.fn(async () => null)
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        attachPortCheckFn: async () => false,
+        probeFn,
+        isTcpPortOpenFn: async (port) => port === 8124 && fastCalls >= 3,
+        fastProbeFn: async () => {
+          fastCalls += 1
+          return fastCalls >= 3 ? { ok: true } : null
+        },
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(fastCalls).toBe(3)
+    expect(probeFn).not.toHaveBeenCalled()
+    expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(true)
+  })
+
+  it('falls back to probeFn immediately when controlPort is already open yet fastProbeFn returns null', async () => {
+    const root = makeTempDir('gbf-em-old-binary-fallback-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let spawned = false
+    const probeFn = vi.fn(async () =>
+      spawned ? { engine: 'go', listen_port: 8124, control_port: 8125, version: '2.6.0' } : null,
+    )
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn,
+        // Before spawn: 8125 is free. After spawn: 8125 is open (old binary listening without fast endpoint).
+        isTcpPortOpenFn: async (port) => spawned && port === 8125,
+        fastProbeFn: async () => null,
+        spawnFn: (() => {
+          spawned = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(probeFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('waitForBootstrapDispatch resolves on spawn before readiness probe and unblocks slow attached probe', async () => {
+    const root = makeTempDir('gbf-em-dispatch-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let releaseReadiness!: () => void
+    const probeAttachSkippedFn = vi.fn(async () => null)
+    const spawnedManager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        attachPortCheckFn: async () => false,
+        probeFn: probeAttachSkippedFn,
+        isTcpPortOpenFn: async (port) => port === 8124,
+        fastProbeFn: () =>
+          new Promise((resolve) => {
+            releaseReadiness = () => resolve({ ok: true })
+          }),
+        spawnFn: (() => new FakeChildProcess()) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const startPromise = spawnedManager.start()
+    await expect(spawnedManager.waitForBootstrapDispatch(1000)).resolves.toBeUndefined()
+    // attachPortCheckFn returned false, so initial attach probeFn was skipped and readiness is still pending
+    expect(probeAttachSkippedFn).not.toHaveBeenCalled()
+    releaseReadiness()
+    await expect(startPromise).resolves.toMatchObject({ mode: 'spawned' })
+
+    let releaseAttachedProbe!: () => void
+    const attachedManager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        attachPortCheckFn: async () => true,
+        probeFn: () =>
+          new Promise((resolve) => {
+            releaseAttachedProbe = () =>
+              resolve({ engine: 'go', listen_port: 8124, control_port: 8125 })
+          }),
+      },
+    })
+
+    const attachedStart = attachedManager.start()
+    await expect(attachedManager.waitForBootstrapDispatch(1000)).resolves.toBeUndefined()
+    releaseAttachedProbe()
+    await expect(attachedStart).resolves.toMatchObject({ mode: 'attached' })
+  })
+
+  it('reuses background CA pre-warm bundle for subsequent configureSession call', async () => {
+    const root = makeTempDir('gbf-em-ca-prewarm-')
+    const userDataDir = path.join(root, 'userdata')
+    const loadCaFn = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15))
+      return {
+        caCert: {} as never,
+        sha256: 'prewarmed-sha256',
+      }
+    })
+
+    const manager = new EngineManager({
+      userDataDir,
+      deps: { loadCaFn },
+    })
+
+    // Background pre-warm immediately after engine-ready, followed immediately by configureSession
+    const prewarm = manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 })
+    const configureCall = manager.getOrLoadPinnedCa({ proxyPort: 8124, controlPort: 8125 })
+
+    const [b1, b2] = await Promise.all([prewarm, configureCall])
+    expect(loadCaFn).toHaveBeenCalledTimes(1)
+    expect(b1).toBe(b2)
+    expect(b1.sha256).toBe('prewarmed-sha256')
+  })
+
+  it('tolerates a single fastProbeFn miss right as controlPort opens without calling /api/status', async () => {
+    const root = makeTempDir('gbf-em-fast-race-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink = Object.assign((entry: DiagnosticsEntryInput) => events.push(entry), {
+      isEnabled: () => true,
+    })
+
+    let spawned = false
+    let fastCalls = 0
+    const probeFn = vi.fn(async () => null)
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        attachPortCheckFn: async () => false,
+        probeFn,
+        isTcpPortOpenFn: async (port) => {
+          if (!spawned) return false
+          return port === 8125 || (port === 8124 && fastCalls >= 2)
+        },
+        fastProbeFn: async () => {
+          fastCalls += 1
+          return fastCalls >= 2 ? { ok: true } : null
+        },
+        spawnFn: (() => {
+          spawned = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(fastCalls).toBe(2)
+    expect(probeFn).not.toHaveBeenCalled()
+    expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(true)
   })
 })
