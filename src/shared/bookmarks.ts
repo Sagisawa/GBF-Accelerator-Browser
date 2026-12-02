@@ -520,6 +520,53 @@ export function sortBookmarkList(list: readonly BookmarkItem[]): BookmarkItem[] 
   })
 }
 
+/**
+ * Assigns a keymap to `targetIndex` and clears the same keymap from any other
+ * bookmark in the list so each shortcut maps to at most one bookmark.
+ */
+export function assignBookmarkKeymap(
+  list: readonly BookmarkItem[],
+  targetIndex: number,
+  keymap: string,
+): BookmarkItem[] {
+  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= list.length) {
+    return list.map((item) => ({ ...item }))
+  }
+  const cleaned = keymap.trim()
+  return list.map((item, idx) => {
+    if (idx === targetIndex) {
+      return { ...item, keymap: cleaned }
+    }
+    if (cleaned && item.keymap.trim() === cleaned) {
+      return { ...item, keymap: '' }
+    }
+    return { ...item }
+  })
+}
+
+/**
+ * Keeps the first occurrence of each non-empty keymap and clears subsequent
+ * duplicates (preserving `.find()` trigger precedence).
+ */
+export function deduplicateBookmarkKeymaps(
+  list: readonly BookmarkItem[],
+  warnings?: string[],
+): BookmarkItem[] {
+  const seen = new Set<string>()
+  return list.map((item) => {
+    const cleaned = item.keymap.trim()
+    if (!cleaned) {
+      return item.keymap === '' ? { ...item } : { ...item, keymap: '' }
+    }
+    if (seen.has(cleaned)) {
+      warnings?.push(`已清除书签「${item.name}」的重复快捷键「${cleaned}」`)
+      return { ...item, keymap: '' }
+    }
+    seen.add(cleaned)
+    return item.keymap === cleaned ? { ...item } : { ...item, keymap: cleaned }
+  })
+}
+
 export function sanitizeBookmarkItem(
   raw: unknown,
   warnings?: string[],
@@ -731,7 +778,7 @@ export function sanitizeBookmarkState(
   const finalList =
     rawList === null || (options?.fallbackToDefaultsOnEmpty && list.length === 0)
       ? getDefaultBookmarkList(options?.language ?? 'zh')
-      : sortBookmarkList(list)
+      : deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings)
 
   const config = sanitizeBookmarkConfig(src.config, options?.warnings)
 

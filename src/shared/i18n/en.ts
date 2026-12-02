@@ -556,6 +556,7 @@ export const en: TranslationSchema = {
     pressKeyPlaceholder: 'Press key or middle/side mouse...',
     clickToBindPlaceholder: 'Click & press key/mouse',
     clearKey: 'Clear',
+    keymapConflictTransfer: 'Currently bound to "{name}". Saving will move it here.',
     addBtn: 'Add',
     importBtn: 'Import',
     importTip: 'Import GBF-Bookmark-Config.json',

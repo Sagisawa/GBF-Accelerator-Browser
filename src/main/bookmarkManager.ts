@@ -1,6 +1,8 @@
 import path from 'node:path'
 import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type MouseInputEvent, type Rectangle } from 'electron'
 import {
+  assignBookmarkKeymap,
+  deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
   describeMouseButton,
@@ -193,7 +195,7 @@ export class BookmarkManager {
       if (next) sanitized.push(next)
     }
     this.state = {
-      list: sortBookmarkList(sanitized),
+      list: deduplicateBookmarkKeymaps(sortBookmarkList(sanitized)),
       config: { ...this.state.config },
     }
     for (const ctx of this.runtimes.values()) {
@@ -410,12 +412,7 @@ export class BookmarkManager {
     if (!keyText) return false
 
     if (this.state.config.hoverBindEnabled && ctx.hoveredBookmarkIndex !== null) {
-      const targetIndex = ctx.hoveredBookmarkIndex
-      const target = this.state.list[targetIndex]
-      if (target) {
-        this.state.list[targetIndex] = { ...target, keymap: keyText }
-        this.saveState()
-        this.broadcastState()
+      if (this.applyHoveredKeymap(ctx.hoveredBookmarkIndex, keyText)) {
         return true
       }
     }
@@ -435,6 +432,23 @@ export class BookmarkManager {
     return true
   }
 
+  private applyHoveredKeymap(targetIndex: number, keymap: string): boolean {
+    if (targetIndex < 0 || targetIndex >= this.state.list.length) {
+      return false
+    }
+    const nextList = assignBookmarkKeymap(this.state.list, targetIndex, keymap)
+    const changed = nextList.some((item, idx) => item.keymap !== this.state.list[idx]?.keymap)
+    if (changed) {
+      this.state = {
+        list: nextList,
+        config: { ...this.state.config },
+      }
+      this.saveState()
+      this.broadcastState()
+    }
+    return true
+  }
+
   bindHoveredKeymap(keymap: string, index: number | null, runtimeId?: string): boolean {
     if (!this.state.config.hoverBindEnabled) return false
     const cleaned = typeof keymap === 'string' ? keymap.trim() : ''
@@ -445,16 +459,10 @@ export class BookmarkManager {
 
     const targetIndex =
       index !== null && Number.isInteger(index) ? index : ctx.hoveredBookmarkIndex
-    if (targetIndex === null || targetIndex < 0 || targetIndex >= this.state.list.length) {
+    if (targetIndex === null) {
       return false
     }
-    const target = this.state.list[targetIndex]
-    if (!target) return false
-
-    this.state.list[targetIndex] = { ...target, keymap: cleaned }
-    this.saveState()
-    this.broadcastState()
-    return true
+    return this.applyHoveredKeymap(targetIndex, cleaned)
   }
 
   handleMouseKeymap(keyText: string, source: 'game' | 'shell', runtimeId?: string): boolean {

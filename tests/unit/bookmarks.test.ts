@@ -11,9 +11,11 @@ vi.mock('electron', () => ({
 
 import { BookmarkManager } from '../../src/main/bookmarkManager'
 import {
+  assignBookmarkKeymap,
   buildBookmarkConfigPatch,
   computeBookmarkEffectiveScale,
   computeBookmarkOverlayStripWidth,
+  deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   DEFAULT_BOOKMARK_LIST,
   describeKeyboardKey,
@@ -509,6 +511,105 @@ describe('bookmarks', () => {
     activeMainWin = destroyedWin
     manager.activateBookmarkByIndex(0, 'default')
     expect(destroyedWin.focus).not.toHaveBeenCalled()
+
+    manager.dispose()
+  })
+
+  it('transfers duplicate keymaps on hover-bind and deduplicates imported or saved lists', () => {
+    const warnings: string[] = []
+    const imported = sanitizeBookmarkState(
+      {
+        data: [
+          { name: '木桩', url: '#trial_battle', background: '#eee3c8', index: 10, parent: 0, keymap: 'A' },
+          { name: '通知设置', url: '#setting/battle', background: '#efb983', index: 9, parent: 0, keymap: 'A' },
+          { name: '首页', url: '#mypage', background: '#297fc8', index: 3, parent: 0, keymap: '' },
+        ],
+      },
+      { warnings },
+    )
+    // Sorted by index: 首页 (3), 通知设置 (9, keeps A), 木桩 (10, cleared)
+    expect(imported.list.map((b) => [b.name, b.keymap])).toEqual([
+      ['首页', ''],
+      ['通知设置', 'A'],
+      ['木桩', ''],
+    ])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('木桩')
+    expect(warnings[0]).toContain('A')
+
+    const reassigned = assignBookmarkKeymap(imported.list, 2, 'A')
+    expect(reassigned.map((b) => [b.name, b.keymap])).toEqual([
+      ['首页', ''],
+      ['通知设置', ''],
+      ['木桩', 'A'],
+    ])
+    expect(deduplicateBookmarkKeymaps(reassigned).map((b) => b.keymap)).toEqual(['', '', 'A'])
+
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-dedup-'))
+    tempDirs.push(userDataDir)
+
+    const navigated: string[] = []
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    // Default list has Z on #quest/assist; hover-binding Z onto index 0 transfers Z cleanly
+    const raidIdx = manager.getState().list.findIndex((item) => item.url === '#quest/assist')
+    expect(manager.getState().list[raidIdx].keymap).toBe('Z')
+
+    manager.setHoveredIndex(0)
+    expect(
+      manager.handleBeforeInputEvent(
+        {
+          type: 'keyDown',
+          key: 'z',
+          code: 'KeyZ',
+          isAutoRepeat: false,
+          isComposing: false,
+          shift: false,
+          control: false,
+          alt: false,
+          meta: false,
+          modifiers: [],
+          location: 0,
+        },
+        'game',
+      ),
+    ).toBe(true)
+
+    expect(manager.getState().list[0].keymap).toBe('Z')
+    expect(manager.getState().list[raidIdx].keymap).toBe('')
+
+    // Mouse hover-bind also transfers existing mouse keymap without duplicates
+    expect(manager.bindHoveredKeymap('鼠标中键', 0)).toBe(true)
+    expect(manager.bindHoveredKeymap('鼠标中键', 1)).toBe(true)
+    expect(manager.getState().list[0].keymap).toBe('')
+    expect(manager.getState().list[1].keymap).toBe('鼠标中键')
+
+    // Move cursor off the bookmark bar before triggering the mouse shortcut in game
+    manager.setHoveredIndex(null)
+    expect(manager.handleMouseKeymap('鼠标中键', 'game')).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#coopraid/offer/null/0/1'])
+
+    // setList deduplicates any duplicate keymaps passed in
+    const dupState = manager.setList([
+      { name: 'A1', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: 'Q' },
+      { name: 'A2', url: '#trial_battle', background: '#eee3c8', index: 2, parent: 0, keymap: 'Q' },
+    ])
+    expect(dupState.list.map((b) => b.keymap)).toEqual(['Q', ''])
 
     manager.dispose()
   })

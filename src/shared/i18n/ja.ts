@@ -556,6 +556,7 @@ export const ja: TranslationSchema = {
     pressKeyPlaceholder: 'キーまたはマウス中/側ボタンを押してください...',
     clickToBindPlaceholder: 'クリック後にキー/マウス入力',
     clearKey: '解除',
+    keymapConflictTransfer: '現在「{name}」に割り当て済みです。保存するとこの栞へ移動します。',
     addBtn: '追加',
     importBtn: 'インポート',
     importTip: 'GBF-Bookmark-Config.json を読み込み',

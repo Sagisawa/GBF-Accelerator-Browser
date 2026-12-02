@@ -553,6 +553,7 @@ export const zh = {
     pressKeyPlaceholder: '请按下键盘或鼠标中/侧键...',
     clickToBindPlaceholder: '点击后按键或鼠标中/侧键',
     clearKey: '清空',
+    keymapConflictTransfer: '该快捷键当前绑定给「{name}」，保存后将自动转移至此书签',
     addBtn: '添加',
     importBtn: '导入',
     importTip: '导入 GBF-Bookmark-Config.json',

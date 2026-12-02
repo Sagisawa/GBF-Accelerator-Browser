@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  assignBookmarkKeymap,
   BOOKMARK_PRESET_COLORS,
   describeKeyboardKey,
   describeMouseButton,
@@ -117,6 +118,16 @@ const draft = reactive({
 })
 
 const draftUrlValid = computed(() => Boolean(sanitizeBookmarkUrl(draft.url)))
+
+const conflictingBookmark = computed(() => {
+  const cleaned = draft.keymap.trim()
+  if (!cleaned) return null
+  return (
+    bookmarks.value.find(
+      (item, idx) => idx !== editingListIndex.value && item.keymap.trim() === cleaned,
+    ) ?? null
+  )
+})
 
 function pickRandomColor(): string {
   return BOOKMARK_PRESET_COLORS[Math.floor(Math.random() * BOOKMARK_PRESET_COLORS.length)]
@@ -243,11 +254,17 @@ async function saveDraft(): Promise<void> {
     keymap: draft.keymap.trim(),
   }
 
-  const nextList = bookmarks.value.map((item) => ({ ...item }))
+  let nextList = bookmarks.value.map((item) => ({ ...item }))
+  let targetIndex = -1
   if (editorMode.value === 'add') {
     nextList.push(nextItem)
+    targetIndex = nextList.length - 1
   } else if (editingListIndex.value >= 0 && editingListIndex.value < nextList.length) {
     nextList[editingListIndex.value] = nextItem
+    targetIndex = editingListIndex.value
+  }
+  if (targetIndex >= 0 && nextItem.keymap) {
+    nextList = assignBookmarkKeymap(nextList, targetIndex, nextItem.keymap)
   }
 
   await store.setBookmarkList(nextList)
@@ -498,6 +515,12 @@ onBeforeUnmount(() => {
             t('bookmarks.clearKey')
           }}</UiButton>
         </UiCompoundField>
+        <p
+          v-if="conflictingBookmark"
+          class="col-start-2 text-[11px] text-sys-amber leading-snug"
+        >
+          {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
+        </p>
       </div>
 
       <div class="flex justify-end gap-2 pt-2 hairline-t">
