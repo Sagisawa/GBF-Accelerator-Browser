@@ -12,7 +12,7 @@ import {
 } from 'lucide-vue-next'
 import { GAME_ENTRY_ORIGINS, type AppLanguage, type GameEntryId } from '@shared/types'
 import { useI18n } from '../i18n'
-import { useShellStore } from '../stores/shellStore'
+import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
 import TarouDogIcon from './ui/TarouDogIcon.vue'
 import UiBadge from './ui/UiBadge.vue'
 import BrandLogo from './ui/BrandLogo.vue'
@@ -35,9 +35,9 @@ const isManagedEngine = computed(() => store.managedProxyState.supported)
 
 const proxyModeOptions = computed(() => {
   const base = [
-    { value: 'auto', label: t('onboarding.proxyAuto') },
-    { value: 'direct', label: t('onboarding.proxyDirect') },
     { value: 'custom', label: t('onboarding.proxyCustom') },
+    { value: 'direct', label: t('onboarding.proxyDirect') },
+    { value: 'auto', label: t('onboarding.proxyAuto') },
   ]
   if (isManagedEngine.value) {
     return [{ value: 'system', label: t('onboarding.proxySystem') }, ...base]
@@ -50,6 +50,9 @@ const customProxy = ref('')
 const selectedGameEntry = ref<GameEntryId>(store.appSettings.gameEntry)
 const finishing = ref(false)
 const refreshingSystemProxy = ref(false)
+const detectingUpstream = ref(false)
+const detectedProxies = ref<UpstreamCandidate[]>([])
+const detectProxyNote = ref<string | null>(null)
 const proxyFeedback = ref<string | null>(null)
 
 const gameEntryOptions = computed<
@@ -159,6 +162,40 @@ async function refreshSystemProxyInOnboarding(): Promise<void> {
   } finally {
     refreshingSystemProxy.value = false
   }
+}
+
+async function detectUpstreamInOnboarding(): Promise<void> {
+  if (!isEngineConnected.value || detectingUpstream.value) return
+  detectingUpstream.value = true
+  detectProxyNote.value = null
+  proxyFeedback.value = null
+  try {
+    const res = await store.detectUpstreamProxies()
+    detectedProxies.value = res.candidates
+    if (!res.ok) {
+      detectProxyNote.value = res.error ?? t('accelerator.detectProxyFailed')
+      return
+    }
+    if (res.found && res.primary) {
+      if (!customProxy.value.trim()) {
+        customProxy.value = res.primary
+      }
+    } else {
+      detectProxyNote.value = t('accelerator.detectProxyNone')
+    }
+  } finally {
+    detectingUpstream.value = false
+  }
+}
+
+function selectUpstreamCandidate(url: string): void {
+  customProxy.value = url
+  proxyFeedback.value = null
+}
+
+function onSelectProxyMode(nextMode: string): void {
+  proxyMode.value = nextMode as ProxyModeChoice
+  proxyFeedback.value = null
 }
 
 async function saveProxySettingsIfNeeded(): Promise<boolean> {
@@ -391,7 +428,7 @@ async function skipOnboardingOnly(): Promise<void> {
           <UiSegmentedControl
             :model-value="proxyMode"
             :options="proxyModeOptions"
-            @update:model-value="proxyMode = $event as ProxyModeChoice"
+            @update:model-value="onSelectProxyMode"
           />
           <UiInsetPanel
             v-if="proxyMode === 'system' && isManagedEngine"
@@ -413,13 +450,51 @@ async function skipOnboardingOnly(): Promise<void> {
               {{ t('onboarding.refreshSystemProxy') }}
             </UiButton>
           </UiInsetPanel>
-          <input
-            v-if="proxyMode === 'custom'"
-            v-model="customProxy"
-            type="text"
-            :placeholder="t('onboarding.proxyPlaceholder')"
-            class="ui-input rounded-xl px-3 py-2 font-mono text-[12px]"
-          />
+          <div v-if="proxyMode === 'custom'" class="flex flex-col gap-2">
+            <div class="flex items-center gap-2">
+              <input
+                v-model="customProxy"
+                type="text"
+                :placeholder="t('onboarding.proxyPlaceholder')"
+                class="ui-input flex-1 min-w-0 rounded-xl px-3 py-2 font-mono text-[12px]"
+                @input="proxyFeedback = null"
+              />
+              <UiButton
+                variant="desktop"
+                size="sm"
+                class="shrink-0 py-2"
+                :disabled="!isEngineConnected"
+                :loading="detectingUpstream"
+                @click="detectUpstreamInOnboarding"
+              >
+                <template #icon><Search class="w-3.5 h-3.5" /></template>
+                {{ t('accelerator.detectProxy') }}
+              </UiButton>
+            </div>
+            <div v-if="detectedProxies.length > 0" class="flex flex-wrap gap-1.5">
+              <button
+                v-for="cand in detectedProxies"
+                :key="cand.url"
+                type="button"
+                class="px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors cursor-pointer"
+                :class="
+                  customProxy.trim() === cand.url
+                    ? 'border-sky-500/60 bg-sky-500/15 text-sys-blue'
+                    : 'border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary'
+                "
+                :title="cand.url"
+                @click="selectUpstreamCandidate(cand.url)"
+              >
+                {{ cand.name ? `${cand.name}: ${cand.url}` : cand.url }}
+              </button>
+            </div>
+            <div
+              v-else-if="detectProxyNote"
+              class="text-[12px] text-label-tertiary leading-relaxed"
+            >
+              {{ detectProxyNote }}
+            </div>
+          </div>
           <UiInsetPanel v-if="proxyFeedback" tone="rose" class="text-[12px]">
             {{ proxyFeedback }}
           </UiInsetPanel>
