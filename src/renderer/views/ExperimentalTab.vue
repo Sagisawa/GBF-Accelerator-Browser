@@ -5,6 +5,7 @@ import {
   getGameEntryUrl,
   type AppLanguage,
   type AppTheme,
+  type GameEntryId,
   type HomePageMode,
 } from '@shared/types'
 import { useI18n } from '../i18n'
@@ -46,6 +47,11 @@ const homeCustomPlaceholder = computed(() =>
 const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>(() => [
   { value: 'dark', label: t('settings.appearance.themeDark') },
   { value: 'light', label: t('settings.appearance.themeLight') },
+])
+
+const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
+  { value: 'web', label: t('settings.window.gameEntryShortWeb') },
+  { value: 'steam', label: t('settings.window.gameEntryShortSteam') },
 ])
 
 const pendingAnimRiskConfirm = ref(false)
@@ -125,6 +131,19 @@ function cancelEnableSkipRaidAnim(): void {
             :model-value="store.appSettings.language"
             :options="LANGUAGE_OPTIONS"
             @update:model-value="store.setLanguage($event as AppLanguage)"
+          />
+        </div>
+        <div
+          class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          :title="t('settings.window.gameEntryHint')"
+        >
+          <span class="text-label-secondary shrink-0">{{ t('settings.window.gameEntry') }}</span>
+          <UiSegmentedControl
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="store.appSettings.gameEntry"
+            :options="gameEntryOptions"
+            @update:model-value="store.setGameEntry($event as GameEntryId)"
           />
         </div>
         <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">

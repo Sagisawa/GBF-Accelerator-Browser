@@ -4,9 +4,7 @@ import { Keyboard, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
-  type GameEntryId,
   type ToolPanelAttachmentMode,
-  type WindowDockSide,
 } from '@shared/types'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -22,22 +20,11 @@ import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
-const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
-  { value: 'none', label: t('settings.window.dockFree') },
-  { value: 'left', label: t('settings.window.dockLeft') },
-  { value: 'right', label: t('settings.window.dockRight') },
-])
-
 const toolPanelAttachmentOptions = computed<
   ReadonlyArray<{ value: ToolPanelAttachmentMode; label: string }>
 >(() => [
   { value: 'detached', label: t('settings.window.attachmentDetached') },
   { value: 'inline', label: t('settings.window.attachmentInline') },
-])
-
-const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
-  { value: 'web', label: t('settings.window.gameEntryShortWeb') },
-  { value: 'steam', label: t('settings.window.gameEntryShortSteam') },
 ])
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
@@ -150,7 +137,7 @@ function applyBossKeyPreset(acc: string): void {
       <template #icon><Monitor class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-3 text-[12px]">
+    <div class="flex flex-col gap-2.5 text-[12px]">
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <span class="text-label-secondary font-medium tnum">{{
           t('settings.window.gameZoom', { percent: zoomPercent })
@@ -181,132 +168,73 @@ function applyBossKeyPreset(acc: string): void {
         </div>
       </div>
 
-      <UiSettingRow
-        :label="t('settings.window.alwaysOnTop')"
-        :model-value="store.layout.alwaysOnTop"
-        @update:model-value="store.toggleAlwaysOnTop()"
-      >
-        <template #meta><Pin class="w-3.5 h-3.5 text-sys-blue" /></template>
-      </UiSettingRow>
+      <div class="flex flex-col">
+        <UiSettingRow
+          :label="t('settings.window.autoFitZoom')"
+          :title="t('settings.window.autoFitZoomHint')"
+          :model-value="store.appSettings.autoFitZoomForHeight"
+          @update:model-value="store.setAutoFitZoomForHeight($event)"
+        />
 
-      <UiSettingRow
-        :label="t('settings.window.keepRunningInBackground')"
-        :description="t('settings.window.keepRunningInBackgroundHint')"
-        :model-value="store.appSettings.keepRunningInBackground"
-        @update:model-value="store.setKeepRunningInBackground($event)"
-      />
+        <UiSettingRow
+          :label="t('settings.window.alwaysOnTop')"
+          :model-value="store.layout.alwaysOnTop"
+          @update:model-value="store.toggleAlwaysOnTop()"
+        >
+          <template #meta><Pin class="w-3.5 h-3.5 text-sys-blue" /></template>
+        </UiSettingRow>
 
-      <UiSettingRow
-        :label="t('settings.window.overlayPersistentWhenUnfocused')"
-        :description="t('settings.window.overlayPersistentWhenUnfocusedHint')"
-        :model-value="store.appSettings.overlayPersistentWhenUnfocused"
-        @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
-      />
+        <UiSettingRow
+          :label="t('settings.window.keepRunningInBackground')"
+          :title="t('settings.window.keepRunningInBackgroundHint')"
+          :model-value="store.appSettings.keepRunningInBackground"
+          @update:model-value="store.setKeepRunningInBackground($event)"
+        />
 
-      <UiSettingRow
-        :label="t('settings.window.autoFitZoom')"
-        :description="t('settings.window.autoFitZoomHint')"
-        :model-value="store.appSettings.autoFitZoomForHeight"
-        @update:model-value="store.setAutoFitZoomForHeight($event)"
-      />
+        <UiSettingRow
+          :label="t('settings.window.overlayPersistentWhenUnfocused')"
+          :title="t('settings.window.overlayPersistentWhenUnfocusedHint')"
+          :model-value="store.appSettings.overlayPersistentWhenUnfocused"
+          @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
+        />
 
-      <UiSettingRow
-        :label="t('settings.window.immersiveModeLabel')"
-        :description="t('settings.window.immersiveModeHint')"
-        :model-value="Boolean(store.layout.immersiveMode)"
-        @update:model-value="store.toggleImmersiveMode()"
-      />
-
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5">
-        <span class="text-label-secondary font-medium shrink-0">{{
-          t('settings.window.workspacePresetsLabel')
-        }}</span>
-        <div class="flex flex-wrap items-center gap-1 ml-auto">
-          <UiButton size="xs" variant="desktop" @click="store.applyWorkspacePreset('standard')">
-            {{ t('settings.window.presetStandard') }}
-          </UiButton>
-          <UiButton size="xs" variant="desktop" @click="store.applyWorkspacePreset('dualBox')">
-            {{ t('settings.window.presetDualBox') }}
-          </UiButton>
-          <UiButton size="xs" variant="desktop" @click="store.applyWorkspacePreset('mainPlusTarou')">
-            {{ t('settings.window.presetMainPlusTarou') }}
-          </UiButton>
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-1.5 pt-0.5">
-        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-label-secondary font-medium shrink-0">{{
-            t('settings.window.toolPanelAttachment')
-          }}</span>
-          <UiSegmentedControl
-            class="max-w-full ml-auto"
-            size="xs"
-            :model-value="store.appSettings.toolPanelAttachment"
-            :options="toolPanelAttachmentOptions"
-            @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
-          />
-        </div>
-        <p class="text-[11px] text-label-tertiary leading-snug">
-          {{ t('settings.window.attachmentHint') }}
-        </p>
+        <UiSettingRow
+          :label="t('settings.window.immersiveModeLabel')"
+          :title="t('settings.window.immersiveModeHint')"
+          :model-value="Boolean(store.layout.immersiveMode)"
+          @update:model-value="store.toggleImmersiveMode()"
+        />
       </div>
 
       <div
-        v-if="store.appSettings.toolPanelAttachment !== 'inline'"
-        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5"
+        class="hairline-t pt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+        :title="t('settings.window.attachmentHint')"
       >
         <span class="text-label-secondary font-medium shrink-0">{{
-          t('settings.window.toolPanelDock')
+          t('settings.window.toolPanelAttachment')
         }}</span>
         <UiSegmentedControl
           class="max-w-full ml-auto"
           size="xs"
-          :model-value="store.dockState.toolPanelMode"
-          :options="dockSideOptions"
-          @update:model-value="store.setToolPanelDockMode($event as WindowDockSide)"
+          :model-value="store.appSettings.toolPanelAttachment"
+          :options="toolPanelAttachmentOptions"
+          @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
         />
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5">
+      <div class="flex items-center justify-between gap-2 pt-0.5">
         <span class="text-label-secondary font-medium shrink-0">{{
-          t('settings.window.companionDock')
+          t('settings.window.companionWindows')
         }}</span>
-        <div class="flex flex-wrap items-center gap-1.5 ml-auto max-w-full">
-          <UiSegmentedControl
-            class="max-w-full"
-            size="xs"
-            :model-value="store.dockState.companionMode"
-            :options="dockSideOptions"
-            @update:model-value="store.setCompanionDockMode($event as WindowDockSide)"
-          />
-          <UiButton
-            size="xs"
-            variant="desktop"
-            :title="t('settings.window.closeAllCompanionsTip')"
-            @click="store.closeAllCompanions()"
-          >
-            {{ t('settings.window.closeAllCompanions') }}
-          </UiButton>
-        </div>
-      </div>
-
-      <div class="hairline-t pt-2.5 flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-label-secondary font-medium shrink-0">{{
-            t('settings.window.gameEntry')
-          }}</span>
-          <UiSegmentedControl
-            class="max-w-full ml-auto"
-            size="xs"
-            :model-value="store.appSettings.gameEntry"
-            :options="gameEntryOptions"
-            @update:model-value="store.setGameEntry($event as GameEntryId)"
-          />
-        </div>
-        <p class="text-[11px] text-label-tertiary leading-snug">
-          {{ t('settings.window.gameEntryHint') }}
-        </p>
+        <UiButton
+          size="xs"
+          variant="desktop"
+          class="ml-auto"
+          :title="t('settings.window.closeAllCompanionsTip')"
+          @click="store.closeAllCompanions()"
+        >
+          {{ t('settings.window.closeAllCompanions') }}
+        </UiButton>
       </div>
     </div>
   </UiCard>

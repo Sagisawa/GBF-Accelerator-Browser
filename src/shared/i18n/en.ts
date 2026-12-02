@@ -126,6 +126,7 @@ export const en: TranslationSchema = {
       attachmentHint: 'Detached opens a separate dockable window; Inline attaches the tool panel directly inside the right side of the main window.',
       toolPanelDock: 'Tool Panel Default Dock',
       companionDock: 'Companion Window Dock',
+      companionWindows: 'Companion Windows',
       dockFree: 'Free',
       dockLeft: 'Dock Left',
       dockRight: 'Dock Right',

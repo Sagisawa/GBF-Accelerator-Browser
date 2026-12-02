@@ -124,6 +124,7 @@ export const zh = {
       attachmentHint: '独立窗口支持自由拖动与边缘吸附；主窗连体会在主窗口右侧一体展开（同原版布局）。',
       toolPanelDock: '功能面板默认吸附',
       companionDock: '伴随窗默认吸附',
+      companionWindows: '伴随窗',
       dockFree: '自由',
       dockLeft: '吸左',
       dockRight: '吸右',

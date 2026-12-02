@@ -126,6 +126,7 @@ export const ja: TranslationSchema = {
       attachmentHint: '独立ウィンドウは自由に移動・画面端へスナップできます；本体一体型はメインウィンドウ右側に直接連結表示します。',
       toolPanelDock: '機能パネルの既定ドック',
       companionDock: 'コンパニオン窓の既定ドック',
+      companionWindows: 'コンパニオン窓',
       dockFree: '自由',
       dockLeft: '左吸着',
       dockRight: '右吸着',
