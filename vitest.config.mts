@@ -1,7 +1,9 @@
 import { resolve } from 'node:path'
-import { defineConfig } from 'vitest/config'
+import { defineConfig, type ViteUserConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
+  plugins: [vue()] as unknown as NonNullable<ViteUserConfig['plugins']>,
   resolve: {
     alias: {
       '@shared': resolve(__dirname, 'src/shared'),

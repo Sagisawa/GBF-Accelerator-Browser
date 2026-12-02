@@ -176,7 +176,7 @@ function openDownloadsMenu(event: MouseEvent): void {
       <button
         v-if="store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer max-[340px]:hidden"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
