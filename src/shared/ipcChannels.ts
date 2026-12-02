@@ -108,12 +108,14 @@ export const IPC_CHANNELS = {
   TAROU_OPEN_VIEW: 'tarou:openView',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
   TAROU_NOTIFICATION: 'tarou:notification',
-  TAROU_NOTIFICATION_GET_SNAPSHOT: 'tarouNotification:getSnapshot',
-  TAROU_NOTIFICATION_SNAPSHOT: 'tarouNotification:snapshot',
-  TAROU_NOTIFICATION_DISMISS: 'tarouNotification:dismiss',
-  TAROU_NOTIFICATION_CLICK: 'tarouNotification:click',
-  TAROU_NOTIFICATION_SET_HOVER: 'tarouNotification:setHover',
-  TAROU_NOTIFICATION_SET_INTERACTIVE: 'tarouNotification:setInteractive',
+
+  // Extension Desktop Notification Overlay
+  EXTENSION_NOTIFICATION_GET_SNAPSHOT: 'extensionNotification:getSnapshot',
+  EXTENSION_NOTIFICATION_SNAPSHOT: 'extensionNotification:snapshot',
+  EXTENSION_NOTIFICATION_DISMISS: 'extensionNotification:dismiss',
+  EXTENSION_NOTIFICATION_CLICK: 'extensionNotification:click',
+  EXTENSION_NOTIFICATION_SET_HOVER: 'extensionNotification:setHover',
+  EXTENSION_NOTIFICATION_SET_INTERACTIVE: 'extensionNotification:setInteractive',
 
   // Experimental Local Userscript Host (Opt-in, Default Disabled)
   USERSCRIPTS_GET_STATUS: 'userscripts:getStatus',

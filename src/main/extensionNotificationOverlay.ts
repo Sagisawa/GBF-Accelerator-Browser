@@ -1,26 +1,26 @@
 import { screen, type BaseWindow, type Rectangle, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
-  TAROU_NOTIFICATION_DURATION_MS,
-  TAROU_NOTIFICATION_MARGIN_X,
-  TAROU_NOTIFICATION_MARGIN_Y,
-  TAROU_NOTIFICATION_MAX_ITEMS,
-  TAROU_NOTIFICATION_RESUME_MS,
-  TAROU_NOTIFICATION_WINDOW_WIDTH,
-  type TarouNotificationItem,
-  type TarouNotificationOverlaySnapshot,
-} from '@shared/tarouNotification'
+  EXTENSION_NOTIFICATION_DURATION_MS,
+  EXTENSION_NOTIFICATION_MARGIN_X,
+  EXTENSION_NOTIFICATION_MARGIN_Y,
+  EXTENSION_NOTIFICATION_MAX_ITEMS,
+  EXTENSION_NOTIFICATION_RESUME_MS,
+  EXTENSION_NOTIFICATION_WINDOW_WIDTH,
+  type ExtensionNotificationItem,
+  type ExtensionNotificationOverlaySnapshot,
+} from '@shared/extensionNotification'
 import type { AppLanguage, AppTheme } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 interface ActiveNotificationEntry {
-  item: TarouNotificationItem
+  item: ExtensionNotificationItem
   timer: NodeJS.Timeout | null
 }
 
 const ESTIMATED_CARD_HEIGHT = 136
 
-export class TarouNotificationOverlay {
+export class ExtensionNotificationOverlay {
   private readonly getAnchorWindow: () => BaseWindow | null
   private readonly onFocusProfile?: (profileId: string) => void
   private readonly host: TransparentOverlayWindow
@@ -47,8 +47,8 @@ export class TarouNotificationOverlay {
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
-      preloadFile: 'tarouNotificationPreload.js',
-      htmlFile: 'tarouNotification.html',
+      preloadFile: 'extensionNotificationPreload.js',
+      htmlFile: 'extensionNotification.html',
       forwardMouseEvents: true,
       alwaysOnTop: true,
       alwaysOnTopLevel: 'pop-up-menu',
@@ -100,7 +100,7 @@ export class TarouNotificationOverlay {
     if (prevHover) {
       const prevEntry = this.entries.find((e) => e.item.id === prevHover)
       if (prevEntry && !prevEntry.timer) {
-        this.scheduleDismiss(prevEntry, TAROU_NOTIFICATION_RESUME_MS)
+        this.scheduleDismiss(prevEntry, EXTENSION_NOTIFICATION_RESUME_MS)
       }
     }
     if (nextHover) {
@@ -112,7 +112,7 @@ export class TarouNotificationOverlay {
     }
   }
 
-  getSnapshot(): TarouNotificationOverlaySnapshot {
+  getSnapshot(): ExtensionNotificationOverlaySnapshot {
     return {
       items: this.entries.map((entry) => ({ ...entry.item })),
       theme: this.theme,
@@ -120,7 +120,7 @@ export class TarouNotificationOverlay {
     }
   }
 
-  push(item: TarouNotificationItem): void {
+  push(item: ExtensionNotificationItem): void {
     if (this.disposed || this.bossKeyHidden) return
 
     this.host.init()
@@ -134,10 +134,10 @@ export class TarouNotificationOverlay {
       }
       existing.item = { ...item }
       if (this.hoveredId !== existing.item.id) {
-        this.scheduleDismiss(existing, TAROU_NOTIFICATION_DURATION_MS)
+        this.scheduleDismiss(existing, EXTENSION_NOTIFICATION_DURATION_MS)
       }
     } else {
-      while (this.entries.length >= TAROU_NOTIFICATION_MAX_ITEMS) {
+      while (this.entries.length >= EXTENSION_NOTIFICATION_MAX_ITEMS) {
         const evicted = this.entries.shift()
         if (evicted?.timer) {
           clearTimeout(evicted.timer)
@@ -148,7 +148,7 @@ export class TarouNotificationOverlay {
         timer: null,
       }
       this.entries.push(entry)
-      this.scheduleDismiss(entry, TAROU_NOTIFICATION_DURATION_MS)
+      this.scheduleDismiss(entry, EXTENSION_NOTIFICATION_DURATION_MS)
     }
 
     this.syncBoundsAndShow()
@@ -236,13 +236,13 @@ export class TarouNotificationOverlay {
     }
 
     const workArea = this.resolveTargetWorkArea()
-    const width = Math.min(TAROU_NOTIFICATION_WINDOW_WIDTH, Math.max(240, workArea.width))
+    const width = Math.min(EXTENSION_NOTIFICATION_WINDOW_WIDTH, Math.max(240, workArea.width))
     const neededHeight = Math.min(
-      Math.max(160, workArea.height - TAROU_NOTIFICATION_MARGIN_Y),
-      this.entries.length * ESTIMATED_CARD_HEIGHT + TAROU_NOTIFICATION_MARGIN_Y * 2,
+      Math.max(160, workArea.height - EXTENSION_NOTIFICATION_MARGIN_Y),
+      this.entries.length * ESTIMATED_CARD_HEIGHT + EXTENSION_NOTIFICATION_MARGIN_Y * 2,
     )
-    const x = Math.round(workArea.x + workArea.width - width - TAROU_NOTIFICATION_MARGIN_X + 12)
-    const y = Math.round(workArea.y + workArea.height - neededHeight - TAROU_NOTIFICATION_MARGIN_Y + 12)
+    const x = Math.round(workArea.x + workArea.width - width - EXTENSION_NOTIFICATION_MARGIN_X + 12)
+    const y = Math.round(workArea.y + workArea.height - neededHeight - EXTENSION_NOTIFICATION_MARGIN_Y + 12)
     const targetBounds: Rectangle = { x, y, width, height: Math.round(neededHeight) }
 
     this.host.setBoundsIfChanged(targetBounds)
@@ -261,6 +261,6 @@ export class TarouNotificationOverlay {
 
   private pushSnapshot(): void {
     if (!this.host.isReady()) return
-    this.host.send(IPC_CHANNELS.TAROU_NOTIFICATION_SNAPSHOT, this.getSnapshot())
+    this.host.send(IPC_CHANNELS.EXTENSION_NOTIFICATION_SNAPSHOT, this.getSnapshot())
   }
 }

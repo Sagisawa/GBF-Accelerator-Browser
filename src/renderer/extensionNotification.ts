@@ -1,14 +1,14 @@
 import type {
-  TarouNotificationItem,
-  TarouNotificationOverlaySnapshot,
-} from '@shared/tarouNotification'
+  ExtensionNotificationItem,
+  ExtensionNotificationOverlaySnapshot,
+} from '@shared/extensionNotification'
 import type { AppLanguage } from '@shared/types'
 
 declare global {
   interface Window {
-    tarouNotificationOverlay?: {
-      getSnapshot(): Promise<TarouNotificationOverlaySnapshot | null>
-      onSnapshot(cb: (snapshot: TarouNotificationOverlaySnapshot) => void): () => void
+    extensionNotificationOverlay?: {
+      getSnapshot(): Promise<ExtensionNotificationOverlaySnapshot | null>
+      onSnapshot(cb: (snapshot: ExtensionNotificationOverlaySnapshot) => void): () => void
       dismiss(id: string): void
       click(id: string): void
       setHover(id: string | null): void
@@ -57,13 +57,13 @@ function formatJustNowLabel(language: AppLanguage): string {
 function setInteractiveSafe(interactive: boolean): void {
   if (lastInteractive === interactive) return
   lastInteractive = interactive
-  window.tarouNotificationOverlay?.setInteractive(interactive)
+  window.extensionNotificationOverlay?.setInteractive(interactive)
 }
 
 function setHoveredSafe(id: string | null): void {
   if (hoveredId === id) return
   hoveredId = id
-  window.tarouNotificationOverlay?.setHover(id)
+  window.extensionNotificationOverlay?.setHover(id)
 }
 
 function hitTestCard(clientX: number, clientY: number): HTMLDivElement | null {
@@ -90,7 +90,7 @@ function buildCloseIcon(): SVGSVGElement {
   return svg
 }
 
-function createCardElement(item: TarouNotificationItem, language: AppLanguage): HTMLDivElement {
+function createCardElement(item: ExtensionNotificationItem, language: AppLanguage): HTMLDivElement {
   const card = document.createElement('div')
   card.className = 'toast-card'
   card.dataset.notifId = item.id
@@ -111,7 +111,7 @@ function createCardElement(item: TarouNotificationItem, language: AppLanguage): 
     source.appendChild(badgeImg)
   }
 
-  const sourceNameText = item.sourceName || 'Tarou'
+  const sourceNameText = item.sourceName || 'Extension'
   const sourceName = document.createElement('span')
   sourceName.className = 'toast-source-name'
   sourceName.textContent = sourceNameText
@@ -135,7 +135,7 @@ function createCardElement(item: TarouNotificationItem, language: AppLanguage): 
   closeBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     setHoveredSafe(null)
-    window.tarouNotificationOverlay?.dismiss(item.id)
+    window.extensionNotificationOverlay?.dismiss(item.id)
   })
 
   header.appendChild(source)
@@ -178,7 +178,7 @@ function createCardElement(item: TarouNotificationItem, language: AppLanguage): 
 
   card.addEventListener('click', () => {
     setHoveredSafe(null)
-    window.tarouNotificationOverlay?.click(item.id)
+    window.extensionNotificationOverlay?.click(item.id)
   })
   card.addEventListener('mouseenter', () => {
     setInteractiveSafe(true)
@@ -214,7 +214,7 @@ function createCardElement(item: TarouNotificationItem, language: AppLanguage): 
 
 function updateCardElement(
   card: HTMLDivElement,
-  item: TarouNotificationItem,
+  item: ExtensionNotificationItem,
   language: AppLanguage,
 ): HTMLDivElement {
   const refs = cardRefsMap.get(card)
@@ -224,7 +224,7 @@ function updateCardElement(
     return replacement
   }
 
-  const nextSourceName = item.sourceName || 'Tarou'
+  const nextSourceName = item.sourceName || 'Extension'
   const nextIconDataUrl = item.iconDataUrl ?? ''
   const nextBadgeIconDataUrl = item.badgeIconDataUrl ?? ''
 
@@ -294,7 +294,7 @@ function updateCardElement(
   return card
 }
 
-function applySnapshot(snapshot: TarouNotificationOverlaySnapshot): void {
+function applySnapshot(snapshot: ExtensionNotificationOverlaySnapshot): void {
   if (document.documentElement.dataset.theme !== snapshot.theme) {
     document.documentElement.dataset.theme = snapshot.theme
   }
@@ -350,8 +350,8 @@ window.addEventListener('blur', () => {
   setInteractiveSafe(false)
 })
 
-window.tarouNotificationOverlay?.onSnapshot(applySnapshot)
-void window.tarouNotificationOverlay?.getSnapshot().then((snapshot) => {
+window.extensionNotificationOverlay?.onSnapshot(applySnapshot)
+void window.extensionNotificationOverlay?.getSnapshot().then((snapshot) => {
   if (snapshot) {
     applySnapshot(snapshot)
   }

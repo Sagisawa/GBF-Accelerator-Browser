@@ -16,7 +16,7 @@ import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
-import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import type { DiagnosticsSink } from './diagnostics'
 import type { CorruptJsonFileReport } from './atomicFile'
 import { UserscriptHost } from './userscriptHost'
@@ -34,7 +34,7 @@ export interface ProfileRuntimeOptions {
   appSettingsManager: AppSettingsManager
   bookmarkManager: BookmarkManager
   gestureManager: GestureManager
-  tarouNotificationOverlay?: TarouNotificationOverlay
+  extensionNotificationOverlay?: ExtensionNotificationOverlay
   onClosed?: (profileId: string, closedByDispose: boolean) => void
   diagnosticsSink?: DiagnosticsSink
   /**
@@ -65,7 +65,7 @@ export class ProfileRuntime {
   private readonly appSettingsManager: AppSettingsManager
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
-  private readonly tarouNotificationOverlay?: TarouNotificationOverlay
+  private readonly extensionNotificationOverlay?: ExtensionNotificationOverlay
   private readonly onClosed?: (profileId: string, closedByDispose: boolean) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly engineReadyForSession?: Promise<void>
@@ -91,7 +91,7 @@ export class ProfileRuntime {
     this.appSettingsManager = options.appSettingsManager
     this.bookmarkManager = options.bookmarkManager
     this.gestureManager = options.gestureManager
-    this.tarouNotificationOverlay = options.tarouNotificationOverlay
+    this.extensionNotificationOverlay = options.extensionNotificationOverlay
     this.onClosed = options.onClosed
     this.diagnosticsSink = options.diagnosticsSink
     this.engineReadyForSession = options.engineReadyForSession
@@ -211,7 +211,7 @@ export class ProfileRuntime {
         this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
       },
       showDesktopNotification: (payload) => {
-        this.tarouNotificationOverlay?.push({
+        this.extensionNotificationOverlay?.push({
           ...payload,
           profileId: this.profileId,
         })

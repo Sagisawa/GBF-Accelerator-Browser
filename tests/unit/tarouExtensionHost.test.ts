@@ -13,6 +13,14 @@ vi.mock('electron', () => ({
 
 import { encodeWsTextFrame, ExtensionHostBridge } from '@main/extensionHostBridge'
 import {
+  GENERIC_EXTENSION_COMPAT_PROFILE,
+  resolveExtensionCompatProfile,
+} from '@main/extensionCompatProfile'
+import {
+  stageMv3Extension,
+  validateMv3ExtensionDir,
+} from '@main/extensionStaging'
+import {
   cleanStagedDirectorySafely,
   discoverTarouSourceDir,
   discoverTarouSourceDirAsync,
@@ -968,5 +976,186 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     cleanStagedDirectorySafely(stagedDir)
     expect(fs.existsSync(stagedDir)).toBe(false)
     expect(fs.readFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'utf8')).toBe('IMPORTANT_SOURCE_ASSET')
+  })
+
+  it('stages generic MV3 extensions with arbitrary directories, classic nested SW, and manifest entrypoints safely', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'generic-mv3-stage-'))
+    tempDirs.push(tmp)
+
+    const srcDir = path.join(tmp, 'custom-ext')
+    fs.mkdirSync(path.join(srcDir, 'worker'), { recursive: true })
+    fs.mkdirSync(path.join(srcDir, 'pages'), { recursive: true })
+    fs.mkdirSync(path.join(srcDir, 'icons'), { recursive: true })
+    fs.mkdirSync(path.join(srcDir, 'vendor'), { recursive: true })
+    fs.writeFileSync(path.join(srcDir, 'worker', 'sw.js'), 'console.log("classic-sw");')
+    fs.writeFileSync(
+      path.join(srcDir, 'pages', 'panel.html'),
+      '<!doctype html><html><head><title>Side</title></head><body>Panel</body></html>',
+    )
+    fs.writeFileSync(
+      path.join(srcDir, 'popup.html'),
+      '<!doctype html><html><head><title>Pop</title></head><body>Popup</body></html>',
+    )
+    fs.writeFileSync(path.join(srcDir, 'icons', 'logo.png'), 'PNG_KEEP')
+    fs.writeFileSync(path.join(srcDir, 'vendor', 'lib.js'), 'export const x = 1;')
+    fs.writeFileSync(
+      path.join(srcDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Custom Helper',
+        version: '2.1.0',
+        permissions: ['storage', 'sidePanel'],
+        background: { service_worker: 'worker/sw.js' },
+        side_panel: { default_path: 'pages/panel.html' },
+        action: { default_popup: 'popup.html' },
+        options_ui: { page: 'pages/panel.html' },
+      }),
+    )
+
+    expect(validateTarouDir(srcDir).valid).toBe(false)
+    const genericCheck = validateMv3ExtensionDir(srcDir)
+    expect(genericCheck.valid).toBe(true)
+    expect(genericCheck.manifest).toMatchObject({
+      serviceWorker: 'worker/sw.js',
+      serviceWorkerType: 'classic',
+      sidePanelPath: 'pages/panel.html',
+      actionPopupPath: 'popup.html',
+      optionsPath: 'pages/panel.html',
+    })
+
+    const stagedDir = path.join(tmp, 'staged')
+    const staged = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 23456,
+      bridgeToken: 'gen-tok',
+      initialGameTabId: 99,
+    })
+
+    expect(staged.manifest.sidePanelPath).toBe('pages/panel.html')
+    const swWrapper = fs.readFileSync(path.join(stagedDir, 'worker', 'sw.js'), 'utf8')
+    expect(swWrapper).toContain("importScripts('/electron_shim.js', './sw_orig.js');")
+    expect(fs.readFileSync(path.join(stagedDir, 'worker', 'sw_orig.js'), 'utf8')).toContain('classic-sw')
+    expect(fs.readFileSync(path.join(stagedDir, 'pages', 'panel.html'), 'utf8')).toContain('/electron_shim.js')
+    expect(fs.readFileSync(path.join(stagedDir, 'popup.html'), 'utf8')).toContain('/electron_shim.js')
+    expect(fs.readFileSync(path.join(stagedDir, 'icons', 'logo.png'), 'utf8')).toBe('PNG_KEEP')
+    expect(fs.readFileSync(path.join(stagedDir, 'vendor', 'lib.js'), 'utf8')).toContain('export const x = 1')
+
+    // Reuse hit without re-staging
+    const reused = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 23457,
+      bridgeToken: 'gen-tok-2',
+      initialGameTabId: 100,
+    })
+    expect(reused.reused).toBe(true)
+
+    // Safe cleanup unlinks ALL junctions (icons, vendor) without touching sourceDir files
+    cleanStagedDirectorySafely(stagedDir)
+    expect(fs.existsSync(stagedDir)).toBe(false)
+    expect(fs.readFileSync(path.join(srcDir, 'icons', 'logo.png'), 'utf8')).toBe('PNG_KEEP')
+    expect(fs.readFileSync(path.join(srcDir, 'vendor', 'lib.js'), 'utf8')).toContain('export const x = 1')
+  })
+
+  it('loads generic MV3 extensions without Tarou menus, CSS hijacking, or GBF-only context restrictions', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'generic-host-'))
+    tempDirs.push(tmp)
+
+    const srcDir = path.join(tmp, 'no-bg-ext')
+    fs.mkdirSync(path.join(srcDir, 'ui'), { recursive: true })
+    fs.writeFileSync(
+      path.join(srcDir, 'ui', 'side.html'),
+      '<!doctype html><html><head><title>Side</title></head><body>Generic</body></html>',
+    )
+    fs.writeFileSync(
+      path.join(srcDir, 'ui', 'popup.html'),
+      '<!doctype html><html><head><title>Pop</title></head><body>Popup</body></html>',
+    )
+    fs.writeFileSync(
+      path.join(srcDir, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'Plain Helper',
+        version: '1.0.0',
+        side_panel: { default_path: 'ui/side.html' },
+        action: { default_popup: 'ui/popup.html' },
+      }),
+    )
+
+    expect(resolveExtensionCompatProfile({ name: 'Plain Helper' })).toBe(GENERIC_EXTENSION_COMPAT_PROFILE)
+    expect(resolveExtensionCompatProfile({ name: 'Tarou' }).id).toBe('tarou')
+
+    const onNotification = vi.fn()
+    const playAudioSpy = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://example.com/',
+        title: 'Example',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: playAudioSpy,
+      onNotification,
+    })
+
+    const fakeSession = {
+      extensions: {
+        loadExtension: vi.fn(async () => ({
+          id: 'plain-ext-id',
+          name: 'Plain Helper',
+          version: '1.0.0',
+          url: 'chrome-extension://plainext/',
+        })),
+        removeExtension: vi.fn(),
+      },
+    }
+
+    const host = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    const status = await host.setSourceDir(srcDir, 1)
+    expect(status.error).toBeNull()
+    const loadedStatus = await host.init(fakeSession as never, 1)
+
+    expect(loadedStatus.loaded).toBe(true)
+    expect(loadedStatus.name).toBe('Plain Helper')
+    expect(loadedStatus.sidePanelUrl).toBe('chrome-extension://plainext/ui/side.html')
+    expect(bridge.getCompatProfile()).toBe(GENERIC_EXTENSION_COMPAT_PROFILE)
+    expect(bridge.getContextMenuItems()).toEqual([])
+
+    // Generic mode does not block context menu clicks on non-GBF hosts
+    bridge.dispatchContextMenuClick('customAction', { pageUrl: 'https://example.com/' })
+    expect(onNotification).not.toHaveBeenCalled()
+
+    // Generic mode opens action.default_popup on action click
+    const openPopupSpy = vi
+      .spyOn(bridge, 'openExtensionPopup')
+      .mockReturnValue({ id: 55, url: 'chrome-extension://plainext/ui/popup.html' })
+    bridge.dispatchActionClicked()
+    expect(openPopupSpy).toHaveBeenCalledWith('ui/popup.html')
+
+    // Generic mode does not hijack scripting.executeScript audio args
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'scripting.executeScript',
+        args: [{ args: ['https://example.com/sound.mp3', 1] }],
+      }),
+    })
+    expect(playAudioSpy).not.toHaveBeenCalled()
+
+    host.dispose()
   })
 })

@@ -13,7 +13,7 @@ import {
   type WebContents,
 } from 'electron'
 import { translate } from '@shared/i18n'
-import type { TarouNotificationItem } from '@shared/tarouNotification'
+import type { ExtensionNotificationItem } from '@shared/extensionNotification'
 import type { AppLanguage, GameEntryId, WindowDockSide } from '@shared/types'
 import {
   DEFAULT_EXTENSION_BADGE_ICON_SIZES,
@@ -25,18 +25,14 @@ import {
   scheduleDevNotificationShortcutCleanup,
 } from './appIcon'
 import {
-  isAllowedPopupUrl,
-  isGBFGameApiHost,
-  resolveTarouGbfWindowOpenUrl,
-} from './gbfDomains'
-import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
+  createTarouCompatProfile,
+  type ExtensionCompatProfile,
+  type ExtensionContextMenuItem,
+} from './extensionCompatProfile'
+import { isAllowedPopupUrl } from './gbfDomains'
 import type { WindowDockManager } from './windowDockManager'
 
-export interface TarouContextMenuItem {
-  id: string
-  title: string
-  contexts: string[]
-}
+export type TarouContextMenuItem = ExtensionContextMenuItem
 
 export interface BridgeHostAdapter {
   getMainWindow(): BaseWindow | null
@@ -53,10 +49,11 @@ export interface BridgeHostAdapter {
   getDockManager?(): WindowDockManager | null
   getLanguage?(): AppLanguage
   getKeepRunningInBackground?(): boolean
+  compatProfile?: ExtensionCompatProfile | null
   onBadgeChanged?(badgeText: string): void
   onContextMenuItemsChanged?(items: TarouContextMenuItem[], extensionName?: string): void
   onNotification?(payload: { title: string; message: string }): void
-  showDesktopNotification?(payload: Omit<TarouNotificationItem, 'profileId'>): void
+  showDesktopNotification?(payload: Omit<ExtensionNotificationItem, 'profileId'>): void
 }
 
 interface PopupWindowEntry {
@@ -176,10 +173,23 @@ export class ExtensionHostBridge {
   private dockManager: WindowDockManager | null = null
   private getLanguageFn: (() => AppLanguage) | null = null
   private tarouSoundEnabled = true
+  private compatProfile: ExtensionCompatProfile
+  private actionPopupPath: string | null = null
+  private dynamicSidePanelPath: string | null = null
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
     this.token = crypto.randomBytes(24).toString('hex')
+    this.compatProfile =
+      adapter.compatProfile === undefined ? createTarouCompatProfile() : (adapter.compatProfile ?? createTarouCompatProfile())
+  }
+
+  setCompatProfile(profile: ExtensionCompatProfile | null): void {
+    this.compatProfile = profile ?? createTarouCompatProfile()
+  }
+
+  getCompatProfile(): ExtensionCompatProfile {
+    return this.compatProfile
   }
 
   setGetLanguage(cb: (() => AppLanguage) | null): void {
@@ -278,7 +288,12 @@ export class ExtensionHostBridge {
 
   setExtensionMeta(
     extUrl: string | null,
-    options?: { extensionDir?: string | null; extensionName?: string | null },
+    options?: {
+      extensionDir?: string | null
+      extensionName?: string | null
+      actionPopupPath?: string | null
+      sidePanelPath?: string | null
+    },
   ): void {
     this.badgeIconDataUrl = undefined
     if (!extUrl) {
@@ -286,12 +301,16 @@ export class ExtensionHostBridge {
       this.extOrigin = ''
       this.extDir = null
       this.extName = 'Extension'
+      this.actionPopupPath = null
+      this.dynamicSidePanelPath = null
       return
     }
     this.extBaseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
     this.extOrigin = new URL(this.extBaseUrl).origin
     this.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
     this.extName = options?.extensionName?.trim() || 'Extension'
+    this.actionPopupPath = options?.actionPopupPath ?? null
+    this.dynamicSidePanelPath = options?.sidePanelPath ?? null
     if (this.menuItems.size > 0) {
       this.emitContextMenuItemsChanged()
     }
@@ -457,10 +476,11 @@ export class ExtensionHostBridge {
   private isWindowPanelPopup(entry: PopupWindowEntry): boolean {
     if (entry.win.isDestroyed()) return false
     const liveUrl = entry.win.webContents.getURL() || ''
-    return (
-      entry.metaUrl.includes('WindowPanel') ||
-      liveUrl.includes('WindowPanel') ||
-      liveUrl.includes('src/views/sidePanel/main.html')
+    return Boolean(
+      this.compatProfile.isWindowPanelPopup?.({
+        metaUrl: entry.metaUrl,
+        liveUrl,
+      }),
     )
   }
 
@@ -728,31 +748,29 @@ export class ExtensionHostBridge {
     const gameTab = this.adapter.getGameTabInfo()
     const pageUrl = extra?.pageUrl || gameTab.url
 
-    let onGameHost = false
-    try {
-      onGameHost = isGBFGameApiHost(new URL(pageUrl).hostname)
-    } catch {
-      onGameHost = false
-    }
-    if (!onGameHost) {
-      void this.emitNotificationAsync({
-        title: this.t('tarou.notifyTitle'),
-        message: this.t('tarou.gamePageOnlyMessage'),
-        silent: true,
+    if (
+      this.compatProfile.dispatchContextMenuClick?.({
+        menuItemId,
+        extra,
+        pageUrl,
+        gameTab,
+        notifyGamePageOnly: () => {
+          void this.emitNotificationAsync({
+            title: this.t('tarou.notifyTitle'),
+            message: this.t('tarou.gamePageOnlyMessage'),
+            silent: true,
+          })
+        },
+        closeWindowPanelPopups: () => this.closeWindowPanelPopups(),
+        openSidePanel: () => this.adapter.openSidePanel(),
+        openPopup: (pathAndQuery) => {
+          this.openExtensionPopup(pathAndQuery)
+        },
+        ensureWorker: () => {
+          void this.ensureBackgroundWorkerClient().catch(() => {})
+        },
       })
-      return
-    }
-
-    if (menuItemId === 'openSidePanel') {
-      this.closeWindowPanelPopups()
-      this.adapter.openSidePanel()
-      void this.ensureBackgroundWorkerClient().catch(() => {})
-      return
-    }
-
-    if (menuItemId === 'openWindowPanel') {
-      this.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTab.id}`)
-      void this.ensureBackgroundWorkerClient().catch(() => {})
+    ) {
       return
     }
 
@@ -760,6 +778,10 @@ export class ExtensionHostBridge {
   }
 
   dispatchActionClicked(): void {
+    if (this.actionPopupPath) {
+      this.openExtensionPopup(this.actionPopupPath)
+      return
+    }
     if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
       void this.ensureBackgroundWorkerClient()
         .then(() => {
@@ -1100,12 +1122,12 @@ export class ExtensionHostBridge {
         if (rawUrl) {
           try {
             const resolved = new URL(rawUrl, this.extBaseUrl || undefined)
-            const targetGbfUrl = this.openGbfUrlInCompanionOrMain(
+            const interceptedUrl = this.openInterceptedUrlIfHandled(
               resolved.toString(),
               gameTab.url,
             )
-            if (targetGbfUrl) {
-              return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: targetGbfUrl }
+            if (interceptedUrl) {
+              return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: interceptedUrl }
             }
           } catch {
             // Fall through to popup creation
@@ -1200,7 +1222,14 @@ export class ExtensionHostBridge {
         return undefined
       }
 
-      case 'sidePanel.setOptions':
+      case 'sidePanel.setOptions': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { path?: string }
+        if (typeof opts.path === 'string' && opts.path.trim()) {
+          this.dynamicSidePanelPath = opts.path.trim().replace(/^(?:\.\/|\/)+/, '')
+        }
+        return undefined
+      }
+
       case 'sidePanel.setPanelBehavior': {
         return undefined
       }
@@ -1352,26 +1381,21 @@ export class ExtensionHostBridge {
         return undefined
       }
 
+      case 'action.setPopup': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { popup?: string }
+        if (typeof opts.popup === 'string') {
+          const trimmed = opts.popup.trim().replace(/^(?:\.\/|\/)+/, '')
+          this.actionPopupPath = trimmed || null
+        }
+        return undefined
+      }
+
       case 'scripting.executeScript': {
         const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { args?: unknown[] }
-        const audioUrl = details.args?.[0]
-        if (
-          typeof audioUrl === 'string' &&
-          audioUrl.startsWith('https://') &&
-          /\.(?:mp3|ogg|m4a|wav)(?:$|\?)/i.test(audioUrl)
-        ) {
-          const rawVolume = details.args?.[1]
-          let volume = 1
-          if (typeof rawVolume === 'number' || typeof rawVolume === 'string') {
-            const parsed = Number(rawVolume)
-            if (Number.isFinite(parsed)) {
-              volume = Math.min(1, Math.max(0, parsed))
-            }
-          }
-          if (this.tarouSoundEnabled && volume > 0) {
-            this.adapter.playAudioInExtension(audioUrl, volume)
-          }
-        }
+        this.compatProfile.handleScriptingExecuteScript?.(details, {
+          soundEnabled: this.tarouSoundEnabled,
+          playAudio: (audioUrl, volume) => this.adapter.playAudioInExtension(audioUrl, volume),
+        })
         return []
       }
 
@@ -1380,26 +1404,27 @@ export class ExtensionHostBridge {
     }
   }
 
-  private openGbfUrlInCompanionOrMain(
+  private openInterceptedUrlIfHandled(
     rawUrl: string,
     currentGameUrl: string,
     focusMainOnFallback = false,
   ): string | null {
-    const targetGbfUrl = resolveTarouGbfWindowOpenUrl(
-      rawUrl,
-      currentGameUrl,
-      this.adapter.getDefaultGameEntry?.(),
-    )
-    if (!targetGbfUrl) return null
+    const targetUrl =
+      this.compatProfile.resolveInterceptedTabUrl?.(
+        rawUrl,
+        currentGameUrl,
+        this.adapter.getDefaultGameEntry?.(),
+      ) ?? null
+    if (!targetUrl) return null
     if (this.adapter.openCompanionWindow) {
-      this.adapter.openCompanionWindow(targetGbfUrl)
+      this.adapter.openCompanionWindow(targetUrl)
     } else {
-      this.adapter.navigateGame(targetGbfUrl)
+      this.adapter.navigateGame(targetUrl)
       if (focusMainOnFallback) {
         this.adapter.getMainWindow()?.focus()
       }
     }
-    return targetGbfUrl
+    return targetUrl
   }
 
   private openExtensionPopupWithBounds(opts: {
@@ -1430,7 +1455,7 @@ export class ExtensionHostBridge {
     type: 'popup'
     tabs: Array<{ id: number; windowId: number; active: boolean; url: string }>
   } {
-    const rawUrl = opts.url || 'src/views/popup/main.html'
+    const rawUrl = opts.url || this.actionPopupPath || this.dynamicSidePanelPath || 'src/views/popup/main.html'
     const normalizedPath = rawUrl.startsWith('/') ? rawUrl.slice(1) : rawUrl
     const fullUrl =
       normalizedPath.startsWith('http://') ||
@@ -1441,10 +1466,12 @@ export class ExtensionHostBridge {
 
     const key = this.extractPopupKey(fullUrl)
     const dockKey = this.getPopupDockKey(key)
-    const isWindowPanel = key.includes('WindowPanel')
-    if (isWindowPanel) {
-      this.adapter.onWindowPanelOpening?.()
-    }
+    const isWindowPanel = Boolean(
+      this.compatProfile.isWindowPanelPopup?.({ metaUrl: fullUrl, liveUrl: fullUrl }),
+    )
+    this.compatProfile.onPopupOpening?.(key, {
+      onWindowPanelOpening: () => this.adapter.onWindowPanelOpening?.(),
+    })
 
     const mainWin = this.adapter.getMainWindow()
     const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
@@ -1538,7 +1565,7 @@ export class ExtensionHostBridge {
     }
     win.webContents.setBackgroundThrottling(!keepRunningInBackground)
     win.webContents.setAudioMuted(!this.tarouSoundEnabled)
-    attachTarouSidePanelNormalization(win.webContents)
+    this.compatProfile.onPopupCreated?.(win.webContents)
 
     const winId = win.id
     const popupWcId = win.webContents.id
@@ -1559,7 +1586,7 @@ export class ExtensionHostBridge {
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-      if (this.openGbfUrlInCompanionOrMain(url, this.adapter.getGameTabInfo().url, true)) {
+      if (this.openInterceptedUrlIfHandled(url, this.adapter.getGameTabInfo().url, true)) {
         return { action: 'deny' }
       }
       const childIconPath =
@@ -1686,12 +1713,7 @@ export class ExtensionHostBridge {
   }
 
   private getPopupDockKey(popupKey: string): string {
-    if (popupKey.includes('WindowPanel')) return 'tarouPopup:WindowPanel'
-    if (popupKey.includes('ArtifactBox')) return 'tarouPopup:ArtifactBox'
-    if (popupKey.includes('BuildCompare')) return 'tarouPopup:BuildCompare'
-    if (popupKey.includes('/views/options/')) return 'tarouPopup:options'
-    if (popupKey.includes('/views/panel/')) return 'tarouPopup:panel'
-    return `tarouPopup:${popupKey}`
+    return this.compatProfile.getPopupDockKey?.(popupKey) ?? `extPopup:${popupKey}`
   }
 
   private findPopupBySenderHref(senderHref: string): PopupWindowEntry | null {
@@ -1717,9 +1739,6 @@ export class ExtensionHostBridge {
   }
 
   private getPopupDefaultBounds(key: string): { width: number; height: number; left?: number; top?: number } {
-    if (key.includes('WindowPanel')) return { width: 380, height: 780 }
-    if (key.includes('ArtifactBox')) return { width: 1280, height: 860 }
-    if (key.includes('BuildCompare')) return { width: 1100, height: 860 }
-    return { width: 820, height: 760 }
+    return this.compatProfile.getPopupDefaultBounds?.(key) ?? { width: 820, height: 760 }
   }
 }

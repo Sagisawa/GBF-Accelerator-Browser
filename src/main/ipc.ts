@@ -61,7 +61,7 @@ import type { ManagedProxyManager } from './managedProxyManager'
 import type { ProfileManager } from './profileManager'
 import type { ProfileRuntime } from './profileRuntime'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
-import type { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { UpdateDialogWindow } from './updateDialogWindow'
 import type { UpdaterManager } from './updaterManager'
@@ -117,7 +117,7 @@ export class IpcBridge {
   private readonly bookmarkManager: BookmarkManager
   private readonly gestureManager: GestureManager
   private readonly dataManagementService: DataManagementService | null
-  private readonly tarouNotificationOverlay: TarouNotificationOverlay | null
+  private readonly extensionNotificationOverlay: ExtensionNotificationOverlay | null
   private readonly updateDialogWindow: UpdateDialogWindow | null
   private readonly updaterManager: UpdaterManager | null
   private readonly coordinator: RuntimeCoordinator
@@ -142,7 +142,7 @@ export class IpcBridge {
     bookmarkManager: BookmarkManager
     gestureManager: GestureManager
     dataManagementService?: DataManagementService | null
-    tarouNotificationOverlay?: TarouNotificationOverlay | null
+    extensionNotificationOverlay?: ExtensionNotificationOverlay | null
     updateDialogWindow?: UpdateDialogWindow | null
     updaterManager?: UpdaterManager | null
     coordinator: RuntimeCoordinator
@@ -155,7 +155,7 @@ export class IpcBridge {
     this.bookmarkManager = deps.bookmarkManager
     this.gestureManager = deps.gestureManager
     this.dataManagementService = deps.dataManagementService ?? null
-    this.tarouNotificationOverlay = deps.tarouNotificationOverlay ?? null
+    this.extensionNotificationOverlay = deps.extensionNotificationOverlay ?? null
     this.updateDialogWindow = deps.updateDialogWindow ?? null
     this.updaterManager = deps.updaterManager ?? null
     this.coordinator = deps.coordinator
@@ -1409,29 +1409,29 @@ export class IpcBridge {
       )
     })
 
-    ipcMain.handle(IPC_CHANNELS.TAROU_NOTIFICATION_GET_SNAPSHOT, (event) => {
-      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return null
-      return this.tarouNotificationOverlay.getSnapshot()
+    ipcMain.handle(IPC_CHANNELS.EXTENSION_NOTIFICATION_GET_SNAPSHOT, (event) => {
+      if (!this.extensionNotificationOverlay?.ownsWebContents(event.sender)) return null
+      return this.extensionNotificationOverlay.getSnapshot()
     })
-    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_DISMISS, (event, id: string) => {
-      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+    ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_DISMISS, (event, id: string) => {
+      if (!this.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
       if (typeof id === 'string' && id) {
-        this.tarouNotificationOverlay.dismiss(id)
+        this.extensionNotificationOverlay.dismiss(id)
       }
     })
-    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_CLICK, (event, id: string) => {
-      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
+    ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_CLICK, (event, id: string) => {
+      if (!this.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
       if (typeof id === 'string' && id) {
-        this.tarouNotificationOverlay.click(id)
+        this.extensionNotificationOverlay.click(id)
       }
     })
-    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_SET_HOVER, (event, id: string | null) => {
-      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
-      this.tarouNotificationOverlay.setHover(typeof id === 'string' ? id : null)
+    ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_HOVER, (event, id: string | null) => {
+      if (!this.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
+      this.extensionNotificationOverlay.setHover(typeof id === 'string' ? id : null)
     })
-    ipcMain.on(IPC_CHANNELS.TAROU_NOTIFICATION_SET_INTERACTIVE, (event, interactive: boolean) => {
-      if (!this.tarouNotificationOverlay?.ownsWebContents(event.sender)) return
-      this.tarouNotificationOverlay.setInteractive(Boolean(interactive))
+    ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_INTERACTIVE, (event, interactive: boolean) => {
+      if (!this.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
+      this.extensionNotificationOverlay.setInteractive(Boolean(interactive))
     })
 
     // Session Download Progress

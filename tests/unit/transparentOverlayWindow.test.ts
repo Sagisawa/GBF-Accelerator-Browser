@@ -123,7 +123,7 @@ import {
   shouldPollCursor,
   TransparentOverlayWindow,
 } from '../../src/main/transparentOverlayWindow'
-import { TarouNotificationOverlay } from '../../src/main/tarouNotificationOverlay'
+import { ExtensionNotificationOverlay } from '../../src/main/extensionNotificationOverlay'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
 import { createDefaultFloatingBallState } from '../../src/shared/floatingBall'
 
@@ -199,9 +199,9 @@ describe('TransparentOverlayWindow', () => {
   })
 })
 
-describe('TarouNotificationOverlay', () => {
+describe('ExtensionNotificationOverlay', () => {
   it('does not pushSnapshot unconditionally on clearAll() when empty or during dispose()', () => {
-    const overlay = new TarouNotificationOverlay({
+    const overlay = new ExtensionNotificationOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
       getAnchorWindow: () => null,
@@ -230,7 +230,7 @@ describe('TarouNotificationOverlay', () => {
   })
 
   it('pushes empty snapshot once when dismissing the last active item', () => {
-    const overlay = new TarouNotificationOverlay({
+    const overlay = new ExtensionNotificationOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
       getAnchorWindow: () => null,
@@ -251,7 +251,7 @@ describe('TarouNotificationOverlay', () => {
     expect(win.hide).toHaveBeenCalledTimes(1)
     expect(win.webContents.send).toHaveBeenCalledTimes(2)
     expect(win.webContents.send).toHaveBeenLastCalledWith(
-      'tarouNotification:snapshot',
+      'extensionNotification:snapshot',
       expect.objectContaining({ items: [] }),
     )
 
@@ -259,7 +259,7 @@ describe('TarouNotificationOverlay', () => {
   })
 
   it('never requests full-screen floating, which would strip the Dock icon', () => {
-    const overlay = new TarouNotificationOverlay({
+    const overlay = new ExtensionNotificationOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
       getAnchorWindow: () => null,

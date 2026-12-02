@@ -35,7 +35,7 @@ import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
-import { TarouNotificationOverlay } from './tarouNotificationOverlay'
+import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { UpdaterManager } from './updaterManager'
 
@@ -75,7 +75,7 @@ let appSettingsManager: AppSettingsManager | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
-let tarouNotificationOverlay: TarouNotificationOverlay | null = null
+let extensionNotificationOverlay: ExtensionNotificationOverlay | null = null
 let updateDialogWindow: UpdateDialogWindow | null = null
 let updaterManager: UpdaterManager | null = null
 let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
@@ -291,7 +291,7 @@ async function launchProfileRuntime(
     appSettingsManager,
     bookmarkManager,
     gestureManager,
-    tarouNotificationOverlay: tarouNotificationOverlay ?? undefined,
+    extensionNotificationOverlay: extensionNotificationOverlay ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
     onClosed: (closedId, closedByDispose) => {
@@ -369,7 +369,7 @@ function handleBossKeyTriggered(): void {
   const muteOnHide = settings.bossKey.muteOnHide
   const shouldHide = !appSettingsManager.isBossKeyHidden()
   appSettingsManager.setBossKeyHidden(shouldHide)
-  tarouNotificationOverlay?.setBossKeyHidden(shouldHide)
+  extensionNotificationOverlay?.setBossKeyHidden(shouldHide)
 
   if (shouldHide) {
     for (const runtime of runtimes.values()) {
@@ -662,7 +662,7 @@ async function bootstrap(): Promise<void> {
         },
       })
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
-      tarouNotificationOverlay?.setAppearance({
+      extensionNotificationOverlay?.setAppearance({
         theme: settings.theme,
         language: settings.language,
       })
@@ -723,7 +723,7 @@ async function bootstrap(): Promise<void> {
   backgroundPowerBlocker = new BackgroundPowerBlocker()
   backgroundPowerBlocker.sync(initialSettings.keepRunningInBackground)
   syncMacApplicationMenu(initialSettings.language)
-  tarouNotificationOverlay = new TarouNotificationOverlay({
+  extensionNotificationOverlay = new ExtensionNotificationOverlay({
     preloadDir: path.join(__dirname, '../preload'),
     rendererDir: path.join(__dirname, '../renderer'),
     getAnchorWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
@@ -919,7 +919,7 @@ async function bootstrap(): Promise<void> {
     bookmarkManager,
     gestureManager,
     dataManagementService,
-    tarouNotificationOverlay,
+    extensionNotificationOverlay,
     updateDialogWindow,
     updaterManager,
     coordinator,
@@ -1011,8 +1011,8 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     bookmarkManager = null
     gestureManager?.dispose()
     gestureManager = null
-    tarouNotificationOverlay?.dispose()
-    tarouNotificationOverlay = null
+    extensionNotificationOverlay?.dispose()
+    extensionNotificationOverlay = null
     updateDialogWindow?.dispose()
     updateDialogWindow = null
     if (!options?.keepUpdaterAlive) {

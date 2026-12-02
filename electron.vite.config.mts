@@ -10,7 +10,7 @@ const PRELOAD_ENTRY_NAMES = [
   'gestureOverlayPreload',
   'bookmarkOverlayPreload',
   'floatingBallOverlayPreload',
-  'tarouNotificationPreload',
+  'extensionNotificationPreload',
   'tabOverflowMenuPreload',
   'updateDialogPreload',
 ] as const
@@ -74,7 +74,7 @@ export default defineConfig({
           gestureOverlay: resolve(__dirname, 'src/renderer/gestureOverlay.html'),
           bookmarkOverlay: resolve(__dirname, 'src/renderer/bookmarkOverlay.html'),
           floatingBallOverlay: resolve(__dirname, 'src/renderer/floatingBallOverlay.html'),
-          tarouNotification: resolve(__dirname, 'src/renderer/tarouNotification.html'),
+          extensionNotification: resolve(__dirname, 'src/renderer/extensionNotification.html'),
           tabOverflowMenu: resolve(__dirname, 'src/renderer/tabOverflowMenu.html'),
           updateDialog: resolve(__dirname, 'src/renderer/updateDialog.html'),
         },
