@@ -165,6 +165,8 @@ export const IPC_CHANNELS = {
   FLOATING_BALL_RESET_POSITION: 'floatingBall:resetPosition',
   FLOATING_BALL_COMMIT_POSITION: 'floatingBall:commitPosition',
   FLOATING_BALL_SET_INTERACTIVE: 'floatingBall:overlaySetInteractive',
+  FLOATING_BALL_SET_INTERACTION_ACTIVE: 'floatingBall:overlaySetInteractionActive',
+  FLOATING_BALL_NATIVE_DRAG: 'floatingBall:overlayNativeDrag',
   FLOATING_BALL_CONTEXT_MENU: 'floatingBall:overlayContextMenu',
   FLOATING_BALL_STATE_CHANGED: 'floatingBall:stateChanged',
   FLOATING_BALL_OVERLAY_SNAPSHOT: 'floatingBall:overlaySnapshot',

@@ -92,6 +92,12 @@ export interface FloatingBallSaveResult {
   state: FloatingBallState
 }
 
+export interface FloatingBallNativeDragEvent {
+  type: 'move' | 'up'
+  clientX: number
+  clientY: number
+}
+
 export const DEFAULT_FLOATING_BALL_POSITION: FloatingBallPosition = {
   xRatio: 0.96,
   yRatio: 0.72,

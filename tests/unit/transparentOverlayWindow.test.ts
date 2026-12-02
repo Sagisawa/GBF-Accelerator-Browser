@@ -4,9 +4,13 @@ const {
   createdWindows,
   MockOverlayBrowserWindow,
   cursorState,
+  mouseButtonState,
   macMouseListeners,
+  macDragListeners,
   mockSetMacWindowAcceptsMouseMoved,
   mockRegisterMacMouseMoveListener,
+  mockRegisterMacMouseDragListener,
+  mockIsMacPrimaryMouseButtonPressed,
 } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
@@ -62,7 +66,9 @@ const {
   }
 
   const cursor = { x: 0, y: 0 }
+  const buttonState = { primaryDown: false }
   const listeners = new Set<() => void>()
+  const dragListeners = new Set<(isMouseUp: boolean) => void>()
   const setAcceptsMouseMoved = vi.fn()
   const registerMouseMoveListener = vi.fn((listener: () => void) => {
     listeners.add(listener)
@@ -70,20 +76,33 @@ const {
       listeners.delete(listener)
     }
   })
+  const registerMouseDragListener = vi.fn((listener: (isMouseUp: boolean) => void) => {
+    dragListeners.add(listener)
+    return () => {
+      dragListeners.delete(listener)
+    }
+  })
+  const isPrimaryPressed = vi.fn(() => buttonState.primaryDown)
 
   return {
     createdWindows: windows,
     MockOverlayBrowserWindow: MockWindow,
     cursorState: cursor,
+    mouseButtonState: buttonState,
     macMouseListeners: listeners,
+    macDragListeners: dragListeners,
     mockSetMacWindowAcceptsMouseMoved: setAcceptsMouseMoved,
     mockRegisterMacMouseMoveListener: registerMouseMoveListener,
+    mockRegisterMacMouseDragListener: registerMouseDragListener,
+    mockIsMacPrimaryMouseButtonPressed: isPrimaryPressed,
   }
 })
 
 vi.mock('../../src/main/macClipHelper', () => ({
   setMacWindowAcceptsMouseMoved: mockSetMacWindowAcceptsMouseMoved,
   registerMacMouseMoveListener: mockRegisterMacMouseMoveListener,
+  registerMacMouseDragListener: mockRegisterMacMouseDragListener,
+  isMacPrimaryMouseButtonPressed: mockIsMacPrimaryMouseButtonPressed,
 }))
 
 vi.mock('electron', () => ({
@@ -96,6 +115,7 @@ vi.mock('electron', () => ({
 }))
 
 import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
+import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
 import {
   CURSOR_POLL_INTERVAL_MS,
   CursorPollRegistry,
@@ -105,12 +125,17 @@ import {
 } from '../../src/main/transparentOverlayWindow'
 import { TarouNotificationOverlay } from '../../src/main/tarouNotificationOverlay'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
+import { createDefaultFloatingBallState } from '../../src/shared/floatingBall'
 
 afterEach(() => {
   createdWindows.length = 0
   macMouseListeners.clear()
+  macDragListeners.clear()
+  mouseButtonState.primaryDown = false
   mockSetMacWindowAcceptsMouseMoved.mockClear()
   mockRegisterMacMouseMoveListener.mockClear()
+  mockRegisterMacMouseDragListener.mockClear()
+  mockIsMacPrimaryMouseButtonPressed.mockClear()
   delete process.env.ELECTRON_RENDERER_URL
 })
 
@@ -623,6 +648,12 @@ describe('darwin cursor forwarding', () => {
     }
   }
 
+  function emitMacMouseDrag(isMouseUp: boolean): void {
+    for (const listener of Array.from(macDragListeners)) {
+      listener(isMouseUp)
+    }
+  }
+
   afterEach(() => {
     Object.defineProperty(process, 'platform', {
       value: originalPlatform,
@@ -718,6 +749,145 @@ describe('darwin cursor forwarding', () => {
       expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(2)
     } finally {
       host.dispose()
+    }
+  })
+
+  it('skips synthetic cursor forwarding while primary button is pressed on darwin', () => {
+    withDarwin()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+      host.setInteractive(true)
+
+      mouseButtonState.primaryDown = true
+      cursorState.x = 360
+      cursorState.y = 150
+      emitMacMouseMove()
+
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
+    } finally {
+      host.dispose()
+    }
+  })
+
+  it('pre-arms interactive on darwin hover over floating ball and forwards native drag events', () => {
+    withDarwin()
+    const overlay = new FloatingBallOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+
+      const state = createDefaultFloatingBallState()
+      state.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
+      overlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 100, y: 50, width: 400, height: 600 },
+        state,
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      const snapshot = overlay.getCurrentSnapshot()!
+      const ballPos = snapshot.balls[0].pixelPos
+
+      // Moving directly onto the ball enables interactive synchronously without renderer IPC.
+      cursorState.x = 100 + ballPos.x + 20
+      cursorState.y = 50 + ballPos.y + 20
+      emitMacMouseMove()
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(macDragListeners.size).toBe(1)
+
+      // Native drag moves work even when pointer flies outside overlay bounds.
+      overlay.setInteractionActive(true)
+      mouseButtonState.primaryDown = true
+      cursorState.x = 40
+      cursorState.y = 20
+      emitMacMouseDrag(false)
+      expect(win.webContents.send).toHaveBeenLastCalledWith('floatingBall:overlayNativeDrag', {
+        type: 'move',
+        clientX: -60,
+        clientY: -30,
+      })
+
+      // Native mouse up completes the drag cleanly.
+      mouseButtonState.primaryDown = false
+      cursorState.x = 220
+      cursorState.y = 180
+      emitMacMouseDrag(true)
+      expect(win.webContents.send).toHaveBeenLastCalledWith('floatingBall:overlayNativeDrag', {
+        type: 'up',
+        clientX: 120,
+        clientY: 130,
+      })
+
+      // Moving off the ball restores click-through synchronously.
+      cursorState.x = 110
+      cursorState.y = 60
+      emitMacMouseMove()
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('finishes stale interaction when darwin mouseMove resumes with primary button released', () => {
+    withDarwin()
+    const overlay = new FloatingBallOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+
+      const state = createDefaultFloatingBallState()
+      overlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 100, y: 50, width: 400, height: 600 },
+        state,
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      overlay.setInteractive(true)
+      overlay.setInteractionActive(true)
+
+      mouseButtonState.primaryDown = false
+      cursorState.x = 150
+      cursorState.y = 100
+      emitMacMouseMove()
+
+      expect(win.webContents.send).toHaveBeenCalledWith('floatingBall:overlayNativeDrag', {
+        type: 'up',
+        clientX: 50,
+        clientY: 50,
+      })
+    } finally {
+      overlay.dispose()
     }
   })
 })

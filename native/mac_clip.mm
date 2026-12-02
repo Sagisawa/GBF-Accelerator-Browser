@@ -563,8 +563,37 @@ static napi_value StartMouseMoveMonitor(napi_env env, napi_callback_info info) {
   return retTrue;
 }
 
+static id gDragMonitor = nil;
+static napi_threadsafe_function gDragTsfn = nullptr;
+static std::atomic<bool> gDragMovePending{false};
+
+static void mouseDragCallJs(napi_env env, napi_value js_cb, void* /*context*/, void* data) {
+  bool isUp = data != nullptr;
+  if (!isUp) {
+    gDragMovePending.store(false, std::memory_order_release);
+  }
+  if (!env || !js_cb) return;
+  napi_value undef, arg;
+  napi_get_undefined(env, &undef);
+  napi_get_boolean(env, isUp, &arg);
+  napi_call_function(env, undef, js_cb, 1, &arg, nullptr);
+}
+
+static void stopMouseDragMonitorInternal() {
+  if (gDragMonitor) {
+    [NSEvent removeMonitor:gDragMonitor];
+    gDragMonitor = nil;
+  }
+  if (gDragTsfn) {
+    napi_release_threadsafe_function(gDragTsfn, napi_tsfn_abort);
+    gDragTsfn = nullptr;
+  }
+  gDragMovePending.store(false, std::memory_order_release);
+}
+
 static void onEnvCleanup(void* /*arg*/) {
   stopMouseMonitorInternal();
+  stopMouseDragMonitorInternal();
 }
 
 static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/) {
@@ -574,13 +603,76 @@ static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/
   return retTrue;
 }
 
+static napi_value StartMouseDragMonitor(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 1) return retFalse;
+
+  stopMouseDragMonitorInternal();
+
+  napi_value resName;
+  napi_create_string_utf8(env, "gbf_mac_drag_monitor", NAPI_AUTO_LENGTH, &resName);
+  if (napi_create_threadsafe_function(env, args[0], nullptr, resName, 0, 1, nullptr, nullptr, nullptr,
+                                      mouseDragCallJs, &gDragTsfn) != 0 ||
+      !gDragTsfn) {
+    gDragTsfn = nullptr;
+    return retFalse;
+  }
+  napi_unref_threadsafe_function(env, gDragTsfn);
+
+  NSEventMask mask = NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+  gDragMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                        handler:^NSEvent*(NSEvent* event) {
+    if (!gDragTsfn) return event;
+    NSEventType type = [event type];
+    if (type == NSEventTypeLeftMouseUp) {
+      napi_call_threadsafe_function(gDragTsfn, reinterpret_cast<void*>(1), napi_tsfn_nonblocking);
+      return event;
+    }
+    if (type == NSEventTypeLeftMouseDragged &&
+        !gDragMovePending.exchange(true, std::memory_order_acq_rel)) {
+      if (napi_call_threadsafe_function(gDragTsfn, nullptr, napi_tsfn_nonblocking) != 0) {
+        gDragMovePending.store(false, std::memory_order_release);
+      }
+    }
+    return event;
+  }];
+  if (!gDragMonitor) {
+    stopMouseDragMonitorInternal();
+    return retFalse;
+  }
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value StopMouseDragMonitor(napi_env env, napi_callback_info /*info*/) {
+  stopMouseDragMonitorInternal();
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /*info*/) {
+  bool pressed = ([NSEvent pressedMouseButtons] & 1) != 0;
+  napi_value ret;
+  napi_get_boolean(env, pressed, &ret);
+  return ret;
+}
+
 extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
   return 8;
 }
 
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
-  napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnStartMon, fnStopMon;
+  napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnStartMon, fnStopMon, fnStartDrag,
+      fnStopDrag, fnIsPrimaryPressed;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -588,6 +680,9 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "setWindowAcceptsMouseMoved", NAPI_AUTO_LENGTH, SetWindowAcceptsMouseMoved, nullptr, &fnAccMove);
   napi_create_function(env, "startMouseMoveMonitor", NAPI_AUTO_LENGTH, StartMouseMoveMonitor, nullptr, &fnStartMon);
   napi_create_function(env, "stopMouseMoveMonitor", NAPI_AUTO_LENGTH, StopMouseMoveMonitor, nullptr, &fnStopMon);
+  napi_create_function(env, "startMouseDragMonitor", NAPI_AUTO_LENGTH, StartMouseDragMonitor, nullptr, &fnStartDrag);
+  napi_create_function(env, "stopMouseDragMonitor", NAPI_AUTO_LENGTH, StopMouseDragMonitor, nullptr, &fnStopDrag);
+  napi_create_function(env, "isPrimaryMouseButtonPressed", NAPI_AUTO_LENGTH, IsPrimaryMouseButtonPressed, nullptr, &fnIsPrimaryPressed);
   napi_set_named_property(env, exports, "listSubviewPointers", fnList);
   napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
@@ -595,6 +690,9 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "setWindowAcceptsMouseMoved", fnAccMove);
   napi_set_named_property(env, exports, "startMouseMoveMonitor", fnStartMon);
   napi_set_named_property(env, exports, "stopMouseMoveMonitor", fnStopMon);
+  napi_set_named_property(env, exports, "startMouseDragMonitor", fnStartDrag);
+  napi_set_named_property(env, exports, "stopMouseDragMonitor", fnStopDrag);
+  napi_set_named_property(env, exports, "isPrimaryMouseButtonPressed", fnIsPrimaryPressed);
   napi_add_env_cleanup_hook(env, onEnvCleanup, nullptr);
   return exports;
 }

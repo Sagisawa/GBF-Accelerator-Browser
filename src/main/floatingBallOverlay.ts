@@ -1,14 +1,16 @@
-import type { BaseWindow, Rectangle, WebContents } from 'electron'
+import { screen, type BaseWindow, type Rectangle, type WebContents } from 'electron'
 import {
   computeFloatingBallPixelPos,
   FLOATING_BALL_SIZE_PX,
   type FloatingBallFeedback,
+  type FloatingBallNativeDragEvent,
   type FloatingBallOverlayBallSnapshot,
   type FloatingBallOverlaySnapshot,
   type FloatingBallState,
 } from '@shared/floatingBall'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppLanguage, AppTheme } from '@shared/types'
+import { registerMacMouseDragListener } from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 const FEEDBACK_DURATION_MS = 1900
@@ -17,8 +19,11 @@ export class FloatingBallOverlay {
   private readonly host: TransparentOverlayWindow
   private lastSerializedSnapshot = ''
   private pendingSnapshot: FloatingBallOverlaySnapshot | null = null
+  private lastSnapshot: FloatingBallOverlaySnapshot | null = null
   private activeFeedback: FloatingBallFeedback | null = null
   private feedbackTimer: NodeJS.Timeout | null = null
+  private interactionActive = false
+  private unregisterMacDragListener: (() => void) | null = null
   private lastLayoutParams: {
     visible: boolean
     clipBounds: Rectangle | null
@@ -34,6 +39,9 @@ export class FloatingBallOverlay {
       preloadFile: 'floatingBallOverlayPreload.js',
       htmlFile: 'floatingBallOverlay.html',
       forwardMouseEvents: true,
+      shouldBeInteractiveAt: (pt) => this.isPointOverBall(pt.x, pt.y),
+      onInteractiveChanged: (interactive) => this.handleInteractiveChanged(interactive),
+      onStaleInteractionEnd: () => this.finishStaleMacInteraction(),
       onReady: () => {
         if (this.pendingSnapshot) {
           const next = this.pendingSnapshot
@@ -43,8 +51,11 @@ export class FloatingBallOverlay {
       },
       onClosed: () => {
         this.clearFeedbackTimer()
+        this.stopMacDragTracking()
+        this.interactionActive = false
         this.lastSerializedSnapshot = ''
         this.pendingSnapshot = null
+        this.lastSnapshot = null
         this.activeFeedback = null
       },
     })
@@ -64,6 +75,14 @@ export class FloatingBallOverlay {
 
   setInteractive(interactive: boolean): void {
     this.host.setInteractive(interactive)
+  }
+
+  setInteractionActive(active: boolean): void {
+    this.interactionActive = active
+    this.host.setInteractionActive(active)
+    if (process.platform === 'darwin' && active) {
+      this.startMacDragTracking()
+    }
   }
 
   showFeedback(feedback: FloatingBallFeedback): void {
@@ -138,6 +157,9 @@ export class FloatingBallOverlay {
   }
 
   hideImmediate(): void {
+    this.stopMacDragTracking()
+    this.interactionActive = false
+    this.lastSnapshot = null
     if (!this.host.isAlive()) return
     this.setInteractive(false)
     this.host.hide()
@@ -145,11 +167,76 @@ export class FloatingBallOverlay {
 
   dispose(): void {
     this.clearFeedbackTimer()
+    this.stopMacDragTracking()
+    this.interactionActive = false
     this.host.dispose()
     this.lastSerializedSnapshot = ''
     this.pendingSnapshot = null
+    this.lastSnapshot = null
     this.activeFeedback = null
     this.lastLayoutParams = null
+  }
+
+  private isPointOverBall(localX: number, localY: number): boolean {
+    const snapshot = this.lastSnapshot ?? this.pendingSnapshot ?? this.buildSnapshotFromLastLayout()
+    if (!snapshot) return false
+    // .floating-ball-btn is 46x46 plus 1px border (48x48); add 1px tolerance for fast sweeps.
+    const minOffset = -1
+    const maxOffset = FLOATING_BALL_SIZE_PX + 3
+    return snapshot.balls.some(
+      (b) =>
+        localX >= b.pixelPos.x + minOffset &&
+        localX < b.pixelPos.x + maxOffset &&
+        localY >= b.pixelPos.y + minOffset &&
+        localY < b.pixelPos.y + maxOffset,
+    )
+  }
+
+  private handleInteractiveChanged(interactive: boolean): void {
+    if (process.platform !== 'darwin') return
+    if (interactive) {
+      this.startMacDragTracking()
+    } else if (!this.interactionActive) {
+      this.stopMacDragTracking()
+    }
+  }
+
+  private startMacDragTracking(): void {
+    if (this.unregisterMacDragListener) return
+    this.unregisterMacDragListener = registerMacMouseDragListener((isMouseUp) => {
+      this.handleMacDragEvent(isMouseUp)
+    })
+  }
+
+  private stopMacDragTracking(): void {
+    this.unregisterMacDragListener?.()
+    this.unregisterMacDragListener = null
+  }
+
+  private handleMacDragEvent(isMouseUp: boolean): void {
+    if (!this.host.isReady() || !this.host.isVisible()) return
+    if (!this.interactionActive && !this.host.isInteractive()) return
+    const bounds = this.host.getBounds()
+    if (!bounds) return
+    const pt = screen.getCursorScreenPoint()
+    const payload: FloatingBallNativeDragEvent = {
+      type: isMouseUp ? 'up' : 'move',
+      clientX: pt.x - bounds.x,
+      clientY: pt.y - bounds.y,
+    }
+    if (isMouseUp) {
+      this.interactionActive = false
+      this.host.setInteractionActive(false)
+      if (!this.host.isInteractive()) {
+        this.stopMacDragTracking()
+      }
+    }
+    this.host.send(IPC_CHANNELS.FLOATING_BALL_NATIVE_DRAG, payload)
+  }
+
+  private finishStaleMacInteraction(): void {
+    if (!this.interactionActive) return
+    this.handleMacDragEvent(true)
   }
 
   private clearFeedbackTimer(): void {
@@ -197,6 +284,7 @@ export class FloatingBallOverlay {
 
   private sendSnapshot(snapshot: FloatingBallOverlaySnapshot, force = false): void {
     if (!this.host.isAlive()) return
+    this.lastSnapshot = snapshot
     if (!this.host.isReady()) {
       this.pendingSnapshot = snapshot
       return

@@ -1392,6 +1392,14 @@ export class IpcBridge {
         runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     })
+    ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE, (event, active: boolean) => {
+      const runtime = this.resolveRuntime(event.sender)
+      if (!runtime) return
+      runtime.floatingBallManager.setOverlayInteractionActive(
+        Boolean(active),
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+      )
+    })
     ipcMain.on(IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, (event, ballId: string) => {
       const runtime = this.resolveRuntime(event.sender)
       if (!runtime) return

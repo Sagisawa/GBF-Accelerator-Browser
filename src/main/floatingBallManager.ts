@@ -211,6 +211,10 @@ export class FloatingBallManager {
     this.resolveContext(runtimeId)?.overlay.setInteractive(Boolean(interactive))
   }
 
+  setOverlayInteractionActive(active: boolean, runtimeId?: string): void {
+    this.resolveContext(runtimeId)?.overlay.setInteractionActive(Boolean(active))
+  }
+
   updateConfig(patch: Partial<Pick<FloatingBallState, 'enabled'>>): FloatingBallState {
     const nextEnabled =
       typeof patch.enabled === 'boolean' ? patch.enabled : this.state.enabled

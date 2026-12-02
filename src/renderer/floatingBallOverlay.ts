@@ -7,6 +7,7 @@ import {
   hexToRgb,
   pixelPosToFloatingBallRatio,
   type FloatingBallItem,
+  type FloatingBallNativeDragEvent,
   type FloatingBallNavigateResult,
   type FloatingBallOverlaySnapshot,
   type FloatingBallPosition,
@@ -17,12 +18,15 @@ import { translate } from '@shared/i18n'
 declare global {
   interface Window {
     floatingBallOverlay?: {
+      platform?: NodeJS.Platform
       getSnapshot(): Promise<FloatingBallOverlaySnapshot | null>
       onSnapshot(cb: (snapshot: FloatingBallOverlaySnapshot) => void): () => void
+      onNativeDrag?(cb: (event: FloatingBallNativeDragEvent) => void): () => void
       saveCurrentUrl(ballId: string): Promise<FloatingBallSaveResult>
       navigateSaved(ballId: string): Promise<FloatingBallNavigateResult>
       commitPosition(ballId: string, position: FloatingBallPosition): void
       setInteractive(interactive: boolean): void
+      setInteractionActive?(active: boolean): void
       openContextMenu(ballId: string): void
     }
   }
@@ -43,6 +47,8 @@ const toastEl = document.getElementById('floating-ball-toast') as HTMLDivElement
 const ballEntries = new Map<string, BallDomEntry>()
 let currentSnapshot: FloatingBallOverlaySnapshot | null = null
 let lastInteractive = false
+let lastInteractionActive = false
+const isDarwin = window.floatingBallOverlay?.platform === 'darwin'
 
 let activeBallId: string | null = null
 let activePointerId: number | null = null
@@ -62,6 +68,12 @@ function setInteractiveSafe(interactive: boolean): void {
   if (lastInteractive === interactive) return
   lastInteractive = interactive
   window.floatingBallOverlay?.setInteractive(interactive)
+}
+
+function setInteractionActiveSafe(active: boolean): void {
+  if (lastInteractionActive === active) return
+  lastInteractionActive = active
+  window.floatingBallOverlay?.setInteractionActive?.(active)
 }
 
 function clearLongPressTimers(): void {
@@ -149,12 +161,14 @@ function createBallDom(id: string): BallDomEntry {
   btn.appendChild(outerRing)
 
   btn.addEventListener('pointerdown', (e) => handleBallPointerDown(id, e))
-  btn.addEventListener('pointermove', (e) => handleBallPointerMove(id, e))
-  btn.addEventListener('pointerup', (e) => finishPointerInteraction(id, e, false))
-  btn.addEventListener('pointercancel', (e) => finishPointerInteraction(id, e, true))
+  btn.addEventListener('pointercancel', (e) => {
+    if (isDarwin) return
+    finishPointerInteraction(id, e.pointerId, e.clientX, e.clientY, true)
+  })
   btn.addEventListener('lostpointercapture', (e) => {
+    if (isDarwin) return
     if (activeBallId === id && (activePointerId === null || e.pointerId === activePointerId)) {
-      finishPointerInteraction(id, e, true)
+      finishPointerInteraction(id, e.pointerId, e.clientX, e.clientY, true)
     }
   })
   btn.addEventListener('contextmenu', (e) => {
@@ -163,6 +177,7 @@ function createBallDom(id: string): BallDomEntry {
     clearLongPressTimers()
     activeBallId = null
     activePointerId = null
+    setInteractionActiveSafe(false)
     window.floatingBallOverlay?.openContextMenu(id)
   })
 
@@ -237,6 +252,7 @@ function applySnapshot(snapshot: FloatingBallOverlaySnapshot): void {
         activePointerId = null
         isDragging = false
         longPressFired = false
+        setInteractionActiveSafe(false)
       }
       entry.btn.remove()
       ballEntries.delete(id)
@@ -309,6 +325,7 @@ function cancelActiveInteraction(clientX?: number, clientY?: number): void {
   isDragging = false
   longPressFired = false
   clearLongPressTimers()
+  setInteractionActiveSafe(false)
   if (entry) {
     entry.btn.classList.remove('is-dragging')
     if (pointerId !== null) {
@@ -346,6 +363,7 @@ function handleBallPointerDown(ballId: string, e: PointerEvent): void {
   entry.btn.classList.remove('is-dragging')
 
   setInteractiveSafe(true)
+  setInteractionActiveSafe(true)
   try {
     entry.btn.setPointerCapture(e.pointerId)
   } catch {
@@ -368,17 +386,13 @@ function handleBallPointerDown(ballId: string, e: PointerEvent): void {
   }, FLOATING_BALL_LONG_PRESS_MS)
 }
 
-function handleBallPointerMove(ballId: string, e: PointerEvent): void {
-  if (activeBallId !== ballId || e.pointerId !== activePointerId || !currentSnapshot) return
-  if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
-    finishPointerInteraction(ballId, e, true)
-    return
-  }
-  const entry = ballEntries.get(ballId)
+function updateDragMove(clientX: number, clientY: number): void {
+  if (activeBallId === null || !currentSnapshot) return
+  const entry = ballEntries.get(activeBallId)
   if (!entry) return
 
-  const dx = e.clientX - dragStartClientX
-  const dy = e.clientY - dragStartClientY
+  const dx = clientX - dragStartClientX
+  const dy = clientY - dragStartClientY
 
   if (!isDragging && !longPressFired && Math.hypot(dx, dy) > FLOATING_BALL_DRAG_THRESHOLD_PX) {
     isDragging = true
@@ -402,8 +416,14 @@ function handleBallPointerMove(ballId: string, e: PointerEvent): void {
   }
 }
 
-function finishPointerInteraction(ballId: string, e: PointerEvent, canceled: boolean): void {
-  if (activeBallId !== ballId || (activePointerId !== null && e.pointerId !== activePointerId)) {
+function finishPointerInteraction(
+  ballId: string,
+  pointerId: number | null,
+  clientX: number,
+  clientY: number,
+  canceled: boolean,
+): void {
+  if (activeBallId !== ballId || (activePointerId !== null && pointerId !== null && pointerId !== activePointerId)) {
     return
   }
   const entry = ballEntries.get(ballId)
@@ -415,12 +435,13 @@ function finishPointerInteraction(ballId: string, e: PointerEvent, canceled: boo
   isDragging = false
   longPressFired = false
   clearLongPressTimers()
+  setInteractionActiveSafe(false)
   entry?.btn.classList.remove('is-dragging')
 
-  if (entry) {
+  if (entry && pointerId !== null) {
     try {
-      if (entry.btn.hasPointerCapture(e.pointerId)) {
-        entry.btn.releasePointerCapture(e.pointerId)
+      if (entry.btn.hasPointerCapture(pointerId)) {
+        entry.btn.releasePointerCapture(pointerId)
       }
     } catch {
       // Ignore release errors
@@ -445,29 +466,53 @@ function finishPointerInteraction(ballId: string, e: PointerEvent, canceled: boo
   if (entry) {
     applyEntryTransform(entry)
   }
-  setInteractiveSafe(hitTestBall(e.clientX, e.clientY))
+  setInteractiveSafe(hitTestBall(clientX, clientY))
 }
+
+window.addEventListener('pointermove', (e) => {
+  if (activeBallId === null) return
+  if (activePointerId !== null && e.pointerId !== activePointerId) return
+  if (!isDarwin && e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+    finishPointerInteraction(activeBallId, e.pointerId, e.clientX, e.clientY, true)
+    return
+  }
+  updateDragMove(e.clientX, e.clientY)
+})
 
 window.addEventListener('pointerup', (e) => {
   if (activeBallId !== null) {
-    finishPointerInteraction(activeBallId, e, false)
+    finishPointerInteraction(activeBallId, e.pointerId, e.clientX, e.clientY, false)
   }
 })
 
 window.addEventListener('pointercancel', (e) => {
+  if (isDarwin) return
   if (activeBallId !== null) {
-    finishPointerInteraction(activeBallId, e, true)
+    finishPointerInteraction(activeBallId, e.pointerId, e.clientX, e.clientY, true)
+  }
+})
+
+window.floatingBallOverlay?.onNativeDrag?.((ev) => {
+  if (activeBallId === null) return
+  if (ev.type === 'move') {
+    updateDragMove(ev.clientX, ev.clientY)
+  } else if (ev.type === 'up') {
+    finishPointerInteraction(activeBallId, activePointerId, ev.clientX, ev.clientY, false)
   }
 })
 
 document.addEventListener(
   'mousemove',
   (e) => {
-    if (activeBallId !== null && (e.buttons & 1) === 0) {
-      cancelActiveInteraction(e.clientX, e.clientY)
+    if (activeBallId !== null) {
+      if (!isDarwin && (e.buttons & 1) === 0) {
+        cancelActiveInteraction(e.clientX, e.clientY)
+        return
+      }
+      setInteractiveSafe(true)
       return
     }
-    if (activeBallId !== null || isDragging) {
+    if (isDragging) {
       setInteractiveSafe(true)
       return
     }

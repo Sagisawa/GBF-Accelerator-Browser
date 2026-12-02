@@ -28,6 +28,9 @@ interface MacClipNativeModule {
   setWindowAcceptsMouseMoved?: (windowHandle: Buffer, accepts: boolean) => boolean
   startMouseMoveMonitor?: (callback: () => void) => boolean
   stopMouseMoveMonitor?: () => boolean
+  startMouseDragMonitor?: (callback: (isMouseUp: boolean) => void) => boolean
+  stopMouseDragMonitor?: () => boolean
+  isPrimaryMouseButtonPressed?: () => boolean
 }
 
 let cachedAddon: MacClipNativeModule | null | undefined
@@ -186,6 +189,45 @@ export function registerMacMouseMoveListener(listener: () => void): () => void {
     if (mouseMoveListeners.size === 0 && mouseMoveMonitorActive) {
       mouseMoveMonitorActive = false
       addon?.stopMouseMoveMonitor?.()
+    }
+  }
+}
+
+const mouseDragListeners = new Set<(isMouseUp: boolean) => void>()
+let mouseDragMonitorActive = false
+
+export function isMacPrimaryMouseButtonPressed(): boolean {
+  if (process.platform !== 'darwin') {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  return Boolean(addon?.isPrimaryMouseButtonPressed?.())
+}
+
+export function registerMacMouseDragListener(
+  listener: (isMouseUp: boolean) => void,
+): () => void {
+  if (process.platform !== 'darwin') {
+    return () => {}
+  }
+  mouseDragListeners.add(listener)
+  const addon = loadMacClipAddon()
+  if (!mouseDragMonitorActive && addon?.startMouseDragMonitor) {
+    mouseDragMonitorActive = addon.startMouseDragMonitor((isMouseUp) => {
+      for (const cb of Array.from(mouseDragListeners)) {
+        try {
+          cb(Boolean(isMouseUp))
+        } catch {
+          // Ignore listener failure
+        }
+      }
+    })
+  }
+  return () => {
+    mouseDragListeners.delete(listener)
+    if (mouseDragListeners.size === 0 && mouseDragMonitorActive) {
+      mouseDragMonitorActive = false
+      addon?.stopMouseDragMonitor?.()
     }
   }
 }
