@@ -608,6 +608,7 @@ export class CompanionWindowManager {
       shouldShowOverlay: () => this.shouldShowEntryFloatingBallOverlay(entry),
       getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
       navigate: (url) => this.navigateEntry(entry, url),
+      reload: () => this.reloadEntry(entry),
       openInCompanionWindow: (url) => {
         this.open({ url })
       },

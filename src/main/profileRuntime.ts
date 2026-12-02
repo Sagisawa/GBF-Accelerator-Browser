@@ -389,6 +389,7 @@ export class ProfileRuntime {
       shouldShowOverlay: () => this.windowManager.shouldShowFloatingBallOverlay(),
       getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
       navigate: (url) => this.windowManager.navigate(url),
+      reload: () => this.windowManager.reload(),
       openInCompanionWindow: (url) => {
         this.companionWindows.open({ url })
       },

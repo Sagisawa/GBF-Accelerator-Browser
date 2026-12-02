@@ -12,6 +12,7 @@ import {
   sanitizeFloatingBallPosition,
   sanitizeFloatingBallState,
   sanitizeFloatingBallUrl,
+  type FloatingBallConfigPatch,
   type FloatingBallCreateInput,
   type FloatingBallFeedbackKind,
   type FloatingBallItem,
@@ -40,6 +41,7 @@ export interface FloatingBallRuntimeHandlers {
   shouldShowOverlay: () => boolean
   getCurrentGameUrl: () => string
   navigate: (url: string) => void
+  reload?: () => void
   openInCompanionWindow?: (url: string) => void
   openFloatingBallSettings?: () => void
 }
@@ -133,6 +135,7 @@ export class FloatingBallManager {
   private cloneState(): FloatingBallState {
     return {
       enabled: this.state.enabled,
+      reloadOnSameUrl: this.state.reloadOnSameUrl,
       balls: this.state.balls.map((item) => ({
         ...item,
         position: { ...item.position },
@@ -151,7 +154,7 @@ export class FloatingBallManager {
     const balls = [...this.state.balls]
     balls[idx] = updated
     this.state = {
-      enabled: this.state.enabled,
+      ...this.state,
       balls,
     }
     this.saveState()
@@ -215,15 +218,23 @@ export class FloatingBallManager {
     this.resolveContext(runtimeId)?.overlay.setInteractionActive(Boolean(active))
   }
 
-  updateConfig(patch: Partial<Pick<FloatingBallState, 'enabled'>>): FloatingBallState {
+  updateConfig(patch: FloatingBallConfigPatch): FloatingBallState {
     const nextEnabled =
       typeof patch.enabled === 'boolean' ? patch.enabled : this.state.enabled
-    if (nextEnabled === this.state.enabled) {
+    const nextReloadOnSameUrl =
+      typeof patch.reloadOnSameUrl === 'boolean'
+        ? patch.reloadOnSameUrl
+        : this.state.reloadOnSameUrl
+    if (
+      nextEnabled === this.state.enabled &&
+      nextReloadOnSameUrl === this.state.reloadOnSameUrl
+    ) {
       return this.getState()
     }
     this.state = {
+      ...this.state,
       enabled: nextEnabled,
-      balls: this.state.balls,
+      reloadOnSameUrl: nextReloadOnSameUrl,
     }
     this.saveState()
     this.broadcastState()
@@ -257,7 +268,7 @@ export class FloatingBallManager {
       position: input?.position ? sanitizeFloatingBallPosition(input.position) : base.position,
     }
     this.state = {
-      enabled: this.state.enabled,
+      ...this.state,
       balls: [...this.state.balls, nextBall],
     }
     this.saveState()
@@ -292,7 +303,7 @@ export class FloatingBallManager {
     const idx = this.findBallIndex(ballId)
     if (idx < 0) return this.getState()
     this.state = {
-      enabled: this.state.enabled,
+      ...this.state,
       balls: this.state.balls.filter((b) => b.id !== ballId),
     }
     this.saveState()
@@ -358,7 +369,7 @@ export class FloatingBallManager {
       savedAt: Date.now(),
     }
     this.state = {
-      enabled: this.state.enabled,
+      ...this.state,
       balls,
     }
     this.saveState()
@@ -412,6 +423,10 @@ export class FloatingBallManager {
 
     const currentUrl = sanitizeFloatingBallUrl(ctx.handlers.getCurrentGameUrl())
     if (currentUrl && currentUrl === savedUrl) {
+      if (this.state.reloadOnSameUrl && ctx.handlers.reload) {
+        ctx.handlers.reload()
+        return { ok: true, navigated: true }
+      }
       this.emitFeedback(
         ctx.runtimeId,
         ball.id,
@@ -477,6 +492,15 @@ export class FloatingBallManager {
         enabled: Boolean(savedUrl),
         click: () => {
           this.clearSavedUrl(ball.id)
+        },
+      },
+      { type: 'separator' },
+      {
+        label: this.t('menus.floatingBallMenu.reloadOnSameUrl'),
+        type: 'checkbox',
+        checked: this.state.reloadOnSameUrl,
+        click: () => {
+          this.updateConfig({ reloadOnSameUrl: !this.state.reloadOnSameUrl })
         },
       },
       { type: 'separator' },

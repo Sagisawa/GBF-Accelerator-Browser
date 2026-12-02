@@ -62,6 +62,7 @@ function createMockOverlay() {
 function createMockHandlers(initialUrl = 'https://game.granbluefantasy.jp/#mypage') {
   let currentUrl = initialUrl
   const navigated: string[] = []
+  let reloadCount = 0
   const handlers: FloatingBallRuntimeHandlers = {
     getHostWindow: () => null,
     getOverlayBounds: () => ({ x: 0, y: 34, width: 480, height: 800 }),
@@ -71,10 +72,14 @@ function createMockHandlers(initialUrl = 'https://game.granbluefantasy.jp/#mypag
       navigated.push(url)
       currentUrl = url
     },
+    reload: () => {
+      reloadCount += 1
+    },
   }
   return {
     handlers,
     navigated,
+    getReloadCount: () => reloadCount,
     setUrl(url: string) {
       currentUrl = url
     },
@@ -155,9 +160,17 @@ describe('floatingBall shared helpers', () => {
       ],
     })
     expect(deduped.enabled).toBe(false)
+    expect(deduped.reloadOnSameUrl).toBe(false)
     expect(deduped.balls.map((b) => b.id)).toEqual(['b1', 'b1-2'])
     expect(deduped.balls[0].savedUrl).toBeNull()
     expect(deduped.balls[1].savedUrl).toBe('https://game.granbluefantasy.jp/#mypage')
+
+    const withReloadEnabled = sanitizeFloatingBallState({
+      enabled: true,
+      reloadOnSameUrl: true,
+      balls: [],
+    })
+    expect(withReloadEnabled.reloadOnSameUrl).toBe(true)
   })
 })
 
@@ -395,5 +408,56 @@ describe('FloatingBallManager', () => {
     expect(destroyedWin.focus).not.toHaveBeenCalled()
 
     mgr.dispose()
+  })
+
+  it('defaults reloadOnSameUrl to false and reloads the active runtime when enabled', () => {
+    const dir = makeTempDir('fb-reload-same-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+
+    expect(mgr.getState().reloadOnSameUrl).toBe(false)
+
+    const mainOv = createMockOverlay()
+    const compOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+    const compHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+
+    mgr.registerRuntime('default', mainOv.overlay, mainHandlers.handlers)
+    mgr.registerRuntime('default::companion:1', compOv.overlay, compHandlers.handlers)
+
+    const ballId = mgr.getState().balls[0].id
+    mgr.saveCurrentUrl(ballId, 'default')
+
+    // Disabled by default: emits sameUrl feedback and does not reload
+    expect(mgr.navigateSaved(ballId, 'default')).toEqual({
+      ok: true,
+      navigated: false,
+      reason: 'sameUrl',
+    })
+    expect(mainHandlers.getReloadCount()).toBe(0)
+    expect(mainOv.feedbacks.at(-1)).toMatchObject({ ballId, kind: 'sameUrl' })
+
+    // Enable reloadOnSameUrl and verify persistence across ball updates and reload from disk
+    mgr.updateConfig({ reloadOnSameUrl: true })
+    expect(mgr.getState().reloadOnSameUrl).toBe(true)
+
+    const feedbackCountBefore = mainOv.feedbacks.length
+    expect(mgr.navigateSaved(ballId, 'default')).toEqual({ ok: true, navigated: true })
+    expect(mainHandlers.getReloadCount()).toBe(1)
+    expect(compHandlers.getReloadCount()).toBe(0)
+    expect(mainOv.feedbacks).toHaveLength(feedbackCountBefore)
+
+    // Companion runtime also reloads only itself on same URL
+    expect(mgr.navigateSaved(ballId, 'default::companion:1')).toEqual({ ok: true, navigated: true })
+    expect(compHandlers.getReloadCount()).toBe(1)
+    expect(mainHandlers.getReloadCount()).toBe(1)
+
+    // Preserved across ball list mutations and persisted on disk
+    mgr.addBall({ name: 'Extra' })
+    expect(mgr.getState().reloadOnSameUrl).toBe(true)
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().reloadOnSameUrl).toBe(true)
+
+    mgr.dispose()
+    reloaded.dispose()
   })
 })

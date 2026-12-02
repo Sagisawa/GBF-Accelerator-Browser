@@ -24,6 +24,7 @@ import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
@@ -97,6 +98,15 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           <template #icon><Plus class="w-3.5 h-3.5" /></template>
           {{ t('settings.floatingBall.addBtn') }}
         </UiButton>
+      </div>
+
+      <div class="flex flex-col hairline-t pt-1">
+        <UiSettingRow
+          :label="t('settings.floatingBall.reloadOnSameUrlLabel')"
+          :description="t('settings.floatingBall.reloadOnSameUrlDesc')"
+          :model-value="store.floatingBallState.reloadOnSameUrl"
+          @update:model-value="store.setFloatingBallReloadOnSameUrl($event)"
+        />
       </div>
     </UiCard>
 

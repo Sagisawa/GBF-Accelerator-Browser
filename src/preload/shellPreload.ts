@@ -37,6 +37,7 @@ import type {
   BookmarkState,
 } from '@shared/bookmarks'
 import type {
+  FloatingBallConfigPatch,
   FloatingBallCreateInput,
   FloatingBallItemPatch,
   FloatingBallNavigateResult,
@@ -191,7 +192,7 @@ export interface GbfShellApi {
   onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
 
   getFloatingBallState(): Promise<FloatingBallState>
-  updateFloatingBallConfig(patch: Partial<Pick<FloatingBallState, 'enabled'>>): Promise<FloatingBallState>
+  updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState>
   addFloatingBall(input?: FloatingBallCreateInput): Promise<FloatingBallState>
   updateFloatingBall(ballId: string, patch: FloatingBallItemPatch): Promise<FloatingBallState>
   removeFloatingBall(ballId: string): Promise<FloatingBallState>

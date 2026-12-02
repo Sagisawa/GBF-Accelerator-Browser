@@ -116,6 +116,7 @@ export class FloatingBallOverlay {
       clipBounds: params.clipBounds ? { ...params.clipBounds } : null,
       state: {
         enabled: params.state.enabled,
+        reloadOnSameUrl: params.state.reloadOnSameUrl,
         balls: params.state.balls.map((b) => ({ ...b, position: { ...b.position } })),
       },
       theme: params.theme,
@@ -265,6 +266,7 @@ export class FloatingBallOverlay {
     return {
       state: {
         enabled: state.enabled,
+        reloadOnSameUrl: state.reloadOnSameUrl,
         balls: state.balls.map((b) => ({ ...b, position: { ...b.position } })),
       },
       theme,

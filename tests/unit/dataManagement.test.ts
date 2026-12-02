@@ -105,6 +105,7 @@ function createTestHarness(userDataDir: string) {
     }
     let floatingBall = {
       enabled: true,
+      reloadOnSameUrl: false,
       balls: [
         {
           id: 'ball-1',
@@ -157,6 +158,7 @@ function createTestHarness(userDataDir: string) {
         resetDefaults: () => {
           floatingBall = {
             enabled: true,
+            reloadOnSameUrl: false,
             balls: [
               {
                 id: 'ball-1',

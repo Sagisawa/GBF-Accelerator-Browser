@@ -53,6 +53,7 @@ import {
 } from '@shared/bookmarks'
 import {
   createDefaultFloatingBallState,
+  type FloatingBallConfigPatch,
   type FloatingBallCreateInput,
   type FloatingBallItemPatch,
   type FloatingBallNavigateResult,
@@ -1558,10 +1559,24 @@ export const useShellStore = defineStore('shell', () => {
     return idx
   }
 
-  async function setFloatingBallEnabled(enabled: boolean): Promise<FloatingBallState> {
-    const next = await window.gbfShell.updateFloatingBallConfig({ enabled: Boolean(enabled) })
+  async function updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState> {
+    const plainPatch: FloatingBallConfigPatch = {
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.reloadOnSameUrl !== undefined
+        ? { reloadOnSameUrl: Boolean(patch.reloadOnSameUrl) }
+        : {}),
+    }
+    const next = await window.gbfShell.updateFloatingBallConfig(plainPatch)
     floatingBallState.value = next
     return next
+  }
+
+  async function setFloatingBallEnabled(enabled: boolean): Promise<FloatingBallState> {
+    return updateFloatingBallConfig({ enabled: Boolean(enabled) })
+  }
+
+  async function setFloatingBallReloadOnSameUrl(enabled: boolean): Promise<FloatingBallState> {
+    return updateFloatingBallConfig({ reloadOnSameUrl: Boolean(enabled) })
   }
 
   async function addFloatingBall(input?: FloatingBallCreateInput): Promise<FloatingBallState> {
@@ -1780,6 +1795,7 @@ export const useShellStore = defineStore('shell', () => {
     exportBookmarkJson,
     consumePendingBookmarkEditIndex,
     setFloatingBallEnabled,
+    setFloatingBallReloadOnSameUrl,
     addFloatingBall,
     updateFloatingBall,
     removeFloatingBall,

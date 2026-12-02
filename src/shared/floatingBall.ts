@@ -40,7 +40,13 @@ export interface FloatingBallItem {
 
 export interface FloatingBallState {
   enabled: boolean
+  reloadOnSameUrl: boolean
   balls: FloatingBallItem[]
+}
+
+export interface FloatingBallConfigPatch {
+  enabled?: boolean
+  reloadOnSameUrl?: boolean
 }
 
 export interface FloatingBallCreateInput {
@@ -136,6 +142,7 @@ export function createDefaultFloatingBallItem(
 export function createDefaultFloatingBallState(): FloatingBallState {
   return {
     enabled: true,
+    reloadOnSameUrl: false,
     balls: [createDefaultFloatingBallItem(1)],
   }
 }
@@ -251,6 +258,7 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
   }
   const obj = raw as Record<string, unknown>
   const masterEnabled = typeof obj.enabled === 'boolean' ? obj.enabled : true
+  const reloadOnSameUrl = typeof obj.reloadOnSameUrl === 'boolean' ? obj.reloadOnSameUrl : false
 
   if (Array.isArray(obj.balls)) {
     const balls: FloatingBallItem[] = []
@@ -268,6 +276,7 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
     }
     return {
       enabled: masterEnabled,
+      reloadOnSameUrl,
       balls,
     }
   }
@@ -282,6 +291,7 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
     const base = createDefaultFloatingBallItem(1)
     return {
       enabled: masterEnabled,
+      reloadOnSameUrl,
       balls: [
         {
           ...base,

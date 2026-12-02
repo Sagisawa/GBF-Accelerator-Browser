@@ -9,10 +9,10 @@ import {
   type MouseButtonInput,
 } from '@shared/bookmarks'
 import type {
+  FloatingBallConfigPatch,
   FloatingBallCreateInput,
   FloatingBallItemPatch,
   FloatingBallPosition,
-  FloatingBallState,
 } from '@shared/floatingBall'
 import {
   APP_FULL_NAME,
@@ -1320,7 +1320,7 @@ export class IpcBridge {
     })
     ipcMain.handle(
       IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG,
-      (event, patch: Partial<Pick<FloatingBallState, 'enabled'>>) => {
+      (event, patch: FloatingBallConfigPatch) => {
         const runtime = this.resolveRuntime(event.sender)
         if (!runtime) throw new Error('No active profile runtime')
         return runtime.floatingBallManager.updateConfig(patch)
