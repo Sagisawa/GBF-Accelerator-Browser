@@ -3,6 +3,7 @@ import { shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
+  computeAutoFitZoomForHeight,
   computeDefaultWindowHeight,
   computeGameViewportLayout,
   computeGameViewportScale,
@@ -236,6 +237,7 @@ describe('gameViewport', () => {
       submenuWidthPx: 2000,
       hasModalOverlay: false,
       zoom: 1,
+      scrollX: 0,
     })
   })
 
@@ -756,5 +758,27 @@ describe('computeDefaultWindowHeight', () => {
     expect(computeDefaultWindowHeight(0)).toBe(920)
     expect(computeDefaultWindowHeight(-100)).toBe(920)
     expect(computeDefaultWindowHeight(Number.NaN)).toBe(920)
+  })
+})
+
+describe('computeAutoFitZoomForHeight and scrollX sanitization', () => {
+  it('scales zoom down in 5% steps when availableHeight is short and applies hysteresis cleanly', () => {
+    expect(computeAutoFitZoomForHeight({ availableHeight: 820, currentZoom: 1 })).toBe(1)
+    // 600 / 740 = 0.8108 -> stepped floor = 0.80
+    expect(computeAutoFitZoomForHeight({ availableHeight: 600, currentZoom: 1 })).toBe(0.8)
+    // 555 / 740 = 0.75 -> stepped floor = 0.75, but hysteresis prevents jumping up by 1 step until +12px
+    expect(computeAutoFitZoomForHeight({ availableHeight: 595, currentZoom: 0.75 })).toBe(0.8)
+    expect(computeAutoFitZoomForHeight({ availableHeight: 560, currentZoom: 0.75 })).toBe(0.75)
+    // Tiny height returns minZoom (0.5)
+    expect(computeAutoFitZoomForHeight({ availableHeight: 280, currentZoom: 1 })).toBe(0.5)
+    // Near baseline keeps <1.0 zoom until clearing hysteresis threshold
+    expect(computeAutoFitZoomForHeight({ availableHeight: 745, currentZoom: 0.95 })).toBe(0.95)
+    expect(computeAutoFitZoomForHeight({ availableHeight: 755, currentZoom: 0.95 })).toBe(1)
+  })
+
+  it('sanitizes read-only scrollX bounds safely', () => {
+    expect(sanitizeGamePageMetrics({ hasGameColumn: true, scrollX: 128 }).scrollX).toBe(128)
+    expect(sanitizeGamePageMetrics({ hasGameColumn: true, scrollX: -20 }).scrollX).toBe(0)
+    expect(sanitizeGamePageMetrics({ hasGameColumn: true, scrollX: 99999 }).scrollX).toBe(5000)
   })
 })

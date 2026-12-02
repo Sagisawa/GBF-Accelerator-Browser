@@ -51,6 +51,9 @@ export interface RegisteredDockWindowOptions {
   win: BaseWindow
   defaultDockSide?: WindowDockSide
   onDockSideChanged?: (dockSide: WindowDockSide) => void
+  matchAnchorHeightWhenDocked?: boolean
+  autoFlipSideWhenBlocked?: boolean
+  shouldAutoShowWithAnchor?: () => boolean
 }
 
 interface ManagedDockWindow {
@@ -60,6 +63,9 @@ interface ManagedDockWindow {
   dockSide: WindowDockSide
   lastSyncedBounds: WindowBounds | null
   onDockSideChanged?: (dockSide: WindowDockSide) => void
+  matchAnchorHeightWhenDocked: boolean
+  autoFlipSideWhenBlocked: boolean
+  shouldAutoShowWithAnchor?: () => boolean
   cleanup: () => void
 }
 
@@ -76,7 +82,12 @@ function isValidDockSide(raw: unknown): raw is WindowDockSide {
 }
 
 function isValidDockKind(raw: unknown): raw is DockWindowKind {
-  return raw === 'tarouPopup' || raw === 'companion' || raw === 'profileWindow'
+  return (
+    raw === 'toolPanel' ||
+    raw === 'tarouPopup' ||
+    raw === 'companion' ||
+    raw === 'profileWindow'
+  )
 }
 
 function sanitizeBounds(raw: unknown): WindowBounds | undefined {
@@ -134,6 +145,9 @@ export function sanitizeDockState(raw: unknown): DockState {
   }
 
   return {
+    toolPanelMode: isValidDockSide(obj.toolPanelMode)
+      ? obj.toolPanelMode
+      : DEFAULT_DOCK_STATE.toolPanelMode,
     tarouPopupMode: isValidDockSide(obj.tarouPopupMode)
       ? obj.tarouPopupMode
       : DEFAULT_DOCK_STATE.tarouPopupMode,
@@ -212,6 +226,56 @@ export function computeDockedWindowBounds(input: ComputeDockedWindowBoundsInput)
     width,
     height,
   }
+}
+
+export function resolveEdgeSafeDockSide(input: {
+  anchorBounds: WindowBounds
+  childWidth: number
+  dockSide: WindowDockSide
+  workArea: WindowBounds
+  anchorInsets?: Partial<WindowFrameInsets>
+  childInsets?: Partial<WindowFrameInsets>
+  severeCrushOnly?: boolean
+}): WindowDockSide {
+  if (input.dockSide !== 'left' && input.dockSide !== 'right') {
+    return input.dockSide
+  }
+  const aLeft = Math.max(0, Math.round(input.anchorInsets?.left ?? 0))
+  const aRight = Math.max(0, Math.round(input.anchorInsets?.right ?? 0))
+  const cLeft = Math.max(0, Math.round(input.childInsets?.left ?? 0))
+  const cRight = Math.max(0, Math.round(input.childInsets?.right ?? 0))
+  const visibleChildWidth = Math.max(120, Math.round(input.childWidth) - cLeft - cRight)
+
+  const leftAvailable = Math.max(0, input.anchorBounds.x + aLeft - input.workArea.x)
+  const rightAvailable = Math.max(
+    0,
+    input.workArea.x +
+      input.workArea.width -
+      (input.anchorBounds.x + input.anchorBounds.width - aRight),
+  )
+
+  const currentAvailable = input.dockSide === 'left' ? leftAvailable : rightAvailable
+  const oppositeAvailable = input.dockSide === 'left' ? rightAvailable : leftAvailable
+  const oppositeSide: Exclude<WindowDockSide, 'none'> =
+    input.dockSide === 'left' ? 'right' : 'left'
+
+  if (input.severeCrushOnly) {
+    if (currentAvailable <= 24 && oppositeAvailable >= visibleChildWidth) {
+      return oppositeSide
+    }
+    return input.dockSide
+  }
+
+  if (currentAvailable < visibleChildWidth) {
+    if (oppositeAvailable >= visibleChildWidth) {
+      return oppositeSide
+    }
+    if (currentAvailable <= 48 && oppositeAvailable > currentAvailable + 48) {
+      return oppositeSide
+    }
+  }
+
+  return input.dockSide
 }
 
 export function detectSnapTarget(input: DetectSnapTargetInput): WindowDockSide {
@@ -322,6 +386,7 @@ export class WindowDockManager {
       }
     }
     return {
+      toolPanelMode: this.state.toolPanelMode,
       tarouPopupMode: this.state.tarouPopupMode,
       profileWindowMode: this.state.profileWindowMode,
       companionMode: this.state.companionMode,
@@ -351,9 +416,18 @@ export class WindowDockManager {
   }
 
   private getDefaultModeForKind(kind: DockWindowKind): WindowDockSide {
+    if (kind === 'toolPanel') return this.state.toolPanelMode
     if (kind === 'tarouPopup') return this.state.tarouPopupMode
     if (kind === 'companion') return this.state.companionMode
     return this.state.profileWindowMode
+  }
+
+  private getOrderedManagedWindows(): ManagedDockWindow[] {
+    return Array.from(this.managedWindows.values()).sort((a, b) => {
+      const aPriority = a.kind === 'toolPanel' ? 0 : 1
+      const bPriority = b.kind === 'toolPanel' ? 0 : 1
+      return aPriority - bPriority
+    })
   }
 
   private getAnchorBounds(): WindowBounds | null {
@@ -373,10 +447,10 @@ export class WindowDockManager {
     excludeWindowKey?: string,
   ): number {
     let offset = 0
-    for (const entry of this.managedWindows.values()) {
+    for (const entry of this.getOrderedManagedWindows()) {
       if (entry.windowKey === excludeWindowKey) continue
       if (entry.dockSide !== dockSide) continue
-      if (entry.win.isDestroyed() || entry.win.isMinimized()) continue
+      if (entry.win.isDestroyed() || entry.win.isMinimized() || !entry.win.isVisible()) continue
       const b = entry.win.getBounds()
       const insets = getWindowFrameInsets(entry.win)
       offset += Math.max(0, b.width - insets.left - insets.right)
@@ -389,9 +463,11 @@ export class WindowDockManager {
     kind: DockWindowKind
     defaultSize: { width: number; height: number }
     preferredDockSide?: WindowDockSide
+    matchAnchorHeightWhenDocked?: boolean
+    autoFlipSideWhenBlocked?: boolean
   }): { bounds: WindowBounds; dockSide: WindowDockSide } {
     const saved = this.state.placements[options.windowKey]
-    const dockSide: WindowDockSide =
+    let dockSide: WindowDockSide =
       options.preferredDockSide ?? saved?.dockSide ?? this.getDefaultModeForKind(options.kind)
     const size = saved?.bounds
       ? { width: saved.bounds.width, height: saved.bounds.height }
@@ -400,28 +476,44 @@ export class WindowDockManager {
     const anchorBounds = this.getAnchorBounds()
     if (dockSide !== 'none' && anchorBounds) {
       const workArea = this.getWorkAreaForBounds(anchorBounds)
-      const stackOffsetPx = this.computeStackOffset(dockSide, options.windowKey)
       const anchorInsets = getWindowFrameInsets(this.anchorWindow)
       const existingWin = this.managedWindows.get(options.windowKey)?.win ?? null
       const childInsets =
         existingWin && !existingWin.isDestroyed()
           ? getWindowFrameInsets(existingWin)
           : anchorInsets
-      const overlapPx =
-        dockSide === 'right'
-          ? anchorInsets.right + childInsets.left
-          : anchorInsets.left + childInsets.right
-      return {
-        bounds: computeDockedWindowBounds({
+      if (options.autoFlipSideWhenBlocked && !options.preferredDockSide) {
+        dockSide = resolveEdgeSafeDockSide({
           anchorBounds,
-          childSize: size,
+          childWidth: size.width,
           dockSide,
-          stackOffsetPx,
           workArea,
-          overlapPx,
-          workAreaInset: childInsets,
-        }),
-        dockSide,
+          anchorInsets,
+          childInsets,
+          severeCrushOnly: false,
+        })
+      }
+      if (dockSide !== 'none') {
+        const stackOffsetPx = this.computeStackOffset(dockSide, options.windowKey)
+        const overlapPx =
+          dockSide === 'right'
+            ? anchorInsets.right + childInsets.left
+            : anchorInsets.left + childInsets.right
+        const resolvedSize = options.matchAnchorHeightWhenDocked
+          ? { width: size.width, height: anchorBounds.height }
+          : size
+        return {
+          bounds: computeDockedWindowBounds({
+            anchorBounds,
+            childSize: resolvedSize,
+            dockSide,
+            stackOffsetPx,
+            workArea,
+            overlapPx,
+            workAreaInset: childInsets,
+          }),
+          dockSide,
+        }
       }
     }
 
@@ -495,10 +587,15 @@ export class WindowDockManager {
       this.syncAllDockedWindows()
     }
     const onShow = (): void => {
+      for (const entry of this.getOrderedManagedWindows()) {
+        if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
+        if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
+        this.prepareWindowForShow(entry.windowKey)
+      }
       this.runWithSyncGuard(() => {
-        for (const entry of this.managedWindows.values()) {
+        for (const entry of this.getOrderedManagedWindows()) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
-          entry.lastSyncedBounds = null
+          if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
           if (!entry.win.isVisible()) {
             entry.win.showInactive()
           }
@@ -690,6 +787,9 @@ export class WindowDockManager {
       dockSide,
       lastSyncedBounds: null,
       onDockSideChanged: options.onDockSideChanged,
+      matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
+      autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
+      shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
       cleanup: () => {
         if (settleTimer) {
           clearTimeout(settleTimer)
@@ -768,6 +868,30 @@ export class WindowDockManager {
     if (dockSide !== 'none') {
       this.syncAllDockedWindows()
     }
+    this.saveStateNow()
+    this.emitChanged()
+    return this.getState()
+  }
+
+  setToolPanelMode(dockSide: WindowDockSide): DockState {
+    this.state.toolPanelMode = dockSide
+    for (const entry of this.managedWindows.values()) {
+      if (entry.kind === 'toolPanel') {
+        entry.dockSide = dockSide
+        entry.lastSyncedBounds = null
+        entry.onDockSideChanged?.(dockSide)
+        if (!entry.win.isDestroyed()) {
+          this.state.placements[entry.windowKey] = {
+            windowKey: entry.windowKey,
+            kind: entry.kind,
+            dockSide,
+            bounds: entry.win.getBounds(),
+            updatedAt: Date.now(),
+          }
+        }
+      }
+    }
+    this.syncAllDockedWindows()
     this.saveStateNow()
     this.emitChanged()
     return this.getState()
@@ -860,10 +984,14 @@ export class WindowDockManager {
   }
 
   setModes(modes: {
+    toolPanelMode?: WindowDockSide
     tarouPopupMode?: WindowDockSide
     profileWindowMode?: WindowDockSide
     companionMode?: WindowDockSide
   }): DockState {
+    if (isValidDockSide(modes.toolPanelMode)) {
+      this.setToolPanelMode(modes.toolPanelMode)
+    }
     if (isValidDockSide(modes.tarouPopupMode)) {
       this.setTarouPopupMode(modes.tarouPopupMode)
     }
@@ -880,10 +1008,97 @@ export class WindowDockManager {
     if (options?.clearPlacements) {
       this.state.placements = {}
     }
+    this.setToolPanelMode(DEFAULT_DOCK_STATE.toolPanelMode)
     this.setTarouPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
     this.setProfileWindowMode(DEFAULT_DOCK_STATE.profileWindowMode)
     this.setCompanionMode(DEFAULT_DOCK_STATE.companionMode)
     return this.getState()
+  }
+
+  private applyResolvedSideChange(
+    entry: ManagedDockWindow,
+    nextSide: WindowDockSide,
+  ): boolean {
+    if (nextSide === entry.dockSide) return false
+    entry.dockSide = nextSide
+    entry.lastSyncedBounds = null
+    if (entry.kind === 'toolPanel') {
+      this.state.toolPanelMode = nextSide
+    }
+    entry.onDockSideChanged?.(nextSide)
+    return true
+  }
+
+  /**
+   * Positions a docked child window (and flips its dock side if the anchor is pressed
+   * against the monitor edge) BEFORE calling show(), preventing a stale-position flash
+   * or overlapping the anchor window.
+   */
+  prepareWindowForShow(windowKey: string): void {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry || entry.dockSide === 'none' || entry.win.isDestroyed()) return
+    const anchorBounds = this.getAnchorBounds()
+    if (!anchorBounds) return
+
+    const anchorInsets = getWindowFrameInsets(this.anchorWindow)
+    const workArea = this.getWorkAreaForBounds(anchorBounds)
+    let sideChanged = false
+
+    this.runWithSyncGuard(() => {
+      const currentBounds = entry.win.getBounds()
+      const childInsets = getWindowFrameInsets(entry.win)
+      let side = entry.dockSide
+      if (entry.autoFlipSideWhenBlocked) {
+        const resolvedSide = resolveEdgeSafeDockSide({
+          anchorBounds,
+          childWidth: currentBounds.width,
+          dockSide: side,
+          workArea,
+          anchorInsets,
+          childInsets,
+          severeCrushOnly: false,
+        })
+        if (this.applyResolvedSideChange(entry, resolvedSide)) {
+          side = resolvedSide
+          sideChanged = true
+        }
+      }
+      if (side !== 'left' && side !== 'right') return
+      const overlapPx =
+        side === 'right'
+          ? anchorInsets.right + childInsets.left
+          : anchorInsets.left + childInsets.right
+      const stackOffsetPx = this.computeStackOffset(side, entry.windowKey)
+      const target = computeDockedWindowBounds({
+        anchorBounds,
+        childSize: {
+          width: currentBounds.width,
+          height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : currentBounds.height,
+        },
+        dockSide: side,
+        stackOffsetPx,
+        workArea,
+        overlapPx,
+        workAreaInset: childInsets,
+      })
+
+      if (!boundsEqual(currentBounds, target)) {
+        entry.win.setBounds(target)
+      }
+      entry.lastSyncedBounds = { ...target }
+      this.state.placements[entry.windowKey] = {
+        windowKey: entry.windowKey,
+        kind: entry.kind,
+        dockSide: side,
+        bounds: target,
+        updatedAt: Date.now(),
+      }
+    })
+
+    if (sideChanged) {
+      this.scheduleSave()
+      this.emitChanged()
+    }
   }
 
   syncAllDockedWindows(): void {
@@ -891,23 +1106,50 @@ export class WindowDockManager {
     if (!anchorBounds) return
     const anchorInsets = getWindowFrameInsets(this.anchorWindow)
     const workArea = this.getWorkAreaForBounds(anchorBounds)
+    let anySideChanged = false
 
     this.runWithSyncGuard(() => {
       const stackOffsets: Record<'left' | 'right', number> = { left: 0, right: 0 }
-      for (const entry of this.managedWindows.values()) {
-        if (entry.dockSide === 'none' || entry.win.isDestroyed() || entry.win.isMinimized()) {
+      for (const entry of this.getOrderedManagedWindows()) {
+        if (
+          entry.dockSide === 'none' ||
+          entry.win.isDestroyed() ||
+          entry.win.isMinimized() ||
+          !entry.win.isVisible()
+        ) {
           continue
         }
         const currentBounds = entry.win.getBounds()
         const childInsets = getWindowFrameInsets(entry.win)
-        const side = entry.dockSide
+        let side: WindowDockSide = entry.dockSide
+        if (entry.autoFlipSideWhenBlocked) {
+          const resolvedSide = resolveEdgeSafeDockSide({
+            anchorBounds,
+            childWidth: currentBounds.width,
+            dockSide: side,
+            workArea,
+            anchorInsets,
+            childInsets,
+            severeCrushOnly: true,
+          })
+          if (this.applyResolvedSideChange(entry, resolvedSide)) {
+            side = resolvedSide
+            anySideChanged = true
+          }
+        }
+        if (side !== 'left' && side !== 'right') {
+          continue
+        }
         const overlapPx =
           side === 'right'
             ? anchorInsets.right + childInsets.left
             : anchorInsets.left + childInsets.right
         const target = computeDockedWindowBounds({
           anchorBounds,
-          childSize: { width: currentBounds.width, height: currentBounds.height },
+          childSize: {
+            width: currentBounds.width,
+            height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : currentBounds.height,
+          },
           dockSide: side,
           stackOffsetPx: stackOffsets[side],
           workArea,
@@ -932,6 +1174,11 @@ export class WindowDockManager {
         }
       }
     })
+
+    if (anySideChanged) {
+      this.scheduleSave()
+      this.emitChanged()
+    }
   }
 
   syncAlwaysOnTop(alwaysOnTop: boolean): void {

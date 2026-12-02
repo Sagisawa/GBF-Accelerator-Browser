@@ -1,0 +1,964 @@
+import path from 'node:path'
+import {
+  BrowserWindow,
+  clipboard,
+  Menu,
+  View,
+  WebContentsView,
+  type BaseWindow,
+  type MenuItemConstructorOptions,
+  type Rectangle,
+  type WebContents,
+} from 'electron'
+import { redactDiagnosticsText, redactUrlForDiagnostics } from '@shared/diagnostics'
+import { translate } from '@shared/i18n'
+import {
+  clampGameZoomFactor,
+  DEFAULT_GAME_ZOOM_FACTOR,
+  type AppLanguage,
+  type AppTheme,
+  type GameLoadError,
+  type GamePageMetrics,
+} from '@shared/types'
+import { resolveAppIconPath } from '../appIcon'
+import type { DiagnosticsSink } from '../diagnostics'
+import type { TarouContextMenuItem } from '../extensionHostBridge'
+import {
+  applyWebZoomToMetrics,
+  computeDesiredClipWidth,
+  computeGameViewportScale,
+  DEFAULT_GAME_METRICS,
+  sanitizeGamePageMetrics,
+} from '../gameViewport'
+import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
+import { MacViewClipper } from '../macClipHelper'
+import { RaidNoAnimCssController } from '../raidNoAnimCss'
+
+export interface GameViewCallbacks {
+  getMainWindow(): BaseWindow | null
+  getDefaultEntryUrl(): string
+  isClosingOrDisposed(): boolean
+  getTheme(): AppTheme
+  getLanguage(): AppLanguage
+  getAlwaysOnTop(): boolean
+  getKeepRunningInBackground(): boolean
+  getTarouAudioMuted(): boolean
+  getTarouSidePanelWebContents(): WebContents | null
+  setTarouSidePanelMuted(muted: boolean): void
+  trackPopupWindow(popup: BrowserWindow, options?: { usesAppIcon?: boolean }): void
+  onBeforeInputEvent?(input: Electron.Input, source: 'game' | 'shell'): boolean
+  onBeforeMouseEvent?(mouse: Electron.MouseInputEvent, source: 'game' | 'shell'): boolean
+  onShouldSuppressContextMenu?(): boolean
+  onDeferContextMenu?(showMenu: () => void): boolean
+  onGestureCancel?(): void
+  onGameInputFocusReset?(): void
+  onOverlayBoundsChanged?(): void
+  onGameWebContentsCreated?(wc: WebContents): void
+  onContextMenuAction?(
+    menuItemId: string,
+    extra: { srcUrl?: string; pageUrl?: string },
+  ): void
+  onCompanionOpenRequested?(url?: string): void
+  onGameMetricsChanged(prevHasGameColumn: boolean, prevHoleWidth: number | null): void
+  onStateChanged(): void
+  onSyncVisibility(): void
+  onUpdateViewBounds(): void
+}
+
+function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
+  if (!a) return false
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+export class GameViewController {
+  private readonly partition: string
+  private readonly preloadDir: string
+  private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly callbacks: GameViewCallbacks
+  private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
+  private readonly macClipper = new MacViewClipper('main-game')
+
+  private gameClipView: View | null = null
+  private gameView: WebContentsView | null = null
+  private gameMetrics: GamePageMetrics = { ...DEFAULT_GAME_METRICS }
+  private stableGbfGameWidth = 0
+  private lastClipBounds: Rectangle | null = null
+  private lastGameBounds: Rectangle | null = null
+  private recreateGameViewImmediate: NodeJS.Immediate | null = null
+  private gameLoadError: GameLoadError | null = null
+  private isMuted = false
+  private isDevToolsOpen = false
+  private currentUrl = ''
+  private currentTitle = 'Granblue Fantasy'
+  private pendingNavigation: string | null = null
+  private gameNavigationCommitted = false
+  private startupPending = false
+  private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
+  private tarouContextMenuItems: TarouContextMenuItem[] = []
+  private extensionContextMenuTitle = 'Extension'
+
+  constructor(options: {
+    partition: string
+    preloadDir: string
+    initialUrl: string
+    diagnosticsSink?: DiagnosticsSink
+    callbacks: GameViewCallbacks
+  }) {
+    this.partition = options.partition
+    this.preloadDir = options.preloadDir
+    this.currentUrl = options.initialUrl
+    this.diagnosticsSink = options.diagnosticsSink
+    this.callbacks = options.callbacks
+  }
+
+  getGameView(): WebContentsView | null {
+    return this.gameView
+  }
+
+  getGameClipView(): View | null {
+    return this.gameClipView
+  }
+
+  getGameMetrics(): GamePageMetrics {
+    return this.gameMetrics
+  }
+
+  getStableGbfGameWidth(): number {
+    return this.stableGbfGameWidth
+  }
+
+  getLastClipBounds(): Rectangle | null {
+    return this.lastClipBounds
+  }
+
+  getGameZoomFactor(): number {
+    return this.gameZoomFactor
+  }
+
+  setGameZoomFactorValue(zoom: number): void {
+    this.gameZoomFactor = clampGameZoomFactor(zoom)
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      wc.setZoomFactor(this.gameZoomFactor)
+    }
+  }
+
+  isSkipRaidAnimEnabled(): boolean {
+    return this.raidNoAnimCtrl.isEnabled()
+  }
+
+  async setSkipRaidAnimCss(enabled: boolean): Promise<void> {
+    await this.raidNoAnimCtrl.setEnabled(enabled, this.getAliveGameWebContents())
+  }
+
+  isMutedState(): boolean {
+    return this.isMuted
+  }
+
+  setMutedState(muted: boolean): void {
+    this.isMuted = muted
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      wc.setAudioMuted(muted)
+    }
+  }
+
+  isDevToolsOpenState(): boolean {
+    return this.isDevToolsOpen
+  }
+
+  getCurrentUrl(): string {
+    return this.currentUrl
+  }
+
+  setCurrentUrl(url: string): void {
+    this.currentUrl = url
+    if (!this.gameNavigationCommitted) {
+      this.pendingNavigation = url
+    }
+  }
+
+  setPendingNavigation(url: string): void {
+    if (!this.gameNavigationCommitted) {
+      this.pendingNavigation = url
+    }
+  }
+
+  isGameNavigationCommitted(): boolean {
+    return this.gameNavigationCommitted
+  }
+
+  isStartupPending(): boolean {
+    return this.startupPending
+  }
+
+  getGameLoadError(): GameLoadError | null {
+    return this.gameLoadError ? { ...this.gameLoadError } : null
+  }
+
+  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
+    this.tarouContextMenuItems = items
+    const trimmed = extensionName?.trim()
+    if (trimmed) {
+      this.extensionContextMenuTitle = trimmed
+    }
+  }
+
+  getAliveGameWebContents(): WebContents | null {
+    const wc = this.gameView?.webContents
+    if (!wc || wc.isDestroyed()) {
+      return null
+    }
+    return wc
+  }
+
+  getGameTabInfo(): { id: number; windowId: number; url: string; title: string } {
+    const wc = this.getAliveGameWebContents()
+    const mainWindow = this.callbacks.getMainWindow()
+    return {
+      id: wc ? wc.id : 1,
+      windowId: mainWindow && !mainWindow.isDestroyed() ? mainWindow.id : 1,
+      url: wc ? wc.getURL() || this.currentUrl : this.currentUrl,
+      title: wc ? wc.getTitle() || this.currentTitle : this.currentTitle,
+    }
+  }
+
+  getEffectiveGameScale(): number {
+    return computeGameViewportScale(this.gameMetrics, this.gameZoomFactor)
+  }
+
+  getGameHoleWidth(mobageBarVisible: boolean, gbfSubmenuVisible: boolean): number | null {
+    if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
+      return null
+    }
+    return computeDesiredClipWidth(
+      mobageBarVisible,
+      gbfSubmenuVisible,
+      applyWebZoomToMetrics(this.gameMetrics, this.gameZoomFactor),
+    )
+  }
+
+  resetForNewWindow(): void {
+    this.stableGbfGameWidth = 0
+  }
+
+  resetMacClipper(mainWindow: BaseWindow | null): void {
+    this.macClipper.reset(mainWindow)
+  }
+
+  syncMacClipper(mainWindow: BaseWindow | null, clipBounds: Rectangle | null, visible: boolean): void {
+    this.macClipper.sync(mainWindow, clipBounds, visible)
+  }
+
+  syncVisibility(hideCenter: boolean): void {
+    this.macClipper.sync(this.callbacks.getMainWindow(), this.lastClipBounds, !hideCenter)
+    if (this.gameClipView) {
+      this.gameClipView.setVisible(!hideCenter)
+    }
+    if (this.gameView && this.getAliveGameWebContents()) {
+      this.gameView.setVisible(!hideCenter)
+    }
+  }
+
+  applyLayoutBounds(
+    mainWindow: BaseWindow,
+    clipBounds: Rectangle,
+    gameBounds: Rectangle,
+    hideCenter: boolean,
+  ): void {
+    if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+      this.stableGbfGameWidth = Math.max(this.stableGbfGameWidth, gameBounds.width)
+    }
+    const clipChanged = !boundsEqual(this.lastClipBounds, clipBounds)
+    const clipSizeChanged =
+      !this.lastClipBounds ||
+      this.lastClipBounds.width !== clipBounds.width ||
+      this.lastClipBounds.height !== clipBounds.height
+    const gameChanged = !boundsEqual(this.lastGameBounds, gameBounds)
+
+    if (this.gameClipView && clipChanged) {
+      this.gameClipView.setBounds(clipBounds)
+    }
+    if (this.gameView && this.getAliveGameWebContents()) {
+      if (gameChanged) {
+        this.gameView.setBounds(gameBounds)
+      } else if (clipSizeChanged && process.platform !== 'darwin') {
+        this.gameView.setBounds({ ...gameBounds, x: gameBounds.x - 1 })
+        this.gameView.setBounds(gameBounds)
+      }
+    }
+
+    this.lastClipBounds = { ...clipBounds }
+    this.lastGameBounds = { ...gameBounds }
+    this.macClipper.sync(mainWindow, clipBounds, !hideCenter)
+  }
+
+  updateGameMetrics(
+    raw: unknown,
+    mobageBarVisible: boolean,
+    gbfSubmenuVisible: boolean,
+  ): void {
+    const prevHasGameColumn = this.gameMetrics.hasGameColumn
+    const prevHoleWidth = this.getGameHoleWidth(mobageBarVisible, gbfSubmenuVisible)
+    this.gameMetrics = sanitizeGamePageMetrics(raw)
+    this.diagnosticsSink?.({
+      category: 'viewport',
+      event: 'game-metrics',
+      data: {
+        hasGameColumn: this.gameMetrics.hasGameColumn,
+        gameWidthPx: this.gameMetrics.gameWidthPx,
+        leftOffsetPx: this.gameMetrics.leftOffsetPx,
+        hasMobageBar: this.gameMetrics.hasMobageBar,
+        hasSubmenu: this.gameMetrics.hasSubmenu,
+        submenuWidthPx: this.gameMetrics.submenuWidthPx,
+        hasModalOverlay: this.gameMetrics.hasModalOverlay,
+        zoom: this.gameMetrics.zoom,
+        webZoomFactor: this.gameZoomFactor,
+      },
+    })
+    this.callbacks.onGameMetricsChanged(prevHasGameColumn, prevHoleWidth)
+  }
+
+  mountGameView(
+    initialUrl: string,
+    options?: { deferNavigation?: boolean },
+  ): WebContentsView {
+    const mainWindow = this.callbacks.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new Error('Cannot mount gameView without an active mainWindow')
+    }
+
+    const keepRunning = this.callbacks.getKeepRunningInBackground()
+    const gameView = new WebContentsView({
+      webPreferences: {
+        partition: this.partition,
+        preload: path.join(this.preloadDir, 'gamePreload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: !keepRunning,
+      },
+    })
+    gameView.setBackgroundColor('#0a101c')
+    if (!this.gameClipView) {
+      this.gameClipView = new View()
+      mainWindow.contentView.addChildView(this.gameClipView, 0)
+    }
+    this.macClipper.captureBeforeMount(mainWindow)
+    this.gameClipView.addChildView(gameView)
+    this.gameView = gameView
+
+    const wc = gameView.webContents
+    wc.setBackgroundThrottling(!keepRunning)
+    wc.setAudioMuted(this.isMuted)
+    wc.setZoomFactor(this.gameZoomFactor)
+    this.configureWindowOpenHandler(wc)
+    this.attachDiagnosticsToGameWebContents(wc)
+
+    wc.on('before-input-event', (event, input) => {
+      if (this.handleGameZoomKeyInput(input)) {
+        event.preventDefault()
+        return
+      }
+      if (this.callbacks.onBeforeInputEvent?.(input, 'game')) {
+        event.preventDefault()
+      }
+    })
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (this.callbacks.onBeforeMouseEvent?.(mouse, 'game')) {
+        event.preventDefault()
+      }
+    })
+    wc.on('input-event', (event, inputEvent) => {
+      if (inputEvent.type !== 'mouseWheel') return
+      const mods = inputEvent.modifiers ?? []
+      const hasCtrl = mods.includes('control') || mods.includes('ctrl') || mods.includes('meta')
+      if (!hasCtrl || mods.includes('alt')) return
+      const wheel = inputEvent as Electron.MouseWheelInputEvent
+      if (typeof wheel.deltaY === 'number' && wheel.deltaY !== 0) {
+        event.preventDefault()
+        this.setGameZoomFactorWithSync(this.gameZoomFactor + (wheel.deltaY > 0 ? 0.1 : -0.1))
+      }
+    })
+
+    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      if (this.gameLoadError) {
+        this.gameLoadError = null
+        this.callbacks.onSyncVisibility()
+        this.callbacks.onStateChanged()
+      }
+      this.raidNoAnimCtrl.onMainFrameNavigationStart()
+      this.callbacks.onGestureCancel?.()
+      this.callbacks.onGameInputFocusReset?.()
+      this.callbacks.onOverlayBoundsChanged?.()
+    })
+
+    wc.on('did-navigate', (_e, url) => {
+      this.currentUrl = url
+      if (shouldResetGameMetricsForUrl(url)) {
+        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.stableGbfGameWidth = 0
+        this.callbacks.onUpdateViewBounds()
+      }
+      this.callbacks.onOverlayBoundsChanged?.()
+      this.callbacks.onStateChanged()
+    })
+    wc.on('did-navigate-in-page', (_e, url) => {
+      this.currentUrl = url
+      this.callbacks.onStateChanged()
+    })
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(this.gameZoomFactor)
+        void this.raidNoAnimCtrl.sync(wc)
+      }
+    })
+    wc.on('did-finish-load', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(this.gameZoomFactor)
+      }
+      if (this.gameLoadError) {
+        this.gameLoadError = null
+        this.callbacks.onSyncVisibility()
+        this.callbacks.onOverlayBoundsChanged?.()
+        this.callbacks.onStateChanged()
+      }
+    })
+    wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return
+      this.gameLoadError = {
+        errorCode,
+        errorDescription: errorDescription || this.t('gameError.fallbackDesc'),
+        validatedUrl: validatedURL || this.currentUrl,
+        isMainFrame: true,
+        timestamp: Date.now(),
+      }
+      this.callbacks.onSyncVisibility()
+      this.callbacks.onOverlayBoundsChanged?.()
+      this.callbacks.onStateChanged()
+    })
+    wc.on('page-title-updated', (_e, title) => {
+      if (title) this.currentTitle = title
+    })
+    wc.on('devtools-opened', () => {
+      this.isDevToolsOpen = true
+      this.callbacks.onStateChanged()
+    })
+    wc.on('devtools-closed', () => {
+      this.isDevToolsOpen = false
+      this.callbacks.onStateChanged()
+    })
+
+    this.attachContextMenu(wc)
+
+    wc.on('destroyed', () => {
+      const currentMain = this.callbacks.getMainWindow()
+      if (this.callbacks.isClosingOrDisposed() || !currentMain || currentMain.isDestroyed()) {
+        return
+      }
+      if (this.gameView === gameView) {
+        try {
+          this.gameClipView?.removeChildView(gameView)
+        } catch {
+          // Ignore if already removed
+        }
+        this.gameView = null
+        this.macClipper.reset(currentMain)
+        this.isDevToolsOpen = false
+        this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+        this.stableGbfGameWidth = 0
+        this.lastClipBounds = null
+        this.lastGameBounds = null
+        this.callbacks.onStateChanged()
+        if (this.recreateGameViewImmediate) {
+          clearImmediate(this.recreateGameViewImmediate)
+        }
+        this.recreateGameViewImmediate = setImmediate(() => {
+          this.recreateGameViewImmediate = null
+          if (this.callbacks.isClosingOrDisposed()) return
+          this.ensureGameView(this.currentUrl || this.callbacks.getDefaultEntryUrl())
+        })
+      }
+    })
+
+    this.callbacks.onUpdateViewBounds()
+    this.callbacks.onGameWebContentsCreated?.(wc)
+    if (options?.deferNavigation) {
+      this.pendingNavigation = initialUrl
+      this.gameNavigationCommitted = false
+      this.startupPending = true
+    } else {
+      this.pendingNavigation = null
+      this.gameNavigationCommitted = true
+      void wc.loadURL(initialUrl)
+    }
+    return gameView
+  }
+
+  private setGameZoomFactorWithSync(rawZoom: number): void {
+    this.setGameZoomFactorValue(rawZoom)
+    this.callbacks.onUpdateViewBounds()
+    this.callbacks.onStateChanged()
+  }
+
+  commitGameNavigation(url?: string): void {
+    const target = url ?? this.pendingNavigation ?? this.callbacks.getDefaultEntryUrl()
+    this.pendingNavigation = null
+    this.gameNavigationCommitted = true
+    if (this.startupPending) {
+      this.startupPending = false
+      this.callbacks.onSyncVisibility()
+      this.callbacks.onStateChanged()
+    }
+    const wc = this.getAliveGameWebContents()
+    if (!wc) {
+      this.ensureGameView(target)
+      return
+    }
+    void wc.loadURL(target)
+  }
+
+  ensureGameView(initialUrl: string = this.callbacks.getDefaultEntryUrl()): WebContents | null {
+    if (this.callbacks.isClosingOrDisposed()) {
+      return null
+    }
+    const alive = this.getAliveGameWebContents()
+    if (alive) {
+      return alive
+    }
+    const mainWindow = this.callbacks.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return null
+    }
+    const newView = this.mountGameView(initialUrl, {
+      deferNavigation: !this.gameNavigationCommitted,
+    })
+    return newView.webContents
+  }
+
+  navigate(url: string): void {
+    if (!url.startsWith('https://') && !url.startsWith('http://')) {
+      return
+    }
+    if (!this.gameNavigationCommitted) {
+      this.pendingNavigation = url
+      return
+    }
+    if (this.gameLoadError) {
+      this.gameLoadError = null
+      this.callbacks.onSyncVisibility()
+      this.callbacks.onStateChanged()
+    }
+    const wc = this.getAliveGameWebContents()
+    if (!wc) {
+      this.ensureGameView(url)
+      return
+    }
+    void wc.loadURL(url)
+  }
+
+  goBack(): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc?.navigationHistory.canGoBack()) {
+      wc.navigationHistory.goBack()
+    }
+  }
+
+  goForward(): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc?.navigationHistory.canGoForward()) {
+      wc.navigationHistory.goForward()
+    }
+  }
+
+  copyCurrentUrl(): string {
+    const url = this.getGameTabInfo().url
+    if (url) {
+      clipboard.writeText(url)
+    }
+    return url
+  }
+
+  reload(): void {
+    if (this.gameLoadError) {
+      this.gameLoadError = null
+      this.callbacks.onSyncVisibility()
+      this.callbacks.onStateChanged()
+    }
+    const wc = this.getAliveGameWebContents()
+    if (!wc) {
+      this.ensureGameView(this.currentUrl || this.callbacks.getDefaultEntryUrl())
+      return
+    }
+    wc.reload()
+  }
+
+  toggleMute(): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      this.isMuted = !wc.isAudioMuted()
+      wc.setAudioMuted(this.isMuted)
+    } else {
+      this.isMuted = !this.isMuted
+    }
+    this.callbacks.setTarouSidePanelMuted(this.callbacks.getTarouAudioMuted())
+    this.callbacks.onStateChanged()
+  }
+
+  toggleDevTools(): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc) {
+      if (wc.isDevToolsOpened()) {
+        wc.closeDevTools()
+        this.isDevToolsOpen = false
+      } else {
+        wc.openDevTools({ mode: 'detach' })
+        this.isDevToolsOpen = true
+      }
+    } else {
+      this.isDevToolsOpen = false
+    }
+    this.callbacks.onStateChanged()
+  }
+
+  showDevTools(): boolean {
+    const wc = this.getAliveGameWebContents()
+    if (!wc || wc.isDestroyed()) {
+      this.isDevToolsOpen = false
+      return false
+    }
+    if (!wc.isDevToolsOpened()) {
+      wc.openDevTools({ mode: 'detach' })
+      this.isDevToolsOpen = true
+      this.callbacks.onStateChanged()
+    }
+    return true
+  }
+
+  clearPendingTasks(): void {
+    if (this.recreateGameViewImmediate) {
+      clearImmediate(this.recreateGameViewImmediate)
+      this.recreateGameViewImmediate = null
+    }
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.callbacks.getLanguage(), key, params)
+  }
+
+  private handleGameZoomKeyInput(input: Electron.Input): boolean {
+    if (input.type !== 'keyDown') return false
+    if (!(input.control || input.meta) || input.alt) return false
+    if (input.key === '=' || input.key === '+') {
+      this.setGameZoomFactorWithSync(this.gameZoomFactor + 0.1)
+      return true
+    }
+    if (input.key === '-' || input.key === '_') {
+      this.setGameZoomFactorWithSync(this.gameZoomFactor - 0.1)
+      return true
+    }
+    if (input.key === '0') {
+      this.setGameZoomFactorWithSync(DEFAULT_GAME_ZOOM_FACTOR)
+      return true
+    }
+    return false
+  }
+
+  private configureWindowOpenHandler(wc: WebContents): void {
+    wc.setWindowOpenHandler(({ url }) => {
+      if (!isAllowedPopupUrl(url)) {
+        this.diagnosticsSink?.({
+          category: 'nav',
+          event: 'window-open-blocked',
+          data: { url: redactUrlForDiagnostics(url) },
+        })
+        return { action: 'deny' }
+      }
+      this.diagnosticsSink?.({
+        category: 'nav',
+        event: 'window-open-requested',
+        data: { url: redactUrlForDiagnostics(url) },
+      })
+      const iconPath = resolveAppIconPath(this.callbacks.getTheme())
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 540,
+          height: 740,
+          ...(iconPath ? { icon: iconPath } : {}),
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0f17',
+        },
+      }
+    })
+
+    wc.on('did-create-window', (childWin) => {
+      childWin.setMenuBarVisibility(false)
+      childWin.webContents.setBackgroundThrottling(!this.callbacks.getKeepRunningInBackground())
+      this.callbacks.trackPopupWindow(childWin)
+      this.configureWindowOpenHandler(childWin.webContents)
+      this.attachDiagnosticsToGameWebContents(childWin.webContents)
+      this.diagnosticsSink?.({
+        category: 'nav',
+        event: 'window-open-created',
+        data: { url: redactUrlForDiagnostics(childWin.webContents.getURL()) },
+      })
+    })
+  }
+
+  private openUrlInPopup(url: string): void {
+    if (this.callbacks.isClosingOrDisposed() || !isAllowedPopupUrl(url)) return
+    const iconPath = resolveAppIconPath(this.callbacks.getTheme())
+    const popup = new BrowserWindow({
+      width: 680,
+      height: 620,
+      ...(iconPath ? { icon: iconPath } : {}),
+      autoHideMenuBar: true,
+      backgroundColor: '#0b0f17',
+      webPreferences: {
+        partition: this.partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: !this.callbacks.getKeepRunningInBackground(),
+      },
+    })
+    popup.setMenuBarVisibility(false)
+    popup.webContents.setBackgroundThrottling(!this.callbacks.getKeepRunningInBackground())
+    this.callbacks.trackPopupWindow(popup)
+    this.configureWindowOpenHandler(popup.webContents)
+    void popup.loadURL(url)
+  }
+
+  private attachContextMenu(wc: WebContents): void {
+    wc.on('context-menu', (_e, params) => {
+      const showMenu = () => {
+        const mainWindow = this.callbacks.getMainWindow()
+        if (!mainWindow || mainWindow.isDestroyed() || wc.isDestroyed()) return
+        const template: MenuItemConstructorOptions[] = []
+
+        if (params.mediaType === 'image' && params.srcURL) {
+          const imgUrl = params.srcURL
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openImage'),
+              enabled: isAllowedPopupUrl(imgUrl),
+              click: () => this.openUrlInPopup(imgUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.saveImage'),
+              click: () => wc.downloadURL(imgUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.copyImage'),
+              click: () => wc.copyImageAt(params.x, params.y),
+            },
+            {
+              label: this.t('menus.gameMenu.copyImageUrl'),
+              click: () => clipboard.writeText(imgUrl),
+            },
+            { type: 'separator' },
+          )
+        }
+
+        if (params.linkURL) {
+          const linkUrl = params.linkURL
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openInCompanion'),
+              enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.callbacks.onCompanionOpenRequested),
+              click: () => this.callbacks.onCompanionOpenRequested?.(linkUrl),
+            },
+            {
+              label: this.t('menus.gameMenu.copyLinkUrl'),
+              click: () => clipboard.writeText(linkUrl),
+            },
+            { type: 'separator' },
+          )
+        } else if (this.callbacks.onCompanionOpenRequested) {
+          const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
+          template.push(
+            {
+              label: this.t('menus.gameMenu.openSameAccountCompanion'),
+              click: () => this.callbacks.onCompanionOpenRequested?.(pageUrl),
+            },
+            { type: 'separator' },
+          )
+        }
+
+        template.push(
+          {
+            label: this.t('menus.gameMenu.back'),
+            enabled: wc.navigationHistory.canGoBack(),
+            click: () => this.goBack(),
+          },
+          {
+            label: this.t('menus.gameMenu.forward'),
+            enabled: wc.navigationHistory.canGoForward(),
+            click: () => wc.navigationHistory.goForward(),
+          },
+          { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
+          { type: 'separator' },
+        )
+
+        if (params.isEditable) {
+          template.push(
+            { role: 'cut', label: this.t('menus.gameMenu.cut'), enabled: params.editFlags.canCut },
+            { role: 'copy', label: this.t('menus.gameMenu.copy'), enabled: params.editFlags.canCopy },
+            { role: 'paste', label: this.t('menus.gameMenu.paste'), enabled: params.editFlags.canPaste },
+          )
+        } else if (params.selectionText) {
+          template.push({
+            role: 'copy',
+            label: this.t('menus.gameMenu.copy'),
+            enabled: params.editFlags.canCopy,
+          })
+        }
+        template.push({
+          role: 'selectAll',
+          label: this.t('menus.gameMenu.selectAll'),
+          enabled: params.editFlags.canSelectAll,
+        })
+
+        const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
+          if (item.contexts.includes('all') || item.contexts.includes('page')) return true
+          if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
+            return true
+          }
+          if (item.contexts.includes('link') && Boolean(params.linkURL)) return true
+          if (item.contexts.includes('selection') && Boolean(params.selectionText)) return true
+          return false
+        })
+
+        if (matchingTarouItems.length > 0) {
+          template.push(
+            { type: 'separator' },
+            {
+              label: this.extensionContextMenuTitle,
+              submenu: matchingTarouItems.map((item) => ({
+                label: item.title,
+                click: () => {
+                  this.callbacks.onContextMenuAction?.(item.id, {
+                    srcUrl: params.srcURL || undefined,
+                    pageUrl: params.pageURL || wc.getURL(),
+                  })
+                },
+              })),
+            },
+          )
+        }
+
+        template.push(
+          { type: 'separator' },
+          {
+            label: this.t('menus.gameMenu.inspect'),
+            click: () => wc.inspectElement(params.x, params.y),
+          },
+        )
+
+        Menu.buildFromTemplate(template).popup({ window: mainWindow })
+      }
+
+      if (this.callbacks.onDeferContextMenu?.(showMenu)) return
+      if (this.callbacks.onShouldSuppressContextMenu?.()) return
+      showMenu()
+    })
+  }
+
+  private attachDiagnosticsToGameWebContents(wc: WebContents): void {
+    const sink = this.diagnosticsSink
+    if (!sink) return
+
+    wc.on('did-start-navigation', (details) => {
+      if (!sink.isEnabled() || !details.isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-start-navigation',
+        data: {
+          url: redactUrlForDiagnostics(details.url),
+          isSameDocument: details.isSameDocument,
+        },
+      })
+    })
+    wc.on('did-redirect-navigation', (details) => {
+      if (!sink.isEnabled() || !details.isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-redirect-navigation',
+        data: { url: redactUrlForDiagnostics(details.url) },
+      })
+    })
+    wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'nav',
+        event: 'did-navigate',
+        data: { url: redactUrlForDiagnostics(url), status: httpResponseCode },
+      })
+    })
+    wc.on('did-navigate-in-page', (_event, url) => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'nav',
+        event: 'did-navigate-in-page',
+        data: { url: redactUrlForDiagnostics(url) },
+      })
+    })
+    wc.on('did-finish-load', () => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'nav',
+        event: 'did-finish-load',
+        data: { url: redactUrlForDiagnostics(wc.getURL()) },
+      })
+    })
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!sink.isEnabled() || !isMainFrame) return
+      sink({
+        category: 'error',
+        event: 'did-fail-load',
+        data: { errorCode, errorDescription, url: redactUrlForDiagnostics(validatedURL) },
+      })
+    })
+    wc.on('console-message', (details) => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'console',
+        event: 'console-message',
+        data: {
+          level: details.level,
+          message: redactDiagnosticsText(details.message),
+          sourceId: redactUrlForDiagnostics(details.sourceId),
+        },
+      })
+    })
+    wc.on('did-frame-navigate', (_event, url, httpResponseCode, _httpStatusText, isMainFrame) => {
+      if (!sink.isEnabled() || isMainFrame) return
+      sink({
+        category: 'nav',
+        event: 'did-frame-navigate',
+        data: { url: redactUrlForDiagnostics(url), status: httpResponseCode },
+      })
+    })
+    wc.on('render-process-gone', (_event, details) => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'error',
+        event: 'render-process-gone',
+        data: { reason: details.reason, exitCode: details.exitCode },
+      })
+    })
+    wc.on('preload-error', (_event, preloadPath, error) => {
+      if (!sink.isEnabled()) return
+      sink({
+        category: 'error',
+        event: 'preload-error',
+        data: {
+          preload: path.basename(preloadPath),
+          message: error instanceof Error ? error.message : String(error),
+        },
+      })
+    })
+  }
+}

@@ -1,0 +1,1101 @@
+import type { UserscriptItem } from '@shared/userscripts'
+
+export function buildBackgroundScript(relayPort: number, relayToken: string): string {
+  return `(() => {
+  const STORAGE_PREFIX = 'us_gm:';
+  const RELAY_PORT = ${relayPort};
+  const RELAY_TOKEN = ${JSON.stringify(relayToken)};
+  const BLOCKED_HOST_RE = /^(localhost|127\\.\\d+\\.\\d+\\.\\d+|0\\.0\\.0\\.0|\\[::1\\]|::1)$/i;
+
+  function isSafeExternalHttpUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return false;
+      }
+      if (BLOCKED_HOST_RE.test(parsed.hostname)) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  const activeControllers = new Map();
+  const menuPorts = new Map();
+  let menuWs = null;
+  let menuWsConnected = false;
+  let menuWsReconnectTimer = null;
+  let menuWsPingTimer = null;
+
+  function countTotalMenus() {
+    let total = 0;
+    for (const entry of menuPorts.values()) {
+      total += entry.menus.size;
+    }
+    return total;
+  }
+
+  function sendMenuWsJson(payload) {
+    if (menuWs && menuWs.readyState === 1) {
+      try {
+        menuWs.send(JSON.stringify(payload));
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function syncAllMenusOverWs() {
+    const pages = [];
+    for (const [pageId, entry] of menuPorts.entries()) {
+      if (entry.menus.size > 0) {
+        pages.push({ pageId, menus: Array.from(entry.menus.values()) });
+      }
+    }
+    sendMenuWsJson({ type: 'menu.syncAll', pages });
+  }
+
+  function closeMenuWs() {
+    if (menuWsReconnectTimer) {
+      clearTimeout(menuWsReconnectTimer);
+      menuWsReconnectTimer = null;
+    }
+    if (menuWsPingTimer) {
+      clearInterval(menuWsPingTimer);
+      menuWsPingTimer = null;
+    }
+    const ws = menuWs;
+    menuWs = null;
+    menuWsConnected = false;
+    if (ws) {
+      try { ws.close(1000, 'idle'); } catch {}
+    }
+  }
+
+  function ensureMenuWs() {
+    if (!(RELAY_PORT > 0 && RELAY_TOKEN) || countTotalMenus() === 0) return;
+    if (menuWs && (menuWs.readyState === 0 || menuWs.readyState === 1)) return;
+    if (menuWsReconnectTimer) {
+      clearTimeout(menuWsReconnectTimer);
+      menuWsReconnectTimer = null;
+    }
+    try {
+      const ws = new WebSocket(
+        'ws://127.0.0.1:' + RELAY_PORT + '/menu-ws?token=' + encodeURIComponent(RELAY_TOKEN),
+      );
+      menuWs = ws;
+      ws.addEventListener('open', () => {
+        if (menuWs !== ws) return;
+        menuWsConnected = true;
+        if (countTotalMenus() === 0) {
+          closeMenuWs();
+          return;
+        }
+        syncAllMenusOverWs();
+        if (menuWsPingTimer) clearInterval(menuWsPingTimer);
+        menuWsPingTimer = setInterval(() => {
+          if (countTotalMenus() === 0) {
+            closeMenuWs();
+            return;
+          }
+          sendMenuWsJson({ type: 'menu.ping' });
+        }, 20000);
+      });
+      ws.addEventListener('message', (event) => {
+        if (menuWs !== ws || typeof event.data !== 'string') return;
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg && msg.type === 'menu.invoke') {
+          const target = menuPorts.get(String(msg.pageId || ''));
+          if (target && target.port) {
+            try {
+              target.port.postMessage({
+                type: 'menu.invoke',
+                scriptId: msg.scriptId,
+                menuId: msg.menuId,
+              });
+            } catch {}
+          }
+        }
+      });
+      const handleClose = () => {
+        if (menuWs !== ws) return;
+        menuWs = null;
+        menuWsConnected = false;
+        if (menuWsPingTimer) {
+          clearInterval(menuWsPingTimer);
+          menuWsPingTimer = null;
+        }
+        if (countTotalMenus() > 0 && !menuWsReconnectTimer) {
+          menuWsReconnectTimer = setTimeout(() => {
+            menuWsReconnectTimer = null;
+            ensureMenuWs();
+          }, 500);
+        }
+      };
+      ws.addEventListener('close', handleClose);
+      ws.addEventListener('error', handleClose);
+    } catch {
+      menuWs = null;
+      menuWsConnected = false;
+    }
+  }
+
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || typeof port.name !== 'string' || !port.name.startsWith('gbf-us-menu:')) return;
+    const pageId = port.name.slice('gbf-us-menu:'.length);
+    if (!pageId) return;
+
+    const pageEntry = { port, menus: new Map() };
+    menuPorts.set(pageId, pageEntry);
+
+    port.onMessage.addListener((msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'menu.register' && msg.item && typeof msg.item === 'object') {
+        const key = String(msg.item.scriptId || '') + '\\0' + String(msg.item.menuId || '');
+        pageEntry.menus.set(key, {
+          scriptId: String(msg.item.scriptId || ''),
+          scriptName: String(msg.item.scriptName || ''),
+          pageId,
+          menuId: String(msg.item.menuId || ''),
+          caption: String(msg.item.caption || ''),
+          title: String(msg.item.title || ''),
+          accessKey: String(msg.item.accessKey || ''),
+        });
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.register', pageId, item: pageEntry.menus.get(key) });
+        } else {
+          ensureMenuWs();
+        }
+      } else if (msg.type === 'menu.unregister') {
+        const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+        pageEntry.menus.delete(key);
+        if (menuWsConnected) {
+          sendMenuWsJson({
+            type: 'menu.unregister',
+            pageId,
+            scriptId: String(msg.scriptId || ''),
+            menuId: String(msg.menuId || ''),
+          });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      } else if (msg.type === 'menu.clearPage') {
+        pageEntry.menus.clear();
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.clearPage', pageId });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      }
+    });
+
+    port.onDisconnect.addListener(() => {
+      if (menuPorts.get(pageId) === pageEntry) {
+        menuPorts.delete(pageId);
+        if (menuWsConnected) {
+          sendMenuWsJson({ type: 'menu.clearPage', pageId });
+        }
+        if (countTotalMenus() === 0) closeMenuWs();
+      }
+    });
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || typeof message !== 'object') return false;
+
+    if (message.type === 'gm.storage.getAll') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        sendResponse({ ok: true, data: res[key] && typeof res[key] === 'object' ? res[key] : {} });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.storage.set') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
+        current[String(message.name)] = message.value;
+        chrome.storage.local.set({ [key]: current }, () => {
+          sendResponse({ ok: !chrome.runtime.lastError });
+        });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.storage.delete') {
+      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      chrome.storage.local.get([key], (res) => {
+        const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
+        delete current[String(message.name)];
+        chrome.storage.local.set({ [key]: current }, () => {
+          sendResponse({ ok: !chrome.runtime.lastError });
+        });
+      });
+      return true;
+    }
+
+    if (message.type === 'gm.xhr.abort') {
+      const ctrl = activeControllers.get(String(message.reqId || ''));
+      if (ctrl) {
+        activeControllers.delete(String(message.reqId || ''));
+        try { ctrl.abort(); } catch {}
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'gm.xhr') {
+      const details = message.details || {};
+      const reqId = String(message.reqId || '');
+      if (!isSafeExternalHttpUrl(details.url)) {
+        sendResponse({ ok: false, error: 'Blocked or unsupported URL' });
+        return false;
+      }
+
+      const controller = new AbortController();
+      if (reqId) activeControllers.set(reqId, controller);
+
+      let timeoutId = null;
+      const timeoutMs = typeof details.timeout === 'number' && details.timeout > 0 ? details.timeout : 0;
+      let timedOut = false;
+      if (timeoutMs > 0) {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          try { controller.abort(); } catch {}
+        }, timeoutMs);
+      }
+
+      if (RELAY_PORT > 0 && RELAY_TOKEN) {
+        fetch('http://127.0.0.1:' + RELAY_PORT + '/fetch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Userscript-Token': RELAY_TOKEN,
+          },
+          body: JSON.stringify({
+            url: details.url,
+            method: details.method,
+            headers: details.headers,
+            data: details.data,
+            timeout: details.timeout,
+            responseType: details.responseType,
+            anonymous: Boolean(details.anonymous),
+          }),
+          signal: controller.signal,
+        })
+          .then(async (resp) => {
+            const payload = await resp.json();
+            if (!payload || !payload.ok) {
+              sendResponse({
+                ok: false,
+                timedOut: Boolean(payload && payload.timedOut) || timedOut,
+                error: (payload && payload.error) || ('Relay HTTP ' + resp.status),
+              });
+              return;
+            }
+            sendResponse({ ok: true, result: payload.result });
+          })
+          .catch((err) => {
+            sendResponse({
+              ok: false,
+              timedOut,
+              error: err && err.message ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            if (timeoutId) clearTimeout(timeoutId);
+            if (reqId) activeControllers.delete(reqId);
+          });
+        return true;
+      }
+
+      const init = {
+        method: typeof details.method === 'string' && details.method ? details.method.toUpperCase() : 'GET',
+        signal: controller.signal,
+        credentials: details.anonymous ? 'omit' : 'include',
+      };
+      if (details.headers && typeof details.headers === 'object') {
+        init.headers = details.headers;
+      }
+      if (details.data !== undefined && details.data !== null && init.method !== 'GET' && init.method !== 'HEAD') {
+        init.body = String(details.data);
+      }
+
+      fetch(details.url, init)
+        .then(async (resp) => {
+          const headerLines = [];
+          resp.headers.forEach((value, name) => {
+            headerLines.push(name + ': ' + value);
+          });
+          const responseHeaders = headerLines.join('\\r\\n');
+          const responseType = typeof details.responseType === 'string' ? details.responseType.toLowerCase() : 'text';
+
+          let responseText = '';
+          let responseBase64 = null;
+          if (responseType === 'arraybuffer' || responseType === 'blob') {
+            const buf = await resp.arrayBuffer();
+            responseBase64 = arrayBufferToBase64(buf);
+          } else {
+            responseText = await resp.text();
+          }
+
+          sendResponse({
+            ok: true,
+            result: {
+              finalUrl: resp.url || details.url,
+              status: resp.status,
+              statusText: resp.statusText || '',
+              responseHeaders,
+              responseText,
+              responseBase64,
+              mimeType: resp.headers.get('content-type') || '',
+              responseType,
+            },
+          });
+        })
+        .catch((err) => {
+          sendResponse({
+            ok: false,
+            timedOut,
+            error: err && err.message ? err.message : String(err),
+          });
+        })
+        .finally(() => {
+          if (timeoutId) clearTimeout(timeoutId);
+          if (reqId) activeControllers.delete(reqId);
+        });
+
+      return true;
+    }
+
+    return false;
+  });
+})();
+`
+}
+
+export function buildIsolatedBridgeScript(reqEvent: string, resEvent: string): string {
+  return `(() => {
+  const REQ_EVENT = ${JSON.stringify(reqEvent)};
+  const RES_EVENT = ${JSON.stringify(resEvent)};
+  const PAGE_ID = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID()
+    : ('page-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
+
+  const activeMenus = new Map();
+  let menuPort = null;
+  let reconnectTimer = null;
+  let pageUnloading = false;
+
+  function connectMenuPort() {
+    if (pageUnloading || menuPort || activeMenus.size === 0) return menuPort;
+    try {
+      const port = chrome.runtime.connect({ name: 'gbf-us-menu:' + PAGE_ID });
+      menuPort = port;
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'menu.invoke') {
+          window.dispatchEvent(new CustomEvent(RES_EVENT, {
+            detail: JSON.stringify({
+              type: 'gm.menu.invoke',
+              scriptId: msg.scriptId,
+              menuId: msg.menuId,
+            }),
+          }));
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (menuPort === port) menuPort = null;
+        if (!pageUnloading && activeMenus.size > 0 && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            const reconnected = connectMenuPort();
+            if (reconnected) {
+              for (const item of activeMenus.values()) {
+                try { reconnected.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+              }
+            }
+          }, 500);
+        }
+      });
+      return port;
+    } catch {
+      menuPort = null;
+      return null;
+    }
+  }
+
+  function disconnectMenuPort() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    const port = menuPort;
+    menuPort = null;
+    if (port) {
+      try { port.postMessage({ type: 'menu.clearPage', pageId: PAGE_ID }); } catch {}
+      try { port.disconnect(); } catch {}
+    }
+  }
+
+  window.addEventListener('pagehide', () => {
+    pageUnloading = true;
+    disconnectMenuPort();
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (pageUnloading) {
+      pageUnloading = false;
+    }
+    if (event && event.persisted && activeMenus.size > 0) {
+      const port = connectMenuPort();
+      if (port) {
+        for (const item of activeMenus.values()) {
+          try { port.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+        }
+      }
+    }
+  });
+
+  window.addEventListener(REQ_EVENT, (event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+    let payload;
+    try {
+      payload = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
+    if (!payload || typeof payload !== 'object' || !payload.message) return;
+
+    const msg = payload.message;
+    if (msg.type === 'gm.menu.register') {
+      const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+      const item = {
+        scriptId: String(msg.scriptId || ''),
+        scriptName: String(msg.scriptName || ''),
+        menuId: String(msg.menuId || ''),
+        caption: String(msg.caption || ''),
+        title: String(msg.title || ''),
+        accessKey: String(msg.accessKey || ''),
+      };
+      activeMenus.set(key, item);
+      const port = connectMenuPort();
+      if (port) {
+        try { port.postMessage({ type: 'menu.register', pageId: PAGE_ID, item }); } catch {}
+      }
+      return;
+    }
+    if (msg.type === 'gm.menu.unregister') {
+      const key = String(msg.scriptId || '') + '\\0' + String(msg.menuId || '');
+      activeMenus.delete(key);
+      if (menuPort) {
+        try {
+          menuPort.postMessage({
+            type: 'menu.unregister',
+            pageId: PAGE_ID,
+            scriptId: String(msg.scriptId || ''),
+            menuId: String(msg.menuId || ''),
+          });
+        } catch {}
+      }
+      if (activeMenus.size === 0) {
+        disconnectMenuPort();
+      }
+      return;
+    }
+
+    if (typeof payload.rpcId !== 'string') return;
+
+    chrome.runtime.sendMessage(msg, (response) => {
+      const err = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
+      const reply = {
+        rpcId: payload.rpcId,
+        response: err ? { ok: false, error: err } : (response || { ok: false, error: 'Empty response' }),
+      };
+      window.dispatchEvent(new CustomEvent(RES_EVENT, { detail: JSON.stringify(reply) }));
+    });
+  });
+})();
+`
+}
+
+export function buildUserscriptRunner(params: {
+  item: UserscriptItem
+  sourceText: string
+  reqEvent: string
+  resEvent: string
+}): string {
+  const { item, sourceText, reqEvent, resEvent } = params
+  const scriptIdJson = JSON.stringify(item.id)
+  const metaJson = JSON.stringify({
+    name: item.meta.name,
+    version: item.meta.version,
+    description: item.meta.description,
+    author: item.meta.author,
+    namespace: item.meta.namespace,
+    matches: item.meta.matches,
+    includes: item.meta.includes,
+    excludes: item.meta.excludes,
+    grants: item.meta.grants,
+    connects: item.meta.connects,
+    'run-at': item.meta.runAt,
+  })
+
+  return `(() => {
+  const SCRIPT_ID = ${scriptIdJson};
+  const REQ_EVENT = ${JSON.stringify(reqEvent)};
+  const RES_EVENT = ${JSON.stringify(resEvent)};
+  const STORAGE_KEY = '__gbf_us_gm_' + SCRIPT_ID;
+  const SCRIPT_META = ${metaJson};
+
+  const pendingRpcs = new Map();
+  let rpcCounter = 0;
+  const menuRegistry = new Map();
+  let menuSeq = 0;
+
+  window.addEventListener(RES_EVENT, (event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+    let reply;
+    try {
+      reply = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
+    if (!reply || typeof reply !== 'object') return;
+    if (reply.type === 'gm.menu.invoke' && reply.scriptId === SCRIPT_ID) {
+      const entry = menuRegistry.get(String(reply.menuId || ''));
+      if (entry && typeof entry.callback === 'function') {
+        try {
+          const clickEvt = typeof MouseEvent === 'function' ? new MouseEvent('click') : undefined;
+          entry.callback(clickEvt);
+        } catch (err) {
+          console.error('[Userscript:' + SCRIPT_META.name + ']', err);
+        }
+      }
+      return;
+    }
+    if (typeof reply.rpcId !== 'string') return;
+    const resolve = pendingRpcs.get(reply.rpcId);
+    if (resolve) {
+      pendingRpcs.delete(reply.rpcId);
+      resolve(reply.response);
+    }
+  });
+
+  function postBridgeNotice(message) {
+    window.dispatchEvent(new CustomEvent(REQ_EVENT, {
+      detail: JSON.stringify({ message }),
+    }));
+  }
+
+  function sendBridgeRpc(message) {
+    return new Promise((resolve) => {
+      rpcCounter += 1;
+      const rpcId = SCRIPT_ID + ':' + rpcCounter;
+      pendingRpcs.set(rpcId, resolve);
+      window.dispatchEvent(new CustomEvent(REQ_EVENT, {
+        detail: JSON.stringify({ rpcId, message }),
+      }));
+    });
+  }
+
+  let memStore = {};
+  try {
+    const cached = window.localStorage.getItem(STORAGE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memStore = parsed;
+      }
+    }
+  } catch {}
+
+  const valueListeners = new Map();
+  let listenerSeq = 0;
+
+  function persistLocalCache() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memStore));
+    } catch {}
+  }
+
+  function notifyValueListeners(name, oldValue, newValue, remote) {
+    for (const entry of valueListeners.values()) {
+      if (entry.name === name) {
+        try {
+          entry.cb(name, oldValue, newValue, remote);
+        } catch (err) {
+          console.error('[Userscript:' + SCRIPT_META.name + ']', err);
+        }
+      }
+    }
+  }
+
+  void sendBridgeRpc({ type: 'gm.storage.getAll', scriptId: SCRIPT_ID }).then((res) => {
+    if (!res || !res.ok || !res.data || typeof res.data !== 'object') return;
+    let changed = false;
+    for (const [k, v] of Object.entries(res.data)) {
+      if (!(k in memStore)) {
+        memStore[k] = v;
+        changed = true;
+      }
+    }
+    if (changed) persistLocalCache();
+  });
+
+  function GM_getValue(name, defaultValue) {
+    const key = String(name);
+    return Object.prototype.hasOwnProperty.call(memStore, key) ? memStore[key] : defaultValue;
+  }
+
+  function GM_setValue(name, value) {
+    const key = String(name);
+    const prev = memStore[key];
+    memStore[key] = value;
+    persistLocalCache();
+    notifyValueListeners(key, prev, value, false);
+    void sendBridgeRpc({ type: 'gm.storage.set', scriptId: SCRIPT_ID, name: key, value });
+  }
+
+  function GM_deleteValue(name) {
+    const key = String(name);
+    const prev = memStore[key];
+    delete memStore[key];
+    persistLocalCache();
+    notifyValueListeners(key, prev, undefined, false);
+    void sendBridgeRpc({ type: 'gm.storage.delete', scriptId: SCRIPT_ID, name: key });
+  }
+
+  function GM_listValues() {
+    return Object.keys(memStore);
+  }
+
+  function GM_addValueChangeListener(name, cb) {
+    if (typeof cb !== 'function') return 0;
+    listenerSeq += 1;
+    valueListeners.set(listenerSeq, { name: String(name), cb });
+    return listenerSeq;
+  }
+
+  function GM_removeValueChangeListener(id) {
+    valueListeners.delete(id);
+  }
+
+  function GM_addStyle(css) {
+    const style = document.createElement('style');
+    style.textContent = String(css || '');
+    const target = document.head || document.documentElement;
+    if (target) target.appendChild(style);
+    return style;
+  }
+
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  let xhrSeq = 0;
+  function GM_xmlhttpRequest(details) {
+    const opts = details && typeof details === 'object' ? details : {};
+    xhrSeq += 1;
+    const reqId = SCRIPT_ID + ':xhr:' + xhrSeq;
+    let aborted = false;
+
+    const serializedData =
+      typeof opts.data === 'string'
+        ? opts.data
+        : typeof URLSearchParams !== 'undefined' && opts.data instanceof URLSearchParams
+          ? opts.data.toString()
+          : undefined
+
+    const cleanDetails = {
+      url: opts.url,
+      method: opts.method,
+      headers: opts.headers,
+      data: serializedData,
+      timeout: opts.timeout,
+      responseType: opts.responseType,
+      anonymous: Boolean(opts.anonymous),
+    };
+
+    const promise = sendBridgeRpc({ type: 'gm.xhr', reqId, details: cleanDetails }).then((res) => {
+      if (aborted) return;
+      if (!res || !res.ok || !res.result) {
+        const errPayload = {
+          readyState: 4,
+          status: 0,
+          statusText: '',
+          responseHeaders: '',
+          responseText: '',
+          response: null,
+          error: (res && res.error) || 'Request failed',
+          context: opts.context,
+        };
+        if (res && res.timedOut && typeof opts.ontimeout === 'function') {
+          opts.ontimeout(errPayload);
+        } else if (typeof opts.onerror === 'function') {
+          opts.onerror(errPayload);
+        }
+        if (typeof opts.onloadend === 'function') opts.onloadend(errPayload);
+        return errPayload;
+      }
+
+      const r = res.result;
+      let parsedResponse = r.responseText;
+      if (r.responseType === 'json') {
+        try {
+          parsedResponse = JSON.parse(r.responseText);
+        } catch {
+          parsedResponse = null;
+        }
+      } else if (r.responseType === 'arraybuffer' && r.responseBase64) {
+        parsedResponse = base64ToUint8Array(r.responseBase64).buffer;
+      } else if (r.responseType === 'blob' && r.responseBase64) {
+        parsedResponse = new Blob([base64ToUint8Array(r.responseBase64)], {
+          type: r.mimeType || 'application/octet-stream',
+        });
+      }
+
+      const okPayload = {
+        readyState: 4,
+        finalUrl: r.finalUrl,
+        status: r.status,
+        statusText: r.statusText,
+        responseHeaders: r.responseHeaders,
+        responseText: r.responseText || '',
+        response: parsedResponse,
+        context: opts.context,
+      };
+      if (typeof opts.onreadystatechange === 'function') opts.onreadystatechange(okPayload);
+      if (typeof opts.onload === 'function') opts.onload(okPayload);
+      if (typeof opts.onloadend === 'function') opts.onloadend(okPayload);
+      return okPayload;
+    });
+
+    return {
+      abort: () => {
+        aborted = true;
+        void sendBridgeRpc({ type: 'gm.xhr.abort', reqId });
+      },
+      then: promise.then.bind(promise),
+      catch: promise.catch.bind(promise),
+    };
+  }
+
+  function GM_openInTab(url) {
+    if (typeof url === 'string' && /^https?:/i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  function GM_setClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(String(text ?? '')).catch(() => {});
+    }
+  }
+
+  function GM_registerMenuCommand(caption, callback, optionsOrAccessKey) {
+    if (typeof callback !== 'function') return 0;
+    const cleanCaption = String(caption ?? '');
+    if (!cleanCaption.trim()) return 0;
+
+    let explicitId = null;
+    let title = '';
+    let accessKey = '';
+    if (typeof optionsOrAccessKey === 'string') {
+      accessKey = optionsOrAccessKey;
+    } else if (optionsOrAccessKey && typeof optionsOrAccessKey === 'object') {
+      if (optionsOrAccessKey.id !== undefined && optionsOrAccessKey.id !== null) {
+        explicitId = String(optionsOrAccessKey.id);
+      }
+      if (typeof optionsOrAccessKey.title === 'string') {
+        title = optionsOrAccessKey.title;
+      }
+      if (typeof optionsOrAccessKey.accessKey === 'string') {
+        accessKey = optionsOrAccessKey.accessKey;
+      }
+    }
+
+    let targetEntry = null;
+    for (const existing of menuRegistry.values()) {
+      if (explicitId !== null) {
+        if (existing.explicitId === explicitId) {
+          targetEntry = existing;
+          break;
+        }
+      } else if (existing.explicitId === null && existing.caption === cleanCaption) {
+        targetEntry = existing;
+        break;
+      }
+    }
+
+    if (targetEntry) {
+      targetEntry.caption = cleanCaption;
+      targetEntry.title = title;
+      targetEntry.accessKey = accessKey;
+      targetEntry.callback = callback;
+    } else {
+      menuSeq += 1;
+      const menuId = SCRIPT_ID + ':menu:' + menuSeq;
+      targetEntry = {
+        menuId,
+        explicitId,
+        caption: cleanCaption,
+        title,
+        accessKey,
+        callback,
+      };
+      menuRegistry.set(menuId, targetEntry);
+    }
+
+    postBridgeNotice({
+      type: 'gm.menu.register',
+      scriptId: SCRIPT_ID,
+      scriptName: SCRIPT_META.name,
+      menuId: targetEntry.menuId,
+      caption: targetEntry.caption,
+      title: targetEntry.title,
+      accessKey: targetEntry.accessKey,
+    });
+    return targetEntry.menuId;
+  }
+
+  function GM_unregisterMenuCommand(menuCmdId) {
+    const key = String(menuCmdId ?? '');
+    if (!key) return;
+    let target = menuRegistry.get(key) || null;
+    if (!target) {
+      for (const entry of menuRegistry.values()) {
+        if (entry.explicitId === key) {
+          target = entry;
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    menuRegistry.delete(target.menuId);
+    postBridgeNotice({
+      type: 'gm.menu.unregister',
+      scriptId: SCRIPT_ID,
+      menuId: target.menuId,
+    });
+  }
+
+  function GM_notification() {}
+  function GM_log(...args) { console.log('[Userscript:' + SCRIPT_META.name + ']', ...args); }
+
+  const GM_info = {
+    script: SCRIPT_META,
+    scriptHandler: 'GBF-Accelerator-Experimental',
+    version: '1.0.0',
+  };
+
+  const GM = {
+    info: GM_info,
+    getValue: async (k, d) => GM_getValue(k, d),
+    setValue: async (k, v) => GM_setValue(k, v),
+    deleteValue: async (k) => GM_deleteValue(k),
+    listValues: async () => GM_listValues(),
+    addStyle: async (css) => GM_addStyle(css),
+    xmlHttpRequest: (details) => GM_xmlhttpRequest(details),
+    openInTab: (url) => GM_openInTab(url),
+    setClipboard: async (text) => GM_setClipboard(text),
+    registerMenuCommand: async (caption, callback, optionsOrAccessKey) =>
+      GM_registerMenuCommand(caption, callback, optionsOrAccessKey),
+    unregisterMenuCommand: async (menuCmdId) => GM_unregisterMenuCommand(menuCmdId),
+    notification: async () => {},
+  };
+
+  const unsafeWindow = window;
+  const nativeFetch = window.fetch.bind(window);
+
+  function isGbfGameOrAuthHost(rawHost) {
+    const h = String(rawHost || '').toLowerCase();
+    return (
+      h === 'granbluefantasy.jp' ||
+      h.endsWith('.granbluefantasy.jp') ||
+      h === 'granbluefantasy.com' ||
+      h.endsWith('.granbluefantasy.com') ||
+      h === 'gbf.game.mbga.jp' ||
+      h === 'mobage.jp' ||
+      h.endsWith('.mobage.jp') ||
+      h === 'mbga.jp' ||
+      h.endsWith('.mbga.jp') ||
+      h.endsWith('.akamaized.net')
+    );
+  }
+
+  function userscriptFetch(input, init) {
+    try {
+      const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+      if (rawUrl) {
+        const resolved = new URL(rawUrl, window.location.href);
+        if (
+          (resolved.protocol === 'https:' || resolved.protocol === 'http:') &&
+          !isGbfGameOrAuthHost(resolved.hostname)
+        ) {
+          const opts = init && typeof init === 'object' ? init : {};
+          const reqHeaders = {};
+          if (opts.headers) {
+            if (typeof Headers !== 'undefined' && opts.headers instanceof Headers) {
+              opts.headers.forEach((v, k) => { reqHeaders[k] = v; });
+            } else if (Array.isArray(opts.headers)) {
+              for (const pair of opts.headers) {
+                if (Array.isArray(pair) && pair.length >= 2) reqHeaders[String(pair[0])] = String(pair[1]);
+              }
+            } else if (typeof opts.headers === 'object') {
+              for (const [k, v] of Object.entries(opts.headers)) {
+                reqHeaders[k] = String(v);
+              }
+            }
+          }
+          xhrSeq += 1;
+          const reqId = SCRIPT_ID + ':fetch:' + xhrSeq;
+          const bodyData =
+            typeof opts.body === 'string'
+              ? opts.body
+              : typeof URLSearchParams !== 'undefined' && opts.body instanceof URLSearchParams
+                ? opts.body.toString()
+                : undefined;
+
+          return sendBridgeRpc({
+            type: 'gm.xhr',
+            reqId,
+            details: {
+              url: resolved.toString(),
+              method: opts.method || (input && input.method) || 'GET',
+              headers: reqHeaders,
+              data: bodyData,
+              timeout: 20000,
+              responseType: 'arraybuffer',
+              anonymous: opts.credentials === 'omit',
+            },
+          }).then((res) => {
+            if (!res || !res.ok || !res.result) {
+              throw new TypeError((res && res.error) || 'Failed to fetch');
+            }
+            const r = res.result;
+            const respHeaders = new Headers();
+            if (Array.isArray(r.responseHeadersArray)) {
+              for (const pair of r.responseHeadersArray) {
+                if (Array.isArray(pair) && pair.length >= 2) {
+                  try { respHeaders.append(pair[0], pair[1]); } catch {}
+                }
+              }
+            } else if (typeof r.responseHeaders === 'string' && r.responseHeaders) {
+              for (const line of r.responseHeaders.split(/\\r?\\n/)) {
+                const idx = line.indexOf(':');
+                if (idx > 0) {
+                  try { respHeaders.append(line.slice(0, idx).trim(), line.slice(idx + 1).trim()); } catch {}
+                }
+              }
+            }
+            const bytes = r.responseBase64 ? base64ToUint8Array(r.responseBase64) : new TextEncoder().encode(r.responseText || '');
+            return new Response(bytes, {
+              status: r.status || 200,
+              statusText: r.statusText || '',
+              headers: respHeaders,
+            });
+          });
+        }
+      }
+    } catch {}
+    return nativeFetch(input, init);
+  }
+
+  function runUserScriptBody() {
+    try {
+      (function (
+        window,
+        unsafeWindow,
+        fetch,
+        GM,
+        GM_info,
+        GM_addStyle,
+        GM_getValue,
+        GM_setValue,
+        GM_deleteValue,
+        GM_listValues,
+        GM_addValueChangeListener,
+        GM_removeValueChangeListener,
+        GM_xmlhttpRequest,
+        GM_openInTab,
+        GM_setClipboard,
+        GM_registerMenuCommand,
+        GM_unregisterMenuCommand,
+        GM_notification,
+        GM_log,
+      ) {
+${sourceText}
+      }).call(
+        window,
+        window,
+        unsafeWindow,
+        userscriptFetch,
+        GM,
+        GM_info,
+        GM_addStyle,
+        GM_getValue,
+        GM_setValue,
+        GM_deleteValue,
+        GM_listValues,
+        GM_addValueChangeListener,
+        GM_removeValueChangeListener,
+        GM_xmlhttpRequest,
+        GM_openInTab,
+        GM_setClipboard,
+        GM_registerMenuCommand,
+        GM_unregisterMenuCommand,
+        GM_notification,
+        GM_log,
+      );
+    } catch (err) {
+      console.error('[ExperimentalUserscript:' + SCRIPT_META.name + '] Runtime error:', err);
+    }
+  }
+
+  if (SCRIPT_META['run-at'] === 'document-body' && !document.body) {
+    let executed = false;
+    const triggerOnce = () => {
+      if (executed) return;
+      executed = true;
+      observer.disconnect();
+      document.removeEventListener('DOMContentLoaded', triggerOnce);
+      runUserScriptBody();
+    };
+    const observer = new MutationObserver(() => {
+      if (document.body) triggerOnce();
+    });
+    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', triggerOnce, { once: true });
+  } else {
+    runUserScriptBody();
+  }
+})();
+//# sourceURL=userscript://${encodeURIComponent(item.fileName)}
+`
+}

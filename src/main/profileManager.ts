@@ -121,6 +121,7 @@ export class ProfileManager {
   private readonly profilesPath: string
   private profiles: PersistedProfileEntry[] = []
   private isRunningChecker?: (id: string) => boolean
+  private isHibernatedChecker?: (id: string) => boolean
   private clearPartitionStorage: (
     partition: string,
     options?: { includeExtensionData?: boolean },
@@ -225,9 +226,11 @@ export class ProfileManager {
   }
 
   private toProfileInfo(entry: PersistedProfileEntry): ProfileInfo {
+    const isRunning = Boolean(this.isRunningChecker?.(entry.id))
     return {
       ...entry,
-      isRunning: Boolean(this.isRunningChecker?.(entry.id)),
+      isRunning,
+      isHibernated: !isRunning && Boolean(this.isHibernatedChecker?.(entry.id)),
     }
   }
 
@@ -237,6 +240,10 @@ export class ProfileManager {
 
   setRunningChecker(cb: (id: string) => boolean): void {
     this.isRunningChecker = cb
+  }
+
+  setHibernatedChecker(cb: (id: string) => boolean): void {
+    this.isHibernatedChecker = cb
   }
 
   setOnProfilesChanged(cb: (profiles: ProfileInfo[]) => void): void {

@@ -1,0 +1,829 @@
+import { screen, type BaseWindow, type Rectangle } from 'electron'
+import type { GamePageMetrics, PersistedWindowBounds } from '@shared/types'
+import type { DiagnosticsSink } from '../diagnostics'
+import {
+  computeGameViewportLayout,
+  computeWindowFitPlan,
+  isWindowSnappedToWorkArea,
+  WINDOW_FIT_WIDTH_TOLERANCE_PX,
+} from '../gameViewport'
+
+const RESTORE_TRANSITION_MS = 800
+const RESTORE_TRANSITION_GRACE_MS = 300
+const RESTORE_BOUNDS_TOLERANCE_PX = 2
+const RESIZE_SYNC_BURST_WINDOW_MS = 2000
+const RESIZE_SYNC_BURST_LIMIT = 6
+const WORK_AREA_OVERFLOW_TOLERANCE_PX = 8
+const AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS = 800
+const WINDOW_MOVE_JUMP_PX = 48
+const WINDOW_MOVE_LOG_INTERVAL_MS = 400
+const IGNORED_RESIZE_LOG_INTERVAL_MS = 500
+const WINDOW_GEOMETRY_QUIET_MS = 400
+const PROGRAMMATIC_RESIZE_ECHO_MS = 80
+const PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX = 2
+const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
+const WM_ENTERSIZEMOVE = 0x0231
+const WM_EXITSIZEMOVE = 0x0232
+const MIN_WINDOW_HEIGHT = 640
+
+export interface WindowFitContext {
+  plan: ReturnType<typeof computeWindowFitPlan>
+  contentW: number
+  contentH: number
+  frameExtraW: number
+  currentBounds: Rectangle
+  workArea: Rectangle
+}
+
+export interface BoundsControllerHost {
+  getMainWindow(): BaseWindow | null
+  getLayoutInputs(): {
+    titleBarHeight: number
+    leftSidebarWidth: number
+    rightWidth: number
+    minRightWidth: number
+    maxRightWidth: number
+    rightCollapsed: boolean
+    splitterWidth: number
+    minCenterWidth: number
+    mobageBarVisible: boolean
+    gbfSubmenuVisible: boolean
+    gameZoomFactor: number
+    stableGbfGameWidth: number
+    metrics: GamePageMetrics
+    isDragging: boolean
+  }
+  isClosingOrDisposed(): boolean
+  onRightWidthDragged(nextWidth: number): void
+  saveLayout(): void
+  updateViewBounds(): void
+}
+
+export class WindowBoundsController {
+  private readonly diagnosticsSink?: DiagnosticsSink
+  private persistedWindowBounds: PersistedWindowBounds | undefined
+  private isProgrammaticResize = false
+  private programmaticResizeEcho: { width: number; height: number; expiresAt: number } | null = null
+  private programmaticNonSnappedBounds: Rectangle | null = null
+  private nonConvergentFit: { targetContentWidth: number; observedContentWidth: number } | null =
+    null
+  private isNativeSizeMoveActive = false
+  private pendingSettleAfterSizeMove = false
+  private resizeSettleTimer: NodeJS.Timeout | null = null
+  private boundsSaveTimer: NodeJS.Timeout | null = null
+  private lastAppliedMinimumSize: { width: number; height: number } | null = null
+  private resizeSyncBurst = 0
+  private lastResizeSyncAt = 0
+  private lastObservedWindowSize: { width: number; height: number } | null = null
+  private autoFitSuppressedUntil = 0
+  private unmaximizeFitTimer: NodeJS.Timeout | null = null
+  private lastUserGeometryAt = 0
+  private lastIgnoredResizeLogAt = 0
+  private lastMoveBounds: Rectangle | null = null
+  private lastMoveLogAt = 0
+  private pendingRestoreBounds: Rectangle | null = null
+  private restoreTransition:
+    | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
+    | null = null
+
+  constructor(options: {
+    persistedWindowBounds?: PersistedWindowBounds
+    diagnosticsSink?: DiagnosticsSink
+  }) {
+    this.persistedWindowBounds = options.persistedWindowBounds
+    this.diagnosticsSink = options.diagnosticsSink
+  }
+
+  getPersistedWindowBounds(): PersistedWindowBounds | undefined {
+    return this.persistedWindowBounds
+  }
+
+  setPersistedWindowBounds(bounds: PersistedWindowBounds | undefined): void {
+    this.persistedWindowBounds = bounds
+  }
+
+  resetForNewWindow(): void {
+    this.lastAppliedMinimumSize = null
+    this.resizeSyncBurst = 0
+    this.lastResizeSyncAt = 0
+    this.lastObservedWindowSize = null
+    this.autoFitSuppressedUntil = 0
+    this.lastUserGeometryAt = 0
+    this.programmaticResizeEcho = null
+    this.programmaticNonSnappedBounds = null
+    this.nonConvergentFit = null
+    this.isNativeSizeMoveActive = false
+    this.pendingSettleAfterSizeMove = false
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+      this.unmaximizeFitTimer = null
+    }
+    this.lastMoveBounds = null
+    this.lastMoveLogAt = 0
+  }
+
+  attachToWindow(mainWindow: BaseWindow, host: BoundsControllerHost): void {
+    mainWindow.on('resize', () => {
+      this.trackUserGeometryChange(mainWindow)
+      this.handleWindowResize(host)
+      this.scheduleBoundsPersist(host)
+    })
+    mainWindow.on('move', () => {
+      this.trackUserGeometryChange(mainWindow)
+      this.scheduleBoundsPersist(host)
+      this.logWindowMove(mainWindow)
+    })
+    mainWindow.on('maximize', () => {
+      if (this.unmaximizeFitTimer) {
+        clearTimeout(this.unmaximizeFitTimer)
+        this.unmaximizeFitTimer = null
+      }
+      this.autoFitSuppressedUntil = 0
+      this.captureCurrentWindowBounds(mainWindow, host, true)
+      host.updateViewBounds()
+    })
+    mainWindow.on('unmaximize', () => {
+      this.captureCurrentWindowBounds(mainWindow, host, true)
+      this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
+      host.updateViewBounds()
+      this.schedulePostRestoreGrowFit(host)
+    })
+    if (
+      process.platform === 'win32' &&
+      'hookWindowMessage' in mainWindow &&
+      typeof mainWindow.hookWindowMessage === 'function'
+    ) {
+      mainWindow.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
+        this.isNativeSizeMoveActive = true
+      })
+      mainWindow.hookWindowMessage(WM_EXITSIZEMOVE, () => {
+        this.isNativeSizeMoveActive = false
+        this.lastUserGeometryAt = Date.now()
+        if (this.pendingSettleAfterSizeMove) {
+          this.pendingSettleAfterSizeMove = false
+          this.scheduleResizeSettle(host)
+        }
+      })
+    }
+    mainWindow.on('restore', () => {
+      this.activateRestoreTransition()
+    })
+    mainWindow.on('minimize', () => {
+      this.recordBoundsBeforeMinimize(mainWindow)
+    })
+  }
+
+  captureCurrentWindowBounds(
+    mainWindow: BaseWindow | null,
+    host: BoundsControllerHost,
+    saveNow = false,
+  ): void {
+    if (!mainWindow || mainWindow.isDestroyed() || this.isProgrammaticResize) {
+      return
+    }
+    if (
+      mainWindow.isMinimized() ||
+      mainWindow.isFullScreen() ||
+      this.isRestoreTransitionActive()
+    ) {
+      return
+    }
+    if (mainWindow.isMaximized()) {
+      this.persistedWindowBounds = {
+        ...(this.persistedWindowBounds ?? mainWindow.getBounds()),
+        isMaximized: true,
+      }
+    } else {
+      const b = mainWindow.getBounds()
+      this.persistedWindowBounds = {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        isMaximized: false,
+      }
+    }
+    if (saveNow) {
+      host.saveLayout()
+    }
+  }
+
+  private scheduleBoundsPersist(host: BoundsControllerHost): void {
+    const mainWindow = host.getMainWindow()
+    if (
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      this.isProgrammaticResize ||
+      mainWindow.isMaximized() ||
+      mainWindow.isMinimized() ||
+      mainWindow.isFullScreen() ||
+      this.isRestoreTransitionActive()
+    ) {
+      return
+    }
+    if (this.boundsSaveTimer) {
+      clearTimeout(this.boundsSaveTimer)
+    }
+    this.boundsSaveTimer = setTimeout(() => {
+      this.boundsSaveTimer = null
+      this.captureCurrentWindowBounds(host.getMainWindow(), host, true)
+    }, 250)
+  }
+
+  isWindowSnapped(mainWindow: BaseWindow | null): boolean {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
+      return false
+    }
+    const bounds = mainWindow.getBounds()
+    if (this.programmaticNonSnappedBounds) {
+      const p = this.programmaticNonSnappedBounds
+      const matchesProgrammatic =
+        Math.abs(bounds.x - p.x) <= 4 &&
+        Math.abs(bounds.y - p.y) <= 4 &&
+        Math.abs(bounds.width - p.width) <= 4 &&
+        Math.abs(bounds.height - p.height) <= 4
+      if (matchesProgrammatic) {
+        return false
+      }
+      this.programmaticNonSnappedBounds = null
+    }
+    const contentBounds = mainWindow.getContentBounds()
+    const normalBounds =
+      typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    return isWindowSnappedToWorkArea({
+      bounds,
+      normalBounds,
+      contentBounds,
+      workArea,
+      platform: process.platform,
+    })
+  }
+
+  private clearResizeTimers(): void {
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+      this.resizeSettleTimer = null
+    }
+    if (this.boundsSaveTimer) {
+      clearTimeout(this.boundsSaveTimer)
+      this.boundsSaveTimer = null
+    }
+  }
+
+  clearPendingLifecycleTasks(): void {
+    this.pendingRestoreBounds = null
+    this.restoreTransition = null
+    this.clearResizeTimers()
+    this.isProgrammaticResize = false
+    this.programmaticResizeEcho = null
+    this.programmaticNonSnappedBounds = null
+    this.nonConvergentFit = null
+    this.isNativeSizeMoveActive = false
+    this.pendingSettleAfterSizeMove = false
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+      this.unmaximizeFitTimer = null
+    }
+  }
+
+  private recordBoundsBeforeMinimize(mainWindow: BaseWindow): void {
+    if (mainWindow.isDestroyed()) return
+    this.clearResizeTimers()
+    if (mainWindow.isMaximized() || mainWindow.isFullScreen()) {
+      this.pendingRestoreBounds = null
+      return
+    }
+    const bounds =
+      typeof mainWindow.getNormalBounds === 'function'
+        ? mainWindow.getNormalBounds()
+        : mainWindow.getBounds()
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+      this.pendingRestoreBounds = null
+      return
+    }
+    this.pendingRestoreBounds = { ...bounds }
+  }
+
+  private activateRestoreTransition(): void {
+    const bounds = this.pendingRestoreBounds
+    if (!bounds) return
+    this.pendingRestoreBounds = null
+    const now = Date.now()
+    this.restoreTransition = {
+      bounds,
+      activatedAt: now,
+      deadline: now + RESTORE_TRANSITION_MS,
+      sawInflation: false,
+    }
+    this.clearResizeTimers()
+  }
+
+  private isRestoreTransitionActive(): boolean {
+    const transition = this.restoreTransition
+    if (!transition) return false
+    if (Date.now() > transition.deadline) {
+      this.restoreTransition = null
+      return false
+    }
+    return true
+  }
+
+  private isMatchingProgrammaticResizeEcho(mainWindow: BaseWindow): boolean {
+    const echo = this.programmaticResizeEcho
+    if (!echo || mainWindow.isDestroyed()) return false
+    if (Date.now() > echo.expiresAt) {
+      this.programmaticResizeEcho = null
+      return false
+    }
+    const [width, height] = mainWindow.getSize()
+    return (
+      Math.abs(width - echo.width) <= PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX &&
+      Math.abs(height - echo.height) <= PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX
+    )
+  }
+
+  private runProgrammaticBoundsWrite(
+    host: BoundsControllerHost,
+    write: () => void,
+    persistAfter = false,
+  ): { boundsAfter: Rectangle; contentSizeAfter: [number, number] } {
+    const win = host.getMainWindow()!
+    this.isProgrammaticResize = true
+    try {
+      write()
+    } finally {
+      this.isProgrammaticResize = false
+    }
+    const boundsAfter = win.getBounds()
+    const contentSizeAfter = win.getContentSize() as [number, number]
+    this.programmaticResizeEcho = {
+      width: boundsAfter.width,
+      height: boundsAfter.height,
+      expiresAt: Date.now() + PROGRAMMATIC_RESIZE_ECHO_MS,
+    }
+    this.lastObservedWindowSize = { width: boundsAfter.width, height: boundsAfter.height }
+    if (persistAfter && !host.isClosingOrDisposed()) {
+      this.captureCurrentWindowBounds(win, host, true)
+    }
+    return { boundsAfter, contentSizeAfter }
+  }
+
+  private applyRestoreTransitionBounds(host: BoundsControllerHost): void {
+    const mainWindow = host.getMainWindow()
+    const transition = this.restoreTransition
+    if (!transition || !mainWindow || mainWindow.isDestroyed()) return
+
+    const current = mainWindow.getBounds()
+    const inflated =
+      current.width > transition.bounds.width + RESTORE_BOUNDS_TOLERANCE_PX ||
+      current.height > transition.bounds.height + RESTORE_BOUNDS_TOLERANCE_PX
+
+    if (inflated) {
+      transition.sawInflation = true
+      this.runProgrammaticBoundsWrite(host, () => {
+        mainWindow.setBounds(transition.bounds)
+      })
+      host.updateViewBounds()
+      return
+    }
+
+    const elapsed = Date.now() - transition.activatedAt
+    if (transition.sawInflation || elapsed > RESTORE_TRANSITION_GRACE_MS) {
+      this.restoreTransition = null
+      host.updateViewBounds()
+      return
+    }
+
+    host.updateViewBounds()
+  }
+
+  private handleWindowResize(host: BoundsControllerHost): void {
+    const mainWindow = host.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    const sizeChanged = this.trackObservedWindowSize(mainWindow)
+    if (
+      this.isProgrammaticResize ||
+      this.isMatchingProgrammaticResizeEcho(mainWindow) ||
+      mainWindow.isMaximized() ||
+      mainWindow.isFullScreen()
+    ) {
+      host.updateViewBounds()
+      return
+    }
+
+    if (this.pendingRestoreBounds) {
+      if (mainWindow.isMinimized()) {
+        host.updateViewBounds()
+        return
+      }
+      this.activateRestoreTransition()
+    }
+    if (this.isRestoreTransitionActive()) {
+      this.applyRestoreTransitionBounds(host)
+      return
+    }
+
+    if (!sizeChanged) {
+      this.logIgnoredResize(mainWindow)
+      host.updateViewBounds()
+      return
+    }
+
+    const [contentWidth, contentHeight] = mainWindow.getContentSize()
+    const inputs = host.getLayoutInputs()
+    if (
+      !inputs.rightCollapsed &&
+      inputs.metrics.hasGameColumn &&
+      !inputs.metrics.hasModalOverlay &&
+      !inputs.isDragging
+    ) {
+      const layout = computeGameViewportLayout({
+        contentWidth,
+        contentHeight,
+        topBarHeight: inputs.titleBarHeight,
+        leftSidebarWidth: inputs.leftSidebarWidth,
+        rightWidth: inputs.rightWidth,
+        rightCollapsed: inputs.rightCollapsed,
+        splitterWidth: inputs.splitterWidth,
+        minCenterWidth: inputs.minCenterWidth,
+        mobageBarVisible: inputs.mobageBarVisible,
+        gbfSubmenuVisible: inputs.gbfSubmenuVisible,
+        webZoomFactor: inputs.gameZoomFactor,
+        minStableGameWidth: inputs.stableGbfGameWidth,
+        metrics: inputs.metrics,
+      })
+      const draggedRight =
+        contentWidth - inputs.leftSidebarWidth - layout.desiredClipWidth - inputs.splitterWidth
+      if (draggedRight >= inputs.minRightWidth) {
+        const nextRight = Math.min(inputs.maxRightWidth, Math.round(draggedRight))
+        if (nextRight !== inputs.rightWidth) {
+          host.onRightWidthDragged(nextRight)
+        }
+      }
+    }
+
+    host.updateViewBounds()
+    this.scheduleResizeSettle(host)
+  }
+
+  private scheduleResizeSettle(host: BoundsControllerHost): void {
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+    }
+    this.resizeSettleTimer = setTimeout(() => {
+      this.resizeSettleTimer = null
+      const mainWindow = host.getMainWindow()
+      if (
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        mainWindow.isMaximized() ||
+        mainWindow.isFullScreen() ||
+        mainWindow.isMinimized() ||
+        this.isRestoreTransitionActive()
+      ) {
+        return
+      }
+      if (this.isNativeSizeMoveActive) {
+        this.pendingSettleAfterSizeMove = true
+        return
+      }
+      if (Date.now() < this.autoFitSuppressedUntil) {
+        this.diagnosticsSink?.({
+          category: 'viewport',
+          event: 'window-auto-fit-suppressed',
+          data: {
+            reason: 'unmaximize',
+            remainingMs: this.autoFitSuppressedUntil - Date.now(),
+            bounds: mainWindow.getBounds(),
+          },
+        })
+        return
+      }
+      const inputs = host.getLayoutInputs()
+      if (inputs.metrics.hasGameColumn && !inputs.metrics.hasModalOverlay) {
+        host.saveLayout()
+        if (!this.tryConsumeResizeSyncBudget(mainWindow)) {
+          return
+        }
+        this.syncWindowToLayout(host, {
+          allowShrink: !this.isWindowSnapped(mainWindow),
+          fromResizeSettle: true,
+        })
+      }
+    }, 160)
+  }
+
+  private trackObservedWindowSize(mainWindow: BaseWindow): boolean {
+    if (mainWindow.isDestroyed()) return true
+    const [width, height] = mainWindow.getSize()
+    const previous = this.lastObservedWindowSize
+    this.lastObservedWindowSize = { width, height }
+    if (!previous) return true
+    return previous.width !== width || previous.height !== height
+  }
+
+  private schedulePostRestoreGrowFit(
+    host: BoundsControllerHost,
+    delayMs = AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS,
+    deadlineAt = Date.now() + POST_RESTORE_FIT_MAX_WAIT_MS,
+  ): void {
+    if (this.unmaximizeFitTimer) {
+      clearTimeout(this.unmaximizeFitTimer)
+    }
+    this.unmaximizeFitTimer = setTimeout(() => {
+      this.unmaximizeFitTimer = null
+      const mainWindow = host.getMainWindow()
+      const inputs = host.getLayoutInputs()
+      if (
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        host.isClosingOrDisposed() ||
+        inputs.isDragging ||
+        mainWindow.isMaximized() ||
+        mainWindow.isFullScreen() ||
+        mainWindow.isMinimized() ||
+        this.isRestoreTransitionActive()
+      ) {
+        return
+      }
+      if (!inputs.metrics.hasGameColumn || inputs.metrics.hasModalOverlay) {
+        return
+      }
+      const now = Date.now()
+      if (now >= deadlineAt) {
+        return
+      }
+      if (this.isNativeSizeMoveActive) {
+        this.schedulePostRestoreGrowFit(
+          host,
+          Math.min(WINDOW_GEOMETRY_QUIET_MS, Math.max(16, deadlineAt - now)),
+          deadlineAt,
+        )
+        return
+      }
+      const quietFor = now - this.lastUserGeometryAt
+      if (quietFor < WINDOW_GEOMETRY_QUIET_MS) {
+        this.schedulePostRestoreGrowFit(
+          host,
+          Math.min(WINDOW_GEOMETRY_QUIET_MS - quietFor, Math.max(16, deadlineAt - now)),
+          deadlineAt,
+        )
+        return
+      }
+      this.syncWindowToLayout(host, { allowShrink: false })
+    }, delayMs)
+  }
+
+  private trackUserGeometryChange(mainWindow: BaseWindow): void {
+    if (this.isProgrammaticResize || this.isMatchingProgrammaticResizeEcho(mainWindow)) return
+    this.lastUserGeometryAt = Date.now()
+  }
+
+  private logIgnoredResize(mainWindow: BaseWindow): void {
+    if (!this.diagnosticsSink || mainWindow.isDestroyed()) return
+    const now = Date.now()
+    if (now - this.lastIgnoredResizeLogAt < IGNORED_RESIZE_LOG_INTERVAL_MS) return
+    this.lastIgnoredResizeLogAt = now
+    const bounds = mainWindow.getBounds()
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-resize-ignored',
+      data: { reason: 'size-unchanged', bounds },
+    })
+  }
+
+  private logWindowMove(mainWindow: BaseWindow): void {
+    if (!this.diagnosticsSink?.isEnabled() || mainWindow.isDestroyed()) return
+    const bounds = mainWindow.getBounds()
+    const previous = this.lastMoveBounds
+    this.lastMoveBounds = { ...bounds }
+    if (!previous) return
+    const dx = bounds.x - previous.x
+    const dy = bounds.y - previous.y
+    const jump = Math.abs(dx) >= WINDOW_MOVE_JUMP_PX || Math.abs(dy) >= WINDOW_MOVE_JUMP_PX
+    const now = Date.now()
+    if (!jump && now - this.lastMoveLogAt < WINDOW_MOVE_LOG_INTERVAL_MS) return
+    this.lastMoveLogAt = now
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-move',
+      data: { bounds, previous, dx, dy, jump },
+    })
+  }
+
+  private tryConsumeResizeSyncBudget(mainWindow: BaseWindow): boolean {
+    const now = Date.now()
+    if (now - this.lastResizeSyncAt > RESIZE_SYNC_BURST_WINDOW_MS) {
+      this.resizeSyncBurst = 0
+    }
+    this.lastResizeSyncAt = now
+    this.resizeSyncBurst += 1
+    if (this.resizeSyncBurst <= RESIZE_SYNC_BURST_LIMIT) {
+      return true
+    }
+    if (this.resizeSyncBurst === RESIZE_SYNC_BURST_LIMIT + 1) {
+      const [contentWidth, contentHeight] = mainWindow.getContentSize()
+      this.diagnosticsSink?.({
+        category: 'viewport',
+        event: 'window-fit-loop-guard',
+        data: {
+          burst: this.resizeSyncBurst,
+          windowMs: RESIZE_SYNC_BURST_WINDOW_MS,
+          contentWidth,
+          contentHeight,
+        },
+      })
+    }
+    return false
+  }
+
+  private buildWindowFitPlan(
+    mainWindow: BaseWindow,
+    host: BoundsControllerHost,
+    allowShrink: boolean,
+  ): WindowFitContext | null {
+    if (mainWindow.isDestroyed()) return null
+    const [outerW] = mainWindow.getSize()
+    const [contentW, contentH] = mainWindow.getContentSize()
+    const frameExtraW = Math.max(0, outerW - contentW)
+    const currentBounds = mainWindow.getBounds()
+    const workArea = screen.getDisplayMatching(currentBounds).workArea
+    const maxContentWidth = Math.max(420, workArea.width - frameExtraW)
+    const inputs = host.getLayoutInputs()
+
+    const plan = computeWindowFitPlan({
+      currentContentWidth: contentW,
+      maxContentWidth,
+      leftSidebarWidth: inputs.leftSidebarWidth,
+      rightWidth: inputs.rightWidth,
+      minRightWidth: inputs.minRightWidth,
+      maxRightWidth: inputs.maxRightWidth,
+      rightCollapsed: inputs.rightCollapsed,
+      splitterWidth: inputs.splitterWidth,
+      mobageBarVisible: inputs.mobageBarVisible,
+      gbfSubmenuVisible: inputs.gbfSubmenuVisible,
+      webZoomFactor: inputs.gameZoomFactor,
+      allowShrink,
+      metrics: inputs.metrics,
+    })
+
+    return { plan, contentW, contentH, frameExtraW, currentBounds, workArea }
+  }
+
+  syncWindowToLayout(
+    host: BoundsControllerHost,
+    options?: { allowShrink?: boolean; fromResizeSettle?: boolean },
+  ): void {
+    const mainWindow = host.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (this.resizeSettleTimer) {
+      clearTimeout(this.resizeSettleTimer)
+      this.resizeSettleTimer = null
+    }
+    if (!options?.fromResizeSettle) {
+      this.nonConvergentFit = null
+    }
+
+    if (!mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
+      const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
+      if (ctx) {
+        const { plan, frameExtraW, currentBounds, workArea } = ctx
+        this.applyMinimumWindowSize(mainWindow, plan.minContentWidth + frameExtraW)
+
+        if (plan.shouldResizeWidth) {
+          if (
+            this.nonConvergentFit &&
+            this.nonConvergentFit.targetContentWidth === plan.targetContentWidth &&
+            Math.abs(ctx.contentW - this.nonConvergentFit.observedContentWidth) <=
+              WINDOW_FIT_WIDTH_TOLERANCE_PX
+          ) {
+            this.diagnosticsSink?.({
+              category: 'viewport',
+              event: 'window-fit-loop-guard',
+              data: {
+                reason: 'non-convergent',
+                targetContentWidth: plan.targetContentWidth,
+                contentWidth: ctx.contentW,
+                contentHeight: ctx.contentH,
+              },
+            })
+            host.updateViewBounds()
+            return
+          }
+          this.nonConvergentFit = null
+
+          const targetOuterWidth = plan.targetContentWidth + frameExtraW
+          const workRight = workArea.x + workArea.width
+          const overflowBefore = currentBounds.x + currentBounds.width - workRight
+          const clampedX =
+            currentBounds.x + targetOuterWidth > workRight &&
+            overflowBefore <= WORK_AREA_OVERFLOW_TOLERANCE_PX
+          const targetX = clampedX
+            ? Math.max(workArea.x, workRight - targetOuterWidth)
+            : currentBounds.x
+          const baseHeight = process.platform === 'win32' ? ctx.contentH : currentBounds.height
+          const requestedBounds: Rectangle = {
+            x: targetX,
+            y: currentBounds.y,
+            width: targetOuterWidth,
+            height: baseHeight,
+          }
+          const wasSnappedBeforeFit = this.isWindowSnapped(mainWindow)
+          const { boundsAfter, contentSizeAfter } = this.runProgrammaticBoundsWrite(
+            host,
+            () => {
+              mainWindow.setBounds(requestedBounds)
+              const [, afterCH] = mainWindow.getContentSize()
+              const heightDrift = afterCH - ctx.contentH
+              if (heightDrift > 0) {
+                const compensatedHeight = Math.max(MIN_WINDOW_HEIGHT, baseHeight - heightDrift)
+                if (compensatedHeight < baseHeight) {
+                  mainWindow.setBounds({
+                    ...requestedBounds,
+                    height: compensatedHeight,
+                  })
+                }
+              }
+            },
+            true,
+          )
+          this.programmaticNonSnappedBounds = wasSnappedBeforeFit ? null : { ...boundsAfter }
+          const distBefore = Math.abs(ctx.contentW - plan.targetContentWidth)
+          const distAfter = Math.abs(contentSizeAfter[0] - plan.targetContentWidth)
+          if (distAfter > WINDOW_FIT_WIDTH_TOLERANCE_PX && distAfter >= distBefore) {
+            this.nonConvergentFit = {
+              targetContentWidth: plan.targetContentWidth,
+              observedContentWidth: contentSizeAfter[0],
+            }
+          }
+          this.reportWindowFit(ctx, targetOuterWidth, options, {
+            requestedBounds,
+            boundsAfter,
+            contentSizeAfter,
+            overflowBefore,
+            clampedX,
+          })
+        }
+      }
+    }
+
+    host.updateViewBounds()
+  }
+
+  private applyMinimumWindowSize(mainWindow: BaseWindow, contentWidth: number): void {
+    if (mainWindow.isDestroyed()) return
+    const width = Math.max(1, Math.round(contentWidth))
+    const height = MIN_WINDOW_HEIGHT
+    if (
+      this.lastAppliedMinimumSize &&
+      this.lastAppliedMinimumSize.width === width &&
+      this.lastAppliedMinimumSize.height === height
+    ) {
+      return
+    }
+    this.lastAppliedMinimumSize = { width, height }
+    mainWindow.setMinimumSize(width, height)
+  }
+
+  private reportWindowFit(
+    ctx: WindowFitContext,
+    targetOuterWidth: number,
+    options?: { allowShrink?: boolean },
+    write?: {
+      requestedBounds: Rectangle
+      boundsAfter: Rectangle
+      contentSizeAfter: [number, number]
+      overflowBefore: number
+      clampedX: boolean
+    },
+  ): void {
+    if (!this.diagnosticsSink) return
+    const display = screen.getDisplayMatching(ctx.currentBounds)
+    this.diagnosticsSink({
+      category: 'viewport',
+      event: 'window-fit',
+      data: {
+        allowShrink: options?.allowShrink ?? true,
+        currentContentWidth: ctx.contentW,
+        currentContentHeight: ctx.contentH,
+        targetContentWidth: ctx.plan.targetContentWidth,
+        currentOuterWidth: ctx.currentBounds.width,
+        targetOuterWidth,
+        frameExtraW: ctx.frameExtraW,
+        outerBounds: ctx.currentBounds,
+        requestedBounds: write?.requestedBounds ?? null,
+        boundsAfter: write?.boundsAfter ?? null,
+        contentSizeAfter: write
+          ? { width: write.contentSizeAfter[0], height: write.contentSizeAfter[1] }
+          : null,
+        heightDelta: write ? write.contentSizeAfter[1] - ctx.contentH : null,
+        overflowBefore: write?.overflowBefore ?? null,
+        clampedX: write?.clampedX ?? null,
+        workArea: ctx.workArea,
+        scaleFactor: display.scaleFactor ?? 1,
+      },
+    })
+  }
+}

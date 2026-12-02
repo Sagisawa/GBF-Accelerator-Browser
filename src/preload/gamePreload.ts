@@ -175,6 +175,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       modalCheckDirty = true
     }
 
+    const scrollX = Math.max(0, Math.round(window.scrollX || 0))
     return {
       hasGameColumn,
       hasMobageBar,
@@ -185,6 +186,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       submenuWidthPx,
       hasModalOverlay,
       zoom,
+      scrollX,
     }
   }
 
@@ -199,7 +201,8 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       a.submenuOpen === b.submenuOpen &&
       a.submenuWidthPx === b.submenuWidthPx &&
       a.hasModalOverlay === b.hasModalOverlay &&
-      a.zoom === b.zoom
+      a.zoom === b.zoom &&
+      (a.scrollX ?? 0) === (b.scrollX ?? 0)
     )
   }
 
@@ -401,6 +404,13 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   window.addEventListener('resize', () => {
     scheduleSync()
   })
+  window.addEventListener(
+    'scroll',
+    () => {
+      scheduleSync()
+    },
+    { passive: true },
+  )
 
   scheduleSync()
   runSettleChecks()

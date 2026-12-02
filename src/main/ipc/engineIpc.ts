@@ -1,0 +1,453 @@
+import { dialog, ipcMain, shell, type WebContents } from 'electron'
+import { redactDiagnosticsText } from '@shared/diagnostics'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { EngineControlRequest, EngineControlResponse } from '@shared/types'
+import { normalizeCacheDir } from '../cacheDiscovery'
+import type { DiagnosticsSink } from '../diagnostics'
+import type { EngineManager } from '../engineManager'
+import type { ProfileRuntime } from '../profileRuntime'
+import type { IpcContext, RuntimeCoordinator } from './context'
+
+const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
+  'GET',
+  'POST',
+  'PUT',
+  'DELETE',
+  'PATCH',
+  'HEAD',
+  'OPTIONS',
+])
+
+/** Coalesce SSE log frames into one IPC message per window. */
+const SSE_LOG_FLUSH_MS = 32
+/** Hard cap so a stalled flush can never grow the queue without bound. */
+const MAX_PENDING_SSE_LOGS = 150
+
+export class SseStreamController {
+  private readonly engineManager: EngineManager
+  private readonly coordinator: RuntimeCoordinator
+  private readonly diagnosticsSink?: DiagnosticsSink
+  private sseAbort: AbortController | null = null
+  private sseRetryTimer: NodeJS.Timeout | null = null
+  private sseRetryResolve: (() => void) | null = null
+  private sseStarted = false
+  private readonly senderStatesByRuntime = new Map<string, Map<WebContents, boolean>>()
+  private readonly trackedDestroySenders = new WeakSet<WebContents>()
+  private pendingSseLogs: unknown[] = []
+  private logFlushTimer: NodeJS.Timeout | null = null
+  private disposed = false
+
+  constructor(options: {
+    engineManager: EngineManager
+    coordinator: RuntimeCoordinator
+    diagnosticsSink?: DiagnosticsSink
+  }) {
+    this.engineManager = options.engineManager
+    this.coordinator = options.coordinator
+    this.diagnosticsSink = options.diagnosticsSink
+  }
+
+  setLogStreamActive(sender: WebContents, active: unknown): void {
+    const runtime = this.coordinator.resolveRuntimeBySender(sender)
+    if (!runtime) return
+    let map = this.senderStatesByRuntime.get(runtime.profileId)
+    if (!map) {
+      map = new Map<WebContents, boolean>()
+      this.senderStatesByRuntime.set(runtime.profileId, map)
+    }
+    map.set(sender, active !== false)
+    if (
+      !this.trackedDestroySenders.has(sender) &&
+      typeof (sender as Partial<WebContents>).once === 'function'
+    ) {
+      this.trackedDestroySenders.add(sender)
+      sender.once('destroyed', () => {
+        const entry = this.senderStatesByRuntime.get(runtime.profileId)
+        if (!entry) return
+        entry.delete(sender)
+        if (entry.size === 0) {
+          this.senderStatesByRuntime.delete(runtime.profileId)
+        }
+      })
+    }
+  }
+
+  waitSseRetry(ms: number): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    return new Promise((resolve) => {
+      this.sseRetryResolve = () => {
+        this.sseRetryTimer = null
+        this.sseRetryResolve = null
+        resolve()
+      }
+      this.sseRetryTimer = setTimeout(() => {
+        this.sseRetryResolve?.()
+      }, ms)
+    })
+  }
+
+  wakeSseBridge(): void {
+    if (this.disposed) return
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer)
+      this.sseRetryTimer = null
+    }
+    this.sseRetryResolve?.()
+  }
+
+  startSseBridge(): void {
+    if (this.disposed || this.sseStarted) return
+    this.sseStarted = true
+
+    const connect = async () => {
+      while (!this.disposed) {
+        const info = this.engineManager.getInfo()
+        if (
+          info.mode === 'unavailable' ||
+          !Number.isInteger(info.controlPort) ||
+          info.controlPort <= 0
+        ) {
+          await this.waitSseRetry(2000)
+          continue
+        }
+
+        const controller = new AbortController()
+        this.sseAbort = controller
+        try {
+          const resp = await fetch(`http://127.0.0.1:${info.controlPort}/api/events`, {
+            signal: controller.signal,
+            headers: { Accept: 'text/event-stream' },
+          })
+          if (!resp.ok || !resp.body) {
+            throw new Error(`SSE HTTP ${resp.status}`)
+          }
+          const reader = resp.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+
+          while (!this.disposed) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const frames = buffer.split(/\r?\n\r?\n/)
+            buffer = frames.pop() ?? ''
+
+            for (const frame of frames) {
+              this.dispatchSseFrame(frame)
+            }
+          }
+        } catch {
+          // Reconnect after brief backoff unless disposed
+        } finally {
+          if (this.sseAbort === controller) {
+            this.sseAbort = null
+          }
+        }
+        if (!this.disposed) {
+          await this.waitSseRetry(2000)
+        }
+      }
+    }
+
+    void connect()
+  }
+
+  dispatchSseFrame(frame: string): void {
+    const runtimes = this.coordinator.listRuntimes()
+    if (runtimes.length === 0) return
+
+    let eventType = 'message'
+    const dataLines: string[] = []
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim())
+      }
+    }
+    if (dataLines.length === 0) return
+    const rawData = dataLines.join('\n')
+    try {
+      const parsed = JSON.parse(rawData) as unknown
+      if (eventType === 'status') {
+        if (this.diagnosticsSink?.isEnabled()) {
+          this.diagnosticsSink({
+            category: 'engine',
+            event: 'sse-status',
+            message: redactDiagnosticsText(rawData, 600),
+          })
+        }
+        for (const runtime of runtimes) {
+          const rtWithShell = runtime as ProfileRuntime & {
+            sendToShell?: (channel: string, payload: unknown) => void
+          }
+          if (typeof rtWithShell.sendToShell === 'function') {
+            rtWithShell.sendToShell(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
+          } else {
+            runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
+          }
+        }
+      } else if (eventType === 'log') {
+        if (this.diagnosticsSink?.isEnabled()) {
+          this.diagnosticsSink({
+            category: 'engine',
+            event: 'sse-log',
+            message: redactDiagnosticsText(rawData, 600),
+          })
+        }
+        // Shells that are not showing the accelerator drop these anyway; skip the
+        // serialization entirely instead of paying structured-clone per frame.
+        if (!this.hasActiveLogStream(runtimes)) return
+        this.queueSseLog(parsed)
+      }
+    } catch {
+      // Ignore malformed SSE JSON payload
+    }
+  }
+
+  private hasActiveLogStream(runtimes: ProfileRuntime[]): boolean {
+    return runtimes.some((runtime) => {
+      const map = this.senderStatesByRuntime.get(runtime.profileId)
+      if (!map || map.size === 0) return true
+      for (const active of map.values()) {
+        if (active) return true
+      }
+      return false
+    })
+  }
+
+  private queueSseLog(payload: unknown): void {
+    this.pendingSseLogs.push(payload)
+    if (this.pendingSseLogs.length > MAX_PENDING_SSE_LOGS) {
+      this.pendingSseLogs.splice(0, this.pendingSseLogs.length - MAX_PENDING_SSE_LOGS)
+    }
+    if (this.logFlushTimer) return
+    this.logFlushTimer = setTimeout(() => {
+      this.logFlushTimer = null
+      this.flushSseLogs()
+    }, SSE_LOG_FLUSH_MS)
+    this.logFlushTimer.unref?.()
+  }
+
+  private flushSseLogs(): void {
+    if (this.pendingSseLogs.length === 0) return
+    const batch = this.pendingSseLogs.splice(0, this.pendingSseLogs.length)
+    for (const runtime of this.coordinator.listRuntimes()) {
+      const map = this.senderStatesByRuntime.get(runtime.profileId)
+      if (!map || map.size === 0) {
+        const rtWithShell = runtime as ProfileRuntime & {
+          sendToShell?: (channel: string, payload: unknown) => void
+        }
+        if (typeof rtWithShell.sendToShell === 'function') {
+          rtWithShell.sendToShell(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
+        } else {
+          runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
+        }
+        continue
+      }
+
+      const activeSenders: WebContents[] = []
+      for (const [wc, active] of map.entries()) {
+        if (active) activeSenders.push(wc)
+      }
+      if (activeSenders.length === 0) continue
+
+      const canSendDirectly = activeSenders.every(
+        (wc) => typeof (wc as Partial<WebContents>).send === 'function',
+      )
+      if (!canSendDirectly) {
+        runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
+        continue
+      }
+
+      for (const wc of activeSenders) {
+        if (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) {
+          map.delete(wc)
+          continue
+        }
+        wc.send(IPC_CHANNELS.ENGINE_SSE_LOGS, batch)
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.sseAbort?.abort()
+    this.sseAbort = null
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer)
+      this.sseRetryTimer = null
+    }
+    if (this.logFlushTimer) {
+      clearTimeout(this.logFlushTimer)
+      this.logFlushTimer = null
+    }
+    this.pendingSseLogs = []
+    this.senderStatesByRuntime.clear()
+    this.sseRetryResolve?.()
+  }
+}
+
+export function registerEngineIpc(ctx: IpcContext): void {
+  ipcMain.handle(IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
+
+  ipcMain.handle(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
+    ctx.managedProxyManager.getState(),
+  )
+  ipcMain.handle(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (event, enabled: boolean) => {
+    if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+    const res = await ctx.managedProxyManager.setFollowSystemProxy(Boolean(enabled))
+    return res.state
+  })
+  ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async (event) => {
+    if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+    const res = await ctx.managedProxyManager.syncIfNeeded({ force: true })
+    return res.state
+  })
+
+  ipcMain.on(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, (event, active: unknown) => {
+    ctx.setLogStreamActive(event.sender, Boolean(active))
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.ENGINE_CONTROL_REQUEST,
+    async (event, req: EngineControlRequest): Promise<EngineControlResponse> => {
+      if (!ctx.isShellSender(event.sender)) {
+        return { ok: false, status: 403, data: null, error: 'Unauthorized IPC sender' }
+      }
+      if (!req || typeof req !== 'object') {
+        return { ok: false, status: 400, data: null, error: 'Invalid control request' }
+      }
+      const method = typeof req.method === 'string' ? req.method.trim().toUpperCase() : ''
+      if (!ALLOWED_ENGINE_CONTROL_METHODS.has(method)) {
+        return { ok: false, status: 400, data: null, error: 'Invalid HTTP method' }
+      }
+      if (typeof req.path !== 'string' || !req.path.trim()) {
+        return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+      }
+      const rawPath = req.path.trim()
+      const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+      if (
+        safePath.startsWith('//') ||
+        !safePath.startsWith('/api/') ||
+        safePath.includes('\\') ||
+        /[\r\n]/.test(safePath)
+      ) {
+        return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+      }
+
+      const info = ctx.engineManager.getInfo()
+      if (
+        info.mode === 'unavailable' ||
+        !Number.isInteger(info.controlPort) ||
+        info.controlPort <= 0
+      ) {
+        return { ok: false, status: 503, data: null, error: info.error ?? 'Engine unavailable' }
+      }
+
+      const expectedOrigin = `http://127.0.0.1:${info.controlPort}`
+      let targetUrl: URL
+      try {
+        targetUrl = new URL(safePath, expectedOrigin)
+      } catch {
+        return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+      }
+      if (targetUrl.origin !== expectedOrigin || !targetUrl.pathname.startsWith('/api/')) {
+        return { ok: false, status: 400, data: null, error: 'Invalid control path' }
+      }
+
+      try {
+        const timeoutMs = targetUrl.pathname.startsWith('/api/cache/migrate-standard')
+          ? 120000
+          : targetUrl.pathname.startsWith('/api/latency-test') ||
+              targetUrl.pathname.startsWith('/api/cache/clear')
+            ? 15000
+            : 8000
+        const resp = await fetch(targetUrl.toString(), {
+          method,
+          headers: req.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        const text = await resp.text()
+        let parsed: unknown = null
+        try {
+          parsed = text ? JSON.parse(text) : null
+        } catch {
+          parsed = text
+        }
+        if (targetUrl.pathname === '/api/health/repair' && resp.ok) {
+          try {
+            const bundle = await ctx.engineManager.getOrLoadPinnedCa({
+              forceRefresh: true,
+              proxyPort: info.proxyPort,
+              controlPort: info.controlPort,
+            })
+            await Promise.all(
+              ctx.coordinator
+                .listRuntimes()
+                .map((runtime) =>
+                  runtime.refreshPinnedCa(info.proxyPort, info.controlPort, bundle).catch(() => {}),
+                ),
+            )
+          } catch {
+            // Ignore CA refresh failure after repair
+          }
+        }
+        return { ok: resp.ok, status: resp.status, data: parsed }
+      } catch (err) {
+        return {
+          ok: false,
+          status: 502,
+          data: null,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+
+  ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async (event) => {
+    const shellRuntime = ctx.resolveShellRuntime(event.sender)
+    if (!shellRuntime) {
+      return { canceled: true, path: null }
+    }
+    const win = shellRuntime.getMainWindow() ?? null
+    const title = ctx.t('menus.selectCacheDirTitle')
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title,
+          properties: ['openDirectory', 'createDirectory'],
+        })
+      : await dialog.showOpenDialog({
+          title,
+          properties: ['openDirectory', 'createDirectory'],
+        })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true, path: null }
+    }
+    return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async (event) => {
+    if (!ctx.isShellSender(event.sender)) {
+      return { ok: false, error: 'Unauthorized IPC sender' }
+    }
+    const info = ctx.engineManager.getInfo()
+    if (info.mode === 'spawned') {
+      return { ok: false, error: ctx.t('accelerator.consoleSpawnedOnly') }
+    }
+    if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
+      return { ok: false, error: ctx.t('accelerator.consoleNotConnected') }
+    }
+    try {
+      await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
+      return { ok: true }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+}

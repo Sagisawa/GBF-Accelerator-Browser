@@ -1,0 +1,364 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_PROFILE_PARTITION,
+} from '../../src/shared/types'
+
+const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsView } = vi.hoisted(
+  () => {
+    const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
+    const windows: MockBrowserWindow[] = []
+    const views: MockWebContentsView[] = []
+
+    class MockWebContents extends EE {
+      readonly id = 200
+      destroyed = false
+      loadUrlCalls: string[] = []
+      windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
+      isDestroyed = () => this.destroyed
+      setBackgroundThrottling = vi.fn()
+      setAudioMuted = vi.fn()
+      setZoomFactor = vi.fn()
+      setWindowOpenHandler = (fn: (details: { url: string }) => { action: string }) => {
+        this.windowOpenHandler = fn
+      }
+      loadURL = vi.fn(async (url: string) => {
+        this.loadUrlCalls.push(url)
+      })
+      executeJavaScript = vi.fn(async () => {})
+      close = vi.fn(() => {
+        this.destroyed = true
+      })
+      openDevTools = vi.fn()
+      reload = vi.fn()
+    }
+
+    class MockView {
+      bounds = { x: 0, y: 0, width: 0, height: 0 }
+      visible = true
+      children: unknown[] = []
+      addChildView = vi.fn((child: unknown) => {
+        this.children.push(child)
+      })
+      removeChildView = vi.fn((child: unknown) => {
+        this.children = this.children.filter((c) => c !== child)
+      })
+      setBackgroundColor = vi.fn()
+      setBounds = vi.fn((b: { x: number; y: number; width: number; height: number }) => {
+        this.bounds = { ...b }
+      })
+      setVisible = vi.fn((v: boolean) => {
+        this.visible = v
+      })
+    }
+
+    class MockWebContentsView extends MockView {
+      readonly webContents = new MockWebContents()
+      constructor() {
+        super()
+        views.push(this)
+      }
+    }
+
+    class MockBrowserWindow extends EE {
+      readonly contentView = new MockView()
+      readonly webContents = new MockWebContents()
+      bounds: { x: number; y: number; width: number; height: number }
+      visible = false
+      minimized = false
+      destroyed = false
+      loadUrlCalls: string[] = []
+      loadFileCalls: string[] = []
+
+      constructor(opts: { x?: number; y?: number; width?: number; height?: number } = {}) {
+        super()
+        this.bounds = {
+          x: opts.x ?? 100,
+          y: opts.y ?? 100,
+          width: opts.width ?? 400,
+          height: opts.height ?? 820,
+        }
+        windows.push(this)
+      }
+
+      isDestroyed = () => this.destroyed
+      isVisible = () => this.visible
+      isMinimized = () => this.minimized
+      isAlwaysOnTop = () => false
+      setAlwaysOnTop = vi.fn()
+      setBackgroundColor = vi.fn()
+      setTitleBarOverlay = vi.fn()
+      setTitle = vi.fn()
+      show = vi.fn(() => {
+        this.visible = true
+        this.emit('show')
+      })
+      showInactive = vi.fn(() => {
+        this.visible = true
+        this.emit('show')
+      })
+      hide = vi.fn(() => {
+        this.visible = false
+        this.emit('hide')
+      })
+      restore = vi.fn(() => {
+        this.minimized = false
+        this.emit('restore')
+      })
+      focus = vi.fn()
+      getBounds = () => ({ ...this.bounds })
+      getContentBounds = () => ({ ...this.bounds })
+      getContentSize = (): [number, number] => [this.bounds.width, this.bounds.height]
+      setBounds = vi.fn((next: { x: number; y: number; width: number; height: number }) => {
+        this.bounds = { ...next }
+        this.emit('resize')
+      })
+      loadURL = vi.fn(async (url: string) => {
+        this.loadUrlCalls.push(url)
+      })
+      loadFile = vi.fn(async (filePath: string) => {
+        this.loadFileCalls.push(filePath)
+      })
+      destroy = vi.fn(() => {
+        this.destroyed = true
+        this.emit('closed')
+      })
+    }
+
+    return {
+      createdBrowserWindows: windows,
+      createdViews: views,
+      MockBrowserWindow,
+      MockWebContentsView,
+    }
+  },
+)
+
+vi.mock('electron', () => ({
+  app: { getPath: () => os.tmpdir(), isPackaged: false },
+  BaseWindow: MockBrowserWindow,
+  BrowserWindow: MockBrowserWindow,
+  WebContentsView: MockWebContentsView,
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+  },
+}))
+
+vi.mock('../../src/main/tarouPanelStyle', () => ({
+  attachTarouSidePanelNormalization: vi.fn(),
+}))
+
+import { TOOL_PANEL_TAROU_TOP_OFFSET, ToolPanelWindow } from '../../src/main/toolPanelWindow'
+import { WindowDockManager } from '../../src/main/windowDockManager'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'tool-panel-test-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  createdBrowserWindows.length = 0
+  createdViews.length = 0
+  vi.useRealTimers()
+  vi.clearAllMocks()
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('ToolPanelWindow', () => {
+  function createHarness(overrides?: { initialVisible?: boolean }) {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
+    anchor.visible = true
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+
+    const onUserHidden = vi.fn()
+    const onPanelWidthCommitted = vi.fn()
+    const navigateGame = vi.fn()
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: overrides?.initialVisible ?? false,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame,
+      onUserHidden,
+      onPanelWidthCommitted,
+    })
+
+    return { dir, dockManager, anchor, panel, onUserHidden, onPanelWidthCommitted }
+  }
+
+  it('creates BrowserWindow lazily on show(), hides without destroying on user close, and remounts Tarou', () => {
+    const { dockManager, panel, onUserHidden } = createHarness()
+
+    // Lazy creation: stays unallocated while collapsed
+    expect(panel.getWindow()).toBeNull()
+    expect(createdBrowserWindows).toHaveLength(1) // anchor only
+
+    panel.mountTarouSidePanel('chrome-extension://tarou/sidepanel.html', {} as never)
+    expect(panel.getTarouSidePanelWebContents()).toBeNull()
+
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    expect(win).not.toBeNull()
+    expect(win.isVisible()).toBe(true)
+    // Snap right next to anchor (x=200 + 520 = 720) with matching anchor height (860)
+    expect(win.getBounds()).toEqual({ x: 720, y: 80, width: 420, height: 860 })
+
+    // Tarou sidePanelView mounts at 76px below 32px titlebar + 44px tabbar
+    expect(panel.getSidePanelInfo()).toEqual({
+      mounted: true,
+      url: 'chrome-extension://tarou/sidepanel.html',
+    })
+    expect(createdViews[0].bounds).toEqual({
+      x: 0,
+      y: TOOL_PANEL_TAROU_TOP_OFFSET,
+      width: 420,
+      height: 860 - TOOL_PANEL_TAROU_TOP_OFFSET,
+    })
+
+    // Native user close intercepts and hides window + notifies runtime without disposing
+    const closeEvent = { preventDefault: vi.fn() }
+    win.emit('close', closeEvent)
+    expect(closeEvent.preventDefault).toHaveBeenCalledTimes(1)
+    expect(win.isVisible()).toBe(false)
+    expect(onUserHidden).toHaveBeenCalledTimes(1)
+    expect(panel.getTarouSidePanelWebContents()).toBeNull()
+    expect(panel.getSidePanelInfo().mounted).toBe(false)
+
+    // Showing again remounts Tarou cleanly
+    panel.show()
+    expect(panel.getSidePanelInfo().mounted).toBe(true)
+
+    // Switching away from Tarou tab unmounts sidePanelView, switching back remounts it
+    panel.setActiveTabState('accelerator', false)
+    expect(panel.getSidePanelInfo().mounted).toBe(false)
+    panel.setActiveTabState('tarou', false)
+    expect(panel.getSidePanelInfo().mounted).toBe(true)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('commits manual width resize changes on settle without echoing programmatic setPanelWidth', () => {
+    vi.useFakeTimers()
+    const { dockManager, panel, onPanelWidthCommitted } = createHarness()
+
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+
+    panel.setPanelWidth(540)
+    vi.advanceTimersByTime(200)
+    expect(onPanelWidthCommitted).not.toHaveBeenCalled()
+
+    win.bounds.width = 610
+    win.emit('resize')
+    vi.advanceTimersByTime(150)
+    expect(onPanelWidthCommitted).toHaveBeenCalledTimes(1)
+    expect(onPanelWidthCommitted).toHaveBeenCalledWith(610)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('positions and flips left-docked panel away from far-left screen edge BEFORE calling show()', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    dockManager.setToolPanelMode('left')
+    const anchor = new MockBrowserWindow({ x: 500, y: 80, width: 520, height: 860 })
+    anchor.visible = true
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: false,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    // Open docked on left first (anchor x=500 -> panel x=80), then user closes panel
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    expect(win.getBounds()).toEqual({ x: 80, y: 80, width: 420, height: 860 })
+    panel.hide()
+
+    // Track relative call order between setBounds and show()
+    const callOrder: string[] = []
+    win.setBounds.mockImplementation((next) => {
+      callOrder.push(`setBounds:${next.x}`)
+      win.bounds = { ...next }
+      win.emit('resize')
+    })
+    win.show.mockImplementation(() => {
+      callOrder.push(`show:${win.bounds.x}`)
+      win.visible = true
+      win.emit('show')
+    })
+
+    // Drag main window flush to far-left screen edge, then reopen panel
+    anchor.setBounds({ x: 0, y: 80, width: 520, height: 860 })
+    panel.show()
+
+    // setBounds must have moved panel to x=520 (right side, zero overlap) BEFORE show()
+    expect(callOrder[0]).toBe('setBounds:520')
+    expect(callOrder[1]).toBe('show:520')
+    expect(win.getBounds()).toEqual({ x: 520, y: 80, width: 420, height: 860 })
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+})

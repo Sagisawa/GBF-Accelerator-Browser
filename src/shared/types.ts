@@ -60,6 +60,7 @@ export interface GamePageMetrics {
   submenuWidthPx: number
   hasModalOverlay: boolean
   zoom: number
+  scrollX?: number
 }
 
 export interface WindowBounds {
@@ -217,6 +218,9 @@ export interface LayoutState {
   gameZoomFactor: number
   alwaysOnTop: boolean
   isFullScreen?: boolean
+  immersiveMode?: boolean
+  immersiveToolbarRevealed?: boolean
+  scrollXAnomaly?: boolean
   gameHoleWidth?: number | null
   isDragging?: boolean
   gameEntry: GameEntryId
@@ -268,6 +272,8 @@ export const PROFILE_PRESET_COLORS: readonly string[] = [
   '#f97316',
 ]
 
+export type WorkspacePresetId = 'standard' | 'dualBox' | 'mainPlusTarou'
+
 export interface ProfileInfo {
   id: string
   name: string
@@ -276,6 +282,7 @@ export interface ProfileInfo {
   gameEntry?: GameEntryId
   isDefault: boolean
   isRunning: boolean
+  isHibernated?: boolean
   createdAt: number
 }
 
@@ -348,6 +355,8 @@ export interface AppSettings {
   overlayPersistentWhenUnfocused: boolean
   /** Paste a validated raid ID when clicking the empty input on the raid ID page. */
   raidIdAutoPasteEnabled: boolean
+  /** Automatically scale gameZoomFactor down when available window height is tight (opt-in). */
+  autoFitZoomForHeight: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -372,6 +381,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   tarouToolbarButtonEnabled: false,
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
+  autoFitZoomForHeight: false,
 }
 
 export type UpdatePhase =
@@ -446,7 +456,7 @@ export interface UpdateDialogApi {
 
 export type WindowDockSide = 'none' | 'left' | 'right'
 
-export type DockWindowKind = 'tarouPopup' | 'companion' | 'profileWindow'
+export type DockWindowKind = 'toolPanel' | 'tarouPopup' | 'companion' | 'profileWindow'
 
 export interface WindowDockPlacement {
   windowKey: string
@@ -457,6 +467,7 @@ export interface WindowDockPlacement {
 }
 
 export interface DockState {
+  toolPanelMode: WindowDockSide
   tarouPopupMode: WindowDockSide
   profileWindowMode: WindowDockSide
   companionMode: WindowDockSide
@@ -464,6 +475,7 @@ export interface DockState {
 }
 
 export const DEFAULT_DOCK_STATE: DockState = {
+  toolPanelMode: 'right',
   tarouPopupMode: 'none',
   profileWindowMode: 'none',
   companionMode: 'right',

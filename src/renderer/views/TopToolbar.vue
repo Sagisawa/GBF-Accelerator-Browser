@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  AlertTriangle,
   ArrowDownToLine,
-  ArrowLeft,
   Check,
   ChevronDown,
   Columns2,
@@ -34,10 +34,6 @@ const displayProfileName = computed(() => {
   }
   return raw
 })
-
-function goBack(): void {
-  window.gbfShell.goBack()
-}
 
 function reload(): void {
   window.gbfShell.reload()
@@ -152,16 +148,7 @@ function openDownloadsMenu(event: MouseEvent): void {
     <nav class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :title="t('toolbar.back')"
-        @click="goBack"
-      >
-        <ArrowLeft class="w-3.5 h-3.5" />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         :title="t('toolbar.reload')"
         @click="reload"
       >
@@ -170,7 +157,7 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         :title="t('toolbar.home')"
         @click="goHome"
       >
@@ -179,7 +166,7 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
       >
@@ -189,7 +176,7 @@ function openDownloadsMenu(event: MouseEvent): void {
       <button
         v-if="store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer max-[290px]:hidden"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer max-[340px]:hidden"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
@@ -202,7 +189,7 @@ function openDownloadsMenu(event: MouseEvent): void {
     <div class="flex-1 min-w-0 h-full" />
 
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
-    <div class="flex items-center gap-0.5 min-[420px]:gap-1 shrink-0">
+    <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink">
       <button
         v-if="latestDownload"
         type="button"
@@ -286,7 +273,7 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[520px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px]"
+        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[520px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px] shrink-0"
         :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"
       >
@@ -296,6 +283,18 @@ function openDownloadsMenu(event: MouseEvent): void {
         />
         <span class="truncate font-medium">{{ displayProfileName }}</span>
         <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
+      </button>
+
+      <!-- Non-intrusive scrollX anomaly alert -> pure Chromium reload (zero DOM injection) -->
+      <button
+        v-if="store.layout.scrollXAnomaly"
+        type="button"
+        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium bg-sys-amberBg text-sys-amber border border-amber-500/30 hover:bg-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        :title="t('toolbar.scrollXAnomalyTip')"
+        @click="reload"
+      >
+        <AlertTriangle class="w-3 h-3 shrink-0" />
+        <span class="hidden min-[520px]:inline whitespace-nowrap">{{ t('toolbar.scrollXAnomalyShort') }}</span>
       </button>
 
       <!-- Shown when game audio is muted so user can see state and unmute in one click -->
@@ -322,7 +321,7 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag relative w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
         :title="t('toolbar.moreToolsTip')"
         @click="openMoreMenu"
       >
@@ -338,13 +337,10 @@ function openDownloadsMenu(event: MouseEvent): void {
         />
       </button>
 
-      <!-- Below 290px the titlebar cannot hold both this and the overflow menu inside the space
-           Windows leaves after its caption buttons (4px pad + 86px nav + 20px "..." + 138px
-           reserve = 256px, while showing this button too needs 278px). The toggle moves into the
-           "..." menu so a 256px window stays usable. -->
+      <!-- Pin the Tool Panel toggle strictly visible whenever width >= 290px -->
       <button
         type="button"
-        class="titlebar-no-drag h-5 w-5 min-[420px]:h-7 min-[420px]:w-auto min-[420px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
+        class="titlebar-no-drag h-5 w-5 min-[360px]:h-6 min-[360px]:w-6 min-[420px]:h-7 min-[420px]:w-7 min-[500px]:w-auto min-[500px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
         :class="
           !store.layout.rightCollapsed
             ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
@@ -354,7 +350,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         @click="toggleRightCollapse"
       >
         <ExtensionIcon class="w-4 h-4 shrink-0" :stroke-width="1.85" />
-        <span class="hidden min-[560px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
+        <span class="hidden min-[500px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
           t('toolbar.panelLabel')
         }}</span>
       </button>

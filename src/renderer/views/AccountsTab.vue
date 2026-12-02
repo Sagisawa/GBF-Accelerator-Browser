@@ -6,6 +6,7 @@ import {
   Edit3,
   Eraser,
   ExternalLink,
+  Moon,
   Plus,
   Trash2,
   Users,
@@ -137,6 +138,15 @@ async function handleOpenProfile(profile: ProfileInfo): Promise<void> {
   }
 }
 
+async function handleHibernateProfile(profile: ProfileInfo): Promise<void> {
+  const res = await store.hibernateProfile(profile.id)
+  if (!res.ok) {
+    setProfileFeedback('err', res.error || t('accounts.errHibernatePrimary'))
+    return
+  }
+  setProfileFeedback('ok', t('accounts.hibernatedMsg', { name: displayProfileName(profile) }))
+}
+
 async function handleDeleteProfile(profile: ProfileInfo): Promise<void> {
   if (profile.isDefault || profile.isRunning) return
   if (confirmDeleteProfileId.value !== profile.id) {
@@ -257,6 +267,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 </UiBadge>
                 <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
                 <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>
+                <UiBadge v-else-if="p.isHibernated" variant="amber">{{ t('accounts.hibernatedBadge') }}</UiBadge>
               </div>
 
               <div class="flex items-center gap-1 shrink-0">
@@ -336,6 +347,16 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 >
                   <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
                   {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
+                </UiButton>
+                <UiButton
+                  v-if="!p.isDefault && p.isRunning"
+                  size="xs"
+                  variant="desktop"
+                  :title="t('accounts.hibernateTip')"
+                  @click="handleHibernateProfile(p)"
+                >
+                  <template #icon><Moon class="w-3 h-3 text-sys-amber" /></template>
+                  {{ t('accounts.hibernateBtn') }}
                 </UiButton>
               </div>
 

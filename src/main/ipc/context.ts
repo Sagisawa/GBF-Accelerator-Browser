@@ -1,0 +1,92 @@
+import type { BaseWindow, MenuItemConstructorOptions, WebContents } from 'electron'
+import type { UserscriptMenuCommand } from '@shared/userscripts'
+import type {
+  DockState,
+  ProfileActionResult,
+  SetProfileDockModeInput,
+  WorkspacePresetId,
+} from '@shared/types'
+import type { AppSettingsManager } from '../appSettingsManager'
+import type { BookmarkManager } from '../bookmarkManager'
+import type { DataManagementService } from '../dataManagementService'
+import type { DiagnosticsSink } from '../diagnostics'
+import type { EngineManager } from '../engineManager'
+import type { ExtensionNotificationOverlay } from '../extensionNotificationOverlay'
+import type { GestureManager } from '../gestureManager'
+import type { ManagedProxyManager } from '../managedProxyManager'
+import type { ProfileManager } from '../profileManager'
+import type { ProfileRuntime } from '../profileRuntime'
+import type { RaidIdAutoPaster } from '../raidIdAutoPaste'
+import type { TabOverflowMenuWindow } from '../tabOverflowMenuWindow'
+import type { UpdateDialogWindow } from '../updateDialogWindow'
+import type { UpdaterManager } from '../updaterManager'
+
+export interface RuntimeCoordinator {
+  getPrimaryRuntime: () => ProfileRuntime | null
+  getRuntime: (profileId: string) => ProfileRuntime | null
+  listRuntimes: () => ProfileRuntime[]
+  resolveRuntimeBySender: (sender: WebContents) => ProfileRuntime | null
+  openProfile: (profileId: string) => Promise<ProfileActionResult>
+  switchProfile: (
+    profileId: string,
+    senderRuntime: ProfileRuntime | null,
+  ) => Promise<ProfileActionResult>
+  setProfileDockMode: (
+    input: SetProfileDockModeInput,
+    senderRuntime: ProfileRuntime | null,
+  ) => DockState
+  getEffectiveDockState: (senderRuntime: ProfileRuntime | null) => DockState
+  hibernateProfile?: (
+    profileId: string,
+    senderRuntime: ProfileRuntime | null,
+  ) => Promise<ProfileActionResult>
+  applyWorkspacePreset?: (
+    preset: WorkspacePresetId,
+    senderRuntime: ProfileRuntime | null,
+  ) => Promise<DockState>
+}
+
+export interface IpcBridgeDeps {
+  engineManager: EngineManager
+  managedProxyManager: ManagedProxyManager
+  appSettingsManager: AppSettingsManager
+  profileManager: ProfileManager
+  bookmarkManager: BookmarkManager
+  gestureManager: GestureManager
+  dataManagementService?: DataManagementService | null
+  extensionNotificationOverlay?: ExtensionNotificationOverlay | null
+  updateDialogWindow?: UpdateDialogWindow | null
+  updaterManager?: UpdaterManager | null
+  coordinator: RuntimeCoordinator
+  diagnosticsSink?: DiagnosticsSink
+}
+
+export interface IpcContext {
+  readonly engineManager: EngineManager
+  readonly managedProxyManager: ManagedProxyManager
+  readonly appSettingsManager: AppSettingsManager
+  readonly profileManager: ProfileManager
+  readonly bookmarkManager: BookmarkManager
+  readonly gestureManager: GestureManager
+  readonly dataManagementService: DataManagementService | null
+  readonly extensionNotificationOverlay: ExtensionNotificationOverlay | null
+  readonly updateDialogWindow: UpdateDialogWindow | null
+  readonly updaterManager: UpdaterManager | null
+  readonly coordinator: RuntimeCoordinator
+  readonly diagnosticsSink?: DiagnosticsSink
+  readonly tabOverflowMenu: TabOverflowMenuWindow
+  readonly raidIdAutoPaster: RaidIdAutoPaster
+  resolveRuntime(sender: WebContents): ProfileRuntime | null
+  resolveShellRuntime(sender: WebContents): ProfileRuntime | null
+  resolveSenderWindow(sender: WebContents, runtime: ProfileRuntime): BaseWindow | null
+  isShellSender(sender: WebContents): boolean
+  isRaidIdGameSender(sender: WebContents): boolean
+  readAppVersion(): string
+  t(key: string, params?: Record<string, string | number>): string
+  buildProfileMenuTemplate(runtime: ProfileRuntime): MenuItemConstructorOptions[]
+  buildUserscriptMenuTemplate(
+    runtime: ProfileRuntime,
+    commands: UserscriptMenuCommand[],
+  ): MenuItemConstructorOptions[]
+  setLogStreamActive(sender: WebContents, active: boolean): void
+}

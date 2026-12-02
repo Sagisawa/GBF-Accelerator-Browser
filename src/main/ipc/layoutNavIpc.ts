@@ -1,0 +1,348 @@
+import { ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+import {
+  DEFAULT_DOCK_STATE,
+  DEFAULT_PROFILE_NAME,
+  type ActiveRightTab,
+  type OpenCompanionInput,
+  type SetProfileDockModeInput,
+  type WindowDockSide,
+  type WorkspacePresetId,
+} from '@shared/types'
+import type { IpcContext } from './context'
+
+const VALID_RIGHT_TABS = new Set<string>([
+  'tarou',
+  'accelerator',
+  'bookmarks',
+  'floatingBall',
+  'accounts',
+  'settings',
+  'experimental',
+])
+
+export function registerLayoutNavIpc(ctx: IpcContext): void {
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.getLayoutState()
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH,
+    (event, width: number, options?: { dragging?: boolean }) => {
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      return runtime.windowManager.setRightWidth(width, options)
+    },
+  )
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (event, tab: ActiveRightTab) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setActiveTab(tab)
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleRightCollapse()
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleMobageBar()
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleGbfSubmenu()
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (event, open: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setTarouManageOpen(open)
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, (event, enabled: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setSkipRaidAnimCss(Boolean(enabled))
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setGameZoomFactor(zoomFactor)
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleAlwaysOnTop()
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleImmersiveMode()
+  })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, (event, revealed: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setImmersiveToolbarRevealed(Boolean(revealed))
+  })
+
+  ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    if (event.sender === runtime.windowManager.getAliveGameWebContents()) {
+      runtime.windowManager.updateGameMetrics(rawMetrics)
+    } else {
+      runtime.companionWindows.handleGameMetrics(event.sender, rawMetrics)
+    }
+  })
+
+  ipcMain.on(IPC_CHANNELS.NAV_GO, (event, url: string) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    if (runtime.windowManager.getLayoutState().gameLoadError) {
+      void ctx.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
+        runtime.windowManager.navigate(url)
+      })
+      return
+    }
+    runtime.windowManager.navigate(url)
+  })
+  ipcMain.on(IPC_CHANNELS.NAV_BACK, (event) => {
+    ctx.resolveRuntime(event.sender)?.windowManager.goBack()
+  })
+  ipcMain.on(IPC_CHANNELS.NAV_RELOAD, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    if (runtime.windowManager.getLayoutState().gameLoadError) {
+      void ctx.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
+        runtime.windowManager.reload()
+      })
+      return
+    }
+    runtime.windowManager.reload()
+  })
+  ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleMute()
+  })
+  ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.toggleDevTools()
+  })
+  ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, (event) => {
+    return ctx.resolveRuntime(event.sender)?.windowManager.copyCurrentUrl() ?? ''
+  })
+
+  ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX?: number) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    const layout = runtime.windowManager.getLayoutState()
+    const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
+    const template: MenuItemConstructorOptions[] = []
+    const profileName =
+      !layout.profileName ||
+      (layout.profileId === 'default' && layout.profileName === DEFAULT_PROFILE_NAME)
+        ? ctx.t('common.defaultAccount')
+        : layout.profileName
+    if (contentWidth > 0 && contentWidth < 520) {
+      template.push(
+        {
+          label: ctx.t('menus.toolbar.currentAccount', { name: profileName }),
+          submenu: ctx.buildProfileMenuTemplate(runtime),
+        },
+        { type: 'separator' },
+      )
+    }
+    template.push(
+      {
+        label: ctx.t('menus.toolbar.copyUrl'),
+        click: () => {
+          runtime.windowManager.copyCurrentUrl()
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.mute'),
+        type: 'checkbox',
+        checked: layout.isMuted,
+        click: () => {
+          runtime.windowManager.toggleMute()
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.alwaysOnTop'),
+        type: 'checkbox',
+        checked: layout.alwaysOnTop,
+        click: () => {
+          runtime.windowManager.toggleAlwaysOnTop()
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.immersiveMode'),
+        type: 'checkbox',
+        checked: Boolean(layout.immersiveMode),
+        click: () => {
+          runtime.windowManager.toggleImmersiveMode()
+        },
+      },
+      { type: 'separator' },
+      {
+        label: layout.rightCollapsed
+          ? ctx.t('menus.toolbar.expandPanel')
+          : ctx.t('menus.toolbar.collapsePanel'),
+        click: () => {
+          runtime.windowManager.toggleRightCollapse()
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.showMobageBar'),
+        type: 'checkbox',
+        checked: layout.mobageBarVisible,
+        click: () => {
+          runtime.windowManager.toggleMobageBar()
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.showGbfSubmenu'),
+        type: 'checkbox',
+        checked: layout.gbfSubmenuVisible,
+        click: () => {
+          runtime.windowManager.toggleGbfSubmenu()
+        },
+      },
+    )
+    const userscriptCommands = runtime.userscriptHost.getMenuCommands?.() ?? []
+    if (userscriptCommands.length > 0) {
+      template.push(
+        { type: 'separator' },
+        {
+          label: ctx.t('menus.toolbar.userscriptCommands'),
+          submenu: ctx.buildUserscriptMenuTemplate(runtime, userscriptCommands),
+        },
+      )
+    }
+    runtime.windowManager.popupToolbarMenu(template, anchorX)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW,
+    (
+      event,
+      payload?: {
+        items?: Array<{ id?: string; label?: string }>
+        anchor?: { left?: number; top?: number; right?: number; bottom?: number }
+        theme?: string
+      },
+    ) => {
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime) return
+      const parentWin = ctx.resolveSenderWindow(event.sender, runtime)
+      if (!parentWin) return
+      const items: Array<{ id: string; label: string }> = []
+      for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+        if (!item || typeof item.id !== 'string' || typeof item.label !== 'string') continue
+        if (!VALID_RIGHT_TABS.has(item.id)) continue
+        items.push({ id: item.id, label: item.label })
+      }
+      if (items.length === 0) return
+      const anchor = payload?.anchor ?? {}
+      ctx.tabOverflowMenu.open({
+        parent: parentWin,
+        items,
+        anchor: {
+          left: Number(anchor.left) || 0,
+          top: Number(anchor.top) || 0,
+          right: Number(anchor.right) || 0,
+          bottom: Number(anchor.bottom) || 0,
+        },
+        theme: payload?.theme === 'dark' ? 'dark' : 'light',
+        onSelect: (id) => {
+          if (VALID_RIGHT_TABS.has(id)) {
+            runtime.windowManager.setActiveTab(id as ActiveRightTab)
+          }
+        },
+      })
+    },
+  )
+
+  ipcMain.on(IPC_CHANNELS.TAB_OVERFLOW_SELECT, (event, id?: unknown) => {
+    if (typeof id !== 'string') return
+    ctx.tabOverflowMenu.handleSelect(event.sender, id)
+  })
+
+  ipcMain.on(IPC_CHANNELS.TAB_OVERFLOW_CLOSE, (event) => {
+    if (ctx.tabOverflowMenu.owns(event.sender)) {
+      ctx.tabOverflowMenu.close()
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX?: number) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    runtime.windowManager.popupToolbarMenu(
+      ctx.buildProfileMenuTemplate(runtime),
+      anchorX,
+      undefined,
+      targetWin,
+    )
+  })
+
+  ipcMain.handle(IPC_CHANNELS.COMPANION_OPEN_URL, (event, input?: OpenCompanionInput) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    const targetUrl = input?.url ?? runtime.windowManager.getGameTabInfo().url
+    runtime.companionWindows.open({
+      url: targetUrl,
+      dockSide: input?.dockSide,
+    })
+  })
+  ipcMain.handle(IPC_CHANNELS.COMPANION_CLOSE_ALL, (event) => {
+    ctx.resolveRuntime(event.sender)?.companionWindows.closeAll()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DOCK_GET_STATE, (event) =>
+    ctx.coordinator.getEffectiveDockState(ctx.resolveRuntime(event.sender)),
+  )
+  ipcMain.handle(IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, (event, mode: WindowDockSide) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return { ...DEFAULT_DOCK_STATE, placements: {} }
+    runtime.windowDockManager.setToolPanelMode(mode)
+    return ctx.coordinator.getEffectiveDockState(runtime)
+  })
+  ipcMain.handle(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, (event, mode: WindowDockSide) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    return runtime
+      ? runtime.windowDockManager.setTarouPopupMode(mode)
+      : { ...DEFAULT_DOCK_STATE, placements: {} }
+  })
+  ipcMain.handle(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, (event, mode: WindowDockSide) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    return runtime
+      ? runtime.windowDockManager.setCompanionMode(mode)
+      : { ...DEFAULT_DOCK_STATE, placements: {} }
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE,
+    (event, input: SetProfileDockModeInput) =>
+      ctx.coordinator.setProfileDockMode(input, ctx.resolveRuntime(event.sender)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.DOCK_APPLY_WORKSPACE_PRESET,
+    async (event, preset: WorkspacePresetId) => {
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!ctx.coordinator.applyWorkspacePreset) {
+        return ctx.coordinator.getEffectiveDockState(runtime)
+      }
+      return ctx.coordinator.applyWorkspacePreset(preset, runtime)
+    },
+  )
+  ipcMain.handle(IPC_CHANNELS.TOOL_PANEL_CLOSE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    runtime.toolPanelWindow.hide()
+    runtime.windowManager.markUserHiddenToolPanel()
+    return runtime.windowManager.getLayoutState()
+  })
+}

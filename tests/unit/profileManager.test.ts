@@ -335,3 +335,25 @@ describe('ProfileManager storage recovery', () => {
     expect(mgr.listProfiles()).toHaveLength(2)
   })
 })
+
+describe('ProfileManager hibernation badge tracking', () => {
+  it('exposes isHibernated only when secondary profile is offline and flagged hibernated', () => {
+    const dir = makeTempDir()
+    const running = new Set<string>([DEFAULT_PROFILE_ID])
+    const hibernated = new Set<string>()
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      isRunningChecker: (id) => running.has(id),
+    })
+    mgr.setHibernatedChecker((id) => hibernated.has(id))
+
+    const sub = mgr.createProfile({ name: 'Alt' }).profile!
+    expect(mgr.getProfile(sub.id)).toMatchObject({ isRunning: false, isHibernated: false })
+
+    hibernated.add(sub.id)
+    expect(mgr.getProfile(sub.id)).toMatchObject({ isRunning: false, isHibernated: true })
+
+    running.add(sub.id)
+    expect(mgr.getProfile(sub.id)).toMatchObject({ isRunning: true, isHibernated: false })
+  })
+})

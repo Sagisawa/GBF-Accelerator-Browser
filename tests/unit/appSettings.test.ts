@@ -189,6 +189,7 @@ describe('AppSettingsManager', () => {
       tarouToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
+      autoFitZoomForHeight: false,
     })
 
     expect(
@@ -217,6 +218,7 @@ describe('AppSettingsManager', () => {
       tarouToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
+      autoFitZoomForHeight: false,
     })
   })
 

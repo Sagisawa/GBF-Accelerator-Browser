@@ -237,6 +237,7 @@ describe('gamePreload', () => {
         submenuWidthPx: 96,
         hasModalOverlay: false,
         zoom: 1.5,
+        scrollX: 0,
       },
     })
     // Head observer was never needed because container & submenu were already settled

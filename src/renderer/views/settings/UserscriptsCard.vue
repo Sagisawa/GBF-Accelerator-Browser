@@ -1,0 +1,420 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { AlertTriangle, Download, FileCode2, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import { useI18n } from '../../i18n'
+import { useShellStore } from '../../stores/shellStore'
+import UiBadge from '../../components/ui/UiBadge.vue'
+import UiButton from '../../components/ui/UiButton.vue'
+import UiCard from '../../components/ui/UiCard.vue'
+import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
+import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
+
+const store = useShellStore()
+const { t } = useI18n()
+
+const pendingUserscriptRiskConfirm = ref(false)
+const userscriptBusy = ref(false)
+const userscriptUrlBusy = ref(false)
+const userscriptUrlInput = ref('')
+const userscriptFeedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+const userscriptsLocked = computed(() => !store.userscriptStatus.masterEnabled)
+const userscriptControlsDisabled = computed(() => userscriptsLocked.value || userscriptBusy.value)
+const COMMUNITY_EXAMPLE_SCRIPT_URL = 'https://blhx.danmu9.com/blhxfy/extension.user.js'
+
+function fillCommunityExampleUrl(): void {
+  if (userscriptControlsDisabled.value) return
+  userscriptUrlInput.value = COMMUNITY_EXAMPLE_SCRIPT_URL
+  userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.exampleFilledHint') }
+}
+
+function onUserscriptMasterSwitch(nextChecked: boolean): void {
+  if (nextChecked) {
+    pendingUserscriptRiskConfirm.value = true
+    return
+  }
+  pendingUserscriptRiskConfirm.value = false
+  userscriptBusy.value = true
+  void store
+    .setUserscriptsMasterEnabled(false)
+    .then((res) => {
+      if (!res.ok) {
+        userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      } else {
+        userscriptFeedback.value = { type: 'warn', text: t('settings.userscripts.reloadPageHint') }
+      }
+    })
+    .finally(() => {
+      userscriptBusy.value = false
+    })
+}
+
+async function confirmEnableUserscripts(): Promise<void> {
+  pendingUserscriptRiskConfirm.value = false
+  userscriptBusy.value = true
+  try {
+    const res = await store.setUserscriptsMasterEnabled(true)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else if (res.status.scripts.some((s) => s.enabled)) {
+      userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.reloadPageHint') }
+    } else {
+      userscriptFeedback.value = null
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+function cancelEnableUserscripts(): void {
+  pendingUserscriptRiskConfirm.value = false
+}
+
+async function handleToggleUserscriptClipboardRead(enabled: boolean): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.setUserscriptsClipboardReadEnabled(enabled)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else {
+      userscriptFeedback.value = {
+        type: enabled ? 'warn' : 'ok',
+        text: enabled
+          ? t('settings.userscripts.clipboardReadEnabledMsg')
+          : t('settings.userscripts.clipboardReadDisabledMsg'),
+      }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleImportUserscript(): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.importUserscriptFile()
+    if (res.canceled) return
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      return
+    }
+    const msg = t('settings.userscripts.importedMsg', { name: res.item?.meta.name ?? '' })
+    userscriptFeedback.value = {
+      type: 'ok',
+      text: store.userscriptStatus.masterEnabled
+        ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
+        : msg,
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleImportUserscriptUrl(): Promise<void> {
+  const url = userscriptUrlInput.value.trim()
+  if (!url || userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  userscriptUrlBusy.value = true
+  try {
+    const res = await store.importUserscriptUrl(url)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      return
+    }
+    userscriptUrlInput.value = ''
+    const msg = t('settings.userscripts.importedMsg', { name: res.item?.meta.name ?? '' })
+    userscriptFeedback.value = {
+      type: 'ok',
+      text: store.userscriptStatus.masterEnabled
+        ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
+        : msg,
+    }
+  } finally {
+    userscriptUrlBusy.value = false
+    userscriptBusy.value = false
+  }
+}
+
+async function handleToggleUserscriptItem(scriptId: string, enabled: boolean): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.setUserscriptEnabled(scriptId, enabled)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else if (store.userscriptStatus.masterEnabled) {
+      userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.reloadPageHint') }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleReloadUserscriptItem(scriptId: string, name: string): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.reloadUserscript(scriptId)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else {
+      const msg = t('settings.userscripts.reloadedMsg', { name })
+      userscriptFeedback.value = {
+        type: 'ok',
+        text: store.userscriptStatus.masterEnabled
+          ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
+          : msg,
+      }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleRemoveUserscriptItem(scriptId: string): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.removeUserscript(scriptId)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    } else if (store.userscriptStatus.masterEnabled) {
+      userscriptFeedback.value = { type: 'warn', text: t('settings.userscripts.reloadPageHint') }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+function formatUserscriptWarning(code: string): string {
+  if (code === 'broadScopeRestricted') return t('settings.userscripts.warnBroadScope')
+  if (code === 'remoteRequireIgnored') return t('settings.userscripts.warnRemoteRequire')
+  if (code === 'broadConnect') return t('settings.userscripts.warnBroadConnect')
+  if (code === 'noConnectWhitelist') return t('settings.userscripts.warnNoConnect')
+  return code
+}
+</script>
+
+<template>
+  <UiCard>
+    <UiCardHeader :title="t('settings.userscripts.title')">
+      <template #icon><FileCode2 class="w-4 h-4 text-sys-amber" /></template>
+      <template #badge><UiBadge variant="amber">{{ t('settings.userscripts.badge') }}</UiBadge></template>
+      <template #actions>
+        <UiToggleSwitch
+          :model-value="store.userscriptStatus.masterEnabled"
+          :aria-label="t('settings.userscripts.ariaLabel')"
+          :disabled="userscriptBusy"
+          @update:model-value="onUserscriptMasterSwitch"
+        />
+      </template>
+    </UiCardHeader>
+
+    <p class="text-[12px] text-label-tertiary leading-relaxed">
+      {{ t('settings.userscripts.description') }}
+    </p>
+
+    <UiInsetPanel
+      v-if="pendingUserscriptRiskConfirm && !store.userscriptStatus.masterEnabled"
+      tone="amber"
+      class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+    >
+      <div class="flex items-center gap-1.5 font-semibold">
+        <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
+        <span>{{ t('settings.userscripts.confirmTitle') }}</span>
+      </div>
+      <p class="opacity-90 leading-relaxed">
+        {{ t('settings.userscripts.confirmBody') }}
+      </p>
+      <div class="flex items-center justify-end gap-2">
+        <UiButton size="xs" variant="desktop" @click="cancelEnableUserscripts">{{
+          t('settings.userscripts.confirmCancel')
+        }}</UiButton>
+        <UiButton size="xs" variant="primary" :disabled="userscriptBusy" @click="confirmEnableUserscripts">{{
+          t('settings.userscripts.confirmEnable')
+        }}</UiButton>
+      </div>
+    </UiInsetPanel>
+
+    <UiInsetPanel
+      v-else-if="store.userscriptStatus.masterEnabled"
+      tone="amber"
+      class="text-[12px]"
+    >
+      {{ t('settings.userscripts.enabledNote') }}
+    </UiInsetPanel>
+
+    <UiInsetPanel v-if="store.userscriptStatus.error" tone="rose" class="text-[12px]">
+      {{ store.userscriptStatus.error }}
+    </UiInsetPanel>
+
+    <div
+      class="flex flex-col gap-3 transition-all duration-150"
+      :class="userscriptsLocked ? 'opacity-45 grayscale pointer-events-none select-none' : ''"
+      :aria-disabled="userscriptsLocked ? 'true' : undefined"
+    >
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center gap-1.5">
+          <input
+            v-model="userscriptUrlInput"
+            type="url"
+            class="flex-1 min-w-0 h-7 px-2.5 rounded-lg ui-input text-[11.5px] font-mono"
+            :placeholder="t('settings.userscripts.urlPlaceholder')"
+            :disabled="userscriptControlsDisabled"
+            @keydown.enter.prevent="handleImportUserscriptUrl"
+          />
+          <UiButton
+            size="xs"
+            variant="desktop"
+            class="shrink-0"
+            :disabled="userscriptControlsDisabled || !userscriptUrlInput.trim()"
+            @click="handleImportUserscriptUrl"
+          >
+            <template #icon><Download class="w-3.5 h-3.5 text-sys-blue" /></template>
+            {{
+              userscriptUrlBusy
+                ? t('settings.userscripts.importingUrlBtn')
+                : t('settings.userscripts.importUrlBtn')
+            }}
+          </UiButton>
+        </div>
+
+        <UiInsetPanel borderless class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]">
+          <div class="font-medium text-label-secondary">
+            {{ t('settings.userscripts.exampleSectionTitle') }}
+          </div>
+          <p class="text-[11px] text-label-tertiary leading-snug">
+            {{ t('settings.userscripts.exampleSectionDesc') }}
+          </p>
+          <div class="flex items-center justify-between gap-2 pt-0.5">
+            <div class="min-w-0">
+              <div class="text-label-primary font-medium truncate">
+                {{ t('settings.userscripts.exampleBlhxfyName') }}
+              </div>
+              <div class="text-[10.5px] text-label-tertiary font-mono truncate">
+                {{ COMMUNITY_EXAMPLE_SCRIPT_URL }}
+              </div>
+            </div>
+            <UiButton
+              size="xs"
+              variant="desktop"
+              class="shrink-0"
+              :disabled="userscriptControlsDisabled"
+              @click="fillCommunityExampleUrl"
+            >
+              {{ t('settings.userscripts.exampleFillBtn') }}
+            </UiButton>
+          </div>
+        </UiInsetPanel>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <UiButton
+          size="xs"
+          variant="desktop"
+          :disabled="userscriptControlsDisabled"
+          @click="handleImportUserscript"
+        >
+          <template #icon><Upload class="w-3.5 h-3.5 text-sys-blue" /></template>
+          {{ t('settings.userscripts.importBtn') }}
+        </UiButton>
+      </div>
+
+      <UiInsetPanel
+        v-if="store.userscriptStatus.scripts.length === 0"
+        borderless
+        class="text-[11.5px] text-label-tertiary px-3 py-2"
+      >
+        {{ t('settings.userscripts.emptyList') }}
+      </UiInsetPanel>
+
+      <div v-else class="flex flex-col gap-2">
+        <UiInsetPanel
+          v-for="script in store.userscriptStatus.scripts"
+          :key="script.id"
+          borderless
+          class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0 flex items-center gap-1.5">
+              <span class="font-semibold text-label-primary truncate">{{ script.meta.name }}</span>
+              <UiBadge variant="neutral" mono>v{{ script.meta.version }}</UiBadge>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                v-if="script.sourcePath || script.sourceUrl"
+                type="button"
+                class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer"
+                :title="t('settings.userscripts.reloadTip')"
+                :disabled="userscriptControlsDisabled"
+                @click="handleReloadUserscriptItem(script.id, script.meta.name)"
+              >
+                <RefreshCw class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                class="w-6 h-6 rounded-lg ui-control flex items-center justify-center text-sys-red cursor-pointer"
+                :title="t('settings.userscripts.deleteTip')"
+                :disabled="userscriptControlsDisabled"
+                @click="handleRemoveUserscriptItem(script.id)"
+              >
+                <Trash2 class="w-3 h-3" />
+              </button>
+              <UiToggleSwitch
+                :model-value="script.enabled"
+                :aria-label="script.meta.name"
+                :disabled="userscriptControlsDisabled"
+                @update:model-value="handleToggleUserscriptItem(script.id, $event)"
+              />
+            </div>
+          </div>
+
+          <div v-if="script.meta.description" class="text-label-tertiary leading-snug">
+            {{ script.meta.description }}
+          </div>
+
+          <div class="text-[11px] text-label-tertiary font-mono truncate">
+            {{ t('settings.userscripts.scopePrefix') }}{{ script.effectiveMatches.join(', ') }}
+          </div>
+          <div v-if="script.sourceUrl" class="text-[11px] text-label-tertiary font-mono truncate">
+            {{ script.sourceUrl }}
+          </div>
+
+          <div
+            v-for="warn in script.warnings"
+            :key="warn"
+            class="flex items-center gap-1 text-[11px] text-sys-amber"
+          >
+            <AlertTriangle class="w-3 h-3 shrink-0" />
+            <span>{{ formatUserscriptWarning(warn) }}</span>
+          </div>
+        </UiInsetPanel>
+      </div>
+
+      <label
+        class="flex items-start gap-2 text-[11.5px] text-label-tertiary select-none pt-0.5"
+        :class="userscriptControlsDisabled ? 'cursor-not-allowed' : 'cursor-pointer'"
+        :title="t('settings.userscripts.clipboardReadDesc')"
+      >
+        <input
+          type="checkbox"
+          class="mt-0.5 accent-amber-500 cursor-pointer"
+          :checked="store.userscriptStatus.clipboardReadEnabled"
+          :disabled="userscriptControlsDisabled"
+          @change="handleToggleUserscriptClipboardRead(($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ t('settings.userscripts.clipboardReadLabel') }}</span>
+      </label>
+    </div>
+
+    <UiInsetPanel
+      v-if="userscriptFeedback"
+      :tone="userscriptFeedback.type === 'err' ? 'rose' : userscriptFeedback.type === 'warn' ? 'amber' : 'sky'"
+      class="text-[11.5px] animate-fade-soft break-all"
+    >
+      {{ userscriptFeedback.text }}
+    </UiInsetPanel>
+  </UiCard>
+</template>

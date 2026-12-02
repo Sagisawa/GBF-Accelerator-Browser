@@ -12,6 +12,7 @@ import {
   type DockState,
   type ProfileActionResult,
   type SetProfileDockModeInput,
+  type WorkspacePresetId,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
 import type { CorruptJsonFileReport } from './atomicFile'
@@ -54,6 +55,7 @@ if (portableDataDir) {
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
+app.commandLine.appendSwitch('overscroll-history-navigation', '0')
 app.commandLine.appendSwitch(
   'disable-features',
   'FedCm,FedCmWithStorageAccessAPI,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting',
@@ -82,6 +84,7 @@ let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
+const hibernatedProfiles = new Set<string>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
@@ -276,6 +279,7 @@ async function launchProfileRuntime(
 
   const profile = profileManager.getProfile(profileId)
   if (!profile) return null
+  hibernatedProfiles.delete(profileId)
 
   const profileDataDir = profileManager.ensureProfileDataDir(profile.id)
   const preloadDir = path.join(__dirname, '../preload')
@@ -569,6 +573,94 @@ function setProfileDockMode(
   return getEffectiveDockState(senderRuntime) ?? state
 }
 
+async function hibernateProfile(
+  profileId: string,
+  senderRuntime: ProfileRuntime | null,
+): Promise<ProfileActionResult> {
+  if (!profileManager) {
+    return { ok: false, error: 'ProfileManager unavailable' }
+  }
+  const lang = appSettingsManager?.getSettings().language ?? 'zh'
+  const target = profileManager.getProfile(profileId)
+  if (!target) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: translate(lang, 'accounts.errNotFound'),
+    }
+  }
+  if (
+    profileId === primaryProfileId ||
+    target.isDefault ||
+    (senderRuntime && senderRuntime.profileId === profileId && runtimes.size <= 1)
+  ) {
+    return {
+      ok: false,
+      profiles: profileManager.listProfiles(),
+      error: translate(lang, 'accounts.errHibernatePrimary'),
+    }
+  }
+  const runtime = runtimes.get(profileId)
+  if (!runtime) {
+    return {
+      ok: true,
+      profile: profileManager.getProfile(profileId) ?? target,
+      profiles: profileManager.listProfiles(),
+    }
+  }
+
+  hibernatedProfiles.add(profileId)
+  getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${profileId}`)
+  runtimes.delete(profileId)
+  await runtime.dispose()
+  profileManager.notifyProfilesChanged()
+  return {
+    ok: true,
+    profile: profileManager.getProfile(profileId) ?? target,
+    profiles: profileManager.listProfiles(),
+  }
+}
+
+async function applyWorkspacePreset(
+  preset: WorkspacePresetId,
+  senderRuntime: ProfileRuntime | null,
+): Promise<DockState> {
+  const target = senderRuntime ?? getPrimaryRuntime()
+  if (!target) {
+    return { ...DEFAULT_DOCK_STATE, placements: {} }
+  }
+  if (preset === 'dualBox') {
+    target.windowDockManager.setModes({
+      toolPanelMode: 'none',
+      companionMode: 'right',
+    })
+    await target.windowManager.applyLayoutPreferences({ rightCollapsed: true })
+    target.companionWindows.open({
+      url: target.windowManager.getGameTabInfo().url,
+      dockSide: 'right',
+    })
+  } else if (preset === 'mainPlusTarou') {
+    target.companionWindows.closeAll()
+    target.windowDockManager.setModes({
+      toolPanelMode: 'right',
+      companionMode: 'none',
+    })
+    await target.windowManager.applyLayoutPreferences({
+      rightCollapsed: false,
+      activeTab: 'tarou',
+    })
+    target.windowManager.setTarouManageOpen(false)
+  } else {
+    target.windowDockManager.setModes({
+      toolPanelMode: 'right',
+      companionMode: 'none',
+    })
+    await target.windowManager.applyLayoutPreferences({ rightCollapsed: false })
+  }
+  target.windowDockManager.syncAllDockedWindows()
+  return getEffectiveDockState(target)
+}
+
 function resolveAppVersion(appRootDir: string): string {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(appRootDir, 'package.json'), 'utf8')) as {
@@ -587,7 +679,10 @@ function resolveFocusedOrPrimaryRuntime(): ProfileRuntime | null {
   const focusedWin = BaseWindow.getFocusedWindow()
   if (focusedWin && !focusedWin.isDestroyed()) {
     for (const runtime of runtimes.values()) {
-      if (runtime.getMainWindow() === focusedWin) {
+      if (
+        runtime.getMainWindow() === focusedWin ||
+        runtime.toolPanelWindow.getWindow() === focusedWin
+      ) {
         return runtime
       }
     }
@@ -674,6 +769,7 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
         )
+        runtime.windowManager.setAutoFitZoomForHeight(settings.autoFitZoomForHeight)
         runtime.companionWindows.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
         )
@@ -749,6 +845,7 @@ async function bootstrap(): Promise<void> {
       broadcastToAllShells(IPC_CHANNELS.PROFILE_LIST_CHANGED, profiles)
     },
   })
+  profileManager.setHibernatedChecker((id) => hibernatedProfiles.has(id) && !runtimes.has(id))
 
   const getLanguage = () => appSettingsManager?.getSettings().language ?? 'zh'
   bookmarkManager = new BookmarkManager({
@@ -804,6 +901,8 @@ async function bootstrap(): Promise<void> {
     switchProfile,
     setProfileDockMode,
     getEffectiveDockState,
+    hibernateProfile,
+    applyWorkspacePreset,
   }
 
   const dataManagementService = new DataManagementService({

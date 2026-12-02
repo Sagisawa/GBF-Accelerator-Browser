@@ -26,6 +26,7 @@ export interface BrowserLayoutSnapshot {
 }
 
 export interface BrowserDockModesSnapshot {
+  toolPanelMode?: WindowDockSide
   tarouPopupMode: WindowDockSide
   profileWindowMode: WindowDockSide
   companionMode: WindowDockSide
@@ -79,6 +80,7 @@ export interface BrowserConfigBundle {
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
+    autoFitZoomForHeight?: boolean
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

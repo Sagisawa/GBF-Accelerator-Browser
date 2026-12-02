@@ -37,6 +37,9 @@ export const IPC_CHANNELS = {
   LAYOUT_SET_SKIP_RAID_ANIM_CSS: 'layout:setSkipRaidAnimCss',
   LAYOUT_SET_GAME_ZOOM: 'layout:setGameZoom',
   LAYOUT_TOGGLE_ALWAYS_ON_TOP: 'layout:toggleAlwaysOnTop',
+  LAYOUT_TOGGLE_IMMERSIVE: 'layout:toggleImmersive',
+  LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED: 'layout:setImmersiveToolbarRevealed',
+  TOOL_PANEL_CLOSE: 'toolPanel:close',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
 
   // Companion Window
@@ -59,6 +62,7 @@ export const IPC_CHANNELS = {
   APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED: 'app:setTarouToolbarButtonEnabled',
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
+  APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT: 'app:setAutoFitZoomForHeight',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater
@@ -88,6 +92,7 @@ export const IPC_CHANNELS = {
   PROFILE_DELETE: 'profile:delete',
   PROFILE_OPEN: 'profile:open',
   PROFILE_SWITCH: 'profile:switch',
+  PROFILE_HIBERNATE: 'profile:hibernate',
   PROFILE_CLEAR_SESSION: 'profile:clearSession',
   PROFILE_LIST_CHANGED: 'profile:listChanged',
 
@@ -99,9 +104,11 @@ export const IPC_CHANNELS = {
 
   // Unified Window Docking
   DOCK_GET_STATE: 'dock:getState',
+  DOCK_SET_TOOL_PANEL_MODE: 'dock:setToolPanelMode',
   DOCK_SET_TAROU_POPUP_MODE: 'dock:setTarouPopupMode',
   DOCK_SET_PROFILE_WINDOW_MODE: 'dock:setProfileWindowMode',
   DOCK_SET_COMPANION_MODE: 'dock:setCompanionMode',
+  DOCK_APPLY_WORKSPACE_PRESET: 'dock:applyWorkspacePreset',
   DOCK_STATE_CHANGED: 'dock:stateChanged',
 
   // Tarou Extension Compatibility Host

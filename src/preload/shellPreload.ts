@@ -28,6 +28,7 @@ import type {
   TarouViewTarget,
   UpdateStatusState,
   WindowDockSide,
+  WorkspacePresetId,
 } from '@shared/types'
 import type { GestureConfig } from '@shared/gestures'
 import type {
@@ -78,12 +79,15 @@ export interface GbfShellApi {
   setRightWidth(width: number, options?: { dragging?: boolean }): Promise<LayoutState>
   setActiveTab(tab: ActiveRightTab): Promise<LayoutState>
   toggleRightCollapse(): Promise<LayoutState>
+  closeToolPanel(): Promise<LayoutState>
   toggleMobageBar(): Promise<LayoutState>
   toggleGbfSubmenu(): Promise<LayoutState>
   setTarouManageOpen(open: boolean): Promise<LayoutState>
   setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState>
   setGameZoom(zoomFactor: number): Promise<LayoutState>
   toggleAlwaysOnTop(): Promise<LayoutState>
+  toggleImmersiveMode(): Promise<LayoutState>
+  setImmersiveToolbarRevealed(revealed: boolean): Promise<LayoutState>
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   openCompanionUrl(input?: OpenCompanionInput): Promise<void>
@@ -99,6 +103,7 @@ export interface GbfShellApi {
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
+  setAutoFitZoomForHeight(enabled: boolean): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -128,6 +133,7 @@ export interface GbfShellApi {
   deleteProfile(id: string): Promise<ProfileActionResult>
   openProfile(id: string): Promise<ProfileActionResult>
   switchProfile(id: string): Promise<ProfileActionResult>
+  hibernateProfile(id: string): Promise<ProfileActionResult>
   clearProfileSession(input: ClearProfileSessionInput): Promise<ClearProfileSessionResult>
   onProfileListChanged(cb: (profiles: ProfileInfo[]) => void): () => void
 
@@ -137,9 +143,11 @@ export interface GbfShellApi {
   clearAllData(input?: ClearAllDataInput): Promise<ClearAllDataResult>
 
   getDockState(): Promise<DockState>
+  setToolPanelDockMode(mode: WindowDockSide): Promise<DockState>
   setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState>
   setProfileWindowDockMode(input: SetProfileDockModeInput): Promise<DockState>
   setCompanionDockMode(mode: WindowDockSide): Promise<DockState>
+  applyWorkspacePreset(preset: WorkspacePresetId): Promise<DockState>
   onDockStateChanged(cb: (state: DockState) => void): () => void
 
   navigate(url: string): void
@@ -236,6 +244,7 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width, options),
   setActiveTab: (tab) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, tab),
   toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
+  closeToolPanel: () => ipcRenderer.invoke(IPC_CHANNELS.TOOL_PANEL_CLOSE),
   toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),
   toggleGbfSubmenu: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU),
   setTarouManageOpen: (open) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, open),
@@ -243,6 +252,9 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, enabled),
   setGameZoom: (zoomFactor) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, zoomFactor),
   toggleAlwaysOnTop: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP),
+  toggleImmersiveMode: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE),
+  setImmersiveToolbarRevealed: (revealed) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, Boolean(revealed)),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   openCompanionUrl: (input) => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_OPEN_URL, input),
@@ -262,6 +274,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
   setRaidIdAutoPasteEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
+  setAutoFitZoomForHeight: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_FIT_ZOOM_FOR_HEIGHT, Boolean(enabled)),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
@@ -295,6 +309,7 @@ const api: GbfShellApi = {
   deleteProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_DELETE, id),
   openProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_OPEN, id),
   switchProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SWITCH, id),
+  hibernateProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_HIBERNATE, id),
   clearProfileSession: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CLEAR_SESSION, input),
   onProfileListChanged: (cb) => subscribe(IPC_CHANNELS.PROFILE_LIST_CHANGED, cb),
 
@@ -304,10 +319,13 @@ const api: GbfShellApi = {
   clearAllData: (input) => ipcRenderer.invoke(IPC_CHANNELS.DATA_CLEAR_ALL, input),
 
   getDockState: () => ipcRenderer.invoke(IPC_CHANNELS.DOCK_GET_STATE),
+  setToolPanelDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, mode),
   setTarouPopupDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, mode),
   setProfileWindowDockMode: (input) =>
     ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE, input),
   setCompanionDockMode: (mode) => ipcRenderer.invoke(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, mode),
+  applyWorkspacePreset: (preset) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DOCK_APPLY_WORKSPACE_PRESET, preset),
   onDockStateChanged: (cb) => subscribe(IPC_CHANNELS.DOCK_STATE_CHANGED, cb),
 
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),

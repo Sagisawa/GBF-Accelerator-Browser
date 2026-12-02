@@ -29,5 +29,8 @@
     "src/renderer/utils/theme.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
+  ],
+  "exclude": [
+    "tests/unit/renderer/**/*.ts"
   ]
 }

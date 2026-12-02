@@ -83,6 +83,7 @@ export interface DataManagementRuntimeLike {
   windowDockManager: {
     getState(): DockState
     setModes(modes: {
+      toolPanelMode?: WindowDockSide
       tarouPopupMode?: WindowDockSide
       profileWindowMode?: WindowDockSide
       companionMode?: WindowDockSide
@@ -359,6 +360,7 @@ export class DataManagementService {
     if (primary) {
       const dock = primary.windowDockManager.getState()
       return {
+        toolPanelMode: dock.toolPanelMode,
         tarouPopupMode: dock.tarouPopupMode,
         profileWindowMode: dock.profileWindowMode,
         companionMode: dock.companionMode,
@@ -366,6 +368,7 @@ export class DataManagementService {
     }
     const dock = sanitizeDockState(readJsonFileSafe(path.join(this.userDataDir, 'dock-state.json')))
     return {
+      toolPanelMode: dock.toolPanelMode,
       tarouPopupMode: dock.tarouPopupMode,
       profileWindowMode: dock.profileWindowMode,
       companionMode: dock.companionMode,
@@ -557,6 +560,7 @@ export class DataManagementService {
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
+        autoFitZoomForHeight: settings.autoFitZoomForHeight,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -645,6 +649,9 @@ export class DataManagementService {
         ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
           ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }
           : {}),
+        ...(typeof s.autoFitZoomForHeight === 'boolean'
+          ? { autoFitZoomForHeight: s.autoFitZoomForHeight }
+          : {}),
         ...(bossKey
           ? {
               bossKey: {
@@ -680,6 +687,7 @@ export class DataManagementService {
     if (isPlainObject(parsed.dockModes)) {
       const dm = parsed.dockModes
       const modes = {
+        toolPanelMode: sanitizeDockSide(dm.toolPanelMode, DEFAULT_DOCK_STATE.toolPanelMode),
         tarouPopupMode: sanitizeDockSide(dm.tarouPopupMode, DEFAULT_DOCK_STATE.tarouPopupMode),
         profileWindowMode: sanitizeDockSide(
           dm.profileWindowMode,

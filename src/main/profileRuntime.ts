@@ -20,6 +20,7 @@ import type { ExtensionNotificationOverlay } from './extensionNotificationOverla
 import type { DiagnosticsSink } from './diagnostics'
 import type { CorruptJsonFileReport } from './atomicFile'
 import { UserscriptHost } from './userscriptHost'
+import { ToolPanelWindow } from './toolPanelWindow'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 import { configureGameSession } from './sessionStartup'
@@ -51,6 +52,7 @@ export class ProfileRuntime {
   readonly sessionCtrl: GameSessionController
   readonly windowDockManager: WindowDockManager
   readonly windowManager: WindowManager
+  readonly toolPanelWindow: ToolPanelWindow
   readonly companionWindows: CompanionWindowManager
   readonly extensionBridge: ExtensionHostBridge
   readonly tarouHost: TarouExtensionHost
@@ -105,7 +107,7 @@ export class ProfileRuntime {
     })
     this.downloadManager = new DownloadManager({
       onChanged: (items) => {
-        this.sendToMainWindow(IPC_CHANNELS.DOWNLOADS_CHANGED, items)
+        this.sendToShell(IPC_CHANNELS.DOWNLOADS_CHANGED, items)
       },
       onOriginResolved: (sourceWc) => {
         if (!sourceWc || typeof sourceWc !== 'object') return
@@ -146,13 +148,60 @@ export class ProfileRuntime {
       },
     })
 
+    const initialLayout = this.windowManager.getLayoutState()
+    const initialSettings = this.appSettingsManager.getSettings()
+    this.toolPanelWindow = new ToolPanelWindow({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      dockManager: this.windowDockManager,
+      profile: this.profile,
+      theme: initialSettings.theme,
+      language: initialSettings.language,
+      gameEntry: this.getEffectiveGameEntry(),
+      initialWidth: initialLayout.rightWidth,
+      initialActiveTab: initialLayout.activeTab,
+      initialTarouManageOpen: initialLayout.tarouManageOpen,
+      initialVisible: !initialLayout.rightCollapsed,
+      alwaysOnTop: initialLayout.alwaysOnTop,
+      keepRunningInBackground: initialSettings.keepRunningInBackground,
+      tarouSoundEnabled: false,
+      getGameMuted: () => this.windowManager.getLayoutState().isMuted,
+      getGameTabInfo: () => this.windowManager.getGameTabInfo(),
+      navigateGame: (url) => this.windowManager.navigate(url),
+      onCompanionOpenRequested: (url) => {
+        this.companionWindows.open({ url })
+      },
+      onUserHidden: () => {
+        this.windowManager.markUserHiddenToolPanel()
+      },
+      onPanelWidthCommitted: (width) => {
+        this.windowManager.setRightWidth(width, { fromPanelWindow: true })
+      },
+      onBeforeSidePanelExpand: () => {
+        this.extensionBridge.closeWindowPanelPopups()
+      },
+      onToggleImmersiveMode: () => {
+        this.windowManager.toggleImmersiveMode()
+      },
+      onBeforeInputEvent: (input, source) =>
+        this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
+      trackPopupWindow: (popup, opts) => {
+        this.windowManager.trackPopupWindow(popup, opts)
+      },
+      playAudioFallback: (audioUrl, volume) => {
+        this.windowManager.playAudioFallback(audioUrl, volume)
+      },
+      diagnosticsSink: options.diagnosticsSink,
+    })
+    this.windowManager.setToolPanelDelegate(this.toolPanelWindow)
+
     this.floatingBallManager = new FloatingBallManager({
       profileDataDir: this.profileDataDir,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getTheme: () => this.appSettingsManager.getSettings().theme,
       onCorruptStorage: this.reportCorruptStorage,
       onStateChanged: (state) => {
-        this.sendToMainWindow(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
+        this.sendToShell(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
       },
     })
 
@@ -301,9 +350,6 @@ export class ProfileRuntime {
 
     await this.extensionBridge.start()
 
-    this.windowManager.setOnBeforeSidePanelExpand(() => {
-      this.extensionBridge.closeWindowPanelPopups()
-    })
     this.windowManager.setOnContextMenuAction((menuItemId, extra) => {
       this.extensionBridge.dispatchContextMenuClick(menuItemId, extra)
     })
@@ -337,10 +383,10 @@ export class ProfileRuntime {
     })
 
     this.tarouHost.setOnStatusChange((status) => {
-      this.sendToMainWindow(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+      this.sendToShell(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
     })
     this.userscriptHost.setOnStatusChange((status) => {
-      this.sendToMainWindow(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, status)
+      this.sendToShell(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, status)
     })
 
     this.windowDockManager.setOnStateChanged((dockState) => {
@@ -353,6 +399,9 @@ export class ProfileRuntime {
       deferGameNavigation: true,
     })
     this.windowDockManager.setAnchorWindow(mainWindow)
+    if (!this.windowManager.getLayoutState().rightCollapsed) {
+      this.toolPanelWindow.show({ focus: false })
+    }
     const windowsCreatedAtMs = Math.round(process.uptime() * 1000)
     this.startupWindowsCreatedMs = windowsCreatedAtMs
 
@@ -379,7 +428,7 @@ export class ProfileRuntime {
         this.companionWindows.open({ url })
       },
       onStateChanged: (state) => {
-        this.sendToMainWindow(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
+        this.sendToShell(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
       },
     })
 
@@ -430,7 +479,7 @@ export class ProfileRuntime {
         this.companionWindows.open({ url: currentUrl })
       },
       onConfigChanged: (config) => {
-        this.sendToMainWindow(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
+        this.sendToShell(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
       },
     })
 
@@ -562,6 +611,7 @@ export class ProfileRuntime {
   ownsWebContents(wc: WebContents): boolean {
     return (
       this.windowManager.ownsWebContents(wc) ||
+      this.toolPanelWindow.ownsWebContents(wc) ||
       this.bookmarkOverlay.ownsWebContents(wc) ||
       this.floatingBallOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
@@ -572,6 +622,7 @@ export class ProfileRuntime {
     return (
       this.companionWindows.getInteractionKeyBySender(sender) ??
       (this.windowManager.ownsWebContents(sender) ||
+      this.toolPanelWindow.ownsWebContents(sender) ||
       this.bookmarkOverlay.ownsWebContents(sender) ||
       this.floatingBallOverlay.ownsWebContents(sender)
         ? this.profileId
@@ -588,6 +639,10 @@ export class ProfileRuntime {
 
   sendToShell(channel: string, payload: unknown): void {
     this.sendToMainWindow(channel, payload)
+    const panelWc = this.toolPanelWindow.getWebContents()
+    if (panelWc && !panelWc.isDestroyed()) {
+      panelWc.send(channel, payload)
+    }
   }
 
   hideForBossKey(muteOnHide: boolean): void {
@@ -595,11 +650,13 @@ export class ProfileRuntime {
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
     this.floatingBallOverlay.hideImmediate()
+    this.toolPanelWindow.hideForBossKey()
     this.windowManager.hideForBossKey(muteOnHide)
   }
 
   restoreFromBossKey(): void {
     this.windowManager.restoreFromBossKey()
+    this.toolPanelWindow.restoreFromBossKey()
     this.companionWindows.restoreFromBossKey()
     this.extensionBridge.restorePopupsFromBossKey()
     this.windowDockManager.syncAllDockedWindows()
@@ -640,6 +697,7 @@ export class ProfileRuntime {
     this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
     this.companionWindows.dispose()
+    this.toolPanelWindow.dispose()
     this.windowDockManager.dispose()
     this.windowManager.dispose()
     this.downloadManager.dispose()

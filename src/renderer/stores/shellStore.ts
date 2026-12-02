@@ -40,6 +40,7 @@ import {
   type TarouViewTarget,
   type UpdateStatusState,
   type WindowDockSide,
+  type WorkspacePresetId,
 } from '@shared/types'
 import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
 import {
@@ -382,6 +383,7 @@ export const useShellStore = defineStore('shell', () => {
   })
 
   const MAX_LOGS = 150
+  const shellRole = ref<'main' | 'panel'>('panel')
   let initialized = false
   let pollTimer: number | null = null
   let lastSseStatusAt = 0
@@ -404,6 +406,9 @@ export const useShellStore = defineStore('shell', () => {
   ] as const)
 
   function isAcceleratorViewActive(): boolean {
+    if (shellRole.value === 'main') {
+      return !appSettings.value.onboardingCompleted
+    }
     return (
       !appSettings.value.onboardingCompleted ||
       (!layout.value.rightCollapsed && layout.value.activeTab === 'accelerator')
@@ -618,7 +623,10 @@ export const useShellStore = defineStore('shell', () => {
     )
   }
 
-  async function init(): Promise<void> {
+  async function init(options?: { role?: 'main' | 'panel' }): Promise<void> {
+    if (options?.role) {
+      shellRole.value = options.role
+    }
     if (initialized) return
     initialized = true
 
@@ -1136,6 +1144,14 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.toggleAlwaysOnTop()
   }
 
+  async function toggleImmersiveMode(): Promise<void> {
+    layout.value = await window.gbfShell.toggleImmersiveMode()
+  }
+
+  async function setImmersiveToolbarRevealed(revealed: boolean): Promise<void> {
+    layout.value = await window.gbfShell.setImmersiveToolbarRevealed(Boolean(revealed))
+  }
+
   async function openCompanionUrl(input?: OpenCompanionInput): Promise<void> {
     const plainInput: OpenCompanionInput | undefined = input
       ? {
@@ -1247,6 +1263,12 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings> {
     const next = await window.gbfShell.setRaidIdAutoPasteEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
+  async function setAutoFitZoomForHeight(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setAutoFitZoomForHeight(Boolean(enabled))
     appSettings.value = next
     return next
   }
@@ -1435,6 +1457,14 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function hibernateProfile(id: string): Promise<ProfileActionResult> {
+    const res = await window.gbfShell.hibernateProfile(String(id))
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
   async function clearProfileSession(
     input: ClearProfileSessionInput,
   ): Promise<ClearProfileSessionResult> {
@@ -1493,6 +1523,16 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function closeToolPanel(): Promise<void> {
+    layout.value = await window.gbfShell.closeToolPanel()
+  }
+
+  async function setToolPanelDockMode(mode: WindowDockSide): Promise<DockState> {
+    const next = await window.gbfShell.setToolPanelDockMode(mode)
+    dockState.value = next
+    return next
+  }
+
   async function setTarouPopupDockMode(mode: WindowDockSide): Promise<DockState> {
     const next = await window.gbfShell.setTarouPopupDockMode(mode)
     dockState.value = next
@@ -1511,6 +1551,12 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setCompanionDockMode(mode: WindowDockSide): Promise<DockState> {
     const next = await window.gbfShell.setCompanionDockMode(mode)
+    dockState.value = next
+    return next
+  }
+
+  async function applyWorkspacePreset(preset: WorkspacePresetId): Promise<DockState> {
+    const next = await window.gbfShell.applyWorkspacePreset(preset)
     dockState.value = next
     return next
   }
@@ -1763,6 +1809,7 @@ export const useShellStore = defineStore('shell', () => {
     setRightWidthAsync,
     setActiveTab,
     toggleRightCollapse,
+    closeToolPanel,
     toggleMobageBar,
     toggleGbfSubmenu,
     setTarouManageOpen,
@@ -1770,6 +1817,8 @@ export const useShellStore = defineStore('shell', () => {
     setSkipRaidAnimCss,
     setGameZoom,
     toggleAlwaysOnTop,
+    toggleImmersiveMode,
+    setImmersiveToolbarRevealed,
     openCompanionUrl,
     closeAllCompanions,
     reloadGame,
@@ -1790,6 +1839,7 @@ export const useShellStore = defineStore('shell', () => {
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
     setRaidIdAutoPasteEnabled,
+    setAutoFitZoomForHeight,
     openEngineConsole,
     openAppRepo,
     updateBossKey,
@@ -1817,14 +1867,17 @@ export const useShellStore = defineStore('shell', () => {
     deleteProfile,
     openProfile,
     switchProfile,
+    hibernateProfile,
     clearProfileSession,
     exportBrowserConfig,
     importBrowserConfig,
     resetBrowserSettings,
     clearAllData,
+    setToolPanelDockMode,
     setTarouPopupDockMode,
     setProfileWindowDockMode,
     setCompanionDockMode,
+    applyWorkspacePreset,
     updateGestureConfig,
     resetGestureConfig,
     updateBookmarkConfig,

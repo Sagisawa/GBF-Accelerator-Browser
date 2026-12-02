@@ -18,6 +18,7 @@ import {
   computeDockedWindowBounds,
   detectSnapTarget,
   getWindowFrameInsets,
+  resolveEdgeSafeDockSide,
   WindowDockManager,
 } from '../../src/main/windowDockManager'
 
@@ -476,5 +477,125 @@ describe('WindowDockManager anchor sync and persistence', () => {
     const reloaded = new WindowDockManager({ profileDataDir: dir })
     expect(reloaded.getPlacement('profile:alt1')).toBeNull()
     reloaded.dispose()
+  })
+
+  it('orders toolPanel closest to anchor, matches anchor height, and ignores hidden toolPanel in stack offset', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 200, y: 100, width: 520, height: 780 })
+    const panelWin = new MockBrowserWindow({ x: 0, y: 0, width: 380, height: 600 })
+    const popupWin = new MockBrowserWindow({ x: 0, y: 0, width: 300, height: 500 })
+
+    let wantPanelVisible = true
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    // Register popup first, then toolPanel — priority must still place toolPanel first beside anchor
+    mgr.registerWindow({
+      windowKey: 'tarou:popup',
+      kind: 'tarouPopup',
+      win: popupWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+      shouldAutoShowWithAnchor: () => wantPanelVisible,
+    })
+
+    expect(panelWin.getBounds()).toEqual({ x: 720, y: 100, width: 380, height: 780 })
+    expect(popupWin.getBounds().x).toBe(1100)
+
+    // Hiding toolPanel removes its stack offset so popup slides flush next to anchor
+    panelWin.hide()
+    mgr.syncAllDockedWindows()
+    expect(popupWin.getBounds().x).toBe(720)
+
+    // Hidden toolPanel stays hidden on anchor show when shouldAutoShowWithAnchor returns false
+    wantPanelVisible = false
+    anchorWin.emit('hide')
+    anchorWin.emit('show')
+    expect(panelWin.isVisible()).toBe(false)
+
+    // setToolPanelMode('left') docks toolPanel on the left edge with anchor height (x clamps to workArea.x=0)
+    wantPanelVisible = true
+    panelWin.showInactive()
+    const state = mgr.setToolPanelMode('left')
+    expect(state.toolPanelMode).toBe('left')
+    expect(panelWin.getBounds()).toEqual({ x: 0, y: 100, width: 380, height: 780 })
+    // Popup remains docked on right edge at 720
+    expect(popupWin.getBounds().x).toBe(720)
+
+    mgr.dispose()
+  })
+
+  it('prepareWindowForShow repositions hidden docked window before show and flips away from blocked screen edge', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 500, y: 100, width: 520, height: 780 })
+    const panelWin = new MockBrowserWindow({ x: 100, y: 100, width: 400, height: 780 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'left',
+      matchAnchorHeightWhenDocked: true,
+      autoFlipSideWhenBlocked: true,
+    })
+    expect(panelWin.getBounds()).toEqual({ x: 100, y: 100, width: 400, height: 780 })
+
+    // Hide panel, then drag anchor flush to far-left screen edge (x = 0)
+    panelWin.hide()
+    anchorWin.setBounds({ x: 0, y: 100, width: 520, height: 780 })
+
+    // Hidden panel did not move during anchor drag
+    expect(panelWin.getBounds()).toEqual({ x: 100, y: 100, width: 400, height: 780 })
+
+    // prepareWindowForShow must flip left -> right and position flush at x=520 while still hidden
+    mgr.prepareWindowForShow('toolPanel:main')
+    expect(panelWin.isVisible()).toBe(false)
+    expect(panelWin.getBounds()).toEqual({ x: 520, y: 100, width: 400, height: 780 })
+    expect(mgr.getState().toolPanelMode).toBe('right')
+    expect(mgr.getPlacement('toolPanel:main')?.dockSide).toBe('right')
+
+    // Symmetrical check on right edge using resolveEdgeSafeDockSide
+    expect(
+      resolveEdgeSafeDockSide({
+        anchorBounds: { x: 1400, y: 100, width: 520, height: 780 },
+        childWidth: 400,
+        dockSide: 'right',
+        workArea: WORK_AREA,
+      }),
+    ).toBe('left')
+
+    mgr.dispose()
+  })
+
+  it('auto-flips visible autoFlipSideWhenBlocked window when anchor is pushed flush to screen edge', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 500, y: 100, width: 520, height: 780 })
+    const panelWin = new MockBrowserWindow({ x: 100, y: 100, width: 400, height: 780 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'left',
+      matchAnchorHeightWhenDocked: true,
+      autoFlipSideWhenBlocked: true,
+    })
+    expect(panelWin.getBounds()).toEqual({ x: 100, y: 100, width: 400, height: 780 })
+
+    // Drag anchor flush against far-left screen edge (leftAvailable <= 24)
+    anchorWin.setBounds({ x: 0, y: 100, width: 520, height: 780 })
+    expect(panelWin.getBounds()).toEqual({ x: 520, y: 100, width: 400, height: 780 })
+    expect(mgr.getState().toolPanelMode).toBe('right')
+
+    mgr.dispose()
   })
 })

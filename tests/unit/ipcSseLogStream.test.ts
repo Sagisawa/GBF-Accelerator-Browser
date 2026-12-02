@@ -200,4 +200,56 @@ describe('IpcBridge SSE log stream gating', () => {
     bridge.dispose()
     expect(() => bridge.wakeSseBridge()).not.toThrow()
   })
+
+  it('tracks log stream activation per WebContents so dual shells do not suppress each other', () => {
+    vi.useFakeTimers()
+    const mainWc = { send: vi.fn(), isDestroyed: () => false, once: vi.fn() }
+    const panelWc = { send: vi.fn(), isDestroyed: () => false, once: vi.fn() }
+    const runtime = {
+      profileId: 'main',
+      sendToMainWindow: vi.fn(),
+      sendToShell: vi.fn((ch: string, payload: unknown) => {
+        mainWc.send(ch, payload)
+        panelWc.send(ch, payload)
+      }),
+    }
+    const bridge = new IpcBridge({
+      engineManager: { getInfo: () => engineInfo, getOrLoadPinnedCa: vi.fn() } as never,
+      managedProxyManager: {
+        getState: vi.fn(),
+        setFollowSystemProxy: vi.fn(),
+        syncIfNeeded: vi.fn(),
+      } as never,
+      appSettingsManager: { getSettings: () => ({ language: 'zh' }) } as never,
+      profileManager: { setGetLanguage: vi.fn() } as never,
+      bookmarkManager: {} as never,
+      gestureManager: {} as never,
+      coordinator: {
+        getPrimaryRuntime: () => runtime as never,
+        getRuntime: () => runtime as never,
+        listRuntimes: () => [runtime] as never,
+        resolveRuntimeBySender: () => runtime as never,
+        openProfile: vi.fn(),
+        switchProfile: vi.fn(),
+        setProfileDockMode: vi.fn(),
+        getEffectiveDockState: vi.fn(),
+      },
+    })
+    bridge.registerHandlers()
+
+    const setActive = ipcOnListeners.get(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE)!
+    setActive({ sender: mainWc }, false)
+    setActive({ sender: panelWc }, true)
+
+    dispatch(bridge, logFrame(9))
+    vi.advanceTimersByTime(40)
+
+    expect(panelWc.send).toHaveBeenCalledTimes(1)
+    expect(panelWc.send).toHaveBeenCalledWith(IPC_CHANNELS.ENGINE_SSE_LOGS, [
+      { id: 9, message: 'line 9' },
+    ])
+    expect(mainWc.send).not.toHaveBeenCalled()
+
+    bridge.dispose()
+  })
 })

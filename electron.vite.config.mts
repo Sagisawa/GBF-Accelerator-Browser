@@ -70,6 +70,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
+          toolPanel: resolve(__dirname, 'src/renderer/toolPanel.html'),
           diagnostics: resolve(__dirname, 'src/renderer/diagnostics.html'),
           gestureOverlay: resolve(__dirname, 'src/renderer/gestureOverlay.html'),
           bookmarkOverlay: resolve(__dirname, 'src/renderer/bookmarkOverlay.html'),

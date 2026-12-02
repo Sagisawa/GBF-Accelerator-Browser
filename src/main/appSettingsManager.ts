@@ -47,6 +47,7 @@ interface PersistedAppSettings {
   tarouToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
+  autoFitZoomForHeight?: boolean
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -122,6 +123,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.raidIdAutoPasteEnabled === 'boolean'
         ? obj.raidIdAutoPasteEnabled
         : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
+    autoFitZoomForHeight:
+      typeof obj.autoFitZoomForHeight === 'boolean'
+        ? obj.autoFitZoomForHeight
+        : DEFAULT_APP_SETTINGS.autoFitZoomForHeight,
   }
 }
 
@@ -206,6 +211,7 @@ export class AppSettingsManager {
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
+      autoFitZoomForHeight: target.autoFitZoomForHeight,
     }))
   }
 
@@ -230,6 +236,7 @@ export class AppSettingsManager {
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
+      autoFitZoomForHeight: this.settings.autoFitZoomForHeight,
     }
   }
 
@@ -401,6 +408,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setAutoFitZoomForHeight(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.autoFitZoomForHeight === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      autoFitZoomForHeight: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -440,6 +461,7 @@ export class AppSettingsManager {
     tarouToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
+    autoFitZoomForHeight?: boolean
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -472,6 +494,10 @@ export class AppSettingsManager {
         typeof input.raidIdAutoPasteEnabled === 'boolean'
           ? input.raidIdAutoPasteEnabled
           : this.settings.raidIdAutoPasteEnabled,
+      autoFitZoomForHeight:
+        typeof input.autoFitZoomForHeight === 'boolean'
+          ? input.autoFitZoomForHeight
+          : this.settings.autoFitZoomForHeight,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

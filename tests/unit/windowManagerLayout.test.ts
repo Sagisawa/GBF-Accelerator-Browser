@@ -148,7 +148,24 @@ const {
       return false
     }
     isVisible(): boolean {
-      return true
+      return this.visible
+    }
+    visible = true
+    show(): void {
+      this.visible = true
+      this.emit('show')
+    }
+    showInactive(): void {
+      this.visible = true
+      this.emit('show')
+    }
+    hide(): void {
+      this.visible = false
+      this.emit('hide')
+    }
+    restore(): void {
+      this.minimized = false
+      this.emit('restore')
     }
     focused = true
     isFocused(): boolean {
@@ -193,6 +210,11 @@ const {
       this.bounds = applied ? { ...applied } : { ...next }
     }
     close(): void {
+      this.destroyed = true
+      this.emit('closed')
+    }
+    destroy(): void {
+      if (this.destroyed) return
       this.destroyed = true
       this.emit('closed')
     }
@@ -262,6 +284,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
 import { Menu } from 'electron'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
+import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
 import { DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
@@ -502,8 +525,33 @@ describe('Tarou side panel window.open routing', () => {
       rendererDir: dir,
       onCompanionOpenRequested,
     })
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      getGameMuted: () => wm.getLayoutState().isMuted,
+      getGameTabInfo: () => wm.getGameTabInfo(),
+      navigateGame: (url) => wm.navigate(url),
+      onCompanionOpenRequested,
+      onUserHidden: () => wm.markUserHiddenToolPanel(),
+      onPanelWidthCommitted: (width) => wm.setRightWidth(width, { fromPanelWindow: true }),
+    })
+    wm.setToolPanelDelegate(panel)
 
-    const { gameView } = wm.createWindows()
+    const { mainWindow, gameView } = wm.createWindows()
+    dockManager.setAnchorWindow(mainWindow)
+    panel.show({ focus: false })
     const gameViewMock = gameView as unknown as {
       webContents: { loadUrlCalls: string[] }
     }
@@ -533,6 +581,8 @@ describe('Tarou side panel window.open routing', () => {
     const badRes = sidePanelWc.windowOpenHandler!({ url: 'javascript:alert(1)' })
     expect(badRes).toEqual({ action: 'deny' })
 
+    panel.dispose()
+    dockManager.dispose()
     wm.dispose()
   })
 
@@ -768,8 +818,8 @@ describe('WindowManager width fit tolerance', () => {
       win.bounds = { x: 100, y: 100, width: 480, height: 900 }
       wm.updateGameMetrics(GAME_METRICS)
       // `setImmediate` does not run under the fake clock, so clear the programmatic-resize guard
-      // that the collapse above armed; otherwise every resize event would early-return.
-      ;(wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize = false
+      // that updateGameMetrics armed; otherwise every resize event would early-return.
+      ;(wm as unknown as { boundsCtrl: { isProgrammaticResize: boolean } }).boundsCtrl.isProgrammaticResize = false
       const callsBefore = win.setBoundsCalls.length
 
       for (let i = 0; i < 8; i += 1) {
@@ -795,13 +845,13 @@ describe('WindowManager auto-fit reposition guard', () => {
     hasMobageBar: false,
     leftOffsetPx: 0,
     gameWidthPx: 480,
-    hasSubmenu: false,
+    hasSubmenu: true,
     submenuOpen: false,
-    submenuWidthPx: 0,
+    submenuWidthPx: 760,
     hasModalOverlay: false,
     zoom: 1.5,
   }
-  // Work area is mocked at 1920x1080; game column 480 + right pane 760 => target content width 1240.
+  // Work area is mocked at 1920x1080; game column 480 + submenu 760 => target content width 1240.
 
   interface TestWindow {
     bounds: { x: number; y: number; width: number; height: number }
@@ -830,10 +880,10 @@ describe('WindowManager auto-fit reposition guard', () => {
     })
     wm.createWindows()
     wm.updateGameMetrics(GAME_METRICS)
-    wm.setRightWidth(760)
+    wm.toggleGbfSubmenu()
     const win = wm.getMainWindow() as unknown as TestWindow
     // `setImmediate` never runs under the fake clock, so clear the guard the setup write armed.
-    ;(wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize = false
+    ;(wm as unknown as { boundsCtrl: { isProgrammaticResize: boolean } }).boundsCtrl.isProgrammaticResize = false
     win.setBoundsCalls.length = 0
     return { wm, win }
   }
@@ -1051,7 +1101,7 @@ describe('WindowManager auto-fit reposition guard', () => {
 
       events.length = 0
       for (let i = 0; i < 6; i += 1) {
-        wm.toggleRightCollapse()
+        wm.toggleGbfSubmenu()
       }
 
       expect(extWin.getContentSize()[1]).toBe(864)
@@ -1095,7 +1145,7 @@ describe('WindowManager auto-fit reposition guard', () => {
         height: req.height + 1,
       })
 
-      wm.toggleRightCollapse()
+      wm.toggleGbfSubmenu()
       expect(extWin.getContentSize()[1]).toBe(864)
       const fit = events.filter((e) => e.event === 'window-fit').at(-1)
       expect(fit?.data).toMatchObject({
@@ -1108,15 +1158,21 @@ describe('WindowManager auto-fit reposition guard', () => {
     }
   })
 
-  it('suppresses async programmatic resize echoes so rightWidth is not overwritten', () => {
+  it('suppresses async programmatic resize echoes cleanly', () => {
     vi.useFakeTimers()
-    const { wm, win } = setup()
+    const dir = makeTempDir('echo-guard-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
     try {
-      // Start at 800 so setRightWidth(373) actually issues a programmatic setBounds to 853.
+      const win = wm.createWindows().mainWindow as unknown as TestWindow
+      wm.updateGameMetrics({ ...GAME_METRICS, submenuWidthPx: 373 })
+      win.setBoundsCalls.length = 0
+      // Start at 800 so toggleGbfSubmenu() issues a programmatic setBounds to 853.
       win.bounds = { x: 100, y: 100, width: 800, height: 900 }
-      wm.setRightWidth(373)
-      // Programmatic resize wrote 853 synchronously; isProgrammaticResize is already false.
-      expect((wm as unknown as { isProgrammaticResize: boolean }).isProgrammaticResize).toBe(false)
+      wm.toggleGbfSubmenu()
+      expect(
+        (wm as unknown as { boundsCtrl: { isProgrammaticResize: boolean } }).boundsCtrl
+          .isProgrammaticResize,
+      ).toBe(false)
       expect(win.setBoundsCalls.length).toBe(1)
 
       // Simulated Windows fractional-DPI echo arriving 16ms later (854px instead of 853px).
@@ -1125,7 +1181,7 @@ describe('WindowManager auto-fit reposition guard', () => {
       win.emit('resize')
       vi.advanceTimersByTime(200)
 
-      expect(wm.getLayoutState().rightWidth).toBe(373)
+      expect(wm.getLayoutState().gbfSubmenuVisible).toBe(true)
       expect(win.setBoundsCalls.length).toBe(1)
     } finally {
       wm.dispose()
@@ -1159,8 +1215,8 @@ describe('WindowManager auto-fit reposition guard', () => {
         | null
     }
     try {
-      wm.updateGameMetrics(GAME_METRICS)
-      wm.setRightWidth(500)
+      wm.updateGameMetrics({ ...GAME_METRICS, submenuWidthPx: 500 })
+      wm.toggleGbfSubmenu()
       win.setBoundsCalls.length = 0
 
       // Force OS to keep landing on 700 whenever 980 is requested (non-convergent).
@@ -1185,7 +1241,7 @@ describe('WindowManager auto-fit reposition guard', () => {
         ),
       ).toBe(true)
 
-      // Even when the burst budget is exhausted, user rightWidth changes still persist to disk.
+      // Even when the burst budget is exhausted, user rightWidth changes still persist to disk cleanly.
       win.onSetBounds = null
       wm.setRightWidth(420)
       for (let i = 0; i < 8; i += 1) {
@@ -1196,7 +1252,7 @@ describe('WindowManager auto-fit reposition guard', () => {
       const saved = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
         rightWidth: number
       }
-      expect(saved.rightWidth).toBe(460)
+      expect(saved.rightWidth).toBe(420)
     } finally {
       wm.dispose()
       vi.useRealTimers()
@@ -1364,7 +1420,7 @@ describe('WindowManager minimize/restore transition', () => {
       bounds: { x: number; y: number; width: number; height: number }
     }
 
-    // Start collapsed with a 480px game column at full workArea height (1080 on mocked 1920x1080)
+    // Start with a 480px game column + closed submenu at full workArea height (1080 on mocked 1920x1080)
     await wm.applyLayoutPreferences({
       rightCollapsed: true,
       rightWidth: 480,
@@ -1376,22 +1432,22 @@ describe('WindowManager minimize/restore transition', () => {
       gameWidthPx: 480,
       leftOffsetPx: 0,
       hasMobageBar: false,
-      hasSubmenu: false,
+      hasSubmenu: true,
       submenuOpen: false,
-      submenuWidthPx: 0,
+      submenuWidthPx: 480,
       hasModalOverlay: false,
       zoom: 1,
     })
 
-    // Park near the right edge so expanding by +480px clamps x to 1920 - 960 = 960 (1/2 column)
+    // Park near the right edge so expanding submenu by +480px clamps x to 1920 - 960 = 960 (1/2 column)
     win.bounds = { x: 1000, y: 0, width: 480, height: 1080 }
 
-    wm.toggleRightCollapse()
+    wm.toggleGbfSubmenu()
     expect(win.bounds.x).toBe(960)
     expect(win.bounds.width).toBe(960)
 
-    // Collapsing again must recognize the bounds came from our own fit, not OS Snap
-    wm.toggleRightCollapse()
+    // Collapsing submenu again must recognize the bounds came from our own fit, not OS Snap
+    wm.toggleGbfSubmenu()
     expect(win.bounds.width).toBe(480)
   })
 })
@@ -1441,12 +1497,13 @@ describe('WindowManager overlay focus policy', () => {
 })
 
 describe('WindowManager stable game width anti-reload guard', () => {
-  it('never expands gameView.width to contentWidth across 1.818x zoom + wide right panel transitions', async () => {
+  it('never expands gameView.width to contentWidth across 1.818x zoom transitions and keeps mainWindow immune to panel toggles', async () => {
     const dir = makeTempDir()
     const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
     const { gameView } = wm.createWindows()
     const win = wm.getMainWindow() as unknown as {
       bounds: { x: number; y: number; width: number; height: number }
+      setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
     }
     const setBoundsSpy = vi.spyOn(
       gameView as unknown as { setBounds: (b: { width: number }) => void },
@@ -1459,10 +1516,17 @@ describe('WindowManager stable game width anti-reload guard', () => {
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
     })
-    win.bounds = { x: 119, y: 56, width: 1321, height: 702 }
+    win.bounds = { x: 119, y: 56, width: 1280, height: 702 }
+    win.setBoundsCalls.length = 0
     setBoundsSpy.mockClear()
 
-    // 1. Initial load before GBF zoom applies (320px + 739px = 1059px)
+    // 0. Toggling or resizing the detached tool panel must never resize mainWindow or gameView
+    wm.toggleRightCollapse()
+    wm.setRightWidth(520)
+    wm.toggleRightCollapse()
+    expect(win.setBoundsCalls).toHaveLength(0)
+
+    // 1. Initial load before GBF zoom applies (320px game column only)
     wm.updateGameMetrics({
       hasGameColumn: true,
       gameWidthPx: 320,
@@ -1474,9 +1538,9 @@ describe('WindowManager stable game width anti-reload guard', () => {
       hasModalOverlay: false,
       zoom: 1,
     })
-    expect(win.bounds.width).toBe(1059)
+    expect(win.bounds.width).toBe(320)
 
-    // 2. GBF zoom 1.81818x applies (582px + 739px = 1321px > 1280px)
+    // 2. GBF zoom 1.81818x applies (582px)
     wm.updateGameMetrics({
       hasGameColumn: true,
       gameWidthPx: 582,
@@ -1488,9 +1552,9 @@ describe('WindowManager stable game width anti-reload guard', () => {
       hasModalOverlay: false,
       zoom: 1.81818,
     })
-    expect(win.bounds.width).toBe(1321)
+    expect(win.bounds.width).toBe(582)
 
-    // 3. Mobage bar + submenu attach at 1.81818x -> latches stable width to 1344
+    // 3. Mobage bar + submenu attach at 1.81818x -> latches stable width to 910
     wm.updateGameMetrics({
       hasGameColumn: true,
       gameWidthPx: 582,
@@ -1517,12 +1581,37 @@ describe('WindowManager stable game width anti-reload guard', () => {
     })
 
     const recordedWidths = setBoundsSpy.mock.calls.map(([b]) => b.width)
-    expect(recordedWidths).not.toContain(1321)
     expect(recordedWidths[0]).toBe(1280)
     expect(recordedWidths[recordedWidths.length - 1]).toBe(1344)
     for (let i = 1; i < recordedWidths.length; i += 1) {
       expect(recordedWidths[i]).toBeGreaterThanOrEqual(recordedWidths[i - 1])
     }
+  })
+
+  it('migrates legacy non-maximized layout.json once by subtracting rightWidth from mainWindow width', () => {
+    const dir = makeTempDir('legacy-layout-migrate-')
+    fs.writeFileSync(
+      path.join(dir, 'layout.json'),
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: false,
+        windowBounds: { x: 80, y: 60, width: 1000, height: 820, isMaximized: false },
+      }),
+    )
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow } = wm.createWindows()
+    expect(mainWindow.getBounds().width).toBe(600)
+
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+      detachedPanelMigrated?: boolean
+      windowBounds?: { width: number }
+      rightWidth: number
+    }
+    expect(saved.detachedPanelMigrated).toBe(true)
+    expect(saved.rightWidth).toBe(400)
+    expect(saved.windowBounds?.width).toBe(600)
+    wm.dispose()
   })
 
   it('supports resizing rightWidth via setDragging + setRightWidth while maximized without reloading gameView', async () => {
@@ -1572,5 +1661,62 @@ describe('WindowManager stable game width anti-reload guard', () => {
     expect(gv.visible).toBe(true)
     expect(win.setBoundsCalls).toHaveLength(0)
     expect(gv.bounds.width).toBe(initialGameWidth)
+  })
+
+  it('tracks scrollXAnomaly and immersive mode without changing horizontal gameView width', () => {
+    const dir = makeTempDir('phase4-ux-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow, gameView } = wm.createWindows()
+    const win = mainWindow as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+    win.bounds = { x: 0, y: 0, width: 640, height: 820 }
+
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+      scrollX: 48,
+    })
+    expect(wm.getLayoutState().scrollXAnomaly).toBe(true)
+
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+      scrollX: 0,
+    })
+    expect(wm.getLayoutState().scrollXAnomaly).toBe(false)
+
+    const gv = gameView as unknown as { bounds: { width: number } }
+    const widthBefore = gv.bounds.width
+    wm.toggleImmersiveMode()
+    expect(wm.getLayoutState().immersiveMode).toBe(true)
+    expect(wm.getGameClipScreenBounds()?.y).toBe(0)
+    expect(gv.bounds.width).toBe(widthBefore)
+
+    wm.setImmersiveToolbarRevealed(true)
+    expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+    expect(wm.getGameClipScreenBounds()?.y).toBe(34)
+    expect(gv.bounds.width).toBe(widthBefore)
+
+    wm.setAutoFitZoomForHeight(true)
+    win.bounds.height = 590
+    mainWindow.emit('resize')
+    expect(wm.getLayoutState().gameZoomFactor).toBeLessThan(1)
+
+    wm.dispose()
   })
 })
