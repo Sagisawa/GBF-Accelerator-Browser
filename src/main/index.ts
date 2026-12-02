@@ -680,7 +680,9 @@ async function bootstrap(): Promise<void> {
         runtime.windowManager.setHomePage(settings.homePage)
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
+        runtime.companionWindows.syncTheme(settings.theme)
       }
+      applyMacDockIcon(settings.theme)
       backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
       bookmarkManager?.syncLanguage()
       syncMacApplicationMenu(settings.language)
@@ -696,6 +698,7 @@ async function bootstrap(): Promise<void> {
   appSettingsManager.initBossKey()
 
   const initialSettings = appSettingsManager.getSettings()
+  applyMacDockIcon(initialSettings.theme)
   diagnostics.setSettingEnabled(initialSettings.debugMode)
 
   engineManager = new EngineManager({

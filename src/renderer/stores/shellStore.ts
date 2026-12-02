@@ -77,7 +77,12 @@ import type {
 } from '@shared/userscripts'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { resolveInitialPlatform } from '@shared/platform'
-import { applyDomTheme, getStoredTheme } from '../utils/theme'
+import {
+  applyDomTheme,
+  applyDomThemeWithTransition,
+  getStoredTheme,
+  type ThemeTransitionOrigin,
+} from '../utils/theme'
 import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnapshotSync'
 
 export interface GoTelemetrySummary {
@@ -556,7 +561,7 @@ export const useShellStore = defineStore('shell', () => {
       api.onAppSettingsChanged((nextSettings) => {
         pushTracker.markPush('appSettings')
         appSettings.value = nextSettings
-        applyDomTheme(nextSettings.theme)
+        applyDomThemeWithTransition(nextSettings.theme)
         applyDomLanguage(nextSettings.language)
         appSettingsLoaded.value = true
         flushPendingSse()
@@ -1185,17 +1190,21 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
-  async function setTheme(theme: AppTheme): Promise<AppSettings> {
-    applyDomTheme(theme)
+  async function setTheme(
+    theme: AppTheme,
+    origin?: ThemeTransitionOrigin | null,
+  ): Promise<AppSettings> {
+    const readyPromise = applyDomThemeWithTransition(theme, origin)
     appSettings.value = { ...appSettings.value, theme }
+    await readyPromise
     const next = await window.gbfShell.setTheme(theme)
     appSettings.value = next
     applyDomTheme(next.theme)
     return next
   }
 
-  async function toggleTheme(): Promise<AppSettings> {
-    return setTheme(appSettings.value.theme === 'dark' ? 'light' : 'dark')
+  async function toggleTheme(origin?: ThemeTransitionOrigin | null): Promise<AppSettings> {
+    return setTheme(appSettings.value.theme === 'dark' ? 'light' : 'dark', origin)
   }
 
   async function setLanguage(language: AppLanguage): Promise<AppSettings> {

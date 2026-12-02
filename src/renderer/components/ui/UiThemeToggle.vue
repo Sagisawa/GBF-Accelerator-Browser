@@ -16,7 +16,7 @@ withDefaults(
 )
 
 const emit = defineEmits<{
-  toggle: []
+  toggle: [event: MouseEvent]
 }>()
 </script>
 
@@ -27,7 +27,7 @@ const emit = defineEmits<{
     :class="size === 'md' ? 'w-8 h-8' : 'w-7 h-7'"
     :title="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
     :aria-label="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
-    @click="emit('toggle')"
+    @click="emit('toggle', $event)"
   >
     <Sun
       v-if="theme === 'dark'"

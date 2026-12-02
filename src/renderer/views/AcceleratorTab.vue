@@ -18,7 +18,6 @@ import {
   Terminal,
   Trash2,
   X,
-  Zap,
 } from 'lucide-vue-next'
 import {
   formatByteSize,
@@ -29,6 +28,7 @@ import {
   type UpstreamCandidate,
 } from '../stores/shellStore'
 import { useI18n } from '../i18n'
+import AccelStatusIcon from '../components/ui/AccelStatusIcon.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -603,16 +603,7 @@ onBeforeUnmount(() => {
     <UiCard>
       <div class="flex items-center justify-between gap-2 pb-3 hairline-b">
         <div class="flex items-center gap-2.5 min-w-0">
-          <div
-            class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all duration-200"
-            :class="
-              isConnected
-                ? 'bg-emerald-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_-4px_rgba(16,185,129,0.55)]'
-                : 'bg-slate-600 text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-            "
-          >
-            <Zap class="w-4 h-4 fill-current" />
-          </div>
+          <AccelStatusIcon :connected="isConnected" class="w-10 h-10 shrink-0 -my-0.5" />
           <div class="min-w-0 flex flex-col gap-1">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-[15px] font-bold text-label-primary tracking-tight leading-none">

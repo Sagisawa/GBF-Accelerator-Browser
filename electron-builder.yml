@@ -22,6 +22,12 @@ files:
 extraResources:
   - from: resources/icon.png
     to: icon.png
+  - from: resources/icon-dark.png
+    to: icon-dark.png
+  - from: build/icon-mac.png
+    to: icon-mac.png
+  - from: build/icon-mac-dark.png
+    to: icon-mac-dark.png
   - from: resources/native
     to: native
     filter:

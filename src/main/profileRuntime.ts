@@ -166,6 +166,7 @@ export class ProfileRuntime {
       floatingBallManager: this.floatingBallManager,
       gestureManager: this.gestureManager,
       getLanguage: () => this.appSettingsManager.getSettings().language,
+      getTheme: () => this.appSettingsManager.getSettings().theme,
       getDefaultGameEntry: () => this.getEffectiveGameEntry(),
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,

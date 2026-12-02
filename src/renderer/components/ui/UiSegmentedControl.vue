@@ -15,7 +15,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  'update:modelValue': [value: string]
+  'update:modelValue': [value: string, event: MouseEvent]
 }>()
 
 const activeIndex = computed(() => props.options.findIndex((opt) => opt.value === props.modelValue))
@@ -44,7 +44,7 @@ const activeIndex = computed(() => props.options.findIndex((opt) => opt.value ==
           ? 'text-sys-blue font-bold'
           : 'text-label-secondary hover:text-label-primary font-medium',
       ]"
-      @click="emit('update:modelValue', opt.value)"
+      @click="emit('update:modelValue', opt.value, $event)"
     >
       {{ opt.label }}
     </button>

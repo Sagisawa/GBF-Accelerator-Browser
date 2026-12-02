@@ -18,6 +18,7 @@ import {
   DEFAULT_PROFILE_NAME,
   getGameEntryUrl,
   type AppLanguage,
+  type AppTheme,
   type GameEntryId,
   type GamePageMetrics,
   type ProfileInfo,
@@ -25,7 +26,7 @@ import {
 } from '@shared/types'
 import { translate } from '@shared/i18n'
 import type { BookmarkManager } from './bookmarkManager'
-import { resolveAppIconPath } from './appIcon'
+import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
@@ -61,6 +62,7 @@ export interface CompanionWindowManagerOptions {
   floatingBallManager?: FloatingBallManager
   gestureManager?: GestureManager
   getLanguage?: () => AppLanguage
+  getTheme?: () => AppTheme
   getDefaultGameEntry?: () => GameEntryId
   getAnchorWindow?: () => BaseWindow | null
   getDefaultZoomFactor?: () => number
@@ -148,6 +150,8 @@ export class CompanionWindowManager {
   private readonly floatingBallManager?: FloatingBallManager
   private readonly gestureManager?: GestureManager
   private readonly getLanguage: () => AppLanguage
+  private readonly getTheme: () => AppTheme
+  private lastSyncedTheme: AppTheme | null = null
   private readonly getDefaultGameEntry: () => GameEntryId
   private readonly getAnchorWindow?: () => BaseWindow | null
   private readonly getDefaultZoomFactor?: () => number
@@ -173,6 +177,7 @@ export class CompanionWindowManager {
     this.floatingBallManager = options.floatingBallManager
     this.gestureManager = options.gestureManager
     this.getLanguage = options.getLanguage ?? (() => 'zh')
+    this.getTheme = options.getTheme ?? (() => 'light')
     this.getDefaultGameEntry = options.getDefaultGameEntry ?? (() => DEFAULT_GAME_ENTRY)
     this.getAnchorWindow = options.getAnchorWindow
     this.getDefaultZoomFactor = options.getDefaultZoomFactor
@@ -215,6 +220,18 @@ export class CompanionWindowManager {
     }
   }
 
+  syncTheme(theme: AppTheme = this.getTheme()): void {
+    const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
+    if (this.lastSyncedTheme === normalized) return
+    this.lastSyncedTheme = normalized
+    for (const entry of this.windows.values()) {
+      applyWindowIconForTheme(entry.win, normalized)
+      for (const popup of entry.childPopups.keys()) {
+        applyWindowIconForTheme(popup, normalized)
+      }
+    }
+  }
+
   private allocateWindowKey(): string {
     let idx = 1
     while (this.windows.has(`companion:${idx}`)) {
@@ -241,7 +258,7 @@ export class CompanionWindowManager {
       options?.zoomFactor ?? this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR,
     )
 
-    const iconPath = resolveAppIconPath()
+    const iconPath = resolveAppIconPath(this.getTheme())
     const win = new BrowserWindow({
       x: initial.bounds.x,
       y: initial.bounds.y,
@@ -648,11 +665,13 @@ export class CompanionWindowManager {
       } catch {
         // Ignore malformed URL
       }
+      const iconPath = resolveAppIconPath(this.getTheme())
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           width: 540,
           height: 740,
+          ...(iconPath ? { icon: iconPath } : {}),
           autoHideMenuBar: true,
           backgroundColor: '#0b0f17',
           webPreferences: {

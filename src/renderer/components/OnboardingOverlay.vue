@@ -267,7 +267,9 @@ async function skipOnboardingOnly(): Promise<void> {
       <!-- Brand Header -->
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-center gap-3">
-          <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)]" />
+          <BrandLogo
+            class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)] dark:drop-shadow-[0_4px_12px_rgba(56,189,248,0.4)]"
+          />
           <div>
             <div class="flex items-center gap-2 flex-wrap">
               <h1 class="text-[17px] font-bold text-label-primary tracking-tight">

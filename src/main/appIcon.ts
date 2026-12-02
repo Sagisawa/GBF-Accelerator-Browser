@@ -1,14 +1,24 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, shell } from 'electron'
+import { app, nativeImage, shell, type BaseWindow, type BrowserWindow, type NativeImage } from 'electron'
+import type { AppTheme } from '@shared/types'
 
 export const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
 export const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
 
-let cachedIconPath: string | null | undefined
+const cachedIconPaths = new Map<AppTheme, string | null>()
+const cachedNativeIcons = new Map<string, NativeImage>()
 let cachedPngIconPath: string | null | undefined
+let lastAppliedMacDockTheme: AppTheme | null = null
 let devShortcutCleanupTimer: NodeJS.Timeout | null = null
+
+export function resetAppIconCacheForTests(): void {
+  cachedIconPaths.clear()
+  cachedNativeIcons.clear()
+  cachedPngIconPath = undefined
+  lastAppliedMacDockTheme = null
+}
 
 function firstExistingPath(candidates: string[]): string | undefined {
   for (const candidate of candidates) {
@@ -19,27 +29,67 @@ function firstExistingPath(candidates: string[]): string | undefined {
   return undefined
 }
 
+function collectAppIconCandidates(options: {
+  resourcesFile: string
+  buildFile: string
+  workspaceResourcesFirst: boolean
+}): string[] {
+  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
+  const resourcesDir = typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
+  const candidates: string[] = []
+  if (resourcesDir) {
+    candidates.push(path.join(resourcesDir, options.resourcesFile))
+  }
+  const addPair = (resPath: string, buildPath: string) => {
+    if (options.workspaceResourcesFirst) {
+      candidates.push(resPath, buildPath)
+    } else {
+      candidates.push(buildPath, resPath)
+    }
+  }
+  if (appPath) {
+    addPair(path.join(appPath, 'resources', options.resourcesFile), path.join(appPath, 'build', options.buildFile))
+  }
+  if (!app?.isPackaged) {
+    addPair(
+      path.join(__dirname, '../../resources', options.resourcesFile),
+      path.join(__dirname, '../../build', options.buildFile),
+    )
+  }
+  return candidates
+}
+
 /**
  * Resolves the packaged or workspace application icon path for BrowserWindow
  * instances on platforms that support window-level icons.
  */
-export function resolveAppIconPath(): string | undefined {
-  if (cachedIconPath !== undefined) {
-    return cachedIconPath ?? undefined
+export function resolveAppIconPath(theme: AppTheme = 'light'): string | undefined {
+  const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
+  if (cachedIconPaths.has(normalized)) {
+    return cachedIconPaths.get(normalized) ?? undefined
   }
 
-  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
-  const resourcesDir = typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
-  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
-  const candidates: string[] = []
-  if (resourcesDir) candidates.push(path.join(resourcesDir, 'icon.png'))
-  if (appPath) {
-    candidates.push(path.join(appPath, 'build', iconFile), path.join(appPath, 'resources', 'icon.png'))
+  let found: string | undefined
+  if (normalized === 'dark') {
+    found =
+      firstExistingPath(
+        collectAppIconCandidates({
+          resourcesFile: 'icon-dark.png',
+          buildFile: 'icon-dark.png',
+          workspaceResourcesFirst: true,
+        }),
+      ) ?? resolveAppIconPath('light')
+  } else {
+    found = firstExistingPath(
+      collectAppIconCandidates({
+        resourcesFile: 'icon.png',
+        buildFile: process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+        workspaceResourcesFirst: false,
+      }),
+    )
   }
-  candidates.push(path.join(__dirname, '../../build', iconFile), path.join(__dirname, '../../resources/icon.png'))
-  const found = firstExistingPath(candidates)
 
-  cachedIconPath = found ?? null
+  cachedIconPaths.set(normalized, found ?? null)
   return found
 }
 
@@ -122,27 +172,85 @@ export function scheduleDevNotificationShortcutCleanup(appId = APP_USER_MODEL_ID
 
 /**
  * Resolves the macOS-specific Dock icon (squircle with Apple HIG margins) for
- * unpackaged dev runs so it matches native macOS Dock icons.
+ * both packaged and unpackaged runs so it can follow theme changes at runtime.
  */
-export function resolveMacDockIconPath(): string | undefined {
+export function resolveMacDockIconPath(theme: AppTheme = 'light'): string | undefined {
+  const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
+  const fileName = normalized === 'dark' ? 'icon-mac-dark.png' : 'icon-mac.png'
   const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : undefined
+  const resourcesDir = typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
   const candidates: string[] = []
-  if (appPath) {
-    candidates.push(path.join(appPath, 'build', 'icon-mac.png'))
+  if (resourcesDir) {
+    candidates.push(path.join(resourcesDir, fileName))
   }
-  candidates.push(path.join(__dirname, '../../build/icon-mac.png'))
-  return firstExistingPath(candidates)
+  if (appPath) {
+    candidates.push(path.join(appPath, 'build', fileName))
+  }
+  if (!app?.isPackaged) {
+    candidates.push(path.join(__dirname, '../../build', fileName))
+  }
+  const found = firstExistingPath(candidates)
+  if (!found && normalized === 'dark') {
+    return resolveMacDockIconPath('light')
+  }
+  return found
+}
+
+function resolveCachedIconInput(iconPath: string): NativeImage | string {
+  if (typeof nativeImage?.createFromPath === 'function') {
+    const cached = cachedNativeIcons.get(iconPath)
+    if (cached) return cached
+    const img = nativeImage.createFromPath(iconPath)
+    if (img && typeof img.isEmpty === 'function' && !img.isEmpty()) {
+      cachedNativeIcons.set(iconPath, img)
+      return img
+    }
+  }
+  return iconPath
 }
 
 /**
- * Sets the macOS Dock icon in unpackaged dev runs so it shows our brand icon
- * instead of the default Electron atom icon.
+ * Sets the macOS Dock icon according to the active theme. In packaged light
+ * startup, preserves the bundle's native `.icns` unless switching themes.
  */
-export function applyMacDockIcon(): void {
-  if (process.platform !== 'darwin' || app?.isPackaged) return
-  const iconPath = resolveMacDockIconPath() ?? resolveAppNotificationIconPath()
+export function applyMacDockIcon(theme: AppTheme = 'light'): void {
+  if (process.platform !== 'darwin') return
+  const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
+  if (lastAppliedMacDockTheme === normalized) return
+
+  if (app?.isPackaged && lastAppliedMacDockTheme === null && normalized === 'light') {
+    lastAppliedMacDockTheme = 'light'
+    return
+  }
+
+  const iconPath = resolveMacDockIconPath(normalized) ?? resolveAppNotificationIconPath()
   if (iconPath && typeof app?.dock?.setIcon === 'function') {
-    app.dock.setIcon(iconPath)
+    try {
+      app.dock.setIcon(resolveCachedIconInput(iconPath))
+      lastAppliedMacDockTheme = normalized
+    } catch {
+      // Ignore transient icon decode or Dock unavailability errors
+    }
+  }
+}
+
+/**
+ * Updates a native window's taskbar/titlebar icon on non-macOS platforms to
+ * match the active application theme.
+ */
+export function applyWindowIconForTheme(
+  win: BaseWindow | BrowserWindow | null | undefined,
+  theme: AppTheme = 'light',
+): void {
+  if (process.platform === 'darwin') return
+  if (!win || win.isDestroyed() || typeof win.setIcon !== 'function') return
+  const iconPath = resolveAppIconPath(theme)
+  if (iconPath) {
+    try {
+      win.setIcon(resolveCachedIconInput(iconPath))
+    } catch {
+      // Ignore transient icon file locks or mid-teardown window errors
+    }
   }
 }
 

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UpdateDialogAction, UpdateDialogSnapshot } from '@shared/types'
-import { resolveAppIconPath } from './appIcon'
+import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 
 export type UpdateDialogPromptOutcome = 'update' | 'not-now' | 'skip' | 'handled'
 
@@ -33,6 +33,7 @@ export class UpdateDialogWindow {
   private win: BrowserWindow | null = null
   private loaded = false
   private disposed = false
+  private lastAppliedTheme: UpdateDialogSnapshot['theme'] | null = null
   private pendingPrompt: {
     promise: Promise<UpdateDialogPromptOutcome>
     resolve: (outcome: UpdateDialogPromptOutcome) => void
@@ -85,7 +86,11 @@ export class UpdateDialogWindow {
     }
     const win = this.win
     if (!win || win.isDestroyed()) return
-    win.setBackgroundColor(themeBackgroundColor(snapshot.theme))
+    if (this.lastAppliedTheme !== snapshot.theme) {
+      win.setBackgroundColor(themeBackgroundColor(snapshot.theme))
+      applyWindowIconForTheme(win, snapshot.theme)
+      this.lastAppliedTheme = snapshot.theme
+    }
     if (this.loaded && !win.webContents.isDestroyed()) {
       win.webContents.send(IPC_CHANNELS.UPDATE_DIALOG_SNAPSHOT, snapshot)
     }
@@ -134,6 +139,7 @@ export class UpdateDialogWindow {
     }
     this.win = null
     this.loaded = false
+    this.lastAppliedTheme = null
     win.destroy()
   }
 
@@ -191,6 +197,7 @@ export class UpdateDialogWindow {
     const bounds = this.computeCenteredBounds(parent ?? null)
 
     this.loaded = false
+    this.lastAppliedTheme = snapshot.theme
     const win = new BrowserWindow({
       x: bounds.x,
       y: bounds.y,
@@ -206,7 +213,7 @@ export class UpdateDialogWindow {
       fullscreenable: false,
       show: false,
       backgroundColor: themeBackgroundColor(snapshot.theme),
-      icon: resolveAppIconPath(),
+      icon: resolveAppIconPath(snapshot.theme),
       webPreferences: {
         preload: path.join(this.preloadDir, 'updateDialogPreload.js'),
         contextIsolation: true,

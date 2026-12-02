@@ -25,6 +25,7 @@ import ReleaseNotesView from '../components/ReleaseNotesView.vue'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import { applyDomTheme, applyDomThemeWithTransition } from '../utils/theme'
 
 const snapshot = ref<UpdateDialogSnapshot>({
   state: {
@@ -49,10 +50,16 @@ const installing = ref(false)
 const localError = ref<string | null>(null)
 
 let unsubSnapshot: (() => void) | null = null
+let hasInitializedAppearance = false
 
 function applyDocumentAppearance(theme: AppTheme, language: AppLanguage): void {
   const root = document.documentElement
-  root.classList.toggle('dark', theme === 'dark')
+  if (hasInitializedAppearance) {
+    applyDomThemeWithTransition(theme)
+  } else {
+    hasInitializedAppearance = true
+    applyDomTheme(theme)
+  }
   root.lang = language === 'zh' ? 'zh-CN' : language
 }
 
@@ -215,7 +222,9 @@ onBeforeUnmount(() => {
           class="w-[46px] h-[46px] rounded-2xl frosted-card flex items-center justify-center shrink-0 p-1.5 border"
           :class="heroRingClass"
         >
-          <BrandLogo class="w-full h-full drop-shadow-[0_3px_10px_rgba(251,114,153,0.35)]" />
+          <BrandLogo
+            class="w-full h-full drop-shadow-[0_3px_10px_rgba(251,114,153,0.35)] dark:drop-shadow-[0_3px_10px_rgba(56,189,248,0.35)]"
+          />
         </div>
 
         <div class="min-w-0 flex-1">

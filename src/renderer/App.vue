@@ -618,7 +618,7 @@ onBeforeUnmount(() => {
             </button>
           </template>
 
-          <UiThemeToggle :theme="store.appSettings.theme" @toggle="store.toggleTheme()" />
+          <UiThemeToggle :theme="store.appSettings.theme" @toggle="store.toggleTheme($event)" />
         </div>
       </header>
 

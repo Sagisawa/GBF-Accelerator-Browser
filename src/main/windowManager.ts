@@ -44,7 +44,7 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { AppSettingsManager } from './appSettingsManager'
-import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
+import { applyWindowIconForTheme, resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
 import { isPlainJsonObject, readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
@@ -254,7 +254,7 @@ export class WindowManager {
   private isDragging = false
   private readonly popupWindows = new Map<
     BrowserWindow,
-    { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }
+    { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean; usesAppIcon: boolean }
   >()
   private onboardingActive = false
   private theme: AppTheme = 'light'
@@ -860,6 +860,12 @@ export class WindowManager {
       ) {
         this.mainWindow.setTitleBarOverlay(getTitleBarOverlayForTheme(next))
       }
+      applyWindowIconForTheme(this.mainWindow, next)
+    }
+    for (const [popup, state] of this.popupWindows.entries()) {
+      if (state.usesAppIcon) {
+        applyWindowIconForTheme(popup, next)
+      }
     }
   }
 
@@ -1130,7 +1136,7 @@ export class WindowManager {
         )
       : null
 
-    const iconPath = resolveAppIconPath()
+    const iconPath = resolveAppIconPath(this.theme)
     const baseWindowOptions = {
       ...(restoredBounds
         ? {
@@ -1417,11 +1423,11 @@ export class WindowManager {
         }
         return { action: 'deny' }
       }
-      const childIconPath =
-        resolveExtensionWindowIconPath({
-          url,
-          session: this.sidePanelSession,
-        }) ?? resolveAppIconPath()
+      const extensionIconPath = resolveExtensionWindowIconPath({
+        url,
+        session: this.sidePanelSession,
+      })
+      const childIconPath = extensionIconPath ?? resolveAppIconPath(this.theme)
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1437,7 +1443,8 @@ export class WindowManager {
     panelView.webContents.on('did-create-window', (childWin) => {
       childWin.setMenuBarVisibility(false)
       childWin.webContents.setBackgroundThrottling(!this.keepRunningInBackground)
-      this.trackPopupWindow(childWin)
+      const isExtensionUrl = childWin.webContents.getURL().startsWith('chrome-extension://')
+      this.trackPopupWindow(childWin, { usesAppIcon: !isExtensionUrl })
     })
 
     panelView.webContents.on('context-menu', (_e, params) => {
@@ -1532,7 +1539,7 @@ export class WindowManager {
     }
   }
 
-  private trackPopupWindow(popup: BrowserWindow): void {
+  private trackPopupWindow(popup: BrowserWindow, options?: { usesAppIcon?: boolean }): void {
     if (popup.isDestroyed()) return
     if (this.isClosing || this.isDisposed) {
       popup.close()
@@ -1541,6 +1548,7 @@ export class WindowManager {
     this.popupWindows.set(popup, {
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
+      usesAppIcon: options?.usesAppIcon ?? true,
     })
     if (this.alwaysOnTop) {
       popup.setAlwaysOnTop(true, 'floating')
@@ -1565,11 +1573,13 @@ export class WindowManager {
         event: 'window-open-requested',
         data: { url: redactUrlForDiagnostics(url) },
       })
+      const iconPath = resolveAppIconPath(this.theme)
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           width: 540,
           height: 740,
+          ...(iconPath ? { icon: iconPath } : {}),
           autoHideMenuBar: true,
           backgroundColor: '#0b0f17',
         },
@@ -2317,7 +2327,7 @@ export class WindowManager {
 
   private openUrlInPopup(url: string): void {
     if (this.isClosing || this.isDisposed || !isAllowedPopupUrl(url)) return
-    const iconPath = resolveAppIconPath()
+    const iconPath = resolveAppIconPath(this.theme)
     const popup = new BrowserWindow({
       width: 680,
       height: 620,

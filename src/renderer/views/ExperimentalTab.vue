@@ -490,7 +490,9 @@ async function handleConfirmClearAllData(): Promise<void> {
   <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pt-2 pb-4 overflow-y-auto text-[12.5px]">
     <!-- Brand Hero (transparent over canvas, aligned with card column) -->
     <div class="flex items-center gap-3 pt-1 pb-1.5">
-      <BrandLogo class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.4)]" />
+      <BrandLogo
+        class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.4)] dark:drop-shadow-[0_4px_12px_rgba(56,189,248,0.35)]"
+      />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="text-[15px] font-bold text-label-primary tracking-tight leading-tight">
@@ -737,7 +739,7 @@ async function handleConfirmClearAllData(): Promise<void> {
             size="xs"
             :model-value="store.appSettings.theme"
             :options="themeOptions"
-            @update:model-value="store.setTheme($event as AppTheme)"
+            @update:model-value="(val, ev) => store.setTheme(val as AppTheme, ev)"
           />
         </div>
         <div class="flex items-center justify-between gap-2">
