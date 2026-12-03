@@ -59,6 +59,7 @@ export interface GameViewCallbacks {
     extra: { srcUrl?: string; pageUrl?: string },
   ): void
   onCompanionOpenRequested?(url?: string): void
+  onToastNotification?(payload: { title: string; message: string }): void
   onGameMetricsChanged(prevHasGameColumn: boolean, prevHoleWidth: number | null): void
   onStateChanged(): void
   onSyncVisibility(): void
@@ -576,6 +577,10 @@ export class GameViewController {
     const url = this.getGameTabInfo().url
     if (url) {
       clipboard.writeText(url)
+      this.callbacks.onToastNotification?.({
+        title: this.t('menus.toolbar.copyToastTitle'),
+        message: this.t('menus.toolbar.copiedCurrentUrlToast'),
+      })
     }
     return url
   }
@@ -772,7 +777,13 @@ export class GameViewController {
             },
             {
               label: this.t('menus.gameMenu.copyLinkUrl'),
-              click: () => clipboard.writeText(linkUrl),
+              click: () => {
+                clipboard.writeText(linkUrl)
+                this.callbacks.onToastNotification?.({
+                  title: this.t('menus.toolbar.copyToastTitle'),
+                  message: this.t('menus.toolbar.copiedLinkUrlToast'),
+                })
+              },
             },
             { type: 'separator' },
           )

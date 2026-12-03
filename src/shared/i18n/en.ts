@@ -797,6 +797,12 @@ export const en: TranslationSchema = {
       userscriptsToastTitle: 'Userscripts',
       userscriptsToggledOnToast: 'Enabled "{name}" — reload game page to apply',
       userscriptsToggledOffToast: 'Disabled "{name}" — reload game page to apply',
+      immersiveModeToastTitle: 'Immersive',
+      immersiveModeEnteredToast: '{shortcut} or hover top to exit',
+      immersiveModeExitedToast: 'Off',
+      copyToastTitle: 'Clipboard',
+      copiedCurrentUrlToast: 'Copied current URL',
+      copiedLinkUrlToast: 'Copied link address',
     },
     downloads: {
       empty: 'No downloads in this session',

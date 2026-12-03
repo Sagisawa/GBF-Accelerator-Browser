@@ -22,6 +22,7 @@ import type {
   ToolPanelAttachmentMode,
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
+import { translate } from '@shared/i18n'
 import { isImmersiveModeShortcut } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import {
@@ -224,6 +225,7 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private onToastNotification?: (payload: { title: string; message: string }) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private diagnosticsSink?: DiagnosticsSink
 
@@ -336,6 +338,7 @@ export class WindowManager {
         onGameWebContentsCreated: (wc) => this.onGameWebContentsCreated?.(wc),
         onContextMenuAction: (id, extra) => this.onContextMenuAction?.(id, extra),
         onCompanionOpenRequested: (url) => this.onCompanionOpenRequested?.(url),
+        onToastNotification: (payload) => this.onToastNotification?.(payload),
         onGameMetricsChanged: (prevHasGameColumn, prevHoleWidth) => {
           const metrics = this.gameViewCtrl.getGameMetrics()
           if (
@@ -417,6 +420,13 @@ export class WindowManager {
     cb: (menuItemId: string, extra: { srcUrl?: string; pageUrl?: string }) => void,
   ): void {
     this.onContextMenuAction = cb
+  }
+  setOnToastNotification(cb: (payload: { title: string; message: string }) => void): void {
+    this.onToastNotification = cb
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return translate(this.language, key, params)
   }
   setOnCompanionOpenRequested(cb: (url?: string) => void): void {
     this.onCompanionOpenRequested = cb
@@ -1558,6 +1568,15 @@ export class WindowManager {
     this.syncImmersiveHoverWatch()
     this.updateViewBounds()
     this.emitLayoutState()
+    const compactShortcut = process.platform === 'darwin' ? '⌘⇧F' : 'Ctrl+Shift+F'
+    this.onToastNotification?.({
+      title: this.t('menus.toolbar.immersiveModeToastTitle'),
+      message: this.immersiveMode
+        ? this.t('menus.toolbar.immersiveModeEnteredToast', {
+            shortcut: compactShortcut,
+          })
+        : this.t('menus.toolbar.immersiveModeExitedToast'),
+    })
     return this.getLayoutState()
   }
 

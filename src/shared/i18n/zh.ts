@@ -794,6 +794,12 @@ export const zh = {
       userscriptsToastTitle: '用户脚本',
       userscriptsToggledOnToast: '已启用「{name}」，刷新游戏页后生效',
       userscriptsToggledOffToast: '已停用「{name}」，刷新游戏页后生效',
+      immersiveModeToastTitle: '沉浸模式',
+      immersiveModeEnteredToast: '按 {shortcut} 或移至顶端退出',
+      immersiveModeExitedToast: '已退出',
+      copyToastTitle: '剪贴板',
+      copiedCurrentUrlToast: '已复制当前网址',
+      copiedLinkUrlToast: '已复制链接地址',
     },
     downloads: {
       empty: '当前没有下载记录',

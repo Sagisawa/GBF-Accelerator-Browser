@@ -377,6 +377,9 @@ export class ProfileRuntime {
     this.windowManager.setOnContextMenuAction((menuItemId, extra) => {
       this.extensionBridge.dispatchContextMenuClick(menuItemId, extra)
     })
+    this.windowManager.setOnToastNotification((payload) => {
+      this.notifyToolbarToast(payload)
+    })
     this.windowManager.setOnShouldSuppressContextMenu(() =>
       this.gestureManager.shouldSuppressContextMenu(this.profileId),
     )

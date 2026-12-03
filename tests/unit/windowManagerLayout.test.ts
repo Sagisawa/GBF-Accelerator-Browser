@@ -281,7 +281,8 @@ vi.mock('../../src/main/gestureOverlay', () => ({
   },
 }))
 
-import { Menu } from 'electron'
+import { Menu, clipboard } from 'electron'
+import { translate } from '../../src/shared/i18n'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
@@ -1808,6 +1809,74 @@ describe('WindowManager stable game width anti-reload guard', () => {
       expect.anything(),
     )
     expect(delegate.show).toHaveBeenCalledWith({ focus: true })
+
+    wm.dispose()
+  })
+})
+
+describe('WindowManager toast notifications for immersive mode and URL copy', () => {
+  it('emits toast notifications on immersive mode toggle, copyCurrentUrl, and context-menu copyLinkUrl', () => {
+    const dir = makeTempDir('toast-notify-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    const toasts: Array<{ title: string; message: string }> = []
+    wm.setOnToastNotification((payload) => {
+      toasts.push(payload)
+    })
+
+    const { gameView } = wm.createWindows()
+    const gameWc = (gameView as unknown as { webContents: { emit: (e: string, ...args: unknown[]) => void } })
+      .webContents
+
+    // Immersive enter & exit
+    wm.toggleImmersiveMode()
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
+      message: translate('zh', 'menus.toolbar.immersiveModeEnteredToast', {
+        shortcut: process.platform === 'darwin' ? '⌘⇧F' : 'Ctrl+Shift+F',
+      }),
+    })
+
+    wm.toggleImmersiveMode()
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
+      message: translate('zh', 'menus.toolbar.immersiveModeExitedToast'),
+    })
+
+    // Copy current URL
+    const copiedUrl = wm.copyCurrentUrl()
+    expect(copiedUrl).toBe('https://game.granbluefantasy.jp/')
+    expect(clipboard.writeText).toHaveBeenCalledWith('https://game.granbluefantasy.jp/')
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.copyToastTitle'),
+      message: translate('zh', 'menus.toolbar.copiedCurrentUrlToast'),
+    })
+
+    // Right-click copyLinkUrl
+    const menuMock = vi.mocked(Menu.buildFromTemplate)
+    menuMock.mockClear()
+    gameWc.emit('context-menu', {}, {
+      x: 10,
+      y: 10,
+      linkURL: 'https://game.granbluefantasy.jp/#quest',
+      pageURL: 'https://game.granbluefantasy.jp/#mypage',
+      isEditable: false,
+      editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
+    })
+    const template = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+    const copyLinkItem = template.find(
+      (item) => item.label === translate('zh', 'menus.gameMenu.copyLinkUrl'),
+    )
+    expect(copyLinkItem).toBeDefined()
+    copyLinkItem?.click?.({} as never, undefined, {} as never)
+    expect(clipboard.writeText).toHaveBeenLastCalledWith('https://game.granbluefantasy.jp/#quest')
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.copyToastTitle'),
+      message: translate('zh', 'menus.toolbar.copiedLinkUrlToast'),
+    })
 
     wm.dispose()
   })

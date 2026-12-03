@@ -797,6 +797,12 @@ export const ja: TranslationSchema = {
       userscriptsToastTitle: 'ユーザースクリプト',
       userscriptsToggledOnToast: '「{name}」を有効にしました（ページ再読み込みで反映）',
       userscriptsToggledOffToast: '「{name}」を無効にしました（ページ再読み込みで反映）',
+      immersiveModeToastTitle: '没入モード',
+      immersiveModeEnteredToast: '{shortcut} / 上端カーソルで解除',
+      immersiveModeExitedToast: '解除しました',
+      copyToastTitle: 'クリップボード',
+      copiedCurrentUrlToast: '現在の URL をコピーしました',
+      copiedLinkUrlToast: 'リンクアドレスをコピーしました',
     },
     downloads: {
       empty: 'ダウンロード履歴はありません',

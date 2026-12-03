@@ -82,4 +82,49 @@ describe('App.vue inline vs detached tool panel mode', () => {
     await flushPromises()
     expect(wrapper.find('aside').exists()).toBe(false)
   })
+
+  it('clamps tarouToast width and offsets it below macOS traffic lights in windowed immersive mode', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'darwin',
+    })
+    store.appSettingsLoaded = true
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+    })
+    store.layout = reactive({
+      ...store.layout,
+      isFullScreen: false,
+      immersiveMode: true,
+      immersiveToolbarRevealed: false,
+      isStarting: false,
+      gameLoadError: null,
+    })
+    store.tarouToast = {
+      title: '沉浸模式',
+      message: '按 ⌘⇧F 或移至顶端退出',
+    }
+
+    const wrapper = mount(App, {
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+
+    const toast = wrapper.find('main > div.liquid-glass')
+    expect(toast.exists()).toBe(true)
+    expect(toast.classes()).toContain('top-9')
+    expect(toast.classes()).toContain('max-w-[calc(100%-24px)]')
+    expect(toast.classes()).toContain('truncate')
+
+    store.layout.immersiveToolbarRevealed = true
+    await flushPromises()
+    expect(wrapper.find('main > div.liquid-glass').classes()).toContain('top-3')
+  })
 })
