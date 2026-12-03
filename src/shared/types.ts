@@ -50,6 +50,8 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
+export type ExperimentalSectionId = 'userscripts'
+
 export interface GamePageMetrics {
   hasGameColumn: boolean
   hasMobageBar: boolean

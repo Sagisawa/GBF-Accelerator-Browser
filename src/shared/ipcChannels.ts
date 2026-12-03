@@ -141,6 +141,7 @@ export const IPC_CHANNELS = {
   USERSCRIPTS_RELOAD_SCRIPT: 'userscripts:reloadScript',
   USERSCRIPTS_REMOVE_SCRIPT: 'userscripts:removeScript',
   USERSCRIPTS_STATUS_CHANGED: 'userscripts:statusChanged',
+  EXPERIMENTAL_FOCUS_SECTION: 'experimental:focusSection',
 
   // Mouse Gestures
   GESTURE_GET_CONFIG: 'gesture:getConfig',

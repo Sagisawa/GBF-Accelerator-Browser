@@ -13,6 +13,7 @@ import type {
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
+  ExperimentalSectionId,
   GameEntryId,
   HomePageConfig,
   LayoutState,
@@ -210,6 +211,7 @@ export interface GbfShellApi {
   exportBookmarkJson(): Promise<{ canceled: boolean; filePath?: string; error?: string }>
   onBookmarkStateChanged(cb: (state: BookmarkState) => void): () => void
   onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
+  onFocusExperimentalSection(cb: (section: ExperimentalSectionId) => void): () => void
 
   getFloatingBallState(): Promise<FloatingBallState>
   updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState>
@@ -398,6 +400,7 @@ const api: GbfShellApi = {
   exportBookmarkJson: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_EXPORT_JSON),
   onBookmarkStateChanged: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, cb),
   onOpenBookmarkManager: (cb) => subscribe(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, cb),
+  onFocusExperimentalSection: (cb) => subscribe(IPC_CHANNELS.EXPERIMENTAL_FOCUS_SECTION, cb),
 
   getFloatingBallState: () => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_GET_STATE),
   updateFloatingBallConfig: (patch) =>

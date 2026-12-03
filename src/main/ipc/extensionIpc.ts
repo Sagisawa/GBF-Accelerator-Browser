@@ -63,6 +63,14 @@ export function buildToolbarUserscriptsMenuTemplate(
   ctx: Pick<IpcContext, 't' | 'buildUserscriptMenuTemplate'>,
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
+  const openUserscriptsSettings = (): void => {
+    if (typeof runtime.windowManager.openExperimentalSection === 'function') {
+      runtime.windowManager.openExperimentalSection('userscripts')
+      return
+    }
+    runtime.windowManager.setActiveTab('experimental')
+  }
+
   const status = runtime.userscriptHost.getStatus()
   if (!status.masterEnabled) {
     return [
@@ -70,9 +78,7 @@ export function buildToolbarUserscriptsMenuTemplate(
       { type: 'separator' },
       {
         label: ctx.t('menus.toolbar.manageUserscripts'),
-        click: () => {
-          runtime.windowManager.setActiveTab('experimental')
-        },
+        click: openUserscriptsSettings,
       },
     ]
   }
@@ -135,9 +141,7 @@ export function buildToolbarUserscriptsMenuTemplate(
     },
     {
       label: ctx.t('menus.toolbar.manageUserscripts'),
-      click: () => {
-        runtime.windowManager.setActiveTab('experimental')
-      },
+      click: openUserscriptsSettings,
     },
   )
 

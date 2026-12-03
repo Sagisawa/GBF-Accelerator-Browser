@@ -25,6 +25,7 @@ import {
   type DockState,
   type DownloadItemInfo,
   type EngineInfo,
+  type ExperimentalSectionId,
   type GameEntryId,
   type HomePageConfig,
   type LayoutState,
@@ -353,6 +354,7 @@ export const useShellStore = defineStore('shell', () => {
     config: { ...DEFAULT_BOOKMARK_CONFIG },
   })
   const pendingBookmarkEditIndex = ref<number | null>(null)
+  const pendingExperimentalSection = ref<ExperimentalSectionId | null>(null)
   const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
   const userscriptStatus = ref<UserscriptHostStatus>({
     masterEnabled: false,
@@ -610,6 +612,11 @@ export const useShellStore = defineStore('shell', () => {
       api.onOpenBookmarkManager((editIndex) => {
         if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
           pendingBookmarkEditIndex.value = editIndex
+        }
+      }),
+      api.onFocusExperimentalSection((section) => {
+        if (section === 'userscripts') {
+          pendingExperimentalSection.value = section
         }
       }),
       api.onTarouNotification((note) => {
@@ -1639,6 +1646,12 @@ export const useShellStore = defineStore('shell', () => {
     return idx
   }
 
+  function consumePendingExperimentalSection(): ExperimentalSectionId | null {
+    const section = pendingExperimentalSection.value
+    pendingExperimentalSection.value = null
+    return section
+  }
+
   async function updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState> {
     const plainPatch: FloatingBallConfigPatch = {
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
@@ -1779,6 +1792,7 @@ export const useShellStore = defineStore('shell', () => {
     gestureConfig,
     bookmarkState,
     pendingBookmarkEditIndex,
+    pendingExperimentalSection,
     floatingBallState,
     userscriptStatus,
     isDraggingSplitter,
@@ -1886,6 +1900,7 @@ export const useShellStore = defineStore('shell', () => {
     importBookmarkJson,
     exportBookmarkJson,
     consumePendingBookmarkEditIndex,
+    consumePendingExperimentalSection,
     setFloatingBallEnabled,
     setFloatingBallReloadOnSameUrl,
     addFloatingBall,

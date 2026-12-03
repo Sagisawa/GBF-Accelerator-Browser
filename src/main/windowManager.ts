@@ -14,6 +14,7 @@ import type {
   ActiveRightTab,
   AppLanguage,
   AppTheme,
+  ExperimentalSectionId,
   GameEntryId,
   LayoutState,
   PersistedWindowBounds,
@@ -657,19 +658,29 @@ export class WindowManager {
     }
   }
 
-  openBookmarkManager(editIndex?: number): void {
-    this.setActiveTab('bookmarks')
-    this.focusToolPanelWindow()
+  private sendToToolPanel(channel: string, payload?: unknown): void {
     const targetWc =
       this.toolPanelAttachment === 'inline'
         ? this.getShellWebContents()
         : this.toolPanelDelegate?.getWebContents() ?? this.getShellWebContents()
-    targetWc?.send(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
+    targetWc?.send(channel, payload)
+  }
+
+  openBookmarkManager(editIndex?: number): void {
+    this.setActiveTab('bookmarks')
+    this.focusToolPanelWindow()
+    this.sendToToolPanel(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
   }
 
   openFloatingBallSettings(): void {
     this.setActiveTab('floatingBall')
     this.focusToolPanelWindow()
+  }
+
+  openExperimentalSection(section: ExperimentalSectionId): void {
+    this.setActiveTab('experimental')
+    this.focusToolPanelWindow()
+    this.sendToToolPanel(IPC_CHANNELS.EXPERIMENTAL_FOCUS_SECTION, section)
   }
 
   getSidePanelInfo(): { mounted: boolean; url: string | null } {

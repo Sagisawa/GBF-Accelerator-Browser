@@ -30,6 +30,7 @@ function createMockRuntime(
   const invokeMenuCommand = vi.fn(() => true)
   const reload = vi.fn()
   const setActiveTab = vi.fn()
+  const openExperimentalSection = vi.fn()
   const sendToMainWindow = vi.fn()
 
   const runtime = {
@@ -42,6 +43,7 @@ function createMockRuntime(
     windowManager: {
       reload,
       setActiveTab,
+      openExperimentalSection,
     },
     sendToMainWindow,
   } as unknown as ProfileRuntime
@@ -52,6 +54,7 @@ function createMockRuntime(
     invokeMenuCommand,
     reload,
     setActiveTab,
+    openExperimentalSection,
     sendToMainWindow,
   }
 }
@@ -64,7 +67,7 @@ const ctx = {
 
 describe('buildToolbarUserscriptsMenuTemplate', () => {
   it('shows disabled hint and settings shortcut without auto-enabling when masterEnabled is false', () => {
-    const { runtime, setActiveTab } = createMockRuntime({
+    const { runtime, openExperimentalSection } = createMockRuntime({
       masterEnabled: false,
       clipboardReadEnabled: false,
       loaded: false,
@@ -83,7 +86,7 @@ describe('buildToolbarUserscriptsMenuTemplate', () => {
     )
     expect(manageItem).toBeDefined()
     manageItem?.click?.({} as never, undefined, {} as never)
-    expect(setActiveTab).toHaveBeenCalledWith('experimental')
+    expect(openExperimentalSection).toHaveBeenCalledWith('userscripts')
   })
 
   it('lists imported scripts as checkboxes, toggles them with reload toast, and includes GM commands', async () => {
@@ -160,7 +163,7 @@ describe('buildToolbarUserscriptsMenuTemplate', () => {
       },
     ]
 
-    const { runtime, setScriptEnabled, invokeMenuCommand, reload, setActiveTab, sendToMainWindow } =
+    const { runtime, setScriptEnabled, invokeMenuCommand, reload, openExperimentalSection, sendToMainWindow } =
       createMockRuntime(status, commands)
 
     const template = buildToolbarUserscriptsMenuTemplate(ctx, runtime)
@@ -209,6 +212,6 @@ describe('buildToolbarUserscriptsMenuTemplate', () => {
       (item) => item.label === translate('zh', 'menus.toolbar.manageUserscripts'),
     )
     manageItem?.click?.({} as never, undefined, {} as never)
-    expect(setActiveTab).toHaveBeenCalledWith('experimental')
+    expect(openExperimentalSection).toHaveBeenCalledWith('userscripts')
   })
 })

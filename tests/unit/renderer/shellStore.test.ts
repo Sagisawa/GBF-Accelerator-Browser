@@ -195,6 +195,7 @@ describe('useShellStore (happy-dom)', () => {
       onFloatingBallStateChanged: on('floatingBallState'),
       onDownloadsChanged: on('downloads'),
       onOpenBookmarkManager: on('openBookmarkManager'),
+      onFocusExperimentalSection: on('focusExperimentalSection'),
       onTarouNotification: on('tarouNotification'),
     }
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { FlaskConical, Github, Palette, Sparkles } from 'lucide-vue-next'
 import {
   getGameEntryUrl,
   type AppLanguage,
   type AppTheme,
+  type ExperimentalSectionId,
   type GameEntryId,
   type HomePageMode,
   type ToolPanelAttachmentMode,
@@ -81,6 +82,34 @@ async function confirmEnableSkipRaidAnim(): Promise<void> {
 function cancelEnableSkipRaidAnim(): void {
   pendingAnimRiskConfirm.value = false
 }
+
+const userscriptsSectionRef = ref<HTMLElement | null>(null)
+
+async function scrollToPendingSection(): Promise<void> {
+  const section = store.pendingExperimentalSection
+  if (!section) return
+  await nextTick()
+  const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
+    userscripts: userscriptsSectionRef.value,
+  }
+  const target = targetMap[section]
+  if (!target) return
+  store.consumePendingExperimentalSection()
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
+onMounted(() => {
+  void scrollToPendingSection()
+})
+
+watch(
+  () => store.pendingExperimentalSection,
+  (section) => {
+    if (section) {
+      void scrollToPendingSection()
+    }
+  },
+)
 </script>
 
 <template>
@@ -261,7 +290,9 @@ function cancelEnableSkipRaidAnim(): void {
       </UiInsetPanel>
     </UiCard>
 
-    <UserscriptsCard />
+    <div ref="userscriptsSectionRef" class="scroll-mt-2">
+      <UserscriptsCard />
+    </div>
     <DataBackupCard />
   </div>
 </template>
