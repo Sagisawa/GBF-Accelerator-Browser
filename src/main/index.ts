@@ -1,7 +1,17 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BaseWindow, BrowserWindow, clipboard, dialog, net, shell, type WebContents } from 'electron'
+import {
+  app,
+  BaseWindow,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  nativeTheme,
+  net,
+  shell,
+  type WebContents,
+} from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { DiagnosticsEnvironment } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
@@ -9,6 +19,7 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   type AppLanguage,
+  type AppTheme,
   type DockState,
   type ProfileActionResult,
   type SetProfileDockModeInput,
@@ -690,6 +701,13 @@ function syncMacApplicationMenu(language: AppLanguage): void {
   })
 }
 
+function syncNativeTheme(theme: AppTheme): void {
+  const next: AppTheme = theme === 'dark' ? 'dark' : 'light'
+  if (nativeTheme && nativeTheme.themeSource !== next) {
+    nativeTheme.themeSource = next
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const cleanFallbackUa = buildCleanChromeUserAgent(app.userAgentFallback)
   if (cleanFallbackUa) {
@@ -738,6 +756,7 @@ async function bootstrap(): Promise<void> {
         runtime.companionWindows.syncTheme(settings.theme)
       }
       applyMacDockIcon(settings.theme)
+      syncNativeTheme(settings.theme)
       backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
       bookmarkManager?.syncLanguage()
       syncMacApplicationMenu(settings.language)
@@ -754,6 +773,7 @@ async function bootstrap(): Promise<void> {
 
   const initialSettings = appSettingsManager.getSettings()
   applyMacDockIcon(initialSettings.theme)
+  syncNativeTheme(initialSettings.theme)
   diagnostics.setSettingEnabled(initialSettings.debugMode)
 
   engineManager = new EngineManager({

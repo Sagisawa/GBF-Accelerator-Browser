@@ -76,9 +76,12 @@ const {
   class MockView {
     bounds = { x: 0, y: 0, width: 0, height: 0 }
     visible = true
+    backgroundColor = ''
     addChildView(): void {}
     removeChildView(): void {}
-    setBackgroundColor(): void {}
+    setBackgroundColor(color: string): void {
+      this.backgroundColor = color
+    }
     setBounds(b: { x: number; y: number; width: number; height: number }): void {
       this.bounds = { ...b }
     }
@@ -104,6 +107,7 @@ const {
     readonly webContents = new MockWebContents()
     readonly contentView = new MockView()
     bounds: { x: number; y: number; width: number; height: number }
+    backgroundColor = ''
     setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }> = []
     contentExtraH = 0
     maximized = false
@@ -118,8 +122,11 @@ const {
       | null = null
     private destroyed = false
 
-    constructor(opts: { x?: number; y?: number; width?: number; height?: number } = {}) {
+    constructor(
+      opts: { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string } = {},
+    ) {
       super()
+      this.backgroundColor = opts.backgroundColor ?? ''
       this.bounds = {
         x: opts.x ?? 100,
         y: opts.y ?? 100,
@@ -177,6 +184,9 @@ const {
     setAlwaysOnTop(): void {}
     setMenuBarVisibility(): void {}
     setMenu(): void {}
+    setBackgroundColor(color: string): void {
+      this.backgroundColor = color
+    }
     setTitle(): void {}
     setMinimumSize(): void {}
     setTitleBarOverlay(): void {}
@@ -479,6 +489,121 @@ describe('CompanionWindowManager sidebar inheritance', () => {
         (item) => Array.isArray(item.submenu) && item.submenu.some((sub) => sub.type === 'checkbox'),
       )?.submenu ?? []
     expect(pageBarsSubmenu2.map((item) => item.checked)).toEqual([true, false])
+    companionMgr.closeAll()
+  })
+
+  it('toggles companion Mobage left bar and GBF right submenu independently via context menu', () => {
+    const dir = makeTempDir('companion-bars-toggle-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultMobageBarVisible: () => false,
+      getDefaultGbfSubmenuVisible: () => false,
+    })
+
+    companionMgr.open()
+    const winRecord = createdCompanionWindows[0]
+    const gameView = createdWebContentsViews[0]
+    companionMgr.handleGameMetrics(gameView.webContents as unknown as Electron.WebContents, {
+      hasGameColumn: true,
+      hasMobageBar: true,
+      leftOffsetPx: 64,
+      gameWidthPx: 480,
+      hasSubmenu: true,
+      submenuOpen: false,
+      submenuWidthPx: 64,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    expect(winRecord.win.bounds.width).toBe(480)
+
+    const menuMock = vi.mocked(Menu.buildFromTemplate)
+    const getPageBarsItems = () => {
+      menuMock.mockClear()
+      gameView.webContents.emit(
+        'context-menu',
+        {},
+        { x: 10, y: 10, linkURL: '', selectionText: '', editFlags: { canCopy: false } },
+      )
+      const tpl = menuMock.mock.calls.at(-1)?.[0] as Array<{
+        submenu?: Array<{ type?: string; checked?: boolean; click?: () => void }>
+      }>
+      return (
+        tpl.find((item) => Array.isArray(item.submenu) && item.submenu.some((sub) => sub.type === 'checkbox'))
+          ?.submenu ?? []
+      )
+    }
+
+    let items = getPageBarsItems()
+    expect(items.map((item) => item.checked)).toEqual([false, false])
+
+    items[0]?.click?.()
+    expect(winRecord.win.bounds.width).toBe(544)
+    items = getPageBarsItems()
+    expect(items.map((item) => item.checked)).toEqual([true, false])
+
+    items[1]?.click?.()
+    expect(winRecord.win.bounds.width).toBe(608)
+    items = getPageBarsItems()
+    expect(items.map((item) => item.checked)).toEqual([true, true])
+
+    items[0]?.click?.()
+    expect(winRecord.win.bounds.width).toBe(544)
+    items = getPageBarsItems()
+    expect(items.map((item) => item.checked)).toEqual([false, true])
+
+    companionMgr.closeAll()
+  })
+
+  it('syncs companion window and gameView background colors with app theme', () => {
+    const dir = makeTempDir('companion-theme-sync-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    let currentTheme: 'light' | 'dark' = 'light'
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getTheme: () => currentTheme,
+    })
+
+    companionMgr.open()
+    const winRecord = createdCompanionWindows[0]
+    const gameView = createdWebContentsViews[0]
+    expect(winRecord.win.backgroundColor).toBe('#eef2f7')
+    expect(gameView.backgroundColor).toBe('#eef2f7')
+
+    currentTheme = 'dark'
+    companionMgr.syncTheme('dark')
+    expect(winRecord.win.backgroundColor).toBe('#0a101c')
+    expect(gameView.backgroundColor).toBe('#0a101c')
+
+    currentTheme = 'light'
+    companionMgr.syncTheme('light')
+    expect(winRecord.win.backgroundColor).toBe('#eef2f7')
+    expect(gameView.backgroundColor).toBe('#eef2f7')
+
     companionMgr.closeAll()
   })
 })

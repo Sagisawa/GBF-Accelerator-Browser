@@ -140,6 +140,10 @@ function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
+function getCompanionBgForTheme(theme: AppTheme): string {
+  return theme === 'light' ? '#eef2f7' : '#0a101c'
+}
+
 export class CompanionWindowManager {
   private profile: ProfileInfo
   private readonly partition: string
@@ -224,10 +228,29 @@ export class CompanionWindowManager {
     const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
     if (this.lastSyncedTheme === normalized) return
     this.lastSyncedTheme = normalized
+    const bg = getCompanionBgForTheme(normalized)
     for (const entry of this.windows.values()) {
-      applyWindowIconForTheme(entry.win, normalized)
+      if (!entry.win.isDestroyed()) {
+        if (typeof entry.win.setBackgroundColor === 'function') {
+          entry.win.setBackgroundColor(bg)
+        }
+        applyWindowIconForTheme(entry.win, normalized)
+      }
+      if (
+        !entry.gameView.webContents.isDestroyed() &&
+        typeof entry.gameView.setBackgroundColor === 'function'
+      ) {
+        entry.gameView.setBackgroundColor(bg)
+      }
+      entry.leftMaskView?.setBackgroundColor(bg)
+      entry.rightMaskView?.setBackgroundColor(bg)
       for (const popup of entry.childPopups.keys()) {
-        applyWindowIconForTheme(popup, normalized)
+        if (!popup.isDestroyed()) {
+          if (typeof popup.setBackgroundColor === 'function') {
+            popup.setBackgroundColor(bg)
+          }
+          applyWindowIconForTheme(popup, normalized)
+        }
       }
     }
   }
@@ -258,7 +281,9 @@ export class CompanionWindowManager {
       options?.zoomFactor ?? this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR,
     )
 
-    const iconPath = resolveAppIconPath(this.getTheme())
+    const theme = this.getTheme()
+    const bg = getCompanionBgForTheme(theme)
+    const iconPath = resolveAppIconPath(theme)
     const win = new BrowserWindow({
       x: initial.bounds.x,
       y: initial.bounds.y,
@@ -268,7 +293,7 @@ export class CompanionWindowManager {
       minHeight: MIN_COMPANION_HEIGHT,
       ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
-      backgroundColor: '#0b0f17',
+      backgroundColor: bg,
       title: this.buildWindowTitle(),
       webPreferences: {
         partition: this.partition,
@@ -300,7 +325,7 @@ export class CompanionWindowManager {
         backgroundThrottling: !keepRunningInBackground,
       },
     })
-    gameView.setBackgroundColor('#0b0f17')
+    gameView.setBackgroundColor(bg)
     const macClipper = new MacViewClipper(`companion:${windowKey}`)
     macClipper.captureBeforeMount(win)
     gameClipView.addChildView(gameView)
@@ -309,10 +334,10 @@ export class CompanionWindowManager {
     let rightMaskView: View | null = null
     if (process.platform === 'darwin') {
       leftMaskView = new View()
-      leftMaskView.setBackgroundColor('#0b0f17')
+      leftMaskView.setBackgroundColor(bg)
       leftMaskView.setVisible(false)
       rightMaskView = new View()
-      rightMaskView.setBackgroundColor('#0b0f17')
+      rightMaskView.setBackgroundColor(bg)
       rightMaskView.setVisible(false)
       win.contentView.addChildView(leftMaskView)
       win.contentView.addChildView(rightMaskView)
@@ -628,12 +653,10 @@ export class CompanionWindowManager {
       },
       toggleRightCollapse: () => {},
       toggleMobageBar: () => {
-        entry.mobageBarVisible = !entry.mobageBarVisible
-        this.syncWindowFitWidth(entry)
+        this.toggleEntryMobageBar(entry)
       },
       toggleGbfSubmenu: () => {
-        entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
-        this.syncWindowFitWidth(entry)
+        this.toggleEntryGbfSubmenu(entry)
       },
       toggleAlwaysOnTop: () => {
         if (entry.win.isDestroyed()) return
@@ -666,7 +689,8 @@ export class CompanionWindowManager {
       } catch {
         // Ignore malformed URL
       }
-      const iconPath = resolveAppIconPath(this.getTheme())
+      const theme = this.getTheme()
+      const iconPath = resolveAppIconPath(theme)
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -674,7 +698,7 @@ export class CompanionWindowManager {
           height: 740,
           ...(iconPath ? { icon: iconPath } : {}),
           autoHideMenuBar: true,
-          backgroundColor: '#0b0f17',
+          backgroundColor: getCompanionBgForTheme(theme),
           webPreferences: {
             partition: this.partition,
             contextIsolation: true,
@@ -847,26 +871,7 @@ export class CompanionWindowManager {
           },
           {
             label: this.t('menus.companionWindow.pageBars'),
-            submenu: [
-              {
-                label: this.t('menus.companionWindow.showMobageBar'),
-                type: 'checkbox',
-                checked: entry.mobageBarVisible,
-                click: () => {
-                  entry.mobageBarVisible = !entry.mobageBarVisible
-                  this.syncWindowFitWidth(entry)
-                },
-              },
-              {
-                label: this.t('menus.companionWindow.showGbfSubmenu'),
-                type: 'checkbox',
-                checked: entry.gbfSubmenuVisible,
-                click: () => {
-                  entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
-                  this.syncWindowFitWidth(entry)
-                },
-              },
-            ],
+            submenu: this.buildPageBarsMenuItems(entry),
           },
           { type: 'separator' },
         )
@@ -979,10 +984,43 @@ export class CompanionWindowManager {
           },
         ],
       },
+      {
+        label: this.t('menus.companionWindow.pageBars'),
+        submenu: this.buildPageBarsMenuItems(entry),
+      },
     ]
     const menu = Menu.buildFromTemplate(template)
     entry.win.setMenu(menu)
     entry.win.setMenuBarVisibility(false)
+  }
+
+  private buildPageBarsMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
+    return [
+      {
+        label: this.t('menus.companionWindow.showMobageBar'),
+        type: 'checkbox',
+        checked: entry.mobageBarVisible,
+        click: () => this.toggleEntryMobageBar(entry),
+      },
+      {
+        label: this.t('menus.companionWindow.showGbfSubmenu'),
+        type: 'checkbox',
+        checked: entry.gbfSubmenuVisible,
+        click: () => this.toggleEntryGbfSubmenu(entry),
+      },
+    ]
+  }
+
+  private toggleEntryMobageBar(entry: CompanionWindowEntry): void {
+    entry.mobageBarVisible = !entry.mobageBarVisible
+    this.syncWindowFitWidth(entry)
+    this.applyWindowMenu(entry)
+  }
+
+  private toggleEntryGbfSubmenu(entry: CompanionWindowEntry): void {
+    entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
+    this.syncWindowFitWidth(entry)
+    this.applyWindowMenu(entry)
   }
 
   private toggleEntryMute(entry: CompanionWindowEntry): void {
