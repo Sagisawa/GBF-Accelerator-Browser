@@ -21,6 +21,7 @@ export function resolveTopToastStripBounds(anchorBounds: Rectangle | null): Rect
 export class TopToastOverlay {
   private readonly host: TransparentOverlayWindow
   private readonly durationMs: number
+  private parentWindow: BaseWindow | null = null
   private theme: AppTheme
   private hideTimer: NodeJS.Timeout | null = null
   private activeToast: { title: string; message: string } | null = null
@@ -56,13 +57,20 @@ export class TopToastOverlay {
   }
 
   init(parent: BaseWindow): void {
-    this.host.init(parent)
+    this.parentWindow = parent
   }
 
   show(toast: { title: string; message: string }, anchorBounds: Rectangle | null): void {
-    if (!this.host.isAlive()) return
     const stripBounds = resolveTopToastStripBounds(anchorBounds)
     if (!stripBounds) return
+
+    if (!this.host.isAlive()) {
+      if (!this.parentWindow || this.parentWindow.isDestroyed()) return
+      this.host.init(this.parentWindow)
+      if (typeof this.parentWindow.isAlwaysOnTop === 'function' && this.parentWindow.isAlwaysOnTop()) {
+        this.host.syncAlwaysOnTop(true)
+      }
+    }
 
     this.activeToast = { title: toast.title, message: toast.message }
     this.clearHideTimer()
@@ -126,6 +134,7 @@ export class TopToastOverlay {
     this.clearHideTimer()
     this.activeToast = null
     this.pendingState = null
+    this.parentWindow = null
     this.host.dispose()
   }
 

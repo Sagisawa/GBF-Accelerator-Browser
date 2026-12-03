@@ -283,6 +283,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
 
 import { Menu, clipboard } from 'electron'
 import { translate } from '../../src/shared/i18n'
+import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
@@ -1836,7 +1837,7 @@ describe('WindowManager toast notifications for immersive mode and URL copy', ()
     expect(toasts.at(-1)).toEqual({
       title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
       message: translate('zh', 'menus.toolbar.immersiveModeEnteredToast', {
-        shortcut: process.platform === 'darwin' ? '⌘⇧F' : 'Ctrl+Shift+F',
+        shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
       }),
     })
 

@@ -104,8 +104,14 @@ export interface ShortcutInputLike {
  * Returns the platform-appropriate display label for the built-in immersive
  * mode shortcut (`Command+Shift+F` on macOS, `Ctrl+Shift+F` elsewhere).
  */
-export function getImmersiveModeShortcutLabel(platform: NodeJS.Platform | undefined): string {
-  return platform === 'darwin' ? 'Command+Shift+F' : 'Ctrl+Shift+F'
+export function getImmersiveModeShortcutLabel(
+  platform: NodeJS.Platform | undefined,
+  options?: { compact?: boolean },
+): string {
+  if (platform === 'darwin') {
+    return options?.compact ? '⌘⇧F' : 'Command+Shift+F'
+  }
+  return 'Ctrl+Shift+F'
 }
 
 /**

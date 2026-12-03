@@ -44,6 +44,7 @@ const { createdWindows, MockBrowserWindow } = vi.hoisted(() => {
 
     isDestroyed = (): boolean => this.destroyed
     isVisible = (): boolean => this.visible
+    isAlwaysOnTop = vi.fn(() => false)
     getBounds = () => ({ ...this.bounds })
 
     constructor(options: Record<string, unknown>) {
@@ -94,9 +95,10 @@ describe('TopToastOverlay', () => {
     })
   })
 
-  it('flushes pending toast after ready, syncs bounds/theme, and auto-hides after duration', () => {
+  it('lazily creates the overlay window on first show, syncs alwaysOnTop/bounds/theme, and auto-hides', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({})
+    parent.isAlwaysOnTop.mockReturnValue(true)
     const overlay = new TopToastOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
@@ -104,13 +106,16 @@ describe('TopToastOverlay', () => {
     })
 
     overlay.init(parent as unknown as Electron.BaseWindow)
-    const win = createdWindows[createdWindows.length - 1]
-    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
+    expect(createdWindows).toHaveLength(1)
 
     overlay.show(
       { title: '用户脚本', message: '已启用「碧蓝幻想翻译」，刷新游戏页后生效' },
       { x: 120, y: 64, width: 900, height: 640 },
     )
+    expect(createdWindows).toHaveLength(2)
+    const win = createdWindows[createdWindows.length - 1]
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
 
     expect(win.setBounds).toHaveBeenCalledWith({
       x: 120,

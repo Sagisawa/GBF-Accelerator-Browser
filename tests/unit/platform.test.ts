@@ -68,7 +68,9 @@ describe('isDarwinStandardAppCacheDir', () => {
 describe('immersive mode shortcut helpers', () => {
   it('formats platform-specific shortcut labels without conflicting with Boss Key presets', () => {
     expect(getImmersiveModeShortcutLabel('darwin')).toBe('Command+Shift+F')
+    expect(getImmersiveModeShortcutLabel('darwin', { compact: true })).toBe('⌘⇧F')
     expect(getImmersiveModeShortcutLabel('win32')).toBe('Ctrl+Shift+F')
+    expect(getImmersiveModeShortcutLabel('win32', { compact: true })).toBe('Ctrl+Shift+F')
     expect(getImmersiveModeShortcutLabel('linux')).toBe('Ctrl+Shift+F')
   })
 

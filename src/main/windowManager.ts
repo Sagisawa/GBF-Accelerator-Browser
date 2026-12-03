@@ -23,7 +23,7 @@ import type {
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
-import { isImmersiveModeShortcut } from '@shared/platform'
+import { getImmersiveModeShortcutLabel, isImmersiveModeShortcut } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import {
   DEFAULT_GAME_ENTRY,
@@ -1568,12 +1568,11 @@ export class WindowManager {
     this.syncImmersiveHoverWatch()
     this.updateViewBounds()
     this.emitLayoutState()
-    const compactShortcut = process.platform === 'darwin' ? '⌘⇧F' : 'Ctrl+Shift+F'
     this.onToastNotification?.({
       title: this.t('menus.toolbar.immersiveModeToastTitle'),
       message: this.immersiveMode
         ? this.t('menus.toolbar.immersiveModeEnteredToast', {
-            shortcut: compactShortcut,
+            shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
           })
         : this.t('menus.toolbar.immersiveModeExitedToast'),
     })
