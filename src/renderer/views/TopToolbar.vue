@@ -297,11 +297,16 @@ function openDownloadsMenu(event: MouseEvent): void {
     <div class="flex-1 min-w-0 h-full" />
 
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
-    <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink">
+    <!--
+      窄窗策略：本组可收缩且右对齐，宽度不足时子项只会被 overflow-hidden 裁掉，绝不向左压到左簇上（硬兜底）。
+      <380px 时再主动收起下载胶囊、更新徽标、滚动异常提示与静音指示，只保留「更多」和「面板」两个必备入口，
+      避免出现被切掉一半的图标；静音状态仍可在「更多」菜单里看到勾选。
+    -->
+    <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden">
       <button
         v-if="latestDownload"
         type="button"
-        class="titlebar-no-drag relative overflow-hidden h-5 w-5 min-[420px]:h-6 min-[420px]:w-6 min-[520px]:w-auto min-[520px]:px-2 rounded-lg min-[520px]:rounded-full flex items-center justify-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border"
+        class="titlebar-no-drag relative overflow-hidden h-5 w-5 min-[420px]:h-6 min-[420px]:w-6 min-[520px]:w-auto min-[520px]:px-2 rounded-lg min-[520px]:rounded-full flex items-center justify-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border max-[380px]:hidden"
         :class="
           activeDownload
             ? 'bg-sys-blueBg text-sys-blue border-sky-500/30 hover:bg-sky-500/20'
@@ -339,7 +344,7 @@ function openDownloadsMenu(event: MouseEvent): void {
             !store.updateState.dismissed)
         "
         type="button"
-        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border"
+        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border max-[380px]:hidden"
         :class="
           store.updateState.phase === 'downloaded'
             ? 'bg-emerald-500/15 text-sys-green border-emerald-500/30 hover:bg-emerald-500/25'
@@ -397,7 +402,7 @@ function openDownloadsMenu(event: MouseEvent): void {
       <button
         v-if="store.layout.scrollXAnomaly"
         type="button"
-        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium bg-sys-amberBg text-sys-amber border border-amber-500/30 hover:bg-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium bg-sys-amberBg text-sys-amber border border-amber-500/30 hover:bg-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0 max-[380px]:hidden"
         :title="t('toolbar.scrollXAnomalyTip')"
         @click="reload"
       >
@@ -409,7 +414,7 @@ function openDownloadsMenu(event: MouseEvent): void {
       <button
         v-if="store.layout.isMuted"
         type="button"
-        class="titlebar-no-drag flex w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag flex w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0 max-[380px]:hidden"
         :title="t('toolbar.mutedTip')"
         @click="toggleMute"
       >
