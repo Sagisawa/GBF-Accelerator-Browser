@@ -278,6 +278,9 @@ describe('portableUpdater download, staging, and swap script', () => {
     )
   })
 
+  // The PowerShell branch below spawns a real powershell.exe process, which costs
+  // several seconds on a cold CI runner; the default 5s vitest budget is not
+  // enough headroom for that and produces flaky timeouts, not real failures.
   it('builds a safe Windows PowerShell swap script that preserves data/ and passes PS parser', () => {
     const ps = buildWindowsPortableSwapScript({
       pid: 4321,
@@ -306,7 +309,7 @@ describe('portableUpdater download, staging, and swap script', () => {
           '-Command',
           `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${scriptPath.replace(/'/g, "''")}', [ref]$null, [ref]$e); $e.Count`,
         ],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', timeout: 15_000 },
       ).trim()
       expect(errors).toBe('0')
     }
@@ -320,5 +323,5 @@ describe('portableUpdater download, staging, and swap script', () => {
         exeName: 'app.exe',
       }),
     ).toThrow(/unsafe characters/)
-  })
+  }, 20_000)
 })
