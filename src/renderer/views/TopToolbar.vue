@@ -139,13 +139,18 @@ const navDense = computed(
       tarouToolbarButtonVisible.value,
       userscriptsToolbarButtonVisible.value,
       customExtensionsToolbarButtonVisible.value,
-    ].filter(Boolean).length === 3,
+    ].filter(Boolean).length >= 3,
 )
 
 const navBtnSizeClass = computed(() =>
   navDense.value
     ? 'w-[18px] h-[18px] min-[360px]:w-5 min-[360px]:h-5 min-[380px]:w-[22px] min-[380px]:h-[22px] min-[420px]:w-6 min-[420px]:h-6'
     : 'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7',
+)
+
+// 图标随按钮同步收一档，避免 18px 按钮里 14px 图形几乎顶满、悬停底色贴边。
+const navIconSizeClass = computed(() =>
+  navDense.value ? 'w-3 h-3 min-[360px]:w-3.5 min-[360px]:h-3.5' : 'w-3.5 h-3.5',
 )
 
 const activeDownload = computed(
@@ -210,11 +215,7 @@ function openDownloadsMenu(event: MouseEvent): void {
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
     <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav
-      class="flex items-center shrink-0"
-      :class="navDense ? 'gap-0 min-[420px]:gap-px' : 'gap-0.5'"
-      :data-nav-dense="navDense ? 'true' : 'false'"
-    >
+    <nav class="flex items-center shrink-0" :class="navDense ? 'gap-0 min-[420px]:gap-px' : 'gap-0.5'">
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
@@ -222,7 +223,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :title="t('toolbar.back')"
         @click="goBack"
       >
-        <ArrowLeft class="w-3.5 h-3.5" />
+        <ArrowLeft :class="navIconSizeClass" />
       </button>
 
       <button
@@ -232,7 +233,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :title="t('toolbar.reload')"
         @click="reload"
       >
-        <RefreshCw class="w-3.5 h-3.5" />
+        <RefreshCw :class="navIconSizeClass" />
       </button>
 
       <button
@@ -242,7 +243,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :title="t('toolbar.home')"
         @click="goHome"
       >
-        <Home class="w-3.5 h-3.5" />
+        <Home :class="navIconSizeClass" />
       </button>
 
       <button
@@ -252,7 +253,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
       >
-        <Columns2 class="w-3.5 h-3.5" />
+        <Columns2 :class="navIconSizeClass" />
       </button>
 
       <button
@@ -264,7 +265,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
       >
-        <TarouDogIcon class="w-3.5 h-3.5" :stroke-width="1.85" />
+        <TarouDogIcon :class="navIconSizeClass" :stroke-width="1.85" />
       </button>
 
       <button
@@ -276,7 +277,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :aria-label="t('toolbar.userscriptsMenuLabel')"
         @click="openUserscriptsMenu"
       >
-        <FileCode2 class="w-3.5 h-3.5" />
+        <FileCode2 :class="navIconSizeClass" />
       </button>
 
       <button
@@ -288,7 +289,7 @@ function openDownloadsMenu(event: MouseEvent): void {
         :aria-label="t('toolbar.customExtensionsMenuLabel')"
         @click="openCustomExtensionsMenu"
       >
-        <Puzzle class="w-3.5 h-3.5" />
+        <Puzzle :class="navIconSizeClass" />
       </button>
     </nav>
 

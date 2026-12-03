@@ -317,15 +317,15 @@ describe('TopToolbar.vue', () => {
     const nav = wrapper.find('nav')
     const backBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`)
 
-    expect(nav.attributes('data-nav-dense')).toBe('false')
     expect(nav.classes()).toContain('gap-0.5')
+    expect(nav.classes()).not.toContain('gap-0')
     expect(backBtn.classes()).toContain('min-[420px]:w-7')
     expect(backBtn.classes()).toContain('min-[420px]:h-7')
+    expect(backBtn.find('svg').classes()).toContain('w-3.5')
 
     store.appSettings.customExtensionsToolbarButtonEnabled = true
     await wrapper.vm.$nextTick()
 
-    expect(nav.attributes('data-nav-dense')).toBe('true')
     expect(nav.classes()).toContain('gap-0')
     expect(nav.classes()).toContain('min-[420px]:gap-px')
     expect(nav.classes()).not.toContain('gap-0.5')
@@ -334,5 +334,7 @@ describe('TopToolbar.vue', () => {
     expect(backBtn.classes()).toContain('w-[18px]')
     expect(backBtn.classes()).toContain('min-[380px]:w-[22px]')
     expect(backBtn.classes()).toContain('min-[420px]:w-6')
+    expect(backBtn.find('svg').classes()).toContain('w-3')
+    expect(backBtn.find('svg').classes()).toContain('min-[360px]:w-3.5')
   })
 })
