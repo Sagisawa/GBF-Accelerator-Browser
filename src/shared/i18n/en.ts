@@ -380,6 +380,7 @@ export const en: TranslationSchema = {
       errInvalidDir: 'Selected folder is not a valid unpacked Chrome extension',
       errNotFound: 'Custom extension entry not found',
       errMasterDisabled: 'Developer mode is disabled; the operation was rejected',
+      errRiskNotAcknowledged: 'Risk acknowledgement missing; developer mode was not enabled. Re-confirm the warning in Settings',
       errViewUnavailable: 'This extension has no view available to open',
     },
     dataManagement: {

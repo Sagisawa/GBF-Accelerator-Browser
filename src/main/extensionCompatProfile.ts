@@ -69,6 +69,17 @@ export interface ExtensionCompatProfile {
     currentGameUrl: string,
     fallbackEntry?: GameEntryId,
   ): string | null
+  /**
+   * When the shim intercepts `chrome.scripting.executeScript`, decides whether calls the profile
+   * did not handle itself may fall through to the generic host executor. Generic extensions keep
+   * Chrome semantics; profiles that only exist to swallow the call (e.g. Tarou audio) opt out.
+   */
+  readonly allowGenericScriptingApi?: boolean
+  /**
+   * Size an action popup window to its own content the first time it opens (Chrome does this).
+   * Profiles with a fixed layout (Tarou panels) leave it off.
+   */
+  readonly autoSizePopup?: boolean
   handleScriptingExecuteScript?(
     details: { args?: unknown[] },
     options: { soundEnabled: boolean; playAudio: (audioUrl: string, volume?: number) => void },
@@ -82,6 +93,8 @@ export const GENERIC_EXTENSION_COMPAT_PROFILE: ExtensionCompatProfile = {
   fallbackSidePanelPath: null,
   defaultPopupPath: null,
   sidePanelMenuNamespace: 'extensionSidePanel',
+  allowGenericScriptingApi: true,
+  autoSizePopup: true,
   getPopupDockKey(popupKey: string, extensionId?: string): string {
     return extensionId && extensionId !== '__default__'
       ? `extPopup:${extensionId}:${popupKey}`
@@ -105,6 +118,9 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
     sidePanelMenuNamespace: 'tarouPanelMenu',
     reusePopupOnCreate: true,
     tabsQueryFallbackToGameTab: true,
+    // Tarou's executeScript calls are sound triggers only; never let them run inside the game page.
+    allowGenericScriptingApi: false,
+    autoSizePopup: false,
     resolveQuickViewPath(target: string, gameTabId: number): string | null {
       switch (target) {
         case 'WindowPanel':

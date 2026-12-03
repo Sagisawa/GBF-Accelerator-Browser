@@ -85,7 +85,8 @@ describe('CustomExtensionsCard.vue', () => {
       .find((b) => b.text().includes('我已知晓风险'))
     expect(confirmBtn).toBeDefined()
     await confirmBtn!.trigger('click')
-    expect(setMasterSpy).toHaveBeenCalledWith(true)
+    // Enabling must carry the risk acknowledgement all the way to the main process.
+    expect(setMasterSpy).toHaveBeenCalledWith(true, true)
   })
 
   it('renders extension badges, warnings, view buttons, and dispatches management actions when enabled', async () => {

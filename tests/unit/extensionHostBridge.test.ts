@@ -590,6 +590,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
         getURL: () => currentUrl,
         setWindowOpenHandler: vi.fn(),
         on: vi.fn(),
+        once: vi.fn(),
       },
     })
 

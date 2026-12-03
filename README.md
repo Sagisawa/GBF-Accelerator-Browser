@@ -137,7 +137,7 @@ flowchart TD
 
 ### 🧩 非破坏性 Tarou MV3 扩展宿主
 - **源目录零污染**：自动扫描本地 `Chrome-Extension-Tarou`（或用户手动选择 / 通过 `TAROU_EXTENSION_DIR` 指定），校验 `manifest_version: 3` 与 `background.js` 后生成隔离暂存目录，通过 Windows Junction 或 macOS Symlink 挂载 `assets/`；清理时调用 `cleanStagedDirectorySafely()` 先解绑符号链接，绝不删改源目录文件。
-- **完整 MV3 API 垫片与鉴权桥接**：通过绑定 `127.0.0.1:0` 且强制校验 24 字节随机 Token 的 WebSocket 桥接 `chrome.sidePanel`、`chrome.windows`、`chrome.tabs`、`chrome.contextMenus`、`chrome.scripting` 与只读 `chrome.debugger`（仅开启有内存上限的 `Network.enable`: `16MB/4MB/64KB`）。
+- **完整 MV3 API 垫片与鉴权桥接**：通过绑定 `127.0.0.1:0` 且强制校验 24 字节随机 Token 的 WebSocket 桥接 `chrome.sidePanel`、`chrome.windows`、`chrome.tabs`、`chrome.contextMenus`、`chrome.scripting`（脚本/样式注入与动态内容脚本注册均经宿主权限门禁）、`chrome.webNavigation`、`chrome.offscreen`、`chrome.runtime.onInstalled` 等 Electron 原生缺失的生命周期事件，以及只读 `chrome.debugger`（仅开启有内存上限的 `Network.enable`: `16MB/4MB/64KB`）。
 - **多形态扩展视图**：支持右侧边栏内嵌面板（延迟挂载避免与独立窗冲突）、独立可停靠战斗窗（`WindowPanel`）、Tarou 专属提示音独立静音控制，以及右下角桌面通知浮窗（`TarouNotificationOverlay`）。
 
 ### 🖥️ Windows & macOS 原生窗口合成与多开

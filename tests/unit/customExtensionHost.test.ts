@@ -144,7 +144,7 @@ describe('CustomExtensionHost', () => {
     expect(imported.item?.loaded).toBe(false)
     expect(loaded.size).toBe(0)
 
-    const enabledRes = await host.setMasterEnabled(true, 1)
+    const enabledRes = await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
     expect(enabledRes.ok).toBe(true)
     expect(enabledRes.status.masterEnabled).toBe(true)
     expect(enabledRes.status.extensions).toHaveLength(1)
@@ -155,6 +155,95 @@ describe('CustomExtensionHost', () => {
     expect(disabledRes.ok).toBe(true)
     expect(disabledRes.status.extensions[0].loaded).toBe(false)
     expect(loaded.size).toBe(0)
+  })
+
+  it('refuses to enable without a risk acknowledgement and records the acknowledgement when given', async () => {
+    const userDataDir = makeTempDir('gbf-custom-ext-ack-')
+    cleanupDirs.push(userDataDir)
+
+    const { session } = createFakeSession()
+    const bridge = await createStartedBridge(session)
+    const host = new CustomExtensionHost({ userDataDir, bridge })
+    cleanupHosts.push(host)
+    await host.init(session, 1)
+
+    const refused = await host.setMasterEnabled(true, 1)
+    expect(refused.ok).toBe(false)
+    expect(refused.status.masterEnabled).toBe(false)
+    expect(refused.error).toContain('风险确认')
+
+    const accepted = await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
+    expect(accepted.ok).toBe(true)
+    expect(accepted.status.masterEnabled).toBe(true)
+
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, 'custom-extensions-host.json'), 'utf8'),
+    ) as { masterEnabled: boolean; riskAcknowledgedAt?: number }
+    expect(persisted.masterEnabled).toBe(true)
+    expect(typeof persisted.riskAcknowledgedAt).toBe('number')
+  })
+
+  it('fails closed when a persisted config is enabled without an acknowledgement', async () => {
+    const userDataDir = makeTempDir('gbf-custom-ext-ack-legacy-')
+    cleanupDirs.push(userDataDir)
+    fs.writeFileSync(
+      path.join(userDataDir, 'custom-extensions-host.json'),
+      JSON.stringify({ masterEnabled: true, extensions: [] }),
+      'utf8',
+    )
+
+    const { session, loaded } = createFakeSession()
+    const bridge = await createStartedBridge(session)
+    const host = new CustomExtensionHost({ userDataDir, bridge })
+    cleanupHosts.push(host)
+
+    const status = await host.init(session, 1)
+    expect(status.masterEnabled).toBe(false)
+    expect(loaded.size).toBe(0)
+
+    // The corrected state is written back so the file stops claiming it is enabled.
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, 'custom-extensions-host.json'), 'utf8'),
+    ) as { masterEnabled: boolean }
+    expect(persisted.masterEnabled).toBe(false)
+  })
+
+  it('records the installed version so runtime.onInstalled fires only on install or update', async () => {
+    const userDataDir = makeTempDir('gbf-custom-ext-version-')
+    const sourceDir = makeTempDir('gbf-custom-ext-version-src-')
+    cleanupDirs.push(userDataDir, sourceDir)
+
+    const manifest = {
+      manifest_version: 3,
+      name: 'Versioned Ext',
+      version: '1.0.0',
+      permissions: ['storage'],
+    }
+    writeUnpackedExt(sourceDir, manifest)
+
+    const { session } = createFakeSession()
+    const bridge = await createStartedBridge(session)
+    const host = new CustomExtensionHost({ userDataDir, bridge })
+    cleanupHosts.push(host)
+    await host.init(session, 1)
+
+    const imported = await host.importDirectory(sourceDir, 1)
+    expect(imported.ok).toBe(true)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
+
+    const readVersion = (): string | undefined => {
+      const cfg = JSON.parse(
+        fs.readFileSync(path.join(userDataDir, 'custom-extensions-host.json'), 'utf8'),
+      ) as { extensions: Array<{ lastInstalledVersion?: string }> }
+      return cfg.extensions[0]?.lastInstalledVersion
+    }
+    expect(readVersion()).toBe('1.0.0')
+
+    // A version bump must be recorded so the next load reports `update`, not `install`.
+    writeUnpackedExt(sourceDir, { ...manifest, version: '1.1.0' })
+    const reloaded = await host.reloadExtension(imported.item!.id, 1)
+    expect(reloaded.ok).toBe(true)
+    expect(readVersion()).toBe('1.1.0')
   })
 
   it('reports unavailable views instead of returning ok:true', async () => {
@@ -178,7 +267,7 @@ describe('CustomExtensionHost', () => {
     const host = new CustomExtensionHost({ userDataDir, bridge })
     cleanupHosts.push(host)
     await host.init(session, 1)
-    await host.setMasterEnabled(true, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
     const imported = await host.importDirectory(sourceDir, 1)
     expect(imported.ok).toBe(true)
     const id = imported.item!.id
@@ -222,7 +311,7 @@ describe('CustomExtensionHost', () => {
     const host = new CustomExtensionHost({ userDataDir, bridge })
     cleanupHosts.push(host)
     await host.init(session, 1)
-    await host.setMasterEnabled(true, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
 
     const imported = await host.importDirectory(sourceDir, 1)
     expect(imported.ok).toBe(false)
@@ -266,7 +355,7 @@ describe('CustomExtensionHost', () => {
     const host = new CustomExtensionHost({ userDataDir, bridge, registry })
     cleanupHosts.push(host)
     await host.init(session, 1)
-    await host.setMasterEnabled(true, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
 
     const loaded = await registry.loadExtension({
       slotId: 'custom:aaaaaaaaaaaaaaaa',
@@ -275,7 +364,7 @@ describe('CustomExtensionHost', () => {
       initialGameTabId: 1,
       allowMv2: true,
       primary: false,
-      interceptScriptingExecuteScript: false,
+      interceptScriptingApi: false,
     })
     const extensionId = loaded.record!.extensionId
 
@@ -373,7 +462,7 @@ describe('CustomExtensionHost', () => {
     })
     cleanupHosts.push(host)
     await host.init(session, 1)
-    await host.setMasterEnabled(true, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
 
     const conflict = await host.importDirectory(tarouDir, 1)
     expect(conflict.ok).toBe(false)
@@ -421,7 +510,7 @@ describe('CustomExtensionHost', () => {
     const host = new CustomExtensionHost({ userDataDir, bridge })
     cleanupHosts.push(host)
     await host.init(session, 1)
-    await host.setMasterEnabled(true, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
 
     const imported = await host.importDirectory(extDir, 1)
     expect(imported.ok).toBe(true)
@@ -449,6 +538,10 @@ describe('CustomExtensionHost', () => {
     expect((stagedManifest.background as { scripts?: string[] }).scripts?.[0]).toBe(
       'electron_shim.js',
     )
+    // Custom extensions route chrome.scripting.executeScript through the host executor.
+    expect(
+      fs.readFileSync(path.join(stagedDir, 'electron_shim.js'), 'utf8'),
+    ).toContain('INTERCEPT_SCRIPTING_API = true')
 
     const sourceManifest = JSON.parse(
       fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'),

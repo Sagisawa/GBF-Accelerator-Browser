@@ -32,6 +32,7 @@ import {
   type ExtensionContextMenuItem,
 } from './extensionCompatProfile'
 import { isAllowedPopupUrl } from './gbfDomains'
+import { normalizeExtensionRelPath } from './extensionStaging'
 import type { WindowDockManager } from './windowDockManager'
 import {
   buildWsHandshakeResponse,
@@ -57,6 +58,16 @@ export interface ExtensionRegistration {
   compatProfile?: ExtensionCompatProfile | null
   audioEnabled?: boolean
   wakeWorker?: (() => Promise<void>) | null
+  /** Manifest `permissions` (non-URL), used for the generic `chrome.scripting` access gate. */
+  permissions?: string[]
+  /** Manifest `host_permissions` plus MV2 URL patterns, used for the same gate. */
+  hostPermissions?: string[]
+  /**
+   * `chrome.runtime.onInstalled` to dispatch once the service worker connects.
+   * Electron never fires the native event, so the host replays it from persisted state.
+   */
+  onInstalledReason?: 'install' | 'update' | null
+  previousVersion?: string | null
 }
 
 export interface BridgeHostAdapter {
@@ -114,6 +125,18 @@ interface BridgeExtensionState {
   compatProfile: ExtensionCompatProfile
   isPrimary?: boolean
   menuItems: Map<string, ExtensionContextMenuItem>
+  permissions: string[]
+  hostPermissions: string[]
+  /** Tab IDs the user invoked this extension on (`activeTab` semantics). */
+  scriptingActiveTabGrants: Set<number>
+  /** Stable per-extension isolated world ID for `chrome.scripting.executeScript`. */
+  scriptingWorldId: number | null
+  /** Injected stylesheets keyed by CSS text; each entry remembers its tab so removal is exact. */
+  insertedCssKeys: Map<string, InsertedCssEntry[]>
+  /** Pending `chrome.runtime.onInstalled` payload, delivered once a client is reachable. */
+  pendingOnInstalled: { reason: 'install' | 'update'; previousVersion?: string } | null
+  /** Hidden window backing `chrome.offscreen`, at most one per extension like Chrome. */
+  offscreenWindow: BrowserWindow | null
   wsClients: Set<Socket>
   swClients: Set<Socket>
   swWaiters: Set<(ok: boolean) => void>
@@ -126,6 +149,42 @@ const MAX_WS_FRAME_BYTES = DEFAULT_MAX_WS_FRAME_BYTES
 const MAX_WS_BUFFER_BYTES = DEFAULT_MAX_WS_BUFFER_BYTES
 const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
 const MAX_NOTIFICATION_ICON_CACHE = 64
+const MAX_SCRIPTING_SOURCE_BYTES = 4 * 1024 * 1024
+const MIN_POPUP_AUTOSIZE_WIDTH = 320
+const MAX_POPUP_AUTOSIZE_WIDTH = 900
+const MIN_POPUP_AUTOSIZE_HEIGHT = 240
+const MAX_POPUP_AUTOSIZE_HEIGHT = 900
+const MAX_INSERTED_CSS_PER_EXTENSION = 64
+
+/** `chrome.scripting` target descriptor (top frame only). */
+interface ScriptingTargetPayload {
+  tabId?: number
+  frameIds?: number[]
+  allFrames?: boolean
+}
+
+/** Normalized `chrome.scripting.executeScript` injection as it arrives over the bridge. */
+interface ScriptingInjectionPayload {
+  target?: ScriptingTargetPayload
+  world?: string
+  funcSource?: string
+  args?: unknown[]
+  files?: string[]
+}
+
+/** Normalized `chrome.scripting.insertCSS` / `removeCSS` payload. */
+interface ScriptingCssPayload {
+  target?: ScriptingTargetPayload
+  css?: string
+  files?: string[]
+  origin?: string
+}
+
+/** One Electron stylesheet handle, tied to the tab it was inserted into. */
+interface InsertedCssEntry {
+  tabId: number
+  key: string
+}
 
 function inferImageMimeFromPathOrUrl(raw: string): string {
   const clean = raw.split(/[?#]/)[0].toLowerCase()
@@ -150,6 +209,79 @@ function readImageFileAsDataUrl(filePath: string): string | undefined {
     return `data:${mime};base64,${buf.toString('base64')}`
   } catch {
     return undefined
+  }
+}
+
+function parseMatchPattern(pattern: string): { scheme: string; host: string; path: string } | null {
+  const match = /^(\*|[a-z][a-z0-9+.-]*):\/\/([^/]*)(\/.*)$/i.exec(pattern.trim())
+  if (!match) return null
+  return { scheme: match[1].toLowerCase(), host: match[2].toLowerCase(), path: match[3] }
+}
+
+/** Whether a declared match pattern is at least as broad as a requested one. */
+function patternCoversPattern(declared: string, requested: string): boolean {
+  if (declared === requested) return true
+  const d = parseMatchPattern(declared)
+  const r = parseMatchPattern(requested)
+  if (!d || !r) return false
+  if (d.scheme !== '*' && d.scheme !== r.scheme) return false
+  if (r.scheme === '*' && d.scheme !== '*') return false
+  if (d.host !== '*') {
+    if (r.host === '*') return false
+    if (d.host.startsWith('*.')) {
+      const base = d.host.slice(2)
+      const requestedBase = r.host.startsWith('*.') ? r.host.slice(2) : r.host
+      if (requestedBase !== base && !requestedBase.endsWith(`.${base}`)) return false
+    } else if (d.host !== r.host) {
+      return false
+    }
+  }
+  if (d.path === '/*') return true
+  if (r.path === '/*') return false
+  if (d.path.endsWith('*')) return r.path.startsWith(d.path.slice(0, -1))
+  return d.path === r.path
+}
+
+function buildFrameDetails(url: string): Record<string, unknown> {
+  return {
+    errorOccurred: false,
+    frameId: 0,
+    parentFrameId: -1,
+    frameType: 'outermost_frame',
+    documentId: '',
+    documentLifecycle: 'active',
+    url,
+    processId: 0,
+  }
+}
+
+function stripUrlFragment(url: string): string {
+  const index = url.indexOf('#')
+  return index === -1 ? url : url.slice(0, index)
+}
+
+/**
+ * Electron changed `did-start-navigation` from positional arguments to a single details object.
+ * Normalize both shapes so the host works across versions.
+ */
+function normalizeStartNavigation(
+  first: unknown,
+  legacyUrl?: string,
+  legacyInPlace?: boolean,
+  legacyMainFrame?: boolean,
+): { url: string; isSameDocument: boolean; isMainFrame: boolean } {
+  if (first && typeof first === 'object' && typeof (first as { url?: unknown }).url === 'string') {
+    const detail = first as { url: string; isSameDocument?: boolean; isMainFrame?: boolean }
+    return {
+      url: detail.url,
+      isSameDocument: Boolean(detail.isSameDocument),
+      isMainFrame: detail.isMainFrame !== false,
+    }
+  }
+  return {
+    url: typeof legacyUrl === 'string' ? legacyUrl : '',
+    isSameDocument: Boolean(legacyInPlace),
+    isMainFrame: legacyMainFrame !== false,
   }
 }
 
@@ -225,6 +357,13 @@ function createEmptyExtensionState(
     audioEnabled,
     compatProfile,
     menuItems: new Map<string, ExtensionContextMenuItem>(),
+    permissions: [],
+    hostPermissions: [],
+    scriptingActiveTabGrants: new Set<number>(),
+    scriptingWorldId: null,
+    insertedCssKeys: new Map<string, InsertedCssEntry[]>(),
+    pendingOnInstalled: null,
+    offscreenWindow: null,
     wsClients: new Set<Socket>(),
     swClients: new Set<Socket>(),
     swWaiters: new Set<(ok: boolean) => void>(),
@@ -247,6 +386,8 @@ export class ExtensionHostBridge {
   private socketExtensions = new WeakMap<Socket, string>()
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
+  /** Last committed main-frame URL per WebContents, used to classify in-page navigations. */
+  private lastMainFrameUrl = new WeakMap<WebContents, string>()
   private cdpNetworkEnabledWebContents = new WeakSet<WebContents>()
   private debuggerAttachedExtensions = new WeakMap<WebContents, Set<string>>()
   private dockManager: WindowDockManager | null = null
@@ -315,6 +456,16 @@ export class ExtensionHostBridge {
     state.dynamicSidePanelPath = reg.sidePanelPath ?? null
     state.optionsPath = reg.optionsPath ?? null
     state.badgeIconDataUrl = undefined
+    if (reg.permissions !== undefined) {
+      state.permissions = reg.permissions.filter((p): p is string => typeof p === 'string' && !!p.trim())
+    }
+    if (reg.hostPermissions !== undefined) {
+      state.hostPermissions = Array.from(
+        new Set(
+          reg.hostPermissions.filter((p): p is string => typeof p === 'string' && !!p.trim()),
+        ),
+      )
+    }
     if (reg.compatProfile !== undefined) {
       state.compatProfile = reg.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE
     }
@@ -324,6 +475,13 @@ export class ExtensionHostBridge {
     if (reg.wakeWorker !== undefined) {
       state.wakeWorkerFn = reg.wakeWorker
     }
+    state.pendingOnInstalled =
+      reg.onInstalledReason === 'install' || reg.onInstalledReason === 'update'
+        ? {
+            reason: reg.onInstalledReason,
+            ...(reg.previousVersion ? { previousVersion: reg.previousVersion } : {}),
+          }
+        : null
 
     if (!existing) {
       this.extensions.set(reg.extensionId, state)
@@ -343,6 +501,27 @@ export class ExtensionHostBridge {
     if (state.menuItems.size > 0) {
       this.emitContextMenuItemsChanged(state)
     }
+    // The service worker may already be connected (re-registration); deliver immediately.
+    this.flushPendingOnInstalled(state)
+  }
+
+  /**
+   * Replays `chrome.runtime.onInstalled`, which Electron declares but never dispatches.
+   * Held until a client of this extension can receive it, so a slow worker start still gets it.
+   */
+  private flushPendingOnInstalled(state: BridgeExtensionState): void {
+    const pending = state.pendingOnInstalled
+    if (!pending) return
+    const hasClient = this.hasActiveSwInSet(state.swClients) || state.wsClients.size > 0
+    if (!hasClient) return
+    state.pendingOnInstalled = null
+    this.sendToExtensionWorkerOrBroadcast(state, {
+      type: 'runtime.onInstalled',
+      details: {
+        reason: pending.reason,
+        ...(pending.previousVersion ? { previousVersion: pending.previousVersion } : {}),
+      },
+    })
   }
 
   unregisterExtension(extensionId: string): void {
@@ -356,6 +535,14 @@ export class ExtensionHostBridge {
     state.wsClients.clear()
     state.menuItems.clear()
     state.notificationIconCache.clear()
+    state.scriptingActiveTabGrants.clear()
+    state.scriptingWorldId = null
+    if (state.offscreenWindow && !state.offscreenWindow.isDestroyed()) {
+      state.offscreenWindow.destroy()
+    }
+    state.offscreenWindow = null
+    this.releaseInsertedCssForGameTab(state)
+    state.insertedCssKeys.clear()
     this.extensions.delete(extensionId)
 
     for (const [winId, entry] of Array.from(this.popupWindows.entries())) {
@@ -423,6 +610,315 @@ export class ExtensionHostBridge {
       extState.extensionId === '__default__' || extState.extensionId === this.primaryExtensionId
     if (!isPrimarySlot) return false
     return entry.extensionId === '__default__' || entry.extensionId === this.primaryExtensionId
+  }
+
+  /**
+   * Records that the user invoked `state` while the game tab `tabId` was active.
+   * Mirrors Chrome's `activeTab` grant: it is per tab, and is dropped on cross-document navigation.
+   */
+  private grantScriptingActiveTabAccess(state: BridgeExtensionState, tabId: number): void {
+    if (!state.permissions.includes('activeTab')) return
+    if (!Number.isInteger(tabId) || tabId <= 0) return
+    state.scriptingActiveTabGrants.add(tabId)
+  }
+
+  private revokeScriptingActiveTabGrants(): void {
+    for (const state of this.extensions.values()) {
+      state.scriptingActiveTabGrants.clear()
+    }
+  }
+
+  /**
+   * Generic `chrome.scripting` access gate: `<all_urls>`, a matching `host_permissions` pattern, or
+   * `activeTab` plus a user invocation on that tab. Nothing else may touch a page.
+   */
+  private hasScriptingAccess(
+    state: BridgeExtensionState,
+    tabId: number,
+    targetUrl: string,
+  ): boolean {
+    if (state.permissions.includes('<all_urls>') || state.hostPermissions.includes('<all_urls>')) {
+      return true
+    }
+    if (targetUrl && state.hostPermissions.some((pattern) => matchesChromeUrlPattern(targetUrl, pattern))) {
+      return true
+    }
+    return state.permissions.includes('activeTab') && state.scriptingActiveTabGrants.has(tabId)
+  }
+
+  /**
+   * Persistent content-script registrations must stay inside the manifest's declared hosts.
+   * `activeTab` is deliberately excluded: it is a one-shot grant, not a standing permission.
+   */
+  private isMatchPatternDeclared(state: BridgeExtensionState, requested: string): boolean {
+    if (state.permissions.includes('<all_urls>') || state.hostPermissions.includes('<all_urls>')) {
+      return true
+    }
+    return state.hostPermissions.some((declared) => patternCoversPattern(declared, requested))
+  }
+
+  private getExtensionWorldId(state: BridgeExtensionState): number {
+    if (state.scriptingWorldId !== null) return state.scriptingWorldId
+    const taken = new Set<number>()
+    for (const other of this.extensions.values()) {
+      if (other.scriptingWorldId !== null) taken.add(other.scriptingWorldId)
+    }
+    // 1..998 only: 0 is the page's main world and 999 belongs to Electron's contextIsolation.
+    for (let id = 1; id < 999; id += 1) {
+      if (!taken.has(id)) {
+        state.scriptingWorldId = id
+        return id
+      }
+    }
+    throw new Error('No isolated world ID available for extension scripting')
+  }
+
+  private resolveExtensionTab(
+    state: BridgeExtensionState,
+    tabId: number | undefined,
+  ): { wc: WebContents; tabId: number; isExtensionPage: boolean } {
+    const gameTab = this.adapter.getGameTabInfo()
+    const requested = typeof tabId === 'number' && Number.isFinite(tabId) ? tabId : gameTab.id
+    if (requested === gameTab.id) {
+      const wc = this.adapter.getGameWebContents()
+      if (!wc || wc.isDestroyed()) throw new Error(`No tab with id: ${requested}`)
+      return { wc, tabId: requested, isExtensionPage: false }
+    }
+    for (const entry of this.popupWindows.values()) {
+      if (entry.win.isDestroyed()) continue
+      if (entry.win.webContents.id !== requested) continue
+      if (!this.canAccessPopupEntry(entry, state)) break
+      return { wc: entry.win.webContents, tabId: requested, isExtensionPage: true }
+    }
+    throw new Error(`No tab with id: ${requested}`)
+  }
+
+  /** Builds the page-side source for one `chrome.scripting.executeScript` call. */
+  private buildScriptingSource(
+    state: BridgeExtensionState,
+    injection: ScriptingInjectionPayload,
+  ): string {
+    const files = Array.isArray(injection.files)
+      ? injection.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
+      : []
+    const funcSource =
+      typeof injection.funcSource === 'string' && injection.funcSource.trim() ? injection.funcSource : null
+    if (funcSource && files.length > 0) {
+      throw new Error('Cannot specify both "files" and "func"')
+    }
+    if (!funcSource && files.length === 0) {
+      throw new Error('Either "files" or "func" must be specified')
+    }
+
+    const chunks: string[] = []
+    let totalBytes = 0
+    for (const rawFile of files) {
+      const code = this.readExtensionAssetFile(state, rawFile)
+      totalBytes += Buffer.byteLength(code, 'utf8')
+      if (totalBytes > MAX_SCRIPTING_SOURCE_BYTES) {
+        throw new Error('Script source exceeds the size limit')
+      }
+      chunks.push(code)
+    }
+    if (funcSource) {
+      const argsJson = JSON.stringify(Array.isArray(injection.args) ? injection.args : [])
+      chunks.push(
+        [
+          '(async () => {',
+          `  const __hostExtArgs = ${argsJson};`,
+          `  const __hostExtFn = (${funcSource});`,
+          '  return await __hostExtFn.apply(undefined, __hostExtArgs);',
+          '})()',
+        ].join('\n'),
+      )
+    }
+    return chunks.join('\n;\n')
+  }
+
+  /** Reads one extension-relative text asset (script or stylesheet) from the staged directory. */
+  private readExtensionAssetFile(state: BridgeExtensionState, rawFile: string): string {
+    const rel = normalizeExtensionRelPath(rawFile)
+    const baseDir = state.extDir
+    if (!rel || !baseDir) throw new Error(`Invalid script file: ${String(rawFile)}`)
+    const abs = path.resolve(baseDir, rel)
+    const relCheck = path.relative(baseDir, abs)
+    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+      throw new Error(`Invalid script file: ${String(rawFile)}`)
+    }
+    try {
+      return fs.readFileSync(abs, 'utf8')
+    } catch {
+      throw new Error(`Failed to read extension file: ${rel}`)
+    }
+  }
+
+  /**
+   * Resolves a `chrome.scripting` target and enforces the shared access gate.
+   * Used by both script and stylesheet injection so there is exactly one way in.
+   */
+  private resolveGatedScriptingTarget(
+    state: BridgeExtensionState,
+    target: ScriptingTargetPayload | undefined,
+  ): { wc: WebContents; tabId: number } {
+    const descriptor = target ?? {}
+    const frameIds = Array.isArray(descriptor.frameIds) ? descriptor.frameIds : []
+    if (descriptor.allFrames === true || frameIds.some((id) => id !== 0)) {
+      throw new Error('allFrames/frameIds injection is not supported by this host')
+    }
+    const resolved = this.resolveExtensionTab(state, descriptor.tabId)
+    if (!resolved.isExtensionPage) {
+      const url = resolved.wc.getURL()
+      if (!this.hasScriptingAccess(state, resolved.tabId, url)) {
+        throw new Error(
+          `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.`,
+        )
+      }
+    }
+    return { wc: resolved.wc, tabId: resolved.tabId }
+  }
+
+  /**
+   * Generic `chrome.scripting.executeScript` executor. Extensions never get raw access to the game
+   * page: every call is resolved, permission-checked, and run through the host.
+   */
+  private async executeScriptingInjection(
+    state: BridgeExtensionState,
+    injection: ScriptingInjectionPayload,
+  ): Promise<Array<Record<string, unknown>>> {
+    const { wc } = this.resolveGatedScriptingTarget(state, injection.target)
+    const code = this.buildScriptingSource(state, injection)
+    const useMainWorld = injection.world === 'MAIN'
+    let value: unknown
+    try {
+      value = useMainWorld
+        ? await wc.executeJavaScript(code, false)
+        : await wc.executeJavaScriptInIsolatedWorld(this.getExtensionWorldId(state), [{ code }])
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : String(err))
+    }
+    if (value === undefined) return [{ frameId: 0 }]
+    try {
+      JSON.stringify(value)
+    } catch {
+      throw new Error('The result of the script execution is not JSON-serializable')
+    }
+    return [{ frameId: 0, result: value }]
+  }
+
+  private readScriptingCssSource(
+    state: BridgeExtensionState,
+    payload: ScriptingCssPayload,
+  ): string {
+    const files = Array.isArray(payload.files)
+      ? payload.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
+      : []
+    const css = typeof payload.css === 'string' ? payload.css : ''
+    if (css && files.length > 0) {
+      throw new Error('Cannot specify both "files" and "css"')
+    }
+    if (!css && files.length === 0) {
+      throw new Error('Either "files" or "css" must be specified')
+    }
+    const parts = files.map((file) => this.readExtensionAssetFile(state, file))
+    if (css) parts.push(css)
+    const joined = parts.join('\n')
+    if (Buffer.byteLength(joined, 'utf8') > MAX_SCRIPTING_SOURCE_BYTES) {
+      throw new Error('CSS source exceeds the size limit')
+    }
+    return joined
+  }
+
+  /** Generic `chrome.scripting.insertCSS`, gated exactly like `executeScript`. */
+  private async executeScriptingInsertCss(
+    state: BridgeExtensionState,
+    payload: ScriptingCssPayload,
+  ): Promise<void> {
+    const { wc, tabId } = this.resolveGatedScriptingTarget(state, payload.target)
+    const css = this.readScriptingCssSource(state, payload)
+    let total = 0
+    for (const entries of state.insertedCssKeys.values()) total += entries.length
+    if (total >= MAX_INSERTED_CSS_PER_EXTENSION) {
+      throw new Error('Too many injected stylesheets for this extension')
+    }
+    const key = await wc.insertCSS(css, {
+      cssOrigin: payload.origin === 'user' ? 'user' : 'author',
+    })
+    const existing = state.insertedCssKeys.get(css) ?? []
+    state.insertedCssKeys.set(css, [...existing, { tabId, key }])
+  }
+
+  /** Generic `chrome.scripting.removeCSS`, matched by CSS text like Chrome does. */
+  private async executeScriptingRemoveCss(
+    state: BridgeExtensionState,
+    payload: ScriptingCssPayload,
+  ): Promise<void> {
+    const { wc, tabId } = this.resolveGatedScriptingTarget(state, payload.target)
+    const css = this.readScriptingCssSource(state, payload)
+    const entries = state.insertedCssKeys.get(css)
+    if (!entries || entries.length === 0) return
+    const remaining = entries.filter((entry) => entry.tabId !== tabId)
+    if (remaining.length > 0) {
+      state.insertedCssKeys.set(css, remaining)
+    } else {
+      state.insertedCssKeys.delete(css)
+    }
+    for (const entry of entries) {
+      if (entry.tabId !== tabId) continue
+      try {
+        await wc.removeInsertedCSS(entry.key)
+      } catch {
+        // The target window may have gone away; nothing left to clean up.
+      }
+    }
+  }
+
+  /**
+   * Best-effort removal of every stylesheet this extension injected into the game tab.
+   * Chrome drops injected CSS when an extension unloads; leaving styles on the game page after the
+   * user disables an extension would be exactly the kind of residue we must not leave behind.
+   */
+  private releaseInsertedCssForGameTab(state: BridgeExtensionState): void {
+    if (state.insertedCssKeys.size === 0) return
+    const gameTabId = this.adapter.getGameTabInfo().id
+    const wc = this.adapter.getGameWebContents()
+    for (const [css, entries] of Array.from(state.insertedCssKeys.entries())) {
+      const remaining = entries.filter((entry) => entry.tabId !== gameTabId)
+      for (const entry of entries) {
+        if (entry.tabId !== gameTabId) continue
+        if (!wc || wc.isDestroyed()) continue
+        void wc.removeInsertedCSS(entry.key).catch(() => {})
+      }
+      if (remaining.length > 0) {
+        state.insertedCssKeys.set(css, remaining)
+      } else {
+        state.insertedCssKeys.delete(css)
+      }
+    }
+  }
+
+  /** Shrinks (or grows) a popup to the rendered content size, clamped to a sane range. */
+  private async autoSizePopupWindow(win: BrowserWindow): Promise<void> {
+    if (win.isDestroyed()) return
+    try {
+      const size = (await win.webContents.executeJavaScript(
+        // `documentElement.scrollWidth` floors at the viewport width, so measure the body instead:
+        // an explicitly sized popup body reports its own width, which is what we want to honour.
+        '(() => { const b = document.body; if (!b) return null; const rect = b.getBoundingClientRect(); return { w: Math.ceil(Math.max(rect.width, b.scrollWidth)), h: Math.ceil(Math.max(rect.height, b.scrollHeight)) }; })()',
+        false,
+      )) as { w?: number; h?: number } | null
+      if (!size || win.isDestroyed()) return
+      const width = Math.min(
+        MAX_POPUP_AUTOSIZE_WIDTH,
+        Math.max(MIN_POPUP_AUTOSIZE_WIDTH, Math.round(Number(size.w) || 0)),
+      )
+      const height = Math.min(
+        MAX_POPUP_AUTOSIZE_HEIGHT,
+        Math.max(MIN_POPUP_AUTOSIZE_HEIGHT, Math.round(Number(size.h) || 0)),
+      )
+      win.setContentSize(width, height)
+    } catch {
+      // Measurement is best-effort: keep the default bounds when the page cannot be read.
+    }
   }
 
   private describeWindowState(
@@ -954,6 +1450,38 @@ export class ExtensionHostBridge {
     this.emitContextMenuItemsChanged(state)
   }
 
+  /**
+   * `chrome.webNavigation` has no Electron equivalent, so navigation events are derived from
+   * webContents lifecycle events. Filters are applied in the shim, so every extension that
+   * declared the permission receives the raw event and decides for itself.
+   * Only the game tab is observed: extension popup windows are separate windows here, not tabs,
+   * and sub-frame navigation is not tracked.
+   */
+  private emitWebNavigationEvent(type: string, url: string, extra?: Record<string, unknown>): void {
+    const payload = {
+      type,
+      details: {
+        tabId: this.adapter.getGameTabInfo().id,
+        frameId: 0,
+        parentFrameId: -1,
+        frameType: 'outermost_frame',
+        url,
+        timeStamp: Date.now(),
+        transitionType: 'link',
+        transitionQualifiers: [],
+        ...extra,
+      },
+    }
+    for (const state of this.extensions.values()) {
+      // Chrome only delivers these events to extensions that declared the permission.
+      if (!state.permissions.includes('webNavigation')) continue
+      this.sendToExtensionWorkerOrBroadcast(state, payload)
+    }
+    if (this.extensions.size === 0) {
+      this.sendToBackgroundWorkerOrBroadcast(payload)
+    }
+  }
+
   attachToGameWebContents(wc: WebContents): void {
     if (wc.isDestroyed() || this.wiredGameWebContents.has(wc)) return
     this.wiredGameWebContents.add(wc)
@@ -1030,8 +1558,51 @@ export class ExtensionHostBridge {
       this.sendToBackgroundWorkerOrBroadcast(payload())
     }
 
-    wc.on('did-navigate', (_e, url) => emitTabUpdated(url))
-    wc.on('did-navigate-in-page', (_e, url) => emitTabUpdated(url))
+    // Chrome revokes `activeTab` on cross-document navigation; mirror that so a grant obtained on
+    // one page never silently carries over to the next document.
+    wc.on('did-navigate', (_e, url) => {
+      this.revokeScriptingActiveTabGrants()
+      this.lastMainFrameUrl.set(wc, url)
+      this.emitWebNavigationEvent('webNavigation.onCommitted', url)
+      emitTabUpdated(url)
+    })
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      emitTabUpdated(url)
+      if (isMainFrame === false) return
+      const previous = this.lastMainFrameUrl.get(wc) ?? ''
+      this.lastMainFrameUrl.set(wc, url)
+      // Same document: only the fragment changed -> reference fragment, otherwise history state.
+      const fragmentOnly = stripUrlFragment(previous) === stripUrlFragment(url)
+      this.emitWebNavigationEvent(
+        fragmentOnly
+          ? 'webNavigation.onReferenceFragmentUpdated'
+          : 'webNavigation.onHistoryStateUpdated',
+        url,
+      )
+    })
+
+    wc.on('did-start-navigation', (first: unknown, legacyUrl?: string, legacyInPlace?: boolean, legacyMainFrame?: boolean) => {
+      const detail = normalizeStartNavigation(first, legacyUrl, legacyInPlace, legacyMainFrame)
+      if (!detail.isMainFrame || detail.isSameDocument || !detail.url) return
+      this.emitWebNavigationEvent('webNavigation.onBeforeNavigate', detail.url)
+    })
+    wc.on('dom-ready', () => {
+      const url = wc.getURL()
+      if (url) this.emitWebNavigationEvent('webNavigation.onDOMContentLoaded', url)
+    })
+    wc.on('did-finish-load', () => {
+      const url = wc.getURL()
+      if (url) this.emitWebNavigationEvent('webNavigation.onCompleted', url)
+    })
+    wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // -3 is ERR_ABORTED (a superseded navigation), which Chrome does not surface either.
+      if (isMainFrame === false || errorCode === -3) return
+      this.emitWebNavigationEvent(
+        'webNavigation.onErrorOccurred',
+        validatedURL || wc.getURL(),
+        { error: errorDescription },
+      )
+    })
   }
 
   private getExtensionBadgeIconDataUrl(state: BridgeExtensionState): string | undefined {
@@ -1279,6 +1850,8 @@ export class ExtensionHostBridge {
   dispatchActionClicked(extensionId?: string): void {
     const state = this.resolveExtensionState({ extensionId })
     const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
+    // A user-invoked action grants `activeTab` for the game tab, matching Chrome semantics.
+    this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
     if (state.actionPopupPath) {
       if (extensionId === undefined) {
         this.openExtensionPopup(state.actionPopupPath)
@@ -1305,8 +1878,20 @@ export class ExtensionHostBridge {
     })
   }
 
-  openExtensionPopup(pathAndQuery: string, extensionId?: string): { id: number; url: string } {
+  /**
+   * Opens an extension page in a popup window.
+   * `userGesture` marks host-UI entry points (toolbar button, "open popup") so the extension gets
+   * `activeTab` access to the game tab, exactly like clicking its toolbar icon in Chrome.
+   */
+  openExtensionPopup(
+    pathAndQuery: string,
+    extensionId?: string,
+    options?: { userGesture?: boolean },
+  ): { id: number; url: string } {
     const state = this.resolveExtensionState({ extensionId })
+    if (options?.userGesture === true) {
+      this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
+    }
     const created = this.createOrFocusPopupWindow({ url: pathAndQuery }, state)
     return { id: created.id, url: created.url }
   }
@@ -1490,6 +2075,7 @@ export class ExtensionHostBridge {
         waiter(true)
       }
       this.swWaiters.clear()
+      this.flushPendingOnInstalled(extState)
     }
     let buf: Buffer = Buffer.alloc(0)
 
@@ -1582,6 +2168,15 @@ export class ExtensionHostBridge {
             contextType: 'SIDE_PANEL',
             contextId,
             documentUrl: side.url,
+            documentOrigin: extState.extOrigin,
+            tabId: -1,
+          })
+        }
+        if (extState.offscreenWindow && !extState.offscreenWindow.isDestroyed()) {
+          contexts.push({
+            contextType: 'OFFSCREEN_DOCUMENT',
+            contextId: `${extState.extensionId}-offscreen`,
+            documentUrl: extState.offscreenWindow.webContents.getURL() || extState.extBaseUrl,
             documentOrigin: extState.extOrigin,
             tabId: -1,
           })
@@ -2240,12 +2835,111 @@ export class ExtensionHostBridge {
       }
 
       case 'scripting.executeScript': {
-        const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { args?: unknown[] }
-        extState.compatProfile.handleScriptingExecuteScript?.(details, {
-          soundEnabled: extState.audioEnabled,
-          playAudio: (audioUrl, volume) => this.adapter.playAudioInExtension(audioUrl, volume),
+        const injection = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as ScriptingInjectionPayload
+        const handled = extState.compatProfile.handleScriptingExecuteScript?.(
+          { args: injection.args },
+          {
+            soundEnabled: extState.audioEnabled,
+            playAudio: (audioUrl, volume) => this.adapter.playAudioInExtension(audioUrl, volume),
+          },
+        )
+        if (handled) return []
+        if (extState.compatProfile.allowGenericScriptingApi !== true) return []
+        return this.executeScriptingInjection(extState, injection)
+      }
+
+      case 'offscreen.createDocument': {
+        const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { url?: string }
+        const rawUrl = typeof opts.url === 'string' ? opts.url.trim() : ''
+        // Offscreen documents must be extension-relative; a scheme would escape the package.
+        if (!rawUrl || /^[a-z][a-z0-9+.-]*:/i.test(rawUrl)) {
+          throw new Error('Invalid offscreen document url')
+        }
+        const rel = normalizeExtensionRelPath(rawUrl)
+        if (!rel) throw new Error('Invalid offscreen document url')
+        if (extState.offscreenWindow && !extState.offscreenWindow.isDestroyed()) {
+          throw new Error('Only a single offscreen document may be created')
+        }
+        const offscreen = new BrowserWindow({
+          show: false,
+          width: 480,
+          height: 320,
+          webPreferences: {
+            session: this.adapter.getGameSession(),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
         })
-        return []
+        offscreen.on('closed', () => {
+          if (extState.offscreenWindow === offscreen) {
+            extState.offscreenWindow = null
+          }
+        })
+        extState.offscreenWindow = offscreen
+        void offscreen.loadURL(`${extState.extBaseUrl}${rel}`).catch(() => {})
+        return undefined
+      }
+
+      case 'offscreen.closeDocument': {
+        const win = extState.offscreenWindow
+        extState.offscreenWindow = null
+        if (win && !win.isDestroyed()) win.destroy()
+        return undefined
+      }
+
+      case 'offscreen.hasDocument': {
+        return Boolean(extState.offscreenWindow && !extState.offscreenWindow.isDestroyed())
+      }
+
+      case 'scripting.validateContentScripts': {
+        const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          matches?: unknown[]
+        }
+        const matches = Array.isArray(payload.matches)
+          ? payload.matches.filter((m): m is string => typeof m === 'string' && m.length > 0)
+          : []
+        const denied = matches.find((pattern) => !this.isMatchPatternDeclared(extState, pattern))
+        if (denied) {
+          throw new Error(
+            `Cannot register content script for ${denied}: the extension manifest must request access to this host`,
+          )
+        }
+        return undefined
+      }
+
+      case 'webNavigation.getFrame': {
+        const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          tabId?: number
+          frameId?: number
+        }
+        const { wc } = this.resolveExtensionTab(extState, details.tabId)
+        // Only the top frame is tracked. Reporting the main frame for an arbitrary frameId would
+        // hand the extension wrong data; Chrome answers null for frames that do not exist.
+        if (typeof details.frameId === 'number' && details.frameId !== 0) return null
+        return buildFrameDetails(wc.getURL())
+      }
+
+      case 'webNavigation.getAllFrames': {
+        const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { tabId?: number }
+        const { wc } = this.resolveExtensionTab(extState, details.tabId)
+        // Sub-frames are not tracked: the shell renders a single game document per tab.
+        return [buildFrameDetails(wc.getURL())]
+      }
+
+      case 'scripting.insertCSS': {
+        if (extState.compatProfile.allowGenericScriptingApi !== true) return undefined
+        const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as ScriptingCssPayload
+        await this.executeScriptingInsertCss(extState, payload)
+        return undefined
+      }
+
+      case 'scripting.removeCSS': {
+        if (extState.compatProfile.allowGenericScriptingApi !== true) return undefined
+        const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as ScriptingCssPayload
+        await this.executeScriptingRemoveCss(extState, payload)
+        return undefined
       }
 
       default:
@@ -2463,6 +3157,22 @@ export class ExtensionHostBridge {
     win.webContents.setAudioMuted(!state.audioEnabled)
     state.compatProfile.onPopupCreated?.(win.webContents)
 
+    // Chrome sizes action popups to their own content; without this a 360px-wide popup sits in a
+    // 820px window. Only for the first open, and only when the caller did not pick a size.
+    const isDocked = Boolean(resolved && resolved.dockSide !== 'none')
+    if (
+      state.compatProfile.autoSizePopup === true &&
+      opts.width === undefined &&
+      opts.height === undefined &&
+      opts.state === undefined &&
+      !hasSavedPlacement &&
+      !isDocked
+    ) {
+      win.webContents.once('did-finish-load', () => {
+        void this.autoSizePopupWindow(win)
+      })
+    }
+
     const winId = win.id
     const popupWcId = win.webContents.id
     this.popupWindows.set(winId, {
@@ -2597,7 +3307,7 @@ export class ExtensionHostBridge {
 
     void win.loadURL(fullUrl)
     const b = win.getBounds()
-    return {
+    const createdWindow = {
       id: winId,
       url: fullUrl,
       left: b.x,
@@ -2606,9 +3316,29 @@ export class ExtensionHostBridge {
       height: b.height,
       focused: opts.focused !== false,
       state: this.describeWindowState(win),
-      type: 'popup',
+      type: 'popup' as const,
       tabs: [{ id: popupWcId, windowId: winId, active: true, url: fullUrl }],
     }
+    const createdTab = {
+      id: popupWcId,
+      windowId: winId,
+      index: 0,
+      active: true,
+      highlighted: true,
+      pinned: false,
+      incognito: false,
+      status: 'loading',
+      url: fullUrl,
+      title: '',
+    }
+    // Chrome tells extensions about new windows/tabs; Electron has no native equivalent.
+    this.sendToExtensionWorkerOrBroadcast(state, { type: 'windows.onCreated', window: createdWindow })
+    this.sendToExtensionWorkerOrBroadcast(state, { type: 'tabs.onCreated', tab: createdTab })
+    this.sendToExtensionWorkerOrBroadcast(state, {
+      type: 'tabs.onActivated',
+      activeInfo: { tabId: popupWcId, windowId: winId },
+    })
+    return createdWindow
   }
 
   private getPopupDockKey(

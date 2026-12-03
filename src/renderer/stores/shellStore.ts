@@ -1811,8 +1811,12 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setCustomExtensionsMasterEnabled(
     enabled: boolean,
+    riskAcknowledged = false,
   ): Promise<CustomExtensionActionResult> {
-    const res = await window.gbfShell.setCustomExtensionsMasterEnabled(Boolean(enabled))
+    const res = await window.gbfShell.setCustomExtensionsMasterEnabled(
+      Boolean(enabled),
+      riskAcknowledged,
+    )
     customExtensionsStatus.value = res.status
     return res
   }

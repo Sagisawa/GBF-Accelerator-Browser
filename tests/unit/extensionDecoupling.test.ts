@@ -598,7 +598,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
       initialGameTabId: 1,
       allowMv2: true,
       primary: false,
-      interceptScriptingExecuteScript: false,
+      interceptScriptingApi: false,
     })
     const customId = customLoadRes.record!.extensionId
 
@@ -698,6 +698,359 @@ describe('Extension decoupling & multi-extension isolation', () => {
     expect(createdWindows[0].close).toHaveBeenCalledTimes(1)
   })
 
+  it('replays runtime.onInstalled on worker connect and announces new popup windows', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+
+    const received: string[] = []
+    const messages = () => received.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 2000
+      while (!predicate()) {
+        if (Date.now() > deadline) throw new Error('timed out waiting for bridge event')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
+    // Registered before the worker exists: the replay must wait for it, not get dropped.
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-a',
+        extBaseUrl: 'chrome-extension://ext-a/',
+        extensionName: 'Ext A',
+        onInstalledReason: 'install',
+      },
+      { primary: false },
+    )
+
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-a`,
+    )
+    ws.addEventListener('message', (ev) => received.push(String(ev.data)))
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true })
+      ws.addEventListener('error', () => reject(new Error('ws error')), { once: true })
+    })
+
+    await waitFor(() => messages().some((m) => m.type === 'runtime.onInstalled'))
+    expect(messages().find((m) => m.type === 'runtime.onInstalled')!.details).toEqual({
+      reason: 'install',
+    })
+
+    // A version change replays as `update` with the previous version attached.
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-a',
+        extBaseUrl: 'chrome-extension://ext-a/',
+        onInstalledReason: 'update',
+        previousVersion: '1.0.0',
+      },
+      { primary: false },
+    )
+    await waitFor(
+      () => messages().filter((m) => m.type === 'runtime.onInstalled').length >= 2,
+    )
+    expect(messages().filter((m) => m.type === 'runtime.onInstalled')[1].details).toEqual({
+      reason: 'update',
+      previousVersion: '1.0.0',
+    })
+
+    // Opening a window announces it the way Chrome does.
+    const created = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-a/popup.html' }],
+      'ext-a',
+    )
+    expect(created.ok).toBe(true)
+    await waitFor(() => messages().some((m) => m.type === 'windows.onCreated'))
+    expect(messages().some((m) => m.type === 'tabs.onCreated')).toBe(true)
+    expect(messages().some((m) => m.type === 'tabs.onActivated')).toBe(true)
+
+    ws.close()
+  })
+
+  it('derives chrome.webNavigation events from webContents navigation', async () => {
+    const wc = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getURL: () => 'https://game.granbluefantasy.jp/#gacha',
+      debugger: {
+        isAttached: () => false,
+        attach: vi.fn(),
+        detach: vi.fn(),
+        sendCommand: vi.fn(async () => ({})),
+        on: vi.fn(),
+      },
+    })
+
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => wc as unknown as Electron.WebContents,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-a',
+        extBaseUrl: 'chrome-extension://ext-a/',
+        permissions: ['webNavigation'],
+      },
+      { primary: false },
+    )
+    bridge.attachToGameWebContents(wc as unknown as Electron.WebContents)
+
+    const received: string[] = []
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-a`,
+    )
+    ws.addEventListener('message', (ev) => received.push(String(ev.data)))
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true })
+      ws.addEventListener('error', () => reject(new Error('ws error')), { once: true })
+    })
+
+    wc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#gacha')
+    // Same document, fragment only -> reference fragment update.
+    wc.emit('did-navigate-in-page', {}, 'https://game.granbluefantasy.jp/#quest/123', true)
+    // Same document, path changed -> history state update.
+    wc.emit('did-navigate-in-page', {}, 'https://game.granbluefantasy.jp/?tab=2#x', true)
+
+    const deadline = Date.now() + 2000
+    while (
+      received.filter((raw) => raw.includes('webNavigation.')).length < 3 &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const types = received
+      .map((raw) => JSON.parse(raw) as { type?: string; details?: { url?: string; frameId?: number } })
+      .filter((msg) => msg.type?.startsWith('webNavigation.'))
+    expect(types.map((msg) => msg.type)).toEqual([
+      'webNavigation.onCommitted',
+      'webNavigation.onReferenceFragmentUpdated',
+      'webNavigation.onHistoryStateUpdated',
+    ])
+    expect(types[0].details).toMatchObject({ frameId: 0, tabId: 1, url: 'https://game.granbluefantasy.jp/#gacha' })
+
+    // Frame queries: the top frame is answered, unknown sub-frames are null (Chrome semantics).
+    const topFrame = await postRpc(bridge, 'webNavigation.getFrame', [{ tabId: 1, frameId: 0 }], 'ext-a')
+    expect(topFrame.result).toMatchObject({
+      frameId: 0,
+      parentFrameId: -1,
+      url: 'https://game.granbluefantasy.jp/#gacha',
+    })
+    const missingFrame = await postRpc(bridge, 'webNavigation.getFrame', [{ tabId: 1, frameId: 7 }], 'ext-a')
+    expect(missingFrame.ok).toBe(true)
+    expect(missingFrame.result).toBeNull()
+    const allFrames = await postRpc(bridge, 'webNavigation.getAllFrames', [{ tabId: 1 }], 'ext-a')
+    expect(allFrames.result).toEqual([expect.objectContaining({ frameId: 0 })])
+
+    ws.close()
+  })
+
+  it('backs chrome.offscreen with a single hidden window per extension', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      { extensionId: 'ext-a', extBaseUrl: 'chrome-extension://ext-a/' },
+      { primary: false },
+    )
+
+    expect((await postRpc(bridge, 'offscreen.hasDocument', [], 'ext-a')).result).toBe(false)
+
+    const created = await postRpc(
+      bridge,
+      'offscreen.createDocument',
+      [{ url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: 'test' }],
+      'ext-a',
+    )
+    expect(created.ok).toBe(true)
+    expect(createdWindows.at(-1)!.loadURL).toHaveBeenCalledWith(
+      'chrome-extension://ext-a/offscreen.html',
+    )
+    expect((await postRpc(bridge, 'offscreen.hasDocument', [], 'ext-a')).result).toBe(true)
+
+    const duplicate = await postRpc(
+      bridge,
+      'offscreen.createDocument',
+      [{ url: 'offscreen.html' }],
+      'ext-a',
+    )
+    expect(duplicate.ok).toBe(false)
+    expect(duplicate.error).toContain('single offscreen document')
+
+    const traversal = await postRpc(
+      bridge,
+      'offscreen.createDocument',
+      [{ url: '../escape.html' }],
+      'ext-a',
+    )
+    expect(traversal.ok).toBe(false)
+
+    await postRpc(bridge, 'offscreen.closeDocument', [], 'ext-a')
+    expect((await postRpc(bridge, 'offscreen.hasDocument', [], 'ext-a')).result).toBe(false)
+  })
+
+  it('sizes generic popups to their content but leaves fixed-layout profiles alone', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      { extensionId: 'ext-a', extBaseUrl: 'chrome-extension://ext-a/' },
+      { primary: false },
+    )
+
+    // No explicit size: the host waits for the page and measures it.
+    await postRpc(bridge, 'windows.create', [{ url: 'chrome-extension://ext-a/a.html' }], 'ext-a')
+    expect(createdWindows.at(-1)!.webContents.once).toHaveBeenCalledWith(
+      'did-finish-load',
+      expect.any(Function),
+    )
+
+    // Explicit size wins; the host must not override the caller.
+    await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-a/b.html', width: 420, height: 300 }],
+      'ext-a',
+    )
+    expect(createdWindows.at(-1)!.webContents.once).not.toHaveBeenCalledWith(
+      'did-finish-load',
+      expect.any(Function),
+    )
+
+    // Tarou panels have a fixed layout and opt out.
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-tarou-panel',
+        extBaseUrl: 'chrome-extension://ext-tarou-panel/',
+        compatProfile: createTarouCompatProfile(),
+      },
+      { primary: true },
+    )
+    await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-tarou-panel/panel.html' }],
+      'ext-tarou-panel',
+    )
+    expect(createdWindows.at(-1)!.webContents.once).not.toHaveBeenCalledWith(
+      'did-finish-load',
+      expect.any(Function),
+    )
+  })
+
+  it('withholds webNavigation events from extensions that did not declare the permission', async () => {
+    const wc = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getURL: () => 'https://game.granbluefantasy.jp/',
+      debugger: {
+        isAttached: () => false,
+        attach: vi.fn(),
+        detach: vi.fn(),
+        sendCommand: vi.fn(async () => ({})),
+        on: vi.fn(),
+      },
+    })
+
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => wc as unknown as Electron.WebContents,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      { extensionId: 'ext-b', extBaseUrl: 'chrome-extension://ext-b/', permissions: ['storage'] },
+      { primary: false },
+    )
+    bridge.attachToGameWebContents(wc as unknown as Electron.WebContents)
+
+    const received: string[] = []
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-b`,
+    )
+    ws.addEventListener('message', (ev) => received.push(String(ev.data)))
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true })
+      ws.addEventListener('error', () => reject(new Error('ws error')), { once: true })
+    })
+
+    wc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest')
+    // Wait for a positive signal instead of sleeping, then assert the negative one.
+    const deadline = Date.now() + 2000
+    while (
+      !received.some((raw) => raw.includes('tabs.onUpdated')) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(received.some((raw) => raw.includes('tabs.onUpdated'))).toBe(true)
+    expect(received.some((raw) => raw.includes('webNavigation'))).toBe(false)
+
+    ws.close()
+  })
+
   it('never leaks a scoped extension event into another extension worker', async () => {
     const fakeSession = {
       extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
@@ -764,7 +1117,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
     wsB.close()
   })
 
-  it('keeps native chrome.scripting/tabs intact for generic extensions while enabling interception for Tarou', () => {
+  it('stages the scripting shim flag per compat profile and always ships the func serializer', () => {
     const tmp = makeTempDir('gbf-shim-scripting-')
     const src = makeSyntheticExtDir(tmp, 'Generic')
 
@@ -775,13 +1128,15 @@ describe('Extension decoupling & multi-extension isolation', () => {
       bridgeToken: 'tok',
       initialGameTabId: 1,
       allowMv2: true,
-      interceptScriptingExecuteScript: false,
+      interceptScriptingApi: false,
     })
     const genericShim = fs.readFileSync(
       path.join(tmp, 'staged-generic', 'electron_shim.js'),
       'utf8',
     )
-    expect(genericShim).toContain('INTERCEPT_SCRIPTING_EXECUTE_SCRIPT = false')
+    expect(genericShim).toContain('INTERCEPT_SCRIPTING_API = false')
+    // The serializer is unconditional so a later flag flip never needs a re-written shim body.
+    expect(genericShim).toContain('normalizeScriptingInjection')
 
     stageMv3Extension({
       sourceDir: src,
@@ -789,13 +1144,13 @@ describe('Extension decoupling & multi-extension isolation', () => {
       bridgePort: 12345,
       bridgeToken: 'tok',
       initialGameTabId: 1,
-      interceptScriptingExecuteScript: true,
+      interceptScriptingApi: true,
     })
     const tarouShim = fs.readFileSync(
       path.join(tmp, 'staged-tarou', 'electron_shim.js'),
       'utf8',
     )
-    expect(tarouShim).toContain('INTERCEPT_SCRIPTING_EXECUTE_SCRIPT = true')
+    expect(tarouShim).toContain('INTERCEPT_SCRIPTING_API = true')
   })
 
   it('groups context menu items per extension in GameViewController and forwards extensionId on click', () => {

@@ -207,7 +207,10 @@ export interface GbfShellApi {
   onUserscriptStatusChanged(cb: (status: UserscriptHostStatus) => void): () => void
 
   getCustomExtensionsStatus(): Promise<CustomExtensionsHostStatus>
-  setCustomExtensionsMasterEnabled(enabled: boolean): Promise<CustomExtensionActionResult>
+  setCustomExtensionsMasterEnabled(
+    enabled: boolean,
+    riskAcknowledged?: boolean,
+  ): Promise<CustomExtensionActionResult>
   importCustomExtensionDir(): Promise<ImportCustomExtensionResult>
   setCustomExtensionEnabled(id: string, enabled: boolean): Promise<CustomExtensionActionResult>
   reloadCustomExtension(id: string): Promise<CustomExtensionActionResult>
@@ -417,8 +420,12 @@ const api: GbfShellApi = {
   onUserscriptStatusChanged: (cb) => subscribe(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, cb),
 
   getCustomExtensionsStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS),
-  setCustomExtensionsMasterEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED, Boolean(enabled)),
+  setCustomExtensionsMasterEnabled: (enabled, riskAcknowledged) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED,
+      Boolean(enabled),
+      riskAcknowledged === true,
+    ),
   importCustomExtensionDir: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR),
   setCustomExtensionEnabled: (id, enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED, id, Boolean(enabled)),

@@ -523,7 +523,7 @@ export class TarouExtensionHost {
         stagedDir: this.stagedDir,
         initialGameTabId,
         copyResourceDirs: Boolean(this.config.preferCopyStaging),
-        interceptScriptingExecuteScript: true,
+        interceptScriptingApi: true,
         wakeupPortName: '__tarou_host_wakeup__',
         audioEnabled: this.isSoundEnabled(),
         primary: true,

@@ -380,6 +380,7 @@ export const ja: TranslationSchema = {
       errInvalidDir: '選択されたフォルダは有効な展開済み Chrome 拡張ではありません',
       errNotFound: '対象の拡張機能レコードが見つかりません',
       errMasterDisabled: '開発者モードが無効のため操作を拒否しました',
+      errRiskNotAcknowledged: 'リスク確認が記録されていないため開発者モードを有効化できません。設定画面で警告を再確認してください',
       errViewUnavailable: 'この拡張機能には開けるビューがありません',
     },
     dataManagement: {

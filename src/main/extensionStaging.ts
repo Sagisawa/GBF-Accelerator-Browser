@@ -3,7 +3,7 @@ import path from 'node:path'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 
-export const EXTENSION_SHIM_VERSION = 6
+export const EXTENSION_SHIM_VERSION = 10
 export const DEFAULT_WAKEUP_PORT_NAME = '__ext_host_wakeup__'
 
 const BRIDGED_UNSUPPORTED_NATIVE_PERMISSIONS = new Set([
@@ -16,7 +16,6 @@ const BRIDGED_UNSUPPORTED_NATIVE_PERMISSIONS = new Set([
 const TRUE_UNSUPPORTED_PERMISSIONS = new Set([
   'cookies',
   'downloads',
-  'webNavigation',
   'bookmarks',
   'history',
   'commands',
@@ -597,19 +596,19 @@ export function buildElectronShimScript(params: {
   bridgeToken: string
   initialGameTabId: number
   wakeupPortName?: string
-  interceptScriptingExecuteScript?: boolean
+  interceptScriptingApi?: boolean
 }): string {
   const initialTabJson = JSON.stringify(params.initialGameTabId)
   const tokenJson = JSON.stringify(params.bridgeToken)
   const wakeupPortJson = JSON.stringify(params.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME)
-  const interceptScriptingJson = JSON.stringify(Boolean(params.interceptScriptingExecuteScript))
+  const interceptScriptingJson = JSON.stringify(Boolean(params.interceptScriptingApi))
 
   return `(() => {
   const FALLBACK_PORT = ${params.bridgePort};
   const FALLBACK_TOKEN = ${tokenJson};
   const FALLBACK_GAME_TAB_ID = ${initialTabJson};
   const WAKEUP_PORT_NAME = ${wakeupPortJson};
-  const INTERCEPT_SCRIPTING_EXECUTE_SCRIPT = ${interceptScriptingJson};
+  const INTERCEPT_SCRIPTING_API = ${interceptScriptingJson};
   const CLIENT_ROLE =
     typeof ServiceWorkerGlobalScope !== "undefined" && globalThis instanceof ServiceWorkerGlobalScope
       ? "sw"
@@ -742,6 +741,10 @@ export function buildElectronShimScript(params: {
 
   if (typeof chrome === "undefined") return;
 
+  // Electron declares chrome.runtime.onInstalled but never dispatches it, so the host replays
+  // the event over the bridge and we own the listener object here.
+  const runtimeOnInstalled = makeEvent();
+
   if (chrome.runtime) {
     try {
       Object.defineProperty(chrome.runtime, "lastError", {
@@ -749,6 +752,8 @@ export function buildElectronShimScript(params: {
         get: () => (lastErrMsg ? { message: lastErrMsg } : undefined),
       });
     } catch {}
+
+    setProp(chrome.runtime, "onInstalled", runtimeOnInstalled);
 
     setProp(chrome.runtime, "getContexts", (filterOrCb, maybeCb) => {
       const hasFilter = typeof filterOrCb === "object" && filterOrCb !== null;
@@ -890,9 +895,11 @@ export function buildElectronShimScript(params: {
 
   const winBoundsChanged = makeEvent();
   const winRemoved = makeEvent();
+  const winCreated = makeEvent();
   setProp(chrome, "windows", {
     onBoundsChanged: winBoundsChanged,
     onRemoved: winRemoved,
+    onCreated: winCreated,
     getCurrent: (optsOrCb, maybeCb) => {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
       return invoke(() => rpc("windows.getCurrent"), cb);
@@ -924,14 +931,100 @@ export function buildElectronShimScript(params: {
   });
   setProp(chrome, "system", sysApi);
 
+  // chrome.webNavigation has no Electron equivalent: the host derives events from webContents
+  // lifecycle and we apply the listener's URL filter here, so the host stays filter-agnostic.
+  const navigationUrlMatches = (filter, url) => {
+    if (!filter || !Array.isArray(filter.url) || filter.url.length === 0) return true;
+    if (!url) return false;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return false;
+    }
+    return filter.url.some((rule) => {
+      if (!rule || typeof rule !== "object") return true;
+      if (Array.isArray(rule.schemes) && rule.schemes.length > 0) {
+        if (rule.schemes.indexOf(parsed.protocol.replace(":", "")) === -1) return false;
+      }
+      if (typeof rule.hostEquals === "string" && parsed.hostname !== rule.hostEquals) return false;
+      if (typeof rule.hostSuffix === "string" && !parsed.hostname.endsWith(rule.hostSuffix)) return false;
+      if (typeof rule.hostContains === "string" && parsed.hostname.indexOf(rule.hostContains) === -1) return false;
+      if (typeof rule.pathPrefix === "string" && !parsed.pathname.startsWith(rule.pathPrefix)) return false;
+      if (typeof rule.pathEquals === "string" && parsed.pathname !== rule.pathEquals) return false;
+      if (typeof rule.urlMatches === "string") {
+        try {
+          if (!new RegExp(rule.urlMatches).test(url)) return false;
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    });
+  };
+
+  const makeNavigationEvent = () => {
+    const listeners = [];
+    return {
+      addListener: (fn, filter) => {
+        if (typeof fn === "function") listeners.push({ fn, filter });
+      },
+      removeListener: (fn) => {
+        for (let i = listeners.length - 1; i >= 0; i--) {
+          if (listeners[i].fn === fn) listeners.splice(i, 1);
+        }
+      },
+      hasListener: (fn) => listeners.some((entry) => entry.fn === fn),
+      _emit: (details) => {
+        for (const entry of listeners.slice()) {
+          if (!navigationUrlMatches(entry.filter, details && details.url)) continue;
+          try {
+            entry.fn(details);
+          } catch (err) {
+            console.error("[ExtShimNav]", err);
+          }
+        }
+      },
+    };
+  };
+
+  const navEvents = {
+    "webNavigation.onBeforeNavigate": makeNavigationEvent(),    "webNavigation.onCommitted": makeNavigationEvent(),
+    "webNavigation.onDOMContentLoaded": makeNavigationEvent(),
+    "webNavigation.onCompleted": makeNavigationEvent(),
+    "webNavigation.onErrorOccurred": makeNavigationEvent(),
+    "webNavigation.onHistoryStateUpdated": makeNavigationEvent(),
+    "webNavigation.onReferenceFragmentUpdated": makeNavigationEvent(),
+  };
+  setProp(chrome, "webNavigation", {
+    onBeforeNavigate: navEvents["webNavigation.onBeforeNavigate"],
+    onCommitted: navEvents["webNavigation.onCommitted"],
+    onDOMContentLoaded: navEvents["webNavigation.onDOMContentLoaded"],
+    onCompleted: navEvents["webNavigation.onCompleted"],
+    onErrorOccurred: navEvents["webNavigation.onErrorOccurred"],
+    onHistoryStateUpdated: navEvents["webNavigation.onHistoryStateUpdated"],
+    onReferenceFragmentUpdated: navEvents["webNavigation.onReferenceFragmentUpdated"],
+    getFrame: (details, cb) => invoke(() => rpc("webNavigation.getFrame", details), cb),
+    getAllFrames: (details, cb) => invoke(() => rpc("webNavigation.getAllFrames", details), cb),
+  });
+
+  // chrome.offscreen: Electron has no offscreen documents, so the host keeps a hidden window.
+  setProp(chrome, "offscreen", {
+    createDocument: (opts, cb) => invoke(() => rpc("offscreen.createDocument", opts), cb),
+    closeDocument: (cb) => invoke(() => rpc("offscreen.closeDocument"), cb),
+    hasDocument: (cb) => invoke(() => rpc("offscreen.hasDocument"), cb),
+  });
+
   const origTabs = chrome.tabs && typeof chrome.tabs === "object" ? chrome.tabs : {};
   const tabCreated = makeEvent();
   const tabUpdated = makeEvent();
   const tabRemoved = makeEvent();
+  const tabActivated = makeEvent();
   const tabsApi = {
     ...origTabs,
     onCreated: tabCreated,
     onUpdated: tabUpdated,
+    onActivated: tabActivated,
     onRemoved: tabRemoved,
     query: (q, cb) => invoke(() => rpc("tabs.query", q), cb),
     get: (id, cb) => invoke(() => rpc("tabs.get", id), cb),
@@ -967,11 +1060,61 @@ export function buildElectronShimScript(params: {
   };
   setProp(chrome, "tabs", tabsApi);
 
-  if (INTERCEPT_SCRIPTING_EXECUTE_SCRIPT) {
+  // Functions cannot cross the JSON RPC boundary, so serialize func into source text.
+  // The host rebuilds and evaluates it inside the target page (MAIN or an isolated world).
+  const normalizeScriptingInjection = (injection) => {
+    if (!injection || typeof injection !== "object") return injection;
+    const out = { ...injection };
+    if (typeof out.func === "function") {
+      try {
+        out.funcSource = String(out.func);
+      } catch {
+        // Leave funcSource unset; the host reports a descriptive error.
+      }
+      delete out.func;
+    }
+    if (Array.isArray(out.files)) out.files = out.files.slice(0, 64);
+    return out;
+  };
+
+  // Every scripting surface that can mutate a page goes through the host, so one permission
+  // gate covers scripts and styles alike.
+  if (INTERCEPT_SCRIPTING_API) {
     const origScripting = chrome.scripting && typeof chrome.scripting === "object" ? chrome.scripting : {};
+
+    // Dynamic registrations keep using Chromium's implementation, but only after the host
+    // confirms every match pattern is covered by the manifest's declared hosts.
+    const collectMatchPatterns = (scripts) => {
+      const patterns = [];
+      if (!Array.isArray(scripts)) return patterns;
+      for (const script of scripts) {
+        if (!script || !Array.isArray(script.matches)) continue;
+        for (const pattern of script.matches) {
+          if (typeof pattern === "string" && pattern) patterns.push(pattern);
+        }
+      }
+      return patterns;
+    };
+    const validateThenNative = (scripts, nativeFn) => {
+      if (typeof nativeFn !== "function") {
+        return Promise.reject(new Error("Dynamic content script registration is unavailable"));
+      }
+      return rpc("scripting.validateContentScripts", { matches: collectMatchPatterns(scripts) })
+        .then(() => nativeFn.call(origScripting, scripts));
+    };
+
     setProp(chrome, "scripting", {
       ...origScripting,
-      executeScript: (injection, cb) => invoke(() => rpc("scripting.executeScript", injection), cb),
+      executeScript: (injection, cb) =>
+        invoke(() => rpc("scripting.executeScript", normalizeScriptingInjection(injection)), cb),
+      insertCSS: (injection, cb) =>
+        invoke(() => rpc("scripting.insertCSS", normalizeScriptingInjection(injection)), cb),
+      removeCSS: (injection, cb) =>
+        invoke(() => rpc("scripting.removeCSS", normalizeScriptingInjection(injection)), cb),
+      registerContentScripts: (scripts, cb) =>
+        invoke(() => validateThenNative(scripts, origScripting.registerContentScripts), cb),
+      updateContentScripts: (scripts, cb) =>
+        invoke(() => validateThenNative(scripts, origScripting.updateContentScripts), cb),
     });
   }
 
@@ -1044,6 +1187,16 @@ export function buildElectronShimScript(params: {
             dbgOnEvent._emit(msg.source, msg.method, msg.params);
           } else if (msg.type === "debugger.onDetach") {
             dbgOnDetach._emit(msg.source, msg.reason);
+          } else if (Object.prototype.hasOwnProperty.call(navEvents, msg.type)) {
+            navEvents[msg.type]._emit(msg.details);
+          } else if (msg.type === "runtime.onInstalled") {
+            runtimeOnInstalled._emit(msg.details || { reason: "install" });
+          } else if (msg.type === "windows.onCreated") {
+            winCreated._emit(msg.window);
+          } else if (msg.type === "tabs.onCreated") {
+            tabCreated._emit(msg.tab);
+          } else if (msg.type === "tabs.onActivated") {
+            tabActivated._emit(msg.activeInfo);
           } else if (msg.type === "tabs.onUpdated") {
             if (msg.tab && msg.tab.id) {
               cachedGameTabId = msg.tab.id;
@@ -1156,12 +1309,12 @@ function createStagingPlan(
   options?: {
     copyResourceDirs?: boolean
     wakeupPortName?: string
-    interceptScriptingExecuteScript?: boolean
+    interceptScriptingApi?: boolean
   },
 ): StagingPlan {
   const copyResourceDirs = Boolean(options?.copyResourceDirs)
   const wakeupPortName = options?.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
-  const interceptScripting = Boolean(options?.interceptScriptingExecuteScript)
+  const interceptScripting = Boolean(options?.interceptScriptingApi)
   const resolved = path.resolve(sourceDir)
   const manifestMeta = extractMv3ManifestMetadata(rawManifest, { sourceDir: resolved })
   const declaredRelPaths = [
@@ -1437,7 +1590,7 @@ export function stageMv3Extension(options: {
   initialGameTabId: number
   requireBackgroundJs?: boolean
   allowMv2?: boolean
-  interceptScriptingExecuteScript?: boolean
+  interceptScriptingApi?: boolean
   copyResourceDirs?: boolean
   forceRestage?: boolean
   wakeupPortName?: string
@@ -1457,7 +1610,7 @@ export function stageMv3Extension(options: {
   const plan = createStagingPlan(options.sourceDir, rawManifest, {
     copyResourceDirs: options.copyResourceDirs,
     wakeupPortName,
-    interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
+    interceptScriptingApi: options.interceptScriptingApi,
   })
 
   const reusableMeta = options.forceRestage ? null : canReuseStagedExtension(options.stagedDir, plan)
@@ -1565,7 +1718,7 @@ export function stageMv3Extension(options: {
       bridgeToken: options.bridgeToken,
       initialGameTabId: options.initialGameTabId,
       wakeupPortName,
-      interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
+      interceptScriptingApi: options.interceptScriptingApi,
     }),
     'utf8',
   )

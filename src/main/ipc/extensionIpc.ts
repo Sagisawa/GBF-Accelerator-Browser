@@ -533,11 +533,13 @@ export function registerExtensionIpc(ctx: IpcContext): void {
 
   ipcMain.handle(
     IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED,
-    async (event, enabled: boolean) => {
+    async (event, enabled: boolean, riskAcknowledged?: boolean) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       const gameTabId = runtime.windowManager.getGameTabInfo().id
-      return runtime.customExtensionHost.setMasterEnabled(Boolean(enabled), gameTabId)
+      return runtime.customExtensionHost.setMasterEnabled(Boolean(enabled), gameTabId, {
+        riskAcknowledged: riskAcknowledged === true,
+      })
     },
   )
 

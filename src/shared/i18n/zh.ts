@@ -378,6 +378,7 @@ export const zh = {
       errInvalidDir: '所选目录不是有效的 Chrome 已解压扩展目录',
       errNotFound: '未找到对应的扩展记录',
       errMasterDisabled: '开发者模式未开启，操作已被拒绝',
+      errRiskNotAcknowledged: '未记录风险确认，已拒绝开启开发者模式；请在设置页重新确认风险提示',
       errViewUnavailable: '该扩展当前没有可打开的目标视图',
     },
     dataManagement: {

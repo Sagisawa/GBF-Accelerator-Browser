@@ -58,7 +58,8 @@ async function confirmEnableDeveloperMode(): Promise<void> {
   pendingRiskConfirm.value = false
   busy.value = true
   try {
-    const res = await store.setCustomExtensionsMasterEnabled(true)
+    // Main process refuses to enable without an explicit risk acknowledgement.
+    const res = await store.setCustomExtensionsMasterEnabled(true, true)
     if (!res.ok) {
       feedback.value = { type: 'err', text: res.error || t('common.unknownError') }
     } else if (res.status.extensions.some((ext) => ext.enabled)) {

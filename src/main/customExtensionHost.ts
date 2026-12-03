@@ -42,12 +42,20 @@ interface PersistedCustomExtensionEntry {
   enabled: boolean
   preferCopyStaging?: boolean
   shimVersion?: number
+  /** Version last reported through `chrome.runtime.onInstalled`, so the event fires once. */
+  lastInstalledVersion?: string
   addedAt: number
   updatedAt: number
 }
 
 interface PersistedCustomExtensionsConfig {
   masterEnabled: boolean
+  /**
+   * When the user last acknowledged the developer-mode risk dialog (main-process record).
+   * Enabling the feature is refused unless the caller states the acknowledgement, so a silent
+   * enable path cannot exist; an enabled config without this stamp is treated as disabled.
+   */
+  riskAcknowledgedAt?: number
   extensions: PersistedCustomExtensionEntry[]
 }
 
@@ -340,9 +348,20 @@ export class CustomExtensionHost {
   async setMasterEnabled(
     enabled: boolean,
     initialGameTabId: number,
+    options?: { riskAcknowledged?: boolean },
   ): Promise<CustomExtensionActionResult> {
     return this.enqueue(async () => {
+      if (enabled && options?.riskAcknowledged !== true) {
+        return {
+          ok: false,
+          status: this.getStatus(),
+          error: this.t('settings.customExtensions.errRiskNotAcknowledged'),
+        }
+      }
       this.config.masterEnabled = Boolean(enabled)
+      if (enabled) {
+        this.config.riskAcknowledgedAt = Date.now()
+      }
       this.saveConfig()
       await this.syncAllSerialized(initialGameTabId)
       return {
@@ -571,7 +590,9 @@ export class CustomExtensionHost {
 
     if (target === 'popup') {
       if (item.manifest.actionPopupPath) {
-        this.bridge.openExtensionPopup(item.manifest.actionPopupPath, item.extensionId)
+        this.bridge.openExtensionPopup(item.manifest.actionPopupPath, item.extensionId, {
+          userGesture: true,
+        })
       } else {
         this.bridge.dispatchActionClicked(item.extensionId)
       }
@@ -818,13 +839,24 @@ export class CustomExtensionHost {
 
     try {
       const needWorkerCachePurge = entry.shimVersion !== EXTENSION_SHIM_VERSION
+      // Chrome fires runtime.onInstalled once per install and once per version change.
+      const installedVersion = manifest.version
+      const previousVersion = entry.lastInstalledVersion ?? null
+      const onInstalledReason =
+        previousVersion === null
+          ? 'install'
+          : previousVersion !== installedVersion
+            ? 'update'
+            : null
       const { record, usedCopyFallback } = await this.registry.loadExtension({
         slotId: getCustomSlotId(entry.id),
         sourceDir: entry.sourceDir,
         stagedDir,
         initialGameTabId,
         allowMv2: true,
-        interceptScriptingExecuteScript: false,
+        // Custom extensions get Chrome-like `chrome.scripting` (scripts and styles) through the
+        // host executor, permission-gated — never through native main-world injection.
+        interceptScriptingApi: true,
         copyResourceDirs: Boolean(entry.preferCopyStaging),
         forceRestage: Boolean(options?.forceRestage),
         wakeupPortName: `__custom_ext_wakeup_${entry.id}__`,
@@ -832,6 +864,8 @@ export class CustomExtensionHost {
         primary: false,
         forceReloadWorkerCache: needWorkerCachePurge,
         compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
+        onInstalledReason,
+        previousVersion,
       })
 
       if (!this.gameSession || !record) {
@@ -859,6 +893,11 @@ export class CustomExtensionHost {
       }
       if (needWorkerCachePurge) {
         entry.shimVersion = EXTENSION_SHIM_VERSION
+        dirtyConfig = true
+      }
+      if (installedVersion && entry.lastInstalledVersion !== installedVersion) {
+        // Recorded only after a successful load, so a failed attempt retries onInstalled later.
+        entry.lastInstalledVersion = installedVersion
         dirtyConfig = true
       }
       if (dirtyConfig) {
@@ -952,6 +991,9 @@ export class CustomExtensionHost {
             ...(typeof raw.shimVersion === 'number' && Number.isInteger(raw.shimVersion)
               ? { shimVersion: raw.shimVersion }
               : {}),
+            ...(typeof raw.lastInstalledVersion === 'string' && raw.lastInstalledVersion.trim()
+              ? { lastInstalledVersion: raw.lastInstalledVersion.trim() }
+              : {}),
             addedAt: typeof raw.addedAt === 'number' && Number.isFinite(raw.addedAt) ? raw.addedAt : Date.now(),
             updatedAt:
               typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
@@ -961,9 +1003,21 @@ export class CustomExtensionHost {
         }
       }
 
+      // Fail closed: an enabled config without a recorded risk acknowledgement (hand-edited file,
+      // restored backup, or a build that predates this field) must be re-confirmed by the user.
+      const acknowledgedAt =
+        typeof parsed.riskAcknowledgedAt === 'number' && Number.isFinite(parsed.riskAcknowledgedAt)
+          ? parsed.riskAcknowledgedAt
+          : null
+      const enabled = Boolean(parsed.masterEnabled) && acknowledgedAt !== null
       this.config = {
-        masterEnabled: Boolean(parsed.masterEnabled),
+        masterEnabled: enabled,
+        ...(acknowledgedAt !== null ? { riskAcknowledgedAt: acknowledgedAt } : {}),
         extensions: nextEntries,
+      }
+      // Persist the correction so the on-disk state matches what the user actually sees.
+      if (parsed.masterEnabled === true && !enabled) {
+        this.saveConfig()
       }
     } catch {
       this.config = { masterEnabled: false, extensions: [] }

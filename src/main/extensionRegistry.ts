@@ -37,7 +37,7 @@ export interface LoadRegistryExtensionOptions {
   copyResourceDirs?: boolean
   requireBackgroundJs?: boolean
   allowMv2?: boolean
-  interceptScriptingExecuteScript?: boolean
+  interceptScriptingApi?: boolean
   forceRestage?: boolean
   wakeupPortName?: string
   audioEnabled?: boolean
@@ -46,6 +46,9 @@ export interface LoadRegistryExtensionOptions {
   compatProfile?:
     | ExtensionCompatProfile
     | ((meta: { name: string; url: string; dir: string }) => ExtensionCompatProfile)
+  /** Replayed through `chrome.runtime.onInstalled`, which Electron never fires natively. */
+  onInstalledReason?: 'install' | 'update' | null
+  previousVersion?: string | null
 }
 
 export interface LoadRegistryExtensionResult {
@@ -104,7 +107,7 @@ export class ExtensionRegistry {
       initialGameTabId: options.initialGameTabId,
       requireBackgroundJs: options.requireBackgroundJs,
       allowMv2: options.allowMv2,
-      interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
+      interceptScriptingApi: options.interceptScriptingApi,
       copyResourceDirs: preferCopy,
       forceRestage: options.forceRestage,
       wakeupPortName: options.wakeupPortName,
@@ -132,7 +135,7 @@ export class ExtensionRegistry {
         initialGameTabId: options.initialGameTabId,
         requireBackgroundJs: options.requireBackgroundJs,
         allowMv2: options.allowMv2,
-        interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
+        interceptScriptingApi: options.interceptScriptingApi,
         copyResourceDirs: true,
         forceRestage: true,
         wakeupPortName: options.wakeupPortName,
@@ -206,6 +209,10 @@ export class ExtensionRegistry {
         optionsPath: staged.manifest.optionsPath,
         compatProfile,
         audioEnabled,
+        permissions: staged.manifest.permissions,
+        hostPermissions: staged.manifest.hostPermissions,
+        onInstalledReason: options.onInstalledReason ?? null,
+        previousVersion: options.previousVersion ?? null,
         wakeWorker: staged.manifest.serviceWorker
           ? () => this.wakeServiceWorker(options.slotId)
           : null,
