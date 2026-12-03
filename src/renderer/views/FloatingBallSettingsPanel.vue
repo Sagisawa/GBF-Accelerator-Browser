@@ -88,25 +88,27 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
         {{ t('settings.floatingBall.description') }}
       </p>
 
-      <div class="flex items-center justify-end">
-        <UiButton
-          size="sm"
-          variant="primary"
-          :disabled="!canAddMore"
-          @click="store.addFloatingBall()"
-        >
-          <template #icon><Plus class="w-3.5 h-3.5" /></template>
-          {{ t('settings.floatingBall.addBtn') }}
-        </UiButton>
-      </div>
-
-      <div class="flex flex-col hairline-t pt-1">
+      <div class="flex flex-col hairline-t">
         <UiSettingRow
           :label="t('settings.floatingBall.reloadOnSameUrlLabel')"
           :description="t('settings.floatingBall.reloadOnSameUrlDesc')"
           :model-value="store.floatingBallState.reloadOnSameUrl"
           @update:model-value="store.setFloatingBallReloadOnSameUrl($event)"
         />
+        <div class="flex items-center justify-between gap-2 pt-2.5">
+          <span class="text-[11.5px] font-mono tnum text-label-tertiary">
+            {{ balls.length }} / {{ FLOATING_BALL_MAX_COUNT }}
+          </span>
+          <UiButton
+            size="sm"
+            variant="primary"
+            :disabled="!canAddMore"
+            @click="store.addFloatingBall()"
+          >
+            <template #icon><Plus class="w-3.5 h-3.5" /></template>
+            {{ t('settings.floatingBall.addBtn') }}
+          </UiButton>
+        </div>
       </div>
     </UiCard>
 
