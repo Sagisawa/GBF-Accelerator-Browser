@@ -100,7 +100,7 @@ export const en: TranslationSchema = {
   },
   settings: {
     appearance: {
-      title: 'Appearance & Language',
+      title: 'Interface & Appearance',
       themeLabel: 'Color Theme',
       themeDark: 'Dark',
       themeLight: 'Light',

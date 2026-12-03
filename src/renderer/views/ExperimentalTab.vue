@@ -7,6 +7,7 @@ import {
   type AppTheme,
   type GameEntryId,
   type HomePageMode,
+  type ToolPanelAttachmentMode,
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -52,6 +53,13 @@ const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>
 const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
   { value: 'web', label: t('settings.window.gameEntryShortWeb') },
   { value: 'steam', label: t('settings.window.gameEntryShortSteam') },
+])
+
+const toolPanelAttachmentOptions = computed<
+  ReadonlyArray<{ value: ToolPanelAttachmentMode; label: string }>
+>(() => [
+  { value: 'detached', label: t('settings.window.attachmentDetached') },
+  { value: 'inline', label: t('settings.window.attachmentInline') },
 ])
 
 const pendingAnimRiskConfirm = ref(false)
@@ -131,6 +139,21 @@ function cancelEnableSkipRaidAnim(): void {
             :model-value="store.appSettings.language"
             :options="LANGUAGE_OPTIONS"
             @update:model-value="store.setLanguage($event as AppLanguage)"
+          />
+        </div>
+        <div
+          class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          :title="t('settings.window.attachmentHint')"
+        >
+          <span class="text-label-secondary shrink-0">{{
+            t('settings.window.toolPanelAttachment')
+          }}</span>
+          <UiSegmentedControl
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="store.appSettings.toolPanelAttachment"
+            :options="toolPanelAttachmentOptions"
+            @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
           />
         </div>
         <div

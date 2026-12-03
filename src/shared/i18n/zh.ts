@@ -98,7 +98,7 @@ export const zh = {
   },
   settings: {
     appearance: {
-      title: '外观与语言',
+      title: '界面与外观',
       themeLabel: '界面配色',
       themeDark: '深色模式',
       themeLight: '浅色模式',

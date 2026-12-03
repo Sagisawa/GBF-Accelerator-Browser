@@ -4,7 +4,6 @@ import { Keyboard, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
-  type ToolPanelAttachmentMode,
 } from '@shared/types'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import { useI18n } from '../../i18n'
@@ -14,19 +13,11 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
-import UiSegmentedControl from '../../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
-
-const toolPanelAttachmentOptions = computed<
-  ReadonlyArray<{ value: ToolPanelAttachmentMode; label: string }>
->(() => [
-  { value: 'detached', label: t('settings.window.attachmentDetached') },
-  { value: 'inline', label: t('settings.window.attachmentInline') },
-])
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
@@ -201,23 +192,7 @@ function applyBossKeyPreset(acc: string): void {
         />
       </div>
 
-      <div
-        class="hairline-t pt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
-        :title="t('settings.window.attachmentHint')"
-      >
-        <span class="text-label-secondary font-medium shrink-0">{{
-          t('settings.window.toolPanelAttachment')
-        }}</span>
-        <UiSegmentedControl
-          class="max-w-full ml-auto"
-          size="xs"
-          :model-value="store.appSettings.toolPanelAttachment"
-          :options="toolPanelAttachmentOptions"
-          @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
-        />
-      </div>
-
-      <div class="flex items-center justify-between gap-2 pt-0.5">
+      <div class="hairline-t pt-2.5 flex items-center justify-between gap-2">
         <span class="text-label-secondary font-medium shrink-0">{{
           t('settings.window.companionWindows')
         }}</span>

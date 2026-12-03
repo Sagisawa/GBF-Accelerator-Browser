@@ -100,7 +100,7 @@ export const ja: TranslationSchema = {
   },
   settings: {
     appearance: {
-      title: '外観と言語',
+      title: 'インターフェースと外観',
       themeLabel: 'カラーテーマ',
       themeDark: 'ダーク',
       themeLight: 'ライト',
