@@ -558,6 +558,7 @@ export class DataManagementService {
         bossKey: { ...settings.bossKey },
         autoCheckUpdates: settings.autoCheckUpdates,
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
+        userscriptsToolbarButtonEnabled: settings.userscriptsToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
         toolPanelAttachment: settings.toolPanelAttachment,
@@ -642,6 +643,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.tarouToolbarButtonEnabled === 'boolean'
           ? { tarouToolbarButtonEnabled: s.tarouToolbarButtonEnabled }
+          : {}),
+        ...(typeof s.userscriptsToolbarButtonEnabled === 'boolean'
+          ? { userscriptsToolbarButtonEnabled: s.userscriptsToolbarButtonEnabled }
           : {}),
         ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
           ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }

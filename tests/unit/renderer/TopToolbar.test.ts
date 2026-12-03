@@ -104,4 +104,95 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('shows the userscripts button when masterEnabled and userscriptsToolbarButtonEnabled are true and opens menu on click', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      userscriptsToolbarButtonEnabled: true,
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+    store.userscriptStatus = reactive({
+      masterEnabled: false,
+      clipboardReadEnabled: false,
+      loaded: false,
+      extensionId: null,
+      scripts: [],
+      error: null,
+    })
+
+    const popupToolbarUserscriptsMenu = vi.fn(async () => {})
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { popupToolbarUserscriptsMenu },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const label = translate('zh', 'toolbar.userscriptsMenuLabel')
+      expect(wrapper.find(`button[aria-label="${label}"]`).exists()).toBe(false)
+
+      store.userscriptStatus.masterEnabled = true
+      await wrapper.vm.$nextTick()
+
+      const btn = wrapper.find(`button[aria-label="${label}"]`)
+      expect(btn.exists()).toBe(true)
+      expect(btn.find('span').exists()).toBe(false)
+
+      store.userscriptStatus.scripts = [
+        {
+          id: '0123456789abcdef',
+          fileName: 'test.user.js',
+          sourcePath: null,
+          sourceUrl: null,
+          enabled: true,
+          meta: {
+            name: 'BLHXFY',
+            version: '1.0.0',
+            description: 'Translate GBF',
+            author: '',
+            namespace: '',
+            matches: [],
+            includes: [],
+            excludes: [],
+            grants: [],
+            connects: [],
+            requires: [],
+            runAt: 'document-end',
+          },
+          effectiveMatches: ['https://game.granbluefantasy.jp/*'],
+          warnings: [],
+          sizeBytes: 128,
+          updatedAt: 1,
+        },
+      ]
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(`button[aria-label="${label}"] span`).exists()).toBe(true)
+
+      await wrapper.find(`button[aria-label="${label}"]`).trigger('click')
+      expect(popupToolbarUserscriptsMenu).toHaveBeenCalledTimes(1)
+
+      store.appSettings.userscriptsToolbarButtonEnabled = false
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(`button[aria-label="${label}"]`).exists()).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

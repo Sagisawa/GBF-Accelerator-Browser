@@ -83,5 +83,6 @@ export interface IpcContext {
     runtime: ProfileRuntime,
     commands: UserscriptMenuCommand[],
   ): MenuItemConstructorOptions[]
+  buildToolbarUserscriptsMenuTemplate(runtime: ProfileRuntime): MenuItemConstructorOptions[]
   setLogStreamActive(sender: WebContents, active: boolean): void
 }

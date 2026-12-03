@@ -349,6 +349,8 @@ export interface AppSettings {
   homePage: HomePageConfig
   /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
   tarouToolbarButtonEnabled: boolean
+  /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled. */
+  userscriptsToolbarButtonEnabled: boolean
   /**
    * Keep the bookmark strip and floating ball visible (and clickable) while the window is not
    * focused. On by default: hiding them on blur reads as a defect, and the overlays only float
@@ -381,6 +383,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
   tarouToolbarButtonEnabled: false,
+  userscriptsToolbarButtonEnabled: true,
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
   toolPanelAttachment: 'detached',

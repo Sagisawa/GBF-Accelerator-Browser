@@ -7,7 +7,11 @@ import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { IpcBridgeDeps, IpcContext, RuntimeCoordinator } from './ipc/context'
 import { registerEngineIpc, SseStreamController } from './ipc/engineIpc'
-import { buildUserscriptMenuTemplate, registerExtensionIpc } from './ipc/extensionIpc'
+import {
+  buildToolbarUserscriptsMenuTemplate,
+  buildUserscriptMenuTemplate,
+  registerExtensionIpc,
+} from './ipc/extensionIpc'
 import { registerLayoutNavIpc } from './ipc/layoutNavIpc'
 import { buildProfileMenuTemplate, registerProfileIpc } from './ipc/profileIpc'
 import { registerSystemIpc } from './ipc/systemIpc'
@@ -59,6 +63,8 @@ export class IpcBridge {
       buildProfileMenuTemplate: (runtime) => buildProfileMenuTemplate(this.ctx, runtime),
       buildUserscriptMenuTemplate: (runtime, commands) =>
         buildUserscriptMenuTemplate(runtime, commands),
+      buildToolbarUserscriptsMenuTemplate: (runtime) =>
+        buildToolbarUserscriptsMenuTemplate(this.ctx, runtime),
       setLogStreamActive: (sender, active) => this.sseController.setLogStreamActive(sender, active),
     }
   }

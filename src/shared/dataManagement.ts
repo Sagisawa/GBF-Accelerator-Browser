@@ -79,6 +79,7 @@ export interface BrowserConfigBundle {
     bossKey: BossKeyConfig
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
+    userscriptsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode

@@ -106,6 +106,11 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (_event, enabled: boolean) =>
       ctx.appSettingsManager.setTarouToolbarButtonEnabled(Boolean(enabled)),
   )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED,
+    (_event, enabled: boolean) =>
+      ctx.appSettingsManager.setUserscriptsToolbarButtonEnabled(Boolean(enabled)),
+  )
 
   const fallbackUpdateState = () => ({
     phase: 'idle' as const,

@@ -17,11 +17,14 @@ async function reloadTarouForRuntime(runtime: ProfileRuntime): Promise<TarouHost
   return status
 }
 
+function escapeMenuLabel(text: string): string {
+  return text.replace(/&/g, '&&')
+}
+
 export function buildUserscriptMenuTemplate(
   runtime: ProfileRuntime,
   commands: UserscriptMenuCommand[],
 ): MenuItemConstructorOptions[] {
-  const escapeMenuLabel = (text: string): string => text.replace(/&/g, '&&')
   const grouped = new Map<string, { scriptName: string; items: UserscriptMenuCommand[] }>()
   for (const cmd of commands) {
     let group = grouped.get(cmd.scriptId)
@@ -54,6 +57,77 @@ export function buildUserscriptMenuTemplate(
     label: escapeMenuLabel(group.scriptName),
     submenu: group.items.map(toMenuItem),
   }))
+}
+
+export function buildToolbarUserscriptsMenuTemplate(
+  ctx: Pick<IpcContext, 't' | 'buildUserscriptMenuTemplate'>,
+  runtime: ProfileRuntime,
+): MenuItemConstructorOptions[] {
+  const status = runtime.userscriptHost.getStatus()
+  if (!status.masterEnabled) {
+    return [
+      { label: ctx.t('menus.toolbar.userscriptsDisabled'), enabled: false },
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.toolbar.manageUserscripts'),
+        click: () => {
+          runtime.windowManager.setActiveTab('experimental')
+        },
+      },
+    ]
+  }
+
+  const template: MenuItemConstructorOptions[] = []
+  if (status.scripts.length === 0) {
+    template.push({ label: ctx.t('menus.toolbar.userscriptsEmpty'), enabled: false })
+  } else {
+    template.push({ label: ctx.t('menus.toolbar.userscriptsSectionHeader'), enabled: false })
+    for (const script of status.scripts) {
+      const displayName = script.meta.name || script.fileName
+      template.push({
+        label: escapeMenuLabel(displayName),
+        type: 'checkbox',
+        checked: script.enabled,
+        ...(script.meta.description ? { toolTip: script.meta.description } : {}),
+        click: () => {
+          void runtime.userscriptHost
+            .setScriptEnabled(script.id, !script.enabled)
+            .catch(() => {
+              // Ignore toggle error in detached menu callback
+            })
+        },
+      })
+    }
+  }
+
+  const userscriptCommands = runtime.userscriptHost.getMenuCommands?.() ?? []
+  if (userscriptCommands.length > 0) {
+    template.push(
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.toolbar.userscriptCommands'),
+        submenu: ctx.buildUserscriptMenuTemplate(runtime, userscriptCommands),
+      },
+    )
+  }
+
+  template.push(
+    { type: 'separator' },
+    {
+      label: ctx.t('menus.toolbar.reloadGameToApply'),
+      click: () => {
+        runtime.windowManager.reload()
+      },
+    },
+    {
+      label: ctx.t('menus.toolbar.manageUserscripts'),
+      click: () => {
+        runtime.windowManager.setActiveTab('experimental')
+      },
+    },
+  )
+
+  return template
 }
 
 export function registerExtensionIpc(ctx: IpcContext): void {

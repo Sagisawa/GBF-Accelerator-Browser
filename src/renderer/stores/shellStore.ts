@@ -1314,6 +1314,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setUserscriptsToolbarButtonEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -1840,6 +1846,7 @@ export const useShellStore = defineStore('shell', () => {
     setDebugMode,
     setHomePage,
     setTarouToolbarButtonEnabled,
+    setUserscriptsToolbarButtonEnabled,
     setToolPanelAttachment,
     checkForUpdates,
     downloadUpdate,

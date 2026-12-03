@@ -8,6 +8,7 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
+import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 
 const store = useShellStore()
@@ -391,6 +392,17 @@ function formatUserscriptWarning(code: string): string {
             <span>{{ formatUserscriptWarning(warn) }}</span>
           </div>
         </UiInsetPanel>
+      </div>
+
+      <div class="hairline-t pt-1">
+        <UiSettingRow
+          :label="t('settings.userscripts.toolbarButton')"
+          :description="t('settings.userscripts.toolbarButtonHint')"
+          :model-value="store.appSettings.userscriptsToolbarButtonEnabled"
+          :disabled="userscriptControlsDisabled"
+          :aria-label="t('settings.userscripts.toolbarButton')"
+          @update:model-value="store.setUserscriptsToolbarButtonEnabled($event)"
+        />
       </div>
 
       <label

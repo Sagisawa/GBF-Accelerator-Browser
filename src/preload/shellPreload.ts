@@ -110,6 +110,7 @@ export interface GbfShellApi {
   setDebugMode(enabled: boolean): Promise<AppSettings>
   setHomePage(homePage: HomePageConfig): Promise<AppSettings>
   setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
+  setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
 
   getUpdateState(): Promise<UpdateStatusState>
@@ -158,6 +159,7 @@ export interface GbfShellApi {
   copyCurrentUrl(): Promise<string>
   popupToolbarMoreMenu(anchorX?: number): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
+  popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -288,6 +290,8 @@ const api: GbfShellApi = {
   setHomePage: (homePage) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_HOME_PAGE, homePage),
   setTarouToolbarButtonEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
+  setUserscriptsToolbarButtonEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 
   getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
@@ -341,6 +345,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX),
   popupToolbarProfileMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
+  popupToolbarUserscriptsMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU, anchorX),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>

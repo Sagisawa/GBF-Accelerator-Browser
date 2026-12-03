@@ -291,6 +291,18 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     )
   })
 
+  ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU, (event, anchorX?: number) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    runtime.windowManager.popupToolbarMenu(
+      ctx.buildToolbarUserscriptsMenuTemplate(runtime),
+      anchorX,
+      undefined,
+      targetWin,
+    )
+  })
+
   ipcMain.handle(IPC_CHANNELS.COMPANION_OPEN_URL, (event, input?: OpenCompanionInput) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return

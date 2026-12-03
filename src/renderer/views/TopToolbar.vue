@@ -9,6 +9,7 @@ import {
   Columns2,
   Download,
   Ellipsis,
+  FileCode2,
   Home,
   Loader2,
   Pin,
@@ -74,6 +75,22 @@ function openMoreMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
   void window.gbfShell.popupToolbarMoreMenu(anchorX)
+}
+
+const enabledUserscriptCount = computed(
+  () => store.userscriptStatus.scripts.filter((script) => script.enabled).length,
+)
+
+const userscriptsToolbarTip = computed(() =>
+  enabledUserscriptCount.value > 0
+    ? t('toolbar.userscriptsMenuActiveTip', { count: enabledUserscriptCount.value })
+    : t('toolbar.userscriptsMenuTip'),
+)
+
+function openUserscriptsMenu(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void window.gbfShell.popupToolbarUserscriptsMenu(anchorX)
 }
 
 const activeDownload = computed(
@@ -196,6 +213,21 @@ function openDownloadsMenu(event: MouseEvent): void {
         @click="store.openTarouView('WindowPanel')"
       >
         <TarouDogIcon class="w-3.5 h-3.5" :stroke-width="1.85" />
+      </button>
+
+      <button
+        v-if="store.userscriptStatus.masterEnabled && store.appSettings.userscriptsToolbarButtonEnabled"
+        type="button"
+        class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :title="userscriptsToolbarTip"
+        :aria-label="t('toolbar.userscriptsMenuLabel')"
+        @click="openUserscriptsMenu"
+      >
+        <FileCode2 class="w-3.5 h-3.5" />
+        <span
+          v-if="enabledUserscriptCount > 0"
+          class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500"
+        />
       </button>
     </nav>
 
