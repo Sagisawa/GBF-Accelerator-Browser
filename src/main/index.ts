@@ -722,7 +722,7 @@ async function bootstrap(): Promise<void> {
       })
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
-        runtime.windowManager.setTheme(settings.theme)
+        runtime.setTheme(settings.theme)
         runtime.windowManager.setLanguage(settings.language)
         runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)
         runtime.windowManager.setOverlayPersistentWhenUnfocused(

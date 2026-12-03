@@ -52,6 +52,13 @@ export type ActiveRightTab =
 
 export type ExperimentalSectionId = 'userscripts'
 
+export interface TopToastOverlayState {
+  visible: boolean
+  title: string
+  message: string
+  theme: AppTheme
+}
+
 export interface GamePageMetrics {
   hasGameColumn: boolean
   hasMobageBar: boolean

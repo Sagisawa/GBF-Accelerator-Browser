@@ -603,6 +603,33 @@ export class WindowManager {
     return WindowOverlayCoordinator.getGameClipScreenBounds(this.mainWindow, clip)
   }
 
+  getTopToastAnchorBounds(): Rectangle | null {
+    const clipBounds = this.getGameClipScreenBounds()
+    if (clipBounds) {
+      return clipBounds
+    }
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      !this.mainWindow.isVisible()
+    ) {
+      return null
+    }
+    const content = this.mainWindow.getContentBounds()
+    const topOffset = this.getEffectiveTopBarHeight()
+    const height = content.height - topOffset
+    if (content.width <= 0 || height <= 0) {
+      return null
+    }
+    return {
+      x: content.x,
+      y: content.y + topOffset,
+      width: content.width,
+      height,
+    }
+  }
+
   setOverlayPersistentWhenUnfocused(enabled: boolean): void {
     const next = Boolean(enabled)
     if (this.overlayPersistentWhenUnfocused === next) return

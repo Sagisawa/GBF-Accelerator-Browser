@@ -122,6 +122,7 @@ export const IPC_CHANNELS = {
   TAROU_OPEN_ACTION_MENU: 'tarou:openActionMenu',
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
   TAROU_NOTIFICATION: 'tarou:notification',
+  TOP_TOAST_STATE: 'topToast:state',
 
   // Extension Desktop Notification Overlay
   EXTENSION_NOTIFICATION_GET_SNAPSHOT: 'extensionNotification:getSnapshot',

@@ -200,7 +200,7 @@ describe('TopToolbar.vue', () => {
     }
   })
 
-  it('hides tarouToast in TopToolbar on macOS so only the App.vue bottom pill is shown', async () => {
+  it('does not render overlapping tarouToast pills inside TopToolbar on macOS or Windows', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -221,6 +221,6 @@ describe('TopToolbar.vue', () => {
 
     store.appMeta.platform = 'win32'
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('已启用「测试脚本」')
+    expect(wrapper.text()).not.toContain('已启用「测试脚本」')
   })
 })

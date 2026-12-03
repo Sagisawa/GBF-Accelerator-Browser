@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
-import type { GameEntryId, ProfileInfo } from '@shared/types'
+import type { AppTheme, GameEntryId, ProfileInfo } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -17,6 +17,7 @@ import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
+import { TopToastOverlay } from './topToastOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import type { DiagnosticsSink } from './diagnostics'
@@ -62,6 +63,7 @@ export class ProfileRuntime {
   readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
+  readonly topToastOverlay: TopToastOverlay | null
   readonly bookmarkOverlay: BookmarkOverlay
   readonly floatingBallOverlay: FloatingBallOverlay
   readonly downloadManager: DownloadManager
@@ -267,7 +269,7 @@ export class ProfileRuntime {
         this.tarouHost.saveContextMenuItems(items)
       },
       onNotification: (payload) => {
-        this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+        this.notifyToolbarToast(payload)
       },
       showDesktopNotification: (payload) => {
         this.extensionNotificationOverlay?.push({
@@ -303,6 +305,14 @@ export class ProfileRuntime {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
     })
+    this.topToastOverlay =
+      process.platform !== 'darwin'
+        ? new TopToastOverlay({
+            preloadDir: options.preloadDir,
+            rendererDir: options.rendererDir,
+            theme: this.appSettingsManager.getSettings().theme,
+          })
+        : null
     this.bookmarkOverlay = new BookmarkOverlay({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -379,6 +389,7 @@ export class ProfileRuntime {
     this.windowManager.setOnOverlayBoundsChanged(() => {
       this.bookmarkManager.syncOverlay(this.profileId)
       this.floatingBallManager.syncOverlay(this.profileId)
+      this.topToastOverlay?.syncBounds(this.windowManager.getTopToastAnchorBounds())
     })
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
@@ -420,6 +431,7 @@ export class ProfileRuntime {
     this.startupWindowsCreatedMs = windowsCreatedAtMs
 
     this.gestureOverlay.init(mainWindow)
+    this.topToastOverlay?.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
     this.floatingBallOverlay.init(mainWindow)
     if (this.windowManager.getLayoutState().alwaysOnTop) {
@@ -659,10 +671,24 @@ export class ProfileRuntime {
     }
   }
 
+  notifyToolbarToast(payload: { title: string; message: string }): void {
+    if (this.topToastOverlay) {
+      this.topToastOverlay.show(payload, this.windowManager.getTopToastAnchorBounds())
+      return
+    }
+    this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+  }
+
+  setTheme(theme: AppTheme): void {
+    this.windowManager.setTheme(theme)
+    this.topToastOverlay?.setTheme(theme)
+  }
+
   hideForBossKey(muteOnHide: boolean): void {
     // Capture docked popup & companion visibility BEFORE mainWindow.hide() triggers dock hide sync
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
+    this.topToastOverlay?.hideImmediate()
     this.floatingBallOverlay.hideImmediate()
     this.toolPanelWindow.hideForBossKey()
     this.windowManager.hideForBossKey(muteOnHide)
@@ -710,6 +736,7 @@ export class ProfileRuntime {
     this.floatingBallOverlay.dispose()
     this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
+    this.topToastOverlay?.dispose()
     this.companionWindows.dispose()
     this.toolPanelWindow.dispose()
     this.windowDockManager.dispose()

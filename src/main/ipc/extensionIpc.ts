@@ -100,7 +100,7 @@ export function buildToolbarUserscriptsMenuTemplate(
           void runtime.userscriptHost
             .setScriptEnabled(script.id, nextEnabled)
             .then((res) => {
-              runtime.sendToMainWindow?.(IPC_CHANNELS.TAROU_NOTIFICATION, {
+              const payload = {
                 title: ctx.t('menus.toolbar.userscriptsToastTitle'),
                 message: res.ok
                   ? ctx.t(
@@ -110,7 +110,12 @@ export function buildToolbarUserscriptsMenuTemplate(
                       { name: displayName },
                     )
                   : res.error || ctx.t('common.unknownError'),
-              })
+              }
+              if (typeof runtime.notifyToolbarToast === 'function') {
+                runtime.notifyToolbarToast(payload)
+                return
+              }
+              runtime.sendToMainWindow?.(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
             })
             .catch(() => {
               // Ignore toggle error in detached menu callback

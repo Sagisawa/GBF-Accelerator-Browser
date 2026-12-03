@@ -152,17 +152,6 @@ function openDownloadsMenu(event: MouseEvent): void {
         : 'pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px]'
     "
   >
-    <div
-      v-if="!isMac && store.tarouToast"
-      class="pointer-events-none absolute inset-y-1 left-1.5 right-[140px] z-30 flex items-center justify-center"
-    >
-      <div
-        class="liquid-pill px-3 py-0.5 rounded-full text-[11.5px] text-label-primary max-w-full truncate"
-      >
-        <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
-        <span>{{ store.tarouToast.message }}</span>
-      </div>
-    </div>
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
     <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
