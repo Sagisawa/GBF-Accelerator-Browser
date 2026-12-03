@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BaseWindow } from 'electron'
 
@@ -48,7 +49,7 @@ describe('macClipHelper window helpers', () => {
     expect(getNativeWindowHandle).not.toHaveBeenCalled()
   })
 
-  it('skips loading the native addon outside Electron and invokes it inside Electron on darwin', async () => {
+  it('skips loading when outside Electron or addon binary is absent, and invokes addon inside Electron', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     const getNativeWindowHandle = vi.fn(() => Buffer.from('handle'))
     const win = {
@@ -65,6 +66,13 @@ describe('macClipHelper window helpers', () => {
       value: { ...originalVersions, electron: '45.5.0' },
       configurable: true,
     })
+    const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false)
+    const modWithoutBinary = await import('../../src/main/macClipHelper')
+    modWithoutBinary.setMacWindowExcludedFromWindowsMenu(win, true)
+    expect(getNativeWindowHandle).not.toHaveBeenCalled()
+
+    vi.resetModules()
+    existsSpy.mockImplementation((p) => String(p).endsWith('mac_clip.node'))
     const setWindowExcludedFromWindowsMenu = vi.fn(() => true)
     const setWindowAcceptsMouseMoved = vi.fn(() => true)
     vi.spyOn(process, 'dlopen').mockImplementation((mod) => {
