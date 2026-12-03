@@ -110,6 +110,44 @@ function openCustomExtensionsMenu(event: MouseEvent): void {
   void window.gbfShell.popupToolbarCustomExtensionsMenu(anchorX)
 }
 
+// 左侧图标簇的三个可选按钮（太郎 / 用户脚本 / 自定义扩展）的显示条件，与下方 v-if 一一对应。
+const tarouToolbarButtonVisible = computed(
+  () => store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled,
+)
+const userscriptsToolbarButtonVisible = computed(
+  () => store.userscriptStatus.masterEnabled && store.appSettings.userscriptsToolbarButtonEnabled,
+)
+const customExtensionsToolbarButtonVisible = computed(
+  () =>
+    store.customExtensionsStatus.masterEnabled &&
+    store.appSettings.customExtensionsToolbarButtonEnabled,
+)
+
+/**
+ * 三个可选按钮同时出现时，左簇从 6 格涨到 7 格，会挤掉右侧按钮的空间。
+ * 窗口可被程序化收缩到 336px 甚至 320px（远低于手动缩放的 420px 下限），
+ * 因此按可用宽度分档压缩，保证左簇与右侧按钮之间始终留出空隙：
+ *   ≥420px  28px→24px，间隙 2px→1px（7 格 174px，与只开两项的 178px 持平）
+ *   380-419 24px→22px，间隙归零
+ *   360-379 24px→20px，间隙归零
+ *   <360px  24px→18px，间隙归零
+ * 未全开时尺寸与间隙完全不变。
+ */
+const navDense = computed(
+  () =>
+    [
+      tarouToolbarButtonVisible.value,
+      userscriptsToolbarButtonVisible.value,
+      customExtensionsToolbarButtonVisible.value,
+    ].filter(Boolean).length === 3,
+)
+
+const navBtnSizeClass = computed(() =>
+  navDense.value
+    ? 'w-[18px] h-[18px] min-[360px]:w-5 min-[360px]:h-5 min-[380px]:w-[22px] min-[380px]:h-[22px] min-[420px]:w-6 min-[420px]:h-6'
+    : 'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7',
+)
+
 const activeDownload = computed(
   () => store.downloads.find((item) => item.state === 'progressing') ?? null,
 )
@@ -172,10 +210,15 @@ function openDownloadsMenu(event: MouseEvent): void {
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
     <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav class="flex items-center gap-0.5 shrink-0">
+    <nav
+      class="flex items-center shrink-0"
+      :class="navDense ? 'gap-0 min-[420px]:gap-px' : 'gap-0.5'"
+      :data-nav-dense="navDense ? 'true' : 'false'"
+    >
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="t('toolbar.back')"
         @click="goBack"
       >
@@ -184,7 +227,8 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="t('toolbar.reload')"
         @click="reload"
       >
@@ -193,7 +237,8 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="t('toolbar.home')"
         @click="goHome"
       >
@@ -202,7 +247,8 @@ function openDownloadsMenu(event: MouseEvent): void {
 
       <button
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
       >
@@ -210,9 +256,10 @@ function openDownloadsMenu(event: MouseEvent): void {
       </button>
 
       <button
-        v-if="store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled"
+        v-if="tarouToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
@@ -221,9 +268,10 @@ function openDownloadsMenu(event: MouseEvent): void {
       </button>
 
       <button
-        v-if="store.userscriptStatus.masterEnabled && store.appSettings.userscriptsToolbarButtonEnabled"
+        v-if="userscriptsToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="userscriptsToolbarTip"
         :aria-label="t('toolbar.userscriptsMenuLabel')"
         @click="openUserscriptsMenu"
@@ -232,12 +280,10 @@ function openDownloadsMenu(event: MouseEvent): void {
       </button>
 
       <button
-        v-if="
-          store.customExtensionsStatus.masterEnabled &&
-          store.appSettings.customExtensionsToolbarButtonEnabled
-        "
+        v-if="customExtensionsToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :class="navBtnSizeClass"
         :title="customExtensionsToolbarTip"
         :aria-label="t('toolbar.customExtensionsMenuLabel')"
         @click="openCustomExtensionsMenu"

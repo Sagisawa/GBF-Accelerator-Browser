@@ -286,4 +286,53 @@ describe('TopToolbar.vue', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('button[aria-label="开发者模式扩展菜单"]').exists()).toBe(false)
   })
+
+  it('compacts the left nav only when all three optional buttons are visible', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      tarouToolbarButtonEnabled: true,
+      userscriptsToolbarButtonEnabled: true,
+      customExtensionsToolbarButtonEnabled: false,
+    })
+    store.tarouStatus = reactive({ ...store.tarouStatus, loaded: true })
+    store.userscriptStatus = reactive({ ...store.userscriptStatus, masterEnabled: true })
+    store.customExtensionsStatus = reactive({
+      ...store.customExtensionsStatus,
+      masterEnabled: true,
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+
+    const wrapper = mount(TopToolbar, {
+      global: { plugins: [pinia] },
+    })
+
+    const nav = wrapper.find('nav')
+    const backBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`)
+
+    expect(nav.attributes('data-nav-dense')).toBe('false')
+    expect(nav.classes()).toContain('gap-0.5')
+    expect(backBtn.classes()).toContain('min-[420px]:w-7')
+    expect(backBtn.classes()).toContain('min-[420px]:h-7')
+
+    store.appSettings.customExtensionsToolbarButtonEnabled = true
+    await wrapper.vm.$nextTick()
+
+    expect(nav.attributes('data-nav-dense')).toBe('true')
+    expect(nav.classes()).toContain('gap-0')
+    expect(nav.classes()).toContain('min-[420px]:gap-px')
+    expect(nav.classes()).not.toContain('gap-0.5')
+    expect(backBtn.classes()).not.toContain('min-[420px]:w-7')
+    expect(backBtn.classes()).not.toContain('min-[420px]:h-7')
+    expect(backBtn.classes()).toContain('w-[18px]')
+    expect(backBtn.classes()).toContain('min-[380px]:w-[22px]')
+    expect(backBtn.classes()).toContain('min-[420px]:w-6')
+  })
 })
