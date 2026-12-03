@@ -491,6 +491,16 @@ static void ensureAlwaysActiveMouseTracking(NSWindow* win, bool accepts) {
   [cv addTrackingArea:area];
 }
 
+static NSWindow* resolveWindowFromBufferArg(napi_env env, napi_value arg) {
+  void* data = nullptr;
+  size_t len = 0;
+  if (napi_get_buffer_info(env, arg, &data, &len) != 0 || !data || len < sizeof(void*)) {
+    return nil;
+  }
+  __unsafe_unretained NSView* root = *reinterpret_cast<NSView* __unsafe_unretained*>(data);
+  return root ? [root window] : nil;
+}
+
 static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2];
@@ -500,19 +510,34 @@ static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info in
   napi_get_boolean(env, false, &retFalse);
   if (argc < 2) return retFalse;
 
-  void* data = nullptr;
-  size_t len = 0;
-  if (napi_get_buffer_info(env, args[0], &data, &len) != 0 || !data || len < sizeof(void*)) {
-    return retFalse;
-  }
-  __unsafe_unretained NSView* root = *reinterpret_cast<NSView* __unsafe_unretained*>(data);
-  NSWindow* win = root ? [root window] : nil;
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
   if (!win) return retFalse;
 
   bool accepts = true;
   napi_get_value_bool(env, args[1], &accepts);
   [win setAcceptsMouseMovedEvents:(accepts ? YES : NO)];
   ensureAlwaysActiveMouseTracking(win, accepts);
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value SetWindowExcludedFromWindowsMenu(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 2) return retFalse;
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  if (!win) return retFalse;
+
+  bool excluded = true;
+  napi_get_value_bool(env, args[1], &excluded);
+  [win setExcludedFromWindowsMenu:(excluded ? YES : NO)];
 
   napi_value retTrue;
   napi_get_boolean(env, true, &retTrue);
@@ -671,13 +696,14 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
-  napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnStartMon, fnStopMon, fnStartDrag,
-      fnStopDrag, fnIsPrimaryPressed;
+  napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
+      fnStartDrag, fnStopDrag, fnIsPrimaryPressed;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
   napi_create_function(env, "removeClipContainer", NAPI_AUTO_LENGTH, RemoveClipContainer, nullptr, &fnRemove);
   napi_create_function(env, "setWindowAcceptsMouseMoved", NAPI_AUTO_LENGTH, SetWindowAcceptsMouseMoved, nullptr, &fnAccMove);
+  napi_create_function(env, "setWindowExcludedFromWindowsMenu", NAPI_AUTO_LENGTH, SetWindowExcludedFromWindowsMenu, nullptr, &fnExclWinMenu);
   napi_create_function(env, "startMouseMoveMonitor", NAPI_AUTO_LENGTH, StartMouseMoveMonitor, nullptr, &fnStartMon);
   napi_create_function(env, "stopMouseMoveMonitor", NAPI_AUTO_LENGTH, StopMouseMoveMonitor, nullptr, &fnStopMon);
   napi_create_function(env, "startMouseDragMonitor", NAPI_AUTO_LENGTH, StartMouseDragMonitor, nullptr, &fnStartDrag);
@@ -688,6 +714,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
   napi_set_named_property(env, exports, "removeClipContainer", fnRemove);
   napi_set_named_property(env, exports, "setWindowAcceptsMouseMoved", fnAccMove);
+  napi_set_named_property(env, exports, "setWindowExcludedFromWindowsMenu", fnExclWinMenu);
   napi_set_named_property(env, exports, "startMouseMoveMonitor", fnStartMon);
   napi_set_named_property(env, exports, "stopMouseMoveMonitor", fnStopMon);
   napi_set_named_property(env, exports, "startMouseDragMonitor", fnStartDrag);

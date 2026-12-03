@@ -26,6 +26,7 @@ interface MacClipNativeModule {
   ): boolean
   removeClipContainer(windowHandle: Buffer, clipKey: string): boolean
   setWindowAcceptsMouseMoved?: (windowHandle: Buffer, accepts: boolean) => boolean
+  setWindowExcludedFromWindowsMenu?: (windowHandle: Buffer, excluded: boolean) => boolean
   startMouseMoveMonitor?: (callback: () => void) => boolean
   stopMouseMoveMonitor?: () => boolean
   startMouseDragMonitor?: (callback: (isMouseUp: boolean) => void) => boolean
@@ -154,7 +155,10 @@ export class MacViewClipper {
 const mouseMoveListeners = new Set<() => void>()
 let mouseMoveMonitorActive = false
 
-export function setMacWindowAcceptsMouseMoved(win: BaseWindow | null, accepts: boolean): void {
+function withMacWindowHandle(
+  win: BaseWindow | null,
+  action: (addon: MacClipNativeModule, handle: Buffer) => void,
+): void {
   if (
     process.platform !== 'darwin' ||
     !win ||
@@ -164,7 +168,24 @@ export function setMacWindowAcceptsMouseMoved(win: BaseWindow | null, accepts: b
     return
   }
   const addon = loadMacClipAddon()
-  addon?.setWindowAcceptsMouseMoved?.(win.getNativeWindowHandle(), accepts)
+  if (!addon) return
+  action(addon, win.getNativeWindowHandle())
+}
+
+export function setMacWindowAcceptsMouseMoved(win: BaseWindow | null, accepts: boolean): void {
+  withMacWindowHandle(win, (addon, handle) => {
+    addon.setWindowAcceptsMouseMoved?.(handle, accepts)
+  })
+}
+
+/** Excludes auxiliary macOS overlay/popup windows from the Window menu and Dock window list. */
+export function setMacWindowExcludedFromWindowsMenu(
+  win: BaseWindow | null,
+  excluded: boolean,
+): void {
+  withMacWindowHandle(win, (addon, handle) => {
+    addon.setWindowExcludedFromWindowsMenu?.(handle, excluded)
+  })
 }
 
 export function registerMacMouseMoveListener(listener: () => void): () => void {

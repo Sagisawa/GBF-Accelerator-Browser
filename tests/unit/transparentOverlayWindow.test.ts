@@ -8,6 +8,7 @@ const {
   macMouseListeners,
   macDragListeners,
   mockSetMacWindowAcceptsMouseMoved,
+  mockSetMacWindowExcludedFromWindowsMenu,
   mockRegisterMacMouseMoveListener,
   mockRegisterMacMouseDragListener,
   mockIsMacPrimaryMouseButtonPressed,
@@ -70,6 +71,7 @@ const {
   const listeners = new Set<() => void>()
   const dragListeners = new Set<(isMouseUp: boolean) => void>()
   const setAcceptsMouseMoved = vi.fn()
+  const setExcludedFromWindowsMenu = vi.fn()
   const registerMouseMoveListener = vi.fn((listener: () => void) => {
     listeners.add(listener)
     return () => {
@@ -92,6 +94,7 @@ const {
     macMouseListeners: listeners,
     macDragListeners: dragListeners,
     mockSetMacWindowAcceptsMouseMoved: setAcceptsMouseMoved,
+    mockSetMacWindowExcludedFromWindowsMenu: setExcludedFromWindowsMenu,
     mockRegisterMacMouseMoveListener: registerMouseMoveListener,
     mockRegisterMacMouseDragListener: registerMouseDragListener,
     mockIsMacPrimaryMouseButtonPressed: isPrimaryPressed,
@@ -100,6 +103,7 @@ const {
 
 vi.mock('../../src/main/macClipHelper', () => ({
   setMacWindowAcceptsMouseMoved: mockSetMacWindowAcceptsMouseMoved,
+  setMacWindowExcludedFromWindowsMenu: mockSetMacWindowExcludedFromWindowsMenu,
   registerMacMouseMoveListener: mockRegisterMacMouseMoveListener,
   registerMacMouseDragListener: mockRegisterMacMouseDragListener,
   isMacPrimaryMouseButtonPressed: mockIsMacPrimaryMouseButtonPressed,
@@ -133,6 +137,7 @@ afterEach(() => {
   macDragListeners.clear()
   mouseButtonState.primaryDown = false
   mockSetMacWindowAcceptsMouseMoved.mockClear()
+  mockSetMacWindowExcludedFromWindowsMenu.mockClear()
   mockRegisterMacMouseMoveListener.mockClear()
   mockRegisterMacMouseDragListener.mockClear()
   mockIsMacPrimaryMouseButtonPressed.mockClear()
@@ -162,6 +167,7 @@ describe('TransparentOverlayWindow', () => {
     expect(win.loadURL).toHaveBeenCalledWith('http://localhost:5173/bookmarkOverlay.html')
     expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true })
     expect(win.setMenuBarVisibility).toHaveBeenCalledWith(false)
+    expect(mockSetMacWindowExcludedFromWindowsMenu).toHaveBeenCalledWith(win, true)
 
     // Not ready until did-finish-load
     expect(host.isReady()).toBe(false)

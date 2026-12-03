@@ -71,14 +71,18 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
       readonly contentView = new MockView()
       readonly webContents = new MockWebContents()
       bounds: { x: number; y: number; width: number; height: number }
+      title = ''
       visible = false
       minimized = false
       destroyed = false
       loadUrlCalls: string[] = []
       loadFileCalls: string[] = []
 
-      constructor(opts: { x?: number; y?: number; width?: number; height?: number } = {}) {
+      constructor(
+        opts: { x?: number; y?: number; width?: number; height?: number; title?: string } = {},
+      ) {
         super()
+        this.title = opts.title ?? ''
         this.bounds = {
           x: opts.x ?? 100,
           y: opts.y ?? 100,
@@ -427,6 +431,57 @@ describe('ToolPanelWindow', () => {
     })
     expect(tarouOpenRes?.action).toBe('deny')
     expect(navigateGeneric).toHaveBeenCalledWith('https://game.granbluefantasy.jp/#quest')
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('formats profile-aware window titles and blocks HTML <title> overrides', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      initialActiveTab: 'tarou',
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    expect(win.title).toBe('功能面板 · 主账号')
+
+    const preventDefault = vi.fn()
+    win.webContents.emit('page-title-updated', { preventDefault }, 'GBF Tool Panel')
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+
+    panel.setProfile({
+      id: 'p-111',
+      name: '111',
+      partition: 'persist:gbf-p-111',
+      color: '#38bdf8',
+      isDefault: false,
+      isRunning: true,
+      createdAt: 1,
+    })
+    expect(win.setTitle).toHaveBeenLastCalledWith('功能面板 · 111')
+
+    panel.setLanguage('en')
+    expect(win.setTitle).toHaveBeenLastCalledWith('Tool Panel · 111')
 
     panel.dispose()
     dockManager.dispose()

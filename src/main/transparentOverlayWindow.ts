@@ -4,6 +4,7 @@ import {
   isMacPrimaryMouseButtonPressed,
   registerMacMouseMoveListener,
   setMacWindowAcceptsMouseMoved,
+  setMacWindowExcludedFromWindowsMenu,
 } from './macClipHelper'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
@@ -185,6 +186,7 @@ export class TransparentOverlayWindow {
     }
     this.applyIgnoreMouseEvents(overlay, false)
     overlay.setMenuBarVisibility(false)
+    setMacWindowExcludedFromWindowsMenu(overlay, true)
 
     overlay.webContents.once('did-finish-load', () => {
       this.ready = true

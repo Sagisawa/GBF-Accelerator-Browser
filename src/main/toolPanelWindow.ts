@@ -8,6 +8,7 @@ import {
 } from 'electron'
 import {
   DEFAULT_GAME_ENTRY,
+  DEFAULT_PROFILE_NAME,
   type ActiveRightTab,
   type AppLanguage,
   type AppTheme,
@@ -140,8 +141,11 @@ export class ToolPanelWindow {
   }
 
   private buildTitle(): string {
-    const label = this.t('toolPanel.title')
-    return this.profile.name ? `${label} · ${this.profile.name}` : label
+    const profileLabel =
+      !this.profile.name || (this.profile.isDefault && this.profile.name === DEFAULT_PROFILE_NAME)
+        ? this.t('common.defaultAccount')
+        : this.profile.name
+    return this.t('toolPanel.title', { name: profileLabel })
   }
 
   private isTarouSidePanelActiveMode(): boolean {
@@ -362,6 +366,9 @@ export class ToolPanelWindow {
       win.setAlwaysOnTop(true, 'floating')
     }
 
+    win.webContents.on('page-title-updated', (event) => {
+      event.preventDefault()
+    })
     win.webContents.on('before-input-event', (event, input) => {
       if (isImmersiveModeShortcut(input, process.platform)) {
         this.options.onToggleImmersiveMode?.()

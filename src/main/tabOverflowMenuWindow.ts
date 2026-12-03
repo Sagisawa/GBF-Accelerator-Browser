@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
+import { setMacWindowExcludedFromWindowsMenu } from './macClipHelper'
 
 export interface TabOverflowMenuItem {
   id: string
@@ -159,6 +160,7 @@ export class TabOverflowMenuWindow {
       },
     })
     win.setMenuBarVisibility(false)
+    setMacWindowExcludedFromWindowsMenu(win, true)
     win.setAlwaysOnTop(true, 'pop-up-menu')
     win.on('blur', () => {
       this.close({ focusParent: false })

@@ -69,6 +69,7 @@ vi.mock('@main/macClipHelper', () => ({
   isMacPrimaryMouseButtonPressed: () => false,
   registerMacMouseMoveListener: () => () => {},
   setMacWindowAcceptsMouseMoved: () => {},
+  setMacWindowExcludedFromWindowsMenu: () => {},
 }))
 
 import {
