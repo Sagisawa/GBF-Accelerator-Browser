@@ -146,7 +146,7 @@ export const IPC_CHANNELS = {
   USERSCRIPTS_STATUS_CHANGED: 'userscripts:statusChanged',
   EXPERIMENTAL_FOCUS_SECTION: 'experimental:focusSection',
 
-  // Developer Mode: Custom Unpacked Extensions Host (Opt-in, Default Disabled)
+  // Custom Unpacked Extensions Host (Opt-in, Default Disabled)
   CUSTOM_EXTENSIONS_GET_STATUS: 'customExtensions:getStatus',
   CUSTOM_EXTENSIONS_SET_MASTER_ENABLED: 'customExtensions:setMasterEnabled',
   CUSTOM_EXTENSIONS_IMPORT_DIR: 'customExtensions:importDir',

@@ -360,7 +360,7 @@ export interface AppSettings {
   tarouToolbarButtonEnabled: boolean
   /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled. */
   userscriptsToolbarButtonEnabled: boolean
-  /** Show the Developer Mode custom extensions button in the top toolbar when developer mode is enabled. */
+  /** Show the custom extensions button in the top toolbar when custom extensions are enabled. */
   customExtensionsToolbarButtonEnabled: boolean
   /**
    * Keep the bookmark strip and floating ball visible (and clickable) while the window is not

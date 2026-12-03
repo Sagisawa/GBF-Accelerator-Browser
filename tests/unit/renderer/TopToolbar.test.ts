@@ -224,7 +224,7 @@ describe('TopToolbar.vue', () => {
     expect(wrapper.text()).not.toContain('已启用「测试脚本」')
   })
 
-  it('shows custom extensions quick menu button when developer mode has enabled extensions and invokes menu IPC', async () => {
+  it('shows custom extensions quick menu button when extensions are enabled and invokes menu IPC', async () => {
     const popupToolbarCustomExtensionsMenu = vi.fn()
     ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = {
       setEngineLogStreamActive: vi.fn(),
@@ -276,7 +276,7 @@ describe('TopToolbar.vue', () => {
       global: { plugins: [pinia] },
     })
 
-    const btn = wrapper.find('button[aria-label="开发者模式扩展菜单"]')
+    const btn = wrapper.find('button[aria-label="自定义扩展菜单"]')
     expect(btn.exists()).toBe(true)
     expect(btn.attributes('title')).toContain('1')
     await btn.trigger('click')
@@ -284,7 +284,7 @@ describe('TopToolbar.vue', () => {
 
     store.appSettings.customExtensionsToolbarButtonEnabled = false
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('button[aria-label="开发者模式扩展菜单"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="自定义扩展菜单"]').exists()).toBe(false)
   })
 
   it('compacts the left nav only when all three optional buttons are visible', async () => {

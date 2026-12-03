@@ -44,7 +44,7 @@ describe('CustomExtensionsCard.vue', () => {
     vi.restoreAllMocks()
   })
 
-  it('requires two-step risk confirmation before enabling Developer Mode', async () => {
+  it('requires two-step risk confirmation before enabling custom extensions', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -67,7 +67,7 @@ describe('CustomExtensionsCard.vue', () => {
     // Step 1: toggle opens confirmation panel without enabling yet
     await masterSwitch.trigger('click')
     expect(setMasterSpy).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('确认开启开发者模式')
+    expect(wrapper.text()).toContain('确认开启自定义扩展')
 
     // Cancel closes confirmation panel
     const cancelBtn = wrapper
@@ -76,7 +76,7 @@ describe('CustomExtensionsCard.vue', () => {
     expect(cancelBtn).toBeDefined()
     await cancelBtn!.trigger('click')
     expect(setMasterSpy).not.toHaveBeenCalled()
-    expect(wrapper.text()).not.toContain('确认开启开发者模式')
+    expect(wrapper.text()).not.toContain('确认开启自定义扩展')
 
     // Step 2: reopen and confirm
     await masterSwitch.trigger('click')

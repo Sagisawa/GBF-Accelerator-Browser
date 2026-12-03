@@ -1299,6 +1299,6 @@ describe('Extension decoupling & multi-extension isolation', () => {
     const labels = template.map((item) => item.label).filter(Boolean)
     expect(labels.some((l) => l!.includes('Toolbar Ext'))).toBe(true)
     expect(labels).toContain('全部重载已启用扩展')
-    expect(labels).toContain('打开开发者模式设置...')
+    expect(labels).toContain('打开自定义扩展设置...')
   })
 })
