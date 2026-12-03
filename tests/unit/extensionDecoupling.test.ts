@@ -15,6 +15,7 @@ const { createdWindows, mockMenuBuildFromTemplate, MockBrowserWindow, MockEventE
       close: ReturnType<typeof vi.fn>
       destroy: ReturnType<typeof vi.fn>
       show: ReturnType<typeof vi.fn>
+      showInactive: ReturnType<typeof vi.fn>
       hide: ReturnType<typeof vi.fn>
       focus: ReturnType<typeof vi.fn>
       isDestroyed: ReturnType<typeof vi.fn>
@@ -59,6 +60,9 @@ const { createdWindows, mockMenuBuildFromTemplate, MockBrowserWindow, MockEventE
       show = vi.fn(() => {
         this.visible = true
       })
+      showInactive = vi.fn(() => {
+        this.visible = true
+      })
       hide = vi.fn(() => {
         this.visible = false
       })
@@ -93,6 +97,7 @@ const { createdWindows, mockMenuBuildFromTemplate, MockBrowserWindow, MockEventE
           close: this.close,
           destroy: this.destroy,
           show: this.show,
+          showInactive: this.showInactive,
           hide: this.hide,
           focus: this.focus,
           isDestroyed: this.isDestroyed,
@@ -144,10 +149,36 @@ vi.mock('electron', () => ({
     show = vi.fn()
     close = vi.fn()
   },
+  screen: {
+    getPrimaryDisplay: () => ({
+      id: 1,
+      label: 'Primary',
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    }),
+    getAllDisplays: () => [
+      {
+        id: 1,
+        label: 'Primary',
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+        scaleFactor: 1,
+      },
+      {
+        id: 2,
+        label: 'Secondary',
+        bounds: { x: 1920, y: 0, width: 1280, height: 1024 },
+        workArea: { x: 1920, y: 0, width: 1280, height: 984 },
+        scaleFactor: 1.25,
+      },
+    ],
+  },
   WebContentsView: class MockWebContentsView {},
 }))
 
 import { ExtensionHostBridge } from '../../src/main/extensionHostBridge'
+import { createTarouCompatProfile } from '../../src/main/extensionCompatProfile'
 import { ExtensionRegistry } from '../../src/main/extensionRegistry'
 import { stageMv3Extension } from '../../src/main/extensionStaging'
 import { TarouExtensionHost } from '../../src/main/tarouExtensionHost'
@@ -305,6 +336,197 @@ describe('Extension decoupling & multi-extension isolation', () => {
     // Detaching ext-b drops refcount to 0 -> detaches native CDP once
     expect((await postRpc(bridge, 'debugger.detach', [{ tabId: 7 }], 'ext-b')).ok).toBe(true)
     expect(dbg.detach).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes host displays and window state through the bridge', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+    const mainFocus = vi.fn()
+    const mockMainWin = {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      focus: mainFocus,
+      getBounds: () => ({ x: 10, y: 20, width: 1200, height: 800 }),
+    } as unknown as BaseWindow
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => mockMainWin,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension({
+      extensionId: 'ext-a',
+      extBaseUrl: 'chrome-extension://ext-a',
+      extensionName: 'Ext A',
+    })
+
+    const displays = await postRpc(bridge, 'system.display.getInfo', [], 'ext-a')
+    expect(displays.ok).toBe(true)
+    const list = displays.result as Array<{
+      id: string
+      isPrimary: boolean
+      scaleFactor: number
+      bounds: Record<string, number>
+    }>
+    expect(list).toHaveLength(2)
+    expect(list[0]).toMatchObject({
+      id: '1',
+      isPrimary: true,
+      bounds: { left: 0, top: 0, width: 1920, height: 1080 },
+    })
+    expect(list[1]).toMatchObject({ id: '2', isPrimary: false, scaleFactor: 1.25 })
+
+    const win = await postRpc(bridge, 'windows.get', [1], 'ext-a')
+    expect(win.result).toMatchObject({ id: 1, state: 'normal', left: 10, top: 20 })
+
+    // Focusing the game window (hand-back after an auxiliary popup) is honoured.
+    const focusRes = await postRpc(bridge, 'windows.update', [1, { focused: true }], 'ext-a')
+    expect(focusRes.result).toMatchObject({ id: 1, focused: true, state: 'normal' })
+    expect(mainFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps chrome.windows.create semantics for non-primary extensions', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      { extensionId: 'ext-custom', extBaseUrl: 'chrome-extension://ext-custom', extensionName: 'Custom' },
+      { primary: false },
+    )
+
+    // Chrome creates a new window every time; identical URLs must not be coalesced.
+    const first = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-custom/popup.html', width: 420, height: 300 }],
+      'ext-custom',
+    )
+    const second = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-custom/popup.html', width: 420, height: 300 }],
+      'ext-custom',
+    )
+    expect(createdWindows).toHaveLength(2)
+    expect((first.result as { id: number }).id).not.toBe((second.result as { id: number }).id)
+
+    // `focused: false` keeps the window visible without stealing focus.
+    const third = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-custom/other.html', focused: false }],
+      'ext-custom',
+    )
+    expect(createdWindows[2].showInactive).toHaveBeenCalledTimes(1)
+    expect(createdWindows[2].focus).not.toHaveBeenCalled()
+    expect((third.result as { focused: boolean }).focused).toBe(false)
+
+    // Host UI actions keep the focus-existing behaviour.
+    const hostA = bridge.openExtensionPopup('chrome-extension://ext-custom/host.html', 'ext-custom')
+    const hostB = bridge.openExtensionPopup('chrome-extension://ext-custom/host.html', 'ext-custom')
+    expect(hostB.id).toBe(hostA.id)
+
+    // Compat profiles that model a singleton panel keep the focus-existing behaviour.
+    bridge.registerExtension({
+      extensionId: 'ext-primary',
+      extBaseUrl: 'chrome-extension://ext-primary',
+      extensionName: 'Primary',
+      compatProfile: createTarouCompatProfile(),
+    })
+    const primaryA = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-primary/panel.html' }],
+      'ext-primary',
+    )
+    const primaryB = await postRpc(
+      bridge,
+      'windows.create',
+      [{ url: 'chrome-extension://ext-primary/panel.html' }],
+      'ext-primary',
+    )
+    expect((primaryA.result as { id: number }).id).toBe((primaryB.result as { id: number }).id)
+  })
+
+  it('returns Chrome-style tabs.query results and keeps the legacy fallback profile-scoped', async () => {
+    const fakeSession = {
+      extensions: { getAllExtensions: () => [], loadExtension: vi.fn(), removeExtension: vi.fn() },
+    } as unknown as Session
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => fakeSession,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    bridge.registerExtension(
+      { extensionId: 'ext-generic', extBaseUrl: 'chrome-extension://ext-generic' },
+      { primary: false },
+    )
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-legacy',
+        extBaseUrl: 'chrome-extension://ext-legacy',
+        compatProfile: createTarouCompatProfile(),
+      },
+      { primary: false },
+    )
+
+    const miss = await postRpc(bridge, 'tabs.query', [{ url: 'https://example.com/*' }], 'ext-generic')
+    expect(miss.result).toEqual([])
+
+    const hit = await postRpc(
+      bridge,
+      'tabs.query',
+      [{ url: 'https://game.granbluefantasy.jp/*', active: true }],
+      'ext-generic',
+    )
+    const tabs = hit.result as Array<Record<string, unknown>>
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0]).toMatchObject({
+      id: 1,
+      windowId: 1,
+      active: true,
+      status: 'complete',
+      pinned: false,
+      highlighted: true,
+    })
+
+    // Legacy compat profiles keep the historical "always hand back the game tab" fallback.
+    const legacy = await postRpc(
+      bridge,
+      'tabs.query',
+      [{ url: 'https://example.com/*' }],
+      'ext-legacy',
+    )
+    expect((legacy.result as unknown[]).length).toBe(1)
   })
 
   it('keeps custom extensions, popups, badges, and menu items isolated when Tarou resets or disposes', async () => {
@@ -468,6 +690,9 @@ describe('Extension decoupling & multi-extension isolation', () => {
     expect(winsRes.ok).toBe(true)
     expect(Array.isArray(winsRes.result)).toBe(true)
     expect((winsRes.result as Array<{ id: number }>).length).toBeGreaterThanOrEqual(2)
+
+    const winGetRes = await postRpc(bridge, 'windows.get', [createdWindows[0].id], customId)
+    expect((winGetRes.result as { state?: string }).state).toBe('normal')
 
     await postRpc(bridge, 'windows.remove', [createdWindows[0].id], customId)
     expect(createdWindows[0].close).toHaveBeenCalledTimes(1)

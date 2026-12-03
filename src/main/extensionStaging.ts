@@ -916,6 +916,14 @@ export function buildElectronShimScript(params: {
     remove: (id, cb) => invoke(() => rpc("windows.remove", id), cb),
   });
 
+  const sysApi = chrome.system && typeof chrome.system === "object" ? chrome.system : {};
+  const sysDisplay = sysApi.display && typeof sysApi.display === "object" ? sysApi.display : {};
+  setProp(sysApi, "display", {
+    ...sysDisplay,
+    getInfo: (cb) => invoke(() => rpc("system.display.getInfo"), cb),
+  });
+  setProp(chrome, "system", sysApi);
+
   const origTabs = chrome.tabs && typeof chrome.tabs === "object" ? chrome.tabs : {};
   const tabCreated = makeEvent();
   const tabUpdated = makeEvent();

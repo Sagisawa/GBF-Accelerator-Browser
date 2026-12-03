@@ -42,6 +42,16 @@ export interface ExtensionCompatProfile {
   readonly fallbackSidePanelPath: string | null
   readonly defaultPopupPath?: string | null
   readonly sidePanelMenuNamespace?: 'extensionSidePanel' | 'tarouPanelMenu'
+  /**
+   * Host convenience for built-in panels: `windows.create` focuses an existing window with
+   * the same URL instead of opening another one. Chrome always creates; leave unset for that.
+   */
+  readonly reusePopupOnCreate?: boolean
+  /**
+   * Legacy compat: `tabs.query` falls back to the game tab when the filter matches nothing.
+   * Chrome returns an empty array; only enable this for extensions that relied on the fallback.
+   */
+  readonly tabsQueryFallbackToGameTab?: boolean
   resolveQuickViewPath?(target: string, gameTabId: number): string | null
   getDefaultContextMenus?(language: AppLanguage): ExtensionContextMenuItem[]
   dispatchContextMenuClick?(params: ExtensionContextMenuDispatchParams): boolean
@@ -93,6 +103,8 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
     fallbackSidePanelPath: 'src/views/sidePanel/main.html',
     defaultPopupPath: 'src/views/popup/main.html',
     sidePanelMenuNamespace: 'tarouPanelMenu',
+    reusePopupOnCreate: true,
+    tabsQueryFallbackToGameTab: true,
     resolveQuickViewPath(target: string, gameTabId: number): string | null {
       switch (target) {
         case 'WindowPanel':

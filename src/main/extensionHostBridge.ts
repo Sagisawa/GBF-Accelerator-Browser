@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   Menu,
   Notification,
+  screen,
   type MenuItemConstructorOptions,
   type Session,
   type WebContents,
@@ -422,6 +423,16 @@ export class ExtensionHostBridge {
       extState.extensionId === '__default__' || extState.extensionId === this.primaryExtensionId
     if (!isPrimarySlot) return false
     return entry.extensionId === '__default__' || entry.extensionId === this.primaryExtensionId
+  }
+
+  private describeWindowState(
+    win: BaseWindow | null | undefined,
+  ): 'normal' | 'minimized' | 'maximized' | 'fullscreen' {
+    if (!win || win.isDestroyed()) return 'normal'
+    if (typeof win.isMinimized === 'function' && win.isMinimized()) return 'minimized'
+    if (typeof win.isMaximized === 'function' && win.isMaximized()) return 'maximized'
+    if (typeof win.isFullScreen === 'function' && win.isFullScreen()) return 'fullscreen'
+    return 'normal'
   }
 
   setPrimaryExtension(extensionId: string | null): void {
@@ -1610,16 +1621,32 @@ export class ExtensionHostBridge {
           {
             id: gameTab.id,
             windowId: gameTab.windowId,
+            index: 0,
             active: true,
-            currentWindow: true,
+            highlighted: true,
+            pinned: false,
+            incognito: false,
+            status: 'complete',
             url: gameTab.url,
             title: gameTab.title,
           },
         ]
-        if (!q.url) return candidates
-        const patterns = Array.isArray(q.url) ? q.url : [q.url]
-        const filtered = candidates.filter((t) => patterns.some((p) => matchesChromeUrlPattern(t.url, p)))
-        return filtered.length > 0 ? filtered : candidates
+        const patterns = q.url ? (Array.isArray(q.url) ? q.url : [q.url]) : null
+        const filtered = candidates.filter((tab) => {
+          if (typeof q.active === 'boolean' && q.active !== tab.active) return false
+          if (q.currentWindow === true && tab.windowId !== gameTab.windowId) return false
+          if (patterns && !patterns.some((p) => matchesChromeUrlPattern(tab.url, p))) return false
+          return true
+        })
+        // Chrome returns an empty array when nothing matches. Only legacy compat profiles
+        // opt back into the historical "always hand back the game tab" behaviour.
+        if (
+          filtered.length === 0 &&
+          extState.compatProfile.tabsQueryFallbackToGameTab === true
+        ) {
+          return candidates
+        }
+        return filtered
       }
 
       case 'tabs.get': {
@@ -1830,8 +1857,14 @@ export class ExtensionHostBridge {
           height?: number
           left?: number
           top?: number
+          focused?: boolean
+          state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen'
         }
-        const created = this.openExtensionPopupWithBounds(opts, extState)
+        // Chrome always creates a new window here. Only compat profiles that model a
+        // singleton panel (Tarou) opt into focusing the existing window instead.
+        const created = this.openExtensionPopupWithBounds(opts, extState, {
+          reuseExisting: extState.compatProfile.reusePopupOnCreate === true,
+        })
         return created
       }
 
@@ -1846,6 +1879,7 @@ export class ExtensionHostBridge {
             width: b.width,
             height: b.height,
             focused: matched.win.isFocused(),
+            state: this.describeWindowState(matched.win),
             type: 'popup',
           }
         }
@@ -1858,6 +1892,7 @@ export class ExtensionHostBridge {
           width: b.width,
           height: b.height,
           focused: Boolean(main && !main.isDestroyed() && main.isFocused()),
+          state: this.describeWindowState(main),
           type: 'normal',
         }
       }
@@ -1873,6 +1908,7 @@ export class ExtensionHostBridge {
               width: b.width,
               height: b.height,
               focused: true,
+              state: this.describeWindowState(entry.win),
               type: 'popup',
             }
           }
@@ -1886,6 +1922,7 @@ export class ExtensionHostBridge {
           width: b.width,
           height: b.height,
           focused: Boolean(main && !main.isDestroyed() && main.isFocused()),
+          state: this.describeWindowState(main),
           type: 'normal',
         }
       }
@@ -1906,6 +1943,7 @@ export class ExtensionHostBridge {
             width: mainBounds.width,
             height: mainBounds.height,
             focused: Boolean(main && !main.isDestroyed() && main.isFocused()),
+            state: this.describeWindowState(main),
             type: 'normal',
             ...(populate
               ? {
@@ -1932,6 +1970,7 @@ export class ExtensionHostBridge {
             width: b.width,
             height: b.height,
             focused: entry.win.isFocused(),
+            state: this.describeWindowState(entry.win),
             type: 'popup',
             ...(populate
               ? {
@@ -1963,6 +2002,7 @@ export class ExtensionHostBridge {
             width: b.width,
             height: b.height,
             focused: entry.win.isFocused(),
+            state: this.describeWindowState(entry.win),
             type: 'popup',
           }
         }
@@ -1975,7 +2015,36 @@ export class ExtensionHostBridge {
           width: b.width,
           height: b.height,
           focused: false,
+          state: this.describeWindowState(main),
           type: 'normal',
+        }
+      }
+
+      case 'system.display.getInfo': {
+        try {
+          const primaryId = screen.getPrimaryDisplay().id
+          return screen.getAllDisplays().map((display) => ({
+            id: String(display.id),
+            name: display.label || `Display ${display.id}`,
+            bounds: {
+              left: display.bounds.x,
+              top: display.bounds.y,
+              width: display.bounds.width,
+              height: display.bounds.height,
+            },
+            workArea: {
+              left: display.workArea.x,
+              top: display.workArea.y,
+              width: display.workArea.width,
+              height: display.workArea.height,
+            },
+            scaleFactor: display.scaleFactor,
+            isPrimary: display.id === primaryId,
+            isInternal: false,
+            rotation: 0,
+          }))
+        } catch {
+          return []
         }
       }
 
@@ -2000,6 +2069,15 @@ export class ExtensionHostBridge {
           if (info.focused) entry.win.focus()
           const next = entry.win.getBounds()
           return { id: winId, left: next.x, top: next.y, width: next.width, height: next.height, type: 'popup' }
+        }
+        if (info.focused && winId === gameTab.windowId) {
+          // Extensions hand focus back to the game window after opening an auxiliary popup.
+          // Only focus is honoured here: resizing the shell would violate the layout invariants.
+          const main = this.adapter.getMainWindow()
+          if (main && !main.isDestroyed()) {
+            main.focus()
+            return { id: winId, focused: true, state: this.describeWindowState(main), type: 'normal' }
+          }
         }
         return { id: winId }
       }
@@ -2206,10 +2284,13 @@ export class ExtensionHostBridge {
       height?: number
       left?: number
       top?: number
+      focused?: boolean
+      state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen'
     },
     state: BridgeExtensionState = this.getActiveState(),
+    behavior?: { reuseExisting?: boolean },
   ): Record<string, unknown> {
-    const { url: _unusedUrl, ...winObj } = this.createOrFocusPopupWindow(opts, state)
+    const { url: _unusedUrl, ...winObj } = this.createOrFocusPopupWindow(opts, state, behavior)
     return winObj
   }
 
@@ -2220,8 +2301,11 @@ export class ExtensionHostBridge {
       height?: number
       left?: number
       top?: number
+      focused?: boolean
+      state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen'
     },
     state: BridgeExtensionState = this.getActiveState(),
+    behavior?: { reuseExisting?: boolean },
   ): {
     id: number
     url: string
@@ -2230,6 +2314,7 @@ export class ExtensionHostBridge {
     width: number
     height: number
     focused: boolean
+    state: 'normal' | 'minimized' | 'maximized' | 'fullscreen'
     type: 'popup'
     tabs: Array<{ id: number; windowId: number; active: boolean; url: string }>
   } {
@@ -2264,40 +2349,48 @@ export class ExtensionHostBridge {
     const mainWin = this.adapter.getMainWindow()
     const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
 
-    // Reuse existing popup if same key within this extension (or exclusive popup slot)
-    for (const [id, entry] of this.popupWindows.entries()) {
-      if (entry.win.isDestroyed()) continue
-      if (entry.extensionId !== state.extensionId && entry.extensionId !== '__default__') {
-        continue
-      }
-      const sameKey =
-        this.extractPopupKey(entry.metaUrl) === key ||
-        (isExclusive && this.isExclusivePopupEntry(entry))
-      if (sameKey) {
-        if (entry.win.isMinimized()) {
-          entry.win.restore()
+    // Reuse existing popup if same key within this extension (or exclusive popup slot).
+    // `chrome.windows.create` opts out for non-primary slots so it keeps Chrome semantics.
+    if (behavior?.reuseExisting !== false) {
+      for (const [id, entry] of this.popupWindows.entries()) {
+        if (entry.win.isDestroyed()) continue
+        if (entry.extensionId !== state.extensionId && entry.extensionId !== '__default__') {
+          continue
         }
-        entry.win.setAlwaysOnTop(parentAlwaysOnTop, 'floating')
-        entry.win.show()
-        entry.win.focus()
-        const b = entry.win.getBounds()
-        return {
-          id,
-          url: entry.metaUrl,
-          left: b.x,
-          top: b.y,
-          width: b.width,
-          height: b.height,
-          focused: true,
-          type: 'popup',
-          tabs: [
-            {
-              id: entry.win.webContents.id,
-              windowId: id,
-              active: true,
-              url: entry.win.webContents.getURL() || entry.metaUrl,
-            },
-          ],
+        const sameKey =
+          this.extractPopupKey(entry.metaUrl) === key ||
+          (isExclusive && this.isExclusivePopupEntry(entry))
+        if (sameKey) {
+          if (entry.win.isMinimized()) {
+            entry.win.restore()
+          }
+          entry.win.setAlwaysOnTop(parentAlwaysOnTop, 'floating')
+          if (opts.focused === false) {
+            entry.win.showInactive()
+          } else {
+            entry.win.show()
+            entry.win.focus()
+          }
+          const b = entry.win.getBounds()
+          return {
+            id,
+            url: entry.metaUrl,
+            left: b.x,
+            top: b.y,
+            width: b.width,
+            height: b.height,
+            focused: opts.focused !== false,
+            state: this.describeWindowState(entry.win),
+            type: 'popup',
+            tabs: [
+              {
+                id: entry.win.webContents.id,
+                windowId: id,
+                active: true,
+                url: entry.win.webContents.getURL() || entry.metaUrl,
+              },
+            ],
+          }
         }
       }
     }
@@ -2338,6 +2431,7 @@ export class ExtensionHostBridge {
       height: initialBounds.height,
       x: initialBounds.x,
       y: initialBounds.y,
+      ...(opts.focused === false ? { show: false } : {}),
       ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: '#0b0f17',
@@ -2353,6 +2447,17 @@ export class ExtensionHostBridge {
 
     if (parentAlwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
+    }
+    if (opts.focused === false) {
+      // Chrome's `focused: false` keeps the window visible without stealing focus.
+      win.showInactive()
+    }
+    if (opts.state === 'maximized' && typeof win.maximize === 'function') {
+      win.maximize()
+    } else if (opts.state === 'minimized' && typeof win.minimize === 'function') {
+      win.minimize()
+    } else if (opts.state === 'fullscreen' && typeof win.setFullScreen === 'function') {
+      win.setFullScreen(true)
     }
     win.webContents.setBackgroundThrottling(!keepRunningInBackground)
     win.webContents.setAudioMuted(!state.audioEnabled)
@@ -2499,7 +2604,8 @@ export class ExtensionHostBridge {
       top: b.y,
       width: b.width,
       height: b.height,
-      focused: true,
+      focused: opts.focused !== false,
+      state: this.describeWindowState(win),
       type: 'popup',
       tabs: [{ id: popupWcId, windowId: winId, active: true, url: fullUrl }],
     }
