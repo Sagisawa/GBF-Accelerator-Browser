@@ -75,5 +75,15 @@ describe('i18n dictionaries', () => {
     expect(translate('zh', 'accounts.errProtectedDefault')).toBe('默认主账号受保护，不能删除')
     expect(translate('en', 'menus.tarouPopupMenu.openDevTools')).toBe('Open DevTools')
     expect(translate('ja', 'menus.tarouPopupMenu.dock')).toBe('ウィンドウ吸着')
+
+    expect(
+      translate('zh', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+B' }),
+    ).toBe('极简沉浸模式 (Command+Shift+B)')
+    expect(
+      translate('en', 'menus.toolbar.immersiveMode', { shortcut: 'Ctrl+Shift+B' }),
+    ).toBe('Immersive Mode (Ctrl+Shift+B)')
+    expect(
+      translate('ja', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+B' }),
+    ).toBe('没入モード (Command+Shift+B)')
   })
 })

@@ -1,5 +1,6 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_PROFILE_NAME,
@@ -178,7 +179,9 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
       },
       {
-        label: ctx.t('menus.toolbar.immersiveMode'),
+        label: ctx.t('menus.toolbar.immersiveMode', {
+          shortcut: getImmersiveModeShortcutLabel(process.platform),
+        }),
         type: 'checkbox',
         checked: Boolean(layout.immersiveMode),
         click: () => {

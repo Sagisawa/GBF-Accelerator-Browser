@@ -15,6 +15,7 @@ import {
   type ProfileInfo,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
+import { isImmersiveModeShortcut } from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
@@ -362,14 +363,7 @@ export class ToolPanelWindow {
     }
 
     win.webContents.on('before-input-event', (event, input) => {
-      if (
-        input.type === 'keyDown' &&
-        input.alt &&
-        input.shift &&
-        !input.control &&
-        !input.meta &&
-        input.key.toLowerCase() === 'h'
-      ) {
+      if (isImmersiveModeShortcut(input, process.platform)) {
         this.options.onToggleImmersiveMode?.()
         event.preventDefault()
         return

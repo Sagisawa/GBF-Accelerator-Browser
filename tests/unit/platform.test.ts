@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { isDarwinStandardAppCacheDir, resolveInitialPlatform } from '@shared/platform'
+import {
+  getImmersiveModeShortcutLabel,
+  isDarwinStandardAppCacheDir,
+  isImmersiveModeShortcut,
+  resolveInitialPlatform,
+} from '@shared/platform'
 
 describe('resolveInitialPlatform', () => {
   it('prefers the preload bridge platform when provided', () => {
@@ -57,5 +62,67 @@ describe('isDarwinStandardAppCacheDir', () => {
       ),
     ).toBe(false)
     expect(isDarwinStandardAppCacheDir('')).toBe(false)
+  })
+})
+
+describe('immersive mode shortcut helpers', () => {
+  it('formats platform-specific shortcut labels without conflicting with Boss Key presets', () => {
+    expect(getImmersiveModeShortcutLabel('darwin')).toBe('Command+Shift+B')
+    expect(getImmersiveModeShortcutLabel('win32')).toBe('Ctrl+Shift+B')
+    expect(getImmersiveModeShortcutLabel('linux')).toBe('Ctrl+Shift+B')
+  })
+
+  it('matches Command+Shift+B on macOS by physical KeyB code or key and rejects Ctrl/Alt combos', () => {
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyB', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'B', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'B', code: 'KeyB', control: true, shift: true, meta: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'Ó', code: 'KeyH', alt: true, shift: true, control: false, meta: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyUp', key: 'B', code: 'KeyB', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+  })
+
+  it('matches Ctrl+Shift+B on Windows/Linux and rejects Meta/Alt combos', () => {
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'B', code: 'KeyB', control: true, shift: true, meta: false, alt: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'B', code: 'KeyB', meta: true, shift: true, control: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isImmersiveModeShortcut(
+        { type: 'keyDown', key: 'H', code: 'KeyH', alt: true, shift: true, control: false, meta: false },
+        'win32',
+      ),
+    ).toBe(false)
   })
 })

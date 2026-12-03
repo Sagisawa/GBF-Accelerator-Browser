@@ -21,6 +21,7 @@ import type {
   ToolPanelAttachmentMode,
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
+import { isImmersiveModeShortcut } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import {
   DEFAULT_GAME_ENTRY,
@@ -749,9 +750,7 @@ export class WindowManager {
   }
 
   private handleBuiltInShortcut(input: Electron.Input): boolean {
-    if (input.type !== 'keyDown') return false
-    const key = input.key.toLowerCase()
-    if (input.alt && input.shift && !input.control && !input.meta && key === 'h') {
+    if (isImmersiveModeShortcut(input, process.platform)) {
       this.toggleImmersiveMode()
       return true
     }

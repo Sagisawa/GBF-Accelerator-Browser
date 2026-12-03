@@ -89,3 +89,39 @@ export function isDarwinStandardAppCacheDir(
   }
   return false
 }
+
+export interface ShortcutInputLike {
+  type?: string
+  key?: string
+  code?: string
+  alt?: boolean
+  shift?: boolean
+  control?: boolean
+  meta?: boolean
+}
+
+/**
+ * Returns the platform-appropriate display label for the built-in immersive
+ * mode shortcut (`Command+Shift+B` on macOS, `Ctrl+Shift+B` elsewhere).
+ */
+export function getImmersiveModeShortcutLabel(platform: NodeJS.Platform | undefined): string {
+  return platform === 'darwin' ? 'Command+Shift+B' : 'Ctrl+Shift+B'
+}
+
+/**
+ * Matches the built-in immersive mode toggle shortcut against an Electron
+ * `before-input-event` payload using physical `code === 'KeyB'` first so
+ * non-Latin IME or macOS modifier combinations trigger reliably.
+ */
+export function isImmersiveModeShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (input.type !== 'keyDown') return false
+  const isMac = platform === 'darwin'
+  const expectedPrimary = isMac
+    ? Boolean(input.meta) && !input.control
+    : Boolean(input.control) && !input.meta
+  if (!expectedPrimary || !input.shift || input.alt) return false
+  return input.code === 'KeyB' || input.key?.toLowerCase() === 'b'
+}

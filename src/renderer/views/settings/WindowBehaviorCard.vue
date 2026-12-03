@@ -6,6 +6,7 @@ import {
   DEFAULT_GAME_ZOOM_FACTOR,
   type ToolPanelAttachmentMode,
 } from '@shared/types'
+import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
 import UiBadge from '../../components/ui/UiBadge.vue'
@@ -29,6 +30,7 @@ const toolPanelAttachmentOptions = computed<
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
+const immersiveModeShortcut = computed(() => getImmersiveModeShortcutLabel(store.appMeta.platform))
 
 const recordingBossKey = ref(false)
 const bossKeyHint = ref<string | null>(null)
@@ -192,7 +194,7 @@ function applyBossKeyPreset(acc: string): void {
         />
 
         <UiSettingRow
-          :label="t('settings.window.immersiveModeLabel')"
+          :label="t('settings.window.immersiveModeLabel', { shortcut: immersiveModeShortcut })"
           :title="t('settings.window.immersiveModeHint')"
           :model-value="Boolean(store.layout.immersiveMode)"
           @update:model-value="store.toggleImmersiveMode()"
