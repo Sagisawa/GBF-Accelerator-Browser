@@ -13,6 +13,10 @@ import {
   UserscriptHost,
 } from '@main/userscriptHost'
 import {
+  applyDeferredRelayHeaders,
+  splitUserscriptRelayHeaders,
+} from '@main/userscripts/remoteFetch'
+import {
   ALLOWED_USERSCRIPT_ORIGIN_PATTERNS,
   EXCLUDED_USERSCRIPT_AUTH_PATTERNS,
 } from '@shared/userscripts'
@@ -817,5 +821,283 @@ globalThis.__menuTest = { id1, id1Dup, id2, id2Upd, calls, unregister: GM_unregi
 
     await host.setMasterEnabled(false)
     host.dispose()
+  })
+
+  it('exposes window.GM_xmlhttpRequest and GM.xmlHttpRequest inside @grant sandbox without polluting unsafeWindow', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-runner-xhr-'))
+    tempDirs.push(tmp)
+
+    const userDataDir = path.join(tmp, 'profile-data')
+    const grantedFile = path.join(tmp, 'granted-xhr.user.js')
+    fs.writeFileSync(
+      grantedFile,
+      `// ==UserScript==
+// @name Granted XHR Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_xmlhttpRequest
+// @connect api.interpreter.caiyunai.com
+// ==/UserScript==
+'use strict';
+const hasWinXhr = !!window.GM_xmlhttpRequest;
+const hasSelfXhr = !!self.GM_xmlhttpRequest;
+const hasGlobalXhr = !!globalThis.GM_xmlhttpRequest;
+const hasThisXhr = !!this.GM_xmlhttpRequest;
+const hasWinGm = !!(window.GM && typeof window.GM.xmlHttpRequest === 'function');
+const rawPageClean = typeof window.unsafeWindow.GM_xmlhttpRequest === 'undefined';
+const xhrProtoIntact = typeof window.XMLHttpRequest.prototype.open === 'function';
+const req = window.GM_xmlhttpRequest({
+  method: 'POST',
+  url: 'https://api.interpreter.caiyunai.com/v1/user/jwt/generate',
+  headers: {
+    'Content-Type': 'application/json',
+    origin: 'https://fanyi.caiyunapp.com',
+    referer: 'https://fanyi.caiyunapp.com/',
+  },
+  responseType: 'json',
+  data: JSON.stringify({ browser_id: 'bid-1' }),
+  onload(resp) {
+    globalThis.__xhrLoaded = { status: resp.status, json: JSON.parse(resp.responseText), parsed: resp.response };
+  },
+});
+const fetchPromise = fetch('https://api.interpreter.caiyunai.com/v1/translator', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ source: ['hi'] }),
+}).then((r) => r.json()).then((data) => {
+  globalThis.__fetchLoaded = data;
+});
+globalThis.__xhrSandboxCheck = {
+  hasWinXhr,
+  hasSelfXhr,
+  hasGlobalXhr,
+  hasThisXhr,
+  hasWinGm,
+  rawPageClean,
+  xhrProtoIntact,
+  hasAbort: typeof req.abort === 'function',
+  hasThen: typeof req.then === 'function',
+  fetchPromise,
+};
+`,
+      'utf8',
+    )
+
+    const grantNoneFile = path.join(tmp, 'grant-none.user.js')
+    fs.writeFileSync(
+      grantNoneFile,
+      `// ==UserScript==
+// @name Grant None Test
+// @match https://game.granbluefantasy.jp/*
+// @grant none
+// ==/UserScript==
+globalThis.__grantNoneCheck = {
+  sameWindow: window === unsafeWindow,
+  rawPageClean: typeof window.GM_xmlhttpRequest === 'undefined',
+};
+`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+    const grantedImported = await host.importFile(grantedFile)
+    const noneImported = await host.importFile(grantNoneFile)
+    await host.setMasterEnabled(true)
+
+    const grantedCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${grantedImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const noneCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${noneImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const bridgeCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'bridge.js'),
+      'utf8',
+    )
+    const reqEvent = JSON.parse(/const REQ_EVENT = ("[^"]+");/.exec(bridgeCode)![1]) as string
+    const resEvent = JSON.parse(/const RES_EVENT = ("[^"]+");/.exec(bridgeCode)![1]) as string
+
+    const listeners = new Map<string, Array<(ev: unknown) => void>>()
+    const rpcRequests: Array<{ url?: string; headers?: Record<string, string> }> = []
+    class FakeCustomEvent {
+      type: string
+      detail: string
+      constructor(type: string, init?: { detail?: string }) {
+        this.type = type
+        this.detail = init?.detail ?? ''
+      }
+    }
+    class FakeXMLHttpRequest {
+      open() {}
+    }
+
+    const dispatchFakeEvent = (ev: FakeCustomEvent) => {
+      if (ev.type === reqEvent) {
+        const parsed = JSON.parse(ev.detail) as {
+          rpcId?: string
+          message?: { type: string; details?: { url?: string; headers?: Record<string, string>; responseType?: string } }
+        }
+        if (parsed.rpcId && parsed.message?.type === 'gm.xhr') {
+          rpcRequests.push({
+            url: parsed.message.details?.url,
+            headers: parsed.message.details?.headers,
+          })
+          const body = parsed.message.details?.url?.includes('jwt/generate')
+            ? JSON.stringify({ jwt: 'jwt-ok' })
+            : JSON.stringify({ target: ['translated'] })
+          queueMicrotask(() => {
+            dispatchFakeEvent(
+              new FakeCustomEvent(resEvent, {
+                detail: JSON.stringify({
+                  rpcId: parsed.rpcId,
+                  response: {
+                    ok: true,
+                    result: {
+                      finalUrl: parsed.message?.details?.url,
+                      status: 200,
+                      statusText: 'OK',
+                      responseHeaders: 'content-type: application/json',
+                      responseText: body,
+                      responseBase64: Buffer.from(body, 'utf8').toString('base64'),
+                      mimeType: 'application/json',
+                      responseType: parsed.message?.details?.responseType || 'text',
+                    },
+                  },
+                }),
+              }),
+            )
+          })
+        }
+      }
+      for (const fn of listeners.get(ev.type) ?? []) {
+        fn(ev)
+      }
+      return true
+    }
+
+    const fakeWindow: Record<string, unknown> = {
+      location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+      fetch: async () => new Response('ok'),
+      XMLHttpRequest: FakeXMLHttpRequest,
+      localStorage: { getItem: () => null, setItem: () => {} },
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      removeEventListener: () => {},
+      dispatchEvent: dispatchFakeEvent,
+    }
+    fakeWindow.window = fakeWindow
+    fakeWindow.self = fakeWindow
+    fakeWindow.top = fakeWindow
+    fakeWindow.parent = fakeWindow
+
+    const sandbox: Record<string, unknown> = {
+      window: fakeWindow,
+      document: { readyState: 'complete', addEventListener: () => {}, removeEventListener: () => {} },
+      CustomEvent: FakeCustomEvent,
+      URL,
+      URLSearchParams,
+      Headers,
+      Response,
+      TextEncoder,
+      Blob,
+      atob: globalThis.atob,
+      btoa: globalThis.btoa,
+      console,
+    }
+    sandbox.globalThis = sandbox
+
+    vm.runInNewContext(grantedCode, sandbox)
+    const check = sandbox.__xhrSandboxCheck as {
+      hasWinXhr: boolean
+      hasSelfXhr: boolean
+      hasGlobalXhr: boolean
+      hasThisXhr: boolean
+      hasWinGm: boolean
+      rawPageClean: boolean
+      xhrProtoIntact: boolean
+      hasAbort: boolean
+      hasThen: boolean
+      fetchPromise: Promise<void>
+    }
+    expect(check.hasWinXhr).toBe(true)
+    expect(check.hasSelfXhr).toBe(true)
+    expect(check.hasGlobalXhr).toBe(true)
+    expect(check.hasThisXhr).toBe(true)
+    expect(check.hasWinGm).toBe(true)
+    expect(check.rawPageClean).toBe(true)
+    expect(check.xhrProtoIntact).toBe(true)
+    expect(check.hasAbort).toBe(true)
+    expect(check.hasThen).toBe(true)
+    expect(fakeWindow.GM_xmlhttpRequest).toBeUndefined()
+
+    await check.fetchPromise
+    await new Promise((r) => setTimeout(r, 10))
+    expect(rpcRequests).toHaveLength(2)
+    expect(rpcRequests[0]?.headers?.origin).toBe('https://fanyi.caiyunapp.com')
+    expect(rpcRequests[0]?.headers?.referer).toBe('https://fanyi.caiyunapp.com/')
+    expect(sandbox.__xhrLoaded).toEqual({
+      status: 200,
+      json: { jwt: 'jwt-ok' },
+      parsed: { jwt: 'jwt-ok' },
+    })
+    expect(sandbox.__fetchLoaded).toEqual({ target: ['translated'] })
+
+    vm.runInNewContext(noneCode, sandbox)
+    expect(sandbox.__grantNoneCheck).toEqual({
+      sameWindow: true,
+      rawPageClean: true,
+    })
+
+    await host.setMasterEnabled(false)
+    host.dispose()
+  })
+
+  it('defers restricted Origin/Referer/Sec-* headers and drops framing headers for Electron relay fetch', () => {
+    const { directHeaders, deferredHeaders } = splitUserscriptRelayHeaders({
+      'Content-Type': 'application/json',
+      'X-Authorization': 'token:abc',
+      origin: 'https://fanyi.caiyunapp.com',
+      referer: 'https://fanyi.caiyunapp.com/',
+      'Sec-Fetch-Mode': 'cors',
+      Host: 'evil.example',
+      Connection: 'keep-alive',
+      'Content-Length': '99',
+      'Proxy-Connection': 'keep-alive',
+      'x-gbf-us-relay-id': 'spoofed',
+    })
+
+    expect(directHeaders).toEqual({
+      'Content-Type': 'application/json',
+      'X-Authorization': 'token:abc',
+    })
+    expect(deferredHeaders).toEqual({
+      origin: 'https://fanyi.caiyunapp.com',
+      referer: 'https://fanyi.caiyunapp.com/',
+      'Sec-Fetch-Mode': 'cors',
+    })
+
+    const pending = new Map<string, Record<string, string>>([['req-1', deferredHeaders]])
+    const applied = applyDeferredRelayHeaders(
+      {
+        'Content-Type': 'application/json',
+        Referer: 'https://game.granbluefantasy.jp/',
+        'Sec-Fetch-Mode': 'no-cors',
+        'X-GBF-US-Relay-Id': 'req-1',
+      },
+      pending,
+    )
+
+    expect(applied).toEqual({
+      'Content-Type': 'application/json',
+      origin: 'https://fanyi.caiyunapp.com',
+      referer: 'https://fanyi.caiyunapp.com/',
+      'Sec-Fetch-Mode': 'cors',
+    })
   })
 })

@@ -43,6 +43,7 @@ import {
 import {
   fetchWithSafeRedirects,
   getElectronNetFetch,
+  getElectronUserscriptRelayFetch,
   isBlockedRemoteHostname,
   readResponseBytesLimited,
   REMOTE_FETCH_TIMEOUT_MS,
@@ -966,6 +967,7 @@ export class UserscriptHost {
 
       const fetcher =
         this.customFetchFn ??
+        getElectronUserscriptRelayFetch() ??
         getElectronNetFetch() ??
         (this.gameSession && typeof this.gameSession.fetch === 'function'
           ? (u: string, init?: RequestInit) =>

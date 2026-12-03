@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { isIP } from 'node:net'
 
 const MAX_SAFE_REDIRECTS = 5
@@ -178,6 +179,167 @@ export async function fetchWithSafeRedirects(
     return resp
   }
   throw new Error('Too many redirects')
+}
+
+const RELAY_PARTITION = 'gbf-userscript-relay'
+const RELAY_ID_HEADER = 'x-gbf-us-relay-id'
+const DROPPED_RELAY_HEADERS = new Set([
+  'host',
+  'connection',
+  'content-length',
+  'keep-alive',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  RELAY_ID_HEADER,
+])
+
+function isDroppedRelayHeader(lowerName: string): boolean {
+  return DROPPED_RELAY_HEADERS.has(lowerName) || lowerName.startsWith('proxy-')
+}
+
+function isDeferredRelayHeader(lowerName: string): boolean {
+  return lowerName === 'origin' || lowerName === 'referer' || lowerName.startsWith('sec-')
+}
+
+export function splitUserscriptRelayHeaders(
+  headersInit: HeadersInit | undefined,
+): {
+  directHeaders: Record<string, string>
+  deferredHeaders: Record<string, string>
+} {
+  const directHeaders: Record<string, string> = {}
+  const deferredHeaders: Record<string, string> = {}
+  if (!headersInit) {
+    return { directHeaders, deferredHeaders }
+  }
+
+  const entries: Array<[string, string]> = []
+  if (typeof Headers !== 'undefined' && headersInit instanceof Headers) {
+    headersInit.forEach((value, name) => entries.push([name, value]))
+  } else if (Array.isArray(headersInit)) {
+    for (const pair of headersInit) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        entries.push([String(pair[0]), String(pair[1])])
+      }
+    }
+  } else if (typeof headersInit === 'object') {
+    for (const [k, v] of Object.entries(headersInit as Record<string, unknown>)) {
+      if (typeof v === 'string' || typeof v === 'number') {
+        entries.push([k, String(v)])
+      }
+    }
+  }
+
+  for (const [rawKey, rawVal] of entries) {
+    const key = rawKey.replace(/[\r\n]/g, '').trim()
+    const val = rawVal.replace(/[\r\n]/g, '')
+    const lower = key.toLowerCase()
+    if (!key || isDroppedRelayHeader(lower)) continue
+    if (isDeferredRelayHeader(lower)) {
+      deferredHeaders[key] = val
+    } else {
+      directHeaders[key] = val
+    }
+  }
+
+  return { directHeaders, deferredHeaders }
+}
+
+export function applyDeferredRelayHeaders(
+  requestHeaders: Record<string, string | string[]>,
+  pendingHeadersByReqId: ReadonlyMap<string, Record<string, string>>,
+): Record<string, string | string[]> {
+  const nextHeaders: Record<string, string | string[]> = { ...requestHeaders }
+  let relayId: string | undefined
+
+  for (const [key, val] of Object.entries(nextHeaders)) {
+    if (key.toLowerCase() === RELAY_ID_HEADER) {
+      relayId = Array.isArray(val) ? val[0] : val
+      delete nextHeaders[key]
+      break
+    }
+  }
+
+  if (!relayId) return nextHeaders
+  const deferred = pendingHeadersByReqId.get(relayId)
+  if (!deferred) return nextHeaders
+
+  for (const [deferredKey, deferredVal] of Object.entries(deferred)) {
+    const lowerDeferred = deferredKey.toLowerCase()
+    for (const existingKey of Object.keys(nextHeaders)) {
+      if (existingKey.toLowerCase() === lowerDeferred) {
+        delete nextHeaders[existingKey]
+      }
+    }
+    nextHeaders[deferredKey] = deferredVal
+  }
+  return nextHeaders
+}
+
+interface ElectronRelaySessionLike {
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  webRequest?: {
+    onBeforeSendHeaders?: (
+      listener: (
+        details: { requestHeaders: Record<string, string | string[]> },
+        callback: (response: { requestHeaders?: Record<string, string | string[]> }) => void,
+      ) => void,
+    ) => void
+  }
+}
+
+const configuredRelaySessions = new WeakSet<object>()
+const pendingRelayHeaders = new Map<string, Record<string, string>>()
+
+export function getElectronUserscriptRelayFetch():
+  | ((url: string, init?: RequestInit) => Promise<Response>)
+  | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as {
+      session?: {
+        fromPartition?: (partition: string, options?: { cache?: boolean }) => ElectronRelaySessionLike
+      }
+    }
+    if (typeof electron?.session?.fromPartition !== 'function') {
+      return null
+    }
+    const ses = electron.session.fromPartition(RELAY_PARTITION, { cache: false })
+    if (!ses || typeof ses.fetch !== 'function') {
+      return null
+    }
+    if (
+      !configuredRelaySessions.has(ses) &&
+      typeof ses.webRequest?.onBeforeSendHeaders === 'function'
+    ) {
+      configuredRelaySessions.add(ses)
+      ses.webRequest.onBeforeSendHeaders((details, callback) => {
+        callback({
+          requestHeaders: applyDeferredRelayHeaders(details.requestHeaders, pendingRelayHeaders),
+        })
+      })
+    }
+
+    const sesFetch = ses.fetch.bind(ses)
+    return async (url: string, init?: RequestInit) => {
+      const { directHeaders, deferredHeaders } = splitUserscriptRelayHeaders(init?.headers)
+      if (Object.keys(deferredHeaders).length === 0) {
+        return sesFetch(url, { ...init, headers: directHeaders })
+      }
+      const relayId = crypto.randomUUID()
+      pendingRelayHeaders.set(relayId, deferredHeaders)
+      directHeaders[RELAY_ID_HEADER] = relayId
+      try {
+        return await sesFetch(url, { ...init, headers: directHeaders })
+      } finally {
+        pendingRelayHeaders.delete(relayId)
+      }
+    }
+  } catch {
+    return null
+  }
 }
 
 export function getElectronNetFetch(): ((url: string, init?: RequestInit) => Promise<Response>) | null {

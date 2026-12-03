@@ -547,6 +547,7 @@ export function buildUserscriptRunner(params: {
 }): string {
   const { item, sourceText, reqEvent, resEvent } = params
   const scriptIdJson = JSON.stringify(item.id)
+  const hasSandboxGrants = item.meta.grants.some((g) => g !== 'none')
   const metaJson = JSON.stringify({
     name: item.meta.name,
     version: item.meta.version,
@@ -567,6 +568,9 @@ export function buildUserscriptRunner(params: {
   const RES_EVENT = ${JSON.stringify(resEvent)};
   const STORAGE_KEY = '__gbf_us_gm_' + SCRIPT_ID;
   const SCRIPT_META = ${metaJson};
+  const HAS_SANDBOX_GRANTS = ${JSON.stringify(hasSandboxGrants)};
+  const rawWindow = window;
+  const rawGlobalThis = typeof globalThis !== 'undefined' ? globalThis : window;
 
   const pendingRpcs = new Map();
   let rpcCounter = 0;
@@ -732,8 +736,17 @@ export function buildUserscriptRunner(params: {
           ? opts.data.toString()
           : undefined
 
+    let targetUrl = opts.url;
+    if (typeof opts.url === 'string' && opts.url) {
+      try {
+        targetUrl = new URL(opts.url, rawWindow.location.href).toString();
+      } catch {
+        targetUrl = opts.url;
+      }
+    }
+
     const cleanDetails = {
-      url: opts.url,
+      url: targetUrl,
       method: opts.method,
       headers: opts.headers,
       data: serializedData,
@@ -772,9 +785,9 @@ export function buildUserscriptRunner(params: {
         } catch {
           parsedResponse = null;
         }
-      } else if (r.responseType === 'arraybuffer' && r.responseBase64) {
+      } else if (r.responseType === 'arraybuffer' && typeof r.responseBase64 === 'string') {
         parsedResponse = base64ToUint8Array(r.responseBase64).buffer;
-      } else if (r.responseType === 'blob' && r.responseBase64) {
+      } else if (r.responseType === 'blob' && typeof r.responseBase64 === 'string') {
         parsedResponse = new Blob([base64ToUint8Array(r.responseBase64)], {
           type: r.mimeType || 'application/octet-stream',
         });
@@ -796,14 +809,11 @@ export function buildUserscriptRunner(params: {
       return okPayload;
     });
 
-    return {
-      abort: () => {
-        aborted = true;
-        void sendBridgeRpc({ type: 'gm.xhr.abort', reqId });
-      },
-      then: promise.then.bind(promise),
-      catch: promise.catch.bind(promise),
+    promise.abort = () => {
+      aborted = true;
+      void sendBridgeRpc({ type: 'gm.xhr.abort', reqId });
     };
+    return promise;
   }
 
   function GM_openInTab(url) {
@@ -1015,8 +1025,10 @@ export function buildUserscriptRunner(params: {
               }
             }
             const bytes = r.responseBase64 ? base64ToUint8Array(r.responseBase64) : new TextEncoder().encode(r.responseText || '');
-            return new Response(bytes, {
-              status: r.status || 200,
+            const status = r.status || 200;
+            const isNullBody = status === 204 || status === 205 || status === 304;
+            return new Response(isNullBody ? null : bytes, {
+              status,
               statusText: r.statusText || '',
               headers: respHeaders,
             });
@@ -1027,10 +1039,137 @@ export function buildUserscriptRunner(params: {
     return nativeFetch(input, init);
   }
 
+  function createSandboxEnv() {
+    if (!HAS_SANDBOX_GRANTS || typeof Proxy !== 'function') {
+      return {
+        execWindow: rawWindow,
+        execSelf: rawWindow,
+        execGlobalThis: rawGlobalThis,
+      };
+    }
+
+    const sandboxOwn = Object.create(null);
+    sandboxOwn.unsafeWindow = rawWindow;
+    sandboxOwn.fetch = userscriptFetch;
+    sandboxOwn.GM = GM;
+    sandboxOwn.GM_info = GM_info;
+    sandboxOwn.GM_addStyle = GM_addStyle;
+    sandboxOwn.GM_getValue = GM_getValue;
+    sandboxOwn.GM_setValue = GM_setValue;
+    sandboxOwn.GM_deleteValue = GM_deleteValue;
+    sandboxOwn.GM_listValues = GM_listValues;
+    sandboxOwn.GM_addValueChangeListener = GM_addValueChangeListener;
+    sandboxOwn.GM_removeValueChangeListener = GM_removeValueChangeListener;
+    sandboxOwn.GM_xmlhttpRequest = GM_xmlhttpRequest;
+    sandboxOwn.GM_openInTab = GM_openInTab;
+    sandboxOwn.GM_setClipboard = GM_setClipboard;
+    sandboxOwn.GM_registerMenuCommand = GM_registerMenuCommand;
+    sandboxOwn.GM_unregisterMenuCommand = GM_unregisterMenuCommand;
+    sandboxOwn.GM_notification = GM_notification;
+    sandboxOwn.GM_log = GM_log;
+
+    const boundFnCache = new WeakMap();
+    const passthroughSetProps = new Set(['location', 'name', 'status', 'opener']);
+
+    let sandboxWindow;
+    const createSandboxProxy = (baseObj, isWindowBase) => new Proxy(baseObj, {
+      get(target, prop) {
+        if (prop === 'window' || prop === 'self' || (prop === 'globalThis' && isWindowBase)) {
+          return sandboxWindow;
+        }
+        if ((prop === 'top' || prop === 'parent') && Reflect.get(target, prop, target) === rawWindow) {
+          return sandboxWindow;
+        }
+        if (Object.prototype.hasOwnProperty.call(sandboxOwn, prop)) {
+          return sandboxOwn[prop];
+        }
+        const val = Reflect.get(target, prop, target);
+        if (
+          typeof val === 'function' &&
+          !('prototype' in val) &&
+          val !== rawWindow.Proxy &&
+          val !== rawWindow.eval
+        ) {
+          let bound = boundFnCache.get(val);
+          if (!bound) {
+            bound = val.bind(target);
+            boundFnCache.set(val, bound);
+          }
+          return bound;
+        }
+        return val;
+      },
+      set(target, prop, value) {
+        if (prop === 'window' || prop === 'self' || prop === 'globalThis' || prop === 'unsafeWindow') {
+          return false;
+        }
+        if (
+          isWindowBase &&
+          (passthroughSetProps.has(prop) || (typeof prop === 'string' && prop.startsWith('on') && prop in target))
+        ) {
+          return Reflect.set(target, prop, value, target);
+        }
+        if (!isWindowBase) {
+          return Reflect.set(target, prop, value, target);
+        }
+        sandboxOwn[prop] = value;
+        return true;
+      },
+      has(target, prop) {
+        return (
+          prop === 'window' ||
+          prop === 'self' ||
+          (prop === 'globalThis' && isWindowBase) ||
+          Object.prototype.hasOwnProperty.call(sandboxOwn, prop) ||
+          Reflect.has(target, prop)
+        );
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        const targetDesc = Object.getOwnPropertyDescriptor(target, prop);
+        const isSelfRef = prop === 'window' || prop === 'self' || (prop === 'globalThis' && isWindowBase);
+        if (isSelfRef || Object.prototype.hasOwnProperty.call(sandboxOwn, prop)) {
+          if (targetDesc && !targetDesc.configurable) return targetDesc;
+          return {
+            value: isSelfRef ? sandboxWindow : sandboxOwn[prop],
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        return targetDesc;
+      },
+      ownKeys(target) {
+        const keys = new Set(Reflect.ownKeys(target));
+        for (const k of Reflect.ownKeys(sandboxOwn)) keys.add(k);
+        return Array.from(keys);
+      },
+      deleteProperty(_target, prop) {
+        if (Object.prototype.hasOwnProperty.call(sandboxOwn, prop)) {
+          delete sandboxOwn[prop];
+          return true;
+        }
+        return false;
+      },
+    });
+
+    sandboxWindow = createSandboxProxy(rawWindow, true);
+    const sandboxGlobalThis =
+      rawGlobalThis === rawWindow ? sandboxWindow : createSandboxProxy(rawGlobalThis, false);
+
+    return {
+      execWindow: sandboxWindow,
+      execSelf: sandboxWindow,
+      execGlobalThis: sandboxGlobalThis,
+    };
+  }
+
   function runUserScriptBody() {
+    const { execWindow, execSelf, execGlobalThis } = createSandboxEnv();
     try {
       (function (
         window,
+        self,
+        globalThis,
         unsafeWindow,
         fetch,
         GM,
@@ -1052,8 +1191,10 @@ export function buildUserscriptRunner(params: {
       ) {
 ${sourceText}
       }).call(
-        window,
-        window,
+        execWindow,
+        execWindow,
+        execSelf,
+        execGlobalThis,
         unsafeWindow,
         userscriptFetch,
         GM,
