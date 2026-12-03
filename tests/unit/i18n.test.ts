@@ -77,13 +77,13 @@ describe('i18n dictionaries', () => {
     expect(translate('ja', 'menus.tarouPopupMenu.dock')).toBe('ウィンドウ吸着')
 
     expect(
-      translate('zh', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+B' }),
-    ).toBe('极简沉浸模式 (Command+Shift+B)')
+      translate('zh', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+F' }),
+    ).toBe('极简沉浸模式 (Command+Shift+F)')
     expect(
-      translate('en', 'menus.toolbar.immersiveMode', { shortcut: 'Ctrl+Shift+B' }),
-    ).toBe('Immersive Mode (Ctrl+Shift+B)')
+      translate('en', 'menus.toolbar.immersiveMode', { shortcut: 'Ctrl+Shift+F' }),
+    ).toBe('Immersive Mode (Ctrl+Shift+F)')
     expect(
-      translate('ja', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+B' }),
-    ).toBe('没入モード (Command+Shift+B)')
+      translate('ja', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+F' }),
+    ).toBe('没入モード (Command+Shift+F)')
   })
 })

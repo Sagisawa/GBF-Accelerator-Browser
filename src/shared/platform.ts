@@ -102,15 +102,15 @@ export interface ShortcutInputLike {
 
 /**
  * Returns the platform-appropriate display label for the built-in immersive
- * mode shortcut (`Command+Shift+B` on macOS, `Ctrl+Shift+B` elsewhere).
+ * mode shortcut (`Command+Shift+F` on macOS, `Ctrl+Shift+F` elsewhere).
  */
 export function getImmersiveModeShortcutLabel(platform: NodeJS.Platform | undefined): string {
-  return platform === 'darwin' ? 'Command+Shift+B' : 'Ctrl+Shift+B'
+  return platform === 'darwin' ? 'Command+Shift+F' : 'Ctrl+Shift+F'
 }
 
 /**
  * Matches the built-in immersive mode toggle shortcut against an Electron
- * `before-input-event` payload using physical `code === 'KeyB'` first so
+ * `before-input-event` payload using physical `code === 'KeyF'` first so
  * non-Latin IME or macOS modifier combinations trigger reliably.
  */
 export function isImmersiveModeShortcut(
@@ -123,5 +123,5 @@ export function isImmersiveModeShortcut(
     ? Boolean(input.meta) && !input.control
     : Boolean(input.control) && !input.meta
   if (!expectedPrimary || !input.shift || input.alt) return false
-  return input.code === 'KeyB' || input.key?.toLowerCase() === 'b'
+  return input.code === 'KeyF' || input.key?.toLowerCase() === 'f'
 }

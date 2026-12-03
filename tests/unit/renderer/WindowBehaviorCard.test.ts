@@ -19,7 +19,7 @@ describe('WindowBehaviorCard.vue', () => {
     setActivePinia(createPinia())
   })
 
-  it('displays Command+Shift+B on macOS and Ctrl+Shift+B on Windows without colliding with Boss Key presets', async () => {
+  it('displays Command+Shift+F on macOS and Ctrl+Shift+F on Windows without colliding with Boss Key presets', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -37,14 +37,14 @@ describe('WindowBehaviorCard.vue', () => {
       global: { plugins: [pinia] },
     })
 
-    expect(wrapper.text()).toContain('极简沉浸模式 (Command+Shift+B)')
+    expect(wrapper.text()).toContain('极简沉浸模式 (Command+Shift+F)')
     expect(wrapper.text()).toContain('Command+Shift+H')
     expect(wrapper.text()).not.toContain('Alt+Shift+H')
 
     store.appMeta.platform = 'win32'
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain('极简沉浸模式 (Ctrl+Shift+B)')
+    expect(wrapper.text()).toContain('极简沉浸模式 (Ctrl+Shift+F)')
     expect(wrapper.text()).toContain('Ctrl+Shift+H')
     expect(wrapper.text()).not.toContain('Alt+Shift+H')
   })
