@@ -242,6 +242,8 @@ export interface LogEntry {
 
 export type TarouViewTarget = 'WindowPanel' | 'options' | 'panel' | 'ArtifactBox' | 'BuildCompare'
 
+export type TarouMenuActionId = 'reloadTarou' | 'manageTarou' | 'backToTarou'
+
 export interface TarouHostStatus {
   enabled: boolean
   soundEnabled: boolean

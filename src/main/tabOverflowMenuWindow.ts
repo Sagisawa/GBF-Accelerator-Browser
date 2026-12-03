@@ -18,6 +18,7 @@ export interface TabOverflowMenuOpenOptions {
   items: TabOverflowMenuItem[]
   anchor: TabOverflowMenuAnchor
   theme: 'light' | 'dark'
+  width?: number
   onSelect: (id: string) => void
 }
 
@@ -52,14 +53,18 @@ export class TabOverflowMenuWindow {
   open(options: TabOverflowMenuOpenOptions): void {
     if (options.parent.isDestroyed()) return
     const seq = ++this.openSeq
+    const menuWidth =
+      typeof options.width === 'number' && Number.isFinite(options.width)
+        ? Math.max(MENU_WIDTH, Math.min(320, Math.round(options.width)))
+        : MENU_WIDTH
     const visualHeight = Math.max(
       ITEM_HEIGHT + MENU_PADDING,
       options.items.length * ITEM_HEIGHT + MENU_PADDING,
     )
-    const width = MENU_WIDTH + SHADOW_PAD * 2
+    const width = menuWidth + SHADOW_PAD * 2
     const height = visualHeight + SHADOW_PAD * 2
     const content = options.parent.getContentBounds()
-    let x = content.x + Math.round(options.anchor.right) - MENU_WIDTH - SHADOW_PAD
+    let x = content.x + Math.round(options.anchor.right) - menuWidth - SHADOW_PAD
     let y = content.y + Math.round(options.anchor.bottom) + EDGE_MARGIN - SHADOW_PAD
 
     const area = screen.getDisplayNearestPoint({ x, y }).workArea

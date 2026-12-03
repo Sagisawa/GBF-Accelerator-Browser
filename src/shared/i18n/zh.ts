@@ -44,6 +44,7 @@ export const zh = {
     backToTarou: '返回太郎面板',
     tarouSoundOn: '太郎提示音：已开启（点击禁用）',
     tarouSoundOff: '太郎提示音：已禁用（点击开启）',
+    tarouMoreActions: '更多太郎操作',
     moreTabsTitle: '显示更多面板标签',
   },
   toolbar: {

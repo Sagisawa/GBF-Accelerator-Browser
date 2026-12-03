@@ -46,6 +46,7 @@ export const en: TranslationSchema = {
     backToTarou: 'Back to Tarou Panel',
     tarouSoundOn: 'Tarou Sound: Enabled (Click to disable)',
     tarouSoundOff: 'Tarou Sound: Disabled (Click to enable)',
+    tarouMoreActions: 'More Tarou Actions',
     moreTabsTitle: 'Show more panel tabs',
   },
   toolbar: {

@@ -1,9 +1,21 @@
 import { dialog, ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
-import type { TarouViewTarget } from '@shared/types'
+import type { TarouHostStatus, TarouMenuActionId, TarouViewTarget } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
+
+const VALID_TAROU_MENU_ACTIONS = new Set<string>(['reloadTarou', 'manageTarou', 'backToTarou'])
+
+async function reloadTarouForRuntime(runtime: ProfileRuntime): Promise<TarouHostStatus> {
+  const gameTabId = runtime.windowManager.getGameTabInfo().id
+  const status = await runtime.tarouHost.reload(gameTabId)
+  runtime.windowManager.mountTarouSidePanel(
+    status.sidePanelUrl,
+    runtime.sessionCtrl.getSession(),
+  )
+  return status
+}
 
 export function buildUserscriptMenuTemplate(
   runtime: ProfileRuntime,
@@ -96,13 +108,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
-    const gameTabId = runtime.windowManager.getGameTabInfo().id
-    const status = await runtime.tarouHost.reload(gameTabId)
-    runtime.windowManager.mountTarouSidePanel(
-      status.sidePanelUrl,
-      runtime.sessionCtrl.getSession(),
-    )
-    return status
+    return reloadTarouForRuntime(runtime)
   })
 
   ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (event, target: TarouViewTarget) => {
@@ -115,6 +121,52 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     if (!viewPath) return
     runtime.extensionBridge.openExtensionPopup(viewPath)
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.TAROU_OPEN_ACTION_MENU,
+    (
+      event,
+      payload?: {
+        items?: Array<{ id?: string; label?: string }>
+        anchor?: { left?: number; top?: number; right?: number; bottom?: number }
+        theme?: string
+      },
+    ) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) return
+      const parentWin = ctx.resolveSenderWindow(event.sender, runtime)
+      if (!parentWin) return
+      const items: Array<{ id: TarouMenuActionId; label: string }> = []
+      for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+        if (!item || typeof item.id !== 'string' || typeof item.label !== 'string') continue
+        if (!VALID_TAROU_MENU_ACTIONS.has(item.id)) continue
+        items.push({ id: item.id as TarouMenuActionId, label: item.label })
+      }
+      if (items.length === 0) return
+      const anchor = payload?.anchor ?? {}
+      ctx.tabOverflowMenu.open({
+        parent: parentWin,
+        items,
+        anchor: {
+          left: Number(anchor.left) || 0,
+          top: Number(anchor.top) || 0,
+          right: Number(anchor.right) || 0,
+          bottom: Number(anchor.bottom) || 0,
+        },
+        theme: payload?.theme === 'dark' ? 'dark' : 'light',
+        width: 268,
+        onSelect: (id) => {
+          if (id === 'reloadTarou') {
+            void reloadTarouForRuntime(runtime)
+          } else if (id === 'manageTarou') {
+            runtime.windowManager.setTarouManageOpen(true)
+          } else if (id === 'backToTarou') {
+            runtime.windowManager.setTarouManageOpen(false)
+          }
+        },
+      })
+    },
+  )
 
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)

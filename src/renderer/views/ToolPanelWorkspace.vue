@@ -12,17 +12,16 @@ import {
   Bookmark,
   CircleDot,
   Ellipsis,
+  EllipsisVertical,
   ExternalLink,
   MousePointer2,
-  RefreshCw,
-  Settings,
   SlidersHorizontal,
   Users,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-vue-next'
-import type { ActiveRightTab } from '@shared/types'
+import type { ActiveRightTab, TarouMenuActionId } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import { computeTabOverflow } from '../lib/tabOverflow'
@@ -70,7 +69,7 @@ const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh'
 const isCompactTabs = computed(
   () =>
     panelWidth.value <
-    (hasTarouHeaderActions.value ? compactBaseThreshold.value + 115 : compactBaseThreshold.value),
+    (hasTarouHeaderActions.value ? compactBaseThreshold.value + 92 : compactBaseThreshold.value),
 )
 
 const tabNavRef = ref<HTMLElement | null>(null)
@@ -188,6 +187,7 @@ const hiddenTabs = computed(() => {
 })
 
 const overflowButtonRef = ref<HTMLButtonElement | null>(null)
+const tarouMoreButtonRef = ref<HTMLButtonElement | null>(null)
 const actionGroupRef = ref<HTMLElement | null>(null)
 const COMPACT_TAB_WIDTH = 28
 const COMPACT_TAB_GAP = 2
@@ -258,6 +258,24 @@ function openOverflowMenu(): void {
   const dark = document.documentElement.classList.contains('dark')
   void window.gbfShell.openTabOverflowMenu(
     hiddenTabs.value.map((tab) => ({ id: tab.id, label: tab.label })),
+    { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    dark ? 'dark' : 'light',
+  )
+}
+
+function openTarouActionMenu(): void {
+  const anchor = tarouMoreButtonRef.value
+  if (!anchor) return
+  const rect = anchor.getBoundingClientRect()
+  const dark = document.documentElement.classList.contains('dark')
+  const items: Array<{ id: TarouMenuActionId; label: string }> = [
+    { id: 'reloadTarou', label: t('tabs.reloadTarou') },
+    store.layout.tarouManageOpen
+      ? { id: 'backToTarou', label: t('tabs.backToTarou') }
+      : { id: 'manageTarou', label: t('tabs.manageTarou') },
+  ]
+  void window.gbfShell.openTarouActionMenu(
+    items,
     { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     dark ? 'dark' : 'light',
   )
@@ -374,15 +392,26 @@ onBeforeUnmount(() => {
         </button>
       </nav>
 
-      <div ref="actionGroupRef" class="flex items-center gap-0.5 shrink-0">
-        <template v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded">
+      <div ref="actionGroupRef" class="flex items-center gap-1.5 shrink-0">
+        <span
+          v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
+          data-testid="tarou-header-divider"
+          class="h-4 w-px bg-black/[0.08] dark:bg-white/[0.12] shrink-0"
+          aria-hidden="true"
+        />
+
+        <div
+          v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
+          data-testid="tarou-header-actions"
+          class="inline-flex items-center gap-0.5"
+        >
           <button
             type="button"
-            class="w-7 h-7 rounded-full border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
+            class="w-7 h-7 rounded-full flex items-center justify-center active:scale-95 transition-[color,background-color,transform] duration-150 cursor-pointer"
             :class="
               store.tarouStatus.soundEnabled
-                ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
-                : 'border-transparent text-label-tertiary hover:text-label-primary hover:bg-slate-500/10'
+                ? 'bg-sys-blueBg text-sys-blue'
+                : 'text-label-tertiary hover:text-label-primary hover:bg-slate-500/10'
             "
             :title="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
             :aria-label="store.tarouStatus.soundEnabled ? t('tabs.tarouSoundOn') : t('tabs.tarouSoundOff')"
@@ -396,32 +425,35 @@ onBeforeUnmount(() => {
             type="button"
             class="w-7 h-7 rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
             :title="t('tabs.openWindowPanel')"
+            :aria-label="t('tabs.openWindowPanel')"
             @click="store.openTarouView('WindowPanel')"
           >
             <ExternalLink class="w-3.5 h-3.5" />
           </button>
           <button
+            ref="tarouMoreButtonRef"
             type="button"
-            class="w-7 h-7 rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-            :title="t('tabs.reloadTarou')"
-            @click="store.reloadTarou()"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            class="w-7 h-7 rounded-full border flex items-center justify-center active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer"
+            class="w-7 h-7 rounded-full flex items-center justify-center active:scale-95 transition-[color,background-color,transform] duration-150 cursor-pointer"
             :class="
               store.layout.tarouManageOpen
-                ? 'bg-sys-blueBg text-sys-blue border-sky-500/25'
-                : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+                ? 'bg-sys-blueBg text-sys-blue'
+                : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
             "
-            :title="store.layout.tarouManageOpen ? t('tabs.backToTarou') : t('tabs.manageTarou')"
-            @click="store.toggleTarouManage()"
+            :title="t('tabs.tarouMoreActions')"
+            :aria-label="t('tabs.tarouMoreActions')"
+            aria-haspopup="menu"
+            @click.stop="openTarouActionMenu"
           >
-            <Settings class="w-3.5 h-3.5" />
+            <EllipsisVertical class="w-3.5 h-3.5" />
           </button>
-        </template>
+        </div>
+
+        <span
+          v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
+          data-testid="tarou-header-divider"
+          class="h-4 w-px bg-black/[0.08] dark:bg-white/[0.12] shrink-0"
+          aria-hidden="true"
+        />
 
         <UiThemeToggle :theme="store.appSettings.theme" @toggle="store.toggleTheme($event)" />
       </div>

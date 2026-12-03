@@ -25,6 +25,7 @@ import type {
   SetProfileDockModeInput,
   SetProfileGameEntryInput,
   TarouHostStatus,
+  TarouMenuActionId,
   TarouViewTarget,
   ToolPanelAttachmentMode,
   UpdateStatusState,
@@ -176,6 +177,11 @@ export interface GbfShellApi {
   setTarouSoundEnabled(enabled: boolean): Promise<TarouHostStatus>
   reloadTarou(): Promise<TarouHostStatus>
   openTarouView(target: TarouViewTarget): Promise<void>
+  openTarouActionMenu(
+    items: Array<{ id: TarouMenuActionId; label: string }>,
+    anchor: { left: number; top: number; right: number; bottom: number },
+    theme: 'light' | 'dark',
+  ): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
   onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
 
@@ -353,6 +359,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, enabled),
   reloadTarou: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_RELOAD),
   openTarouView: (target) => ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_VIEW, target),
+  openTarouActionMenu: (items, anchor, theme) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TAROU_OPEN_ACTION_MENU, { items, anchor, theme }),
   onTarouStatusChanged: (cb) => subscribe(IPC_CHANNELS.TAROU_STATUS_CHANGED, cb),
   onTarouNotification: (cb) => subscribe(IPC_CHANNELS.TAROU_NOTIFICATION, cb),
 

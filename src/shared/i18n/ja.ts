@@ -46,6 +46,7 @@ export const ja: TranslationSchema = {
     backToTarou: 'Tarou パネルへ戻る',
     tarouSoundOn: 'Tarou サウンド：オン（クリックで無効化）',
     tarouSoundOff: 'Tarou サウンド：オフ（クリックで有効化）',
+    tarouMoreActions: 'Tarou その他の操作',
     moreTabsTitle: 'その他のパネルタブを表示',
   },
   toolbar: {
