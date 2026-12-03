@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # GitHub 的 macOS arm64 托管 runner 容量紧张，排队超过 15 分钟会被系统判为
+        # "not acquired by Runner" 失败，一个步骤都没跑就红叉，与代码无关。
+        # 因此 push 只跑 Windows；PR 与手动触发跑全平台（覆盖 mac_clip 原生编译）。
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
