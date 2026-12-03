@@ -179,7 +179,11 @@ describe('TopToolbar.vue', () => {
         },
       ]
       await wrapper.vm.$nextTick()
-      expect(wrapper.find(`button[aria-label="${label}"] span`).exists()).toBe(true)
+      const activeBtn = wrapper.find(`button[aria-label="${label}"]`)
+      expect(activeBtn.find('span').exists()).toBe(false)
+      expect(activeBtn.attributes('title')).toBe(
+        translate('zh', 'toolbar.userscriptsMenuActiveTip', { count: 1 }),
+      )
 
       await wrapper.find(`button[aria-label="${label}"]`).trigger('click')
       expect(popupToolbarUserscriptsMenu).toHaveBeenCalledTimes(1)
