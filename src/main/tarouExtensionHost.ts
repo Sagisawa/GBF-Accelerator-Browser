@@ -36,6 +36,7 @@ interface PersistedHostConfig {
   enabled: boolean
   soundEnabled?: boolean
   shimVersion?: number
+  preferCopyStaging?: boolean
   contextMenus?: TarouContextMenuItem[]
 }
 
@@ -192,7 +193,8 @@ export function stageTarouExtension(options: {
   bridgePort: number
   bridgeToken: string
   initialGameTabId: number
-}): { name: string; version: string; stagedDir: string; reused?: boolean } {
+  copyResourceDirs?: boolean
+}): { name: string; version: string; stagedDir: string; reused?: boolean; usedLinks?: boolean } {
   const result = stageMv3Extension({
     ...options,
     requireBackgroundJs: true,
@@ -202,6 +204,7 @@ export function stageTarouExtension(options: {
     version: result.version,
     stagedDir: result.stagedDir,
     reused: result.reused,
+    usedLinks: result.usedLinks,
   }
 }
 
@@ -334,6 +337,7 @@ export class TarouExtensionHost {
     const nextDir = path.resolve(dir)
     if (this.config.sourceDir !== nextDir) {
       this.config.contextMenus = undefined
+      this.config.preferCopyStaging = undefined
     }
     this.config.sourceDir = nextDir
     this.config.enabled = true
@@ -476,20 +480,14 @@ export class TarouExtensionHost {
     }
 
     try {
-      const staged = stageMv3Extension({
-        sourceDir: discovered.path,
-        stagedDir: this.stagedDir,
-        bridgePort: this.bridge.getPort(),
-        bridgeToken: this.bridge.getToken(),
+      const { staged, ext: loadedExt } = await this.stageAndLoadExtension(
+        discovered.path,
         initialGameTabId,
-      })
-
-      let ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
-      if (!this.gameSession) {
+      )
+      if (!this.gameSession || !loadedExt) {
         return this.getStatus()
       }
+      let ext = loadedExt
       if (this.config.shimVersion !== TAROU_SHIM_VERSION) {
         // Purge legacy Service Worker ScriptCache holding hardcoded port/token while keeping chrome.storage.local intact
         try {
@@ -588,6 +586,54 @@ export class TarouExtensionHost {
     return this.getStatus()
   }
 
+  private async stageAndLoadExtension(
+    sourceDir: string,
+    initialGameTabId: number,
+  ): Promise<{ staged: ReturnType<typeof stageMv3Extension>; ext: Extension | null }> {
+    const preferCopy = Boolean(this.config.preferCopyStaging)
+    let staged = stageMv3Extension({
+      sourceDir,
+      stagedDir: this.stagedDir,
+      bridgePort: this.bridge.getPort(),
+      bridgeToken: this.bridge.getToken(),
+      initialGameTabId,
+      copyResourceDirs: preferCopy,
+    })
+
+    if (!this.gameSession) {
+      return { staged, ext: null }
+    }
+
+    try {
+      const ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
+        allowFileAccess: true,
+      })
+      return { staged, ext }
+    } catch (firstErr) {
+      // Retry without junctions/symlinks when Chromium fails to resolve linked resource dirs (e.g. cross-volume/reparse limits)
+      if (!this.gameSession || !staged.usedLinks || preferCopy) {
+        throw firstErr
+      }
+      staged = stageMv3Extension({
+        sourceDir,
+        stagedDir: this.stagedDir,
+        bridgePort: this.bridge.getPort(),
+        bridgeToken: this.bridge.getToken(),
+        initialGameTabId,
+        copyResourceDirs: true,
+      })
+      if (!this.gameSession) {
+        return { staged, ext: null }
+      }
+      const ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
+        allowFileAccess: true,
+      })
+      this.config.preferCopyStaging = true
+      this.saveConfig()
+      return { staged, ext }
+    }
+  }
+
   async wakeServiceWorker(): Promise<void> {
     if (!this.gameSession || !this.loadedExtension || !this.status.loaded) return
     if (this.bridge.hasBackgroundWorkerClient()) return
@@ -648,6 +694,9 @@ export class TarouExtensionHost {
       }
       if (typeof parsed.shimVersion === 'number' && Number.isInteger(parsed.shimVersion)) {
         this.config.shimVersion = parsed.shimVersion
+      }
+      if (typeof parsed.preferCopyStaging === 'boolean') {
+        this.config.preferCopyStaging = parsed.preferCopyStaging
       }
       if (Array.isArray(parsed.contextMenus)) {
         this.config.contextMenus = parsed.contextMenus.filter(

@@ -1158,4 +1158,182 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
 
     host.dispose()
   })
+
+  it('falls back to copying resource directories when symlink/junction creation or reading fails', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-link-fallback-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(path.join(tmp, 'src-tarou'))
+    const stagedDir = path.join(tmp, 'staged')
+
+    const symlinkSpy = vi.spyOn(fs, 'symlinkSync').mockImplementationOnce(() => {
+      throw new Error('EPERM: symlink blocked')
+    })
+
+    const staged = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 10010,
+      bridgeToken: 'tok-inline',
+      initialGameTabId: 1,
+      requireBackgroundJs: true,
+    })
+    symlinkSpy.mockRestore()
+
+    expect(staged.usedLinks).toBe(false)
+    const stagedAssetsPath = path.join(stagedDir, 'assets')
+    expect(fs.lstatSync(stagedAssetsPath).isSymbolicLink()).toBe(false)
+    expect(fs.readFileSync(path.join(stagedAssetsPath, 'keep.txt'), 'utf8')).toBe(
+      'IMPORTANT_SOURCE_ASSET',
+    )
+
+    cleanStagedDirectorySafely(stagedDir)
+    expect(fs.existsSync(stagedDir)).toBe(false)
+    expect(fs.readFileSync(path.join(srcDir, 'assets', 'keep.txt'), 'utf8')).toBe(
+      'IMPORTANT_SOURCE_ASSET',
+    )
+  })
+
+  it('retries loadExtension with copied assets on link error, persists preferCopyStaging, and resets it on source change', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-copy-retry-'))
+    tempDirs.push(tmp)
+
+    const srcDirA = makeSyntheticTarouSource(path.join(tmp, 'src-a'))
+    const srcDirB = makeSyntheticTarouSource(path.join(tmp, 'src-b'))
+    const userDataDir = path.join(tmp, 'user-data')
+    fs.mkdirSync(userDataDir, { recursive: true })
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+
+    let loadAttempt = 0
+    const loadExtension = vi.fn(async (dir: string) => {
+      loadAttempt += 1
+      const assetsStat = fs.lstatSync(path.join(dir, 'assets'))
+      if (assetsStat.isSymbolicLink()) {
+        throw new Error(
+          `Loading extension at ${dir} failed with: Could not load icon './assets/icon-16.png' specified in 'icons'.`,
+        )
+      }
+      return {
+        id: `ext-id-${loadAttempt}`,
+        name: 'Tarou',
+        version: '4.0.8',
+        url: 'chrome-extension://tarouext/',
+      }
+    })
+    const fakeSession = {
+      extensions: {
+        loadExtension,
+        removeExtension: vi.fn(),
+      },
+    }
+
+    const host = new TarouExtensionHost({
+      userDataDir,
+      appRootDir: tmp,
+      bridge,
+    })
+    await host.setSourceDir(srcDirA, 1)
+    const firstStatus = await host.init(fakeSession as never, 1)
+
+    expect(firstStatus.loaded).toBe(true)
+    expect(firstStatus.error).toBeNull()
+    expect(loadExtension).toHaveBeenCalledTimes(3)
+    expect(fs.lstatSync(path.join(userDataDir, 'tarou-staged', 'assets')).isSymbolicLink()).toBe(false)
+
+    const savedCfg = JSON.parse(fs.readFileSync(path.join(userDataDir, 'tarou-host.json'), 'utf8')) as {
+      preferCopyStaging?: boolean
+    }
+    expect(savedCfg.preferCopyStaging).toBe(true)
+
+    // Subsequent host instance reads preferCopyStaging and loads on the first attempt without symlink failure
+    host.dispose()
+    loadExtension.mockClear()
+
+    const host2 = new TarouExtensionHost({
+      userDataDir,
+      appRootDir: tmp,
+      bridge,
+    })
+    const secondStatus = await host2.init(fakeSession as never, 1)
+    expect(secondStatus.loaded).toBe(true)
+    expect(loadExtension).toHaveBeenCalledTimes(1)
+
+    // Switching sourceDir clears preferCopyStaging so healthy locations can still use links (or fall back again if needed)
+    const switchStatus = await host2.setSourceDir(srcDirB, 1)
+    expect(switchStatus.loaded).toBe(true)
+    expect(loadExtension).toHaveBeenCalledTimes(3)
+
+    host2.dispose()
+  })
+
+  it('does not persist preferCopyStaging when loadExtension still fails after copy fallback', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-copy-fail-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(path.join(tmp, 'src-broken'))
+    const userDataDir = path.join(tmp, 'user-data')
+    fs.mkdirSync(userDataDir, { recursive: true })
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+
+    const loadExtension = vi.fn(async (dir: string) => {
+      throw new Error(
+        `Loading extension at ${dir} failed with: Could not load icon './assets/icon-16.png' specified in 'icons'.`,
+      )
+    })
+    const fakeSession = {
+      extensions: {
+        loadExtension,
+        removeExtension: vi.fn(),
+      },
+    }
+
+    const host = new TarouExtensionHost({
+      userDataDir,
+      appRootDir: tmp,
+      bridge,
+    })
+    await host.setSourceDir(srcDir, 1)
+    const status = await host.init(fakeSession as never, 1)
+
+    expect(status.loaded).toBe(false)
+    expect(status.error).toContain("Could not load icon './assets/icon-16.png'")
+    expect(loadExtension).toHaveBeenCalledTimes(2)
+
+    const savedCfg = JSON.parse(fs.readFileSync(path.join(userDataDir, 'tarou-host.json'), 'utf8')) as {
+      preferCopyStaging?: boolean
+    }
+    expect(savedCfg.preferCopyStaging).toBeUndefined()
+
+    host.dispose()
+  })
 })

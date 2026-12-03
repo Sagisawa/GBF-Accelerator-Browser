@@ -61,6 +61,7 @@ export interface StageExtensionResult {
   version: string
   stagedDir: string
   reused?: boolean
+  usedLinks?: boolean
   manifest: Mv3ManifestMetadata
 }
 
@@ -68,6 +69,7 @@ interface StageMeta {
   sourceSignature: string
   name: string
   version: string
+  usedLinks?: boolean
   manifest?: Mv3ManifestMetadata
 }
 
@@ -744,6 +746,7 @@ function collectTreeSignatureEntries(rootDir: string, currentDir: string, out: s
 
 interface StagingPlan {
   copyDirs: string[]
+  resourceCopyDirs: string[]
   linkDirs: string[]
   rootFiles: string[]
   signature: string
@@ -751,7 +754,12 @@ interface StagingPlan {
   rawManifest: RawMv3Manifest
 }
 
-function createStagingPlan(sourceDir: string, rawManifest: RawMv3Manifest): StagingPlan {
+function createStagingPlan(
+  sourceDir: string,
+  rawManifest: RawMv3Manifest,
+  options?: { copyResourceDirs?: boolean },
+): StagingPlan {
+  const copyResourceDirs = Boolean(options?.copyResourceDirs)
   const resolved = path.resolve(sourceDir)
   const manifestMeta = extractMv3ManifestMetadata(rawManifest)
   const declaredRelPaths = [
@@ -767,10 +775,12 @@ function createStagingPlan(sourceDir: string, rawManifest: RawMv3Manifest): Stag
     .sort((a, b) => a.name.localeCompare(b.name))
 
   const copyDirs: string[] = []
+  const resourceCopyDirs: string[] = []
   const linkDirs: string[] = []
   const rootFiles: string[] = []
   const sigParts: string[] = [
     `shim=${EXTENSION_SHIM_VERSION}`,
+    ...(copyResourceDirs ? ['copyResourceDirs=1'] : []),
     `dir=${resolved}`,
     `manifest.json=${statSignatureEntry(path.join(resolved, 'manifest.json'))}`,
   ]
@@ -789,20 +799,28 @@ function createStagingPlan(sourceDir: string, rawManifest: RawMv3Manifest): Stag
     const prefix = `${dirName}/`
     const hasManifestEntryInside = declaredRelPaths.some((p) => p.startsWith(prefix))
     const lowerName = dirName.toLowerCase()
+    const fullDir = path.join(resolved, dirName)
 
     if (FAST_RESOURCE_DIRS.has(lowerName) && !hasManifestEntryInside) {
-      linkDirs.push(dirName)
-      sigParts.push(`dirLink:${dirName}=present`)
+      if (copyResourceDirs) {
+        resourceCopyDirs.push(dirName)
+        collectTreeSignatureEntries(resolved, fullDir, sigParts)
+      } else {
+        linkDirs.push(dirName)
+        sigParts.push(`dirLink:${dirName}=present`)
+      }
       continue
     }
 
-    const fullDir = path.join(resolved, dirName)
     const swInside =
       manifestMeta.serviceWorker && manifestMeta.serviceWorker.startsWith(prefix)
         ? manifestMeta.serviceWorker.slice(prefix.length)
         : null
     if (hasManifestEntryInside || dirHasHtmlOrFile(fullDir, swInside)) {
       copyDirs.push(dirName)
+      collectTreeSignatureEntries(resolved, fullDir, sigParts)
+    } else if (copyResourceDirs) {
+      resourceCopyDirs.push(dirName)
       collectTreeSignatureEntries(resolved, fullDir, sigParts)
     } else {
       linkDirs.push(dirName)
@@ -812,6 +830,7 @@ function createStagingPlan(sourceDir: string, rawManifest: RawMv3Manifest): Stag
 
   return {
     copyDirs,
+    resourceCopyDirs,
     linkDirs,
     rootFiles,
     signature: sigParts.join('\n'),
@@ -862,6 +881,38 @@ function copyDirectoryWithHtmlShim(
   }
 }
 
+function isDirectoryReadable(dirPath: string): boolean {
+  try {
+    fs.readdirSync(dirPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function removeStagedSubtreeSafely(targetPath: string): void {
+  let stat: fs.Stats
+  try {
+    stat = fs.lstatSync(targetPath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+    throw err
+  }
+  if (stat.isSymbolicLink()) {
+    try {
+      fs.rmdirSync(targetPath)
+    } catch {
+      fs.unlinkSync(targetPath)
+    }
+    return
+  }
+  fs.rmSync(targetPath, { recursive: true, force: true })
+}
+
+function copyResourceDirectory(srcSub: string, dstSub: string): void {
+  fs.cpSync(srcSub, dstSub, { recursive: true })
+}
+
 function canReuseStagedExtension(
   stagedDir: string,
   plan: StagingPlan,
@@ -893,7 +944,12 @@ function canReuseStagedExtension(
       }
     }
     for (const linkDir of plan.linkDirs) {
-      if (!fs.existsSync(path.join(stagedDir, linkDir))) {
+      if (!isDirectoryReadable(path.join(stagedDir, linkDir))) {
+        return null
+      }
+    }
+    for (const copyDir of plan.resourceCopyDirs) {
+      if (!isDirectoryReadable(path.join(stagedDir, copyDir))) {
         return null
       }
     }
@@ -901,6 +957,7 @@ function canReuseStagedExtension(
       sourceSignature: meta.sourceSignature,
       name: meta.name,
       version: meta.version,
+      usedLinks: typeof meta.usedLinks === 'boolean' ? meta.usedLinks : plan.linkDirs.length > 0,
       manifest: meta.manifest ?? plan.manifestMeta,
     }
   } catch {
@@ -930,6 +987,7 @@ export function stageMv3Extension(options: {
   bridgeToken: string
   initialGameTabId: number
   requireBackgroundJs?: boolean
+  copyResourceDirs?: boolean
 }): StageExtensionResult {
   const check = validateMv3ExtensionDir(options.sourceDir, {
     requireBackgroundJs: options.requireBackgroundJs,
@@ -941,7 +999,9 @@ export function stageMv3Extension(options: {
   const rawManifest = JSON.parse(
     fs.readFileSync(path.join(options.sourceDir, 'manifest.json'), 'utf8'),
   ) as RawMv3Manifest
-  const plan = createStagingPlan(options.sourceDir, rawManifest)
+  const plan = createStagingPlan(options.sourceDir, rawManifest, {
+    copyResourceDirs: options.copyResourceDirs,
+  })
 
   const reusableMeta = canReuseStagedExtension(options.stagedDir, plan)
   if (reusableMeta) {
@@ -951,6 +1011,7 @@ export function stageMv3Extension(options: {
       version: reusableMeta.version,
       stagedDir: options.stagedDir,
       reused: true,
+      usedLinks: reusableMeta.usedLinks,
       manifest: reusableMeta.manifest ?? plan.manifestMeta,
     }
   }
@@ -958,12 +1019,32 @@ export function stageMv3Extension(options: {
   cleanStagedDirectorySafely(options.stagedDir)
   fs.mkdirSync(options.stagedDir, { recursive: true })
 
-  // Symlink/junction static subtrees without copying thousands of files or touching sourceDir
+  // Symlink/junction static subtrees without copying large trees, falling back to copy if unreadable
+  let usedLinks = false
   for (const dirName of plan.linkDirs) {
     const srcSub = path.resolve(options.sourceDir, dirName)
     const dstSub = path.join(options.stagedDir, dirName)
-    if (fs.existsSync(srcSub)) {
+    if (!fs.existsSync(srcSub)) continue
+    let linked = false
+    try {
       fs.symlinkSync(srcSub, dstSub, process.platform === 'win32' ? 'junction' : 'dir')
+      linked = isDirectoryReadable(dstSub)
+    } catch {
+      linked = false
+    }
+    if (linked) {
+      usedLinks = true
+    } else {
+      removeStagedSubtreeSafely(dstSub)
+      copyResourceDirectory(srcSub, dstSub)
+    }
+  }
+
+  for (const dirName of plan.resourceCopyDirs) {
+    const srcSub = path.resolve(options.sourceDir, dirName)
+    const dstSub = path.join(options.stagedDir, dirName)
+    if (fs.existsSync(srcSub)) {
+      copyResourceDirectory(srcSub, dstSub)
     }
   }
 
@@ -1051,6 +1132,7 @@ export function stageMv3Extension(options: {
       sourceSignature: plan.signature,
       name,
       version,
+      usedLinks,
       manifest: plan.manifestMeta,
     }),
     'utf8',
@@ -1061,6 +1143,7 @@ export function stageMv3Extension(options: {
     version,
     stagedDir: options.stagedDir,
     reused: false,
+    usedLinks,
     manifest: plan.manifestMeta,
   }
 }
