@@ -3,14 +3,31 @@ import path from 'node:path'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 
-export const EXTENSION_SHIM_VERSION = 5
+export const EXTENSION_SHIM_VERSION = 6
 export const DEFAULT_WAKEUP_PORT_NAME = '__ext_host_wakeup__'
 
-const UNSUPPORTED_PERMISSIONS = new Set([
+const BRIDGED_UNSUPPORTED_NATIVE_PERMISSIONS = new Set([
   'notifications',
   'debugger',
   'contextMenus',
   'sidePanel',
+])
+
+const TRUE_UNSUPPORTED_PERMISSIONS = new Set([
+  'cookies',
+  'downloads',
+  'webNavigation',
+  'bookmarks',
+  'history',
+  'commands',
+  'tabGroups',
+  'sessions',
+  'identity',
+])
+
+const STRIPPED_NATIVE_PERMISSIONS = new Set([
+  ...BRIDGED_UNSUPPORTED_NATIVE_PERMISSIONS,
+  ...TRUE_UNSUPPORTED_PERMISSIONS,
 ])
 
 const FAST_RESOURCE_DIRS = new Set([
@@ -39,10 +56,18 @@ const GENERATED_STAGING_ROOT_FILES = new Set([
 ])
 
 export interface Mv3ManifestMetadata {
+  manifestVersion: 2 | 3
   name: string
   version: string
+  description: string
+  permissions: string[]
+  hostPermissions: string[]
+  unsupportedPermissions: string[]
   serviceWorker: string | null
   serviceWorkerType: 'module' | 'classic'
+  backgroundScripts: string[]
+  backgroundPage: string | null
+  hasContentScripts: boolean
   sidePanelPath: string | null
   actionPopupPath: string | null
   optionsPath: string | null
@@ -54,7 +79,9 @@ export type ExtensionValidationErrorCode =
   | 'MISSING_MANIFEST'
   | 'MISSING_BACKGROUND_JS'
   | 'MV3_ONLY'
+  | 'UNSUPPORTED_MANIFEST_VERSION'
   | 'MISSING_SERVICE_WORKER'
+  | 'MISSING_BACKGROUND_SCRIPT'
   | 'INVALID_MANIFEST'
 
 export interface ExtensionValidationResult {
@@ -87,16 +114,36 @@ interface RawMv3Manifest {
   manifest_version?: number
   name?: string
   version?: string
+  description?: string
+  default_locale?: string
   permissions?: string[]
+  optional_permissions?: string[]
   host_permissions?: string[]
+  content_scripts?: unknown[]
+  content_security_policy?:
+    | string
+    | {
+        extension_pages?: string
+        [key: string]: unknown
+      }
   background?: {
     service_worker?: string
     type?: string
+    scripts?: string[]
+    page?: string
   }
   side_panel?: {
     default_path?: string
   }
   action?: {
+    default_popup?: string
+    [key: string]: unknown
+  }
+  browser_action?: {
+    default_popup?: string
+    [key: string]: unknown
+  }
+  page_action?: {
     default_popup?: string
     [key: string]: unknown
   }
@@ -106,6 +153,62 @@ interface RawMv3Manifest {
   options_page?: string
   devtools_page?: string
   [key: string]: unknown
+}
+
+function loadLocaleMessagesMap(
+  sourceDir: string,
+  defaultLocale?: string,
+): Record<string, string> {
+  const localesDir = path.join(sourceDir, '_locales')
+  if (!fs.existsSync(localesDir)) return {}
+
+  const candidates: string[] = []
+  if (typeof defaultLocale === 'string' && defaultLocale.trim()) {
+    candidates.push(defaultLocale.trim())
+  }
+  candidates.push('en', 'en_US', 'zh_CN', 'ja')
+  try {
+    for (const ent of fs.readdirSync(localesDir, { withFileTypes: true })) {
+      if (ent.isDirectory() && !candidates.includes(ent.name)) {
+        candidates.push(ent.name)
+      }
+    }
+  } catch {
+    return {}
+  }
+
+  for (const locale of candidates) {
+    const messagesPath = path.join(localesDir, locale, 'messages.json')
+    if (!fs.existsSync(messagesPath)) continue
+    try {
+      const raw = JSON.parse(fs.readFileSync(messagesPath, 'utf8')) as Record<
+        string,
+        { message?: unknown }
+      >
+      const out: Record<string, string> = {}
+      for (const [k, v] of Object.entries(raw)) {
+        if (v && typeof v.message === 'string') {
+          out[k.toLowerCase()] = v.message
+        }
+      }
+      return out
+    } catch {
+      // Try next locale fallback
+    }
+  }
+  return {}
+}
+
+function resolveLocalePlaceholders(
+  rawText: unknown,
+  messages: Record<string, string>,
+): string {
+  if (typeof rawText !== 'string') return ''
+  if (!rawText.includes('__MSG_')) return rawText
+  return rawText.replace(/__MSG_([A-Za-z0-9_@]+)__/g, (full, key: string) => {
+    const val = messages[key.toLowerCase()]
+    return typeof val === 'string' && val.length > 0 ? val : full
+  })
 }
 
 export function normalizeExtensionRelPath(rawPath: unknown): string | null {
@@ -123,15 +226,73 @@ export function normalizeExtensionRelPath(rawPath: unknown): string | null {
   return parts.join('/')
 }
 
-export function extractMv3ManifestMetadata(raw: RawMv3Manifest): Mv3ManifestMetadata {
-  const serviceWorker = normalizeExtensionRelPath(raw.background?.service_worker)
+function isUrlMatchPermission(perm: string): boolean {
+  return perm === '<all_urls>' || perm.includes('://')
+}
+
+export function extractMv3ManifestMetadata(
+  raw: RawMv3Manifest,
+  options?: { sourceDir?: string },
+): Mv3ManifestMetadata {
+  const manifestVersion: 2 | 3 = raw.manifest_version === 2 ? 2 : 3
+  const localeMessages =
+    options?.sourceDir &&
+    ((typeof raw.name === 'string' && raw.name.includes('__MSG_')) ||
+      (typeof raw.description === 'string' && raw.description.includes('__MSG_')))
+      ? loadLocaleMessagesMap(options.sourceDir, raw.default_locale)
+      : {}
+  const resolvedName = resolveLocalePlaceholders(raw.name, localeMessages).trim()
+  const resolvedDesc = resolveLocalePlaceholders(raw.description, localeMessages).trim()
+
+  const rawPermissions = Array.isArray(raw.permissions)
+    ? raw.permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    : []
+  const rawHostPermissions = Array.isArray(raw.host_permissions)
+    ? raw.host_permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    : []
+
+  const mv2UrlHosts =
+    manifestVersion === 2 ? rawPermissions.filter((p) => isUrlMatchPermission(p)) : []
+  const permissions =
+    manifestVersion === 2
+      ? rawPermissions.filter((p) => !isUrlMatchPermission(p))
+      : rawPermissions
+  const hostPermissions =
+    manifestVersion === 2
+      ? Array.from(new Set([...rawHostPermissions, ...mv2UrlHosts]))
+      : rawHostPermissions
+
+  const unsupportedPermissions = Array.from(
+    new Set(permissions.filter((p) => TRUE_UNSUPPORTED_PERMISSIONS.has(p))),
+  )
+
+  const serviceWorker =
+    manifestVersion === 3 ? normalizeExtensionRelPath(raw.background?.service_worker) : null
+  const backgroundScripts = Array.isArray(raw.background?.scripts)
+    ? raw.background.scripts
+        .map((s) => normalizeExtensionRelPath(s))
+        .filter((s): s is string => Boolean(s))
+    : []
+  const backgroundPage = normalizeExtensionRelPath(raw.background?.page)
+
   return {
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Extension',
+    manifestVersion,
+    name: resolvedName || 'Extension',
     version: typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim() : '0.0.0',
+    description: resolvedDesc,
+    permissions,
+    hostPermissions,
+    unsupportedPermissions,
     serviceWorker,
     serviceWorkerType: raw.background?.type === 'module' ? 'module' : 'classic',
+    backgroundScripts,
+    backgroundPage,
+    hasContentScripts: Array.isArray(raw.content_scripts) && raw.content_scripts.length > 0,
     sidePanelPath: normalizeExtensionRelPath(raw.side_panel?.default_path),
-    actionPopupPath: normalizeExtensionRelPath(raw.action?.default_popup),
+    actionPopupPath:
+      normalizeExtensionRelPath(raw.action?.default_popup) ??
+      normalizeExtensionRelPath(raw.browser_action?.default_popup) ??
+      normalizeExtensionRelPath(raw.page_action?.default_popup),
     optionsPath:
       normalizeExtensionRelPath(raw.options_ui?.page) ?? normalizeExtensionRelPath(raw.options_page),
     devtoolsPage: normalizeExtensionRelPath(raw.devtools_page),
@@ -140,10 +301,11 @@ export function extractMv3ManifestMetadata(raw: RawMv3Manifest): Mv3ManifestMeta
 
 export function validateMv3ExtensionDir(
   dir: string,
-  options?: { requireBackgroundJs?: boolean; language?: AppLanguage },
+  options?: { requireBackgroundJs?: boolean; allowMv2?: boolean; language?: AppLanguage },
 ): ExtensionValidationResult {
   const language = options?.language ?? 'zh'
   const requireBackgroundJs = options?.requireBackgroundJs ?? false
+  const allowMv2 = options?.allowMv2 ?? false
 
   if (!dir || !fs.existsSync(dir)) {
     return {
@@ -177,16 +339,21 @@ export function validateMv3ExtensionDir(
 
   try {
     const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as RawMv3Manifest
-    if (rawManifest.manifest_version !== 3) {
+    const mv = rawManifest.manifest_version
+    const versionOk = mv === 3 || (allowMv2 && mv === 2)
+    if (!versionOk) {
       return {
         valid: false,
-        name: rawManifest.name ?? null,
-        version: rawManifest.version ?? null,
-        error: translate(language, 'extensionHost.errMv3Only'),
-        errorCode: 'MV3_ONLY',
+        name: typeof rawManifest.name === 'string' ? rawManifest.name : null,
+        version: typeof rawManifest.version === 'string' ? rawManifest.version : null,
+        error: translate(
+          language,
+          allowMv2 ? 'extensionHost.errUnsupportedManifestVersion' : 'extensionHost.errMv3Only',
+        ),
+        errorCode: allowMv2 ? 'UNSUPPORTED_MANIFEST_VERSION' : 'MV3_ONLY',
       }
     }
-    const meta = extractMv3ManifestMetadata(rawManifest)
+    const meta = extractMv3ManifestMetadata(rawManifest, { sourceDir: dir })
     if (meta.serviceWorker && !fs.existsSync(path.join(dir, meta.serviceWorker))) {
       return {
         valid: false,
@@ -194,6 +361,28 @@ export function validateMv3ExtensionDir(
         version: meta.version,
         error: `Missing service worker: ${meta.serviceWorker}`,
         errorCode: 'MISSING_SERVICE_WORKER',
+      }
+    }
+    for (const bgScript of meta.backgroundScripts) {
+      if (!fs.existsSync(path.join(dir, bgScript))) {
+        return {
+          valid: false,
+          name: meta.name,
+          version: meta.version,
+          error: translate(language, 'extensionHost.errMissingBackgroundScript', { file: bgScript }),
+          errorCode: 'MISSING_BACKGROUND_SCRIPT',
+        }
+      }
+    }
+    if (meta.backgroundPage && !fs.existsSync(path.join(dir, meta.backgroundPage))) {
+      return {
+        valid: false,
+        name: meta.name,
+        version: meta.version,
+        error: translate(language, 'extensionHost.errMissingBackgroundScript', {
+          file: meta.backgroundPage,
+        }),
+        errorCode: 'MISSING_BACKGROUND_SCRIPT',
       }
     }
     return {
@@ -216,10 +405,11 @@ export function validateMv3ExtensionDir(
 
 export async function validateMv3ExtensionDirAsync(
   dir: string,
-  options?: { requireBackgroundJs?: boolean; language?: AppLanguage },
+  options?: { requireBackgroundJs?: boolean; allowMv2?: boolean; language?: AppLanguage },
 ): Promise<ExtensionValidationResult> {
   const language = options?.language ?? 'zh'
   const requireBackgroundJs = options?.requireBackgroundJs ?? false
+  const allowMv2 = options?.allowMv2 ?? false
 
   if (!dir) {
     return {
@@ -282,16 +472,21 @@ export async function validateMv3ExtensionDirAsync(
 
   try {
     const rawManifest = JSON.parse(manifestRaw) as RawMv3Manifest
-    if (rawManifest.manifest_version !== 3) {
+    const mv = rawManifest.manifest_version
+    const versionOk = mv === 3 || (allowMv2 && mv === 2)
+    if (!versionOk) {
       return {
         valid: false,
-        name: rawManifest.name ?? null,
-        version: rawManifest.version ?? null,
-        error: translate(language, 'extensionHost.errMv3Only'),
-        errorCode: 'MV3_ONLY',
+        name: typeof rawManifest.name === 'string' ? rawManifest.name : null,
+        version: typeof rawManifest.version === 'string' ? rawManifest.version : null,
+        error: translate(
+          language,
+          allowMv2 ? 'extensionHost.errUnsupportedManifestVersion' : 'extensionHost.errMv3Only',
+        ),
+        errorCode: allowMv2 ? 'UNSUPPORTED_MANIFEST_VERSION' : 'MV3_ONLY',
       }
     }
-    const meta = extractMv3ManifestMetadata(rawManifest)
+    const meta = extractMv3ManifestMetadata(rawManifest, { sourceDir: dir })
     if (meta.serviceWorker) {
       try {
         await fs.promises.access(path.join(dir, meta.serviceWorker))
@@ -302,6 +497,34 @@ export async function validateMv3ExtensionDirAsync(
           version: meta.version,
           error: `Missing service worker: ${meta.serviceWorker}`,
           errorCode: 'MISSING_SERVICE_WORKER',
+        }
+      }
+    }
+    for (const bgScript of meta.backgroundScripts) {
+      try {
+        await fs.promises.access(path.join(dir, bgScript))
+      } catch {
+        return {
+          valid: false,
+          name: meta.name,
+          version: meta.version,
+          error: translate(language, 'extensionHost.errMissingBackgroundScript', { file: bgScript }),
+          errorCode: 'MISSING_BACKGROUND_SCRIPT',
+        }
+      }
+    }
+    if (meta.backgroundPage) {
+      try {
+        await fs.promises.access(path.join(dir, meta.backgroundPage))
+      } catch {
+        return {
+          valid: false,
+          name: meta.name,
+          version: meta.version,
+          error: translate(language, 'extensionHost.errMissingBackgroundScript', {
+            file: meta.backgroundPage,
+          }),
+          errorCode: 'MISSING_BACKGROUND_SCRIPT',
         }
       }
     }
@@ -374,16 +597,19 @@ export function buildElectronShimScript(params: {
   bridgeToken: string
   initialGameTabId: number
   wakeupPortName?: string
+  interceptScriptingExecuteScript?: boolean
 }): string {
   const initialTabJson = JSON.stringify(params.initialGameTabId)
   const tokenJson = JSON.stringify(params.bridgeToken)
   const wakeupPortJson = JSON.stringify(params.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME)
+  const interceptScriptingJson = JSON.stringify(Boolean(params.interceptScriptingExecuteScript))
 
   return `(() => {
   const FALLBACK_PORT = ${params.bridgePort};
   const FALLBACK_TOKEN = ${tokenJson};
   const FALLBACK_GAME_TAB_ID = ${initialTabJson};
   const WAKEUP_PORT_NAME = ${wakeupPortJson};
+  const INTERCEPT_SCRIPTING_EXECUTE_SCRIPT = ${interceptScriptingJson};
   const CLIENT_ROLE =
     typeof ServiceWorkerGlobalScope !== "undefined" && globalThis instanceof ServiceWorkerGlobalScope
       ? "sw"
@@ -531,6 +757,10 @@ export function buildElectronShimScript(params: {
       return invoke(() => rpc("runtime.getContexts", filter), cb);
     });
 
+    setProp(chrome.runtime, "openOptionsPage", (cb) =>
+      invoke(() => rpc("runtime.openOptionsPage"), cb),
+    );
+
     if (chrome.runtime.onConnect && typeof chrome.runtime.onConnect.addListener === "function") {
       const origAdd = chrome.runtime.onConnect.addListener.bind(chrome.runtime.onConnect);
       setProp(chrome.runtime.onConnect, "addListener", (fn) => {
@@ -591,33 +821,91 @@ export function buildElectronShimScript(params: {
       void invoke(() => rpc("contextMenus.create", opts), cb);
       return (opts && opts.id) || "menu";
     },
+    update: (id, updateProps, cb) =>
+      invoke(() => rpc("contextMenus.update", id, updateProps), cb),
+    remove: (menuItemId, cb) => invoke(() => rpc("contextMenus.remove", menuItemId), cb),
     removeAll: (cb) => invoke(() => rpc("contextMenus.removeAll"), cb),
   });
 
+  const origAction = chrome.action && typeof chrome.action === "object" ? chrome.action : {};
   const actOnClicked = makeEvent();
-  setProp(chrome, "action", {
+  const actionApi = {
+    ...origAction,
     onClicked: actOnClicked,
     setBadgeText: (opts, cb) => invoke(() => rpc("action.setBadgeText", opts), cb),
-    setBadgeBackgroundColor: (opts, cb) => invoke(() => rpc("action.setBadgeBackgroundColor", opts), cb),
+    getBadgeText: (detailsOrCb, maybeCb) => {
+      const hasDetails = typeof detailsOrCb === "object" && detailsOrCb !== null;
+      const details = hasDetails ? detailsOrCb : {};
+      const cb = typeof detailsOrCb === "function" ? detailsOrCb : maybeCb;
+      return invoke(() => rpc("action.getBadgeText", details), cb);
+    },
+    setBadgeBackgroundColor: (opts, cb) =>
+      invoke(() => rpc("action.setBadgeBackgroundColor", opts), cb),
+    setTitle: (opts, cb) => invoke(() => rpc("action.setTitle", opts), cb),
+    getTitle: (detailsOrCb, maybeCb) => {
+      const hasDetails = typeof detailsOrCb === "object" && detailsOrCb !== null;
+      const details = hasDetails ? detailsOrCb : {};
+      const cb = typeof detailsOrCb === "function" ? detailsOrCb : maybeCb;
+      return invoke(() => rpc("action.getTitle", details), cb);
+    },
     setPopup: (opts, cb) => invoke(() => rpc("action.setPopup", opts), cb),
-  });
+    getPopup: (detailsOrCb, maybeCb) => {
+      const hasDetails = typeof detailsOrCb === "object" && detailsOrCb !== null;
+      const details = hasDetails ? detailsOrCb : {};
+      const cb = typeof detailsOrCb === "function" ? detailsOrCb : maybeCb;
+      return invoke(() => rpc("action.getPopup", details), cb);
+    },
+    openPopup: (optsOrCb, maybeCb) => {
+      const hasOpts = typeof optsOrCb === "object" && optsOrCb !== null;
+      const opts = hasOpts ? optsOrCb : {};
+      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      return invoke(() => rpc("action.openPopup", opts), cb);
+    },
+  };
+  setProp(chrome, "action", actionApi);
+  if (!chrome.browserAction) {
+    setProp(chrome, "browserAction", actionApi);
+  }
+  if (!chrome.pageAction) {
+    setProp(chrome, "pageAction", actionApi);
+  }
 
+  const notifOnClicked = makeEvent();
+  const notifOnClosed = makeEvent();
   setProp(chrome, "notifications", {
+    onClicked: notifOnClicked,
+    onClosed: notifOnClosed,
     create: (idOrOpts, optsOrCb, maybeCb) => {
       const hasId = typeof idOrOpts === "string";
       const opts = hasId ? optsOrCb : idOrOpts;
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
       return invoke(() => rpc("notifications.create", hasId ? idOrOpts : "", opts), cb);
     },
+    update: (notificationId, opts, cb) =>
+      invoke(() => rpc("notifications.update", notificationId, opts), cb),
+    clear: (notificationId, cb) =>
+      invoke(() => rpc("notifications.clear", notificationId), cb),
     getPermissionLevel: (cb) => invoke(() => Promise.resolve("granted"), cb),
   });
 
   const winBoundsChanged = makeEvent();
+  const winRemoved = makeEvent();
   setProp(chrome, "windows", {
     onBoundsChanged: winBoundsChanged,
+    onRemoved: winRemoved,
     getCurrent: (optsOrCb, maybeCb) => {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
       return invoke(() => rpc("windows.getCurrent"), cb);
+    },
+    getLastFocused: (optsOrCb, maybeCb) => {
+      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      return invoke(() => rpc("windows.getLastFocused"), cb);
+    },
+    getAll: (optsOrCb, maybeCb) => {
+      const hasOpts = typeof optsOrCb === "object" && optsOrCb !== null;
+      const opts = hasOpts ? optsOrCb : {};
+      const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+      return invoke(() => rpc("windows.getAll", opts), cb);
     },
     get: (id, optsOrCb, maybeCb) => {
       const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
@@ -625,12 +913,15 @@ export function buildElectronShimScript(params: {
     },
     create: (opts, cb) => invoke(() => rpc("windows.create", opts), cb),
     update: (id, info, cb) => invoke(() => rpc("windows.update", id, info), cb),
+    remove: (id, cb) => invoke(() => rpc("windows.remove", id), cb),
   });
 
+  const origTabs = chrome.tabs && typeof chrome.tabs === "object" ? chrome.tabs : {};
   const tabCreated = makeEvent();
   const tabUpdated = makeEvent();
   const tabRemoved = makeEvent();
   const tabsApi = {
+    ...origTabs,
     onCreated: tabCreated,
     onUpdated: tabUpdated,
     onRemoved: tabRemoved,
@@ -644,13 +935,37 @@ export function buildElectronShimScript(params: {
       const cb = typeof propsOrCb === "function" ? propsOrCb : maybeCb;
       return invoke(() => rpc("tabs.update", id, props), cb);
     },
+    reload: (idOrProps, propsOrCb, maybeCb) => {
+      const hasId = typeof idOrProps === "number";
+      const id = hasId ? idOrProps : cachedGameTabId;
+      const hasProps = hasId
+        ? typeof propsOrCb === "object" && propsOrCb !== null
+        : typeof idOrProps === "object" && idOrProps !== null;
+      const props = hasId ? (hasProps ? propsOrCb : {}) : (hasProps ? idOrProps : {});
+      const cb = hasId
+        ? (typeof propsOrCb === "function" ? propsOrCb : maybeCb)
+        : (typeof idOrProps === "function" ? idOrProps : propsOrCb);
+      if (typeof origTabs.reload === "function") {
+        try {
+          if (typeof cb === "function") {
+            return origTabs.reload(id, props, cb);
+          }
+          return origTabs.reload(id, props);
+        } catch {}
+      }
+      return invoke(() => rpc("tabs.reload", id, props), cb);
+    },
     remove: (ids, cb) => invoke(() => rpc("tabs.remove", ids), cb),
   };
   setProp(chrome, "tabs", tabsApi);
 
-  setProp(chrome, "scripting", {
-    executeScript: (injection, cb) => invoke(() => rpc("scripting.executeScript", injection), cb),
-  });
+  if (INTERCEPT_SCRIPTING_EXECUTE_SCRIPT) {
+    const origScripting = chrome.scripting && typeof chrome.scripting === "object" ? chrome.scripting : {};
+    setProp(chrome, "scripting", {
+      ...origScripting,
+      executeScript: (injection, cb) => invoke(() => rpc("scripting.executeScript", injection), cb),
+    });
+  }
 
   if (typeof WebSocket === "function") {
     let bridgeShutdown = false;
@@ -735,6 +1050,12 @@ export function buildElectronShimScript(params: {
             actOnClicked._emit(msg.tab);
           } else if (msg.type === "windows.onBoundsChanged") {
             winBoundsChanged._emit(msg.window);
+          } else if (msg.type === "windows.onRemoved") {
+            winRemoved._emit(msg.windowId);
+          } else if (msg.type === "notifications.onClicked") {
+            notifOnClicked._emit(msg.notificationId);
+          } else if (msg.type === "notifications.onClosed") {
+            notifOnClosed._emit(msg.notificationId, Boolean(msg.byUser));
           }
         } catch {}
       });
@@ -824,14 +1145,21 @@ interface StagingPlan {
 function createStagingPlan(
   sourceDir: string,
   rawManifest: RawMv3Manifest,
-  options?: { copyResourceDirs?: boolean; wakeupPortName?: string },
+  options?: {
+    copyResourceDirs?: boolean
+    wakeupPortName?: string
+    interceptScriptingExecuteScript?: boolean
+  },
 ): StagingPlan {
   const copyResourceDirs = Boolean(options?.copyResourceDirs)
   const wakeupPortName = options?.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
+  const interceptScripting = Boolean(options?.interceptScriptingExecuteScript)
   const resolved = path.resolve(sourceDir)
-  const manifestMeta = extractMv3ManifestMetadata(rawManifest)
+  const manifestMeta = extractMv3ManifestMetadata(rawManifest, { sourceDir: resolved })
   const declaredRelPaths = [
     manifestMeta.serviceWorker,
+    manifestMeta.backgroundPage,
+    ...manifestMeta.backgroundScripts,
     manifestMeta.sidePanelPath,
     manifestMeta.actionPopupPath,
     manifestMeta.optionsPath,
@@ -849,6 +1177,7 @@ function createStagingPlan(
   const sigParts: string[] = [
     `shim=${EXTENSION_SHIM_VERSION}`,
     `wakeupPort=${wakeupPortName}`,
+    ...(interceptScripting ? ['interceptScripting=1'] : []),
     ...(copyResourceDirs ? ['copyResourceDirs=1'] : []),
     `dir=${resolved}`,
     `manifest.json=${statSignatureEntry(path.join(resolved, 'manifest.json'))}`,
@@ -1049,6 +1378,49 @@ function writeBridgeConfigFile(
   )
 }
 
+function patchCspForLocalBridge(policy: string): string {
+  const BRIDGE_HTTP = 'http://127.0.0.1:*'
+  const BRIDGE_WS = 'ws://127.0.0.1:*'
+  const directives = policy
+    .split(';')
+    .map((d) => d.trim())
+    .filter((d) => d.length > 0)
+
+  let hasConnectSrc = false
+  let defaultSrcTokens: string[] | null = null
+
+  const updated: string[] = []
+  for (const directive of directives) {
+    const tokens = directive.split(/\s+/)
+    const name = tokens[0]?.toLowerCase()
+    if (name === 'default-src') {
+      defaultSrcTokens = tokens.slice(1)
+    }
+    if (name === 'connect-src') {
+      hasConnectSrc = true
+      const existing = new Set(tokens.slice(1))
+      const extra: string[] = []
+      if (!existing.has(BRIDGE_HTTP) && !existing.has('http://127.0.0.1')) {
+        extra.push(BRIDGE_HTTP)
+      }
+      if (!existing.has(BRIDGE_WS) && !existing.has('ws://127.0.0.1')) {
+        extra.push(BRIDGE_WS)
+      }
+      updated.push(extra.length > 0 ? `${directive} ${extra.join(' ')}` : directive)
+    } else {
+      updated.push(directive)
+    }
+  }
+
+  if (!hasConnectSrc && defaultSrcTokens) {
+    const inherited = defaultSrcTokens.filter((tok) => tok !== "'none'")
+    const connectValues = [...inherited, BRIDGE_HTTP, BRIDGE_WS]
+    updated.push(`connect-src ${connectValues.join(' ')}`)
+  }
+
+  return updated.join('; ')
+}
+
 export function stageMv3Extension(options: {
   sourceDir: string
   stagedDir: string
@@ -1056,12 +1428,16 @@ export function stageMv3Extension(options: {
   bridgeToken: string
   initialGameTabId: number
   requireBackgroundJs?: boolean
+  allowMv2?: boolean
+  interceptScriptingExecuteScript?: boolean
   copyResourceDirs?: boolean
+  forceRestage?: boolean
   wakeupPortName?: string
 }): StageExtensionResult {
   const wakeupPortName = options.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
   const check = validateMv3ExtensionDir(options.sourceDir, {
     requireBackgroundJs: options.requireBackgroundJs,
+    allowMv2: options.allowMv2,
   })
   if (!check.valid) {
     throw new Error(check.error ?? 'Invalid MV3 extension directory')
@@ -1073,9 +1449,10 @@ export function stageMv3Extension(options: {
   const plan = createStagingPlan(options.sourceDir, rawManifest, {
     copyResourceDirs: options.copyResourceDirs,
     wakeupPortName,
+    interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
   })
 
-  const reusableMeta = canReuseStagedExtension(options.stagedDir, plan)
+  const reusableMeta = options.forceRestage ? null : canReuseStagedExtension(options.stagedDir, plan)
   if (reusableMeta) {
     writeBridgeConfigFile(options.stagedDir, options)
     return {
@@ -1180,17 +1557,66 @@ export function stageMv3Extension(options: {
       bridgeToken: options.bridgeToken,
       initialGameTabId: options.initialGameTabId,
       wakeupPortName,
+      interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
     }),
     'utf8',
   )
 
   const sanitizedManifest: RawMv3Manifest = { ...rawManifest }
   sanitizedManifest.permissions = (rawManifest.permissions ?? []).filter(
-    (p) => !UNSUPPORTED_PERMISSIONS.has(p),
+    (p) => !STRIPPED_NATIVE_PERMISSIONS.has(p),
   )
-  const hosts = new Set(rawManifest.host_permissions ?? [])
-  hosts.add('http://127.0.0.1/*')
-  sanitizedManifest.host_permissions = Array.from(hosts)
+  if (Array.isArray(rawManifest.optional_permissions)) {
+    sanitizedManifest.optional_permissions = rawManifest.optional_permissions.filter(
+      (p) => !STRIPPED_NATIVE_PERMISSIONS.has(p),
+    )
+  }
+
+  if (plan.manifestMeta.manifestVersion === 2) {
+    const permsSet = new Set(sanitizedManifest.permissions)
+    permsSet.add('http://127.0.0.1/*')
+    sanitizedManifest.permissions = Array.from(permsSet)
+
+    if (
+      rawManifest.background &&
+      Array.isArray(rawManifest.background.scripts) &&
+      rawManifest.background.scripts.length > 0
+    ) {
+      const nextScripts = [...rawManifest.background.scripts]
+      if (!nextScripts.some((s) => s.replace(/^[./]+/, '') === 'electron_shim.js')) {
+        // MV2 `background.scripts` entries are extension-root-relative; a leading slash is
+        // not part of the spec and is rejected by some Chromium versions.
+        nextScripts.unshift('electron_shim.js')
+      }
+      sanitizedManifest.background = {
+        ...rawManifest.background,
+        scripts: nextScripts,
+      }
+    }
+
+    if (typeof rawManifest.content_security_policy === 'string') {
+      sanitizedManifest.content_security_policy = patchCspForLocalBridge(
+        rawManifest.content_security_policy,
+      )
+    }
+  } else {
+    const hosts = new Set(rawManifest.host_permissions ?? [])
+    hosts.add('http://127.0.0.1/*')
+    sanitizedManifest.host_permissions = Array.from(hosts)
+
+    if (
+      rawManifest.content_security_policy &&
+      typeof rawManifest.content_security_policy === 'object' &&
+      typeof rawManifest.content_security_policy.extension_pages === 'string'
+    ) {
+      sanitizedManifest.content_security_policy = {
+        ...rawManifest.content_security_policy,
+        extension_pages: patchCspForLocalBridge(
+          rawManifest.content_security_policy.extension_pages,
+        ),
+      }
+    }
+  }
 
   fs.writeFileSync(
     path.join(options.stagedDir, 'manifest.json'),

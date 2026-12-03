@@ -47,6 +47,7 @@ interface PersistedAppSettings {
   homePage?: HomePageConfig
   tarouToolbarButtonEnabled?: boolean
   userscriptsToolbarButtonEnabled?: boolean
+  customExtensionsToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
   toolPanelAttachment?: ToolPanelAttachmentMode
@@ -125,6 +126,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.userscriptsToolbarButtonEnabled === 'boolean'
         ? obj.userscriptsToolbarButtonEnabled
         : DEFAULT_APP_SETTINGS.userscriptsToolbarButtonEnabled,
+    customExtensionsToolbarButtonEnabled:
+      typeof obj.customExtensionsToolbarButtonEnabled === 'boolean'
+        ? obj.customExtensionsToolbarButtonEnabled
+        : DEFAULT_APP_SETTINGS.customExtensionsToolbarButtonEnabled,
     overlayPersistentWhenUnfocused:
       typeof obj.overlayPersistentWhenUnfocused === 'boolean'
         ? obj.overlayPersistentWhenUnfocused
@@ -217,6 +222,7 @@ export class AppSettingsManager {
       homePage: { ...target.homePage },
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
       userscriptsToolbarButtonEnabled: target.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled: target.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
       toolPanelAttachment: target.toolPanelAttachment,
@@ -243,6 +249,7 @@ export class AppSettingsManager {
       homePage: { ...this.settings.homePage },
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
       userscriptsToolbarButtonEnabled: this.settings.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled: this.settings.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
       toolPanelAttachment: this.settings.toolPanelAttachment,
@@ -403,6 +410,20 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setCustomExtensionsToolbarButtonEnabled(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.customExtensionsToolbarButtonEnabled === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      customExtensionsToolbarButtonEnabled: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setOverlayPersistentWhenUnfocused(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.overlayPersistentWhenUnfocused === next) {
@@ -483,6 +504,7 @@ export class AppSettingsManager {
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
     userscriptsToolbarButtonEnabled?: boolean
+    customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode
@@ -514,6 +536,10 @@ export class AppSettingsManager {
         typeof input.userscriptsToolbarButtonEnabled === 'boolean'
           ? input.userscriptsToolbarButtonEnabled
           : this.settings.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled:
+        typeof input.customExtensionsToolbarButtonEnabled === 'boolean'
+          ? input.customExtensionsToolbarButtonEnabled
+          : this.settings.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused:
         typeof input.overlayPersistentWhenUnfocused === 'boolean'
           ? input.overlayPersistentWhenUnfocused

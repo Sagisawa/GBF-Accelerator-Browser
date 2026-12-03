@@ -58,6 +58,7 @@ export interface GameViewCallbacks {
   onContextMenuAction?(
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
+    extensionId?: string,
   ): void
   onCompanionOpenRequested?(url?: string): void
   onToastNotification?(payload: { title: string; message: string }): void
@@ -104,8 +105,10 @@ export class GameViewController {
   private gameNavigationCommitted = false
   private startupPending = false
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
-  private tarouContextMenuItems: TarouContextMenuItem[] = []
-  private extensionContextMenuTitle = 'Extension'
+  private extensionContextMenuGroups = new Map<
+    string,
+    { extensionId?: string; title: string; items: TarouContextMenuItem[] }
+  >()
 
   constructor(options: {
     partition: string
@@ -212,12 +215,27 @@ export class GameViewController {
     return this.gameLoadError ? { ...this.gameLoadError } : null
   }
 
-  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
-    this.tarouContextMenuItems = items
-    const trimmed = extensionName?.trim()
-    if (trimmed) {
-      this.extensionContextMenuTitle = trimmed
+  setExtensionContextMenuItems(
+    extensionId: string | undefined,
+    items: TarouContextMenuItem[],
+    extensionName?: string,
+  ): void {
+    const key = extensionId || '__default__'
+    if (!items || items.length === 0) {
+      this.extensionContextMenuGroups.delete(key)
+      return
     }
+    const prevTitle = this.extensionContextMenuGroups.get(key)?.title
+    const trimmed = extensionName?.trim()
+    this.extensionContextMenuGroups.set(key, {
+      extensionId,
+      title: trimmed || prevTitle || 'Extension',
+      items,
+    })
+  }
+
+  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
+    this.setExtensionContextMenuItems(undefined, items, extensionName)
   }
 
   getAliveGameWebContents(): WebContents | null {
@@ -887,32 +905,50 @@ export class GameViewController {
           enabled: params.editFlags.canSelectAll,
         })
 
-        const matchingTarouItems = this.tarouContextMenuItems.filter((item) => {
-          if (item.contexts.includes('all') || item.contexts.includes('page')) return true
-          if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
-            return true
+        const matchingGroups: Array<{
+          extensionId?: string
+          title: string
+          items: TarouContextMenuItem[]
+        }> = []
+        for (const group of this.extensionContextMenuGroups.values()) {
+          const matched = group.items.filter((item) => {
+            if (item.contexts.includes('all') || item.contexts.includes('page')) return true
+            if (item.contexts.includes('image') && params.mediaType === 'image' && Boolean(params.srcURL)) {
+              return true
+            }
+            if (item.contexts.includes('link') && Boolean(params.linkURL)) return true
+            if (item.contexts.includes('selection') && Boolean(params.selectionText)) return true
+            return false
+          })
+          if (matched.length > 0) {
+            matchingGroups.push({
+              extensionId: group.extensionId,
+              title: group.title,
+              items: matched,
+            })
           }
-          if (item.contexts.includes('link') && Boolean(params.linkURL)) return true
-          if (item.contexts.includes('selection') && Boolean(params.selectionText)) return true
-          return false
-        })
+        }
 
-        if (matchingTarouItems.length > 0) {
-          template.push(
-            { type: 'separator' },
-            {
-              label: this.extensionContextMenuTitle,
-              submenu: matchingTarouItems.map((item) => ({
+        if (matchingGroups.length > 0) {
+          template.push({ type: 'separator' })
+          for (const group of matchingGroups) {
+            template.push({
+              label: group.title,
+              submenu: group.items.map((item) => ({
                 label: item.title,
                 click: () => {
-                  this.callbacks.onContextMenuAction?.(item.id, {
-                    srcUrl: params.srcURL || undefined,
-                    pageUrl: params.pageURL || wc.getURL(),
-                  })
+                  this.callbacks.onContextMenuAction?.(
+                    item.id,
+                    {
+                      srcUrl: params.srcURL || undefined,
+                      pageUrl: params.pageURL || wc.getURL(),
+                    },
+                    group.extensionId,
+                  )
                 },
               })),
-            },
-          )
+            })
+          }
         }
 
         template.push(

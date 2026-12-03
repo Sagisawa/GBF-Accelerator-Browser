@@ -223,4 +223,67 @@ describe('TopToolbar.vue', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).not.toContain('已启用「测试脚本」')
   })
+
+  it('shows custom extensions quick menu button when developer mode has enabled extensions and invokes menu IPC', async () => {
+    const popupToolbarCustomExtensionsMenu = vi.fn()
+    ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = {
+      setEngineLogStreamActive: vi.fn(),
+      popupToolbarCustomExtensionsMenu,
+    }
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = {
+      ...store.appSettings,
+      customExtensionsToolbarButtonEnabled: true,
+    }
+    store.customExtensionsStatus = {
+      masterEnabled: true,
+      extensions: [
+        {
+          id: 'abcdef0123456789',
+          extensionId: 'ext-demo-id',
+          sourceDir: 'D:\\ext\\demo',
+          enabled: true,
+          loaded: true,
+          manifest: {
+            manifestVersion: 3,
+            name: 'Demo Extension',
+            version: '1.0.0',
+            description: 'Demo description',
+            permissions: ['storage'],
+            hostPermissions: [],
+            unsupportedPermissions: [],
+            hasServiceWorker: true,
+            hasContentScripts: false,
+            actionPopupPath: 'popup.html',
+            sidePanelPath: null,
+            optionsPath: null,
+            devtoolsPage: null,
+          },
+          warnings: [],
+          iconDataUrl: null,
+          badgeText: '',
+          error: null,
+          addedAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      error: null,
+    }
+
+    const wrapper = mount(TopToolbar, {
+      global: { plugins: [pinia] },
+    })
+
+    const btn = wrapper.find('button[aria-label="开发者模式扩展菜单"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('title')).toContain('1')
+    await btn.trigger('click')
+    expect(popupToolbarCustomExtensionsMenu).toHaveBeenCalledTimes(1)
+
+    store.appSettings.customExtensionsToolbarButtonEnabled = false
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('button[aria-label="开发者模式扩展菜单"]').exists()).toBe(false)
+  })
 })

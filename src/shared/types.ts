@@ -50,7 +50,7 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
-export type ExperimentalSectionId = 'userscripts'
+export type ExperimentalSectionId = 'userscripts' | 'extensions'
 
 export interface TopToastOverlayState {
   visible: boolean
@@ -360,6 +360,8 @@ export interface AppSettings {
   tarouToolbarButtonEnabled: boolean
   /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled. */
   userscriptsToolbarButtonEnabled: boolean
+  /** Show the Developer Mode custom extensions button in the top toolbar when developer mode is enabled. */
+  customExtensionsToolbarButtonEnabled: boolean
   /**
    * Keep the bookmark strip and floating ball visible (and clickable) while the window is not
    * focused. On by default: hiding them on blur reads as a defect, and the overlays only float
@@ -393,6 +395,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   homePage: { ...DEFAULT_HOME_PAGE },
   tarouToolbarButtonEnabled: false,
   userscriptsToolbarButtonEnabled: true,
+  customExtensionsToolbarButtonEnabled: true,
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
   toolPanelAttachment: 'detached',

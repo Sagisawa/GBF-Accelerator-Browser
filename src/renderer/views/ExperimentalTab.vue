@@ -21,6 +21,7 @@ import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 import DataBackupCard from './settings/DataBackupCard.vue'
+import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
@@ -84,6 +85,7 @@ function cancelEnableSkipRaidAnim(): void {
 }
 
 const userscriptsSectionRef = ref<HTMLElement | null>(null)
+const extensionsSectionRef = ref<HTMLElement | null>(null)
 
 async function scrollToPendingSection(): Promise<void> {
   const section = store.pendingExperimentalSection
@@ -91,6 +93,7 @@ async function scrollToPendingSection(): Promise<void> {
   await nextTick()
   const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
     userscripts: userscriptsSectionRef.value,
+    extensions: extensionsSectionRef.value,
   }
   const target = targetMap[section]
   if (!target) return
@@ -292,6 +295,9 @@ watch(
 
     <div ref="userscriptsSectionRef" class="scroll-mt-2">
       <UserscriptsCard />
+    </div>
+    <div ref="extensionsSectionRef" class="scroll-mt-2">
+      <CustomExtensionsCard />
     </div>
     <DataBackupCard />
   </div>

@@ -80,6 +80,7 @@ export interface BrowserConfigBundle {
     autoCheckUpdates?: boolean
     tarouToolbarButtonEnabled?: boolean
     userscriptsToolbarButtonEnabled?: boolean
+    customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode

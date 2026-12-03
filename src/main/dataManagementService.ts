@@ -101,6 +101,11 @@ export interface DataManagementRuntimeLike {
     setClipboardReadEnabled?(enabled: boolean): Promise<unknown>
     resetConfig(): Promise<unknown>
   }
+  customExtensionHost?: {
+    setMasterEnabled(enabled: boolean, initialGameTabId: number): Promise<unknown>
+    reloadAll?(initialGameTabId: number): Promise<unknown>
+    resetConfig(): Promise<unknown>
+  }
   sessionCtrl: {
     getSession(): unknown
   }
@@ -559,6 +564,7 @@ export class DataManagementService {
         autoCheckUpdates: settings.autoCheckUpdates,
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
         userscriptsToolbarButtonEnabled: settings.userscriptsToolbarButtonEnabled,
+        customExtensionsToolbarButtonEnabled: settings.customExtensionsToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
         toolPanelAttachment: settings.toolPanelAttachment,
@@ -646,6 +652,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.userscriptsToolbarButtonEnabled === 'boolean'
           ? { userscriptsToolbarButtonEnabled: s.userscriptsToolbarButtonEnabled }
+          : {}),
+        ...(typeof s.customExtensionsToolbarButtonEnabled === 'boolean'
+          ? { customExtensionsToolbarButtonEnabled: s.customExtensionsToolbarButtonEnabled }
           : {}),
         ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
           ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }
@@ -783,6 +792,8 @@ export class DataManagementService {
       await defaultRuntime.windowManager.resetLayoutPreferences()
       await defaultRuntime.userscriptHost?.setClipboardReadEnabled?.(false).catch(() => {})
       await defaultRuntime.userscriptHost?.setMasterEnabled(false).catch(() => {})
+      const defaultTabId = defaultRuntime.windowManager.getGameTabInfo().id
+      await defaultRuntime.customExtensionHost?.setMasterEnabled(false, defaultTabId).catch(() => {})
       defaultRuntime.floatingBallManager.resetDefaults()
       defaultRuntime.windowDockManager.resetDefaults()
     } else {
@@ -825,6 +836,7 @@ export class DataManagementService {
       if (input.includeExtensionData) {
         const gameTabId = running.windowManager.getGameTabInfo().id
         await running.tarouHost.reload(gameTabId).catch(() => {})
+        await running.customExtensionHost?.reloadAll?.(gameTabId).catch(() => {})
       }
       running.windowManager.navigateToEntryHome()
       reloaded = true
@@ -859,6 +871,7 @@ export class DataManagementService {
     if (survivor) {
       survivor.companionWindows.closeAll()
       await survivor.userscriptHost?.resetConfig().catch(() => {})
+      await survivor.customExtensionHost?.resetConfig().catch(() => {})
       if (resetTarouHost) {
         const gameTabId = survivor.windowManager.getGameTabInfo().id
         await survivor.tarouHost.resetConfig(gameTabId).catch(() => {})
@@ -871,6 +884,12 @@ export class DataManagementService {
         fs.rmSync(path.join(this.userDataDir, 'userscripts-host.json'), { force: true })
       } catch {
         // Ignore userscript cleanup failure
+      }
+      cleanStagedDirectorySafely(path.join(this.userDataDir, 'custom-extensions-staged'))
+      try {
+        fs.rmSync(path.join(this.userDataDir, 'custom-extensions-host.json'), { force: true })
+      } catch {
+        // Ignore custom-extensions-host cleanup failure
       }
       if (resetTarouHost) {
         cleanStagedDirectorySafely(path.join(this.userDataDir, 'tarou-staged'))

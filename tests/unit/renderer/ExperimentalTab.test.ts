@@ -36,6 +36,7 @@ describe('ExperimentalTab.vue', () => {
             UpdateCard: true,
             WindowBehaviorCard: true,
             UserscriptsCard: true,
+            CustomExtensionsCard: true,
             DataBackupCard: true,
           },
         },

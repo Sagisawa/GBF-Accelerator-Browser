@@ -424,6 +424,7 @@ export class ProfileManager {
     const profileDir = this.resolveProfileDataDir(target.id)
     if (profileDir !== this.userDataDir) {
       cleanStagedDirectorySafely(path.join(profileDir, 'tarou-staged'))
+      cleanStagedDirectorySafely(path.join(profileDir, 'custom-extensions-staged'))
       try {
         fs.rmSync(profileDir, { recursive: true, force: true })
       } catch {
@@ -558,6 +559,7 @@ export class ProfileManager {
         const profileDir = this.resolveProfileDataDir(entry.id)
         if (profileDir !== this.userDataDir) {
           cleanStagedDirectorySafely(path.join(profileDir, 'tarou-staged'))
+          cleanStagedDirectorySafely(path.join(profileDir, 'custom-extensions-staged'))
           try {
             fs.rmSync(profileDir, { recursive: true, force: true })
           } catch {
@@ -572,6 +574,7 @@ export class ProfileManager {
       try {
         for (const sub of fs.readdirSync(profilesDir)) {
           cleanStagedDirectorySafely(path.join(profilesDir, sub, 'tarou-staged'))
+          cleanStagedDirectorySafely(path.join(profilesDir, sub, 'custom-extensions-staged'))
         }
         fs.rmSync(profilesDir, { recursive: true, force: true })
       } catch {

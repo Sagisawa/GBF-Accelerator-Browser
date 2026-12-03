@@ -382,12 +382,18 @@ export class TarouExtensionHost {
 
   async resetConfig(initialGameTabId: number): Promise<TarouHostStatus> {
     this.clearPendingTimers()
+    const prevExtId = this.loadedExtensionId
     this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
     this.loadedExtensionId = null
-    this.bridge.setWakeExtensionWorker(null)
-    this.bridge.closeAllPopups()
-    this.bridge.clearExtensionRegistrationState()
-    this.bridge.setExtensionMeta(null)
+    if (prevExtId) {
+      this.bridge.setWakeExtensionWorker(null, prevExtId)
+      this.bridge.closeExtensionPopups(prevExtId)
+    } else if (this.ownsRegistry) {
+      this.bridge.setWakeExtensionWorker(null)
+      this.bridge.closeAllPopups()
+      this.bridge.clearExtensionRegistrationState()
+      this.bridge.setExtensionMeta(null)
+    }
 
     cleanStagedDirectorySafely(this.stagedDir)
     this.config = { sourceDir: null, enabled: false, soundEnabled: false }
@@ -418,6 +424,7 @@ export class TarouExtensionHost {
 
   dispose(): void {
     this.clearPendingTimers()
+    const prevExtId = this.loadedExtensionId
     this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
     if (this.ownsRegistry) {
       this.registry.unloadAll()
@@ -425,10 +432,16 @@ export class TarouExtensionHost {
     }
     this.loadedExtensionId = null
     this.gameSession = null
-    this.bridge.setWakeExtensionWorker(null)
-    this.bridge.closeAllPopups()
-    this.bridge.clearExtensionRegistrationState()
-    this.bridge.setExtensionMeta(null)
+    if (prevExtId) {
+      this.bridge.setWakeExtensionWorker(null, prevExtId)
+      this.bridge.closeExtensionPopups(prevExtId)
+    }
+    if (this.ownsRegistry) {
+      this.bridge.setWakeExtensionWorker(null)
+      this.bridge.closeAllPopups()
+      this.bridge.clearExtensionRegistrationState()
+      this.bridge.setExtensionMeta(null)
+    }
   }
 
   private loadOrReload(initialGameTabId: number): Promise<TarouHostStatus> {
@@ -443,12 +456,18 @@ export class TarouExtensionHost {
       return this.getStatus()
     }
 
+    const prevExtId = this.loadedExtensionId
     this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
     this.loadedExtensionId = null
-    this.bridge.setWakeExtensionWorker(null)
-    this.bridge.closeAllPopups()
-    this.bridge.clearExtensionRegistrationState()
-    this.bridge.setExtensionMeta(null)
+    if (prevExtId) {
+      this.bridge.setWakeExtensionWorker(null, prevExtId)
+      this.bridge.closeExtensionPopups(prevExtId)
+    } else if (this.ownsRegistry) {
+      this.bridge.setWakeExtensionWorker(null)
+      this.bridge.closeAllPopups()
+      this.bridge.clearExtensionRegistrationState()
+      this.bridge.setExtensionMeta(null)
+    }
 
     const discovered = await discoverTarouSourceDirAsync({
       persistedDir: this.config.sourceDir,
@@ -504,6 +523,7 @@ export class TarouExtensionHost {
         stagedDir: this.stagedDir,
         initialGameTabId,
         copyResourceDirs: Boolean(this.config.preferCopyStaging),
+        interceptScriptingExecuteScript: true,
         wakeupPortName: '__tarou_host_wakeup__',
         audioEnabled: this.isSoundEnabled(),
         primary: true,

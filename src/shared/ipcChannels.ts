@@ -22,6 +22,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_MORE_MENU: 'toolbar:popupMoreMenu',
   TOOLBAR_POPUP_PROFILE_MENU: 'toolbar:popupProfileMenu',
   TOOLBAR_POPUP_USERSCRIPTS_MENU: 'toolbar:popupUserscriptsMenu',
+  TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU: 'toolbar:popupCustomExtensionsMenu',
   TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
   TAB_OVERFLOW_SELECT: 'tabOverflow:select',
   TAB_OVERFLOW_CLOSE: 'tabOverflow:close',
@@ -62,6 +63,7 @@ export const IPC_CHANNELS = {
   APP_SET_HOME_PAGE: 'app:setHomePage',
   APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED: 'app:setTarouToolbarButtonEnabled',
   APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED: 'app:setUserscriptsToolbarButtonEnabled',
+  APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED: 'app:setCustomExtensionsToolbarButtonEnabled',
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SET_TOOL_PANEL_ATTACHMENT: 'app:setToolPanelAttachment',
@@ -143,6 +145,18 @@ export const IPC_CHANNELS = {
   USERSCRIPTS_REMOVE_SCRIPT: 'userscripts:removeScript',
   USERSCRIPTS_STATUS_CHANGED: 'userscripts:statusChanged',
   EXPERIMENTAL_FOCUS_SECTION: 'experimental:focusSection',
+
+  // Developer Mode: Custom Unpacked Extensions Host (Opt-in, Default Disabled)
+  CUSTOM_EXTENSIONS_GET_STATUS: 'customExtensions:getStatus',
+  CUSTOM_EXTENSIONS_SET_MASTER_ENABLED: 'customExtensions:setMasterEnabled',
+  CUSTOM_EXTENSIONS_IMPORT_DIR: 'customExtensions:importDir',
+  CUSTOM_EXTENSIONS_SET_ENABLED: 'customExtensions:setEnabled',
+  CUSTOM_EXTENSIONS_RELOAD: 'customExtensions:reload',
+  CUSTOM_EXTENSIONS_RELOAD_ALL: 'customExtensions:reloadAll',
+  CUSTOM_EXTENSIONS_REMOVE: 'customExtensions:remove',
+  CUSTOM_EXTENSIONS_TRIGGER_ACTION: 'customExtensions:triggerAction',
+  CUSTOM_EXTENSIONS_OPEN_VIEW: 'customExtensions:openView',
+  CUSTOM_EXTENSIONS_STATUS_CHANGED: 'customExtensions:statusChanged',
 
   // Mouse Gestures
   GESTURE_GET_CONFIG: 'gesture:getConfig',

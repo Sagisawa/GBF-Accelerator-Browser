@@ -4,7 +4,10 @@ import {
   type ExtensionCompatProfile,
 } from './extensionCompatProfile'
 import type { ExtensionHostBridge } from './extensionHostBridge'
-import { stageMv3Extension } from './extensionStaging'
+import {
+  stageMv3Extension,
+  type Mv3ManifestMetadata,
+} from './extensionStaging'
 
 export interface RegisteredExtensionRecord {
   slotId: string
@@ -19,6 +22,7 @@ export interface RegisteredExtensionRecord {
   actionPopupPath: string | null
   optionsPath: string | null
   serviceWorker: string | null
+  manifest: Mv3ManifestMetadata
   audioEnabled: boolean
   compatProfile: ExtensionCompatProfile
   usedLinks: boolean
@@ -32,6 +36,9 @@ export interface LoadRegistryExtensionOptions {
   initialGameTabId: number
   copyResourceDirs?: boolean
   requireBackgroundJs?: boolean
+  allowMv2?: boolean
+  interceptScriptingExecuteScript?: boolean
+  forceRestage?: boolean
   wakeupPortName?: string
   audioEnabled?: boolean
   primary?: boolean
@@ -96,7 +103,10 @@ export class ExtensionRegistry {
       bridgeToken: this.bridge.getToken(),
       initialGameTabId: options.initialGameTabId,
       requireBackgroundJs: options.requireBackgroundJs,
+      allowMv2: options.allowMv2,
+      interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
       copyResourceDirs: preferCopy,
+      forceRestage: options.forceRestage,
       wakeupPortName: options.wakeupPortName,
     })
 
@@ -121,7 +131,10 @@ export class ExtensionRegistry {
         bridgeToken: this.bridge.getToken(),
         initialGameTabId: options.initialGameTabId,
         requireBackgroundJs: options.requireBackgroundJs,
+        allowMv2: options.allowMv2,
+        interceptScriptingExecuteScript: options.interceptScriptingExecuteScript,
         copyResourceDirs: true,
+        forceRestage: true,
         wakeupPortName: options.wakeupPortName,
       })
       if (!this.gameSession) {
@@ -151,7 +164,7 @@ export class ExtensionRegistry {
       }
     }
 
-    const extName = ext.name || staged.name
+    const extName = staged.name || ext.name
     const compatProfile =
       typeof options.compatProfile === 'function'
         ? options.compatProfile({ name: extName, url: ext.url, dir: options.sourceDir })
@@ -174,6 +187,7 @@ export class ExtensionRegistry {
       actionPopupPath: staged.manifest.actionPopupPath,
       optionsPath: staged.manifest.optionsPath,
       serviceWorker: staged.manifest.serviceWorker,
+      manifest: staged.manifest,
       audioEnabled,
       compatProfile,
       usedLinks: Boolean(staged.usedLinks),
@@ -189,9 +203,12 @@ export class ExtensionRegistry {
         extensionName: extName,
         actionPopupPath: staged.manifest.actionPopupPath,
         sidePanelPath,
+        optionsPath: staged.manifest.optionsPath,
         compatProfile,
         audioEnabled,
-        wakeWorker: () => this.wakeServiceWorker(options.slotId),
+        wakeWorker: staged.manifest.serviceWorker
+          ? () => this.wakeServiceWorker(options.slotId)
+          : null,
       },
       { primary: options.primary },
     )
@@ -230,7 +247,7 @@ export class ExtensionRegistry {
 
   async wakeServiceWorker(slotOrExtId: string): Promise<void> {
     const rec = this.getExtension(slotOrExtId)
-    if (!this.gameSession || !rec) return
+    if (!this.gameSession || !rec || !rec.serviceWorker) return
     if (this.bridge.hasBackgroundWorkerClient(rec.extensionId)) return
     const existing = this.wakePromises.get(rec.extensionId)
     if (existing) return existing

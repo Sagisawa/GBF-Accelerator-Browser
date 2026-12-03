@@ -20,6 +20,7 @@ import { GestureOverlay } from './gestureOverlay'
 import { TopToastOverlay } from './topToastOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
+import { CustomExtensionHost } from './customExtensionHost'
 import type { DiagnosticsSink } from './diagnostics'
 import type { CorruptJsonFileReport } from './atomicFile'
 import { UserscriptHost } from './userscriptHost'
@@ -60,6 +61,7 @@ export class ProfileRuntime {
   readonly extensionBridge: ExtensionHostBridge
   readonly extensionRegistry: ExtensionRegistry
   readonly tarouHost: TarouExtensionHost
+  readonly customExtensionHost: CustomExtensionHost
   readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
@@ -263,10 +265,34 @@ export class ProfileRuntime {
       getDockManager: () => this.windowDockManager,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
-      onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
-      onContextMenuItemsChanged: (items, extensionName) => {
-        this.windowManager.setTarouContextMenuItems(items, extensionName)
-        this.tarouHost.saveContextMenuItems(items)
+      onBadgeChanged: (badgeText, extensionId) => {
+        if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {
+          this.customExtensionHost.setBadgeText(badgeText, extensionId)
+          return
+        }
+        if (!extensionId || extensionId === this.tarouHost.getStatus().extensionId) {
+          this.tarouHost.setBadgeText(badgeText)
+        }
+      },
+      onContextMenuItemsChanged: (items, extensionName, extensionId) => {
+        if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {
+          this.windowManager.setExtensionContextMenuItems(extensionId, items, extensionName)
+          return
+        }
+        this.windowManager.setExtensionContextMenuItems(
+          extensionId ?? '__tarou__',
+          items,
+          extensionName,
+        )
+        const tarouExtId = this.tarouHost.getStatus().extensionId
+        if (!extensionId || extensionId === tarouExtId) {
+          this.tarouHost.saveContextMenuItems(items)
+        }
+      },
+      onSidePanelOptionsChanged: (extensionId) => {
+        if (this.customExtensionHost.ownsExtensionId(extensionId)) {
+          this.customExtensionHost.refreshRuntimeState(extensionId)
+        }
       },
       onNotification: (payload) => {
         this.notifyToolbarToast(payload)
@@ -290,6 +316,14 @@ export class ProfileRuntime {
       bridge: this.extensionBridge,
       registry: this.extensionRegistry,
       getLanguage: () => this.appSettingsManager.getSettings().language,
+      onCorruptStorage: this.reportCorruptStorage,
+    })
+    this.customExtensionHost = new CustomExtensionHost({
+      userDataDir: this.profileDataDir,
+      bridge: this.extensionBridge,
+      registry: this.extensionRegistry,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
+      getTarouSourceDir: () => this.tarouHost.getStatus().sourceDir,
       onCorruptStorage: this.reportCorruptStorage,
     })
     this.userscriptHost = new UserscriptHost({
@@ -376,8 +410,8 @@ export class ProfileRuntime {
 
     await this.extensionBridge.start()
 
-    this.windowManager.setOnContextMenuAction((menuItemId, extra) => {
-      this.extensionBridge.dispatchContextMenuClick(menuItemId, extra)
+    this.windowManager.setOnContextMenuAction((menuItemId, extra, extensionId) => {
+      this.extensionBridge.dispatchContextMenuClick(menuItemId, extra, extensionId)
     })
     this.windowManager.setOnToastNotification((payload) => {
       this.notifyToolbarToast(payload)
@@ -414,6 +448,9 @@ export class ProfileRuntime {
 
     this.tarouHost.setOnStatusChange((status) => {
       this.sendToShell(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+    })
+    this.customExtensionHost.setOnStatusChange((status) => {
+      this.sendToShell(IPC_CHANNELS.CUSTOM_EXTENSIONS_STATUS_CHANGED, status)
     })
     this.userscriptHost.setOnStatusChange((status) => {
       this.sendToShell(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, status)
@@ -548,6 +585,9 @@ export class ProfileRuntime {
         tarouStatus.sidePanelUrl,
         this.sessionCtrl.getSession(),
       )
+    }
+    if (!this.disposed) {
+      await this.customExtensionHost.init(this.sessionCtrl.getSession(), gameView.webContents.id)
     }
     if (!this.disposed) {
       await this.userscriptHost.init(this.sessionCtrl.getSession())
@@ -752,6 +792,7 @@ export class ProfileRuntime {
     this.windowManager.dispose()
     this.downloadManager.dispose()
     this.tarouHost.dispose()
+    this.customExtensionHost.dispose()
     this.extensionRegistry.unloadAll()
     this.userscriptHost.dispose()
 

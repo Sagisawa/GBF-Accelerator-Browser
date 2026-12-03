@@ -225,6 +225,7 @@ export class WindowManager {
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
+    extensionId?: string,
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
@@ -351,7 +352,8 @@ export class WindowManager {
         onGameInputFocusReset: () => this.onGameInputFocusReset?.(),
         onOverlayBoundsChanged: () => this.onOverlayBoundsChanged?.(),
         onGameWebContentsCreated: (wc) => this.onGameWebContentsCreated?.(wc),
-        onContextMenuAction: (id, extra) => this.onContextMenuAction?.(id, extra),
+        onContextMenuAction: (id, extra, extensionId) =>
+          this.onContextMenuAction?.(id, extra, extensionId),
         onCompanionOpenRequested: (url) => this.onCompanionOpenRequested?.(url),
         onToastNotification: (payload) => this.onToastNotification?.(payload),
         onGameMetricsChanged: (prevHasGameColumn, prevHoleWidth, options) => {
@@ -444,7 +446,11 @@ export class WindowManager {
     this.onGameInputFocusReset = cb
   }
   setOnContextMenuAction(
-    cb: (menuItemId: string, extra: { srcUrl?: string; pageUrl?: string }) => void,
+    cb: (
+      menuItemId: string,
+      extra: { srcUrl?: string; pageUrl?: string },
+      extensionId?: string,
+    ) => void,
   ): void {
     this.onContextMenuAction = cb
   }
@@ -460,6 +466,14 @@ export class WindowManager {
   }
   setOnAlwaysOnTopChanged(cb: (alwaysOnTop: boolean) => void): void {
     this.onAlwaysOnTopChanged = cb
+  }
+
+  setExtensionContextMenuItems(
+    extensionId: string | undefined,
+    items: TarouContextMenuItem[],
+    extensionName?: string,
+  ): void {
+    this.gameViewCtrl.setExtensionContextMenuItems(extensionId, items, extensionName)
   }
 
   setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {

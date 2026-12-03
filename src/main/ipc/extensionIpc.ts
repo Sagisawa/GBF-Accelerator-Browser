@@ -1,4 +1,8 @@
 import { dialog, ipcMain, type MenuItemConstructorOptions } from 'electron'
+import type {
+  CustomExtensionActionResult,
+  CustomExtensionViewTarget,
+} from '@shared/customExtensions'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 import type { TarouHostStatus, TarouMenuActionId, TarouViewTarget } from '@shared/types'
@@ -6,6 +10,23 @@ import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
 
 const VALID_TAROU_MENU_ACTIONS = new Set<string>(['reloadTarou', 'manageTarou', 'backToTarou'])
+
+/**
+ * Management IPC must not rely on the renderer hiding its controls: re-check the master
+ * switch in the main process so a compromised/errant shell cannot drive a disabled feature.
+ */
+function rejectWhenCustomExtensionsDisabled(
+  runtime: ProfileRuntime,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): CustomExtensionActionResult | null {
+  const status = runtime.customExtensionHost.getStatus()
+  if (status.masterEnabled) return null
+  return {
+    ok: false,
+    status,
+    error: t('settings.customExtensions.errMasterDisabled'),
+  }
+}
 
 async function reloadTarouForRuntime(runtime: ProfileRuntime): Promise<TarouHostStatus> {
   const gameTabId = runtime.windowManager.getGameTabInfo().id
@@ -147,6 +168,172 @@ export function buildToolbarUserscriptsMenuTemplate(
     {
       label: ctx.t('menus.toolbar.manageUserscripts'),
       click: openUserscriptsSettings,
+    },
+  )
+
+  return template
+}
+
+export function buildToolbarCustomExtensionsMenuTemplate(
+  ctx: Pick<IpcContext, 't'>,
+  runtime: ProfileRuntime,
+): MenuItemConstructorOptions[] {
+  const openExtensionsSettings = (): void => {
+    if (typeof runtime.windowManager.openExperimentalSection === 'function') {
+      runtime.windowManager.openExperimentalSection('extensions')
+      return
+    }
+    runtime.windowManager.setActiveTab('experimental')
+  }
+
+  const notifyExtensionToast = (message: string): void => {
+    const payload = {
+      title: ctx.t('menus.toolbar.customExtensionsToastTitle'),
+      message,
+    }
+    if (typeof runtime.notifyToolbarToast === 'function') {
+      runtime.notifyToolbarToast(payload)
+      return
+    }
+    runtime.sendToMainWindow?.(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+  }
+
+  const status = runtime.customExtensionHost.getStatus()
+  if (!status.masterEnabled) {
+    return [
+      { label: ctx.t('menus.toolbar.customExtensionsDisabled'), enabled: false },
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.toolbar.manageCustomExtensions'),
+        click: openExtensionsSettings,
+      },
+    ]
+  }
+
+  const template: MenuItemConstructorOptions[] = []
+  if (status.extensions.length === 0) {
+    template.push({ label: ctx.t('menus.toolbar.customExtensionsEmpty'), enabled: false })
+  } else {
+    template.push({ label: ctx.t('menus.toolbar.customExtensionsSectionHeader'), enabled: false })
+    for (const ext of status.extensions) {
+      const displayName = ext.manifest.name || ext.sourceDir
+      const sidePanelPath = ext.resolvedSidePanelPath ?? ext.manifest.sidePanelPath
+      const openView = (target: CustomExtensionViewTarget): void => {
+        const res = runtime.customExtensionHost.openView(ext.id, target)
+        if (!res.ok) {
+          notifyExtensionToast(res.error || ctx.t('common.unknownError'))
+        }
+      }
+      const submenu: MenuItemConstructorOptions[] = []
+      if (ext.loaded) {
+        if (ext.manifest.actionPopupPath) {
+          submenu.push({
+            label: ctx.t('menus.toolbar.customExtensionOpenPopup'),
+            click: () => openView('popup'),
+          })
+        } else {
+          submenu.push({
+            label: ctx.t('menus.toolbar.customExtensionTriggerAction'),
+            click: () => {
+              const res = runtime.customExtensionHost.triggerAction(ext.id)
+              if (!res.ok) {
+                notifyExtensionToast(res.error || ctx.t('common.unknownError'))
+              }
+            },
+          })
+        }
+        if (sidePanelPath) {
+          submenu.push({
+            label: ctx.t('menus.toolbar.customExtensionOpenSidePanel'),
+            click: () => openView('sidePanel'),
+          })
+        }
+        if (ext.manifest.optionsPath) {
+          submenu.push({
+            label: ctx.t('menus.toolbar.customExtensionOpenOptions'),
+            click: () => openView('options'),
+          })
+        }
+        submenu.push({ type: 'separator' })
+      }
+
+      submenu.push(
+        {
+          label: ctx.t('menus.toolbar.customExtensionEnabled'),
+          type: 'checkbox',
+          checked: ext.enabled,
+          click: () => {
+            const nextEnabled = !ext.enabled
+            const gameTabId = runtime.windowManager.getGameTabInfo().id
+            void runtime.customExtensionHost
+              .setExtensionEnabled(ext.id, nextEnabled, gameTabId)
+              .then((res) => {
+                notifyExtensionToast(
+                  res.ok
+                    ? ctx.t(
+                        nextEnabled
+                          ? 'menus.toolbar.customExtensionsToggledOnToast'
+                          : 'menus.toolbar.customExtensionsToggledOffToast',
+                        { name: displayName },
+                      )
+                    : res.error || ctx.t('common.unknownError'),
+                )
+              })
+              .catch(() => {})
+          },
+        },
+        {
+          label: ctx.t('menus.toolbar.customExtensionReload'),
+          click: () => {
+            const gameTabId = runtime.windowManager.getGameTabInfo().id
+            void runtime.customExtensionHost
+              .reloadExtension(ext.id, gameTabId)
+              .then((res) => {
+                notifyExtensionToast(
+                  res.ok
+                    ? ctx.t('menus.toolbar.customExtensionsReloadedToast', { name: displayName })
+                    : res.error || ctx.t('common.unknownError'),
+                )
+              })
+              .catch(() => {})
+          },
+        },
+      )
+
+      const badgeSuffix = ext.badgeText ? ` [${ext.badgeText}]` : ''
+      template.push({
+        label: `${escapeMenuLabel(displayName)}${badgeSuffix}`,
+        submenu,
+      })
+    }
+  }
+
+  template.push(
+    { type: 'separator' },
+    {
+      label: ctx.t('menus.toolbar.customExtensionsReloadAll'),
+      enabled: status.extensions.some((ext) => ext.enabled),
+      click: () => {
+        const gameTabId = runtime.windowManager.getGameTabInfo().id
+        void runtime.customExtensionHost
+          .reloadAll(gameTabId)
+          .then((res) => {
+            if (!res.ok) {
+              notifyExtensionToast(res.error || ctx.t('common.unknownError'))
+            }
+          })
+          .catch(() => {})
+      },
+    },
+    {
+      label: ctx.t('menus.toolbar.reloadGameToApply'),
+      click: () => {
+        runtime.windowManager.reload()
+      },
+    },
+    {
+      label: ctx.t('menus.toolbar.manageCustomExtensions'),
+      click: openExtensionsSettings,
     },
   )
 
@@ -337,6 +524,110 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.userscriptHost.removeScript(String(scriptId || ''))
   })
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    return runtime.customExtensionHost.getStatus()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED,
+    async (event, enabled: boolean) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      return runtime.customExtensionHost.setMasterEnabled(Boolean(enabled), gameTabId)
+    },
+  )
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR, async (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    const win = ctx.resolveSenderWindow(event.sender, runtime)
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: ctx.t('menus.selectCustomExtensionDirTitle'),
+      properties: ['openDirectory'],
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true, status: runtime.customExtensionHost.getStatus() }
+    }
+    const gameTabId = runtime.windowManager.getGameTabInfo().id
+    const imported = await runtime.customExtensionHost.importDirectory(
+      result.filePaths[0],
+      gameTabId,
+      { tarouSourceDir: runtime.tarouHost.getStatus().sourceDir },
+    )
+    return { ...imported, canceled: false }
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED,
+    async (event, id: string, enabled: boolean) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
+      const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+      if (blocked) return blocked
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      return runtime.customExtensionHost.setExtensionEnabled(
+        String(id || ''),
+        Boolean(enabled),
+        gameTabId,
+      )
+    },
+  )
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD, async (event, id: string) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    const gameTabId = runtime.windowManager.getGameTabInfo().id
+    return runtime.customExtensionHost.reloadExtension(String(id || ''), gameTabId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL, async (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    const gameTabId = runtime.windowManager.getGameTabInfo().id
+    return runtime.customExtensionHost.reloadAll(gameTabId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE, async (event, id: string) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    return runtime.customExtensionHost.removeExtension(String(id || ''))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION, (event, id: string) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    return runtime.customExtensionHost.triggerAction(String(id || ''))
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW,
+    (event, id: string, target: CustomExtensionViewTarget) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('Unauthorized IPC sender')
+      const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+      if (blocked) return blocked
+      const validTarget: CustomExtensionViewTarget =
+        target === 'sidePanel' || target === 'options' ? target : 'popup'
+      return runtime.customExtensionHost.openView(String(id || ''), validTarget)
+    },
+  )
 
   ipcMain.handle(IPC_CHANNELS.EXTENSION_NOTIFICATION_GET_SNAPSHOT, (event) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return null

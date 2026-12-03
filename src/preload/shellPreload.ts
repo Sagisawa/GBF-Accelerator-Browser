@@ -62,6 +62,12 @@ import type {
   UserscriptActionResult,
   UserscriptHostStatus,
 } from '@shared/userscripts'
+import type {
+  CustomExtensionActionResult,
+  CustomExtensionsHostStatus,
+  CustomExtensionViewTarget,
+  ImportCustomExtensionResult,
+} from '@shared/customExtensions'
 
 export interface GbfShellApi {
   readonly platform?: NodeJS.Platform
@@ -112,6 +118,7 @@ export interface GbfShellApi {
   setHomePage(homePage: HomePageConfig): Promise<AppSettings>
   setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
+  setCustomExtensionsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
 
   getUpdateState(): Promise<UpdateStatusState>
@@ -161,6 +168,7 @@ export interface GbfShellApi {
   popupToolbarMoreMenu(anchorX?: number): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
   popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
+  popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -197,6 +205,20 @@ export interface GbfShellApi {
   reloadUserscript(scriptId: string): Promise<UserscriptActionResult>
   removeUserscript(scriptId: string): Promise<UserscriptActionResult>
   onUserscriptStatusChanged(cb: (status: UserscriptHostStatus) => void): () => void
+
+  getCustomExtensionsStatus(): Promise<CustomExtensionsHostStatus>
+  setCustomExtensionsMasterEnabled(enabled: boolean): Promise<CustomExtensionActionResult>
+  importCustomExtensionDir(): Promise<ImportCustomExtensionResult>
+  setCustomExtensionEnabled(id: string, enabled: boolean): Promise<CustomExtensionActionResult>
+  reloadCustomExtension(id: string): Promise<CustomExtensionActionResult>
+  reloadAllCustomExtensions(): Promise<CustomExtensionActionResult>
+  removeCustomExtension(id: string): Promise<CustomExtensionActionResult>
+  triggerCustomExtensionAction(id: string): Promise<CustomExtensionActionResult>
+  openCustomExtensionView(
+    id: string,
+    target: CustomExtensionViewTarget,
+  ): Promise<CustomExtensionActionResult>
+  onCustomExtensionsStatusChanged(cb: (status: CustomExtensionsHostStatus) => void): () => void
 
   getGestureConfig(): Promise<GestureConfig>
   updateGestureConfig(patch: Partial<GestureConfig>): Promise<GestureConfig>
@@ -294,6 +316,11 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
   setUserscriptsToolbarButtonEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
+  setCustomExtensionsToolbarButtonEnabled: (enabled) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED,
+      Boolean(enabled),
+    ),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 
   getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
@@ -349,6 +376,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
   popupToolbarUserscriptsMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU, anchorX),
+  popupToolbarCustomExtensionsMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU, anchorX),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>
@@ -386,6 +415,22 @@ const api: GbfShellApi = {
   removeUserscript: (scriptId) =>
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, scriptId),
   onUserscriptStatusChanged: (cb) => subscribe(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, cb),
+
+  getCustomExtensionsStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS),
+  setCustomExtensionsMasterEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED, Boolean(enabled)),
+  importCustomExtensionDir: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR),
+  setCustomExtensionEnabled: (id, enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED, id, Boolean(enabled)),
+  reloadCustomExtension: (id) => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD, id),
+  reloadAllCustomExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL),
+  removeCustomExtension: (id) => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE, id),
+  triggerCustomExtensionAction: (id) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION, id),
+  openCustomExtensionView: (id, target) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW, id, target),
+  onCustomExtensionsStatusChanged: (cb) =>
+    subscribe(IPC_CHANNELS.CUSTOM_EXTENSIONS_STATUS_CHANGED, cb),
 
   getGestureConfig: () => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_GET_CONFIG),
   updateGestureConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, patch),

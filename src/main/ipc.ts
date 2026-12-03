@@ -8,6 +8,7 @@ import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { IpcBridgeDeps, IpcContext, RuntimeCoordinator } from './ipc/context'
 import { registerEngineIpc, SseStreamController } from './ipc/engineIpc'
 import {
+  buildToolbarCustomExtensionsMenuTemplate,
   buildToolbarUserscriptsMenuTemplate,
   buildUserscriptMenuTemplate,
   registerExtensionIpc,
@@ -65,6 +66,8 @@ export class IpcBridge {
         buildUserscriptMenuTemplate(runtime, commands),
       buildToolbarUserscriptsMenuTemplate: (runtime) =>
         buildToolbarUserscriptsMenuTemplate(this.ctx, runtime),
+      buildToolbarCustomExtensionsMenuTemplate: (runtime) =>
+        buildToolbarCustomExtensionsMenuTemplate(this.ctx, runtime),
       setLogStreamActive: (sender, active) => this.sseController.setLogStreamActive(sender, active),
     }
   }

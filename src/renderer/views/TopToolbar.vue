@@ -13,6 +13,7 @@ import {
   Home,
   Loader2,
   Pin,
+  Puzzle,
   RefreshCw,
   VolumeX,
 } from 'lucide-vue-next'
@@ -91,6 +92,22 @@ function openUserscriptsMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
   void window.gbfShell.popupToolbarUserscriptsMenu(anchorX)
+}
+
+const loadedCustomExtensionCount = computed(
+  () => store.customExtensionsStatus.extensions.filter((ext) => ext.loaded).length,
+)
+
+const customExtensionsToolbarTip = computed(() =>
+  loadedCustomExtensionCount.value > 0
+    ? t('toolbar.customExtensionsMenuActiveTip', { count: loadedCustomExtensionCount.value })
+    : t('toolbar.customExtensionsMenuTip'),
+)
+
+function openCustomExtensionsMenu(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void window.gbfShell.popupToolbarCustomExtensionsMenu(anchorX)
 }
 
 const activeDownload = computed(
@@ -212,6 +229,20 @@ function openDownloadsMenu(event: MouseEvent): void {
         @click="openUserscriptsMenu"
       >
         <FileCode2 class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        v-if="
+          store.customExtensionsStatus.masterEnabled &&
+          store.appSettings.customExtensionsToolbarButtonEnabled
+        "
+        type="button"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :title="customExtensionsToolbarTip"
+        :aria-label="t('toolbar.customExtensionsMenuLabel')"
+        @click="openCustomExtensionsMenu"
+      >
+        <Puzzle class="w-3.5 h-3.5" />
       </button>
     </nav>
 

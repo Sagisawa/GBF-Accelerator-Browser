@@ -111,6 +111,11 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (_event, enabled: boolean) =>
       ctx.appSettingsManager.setUserscriptsToolbarButtonEnabled(Boolean(enabled)),
   )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED,
+    (_event, enabled: boolean) =>
+      ctx.appSettingsManager.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled)),
+  )
 
   const fallbackUpdateState = () => ({
     phase: 'idle' as const,

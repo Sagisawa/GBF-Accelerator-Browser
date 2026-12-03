@@ -78,6 +78,12 @@ import type {
   UserscriptActionResult,
   UserscriptHostStatus,
 } from '@shared/userscripts'
+import type {
+  CustomExtensionActionResult,
+  CustomExtensionsHostStatus,
+  CustomExtensionViewTarget,
+  ImportCustomExtensionResult,
+} from '@shared/customExtensions'
 import { applyDomLanguage, getStoredLanguage } from '../utils/language'
 import { resolveInitialPlatform } from '@shared/platform'
 import {
@@ -364,6 +370,11 @@ export const useShellStore = defineStore('shell', () => {
     scripts: [],
     error: null,
   })
+  const customExtensionsStatus = ref<CustomExtensionsHostStatus>({
+    masterEnabled: false,
+    extensions: [],
+    error: null,
+  })
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
@@ -397,6 +408,7 @@ export const useShellStore = defineStore('shell', () => {
     'layout',
     'tarouStatus',
     'userscriptStatus',
+    'customExtensionsStatus',
     'appSettings',
     'updateState',
     'profiles',
@@ -470,6 +482,7 @@ export const useShellStore = defineStore('shell', () => {
       nextFloatingBallState,
       nextUpdateState,
       nextUserscriptStatus,
+      nextCustomExtensionsStatus,
       nextDownloads,
     ] = await Promise.all([
       api.getEngineInfo(),
@@ -484,6 +497,8 @@ export const useShellStore = defineStore('shell', () => {
       api.getFloatingBallState(),
       api.getUpdateState(),
       api.getUserscriptStatus(),
+      api.getCustomExtensionsStatus?.() ??
+        Promise.resolve({ masterEnabled: false, extensions: [], error: null }),
       api.getDownloads(),
     ])
     engineInfo.value = info
@@ -523,6 +538,14 @@ export const useShellStore = defineStore('shell', () => {
     pushTracker.applyIfUnchanged('userscriptStatus', startEpochs, nextUserscriptStatus, (v) => {
       userscriptStatus.value = v
     })
+    pushTracker.applyIfUnchanged(
+      'customExtensionsStatus',
+      startEpochs,
+      nextCustomExtensionsStatus,
+      (v) => {
+        customExtensionsStatus.value = v
+      },
+    )
     pushTracker.applyIfUnchanged('downloads', startEpochs, nextDownloads, (v) => {
       downloads.value = v
     })
@@ -573,6 +596,10 @@ export const useShellStore = defineStore('shell', () => {
         pushTracker.markPush('userscriptStatus')
         userscriptStatus.value = nextUserscripts
       }),
+      api.onCustomExtensionsStatusChanged?.((nextCustom) => {
+        pushTracker.markPush('customExtensionsStatus')
+        customExtensionsStatus.value = nextCustom
+      }) ?? (() => {}),
       api.onAppSettingsChanged((nextSettings) => {
         pushTracker.markPush('appSettings')
         appSettings.value = nextSettings
@@ -615,7 +642,7 @@ export const useShellStore = defineStore('shell', () => {
         }
       }),
       api.onFocusExperimentalSection((section) => {
-        if (section === 'userscripts') {
+        if (section === 'userscripts' || section === 'extensions') {
           pendingExperimentalSection.value = section
         }
       }),
@@ -1327,6 +1354,14 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setCustomExtensionsToolbarButtonEnabled(
+    enabled: boolean,
+  ): Promise<AppSettings> {
+    const next = await window.gbfShell.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -1774,6 +1809,62 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function setCustomExtensionsMasterEnabled(
+    enabled: boolean,
+  ): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.setCustomExtensionsMasterEnabled(Boolean(enabled))
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function importCustomExtensionDir(): Promise<ImportCustomExtensionResult> {
+    const res = await window.gbfShell.importCustomExtensionDir()
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function setCustomExtensionEnabled(
+    id: string,
+    enabled: boolean,
+  ): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.setCustomExtensionEnabled(id, Boolean(enabled))
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function reloadCustomExtension(id: string): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.reloadCustomExtension(id)
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function reloadAllCustomExtensions(): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.reloadAllCustomExtensions()
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function removeCustomExtension(id: string): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.removeCustomExtension(id)
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function triggerCustomExtensionAction(id: string): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.triggerCustomExtensionAction(id)
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
+  async function openCustomExtensionView(
+    id: string,
+    target: CustomExtensionViewTarget,
+  ): Promise<CustomExtensionActionResult> {
+    const res = await window.gbfShell.openCustomExtensionView(id, target)
+    customExtensionsStatus.value = res.status
+    return res
+  }
+
   return {
     engineInfo,
     runtimeStatus,
@@ -1795,6 +1886,7 @@ export const useShellStore = defineStore('shell', () => {
     pendingExperimentalSection,
     floatingBallState,
     userscriptStatus,
+    customExtensionsStatus,
     isDraggingSplitter,
     statusMessage,
     cacheFeedback,
@@ -1861,6 +1953,7 @@ export const useShellStore = defineStore('shell', () => {
     setHomePage,
     setTarouToolbarButtonEnabled,
     setUserscriptsToolbarButtonEnabled,
+    setCustomExtensionsToolbarButtonEnabled,
     setToolPanelAttachment,
     checkForUpdates,
     downloadUpdate,
@@ -1917,5 +2010,13 @@ export const useShellStore = defineStore('shell', () => {
     setUserscriptEnabled,
     reloadUserscript,
     removeUserscript,
+    setCustomExtensionsMasterEnabled,
+    importCustomExtensionDir,
+    setCustomExtensionEnabled,
+    reloadCustomExtension,
+    reloadAllCustomExtensions,
+    removeCustomExtension,
+    triggerCustomExtensionAction,
+    openCustomExtensionView,
   }
 })

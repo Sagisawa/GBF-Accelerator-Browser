@@ -188,6 +188,7 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: true,
+      customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       toolPanelAttachment: 'detached',
@@ -218,6 +219,7 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: true,
+      customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       toolPanelAttachment: 'detached',
@@ -243,6 +245,22 @@ describe('AppSettingsManager', () => {
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().tarouToolbarButtonEnabled,
     ).toBe(false)
+  })
+
+  it('defaults customExtensionsToolbarButtonEnabled to true and persists opt-out changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().customExtensionsToolbarButtonEnabled).toBe(true)
+
+    const disabled = mgr.setCustomExtensionsToolbarButtonEnabled(false)
+    expect(disabled.customExtensionsToolbarButtonEnabled).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ customExtensionsToolbarButtonEnabled: false }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().customExtensionsToolbarButtonEnabled).toBe(false)
   })
 
   it('defaults userscriptsToolbarButtonEnabled to true and persists opt-out changes', () => {

@@ -51,7 +51,7 @@ export interface ExtensionCompatProfile {
     popupKey: string,
     hooks: { onExclusivePopupOpening?: () => void; onWindowPanelOpening?: () => void },
   ): void
-  getPopupDockKey?(popupKey: string): string | undefined
+  getPopupDockKey?(popupKey: string, extensionId?: string): string | undefined
   getPopupDefaultBounds?(popupKey: string): { width: number; height: number } | undefined
   onPopupCreated?(wc: WebContents): void
   resolveInterceptedTabUrl?(
@@ -72,8 +72,10 @@ export const GENERIC_EXTENSION_COMPAT_PROFILE: ExtensionCompatProfile = {
   fallbackSidePanelPath: null,
   defaultPopupPath: null,
   sidePanelMenuNamespace: 'extensionSidePanel',
-  getPopupDockKey(popupKey: string): string {
-    return `extPopup:${popupKey}`
+  getPopupDockKey(popupKey: string, extensionId?: string): string {
+    return extensionId && extensionId !== '__default__'
+      ? `extPopup:${extensionId}:${popupKey}`
+      : `extPopup:${popupKey}`
   },
   getPopupDefaultBounds(): { width: number; height: number } {
     return GENERIC_DEFAULT_POPUP_BOUNDS
