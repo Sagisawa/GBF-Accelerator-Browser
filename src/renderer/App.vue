@@ -32,13 +32,6 @@ let activeResizePointerId: number | null = null
 const isInlinePanelExpanded = computed(
   () => store.appSettings.toolPanelAttachment === 'inline' && !store.layout.rightCollapsed,
 )
-const isMacImmersiveTrafficLightZone = computed(
-  () =>
-    store.appMeta.platform === 'darwin' &&
-    !store.layout.isFullScreen &&
-    Boolean(store.layout.immersiveMode) &&
-    !store.layout.immersiveToolbarRevealed,
-)
 const effectiveRightWidth = computed(() => draggingRightWidth.value ?? store.layout.rightWidth)
 
 function clampRightPaneWidth(rawWidth: number): number {
@@ -279,8 +272,7 @@ onBeforeUnmount(() => {
 
         <div
           v-if="store.tarouToast"
-          class="pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 max-w-[calc(100%-24px)] truncate px-3.5 py-1.5 rounded-full liquid-glass text-xs text-label-primary animate-fade-soft"
-          :class="isMacImmersiveTrafficLightZone ? 'top-9' : 'top-3'"
+          class="pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 max-w-[calc(100%-24px)] truncate px-3.5 py-1.5 rounded-full liquid-glass text-xs text-label-primary animate-fade-soft top-3"
         >
           <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
           <span>{{ store.tarouToast.message }}</span>

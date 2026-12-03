@@ -210,6 +210,7 @@ export class WindowManager {
   private immersiveToolbarRevealed = false
   private isToolbarMenuOpen = false
   private shellHoverActive = false
+  private lastMacTrafficLightsVisible: boolean | null = null
   private immersiveHoverTimer: NodeJS.Timeout | null = null
 
   private onGameWebContentsCreated?: (wc: WebContents) => void
@@ -920,6 +921,22 @@ export class WindowManager {
     })
   }
 
+  private syncMacTrafficLightVisibility(): void {
+    if (process.platform !== 'darwin') return
+    const win = this.mainWindow
+    if (!win || win.isDestroyed() || typeof win.setWindowButtonVisibility !== 'function') {
+      return
+    }
+    // Keep window buttons enabled in macOS fullscreen (AppKit auto-hides them with the menu bar).
+    const shouldShow =
+      this.isFullScreen || !this.immersiveMode || this.immersiveToolbarRevealed || this.onboardingActive
+    if (this.lastMacTrafficLightsVisible === shouldShow) {
+      return
+    }
+    this.lastMacTrafficLightsVisible = shouldShow
+    win.setWindowButtonVisibility(shouldShow)
+  }
+
   private emitLayoutState(): void {
     const state = this.getLayoutState()
     const shellWc = this.getShellWebContents()
@@ -952,6 +969,7 @@ export class WindowManager {
       }
       this.syncCenterSlotVisibility()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      this.syncMacTrafficLightVisibility()
     } else {
       this.syncCenterSlotVisibility()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
@@ -959,6 +977,7 @@ export class WindowManager {
       })
       this.syncInlineTarouSidePanel()
       this.updateViewBounds()
+      this.syncMacTrafficLightVisibility()
       if (this.toolPanelAttachment !== 'inline' && !this.rightCollapsed) {
         this.toolPanelDelegate?.show({ focus: false })
       }
@@ -1152,6 +1171,7 @@ export class WindowManager {
     this.macShellHoleClipper.reset(this.mainWindow)
     this.shellView = null
     this.shellHoverActive = false
+    this.lastMacTrafficLightsVisible = null
     this.overlayCoord.closeAllPopups()
   }
 
@@ -1260,6 +1280,7 @@ export class WindowManager {
     this.mainWindow = mainWindow
     this.shellView = null
     this.shellHoverActive = false
+    this.lastMacTrafficLightsVisible = null
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
 
@@ -1277,11 +1298,13 @@ export class WindowManager {
     })
     mainWindow.on('enter-full-screen', () => {
       this.isFullScreen = true
+      this.syncMacTrafficLightVisibility()
       this.updateViewBounds()
       this.emitLayoutState()
     })
     mainWindow.on('leave-full-screen', () => {
       this.isFullScreen = false
+      this.syncMacTrafficLightVisibility()
       this.updateViewBounds()
       this.emitLayoutState()
     })
@@ -1376,6 +1399,7 @@ export class WindowManager {
     }
 
     this.syncCenterSlotVisibility()
+    this.syncMacTrafficLightVisibility()
     this.emitLayoutState()
     return { mainWindow, gameView }
   }
@@ -1645,6 +1669,7 @@ export class WindowManager {
       data: { immersiveMode: this.immersiveMode },
     })
     this.syncImmersiveHoverWatch()
+    this.syncMacTrafficLightVisibility()
     this.updateViewBounds()
     this.emitLayoutState()
     this.onToastNotification?.({
@@ -1672,6 +1697,7 @@ export class WindowManager {
       event: 'immersive-toolbar-reveal',
       data: { revealed: next },
     })
+    this.syncMacTrafficLightVisibility()
     this.updateViewBounds()
     this.emitLayoutState()
     return this.getLayoutState()

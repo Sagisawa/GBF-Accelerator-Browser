@@ -83,7 +83,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
     expect(wrapper.find('aside').exists()).toBe(false)
   })
 
-  it('clamps tarouToast width and offsets it below macOS traffic lights in windowed immersive mode', async () => {
+  it('clamps tarouToast width and keeps top-3 offset in macOS windowed immersive mode while traffic lights are hidden', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -119,7 +119,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
 
     const toast = wrapper.find('main > div.liquid-glass')
     expect(toast.exists()).toBe(true)
-    expect(toast.classes()).toContain('top-9')
+    expect(toast.classes()).toContain('top-3')
     expect(toast.classes()).toContain('max-w-[calc(100%-24px)]')
     expect(toast.classes()).toContain('truncate')
 

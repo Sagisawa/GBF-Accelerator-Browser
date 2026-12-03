@@ -198,6 +198,10 @@ const {
     setTitle(): void {}
     setMinimumSize(): void {}
     setTitleBarOverlay(): void {}
+    windowButtonVisibilityCalls: boolean[] = []
+    setWindowButtonVisibility(visible: boolean): void {
+      this.windowButtonVisibilityCalls.push(visible)
+    }
     hookWindowMessage(message: number, callback: () => void): void {
       this.windowMessageHooks.set(message, callback)
     }
@@ -2187,6 +2191,25 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
       expect(shellWc.sentInputEvents).toEqual([
         { type: 'mouseMove', x: -1, y: -1 },
         { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+
+      // Traffic lights follow macOS immersive mode / reveal / fullscreen lifecycle
+      const winWithButtons = mainWindow as unknown as {
+        windowButtonVisibilityCalls: boolean[]
+      }
+      expect(winWithButtons.windowButtonVisibilityCalls).toEqual([true, false, true, false])
+
+      mainWindow.emit('enter-full-screen')
+      mainWindow.emit('leave-full-screen')
+      wm.toggleImmersiveMode()
+      expect(winWithButtons.windowButtonVisibilityCalls).toEqual([
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
       ])
 
       wm.dispose()
