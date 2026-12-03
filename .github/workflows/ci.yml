@@ -11,14 +11,62 @@ permissions:
   contents: read
 
 jobs:
+  # GitHub 的 macOS arm64 托管 runner 容量紧张，排队超过 15 分钟会被判
+  # "not acquired by Runner" 直接失败，一个步骤都没跑就红叉，与代码无关。
+  # 所以 push 只有在改动命中 macOS 专属路径时才拉 macOS；PR 与手动触发始终双平台。
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.detect.outputs.macos }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史才能和 push 前的提交做 diff
+          fetch-depth: 0
+
+      - name: Detect whether macOS is affected
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "Non-push run: verifying both platforms."
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base="${{ github.event.before }}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+            || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "Cannot resolve the previous commit (new branch or force-push); assuming macOS is affected."
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "$base" HEAD)"
+          echo "Changed files since ${base}:"
+          echo "$changed"
+
+          # 只有 macOS 独有编译产物（native/mac_clip.mm）、它的构建脚本、macOS 打包配置，
+          # 以及任何名字里带 mac/darwin 的源码才需要 macOS runner；其余代码在 Windows 上
+          # 跑出的结果与 macOS 一致。
+          if printf '%s\n' "$changed" \
+            | grep -Eiq '^(native/|resources/native/|scripts/build-mac-clip\.mjs|electron-builder\.yml$)|mac|darwin'; then
+            echo "macOS-specific paths touched."
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No macOS-specific paths touched; skipping the macOS runner."
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          fi
+
   verify:
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
-        # GitHub 的 macOS arm64 托管 runner 容量紧张，排队超过 15 分钟会被系统判为
-        # "not acquired by Runner" 失败，一个步骤都没跑就红叉，与代码无关。
-        # 因此 push 只跑 Windows；PR 与手动触发跑全平台（覆盖 mac_clip 原生编译）。
-        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(needs.scope.outputs.macos == 'true' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
