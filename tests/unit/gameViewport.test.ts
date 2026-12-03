@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
@@ -9,6 +9,8 @@ import {
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   isWindowSnappedToWorkArea,
+  POST_LOAD_SHRINK_SETTLE_MS,
+  ReloadMetricsGuard,
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
 } from '../../src/main/gameViewport'
@@ -803,5 +805,120 @@ describe('computeWindowFitPlan onboarding width', () => {
     })
     expect(alreadySpacious.shouldResizeWidth).toBe(false)
     expect(alreadySpacious.targetContentWidth).toBe(880)
+  })
+})
+
+describe('ReloadMetricsGuard', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const WIDE_METRICS: GamePageMetrics = {
+    hasGameColumn: true,
+    hasMobageBar: true,
+    leftOffsetPx: 64,
+    gameWidthPx: 627,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.96,
+  }
+
+  const TRANSIENT_320_METRICS: GamePageMetrics = {
+    hasGameColumn: true,
+    hasMobageBar: false,
+    leftOffsetPx: 0,
+    gameWidthPx: 320,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1,
+  }
+
+  it('defers transient 320px/empty metrics across reload and post-load window until width recovers', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    guard.onNavigationStart(WIDE_METRICS)
+    guard.onNavigationCommitted(false)
+
+    // Pre-finish transient empty + 320px reports are deferred
+    expect(guard.evaluateIncomingMetrics(DEFAULT_GAME_METRICS, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_METRICS, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+
+    // Page finishes loading before GBF's zoom script finishes (~36ms later)
+    guard.onLoadFinished(WIDE_METRICS, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(true)
+
+    // Another 320px report arriving right after did-finish-load is still deferred
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_METRICS, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+
+    // 36ms later GBF zoom applies and restores 627px -> clears guard without triggering settle resize
+    vi.advanceTimersByTime(36)
+    expect(guard.evaluateIncomingMetrics(WIDE_METRICS, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: false,
+    })
+    expect(guard.shouldSuppressShrink()).toBe(false)
+
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 100)
+    expect(onSettled).not.toHaveBeenCalled()
+  })
+
+  it('commits deferred smaller metrics after settle delay if user genuinely shrunk GBF size', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    guard.onNavigationStart(WIDE_METRICS)
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_METRICS, false, false, 1).applyNow).toBe(
+      false,
+    )
+    guard.onLoadFinished(WIDE_METRICS, false, false, 1)
+
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS - 1)
+    expect(onSettled).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenCalledWith(TRANSIENT_320_METRICS)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+  })
+
+  it('allows modal overlays immediately during reload and resets on non-GBF navigation or load failure', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    guard.onNavigationStart(WIDE_METRICS)
+    guard.onNavigationCommitted(false)
+    expect(
+      guard.evaluateIncomingMetrics({ ...TRANSIENT_320_METRICS, hasModalOverlay: true }, false, false, 1),
+    ).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+
+    guard.onNavigationCommitted(true)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+
+    guard.onNavigationStart(WIDE_METRICS)
+    guard.onLoadFailed()
+    expect(guard.shouldSuppressShrink()).toBe(false)
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 100)
+    expect(onSettled).not.toHaveBeenCalled()
   })
 })

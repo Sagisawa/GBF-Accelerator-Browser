@@ -28,6 +28,7 @@ import {
   computeDesiredClipWidth,
   computeGameViewportScale,
   DEFAULT_GAME_METRICS,
+  ReloadMetricsGuard,
   sanitizeGamePageMetrics,
 } from '../gameViewport'
 import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
@@ -60,7 +61,14 @@ export interface GameViewCallbacks {
   ): void
   onCompanionOpenRequested?(url?: string): void
   onToastNotification?(payload: { title: string; message: string }): void
-  onGameMetricsChanged(prevHasGameColumn: boolean, prevHoleWidth: number | null): void
+  onGameMetricsChanged(
+    prevHasGameColumn: boolean,
+    prevHoleWidth: number | null,
+    options?: { suppressShrink?: boolean },
+  ): void
+  getMobageBarVisible?(): boolean
+  getGbfSubmenuVisible?(): boolean
+  onReloadMetricsSettled?(committedMetrics: GamePageMetrics | null): void
   onStateChanged(): void
   onSyncVisibility(): void
   onUpdateViewBounds(): void
@@ -78,6 +86,7 @@ export class GameViewController {
   private readonly callbacks: GameViewCallbacks
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
   private readonly macClipper = new MacViewClipper('main-game')
+  private readonly reloadMetricsGuard: ReloadMetricsGuard
 
   private gameClipView: View | null = null
   private gameView: WebContentsView | null = null
@@ -110,6 +119,12 @@ export class GameViewController {
     this.currentUrl = options.initialUrl
     this.diagnosticsSink = options.diagnosticsSink
     this.callbacks = options.callbacks
+    this.reloadMetricsGuard = new ReloadMetricsGuard({
+      onSettled: (committedMetrics) => {
+        if (this.callbacks.isClosingOrDisposed()) return
+        this.callbacks.onReloadMetricsSettled?.(committedMetrics)
+      },
+    })
   }
 
   getGameView(): WebContentsView | null {
@@ -241,6 +256,7 @@ export class GameViewController {
 
   resetForNewWindow(): void {
     this.stableGbfGameWidth = 0
+    this.reloadMetricsGuard.reset()
   }
 
   resetMacClipper(mainWindow: BaseWindow | null): void {
@@ -299,9 +315,28 @@ export class GameViewController {
     mobageBarVisible: boolean,
     gbfSubmenuVisible: boolean,
   ): void {
+    const nextMetrics = sanitizeGamePageMetrics(raw)
+    const decision = this.reloadMetricsGuard.evaluateIncomingMetrics(
+      nextMetrics,
+      mobageBarVisible,
+      gbfSubmenuVisible,
+      this.gameZoomFactor,
+    )
+    if (!decision.applyNow) {
+      this.diagnosticsSink?.({
+        category: 'viewport',
+        event: 'game-metrics-reload-deferred',
+        data: {
+          hasGameColumn: nextMetrics.hasGameColumn,
+          gameWidthPx: nextMetrics.gameWidthPx,
+          zoom: nextMetrics.zoom,
+        },
+      })
+      return
+    }
     const prevHasGameColumn = this.gameMetrics.hasGameColumn
     const prevHoleWidth = this.getGameHoleWidth(mobageBarVisible, gbfSubmenuVisible)
-    this.gameMetrics = sanitizeGamePageMetrics(raw)
+    this.gameMetrics = nextMetrics
     this.diagnosticsSink?.({
       category: 'viewport',
       event: 'game-metrics',
@@ -317,7 +352,9 @@ export class GameViewController {
         webZoomFactor: this.gameZoomFactor,
       },
     })
-    this.callbacks.onGameMetricsChanged(prevHasGameColumn, prevHoleWidth)
+    this.callbacks.onGameMetricsChanged(prevHasGameColumn, prevHoleWidth, {
+      suppressShrink: decision.suppressShrink,
+    })
   }
 
   mountGameView(
@@ -384,6 +421,7 @@ export class GameViewController {
 
     wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      this.reloadMetricsGuard.onNavigationStart(this.gameMetrics)
       if (this.gameLoadError) {
         this.gameLoadError = null
         this.callbacks.onSyncVisibility()
@@ -397,7 +435,9 @@ export class GameViewController {
 
     wc.on('did-navigate', (_e, url) => {
       this.currentUrl = url
-      if (shouldResetGameMetricsForUrl(url)) {
+      const resetMetrics = shouldResetGameMetricsForUrl(url)
+      this.reloadMetricsGuard.onNavigationCommitted(resetMetrics)
+      if (resetMetrics) {
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
         this.stableGbfGameWidth = 0
         this.callbacks.onUpdateViewBounds()
@@ -415,10 +455,19 @@ export class GameViewController {
         void this.raidNoAnimCtrl.sync(wc)
       }
     })
+    const handleMainFrameLoadDone = (): void => {
+      this.reloadMetricsGuard.onLoadFinished(
+        this.gameMetrics,
+        this.callbacks.getMobageBarVisible?.() ?? false,
+        this.callbacks.getGbfSubmenuVisible?.() ?? false,
+        this.gameZoomFactor,
+      )
+    }
     wc.on('did-finish-load', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(this.gameZoomFactor)
       }
+      handleMainFrameLoadDone()
       if (this.gameLoadError) {
         this.gameLoadError = null
         this.callbacks.onSyncVisibility()
@@ -426,8 +475,12 @@ export class GameViewController {
         this.callbacks.onStateChanged()
       }
     })
+    wc.on('did-stop-loading', () => {
+      handleMainFrameLoadDone()
+    })
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return
+      this.reloadMetricsGuard.onLoadFailed()
       this.gameLoadError = {
         errorCode,
         errorDescription: errorDescription || this.t('gameError.fallbackDesc'),
@@ -469,6 +522,7 @@ export class GameViewController {
         this.isDevToolsOpen = false
         this.gameMetrics = { ...DEFAULT_GAME_METRICS }
         this.stableGbfGameWidth = 0
+        this.reloadMetricsGuard.reset()
         this.lastClipBounds = null
         this.lastGameBounds = null
         this.callbacks.onStateChanged()
@@ -642,6 +696,7 @@ export class GameViewController {
   }
 
   clearPendingTasks(): void {
+    this.reloadMetricsGuard.reset()
     if (this.recreateGameViewImmediate) {
       clearImmediate(this.recreateGameViewImmediate)
       this.recreateGameViewImmediate = null

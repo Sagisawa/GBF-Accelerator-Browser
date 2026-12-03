@@ -2194,4 +2194,120 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('never shrinks mainWindow or gameClipView to 320px during game reload even if transient zoom=1 metrics arrive around did-finish-load', async () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('reload-no-320-flash-')
+    try {
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      }
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+      }
+      const clipView = (
+        wm as unknown as { gameViewCtrl: { getGameClipView: () => { getBounds: () => { width: number } } | null } }
+      ).gameViewCtrl.getGameClipView()
+
+      // Detached mode (default) with persisted rightWidth > 0, fitted to 627px zoomed GBF column
+      await wm.applyLayoutPreferences({
+        rightCollapsed: false,
+        rightWidth: 458,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+      })
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      expect(win.bounds.width).toBe(627)
+      expect(clipView?.getBounds().width).toBe(627)
+
+      win.setBoundsCalls.length = 0
+
+      // Simulate page reload (F5 / reload button)
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/#mypage', false, true)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#mypage')
+
+      // Transient unzoomed 320px metric right before and right after did-finish-load
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      gameWc.emit('did-finish-load')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      // Neither mainWindow nor gameClipView may collapse to 320px
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+      expect(clipView?.getBounds().width).toBe(627)
+
+      // 36ms later GBF applies zoom and emits 627px again
+      vi.advanceTimersByTime(36)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+
+      // Even if a subsequent reload genuinely switches down to 320px (Size 1), it settles after grace window
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/#mypage', false, true)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#mypage')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      gameWc.emit('did-finish-load')
+      expect(win.bounds.width).toBe(627)
+
+      vi.advanceTimersByTime(1000)
+      expect(win.bounds.width).toBe(320)
+
+      wm.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

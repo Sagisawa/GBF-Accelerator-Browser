@@ -99,7 +99,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     return false
   }
 
-  function readMetrics(): GamePageMetrics {
+  function readMetrics(): { metrics: GamePageMetrics; hasMeasuredColumn: boolean } {
     const container =
       document.getElementById('mobage-game-container') ??
       document.getElementById('gree-game-container')
@@ -177,16 +177,19 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
     const scrollX = Math.max(0, Math.round(window.scrollX || 0))
     return {
-      hasGameColumn,
-      hasMobageBar,
-      leftOffsetPx,
-      gameWidthPx,
-      hasSubmenu,
-      submenuOpen,
-      submenuWidthPx,
-      hasModalOverlay,
-      zoom,
-      scrollX,
+      hasMeasuredColumn: matchedColRect !== null,
+      metrics: {
+        hasGameColumn,
+        hasMobageBar,
+        leftOffsetPx,
+        gameWidthPx,
+        hasSubmenu,
+        submenuOpen,
+        submenuWidthPx,
+        hasModalOverlay,
+        zoom,
+        scrollX,
+      },
     }
   }
 
@@ -207,7 +210,16 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   }
 
   function emitIfChanged(): void {
-    const metrics = readMetrics()
+    const { metrics, hasMeasuredColumn } = readMetrics()
+    // Avoid emitting an unstyled 320px container fallback while HTML/CSS/scripts are still loading.
+    if (
+      document.readyState === 'loading' &&
+      metrics.hasGameColumn &&
+      !hasMeasuredColumn &&
+      !metrics.hasModalOverlay
+    ) {
+      return
+    }
     if (metricsEqual(lastMetrics, metrics)) return
     lastMetrics = metrics
     ipcRenderer.send(GAME_METRICS_CHANNEL, metrics)

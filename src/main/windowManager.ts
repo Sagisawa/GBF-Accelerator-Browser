@@ -353,22 +353,34 @@ export class WindowManager {
         onContextMenuAction: (id, extra) => this.onContextMenuAction?.(id, extra),
         onCompanionOpenRequested: (url) => this.onCompanionOpenRequested?.(url),
         onToastNotification: (payload) => this.onToastNotification?.(payload),
-        onGameMetricsChanged: (prevHasGameColumn, prevHoleWidth) => {
+        onGameMetricsChanged: (prevHasGameColumn, prevHoleWidth, options) => {
           const metrics = this.gameViewCtrl.getGameMetrics()
+          const suppressShrink = Boolean(options?.suppressShrink)
           if (
             !prevHasGameColumn &&
             metrics.hasGameColumn &&
             !this.boundsCtrl.getPersistedWindowBounds()
           ) {
-            this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: true })
+            this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: !suppressShrink })
           } else {
             this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-              allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+              allowShrink: !suppressShrink && !this.boundsCtrl.isWindowSnapped(this.mainWindow),
             })
           }
           if (this.getGameHoleWidth() !== prevHoleWidth) {
             this.emitLayoutState()
           }
+        },
+        getMobageBarVisible: () => this.mobageBarVisible,
+        getGbfSubmenuVisible: () => this.gbfSubmenuVisible,
+        onReloadMetricsSettled: (committedMetrics) => {
+          if (committedMetrics) {
+            this.updateGameMetrics(committedMetrics)
+            return
+          }
+          this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+            allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+          })
         },
         onStateChanged: () => this.emitLayoutState(),
         onSyncVisibility: () => this.syncCenterSlotVisibility(),

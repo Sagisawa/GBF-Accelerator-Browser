@@ -393,4 +393,114 @@ describe('gamePreload', () => {
     expect(subtreeObservers.length).toBeGreaterThanOrEqual(1)
     expect(subtreeObservers.every((r) => r.disconnected)).toBe(true)
   })
+
+  it('suppresses premature 320px container fallback while document.readyState is loading and emits once layout settles', async () => {
+    const sentMessages: Array<{ channel: string; payload: unknown }> = []
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: (channel: string, payload: unknown) => {
+          sentMessages.push({ channel, payload })
+        },
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const docListeners = new Map<string, EventListener[]>()
+    let readyState: DocumentReadyState = 'loading'
+    let wrapperWidth = 0
+
+    const containerEl = {
+      id: 'mobage-game-container',
+      tagName: 'DIV',
+      style: { zoom: '' },
+      parentElement: null as unknown,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(0, 0),
+    }
+    const wrapperEl = {
+      id: 'wrapper',
+      tagName: 'DIV',
+      style: {},
+      parentElement: containerEl,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(0, wrapperWidth),
+    }
+    const docEl = { tagName: 'HTML', parentElement: null }
+    const bodyEl = { tagName: 'BODY', parentElement: docEl, children: [] }
+    containerEl.parentElement = bodyEl
+
+    const mockDocument = {
+      hidden: false,
+      get readyState() {
+        return readyState
+      },
+      head: { tagName: 'HEAD' },
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: (id: string) => {
+        if (id === 'mobage-game-container') return containerEl
+        if (id === 'wrapper') return wrapperEl
+        return null
+      },
+      querySelector: () => null,
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = docListeners.get(type) ?? []
+        list.push(cb)
+        docListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      observe() {}
+      disconnect() {}
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    // First frame while document.readyState === 'loading' and #wrapper has 0 width: must NOT emit 320px fallback
+    rafQueue.shift()!(16)
+    expect(sentMessages).toHaveLength(0)
+
+    // Once DOMContentLoaded fires and GBF zoom is applied, emit the real zoomed width
+    readyState = 'interactive'
+    containerEl.style.zoom = '1.96'
+    wrapperWidth = 627
+    for (const cb of docListeners.get('DOMContentLoaded') ?? []) {
+      cb({} as Event)
+    }
+
+    expect(sentMessages).toHaveLength(1)
+    expect(sentMessages[0]).toEqual({
+      channel: 'game:metricsChanged',
+      payload: expect.objectContaining({
+        hasGameColumn: true,
+        gameWidthPx: 627,
+        zoom: 1.96,
+      }),
+    })
+  })
 })

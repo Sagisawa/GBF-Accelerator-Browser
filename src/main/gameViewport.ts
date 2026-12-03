@@ -24,6 +24,202 @@ export const LOGIN_FALLBACK_CENTER_WIDTH = 760
  * many pixels is treated as already fitted.
  */
 export const WINDOW_FIT_WIDTH_TOLERANCE_PX = 6
+export const POST_LOAD_SHRINK_SETTLE_MS = 1000
+
+export interface ReloadMetricsGuardDecision {
+  /** Whether the incoming metrics should be applied immediately (false = deferred during reload). */
+  applyNow: boolean
+  /** Whether window shrinking should be suppressed even if metrics are applied. */
+  suppressShrink: boolean
+}
+
+/**
+ * Guards main/companion windows against transient 320px/empty GamePageMetrics emitted while a
+ * GBF page is reloading or initializing zoom scripts, deferring smaller metrics until either
+ * the page recovers its pre-reload width or the post-load settle timer expires.
+ */
+export class ReloadMetricsGuard {
+  private mainFrameLoading = false
+  private navigationCommitted = false
+  private sawCommittedRecoveredMetrics = false
+  private suppressedShrinkWhileLoading = false
+  private preReloadMetrics: GamePageMetrics | null = null
+  private deferredMetrics: GamePageMetrics | null = null
+  private settleTimer: NodeJS.Timeout | null = null
+  private readonly settleDelayMs: number
+  private readonly onSettled: (committedMetrics: GamePageMetrics | null) => void
+
+  constructor(options: {
+    settleDelayMs?: number
+    onSettled: (committedMetrics: GamePageMetrics | null) => void
+  }) {
+    this.settleDelayMs = options.settleDelayMs ?? POST_LOAD_SHRINK_SETTLE_MS
+    this.onSettled = options.onSettled
+  }
+
+  shouldSuppressShrink(): boolean {
+    return this.mainFrameLoading || this.preReloadMetrics !== null
+  }
+
+  onNavigationStart(currentMetrics: GamePageMetrics): void {
+    this.clearSettleTimer()
+    this.mainFrameLoading = true
+    this.navigationCommitted = false
+    this.sawCommittedRecoveredMetrics = false
+    this.suppressedShrinkWhileLoading = false
+    this.deferredMetrics = null
+    if (!this.preReloadMetrics && currentMetrics.hasGameColumn) {
+      this.preReloadMetrics = { ...currentMetrics }
+    }
+  }
+
+  onNavigationCommitted(resetForNonGameUrl: boolean): void {
+    this.navigationCommitted = true
+    if (resetForNonGameUrl) {
+      this.reset()
+    }
+  }
+
+  onLoadFinished(
+    currentMetrics: GamePageMetrics,
+    mobageBarVisible: boolean,
+    gbfSubmenuVisible: boolean,
+    webZoomFactor: number,
+  ): void {
+    if (!this.mainFrameLoading) {
+      return
+    }
+    this.mainFrameLoading = false
+
+    if (!this.preReloadMetrics) {
+      if (this.suppressedShrinkWhileLoading && currentMetrics.hasGameColumn) {
+        this.scheduleSettle()
+      }
+      this.suppressedShrinkWhileLoading = false
+      return
+    }
+    this.suppressedShrinkWhileLoading = false
+
+    const currentWidth = currentMetrics.hasGameColumn
+      ? computeDesiredClipWidth(mobageBarVisible, gbfSubmenuVisible, currentMetrics, webZoomFactor)
+      : null
+    const preReloadWidth = computeDesiredClipWidth(
+      mobageBarVisible,
+      gbfSubmenuVisible,
+      this.preReloadMetrics,
+      webZoomFactor,
+    )
+    const alreadyRecovered =
+      this.sawCommittedRecoveredMetrics &&
+      !this.deferredMetrics &&
+      currentWidth !== null &&
+      currentWidth >= preReloadWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX
+
+    if (alreadyRecovered) {
+      this.preReloadMetrics = null
+      this.clearSettleTimer()
+      return
+    }
+
+    this.scheduleSettle()
+  }
+
+  onLoadFailed(): void {
+    this.reset()
+  }
+
+  evaluateIncomingMetrics(
+    next: GamePageMetrics,
+    mobageBarVisible: boolean,
+    gbfSubmenuVisible: boolean,
+    webZoomFactor: number,
+  ): ReloadMetricsGuardDecision {
+    if (!this.preReloadMetrics) {
+      if (this.mainFrameLoading) {
+        this.suppressedShrinkWhileLoading = true
+      }
+      return {
+        applyNow: true,
+        suppressShrink: this.mainFrameLoading,
+      }
+    }
+
+    // Never hold back modal overlays (e.g. auth/payment popups) that require unclipping.
+    if (next.hasModalOverlay) {
+      this.deferredMetrics = null
+      return {
+        applyNow: true,
+        suppressShrink: true,
+      }
+    }
+
+    const preReloadWidth = computeDesiredClipWidth(
+      mobageBarVisible,
+      gbfSubmenuVisible,
+      this.preReloadMetrics,
+      webZoomFactor,
+    )
+    const nextWidth = next.hasGameColumn
+      ? computeDesiredClipWidth(mobageBarVisible, gbfSubmenuVisible, next, webZoomFactor)
+      : null
+
+    const isTransientShrinkOrEmpty =
+      nextWidth === null || nextWidth < preReloadWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX
+
+    if (isTransientShrinkOrEmpty) {
+      this.deferredMetrics = { ...next }
+      if (!this.mainFrameLoading && !this.settleTimer) {
+        this.scheduleSettle()
+      }
+      return {
+        applyNow: false,
+        suppressShrink: true,
+      }
+    }
+
+    this.deferredMetrics = null
+    if (this.navigationCommitted) {
+      this.sawCommittedRecoveredMetrics = true
+      if (!this.mainFrameLoading) {
+        this.preReloadMetrics = null
+        this.clearSettleTimer()
+      }
+    }
+    return {
+      applyNow: true,
+      suppressShrink: this.mainFrameLoading,
+    }
+  }
+
+  reset(): void {
+    this.clearSettleTimer()
+    this.mainFrameLoading = false
+    this.navigationCommitted = false
+    this.sawCommittedRecoveredMetrics = false
+    this.suppressedShrinkWhileLoading = false
+    this.preReloadMetrics = null
+    this.deferredMetrics = null
+  }
+
+  private scheduleSettle(): void {
+    this.clearSettleTimer()
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null
+      const pending = this.deferredMetrics
+      this.preReloadMetrics = null
+      this.deferredMetrics = null
+      this.suppressedShrinkWhileLoading = false
+      this.onSettled(pending)
+    }, this.settleDelayMs)
+  }
+
+  private clearSettleTimer(): void {
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer)
+      this.settleTimer = null
+    }
+  }
+}
 
 export interface GameViewportInput {
   contentWidth: number

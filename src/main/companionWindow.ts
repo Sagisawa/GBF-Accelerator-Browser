@@ -36,6 +36,7 @@ import {
   computeGameViewportScale,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  ReloadMetricsGuard,
   sanitizeGamePageMetrics,
 } from './gameViewport'
 import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
@@ -106,6 +107,7 @@ interface CompanionWindowEntry {
   bookmarkOverlay: BookmarkOverlay
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
+  reloadGuard: ReloadMetricsGuard
   metrics: GamePageMetrics
   stableGbfGameWidth: number
   lastClipBounds: Rectangle | null
@@ -375,6 +377,16 @@ export class CompanionWindowManager {
       bookmarkOverlay,
       floatingBallOverlay,
       gestureOverlay,
+      reloadGuard: new ReloadMetricsGuard({
+        onSettled: (committedMetrics) => {
+          if (entry.win.isDestroyed() || entry.gameView.webContents.isDestroyed()) return
+          if (committedMetrics) {
+            this.handleGameMetrics(entry.gameView.webContents, committedMetrics)
+            return
+          }
+          this.syncWindowFitWidth(entry)
+        },
+      }),
       metrics: { ...DEFAULT_GAME_METRICS },
       stableGbfGameWidth: 0,
       lastClipBounds: null,
@@ -443,6 +455,7 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('closed', () => {
+      entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
@@ -722,6 +735,7 @@ export class CompanionWindowManager {
 
     wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      entry.reloadGuard.onNavigationStart(entry.metrics)
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -730,9 +744,11 @@ export class CompanionWindowManager {
 
     wc.on('did-navigate', (_e, url) => {
       entry.currentUrl = url
+      const resetMetrics = shouldResetGameMetricsForUrl(url)
+      entry.reloadGuard.onNavigationCommitted(resetMetrics)
       // Reset game viewport clipping only AFTER navigation commits so resizing
       // gameView never triggers GBF's outgoing window.onresize reload handler.
-      if (shouldResetGameMetricsForUrl(url)) {
+      if (resetMetrics) {
         entry.metrics = { ...DEFAULT_GAME_METRICS }
         entry.stableGbfGameWidth = 0
         this.updateEntryViewBounds(entry)
@@ -748,10 +764,26 @@ export class CompanionWindowManager {
         wc.setZoomFactor(entry.zoomFactor)
       }
     })
+    const handleMainFrameLoadDone = (): void => {
+      entry.reloadGuard.onLoadFinished(
+        entry.metrics,
+        entry.mobageBarVisible,
+        entry.gbfSubmenuVisible,
+        entry.zoomFactor,
+      )
+    }
     wc.on('did-finish-load', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(entry.zoomFactor)
       }
+      handleMainFrameLoadDone()
+    })
+    wc.on('did-stop-loading', () => {
+      handleMainFrameLoadDone()
+    })
+    wc.on('did-fail-load', (_e, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return
+      entry.reloadGuard.onLoadFailed()
     })
 
     wc.on('before-input-event', (event, input) => {
@@ -1196,6 +1228,17 @@ export class CompanionWindowManager {
       return false
     }
 
+    const nextMetrics = sanitizeGamePageMetrics(rawMetrics)
+    const decision = entry.reloadGuard.evaluateIncomingMetrics(
+      nextMetrics,
+      entry.mobageBarVisible,
+      entry.gbfSubmenuVisible,
+      entry.zoomFactor,
+    )
+    if (!decision.applyNow) {
+      return true
+    }
+
     const prevHasGameColumn = entry.metrics.hasGameColumn
     const prevDesiredClipWidth = computeDesiredClipWidth(
       entry.mobageBarVisible,
@@ -1203,7 +1246,7 @@ export class CompanionWindowManager {
       entry.metrics,
       entry.zoomFactor,
     )
-    entry.metrics = sanitizeGamePageMetrics(rawMetrics)
+    entry.metrics = nextMetrics
     const nextDesiredClipWidth = computeDesiredClipWidth(
       entry.mobageBarVisible,
       entry.gbfSubmenuVisible,
@@ -1214,7 +1257,7 @@ export class CompanionWindowManager {
       (!prevHasGameColumn && entry.metrics.hasGameColumn) ||
       (entry.metrics.hasGameColumn && prevDesiredClipWidth !== nextDesiredClipWidth)
     ) {
-      this.syncWindowFitWidth(entry)
+      this.syncWindowFitWidth(entry, { allowShrink: !decision.suppressShrink })
     } else {
       this.updateEntryViewBounds(entry)
     }
@@ -1424,6 +1467,7 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
+      entry.reloadGuard.reset()
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
