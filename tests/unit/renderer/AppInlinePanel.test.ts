@@ -25,7 +25,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
     setActivePinia(createPinia())
   })
 
-  it('mounts inline right pane and splitter only when toolPanelAttachment is inline and expanded, without Back button', async () => {
+  it('mounts inline right pane and splitter only when toolPanelAttachment is inline and expanded, with Back button', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -64,9 +64,9 @@ describe('App.vue inline vs detached tool panel mode', () => {
     })
     await flushPromises()
 
-    // Detached mode: no inline <aside> in App.vue and no Back button in TopToolbar
+    // Detached mode: no inline <aside> in App.vue and Back button is present in TopToolbar
     expect(wrapper.find('aside').exists()).toBe(false)
-    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(false)
+    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(true)
 
     // Switch to inline mode: renders splitter + <aside> with configured rightWidth
     store.appSettings.toolPanelAttachment = 'inline'
@@ -75,7 +75,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
     expect(aside.exists()).toBe(true)
     expect(aside.attributes('style')).toContain('width: 420px')
     expect(wrapper.find('aside div[role="separator"]').exists()).toBe(true)
-    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(false)
+    expect(wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`).exists()).toBe(true)
 
     // Collapsing inline panel hides <aside>
     store.layout.rightCollapsed = true

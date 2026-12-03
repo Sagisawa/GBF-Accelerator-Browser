@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeft,
   Check,
   ChevronDown,
   Columns2,
@@ -34,6 +35,10 @@ const displayProfileName = computed(() => {
   }
   return raw
 })
+
+function goBack(): void {
+  window.gbfShell.goBack()
+}
 
 function reload(): void {
   window.gbfShell.reload()
@@ -146,6 +151,15 @@ function openDownloadsMenu(event: MouseEvent): void {
     <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
     <nav class="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
+        :title="t('toolbar.back')"
+        @click="goBack"
+      >
+        <ArrowLeft class="w-3.5 h-3.5" />
+      </button>
+
       <button
         type="button"
         class="titlebar-no-drag w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"

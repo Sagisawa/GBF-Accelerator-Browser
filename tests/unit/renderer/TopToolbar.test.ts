@@ -66,4 +66,42 @@ describe('TopToolbar.vue', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find(`button[aria-label="${label}"]`).exists()).toBe(false)
   })
+
+  it('renders the Back button and calls window.gbfShell.goBack on click', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+
+    const goBack = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { goBack },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const backBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.back')}"]`)
+      expect(backBtn.exists()).toBe(true)
+
+      await backBtn.trigger('click')
+      expect(goBack).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })
