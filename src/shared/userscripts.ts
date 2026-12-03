@@ -31,6 +31,12 @@ export interface UserscriptMetadata {
   runAt: UserscriptRunAt
 }
 
+export interface CachedUserscriptRequire {
+  url: string
+  fileName: string
+  sizeBytes: number
+}
+
 export interface UserscriptItem {
   id: string
   fileName: string
@@ -40,6 +46,7 @@ export interface UserscriptItem {
   meta: UserscriptMetadata
   effectiveMatches: string[]
   warnings: string[]
+  cachedRequires?: CachedUserscriptRequire[]
   sizeBytes: number
   updatedAt: number
 }

@@ -366,3 +366,74 @@ export function sanitizeUserscriptSourceUrl(rawUrl: string): string | null {
     return null
   }
 }
+
+export type RequireIntegrityAlgo = 'sha256' | 'sha384' | 'sha512' | 'md5'
+
+export interface RequireIntegrityHash {
+  algo: RequireIntegrityAlgo
+  digest: string
+}
+
+export interface ParsedUserscriptRequireSpec {
+  url: string
+  hashes: RequireIntegrityHash[]
+}
+
+const REQUIRE_SRI_TOKEN_RE = /^(sha256|sha384|sha512|md5)[=-]([a-zA-Z0-9+/_=-]+)$/i
+
+export function parseUserscriptRequireSpec(rawRequire: string): ParsedUserscriptRequireSpec | null {
+  const trimmed = String(rawRequire || '').trim()
+  if (!trimmed || trimmed.length > 2048) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+
+  const hashes: RequireIntegrityHash[] = []
+  if (parsed.hash && parsed.hash.length > 1) {
+    const fragment = parsed.hash.slice(1)
+    for (const part of fragment.split(/[,;]/)) {
+      const token = part.trim()
+      if (!token) continue
+      const match = REQUIRE_SRI_TOKEN_RE.exec(token)
+      if (match) {
+        hashes.push({
+          algo: match[1].toLowerCase() as RequireIntegrityAlgo,
+          digest: match[2],
+        })
+      }
+    }
+  }
+
+  parsed.hash = ''
+  const cleanUrl = sanitizeUserscriptSourceUrl(parsed.toString())
+  if (!cleanUrl) return null
+
+  return { url: cleanUrl, hashes }
+}
+
+export function verifyRequireIntegrity(buf: Buffer, hashes: readonly RequireIntegrityHash[]): boolean {
+  if (hashes.length === 0) return true
+  for (const entry of hashes) {
+    const expectedRaw = entry.digest.trim()
+    if (!expectedRaw) return false
+    const actualHex = crypto.createHash(entry.algo).update(buf).digest('hex').toLowerCase()
+    if (expectedRaw.toLowerCase() === actualHex) continue
+
+    const actualB64 = crypto
+      .createHash(entry.algo)
+      .update(buf)
+      .digest('base64')
+      .replace(/=+$/, '')
+    const normalizedExpectedB64 = expectedRaw
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .replace(/=+$/, '')
+    if (normalizedExpectedB64 === actualB64) continue
+
+    return false
+  }
+  return true
+}

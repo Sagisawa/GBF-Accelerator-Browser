@@ -22,6 +22,7 @@ import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 import {
   EXCLUDED_USERSCRIPT_AUTH_PATTERNS,
+  type CachedUserscriptRequire,
   type ImportUserscriptResult,
   type UserscriptActionResult,
   type UserscriptHostStatus,
@@ -39,28 +40,39 @@ import {
   buildBackgroundScript,
   buildIsolatedBridgeScript,
   buildUserscriptRunner,
+  type UserscriptRequireSource,
 } from './userscripts/mv3Templates'
 import {
   fetchWithSafeRedirects,
   getElectronNetFetch,
   getElectronUserscriptRelayFetch,
   isBlockedRemoteHostname,
+  parseUserscriptRequireSpec,
   readResponseBytesLimited,
   REMOTE_FETCH_TIMEOUT_MS,
   sanitizeUserscriptSourceUrl,
+  verifyRequireIntegrity,
 } from './userscripts/remoteFetch'
 
 export {
   isBlockedRemoteHostname,
   matchesUserscriptPattern,
   parseUserscriptMetadata,
+  parseUserscriptRequireSpec,
   resolveUserscriptGbfScope,
   sanitizeUserscriptSourceUrl,
+  verifyRequireIntegrity,
 }
 
 export const MAX_USERSCRIPT_BYTES = 10 * 1024 * 1024
+export const MAX_REQUIRE_BYTES = 5 * 1024 * 1024
+export const MAX_TOTAL_REQUIRES_BYTES = 10 * 1024 * 1024
+export const MAX_USERSCRIPT_REQUIRES = 16
+export const MAX_RELAY_REQUEST_BYTES = 8 * 1024 * 1024
 export const MAX_RELAY_RESPONSE_BYTES = 20 * 1024 * 1024
+const MAX_FORM_DATA_ENTRIES = 256
 const SAFE_SCRIPT_ID_RE = /^[a-f0-9]{16}$/
+const SAFE_REQUIRE_FILE_RE = /^\d+\.js$/
 const MAX_MENU_COMMANDS_PER_SOCKET = 64
 
 interface PersistedUserscriptsConfig {
@@ -141,6 +153,9 @@ export class UserscriptHost {
         meta: { ...s.meta },
         effectiveMatches: [...s.effectiveMatches],
         warnings: [...s.warnings],
+        ...(s.cachedRequires
+          ? { cachedRequires: s.cachedRequires.map((r) => ({ ...r })) }
+          : {}),
       })),
     }
   }
@@ -151,6 +166,18 @@ export class UserscriptHost {
     }
     const baseDir = path.resolve(this.scriptsDir)
     const candidate = path.resolve(baseDir, `${scriptId}.user.js`)
+    if (!candidate.startsWith(baseDir + path.sep)) {
+      return null
+    }
+    return candidate
+  }
+
+  private resolveSafeRequiresDirPath(scriptId: string): string | null {
+    if (typeof scriptId !== 'string' || !SAFE_SCRIPT_ID_RE.test(scriptId)) {
+      return null
+    }
+    const baseDir = path.resolve(this.scriptsDir)
+    const candidate = path.resolve(baseDir, `${scriptId}.requires`)
     if (!candidate.startsWith(baseDir + path.sep)) {
       return null
     }
@@ -279,10 +306,23 @@ export class UserscriptHost {
     )
   }
 
+  private isHtmlLikeResponse(contentType: string, text: string): boolean {
+    const headSnippet = text.trimStart().slice(0, 64).toLowerCase()
+    return (
+      contentType.includes('text/html') ||
+      headSnippet.startsWith('<!doctype html') ||
+      headSnippet.startsWith('<html')
+    )
+  }
+
   private async fetchTextWithTimeout(
     fetcher: (url: string, init?: RequestInit) => Promise<Response>,
     url: string,
-  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; error: string }> {
+    maxBytes: number = MAX_USERSCRIPT_BYTES,
+  ): Promise<
+    | { ok: true; status: number; contentType: string; text: string; buf: Buffer }
+    | { ok: false; error: string }
+  > {
     const controller = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => {
@@ -309,13 +349,13 @@ export class UserscriptHost {
         }
       }
       const lenHeader = Number(resp.headers?.get?.('content-length') ?? 0)
-      if (Number.isFinite(lenHeader) && lenHeader > MAX_USERSCRIPT_BYTES) {
+      if (Number.isFinite(lenHeader) && lenHeader > maxBytes) {
         return { ok: false, error: this.t('settings.userscripts.errFileTooLarge') }
       }
       const contentType = String(resp.headers?.get?.('content-type') ?? '').toLowerCase()
-      const buf = await readResponseBytesLimited(resp, MAX_USERSCRIPT_BYTES)
+      const buf = await readResponseBytesLimited(resp, maxBytes)
       const text = buf.toString('utf8')
-      return { ok: true, status: resp.status, contentType, text }
+      return { ok: true, status: resp.status, contentType, text, buf }
     } catch (err) {
       if (timedOut) {
         return {
@@ -335,9 +375,13 @@ export class UserscriptHost {
 
   private async fetchRemoteScript(
     url: string,
-  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; error: string }> {
+    maxBytes: number = MAX_USERSCRIPT_BYTES,
+  ): Promise<
+    | { ok: true; status: number; contentType: string; text: string; buf: Buffer }
+    | { ok: false; error: string }
+  > {
     if (this.customFetchFn) {
-      return this.fetchTextWithTimeout(this.customFetchFn, url)
+      return this.fetchTextWithTimeout(this.customFetchFn, url, maxBytes)
     }
 
     const candidates: Array<(u: string, init?: RequestInit) => Promise<Response>> = []
@@ -354,11 +398,70 @@ export class UserscriptHost {
 
     let lastError = 'Network request failed'
     for (const candidate of candidates) {
-      const res = await this.fetchTextWithTimeout(candidate, url)
+      const res = await this.fetchTextWithTimeout(candidate, url, maxBytes)
       if (res.ok) return res
       lastError = res.error
     }
     return { ok: false, error: lastError }
+  }
+
+  private async cacheScriptRequires(
+    scriptId: string,
+    rawRequires: readonly string[],
+  ): Promise<{ cachedRequires: CachedUserscriptRequire[]; allSucceeded: boolean }> {
+    const requiresDir = this.resolveSafeRequiresDirPath(scriptId)
+    if (requiresDir) {
+      try {
+        fs.rmSync(requiresDir, { recursive: true, force: true })
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    if (rawRequires.length === 0 || !requiresDir) {
+      return { cachedRequires: [], allSucceeded: true }
+    }
+
+    const cachedRequires: CachedUserscriptRequire[] = []
+    let failed = rawRequires.length > MAX_USERSCRIPT_REQUIRES
+    let totalBytes = 0
+    const slice = rawRequires.slice(0, MAX_USERSCRIPT_REQUIRES)
+
+    for (const rawReq of slice) {
+      const spec = parseUserscriptRequireSpec(rawReq)
+      if (!spec) {
+        failed = true
+        continue
+      }
+      const fetched = await this.fetchRemoteScript(spec.url, MAX_REQUIRE_BYTES)
+      if (!fetched.ok) {
+        failed = true
+        continue
+      }
+      if (this.isHtmlLikeResponse(fetched.contentType, fetched.text)) {
+        failed = true
+        continue
+      }
+      const sizeBytes = fetched.buf.byteLength
+      if (sizeBytes <= 0 || totalBytes + sizeBytes > MAX_TOTAL_REQUIRES_BYTES) {
+        failed = true
+        continue
+      }
+      if (!verifyRequireIntegrity(fetched.buf, spec.hashes)) {
+        failed = true
+        continue
+      }
+      const fileName = `${cachedRequires.length}.js`
+      fs.mkdirSync(requiresDir, { recursive: true })
+      fs.writeFileSync(path.join(requiresDir, fileName), fetched.text, 'utf8')
+      totalBytes += sizeBytes
+      cachedRequires.push({
+        url: spec.url,
+        fileName,
+        sizeBytes,
+      })
+    }
+
+    return { cachedRequires, allSucceeded: !failed }
   }
 
   private async importSourceText(params: {
@@ -377,7 +480,7 @@ export class UserscriptHost {
     }
 
     const meta = parseUserscriptMetadata(sourceText, fileName.replace(/\.user\.js$/i, ''))
-    const { effectiveMatches, warnings } = resolveUserscriptGbfScope(meta)
+    const { effectiveMatches, warnings: baseWarnings } = resolveUserscriptGbfScope(meta)
     if (effectiveMatches.length === 0) {
       return { ok: false, status: this.getStatus(), error: this.t('settings.userscripts.errNotTargetGbf') }
     }
@@ -391,6 +494,12 @@ export class UserscriptHost {
     fs.mkdirSync(this.scriptsDir, { recursive: true })
     fs.writeFileSync(path.join(this.scriptsDir, `${id}.user.js`), sourceText, 'utf8')
 
+    const { cachedRequires, allSucceeded } = await this.cacheScriptRequires(id, meta.requires)
+    const warnings = baseWarnings.filter((w) => w !== 'remoteRequireIgnored')
+    if (meta.requires.length > 0 && !allSucceeded) {
+      warnings.push('remoteRequireFailed')
+    }
+
     const item: UserscriptItem = {
       id,
       fileName,
@@ -400,6 +509,7 @@ export class UserscriptHost {
       meta,
       effectiveMatches,
       warnings,
+      ...(cachedRequires.length > 0 ? { cachedRequires } : {}),
       sizeBytes,
       updatedAt: Date.now(),
     }
@@ -551,6 +661,10 @@ export class UserscriptHost {
     this.saveConfig()
     try {
       fs.rmSync(safePath, { force: true })
+      const safeRequiresDir = this.resolveSafeRequiresDirPath(scriptId)
+      if (safeRequiresDir) {
+        fs.rmSync(safeRequiresDir, { recursive: true, force: true })
+      }
     } catch {
       // Ignore cleanup errors
     }
@@ -880,12 +994,11 @@ export class UserscriptHost {
 
     const chunks: Buffer[] = []
     let totalBytes = 0
-    const MAX_REQ_BYTES = 2 * 1024 * 1024
     try {
       for await (const chunk of req) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         totalBytes += buf.length
-        if (totalBytes > MAX_REQ_BYTES) {
+        if (totalBytes > MAX_RELAY_REQUEST_BYTES) {
           writeJson(413, { ok: false, error: 'Payload too large' })
           return
         }
@@ -901,6 +1014,9 @@ export class UserscriptHost {
       method?: unknown
       headers?: unknown
       data?: unknown
+      dataBase64?: unknown
+      dataMimeType?: unknown
+      formData?: unknown
       timeout?: unknown
       responseType?: unknown
       anonymous?: unknown
@@ -952,17 +1068,58 @@ export class UserscriptHost {
         signal: controller.signal,
         credentials: parsed.anonymous ? 'omit' : 'include',
       }
+      const cleanHeaders: Record<string, string> = {}
       if (parsed.headers && typeof parsed.headers === 'object' && !Array.isArray(parsed.headers)) {
-        const cleanHeaders: Record<string, string> = {}
         for (const [k, v] of Object.entries(parsed.headers as Record<string, unknown>)) {
           if (typeof v === 'string' || typeof v === 'number') {
             cleanHeaders[k] = String(v)
           }
         }
-        fetchInit.headers = cleanHeaders
       }
-      if (parsed.data !== undefined && parsed.data !== null && method !== 'GET' && method !== 'HEAD') {
+      const hasBodyMethod = method !== 'GET' && method !== 'HEAD'
+      if (hasBodyMethod && Array.isArray(parsed.formData)) {
+        const fd = new FormData()
+        const entries = parsed.formData.slice(0, MAX_FORM_DATA_ENTRIES)
+        for (const rawEntry of entries) {
+          if (!rawEntry || typeof rawEntry !== 'object') continue
+          const entry = rawEntry as {
+            name?: unknown
+            kind?: unknown
+            value?: unknown
+            base64?: unknown
+            type?: unknown
+            filename?: unknown
+          }
+          const name = typeof entry.name === 'string' ? entry.name : ''
+          if (!name) continue
+          if (entry.kind === 'blob' && typeof entry.base64 === 'string') {
+            const bytes = Buffer.from(entry.base64, 'base64')
+            const mimeType = typeof entry.type === 'string' && entry.type ? entry.type : 'application/octet-stream'
+            const filename = typeof entry.filename === 'string' && entry.filename ? entry.filename : 'blob'
+            fd.append(name, new Blob([bytes], { type: mimeType }), filename)
+          } else {
+            fd.append(name, typeof entry.value === 'string' ? entry.value : String(entry.value ?? ''))
+          }
+        }
+        // Let the HTTP stack emit the matching multipart/form-data boundary header.
+        for (const headerKey of Object.keys(cleanHeaders)) {
+          if (headerKey.toLowerCase() === 'content-type') {
+            delete cleanHeaders[headerKey]
+          }
+        }
+        fetchInit.body = fd
+      } else if (hasBodyMethod && typeof parsed.dataBase64 === 'string') {
+        const bytes = Buffer.from(parsed.dataBase64, 'base64')
+        fetchInit.body = bytes
+        const hasContentType = Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'content-type')
+        if (!hasContentType && typeof parsed.dataMimeType === 'string' && parsed.dataMimeType.trim()) {
+          cleanHeaders['Content-Type'] = parsed.dataMimeType.trim()
+        }
+      } else if (hasBodyMethod && parsed.data !== undefined && parsed.data !== null) {
         fetchInit.body = String(parsed.data)
+      }
+      if (Object.keys(cleanHeaders).length > 0) {
+        fetchInit.headers = cleanHeaders
       }
 
       const fetcher =
@@ -1120,10 +1277,31 @@ export class UserscriptHost {
       const scriptFile = this.resolveSafeScriptFilePath(item.id)
       if (!scriptFile) continue
       const sourceText = fs.readFileSync(scriptFile, 'utf8')
+      const requireSources: UserscriptRequireSource[] = []
+      const requiresDir = this.resolveSafeRequiresDirPath(item.id)
+      if (requiresDir && Array.isArray(item.cachedRequires) && item.cachedRequires.length > 0) {
+        for (const reqMeta of item.cachedRequires) {
+          if (!reqMeta || typeof reqMeta.fileName !== 'string' || !SAFE_REQUIRE_FILE_RE.test(reqMeta.fileName)) {
+            continue
+          }
+          const reqPath = path.resolve(requiresDir, reqMeta.fileName)
+          if (!reqPath.startsWith(requiresDir + path.sep) || !fs.existsSync(reqPath)) {
+            continue
+          }
+          try {
+            requireSources.push({
+              url: reqMeta.url,
+              code: fs.readFileSync(reqPath, 'utf8'),
+            })
+          } catch {
+            // Skip unreadable cached require file
+          }
+        }
+      }
       const relRunner = `scripts/${item.id}.runner.js`
       fs.writeFileSync(
         path.join(this.stagedDir, relRunner),
-        buildUserscriptRunner({ item, sourceText, reqEvent, resEvent }),
+        buildUserscriptRunner({ item, sourceText, requireSources, reqEvent, resEvent }),
         'utf8',
       )
       contentScripts.push({

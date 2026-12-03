@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,9 +9,11 @@ import {
   isBlockedRemoteHostname,
   MAX_RELAY_RESPONSE_BYTES,
   parseUserscriptMetadata,
+  parseUserscriptRequireSpec,
   resolveUserscriptGbfScope,
   sanitizeUserscriptSourceUrl,
   UserscriptHost,
+  verifyRequireIntegrity,
 } from '@main/userscriptHost'
 import {
   applyDeferredRelayHeaders,
@@ -1099,5 +1102,374 @@ globalThis.__grantNoneCheck = {
       referer: 'https://fanyi.caiyunapp.com/',
       'Sec-Fetch-Mode': 'cors',
     })
+  })
+
+  it('fetches, verifies SRI, caches @require libraries locally, executes them in sandbox, and cleans up on removal', async () => {
+    const lib1Code = `window.DemoUmdLib = { tag: 'umd-ok' }; // trailing comment without newline`
+    const lib2Code = `var demoClassicVal = DemoUmdLib.tag + '+classic';`
+    const lib1Sha256Hex = crypto.createHash('sha256').update(lib1Code, 'utf8').digest('hex')
+    const lib2Sha256B64 = crypto.createHash('sha256').update(lib2Code, 'utf8').digest('base64')
+
+    const parsedSpec = parseUserscriptRequireSpec(`https://cdn.example.com/lib1.js#sha256=${lib1Sha256Hex}`)
+    expect(parsedSpec).toEqual({
+      url: 'https://cdn.example.com/lib1.js',
+      hashes: [{ algo: 'sha256', digest: lib1Sha256Hex }],
+    })
+    expect(parseUserscriptRequireSpec('http://cdn.example.com/insecure.js')).toBeNull()
+    expect(parseUserscriptRequireSpec('https://127.0.0.1/local.js')).toBeNull()
+    expect(verifyRequireIntegrity(Buffer.from(lib1Code, 'utf8'), parsedSpec!.hashes)).toBe(true)
+    expect(verifyRequireIntegrity(Buffer.from('tampered', 'utf8'), parsedSpec!.hashes)).toBe(false)
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-require-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === 'https://cdn.example.com/lib1.js') {
+        return new Response(lib1Code, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      if (url === 'https://cdn.example.com/lib2.js') {
+        return new Response(lib2Code, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      if (url === 'https://cdn.example.com/bad-html.js') {
+        return new Response('<!doctype html><html><body>404</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir, fetchFn })
+    await host.init(session)
+
+    const goodScript = path.join(tmp, 'with-require.user.js')
+    fs.writeFileSync(
+      goodScript,
+      `// ==UserScript==
+// @name Require Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_getValue
+// @require https://cdn.example.com/lib1.js#sha256=${lib1Sha256Hex}
+// @require https://cdn.example.com/lib2.js#sha256-${lib2Sha256B64}
+// ==/UserScript==
+(function() {
+  'use strict';
+  globalThis.__requireCheck = {
+    bareUmd: DemoUmdLib.tag,
+    winUmd: window.DemoUmdLib.tag,
+    classicVar: demoClassicVal,
+    unsafeClean: typeof window.unsafeWindow.DemoUmdLib === 'undefined',
+  };
+})();
+`,
+      'utf8',
+    )
+
+    const imported = await host.importFile(goodScript)
+    expect(imported.ok).toBe(true)
+    expect(imported.item?.warnings).not.toContain('remoteRequireIgnored')
+    expect(imported.item?.warnings).not.toContain('remoteRequireFailed')
+    expect(imported.item?.cachedRequires).toHaveLength(2)
+
+    const scriptId = imported.item!.id
+    const reqDir = path.join(userDataDir, 'userscripts', `${scriptId}.requires`)
+    expect(fs.existsSync(path.join(reqDir, '0.js'))).toBe(true)
+    expect(fs.existsSync(path.join(reqDir, '1.js'))).toBe(true)
+
+    await host.setMasterEnabled(true)
+    const runnerCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${scriptId}.runner.js`),
+      'utf8',
+    )
+
+    const fakeWindow: Record<string, unknown> = {
+      location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+      fetch: async () => new Response('ok'),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    }
+    fakeWindow.window = fakeWindow
+    fakeWindow.self = fakeWindow
+    const sandbox: Record<string, unknown> = {
+      window: fakeWindow,
+      document: { readyState: 'complete', addEventListener: () => {}, removeEventListener: () => {} },
+      CustomEvent: class {
+        type: string
+        detail: string
+        constructor(type: string, init?: { detail?: string }) {
+          this.type = type
+          this.detail = init?.detail ?? ''
+        }
+      },
+      URL,
+      URLSearchParams,
+      Headers,
+      Response,
+      console,
+    }
+    sandbox.globalThis = sandbox
+
+    vm.runInNewContext(runnerCode, sandbox)
+    expect(sandbox.__requireCheck).toEqual({
+      bareUmd: 'umd-ok',
+      winUmd: 'umd-ok',
+      classicVar: 'umd-ok+classic',
+      unsafeClean: true,
+    })
+    expect(fakeWindow.DemoUmdLib).toBeUndefined()
+
+    // Script with bad SRI / HTML / non-HTTPS require emits remoteRequireFailed warning
+    const badReqScript = path.join(tmp, 'bad-require.user.js')
+    fs.writeFileSync(
+      badReqScript,
+      `// ==UserScript==
+// @name Bad Require
+// @match https://game.granbluefantasy.jp/*
+// @require https://cdn.example.com/lib1.js#sha256=0000000000000000000000000000000000000000000000000000000000000000
+// @require https://cdn.example.com/bad-html.js
+// @require http://cdn.example.com/insecure.js
+// ==/UserScript==
+console.log('hi');`,
+      'utf8',
+    )
+    const badImport = await host.importFile(badReqScript)
+    expect(badImport.ok).toBe(true)
+    expect(badImport.item?.warnings).toContain('remoteRequireFailed')
+    expect(badImport.item?.cachedRequires).toBeUndefined()
+
+    await host.removeScript(scriptId)
+    expect(fs.existsSync(reqDir)).toBe(false)
+    await host.setMasterEnabled(false)
+    host.dispose()
+  })
+
+  it('supports GM_addElement, GM.addElement, and FormData/binary uploads through GM_xmlhttpRequest and relay', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-fd-el-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+
+    let receivedBody: unknown = null
+    let receivedHeaders: Record<string, string> | undefined
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      receivedBody = init?.body
+      receivedHeaders = init?.headers as Record<string, string> | undefined
+      return new Response(JSON.stringify({ uploaded: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const scriptFile = path.join(tmp, 'fd-el.user.js')
+    fs.writeFileSync(
+      scriptFile,
+      `// ==UserScript==
+// @name FormData & AddElement Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_addElement
+// @grant GM.addElement
+// @grant GM_xmlhttpRequest
+// ==/UserScript==
+const styleEl = GM_addElement('style', { id: 'us-style', textContent: 'body{}' });
+const divEl = window.GM_addElement('div', { id: 'us-box', 'data-k': 'v', textContent: 'hello' });
+const spanPromise = GM.addElement(divEl, 'span', { class: 'inner', textContent: 'child' });
+const fd = new FormData();
+fd.append('note', 'abc');
+fd.append('file', new Blob(['hello-blob'], { type: 'text/plain' }), 'demo.txt');
+const fdReq = window.GM_xmlhttpRequest({
+  method: 'POST',
+  url: 'https://upload.example.com/submit',
+  headers: { 'Content-Type': 'multipart/form-data', 'X-Test': '1' },
+  data: fd,
+  responseType: 'json',
+});
+const binReq = window.GM_xmlhttpRequest({
+  method: 'POST',
+  url: 'https://upload.example.com/bin',
+  data: new Uint8Array([1, 2, 3, 4]),
+});
+globalThis.__fdElCheck = { styleEl, divEl, spanPromise, fdReq, binReq };
+`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir, fetchFn })
+    await host.init(session)
+    const imported = await host.importFile(scriptFile)
+    const scriptId = imported.item!.id
+    await host.setMasterEnabled(true)
+
+    const { port, token } = host.getRelayInfo()
+    const runnerCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${scriptId}.runner.js`),
+      'utf8',
+    )
+    const bridgeCode = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'bridge.js'),
+      'utf8',
+    )
+    const reqEvent = JSON.parse(/const REQ_EVENT = ("[^"]+");/.exec(bridgeCode)![1]) as string
+    const resEvent = JSON.parse(/const RES_EVENT = ("[^"]+");/.exec(bridgeCode)![1]) as string
+
+    interface FakeNode {
+      tag: string
+      attrs: Record<string, string>
+      textContent: string
+      children: FakeNode[]
+      setAttribute: (k: string, v: string) => void
+      appendChild: (child: FakeNode) => FakeNode
+    }
+    const makeNode = (tag: string): FakeNode => {
+      const node: FakeNode = {
+        tag,
+        attrs: {},
+        textContent: '',
+        children: [],
+        setAttribute(k: string, v: string) {
+          this.attrs[k] = v
+        },
+        appendChild(child: FakeNode) {
+          this.children.push(child)
+          return child
+        },
+      }
+      return node
+    }
+    const head = makeNode('head')
+    const body = makeNode('body')
+
+    const listeners = new Map<string, Array<(ev: unknown) => void>>()
+    const forwardedDetails: Array<Record<string, unknown>> = []
+    class FakeCustomEvent {
+      type: string
+      detail: string
+      constructor(type: string, init?: { detail?: string }) {
+        this.type = type
+        this.detail = init?.detail ?? ''
+      }
+    }
+    const dispatchFakeEvent = (ev: FakeCustomEvent) => {
+      if (ev.type === reqEvent) {
+        const parsed = JSON.parse(ev.detail) as {
+          rpcId?: string
+          message?: { type: string; details?: Record<string, unknown> }
+        }
+        if (parsed.rpcId && parsed.message?.type === 'gm.xhr' && parsed.message.details) {
+          forwardedDetails.push(parsed.message.details)
+          void fetch(`http://127.0.0.1:${port}/fetch`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-userscript-token': token,
+            },
+            body: JSON.stringify(parsed.message.details),
+          })
+            .then((r) => r.json())
+            .then((payload) => {
+              dispatchFakeEvent(
+                new FakeCustomEvent(resEvent, {
+                  detail: JSON.stringify({ rpcId: parsed.rpcId, response: payload }),
+                }),
+              )
+            })
+        }
+      }
+      for (const fn of listeners.get(ev.type) ?? []) {
+        fn(ev)
+      }
+      return true
+    }
+
+    const fakeWindow: Record<string, unknown> = {
+      location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+      fetch: async () => new Response('ok'),
+      localStorage: { getItem: () => null, setItem: () => {} },
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      removeEventListener: () => {},
+      dispatchEvent: dispatchFakeEvent,
+    }
+    fakeWindow.window = fakeWindow
+    fakeWindow.self = fakeWindow
+
+    const sandbox: Record<string, unknown> = {
+      window: fakeWindow,
+      document: {
+        readyState: 'complete',
+        head,
+        body,
+        createElement: (tag: string) => makeNode(tag),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      CustomEvent: FakeCustomEvent,
+      FormData,
+      Blob,
+      URL,
+      URLSearchParams,
+      Headers,
+      Response,
+      TextEncoder,
+      atob: globalThis.atob,
+      btoa: globalThis.btoa,
+      console,
+    }
+    sandbox.globalThis = sandbox
+
+    vm.runInNewContext(runnerCode, sandbox)
+    const state = sandbox.__fdElCheck as {
+      styleEl: FakeNode
+      divEl: FakeNode
+      spanPromise: Promise<FakeNode>
+      fdReq: Promise<{ status: number; response: { uploaded: boolean } }>
+      binReq: Promise<{ status: number }>
+    }
+
+    // Verify GM_addElement and GM.addElement DOM placement and attributes
+    expect(head.children).toContain(state.styleEl)
+    expect(state.styleEl.attrs).toEqual({ id: 'us-style' })
+    expect(state.styleEl.textContent).toBe('body{}')
+    expect(body.children).toContain(state.divEl)
+    expect(state.divEl.attrs).toEqual({ id: 'us-box', 'data-k': 'v' })
+    const spanEl = await state.spanPromise
+    expect(state.divEl.children).toContain(spanEl)
+    expect(spanEl.attrs).toEqual({ class: 'inner' })
+    expect(spanEl.textContent).toBe('child')
+
+    // Verify FormData and binary uploads flowed end-to-end through relay server
+    const fdResp = await state.fdReq
+    expect(fdResp.status).toBe(200)
+    expect(fdResp.response).toEqual({ uploaded: true })
+    const binResp = await state.binReq
+    expect(binResp.status).toBe(200)
+
+    const fdCallArgs = fetchFn.mock.calls.find(([u]) => u === 'https://upload.example.com/submit')
+    expect(fdCallArgs).toBeDefined()
+    const reconstructedFd = fdCallArgs![1]?.body as FormData
+    expect(reconstructedFd).toBeInstanceOf(FormData)
+    expect(reconstructedFd.get('note')).toBe('abc')
+    const uploadedBlob = reconstructedFd.get('file') as File
+    expect(await uploadedBlob.text()).toBe('hello-blob')
+    expect(uploadedBlob.name).toBe('demo.txt')
+    // Caller's bare Content-Type must be stripped so fetch generates multipart boundary
+    const fdHeaders = fdCallArgs![1]?.headers as Record<string, string>
+    expect(fdHeaders['X-Test']).toBe('1')
+    expect(Object.keys(fdHeaders).some((k) => k.toLowerCase() === 'content-type')).toBe(false)
+
+    const binCallArgs = fetchFn.mock.calls.find(([u]) => u === 'https://upload.example.com/bin')
+    expect(Buffer.isBuffer(binCallArgs![1]?.body)).toBe(true)
+    expect(Array.from(binCallArgs![1]?.body as Buffer)).toEqual([1, 2, 3, 4])
+    expect(receivedBody).toBeTruthy()
+    expect(receivedHeaders === undefined || typeof receivedHeaders === 'object').toBe(true)
+
+    await host.setMasterEnabled(false)
+    host.dispose()
   })
 })

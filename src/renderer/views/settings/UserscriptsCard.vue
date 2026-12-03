@@ -193,6 +193,7 @@ async function handleRemoveUserscriptItem(scriptId: string): Promise<void> {
 function formatUserscriptWarning(code: string): string {
   if (code === 'broadScopeRestricted') return t('settings.userscripts.warnBroadScope')
   if (code === 'remoteRequireIgnored') return t('settings.userscripts.warnRemoteRequire')
+  if (code === 'remoteRequireFailed') return t('settings.userscripts.warnRemoteRequireFailed')
   if (code === 'broadConnect') return t('settings.userscripts.warnBroadConnect')
   if (code === 'noConnectWhitelist') return t('settings.userscripts.warnNoConnect')
   return code

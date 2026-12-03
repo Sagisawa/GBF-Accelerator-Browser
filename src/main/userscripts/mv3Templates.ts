@@ -1,5 +1,10 @@
 import type { UserscriptItem } from '@shared/userscripts'
 
+export interface UserscriptRequireSource {
+  url: string
+  code: string
+}
+
 export function buildBackgroundScript(relayPort: number, relayToken: string): string {
   return `(() => {
   const STORAGE_PREFIX = 'us_gm:';
@@ -297,6 +302,9 @@ export function buildBackgroundScript(relayPort: number, relayToken: string): st
             method: details.method,
             headers: details.headers,
             data: details.data,
+            dataBase64: details.dataBase64,
+            dataMimeType: details.dataMimeType,
+            formData: details.formData,
             timeout: details.timeout,
             responseType: details.responseType,
             anonymous: Boolean(details.anonymous),
@@ -334,11 +342,37 @@ export function buildBackgroundScript(relayPort: number, relayToken: string): st
         signal: controller.signal,
         credentials: details.anonymous ? 'omit' : 'include',
       };
-      if (details.headers && typeof details.headers === 'object') {
-        init.headers = details.headers;
-      }
-      if (details.data !== undefined && details.data !== null && init.method !== 'GET' && init.method !== 'HEAD') {
+      const cleanHeaders = details.headers && typeof details.headers === 'object' ? { ...details.headers } : null;
+      const canHaveBody = init.method !== 'GET' && init.method !== 'HEAD';
+      if (canHaveBody && Array.isArray(details.formData)) {
+        const fd = new FormData();
+        for (const entry of details.formData) {
+          if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !entry.name) continue;
+          if (entry.kind === 'blob' && typeof entry.base64 === 'string') {
+            const bin = atob(entry.base64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            fd.append(entry.name, new Blob([bytes], { type: entry.type || 'application/octet-stream' }), entry.filename || 'blob');
+          } else {
+            fd.append(entry.name, entry.value !== undefined && entry.value !== null ? String(entry.value) : '');
+          }
+        }
+        if (cleanHeaders) {
+          for (const k of Object.keys(cleanHeaders)) {
+            if (k.toLowerCase() === 'content-type') delete cleanHeaders[k];
+          }
+        }
+        init.body = fd;
+      } else if (canHaveBody && typeof details.dataBase64 === 'string') {
+        const bin = atob(details.dataBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        init.body = bytes;
+      } else if (canHaveBody && details.data !== undefined && details.data !== null) {
         init.body = String(details.data);
+      }
+      if (cleanHeaders && Object.keys(cleanHeaders).length > 0) {
+        init.headers = cleanHeaders;
       }
 
       fetch(details.url, init)
@@ -542,12 +576,25 @@ export function buildIsolatedBridgeScript(reqEvent: string, resEvent: string): s
 export function buildUserscriptRunner(params: {
   item: UserscriptItem
   sourceText: string
+  requireSources?: UserscriptRequireSource[]
   reqEvent: string
   resEvent: string
 }): string {
-  const { item, sourceText, reqEvent, resEvent } = params
+  const { item, sourceText, requireSources = [], reqEvent, resEvent } = params
   const scriptIdJson = JSON.stringify(item.id)
   const hasSandboxGrants = item.meta.grants.some((g) => g !== 'none')
+  const requiresBlock = requireSources
+    .map(
+      (req, idx) =>
+        `/* @require [${idx}] ${req.url.replace(/\*\//g, '* /')} */\n${req.code}\n;`,
+    )
+    .join('\n')
+  const combinedSourceBody =
+    requiresBlock.length > 0
+      ? hasSandboxGrants
+        ? `with (__usRequireScope) {\n${requiresBlock}\n${sourceText}\n}`
+        : `${requiresBlock}\n${sourceText}`
+      : sourceText
   const metaJson = JSON.stringify({
     name: item.meta.name,
     version: item.meta.version,
@@ -713,6 +760,46 @@ export function buildUserscriptRunner(params: {
     return style;
   }
 
+  const HEAD_PREFERRED_TAGS = new Set(['style', 'link', 'meta', 'base', 'title', 'script']);
+  function GM_addElement(arg1, arg2, arg3) {
+    let parentNode = null;
+    let tagName;
+    let attributes;
+    if (typeof arg1 === 'string') {
+      tagName = arg1;
+      attributes = arg2;
+    } else {
+      parentNode = arg1;
+      tagName = arg2;
+      attributes = arg3;
+    }
+    if (typeof tagName !== 'string' || !tagName.trim()) {
+      throw new TypeError('GM_addElement requires a valid tag name');
+    }
+    const cleanTag = tagName.trim();
+    const el = document.createElement(cleanTag);
+    if (attributes && typeof attributes === 'object') {
+      for (const [attrKey, attrVal] of Object.entries(attributes)) {
+        if (attrVal === undefined || attrVal === null) continue;
+        if (attrKey === 'textContent') {
+          el.textContent = String(attrVal);
+        } else {
+          el.setAttribute(attrKey, String(attrVal));
+        }
+      }
+    }
+    const targetParent =
+      parentNode && typeof parentNode.appendChild === 'function'
+        ? parentNode
+        : HEAD_PREFERRED_TAGS.has(cleanTag.toLowerCase())
+          ? (document.head || document.documentElement || document.body)
+          : (document.body || document.head || document.documentElement);
+    if (targetParent && typeof targetParent.appendChild === 'function') {
+      targetParent.appendChild(el);
+    }
+    return el;
+  }
+
   function base64ToUint8Array(b64) {
     const bin = atob(b64);
     const out = new Uint8Array(bin.length);
@@ -722,19 +809,90 @@ export function buildUserscriptRunner(params: {
     return out;
   }
 
+  function uint8ArrayToBase64(bytes) {
+    const chunkSize = 0x8000;
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  function serializeRequestBody(rawBody) {
+    if (rawBody === undefined || rawBody === null) {
+      return { sync: true, payload: {} };
+    }
+    if (typeof rawBody === 'string') {
+      return { sync: true, payload: { data: rawBody } };
+    }
+    if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
+      return { sync: true, payload: { data: rawBody.toString() } };
+    }
+    if (typeof ArrayBuffer !== 'undefined' && rawBody instanceof ArrayBuffer) {
+      return { sync: true, payload: { dataBase64: uint8ArrayToBase64(new Uint8Array(rawBody)) } };
+    }
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(rawBody)) {
+      return {
+        sync: true,
+        payload: {
+          dataBase64: uint8ArrayToBase64(new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength)),
+        },
+      };
+    }
+    if (typeof FormData !== 'undefined' && rawBody instanceof FormData) {
+      const rawEntries = Array.from(rawBody.entries());
+      const hasBlob = rawEntries.some((pair) => typeof Blob !== 'undefined' && pair[1] instanceof Blob);
+      if (!hasBlob) {
+        return {
+          sync: true,
+          payload: {
+            formData: rawEntries.map((pair) => ({
+              name: String(pair[0]),
+              kind: 'text',
+              value: String(pair[1]),
+            })),
+          },
+        };
+      }
+      return {
+        sync: false,
+        promise: Promise.all(
+          rawEntries.map(async (pair) => {
+            const name = String(pair[0]);
+            const val = pair[1];
+            if (typeof Blob !== 'undefined' && val instanceof Blob) {
+              const buf = await val.arrayBuffer();
+              return {
+                name,
+                kind: 'blob',
+                base64: uint8ArrayToBase64(new Uint8Array(buf)),
+                type: val.type || 'application/octet-stream',
+                filename: typeof val.name === 'string' && val.name ? val.name : 'blob',
+              };
+            }
+            return { name, kind: 'text', value: String(val) };
+          }),
+        ).then((formData) => ({ formData })),
+      };
+    }
+    if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
+      return {
+        sync: false,
+        promise: rawBody.arrayBuffer().then((buf) => ({
+          dataBase64: uint8ArrayToBase64(new Uint8Array(buf)),
+          dataMimeType: rawBody.type || '',
+        })),
+      };
+    }
+    return { sync: true, payload: {} };
+  }
+
   let xhrSeq = 0;
   function GM_xmlhttpRequest(details) {
     const opts = details && typeof details === 'object' ? details : {};
     xhrSeq += 1;
     const reqId = SCRIPT_ID + ':xhr:' + xhrSeq;
     let aborted = false;
-
-    const serializedData =
-      typeof opts.data === 'string'
-        ? opts.data
-        : typeof URLSearchParams !== 'undefined' && opts.data instanceof URLSearchParams
-          ? opts.data.toString()
-          : undefined
 
     let targetUrl = opts.url;
     if (typeof opts.url === 'string' && opts.url) {
@@ -745,17 +903,32 @@ export function buildUserscriptRunner(params: {
       }
     }
 
-    const cleanDetails = {
+    const baseDetails = {
       url: targetUrl,
       method: opts.method,
       headers: opts.headers,
-      data: serializedData,
       timeout: opts.timeout,
       responseType: opts.responseType,
       anonymous: Boolean(opts.anonymous),
     };
 
-    const promise = sendBridgeRpc({ type: 'gm.xhr', reqId, details: cleanDetails }).then((res) => {
+    const bodySpec = serializeRequestBody(opts.data);
+    const rpcPromise = bodySpec.sync
+      ? sendBridgeRpc({
+          type: 'gm.xhr',
+          reqId,
+          details: Object.assign({}, baseDetails, bodySpec.payload),
+        })
+      : bodySpec.promise.then((bodyPayload) => {
+          if (aborted) return null;
+          return sendBridgeRpc({
+            type: 'gm.xhr',
+            reqId,
+            details: Object.assign({}, baseDetails, bodyPayload),
+          });
+        });
+
+    const promise = rpcPromise.then((res) => {
       if (aborted) return;
       if (!res || !res.ok || !res.result) {
         const errPayload = {
@@ -931,6 +1104,7 @@ export function buildUserscriptRunner(params: {
     deleteValue: async (k) => GM_deleteValue(k),
     listValues: async () => GM_listValues(),
     addStyle: async (css) => GM_addStyle(css),
+    addElement: async (...args) => GM_addElement(...args),
     xmlHttpRequest: (details) => GM_xmlhttpRequest(details),
     openInTab: (url) => GM_openInTab(url),
     setClipboard: async (text) => GM_setClipboard(text),
@@ -985,26 +1159,30 @@ export function buildUserscriptRunner(params: {
           }
           xhrSeq += 1;
           const reqId = SCRIPT_ID + ':fetch:' + xhrSeq;
-          const bodyData =
-            typeof opts.body === 'string'
-              ? opts.body
-              : typeof URLSearchParams !== 'undefined' && opts.body instanceof URLSearchParams
-                ? opts.body.toString()
-                : undefined;
+          const bodySpec = serializeRequestBody(opts.body);
+          const baseFetchDetails = {
+            url: resolved.toString(),
+            method: opts.method || (input && input.method) || 'GET',
+            headers: reqHeaders,
+            timeout: 20000,
+            responseType: 'arraybuffer',
+            anonymous: opts.credentials === 'omit',
+          };
+          const fetchRpc = bodySpec.sync
+            ? sendBridgeRpc({
+                type: 'gm.xhr',
+                reqId,
+                details: Object.assign({}, baseFetchDetails, bodySpec.payload),
+              })
+            : bodySpec.promise.then((bodyPayload) =>
+                sendBridgeRpc({
+                  type: 'gm.xhr',
+                  reqId,
+                  details: Object.assign({}, baseFetchDetails, bodyPayload),
+                }),
+              );
 
-          return sendBridgeRpc({
-            type: 'gm.xhr',
-            reqId,
-            details: {
-              url: resolved.toString(),
-              method: opts.method || (input && input.method) || 'GET',
-              headers: reqHeaders,
-              data: bodyData,
-              timeout: 20000,
-              responseType: 'arraybuffer',
-              anonymous: opts.credentials === 'omit',
-            },
-          }).then((res) => {
+          return fetchRpc.then((res) => {
             if (!res || !res.ok || !res.result) {
               throw new TypeError((res && res.error) || 'Failed to fetch');
             }
@@ -1045,6 +1223,7 @@ export function buildUserscriptRunner(params: {
         execWindow: rawWindow,
         execSelf: rawWindow,
         execGlobalThis: rawGlobalThis,
+        requireScope: Object.create(null),
       };
     }
 
@@ -1054,6 +1233,7 @@ export function buildUserscriptRunner(params: {
     sandboxOwn.GM = GM;
     sandboxOwn.GM_info = GM_info;
     sandboxOwn.GM_addStyle = GM_addStyle;
+    sandboxOwn.GM_addElement = GM_addElement;
     sandboxOwn.GM_getValue = GM_getValue;
     sandboxOwn.GM_setValue = GM_setValue;
     sandboxOwn.GM_deleteValue = GM_deleteValue;
@@ -1067,6 +1247,46 @@ export function buildUserscriptRunner(params: {
     sandboxOwn.GM_unregisterMenuCommand = GM_unregisterMenuCommand;
     sandboxOwn.GM_notification = GM_notification;
     sandboxOwn.GM_log = GM_log;
+
+    const reservedScopeNames = new Set([
+      'window',
+      'self',
+      'globalThis',
+      'unsafeWindow',
+      'fetch',
+      'GM',
+      'GM_info',
+      'GM_addStyle',
+      'GM_addElement',
+      'GM_getValue',
+      'GM_setValue',
+      'GM_deleteValue',
+      'GM_listValues',
+      'GM_addValueChangeListener',
+      'GM_removeValueChangeListener',
+      'GM_xmlhttpRequest',
+      'GM_openInTab',
+      'GM_setClipboard',
+      'GM_registerMenuCommand',
+      'GM_unregisterMenuCommand',
+      'GM_notification',
+      'GM_log',
+      '__usRequireScope',
+    ]);
+    const requireScope = new Proxy(sandboxOwn, {
+      has(target, prop) {
+        if (prop === Symbol.unscopables || reservedScopeNames.has(prop)) return false;
+        return Object.prototype.hasOwnProperty.call(target, prop);
+      },
+      get(target, prop) {
+        if (prop === Symbol.unscopables) return undefined;
+        return target[prop];
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
 
     const boundFnCache = new WeakMap();
     const passthroughSetProps = new Set(['location', 'name', 'status', 'opener']);
@@ -1160,11 +1380,12 @@ export function buildUserscriptRunner(params: {
       execWindow: sandboxWindow,
       execSelf: sandboxWindow,
       execGlobalThis: sandboxGlobalThis,
+      requireScope,
     };
   }
 
   function runUserScriptBody() {
-    const { execWindow, execSelf, execGlobalThis } = createSandboxEnv();
+    const { execWindow, execSelf, execGlobalThis, requireScope } = createSandboxEnv();
     try {
       (function (
         window,
@@ -1175,6 +1396,7 @@ export function buildUserscriptRunner(params: {
         GM,
         GM_info,
         GM_addStyle,
+        GM_addElement,
         GM_getValue,
         GM_setValue,
         GM_deleteValue,
@@ -1188,8 +1410,9 @@ export function buildUserscriptRunner(params: {
         GM_unregisterMenuCommand,
         GM_notification,
         GM_log,
+        __usRequireScope,
       ) {
-${sourceText}
+${combinedSourceBody}
       }).call(
         execWindow,
         execWindow,
@@ -1200,6 +1423,7 @@ ${sourceText}
         GM,
         GM_info,
         GM_addStyle,
+        GM_addElement,
         GM_getValue,
         GM_setValue,
         GM_deleteValue,
@@ -1213,6 +1437,7 @@ ${sourceText}
         GM_unregisterMenuCommand,
         GM_notification,
         GM_log,
+        requireScope,
       );
     } catch (err) {
       console.error('[ExperimentalUserscript:' + SCRIPT_META.name + '] Runtime error:', err);
