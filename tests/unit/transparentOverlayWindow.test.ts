@@ -20,6 +20,7 @@ const {
     private destroyed = false
     send = vi.fn()
     sendInputEvent = vi.fn()
+    setBackgroundThrottling = vi.fn()
     isDestroyed = (): boolean => this.destroyed
     destroyMock(): void {
       this.destroyed = true
@@ -31,11 +32,16 @@ const {
     readonly webContents = new MockWC()
     private destroyed = false
     private visible = false
+    private alwaysOnTop = false
     private bounds = { x: 0, y: 0, width: 0, height: 0 }
 
     setIgnoreMouseEvents = vi.fn()
     setMenuBarVisibility = vi.fn()
-    setAlwaysOnTop = vi.fn()
+    setAlwaysOnTop = vi.fn((flag: boolean) => {
+      this.alwaysOnTop = flag
+    })
+    isAlwaysOnTop = vi.fn(() => this.alwaysOnTop)
+    moveTop = vi.fn()
     setVisibleOnAllWorkspaces = vi.fn()
     loadURL = vi.fn(async () => {})
     loadFile = vi.fn(async () => {})
@@ -120,6 +126,7 @@ vi.mock('electron', () => ({
 
 import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
 import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import { GestureOverlay } from '../../src/main/gestureOverlay'
 import {
   CURSOR_POLL_INTERVAL_MS,
   CursorPollRegistry,
@@ -894,6 +901,115 @@ describe('darwin cursor forwarding', () => {
       })
     } finally {
       overlay.dispose()
+    }
+  })
+})
+
+describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
+  it('recreates overlay on render-process-gone, preserves bounds, and delivers pending frames', () => {
+    const events: Array<{ category: string; event: string }> = []
+    const sink = Object.assign(
+      (entry: { category: string; event: string }) => {
+        events.push(entry)
+      },
+      { isEnabled: () => true },
+    )
+    const overlay = new GestureOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      diagnosticsSink: sink,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      const firstWin = createdWindows[1]
+      expect(firstWin.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false)
+      firstWin.webContents.emit('did-finish-load')
+
+      const bounds = { x: 10, y: 40, width: 420, height: 600 }
+      const frame = {
+        visible: true,
+        points: [
+          { x: 20, y: 20 },
+          { x: 120, y: 20 },
+        ],
+        pattern: 'R',
+        arrowsText: '→',
+        actionLabel: '前进',
+        matched: true,
+        trailColor: '#38bdf8',
+        trailWidth: 3,
+        showTrail: true,
+        showHint: true,
+      }
+
+      // First show raises overlay without stealing focus and records one show event
+      overlay.showFrame(bounds, frame)
+      expect(firstWin.moveTop).toHaveBeenCalledTimes(1)
+      expect(events.some((e) => e.event === 'gesture-overlay-show')).toBe(true)
+
+      // Renderer crash triggers automatic recreation with preserved bounds
+      firstWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      expect(createdWindows).toHaveLength(3)
+      const recoveredWin = createdWindows[2]
+      expect(recoveredWin.setBounds).toHaveBeenCalledWith(bounds)
+      expect(events.some((e) => e.event === 'overlay-render-process-gone')).toBe(true)
+
+      // Frame sent before recovered window finishes loading is queued and delivered on did-finish-load
+      overlay.showFrame(bounds, frame)
+      expect(recoveredWin.webContents.send).not.toHaveBeenCalled()
+      recoveredWin.webContents.emit('did-finish-load')
+      expect(recoveredWin.webContents.send).toHaveBeenCalledWith('gesture:overlayFrame', frame)
+
+      // Recreate attempts are bounded by MAX_RECREATE_ATTEMPTS (2)
+      recoveredWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      expect(createdWindows).toHaveLength(4)
+      const thirdWin = createdWindows[3]
+      thirdWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      expect(createdWindows).toHaveLength(4)
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('retries did-fail-load and syncs parent alwaysOnTop on showInactive', () => {
+    vi.useFakeTimers()
+    const sink = Object.assign(vi.fn(), { isEnabled: () => true })
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gestureOverlayPreload.js',
+      htmlFile: 'gestureOverlay.html',
+      forwardMouseEvents: false,
+      raiseOnShow: true,
+      diagnosticsSink: sink,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    ;(parent as unknown as InstanceType<typeof MockOverlayBrowserWindow>).setAlwaysOnTop(true)
+
+    try {
+      host.init(parent)
+      const win = createdWindows[1]
+      expect(win.isAlwaysOnTop()).toBe(true)
+
+      // Transient load failure schedules reload retry
+      win.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'file:///gestureOverlay.html', true)
+      expect(host.isReady()).toBe(false)
+      vi.advanceTimersByTime(250)
+      expect(win.loadFile).toHaveBeenCalledTimes(2)
+
+      win.webContents.emit('did-finish-load')
+      expect(host.isReady()).toBe(true)
+
+      // Parent alwaysOnTop change propagates when showing
+      ;(parent as unknown as InstanceType<typeof MockOverlayBrowserWindow>).setAlwaysOnTop(false)
+      host.showInactive()
+      expect(win.isAlwaysOnTop()).toBe(false)
+      expect(win.moveTop).toHaveBeenCalledTimes(1)
+    } finally {
+      host.dispose()
+      vi.useRealTimers()
     }
   })
 })

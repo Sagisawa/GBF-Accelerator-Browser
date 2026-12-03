@@ -480,7 +480,8 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     }
   }
 
-  function onWindowBlur(): void {
+  function onWindowBlur(event: FocusEvent): void {
+    if (event.target !== window) return
     if (!tracking) return
     cleanupDragListeners()
     ipcRenderer.send(GESTURE_POINTER_CHANNEL, 'cancel')

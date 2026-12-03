@@ -21,6 +21,7 @@ import {
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
+import type { DiagnosticsSink } from './diagnostics'
 import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
@@ -61,6 +62,7 @@ export class GestureManager {
   private readonly getLanguage: () => AppLanguage
   private readonly platform: NodeJS.Platform
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
+  private readonly diagnosticsSink?: DiagnosticsSink
   private config: GestureConfig
 
   constructor(options: {
@@ -72,6 +74,7 @@ export class GestureManager {
     persistDebounceMs?: number
     platform?: NodeJS.Platform
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
+    diagnosticsSink?: DiagnosticsSink
   }) {
     this.configPath = path.join(options.userDataDir, 'gestures.json')
     this.writer = new AtomicJsonWriter<GestureConfig>(this.configPath, {
@@ -81,6 +84,7 @@ export class GestureManager {
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.platform = options.platform ?? process.platform
     this.onCorruptStorage = options.onCorruptStorage
+    this.diagnosticsSink = options.diagnosticsSink
     this.config = this.loadConfig()
     if (options.overlay && options.handlers) {
       this.registerRuntime('default', options.overlay, options.handlers)
@@ -317,6 +321,21 @@ export class GestureManager {
     }
 
     const meta = resolveGestureAction(this.config.bindings, res.pattern)
+    if (this.diagnosticsSink?.isEnabled()) {
+      this.diagnosticsSink({
+        category: 'app',
+        event: 'gesture-finish',
+        data: {
+          runtimeId: ctx.runtimeId,
+          pattern: res.pattern,
+          action: meta?.id ?? null,
+          showTrail: this.config.showTrail,
+          showHint: this.config.showHint,
+          overlayReady: typeof ctx.overlay.isReady === 'function' ? ctx.overlay.isReady() : null,
+          overlayVisible: typeof ctx.overlay.isVisible === 'function' ? ctx.overlay.isVisible() : null,
+        },
+      })
+    }
     if (meta) {
       this.executeAction(ctx, meta.id, meta.url)
     }
@@ -328,7 +347,19 @@ export class GestureManager {
     screenPoints: readonly GesturePoint[],
   ): void {
     const bounds = ctx.activeBounds ?? ctx.handlers.getOverlayBounds()
-    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+      if (this.diagnosticsSink?.isEnabled()) {
+        this.diagnosticsSink({
+          category: 'viewport',
+          event: 'gesture-bounds-invalid',
+          data: {
+            runtimeId: ctx.runtimeId,
+            bounds: bounds ?? null,
+          },
+        })
+      }
+      return
+    }
     ctx.activeBounds = bounds
 
     if (!this.config.showTrail && !this.config.showHint) {

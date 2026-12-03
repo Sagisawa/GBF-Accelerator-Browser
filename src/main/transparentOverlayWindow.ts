@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { BaseWindow, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import type { DiagnosticsSink } from './diagnostics'
 import {
   isMacPrimaryMouseButtonPressed,
   registerMacMouseMoveListener,
@@ -92,9 +93,13 @@ export interface TransparentOverlayWindowOptions {
   preloadFile: string
   htmlFile: string
   forwardMouseEvents?: boolean
+  backgroundThrottling?: boolean
+  raiseOnShow?: boolean
   alwaysOnTop?: boolean
   alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
   visibleOnAllWorkspaces?: boolean
+  diagnosticsSink?: DiagnosticsSink
+  diagnosticsLabel?: string
   shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
   onInteractiveChanged?: (interactive: boolean) => void
   onStaleInteractionEnd?: () => void
@@ -102,15 +107,23 @@ export interface TransparentOverlayWindowOptions {
   onClosed?: () => void
 }
 
+const MAX_LOAD_RETRIES = 2
+const MAX_RECREATE_ATTEMPTS = 2
+const LOAD_RETRY_DELAY_MS = 250
+
 export class TransparentOverlayWindow {
   private readonly preloadDir: string
   private readonly rendererDir: string
   private readonly preloadFile: string
   private readonly htmlFile: string
   private readonly forwardMouseEvents: boolean
+  private readonly backgroundThrottling: boolean
+  private readonly raiseOnShow: boolean
   private readonly alwaysOnTop: boolean
   private readonly alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
   private readonly visibleOnAllWorkspaces: boolean
+  private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly diagnosticsLabel: string
   private readonly shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
   private readonly onInteractiveChanged?: (interactive: boolean) => void
   private readonly onStaleInteractionEnd?: () => void
@@ -120,6 +133,12 @@ export class TransparentOverlayWindow {
   private overlayWindow: BrowserWindow | null = null
   private parentWindow: BaseWindow | null = null
   private ready = false
+  private loadFailed = false
+  private rendererGone = false
+  private disposed = false
+  private loadRetryCount = 0
+  private recreateCount = 0
+  private loadRetryTimer: NodeJS.Timeout | null = null
   private lastBounds: Rectangle | null = null
   private interactive = false
   private interactionActive = false
@@ -134,9 +153,13 @@ export class TransparentOverlayWindow {
     this.preloadFile = options.preloadFile
     this.htmlFile = options.htmlFile
     this.forwardMouseEvents = options.forwardMouseEvents ?? true
+    this.backgroundThrottling = options.backgroundThrottling ?? true
+    this.raiseOnShow = options.raiseOnShow ?? false
     this.alwaysOnTop = options.alwaysOnTop ?? false
     this.alwaysOnTopLevel = options.alwaysOnTopLevel
     this.visibleOnAllWorkspaces = options.visibleOnAllWorkspaces ?? false
+    this.diagnosticsSink = options.diagnosticsSink
+    this.diagnosticsLabel = options.diagnosticsLabel ?? options.htmlFile
     this.shouldBeInteractiveAt = options.shouldBeInteractiveAt
     this.onInteractiveChanged = options.onInteractiveChanged
     this.onStaleInteractionEnd = options.onStaleInteractionEnd
@@ -148,6 +171,11 @@ export class TransparentOverlayWindow {
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       return
     }
+    this.disposed = false
+    this.clearLoadRetryTimer()
+    this.loadFailed = false
+    this.rendererGone = false
+    this.loadRetryCount = 0
 
     const overlay = new BrowserWindow({
       ...(parent ? { parent } : {}),
@@ -170,11 +198,17 @@ export class TransparentOverlayWindow {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        ...(this.backgroundThrottling ? {} : { backgroundThrottling: false }),
       },
     })
 
     if (this.alwaysOnTop) {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
+    } else if (parent && !parent.isDestroyed() && typeof parent.isAlwaysOnTop === 'function' && parent.isAlwaysOnTop()) {
+      overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
+    }
+    if (!this.backgroundThrottling && typeof overlay.webContents.setBackgroundThrottling === 'function') {
+      overlay.webContents.setBackgroundThrottling(false)
     }
     if (this.visibleOnAllWorkspaces && process.platform === 'darwin' && typeof overlay.setVisibleOnAllWorkspaces === 'function') {
       // Plain all-Spaces visibility only. Never pass `visibleOnFullScreen`: macOS Electron
@@ -188,24 +222,103 @@ export class TransparentOverlayWindow {
     overlay.setMenuBarVisibility(false)
     setMacWindowExcludedFromWindowsMenu(overlay, true)
 
-    overlay.webContents.once('did-finish-load', () => {
+    overlay.webContents.on('did-finish-load', () => {
+      if (this.overlayWindow !== overlay || this.disposed) return
       this.ready = true
+      this.loadFailed = false
+      this.rendererGone = false
+      this.loadRetryCount = 0
+      if (this.diagnosticsSink?.isEnabled()) {
+        this.diagnosticsSink({
+          category: 'app',
+          event: 'overlay-ready',
+          data: { overlay: this.diagnosticsLabel },
+        })
+      }
       this.onReady?.()
     })
 
+    overlay.webContents.on(
+      'did-fail-load',
+      (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3 || this.overlayWindow !== overlay || this.disposed) {
+          return
+        }
+        this.ready = false
+        this.loadFailed = true
+        if (this.diagnosticsSink?.isEnabled()) {
+          this.diagnosticsSink({
+            category: 'error',
+            event: 'overlay-did-fail-load',
+            data: {
+              overlay: this.diagnosticsLabel,
+              errorCode,
+              errorDescription,
+              retryCount: this.loadRetryCount,
+            },
+          })
+        }
+        if (this.loadRetryCount < MAX_LOAD_RETRIES) {
+          this.loadRetryCount += 1
+          this.clearLoadRetryTimer()
+          this.loadRetryTimer = setTimeout(() => {
+            this.loadRetryTimer = null
+            if (this.disposed || this.overlayWindow !== overlay || overlay.isDestroyed()) return
+            this.loadContent(overlay)
+          }, LOAD_RETRY_DELAY_MS)
+          this.loadRetryTimer.unref?.()
+        }
+      },
+    )
+
+    overlay.webContents.on('render-process-gone', (_event, details) => {
+      if (this.overlayWindow !== overlay || this.disposed) return
+      this.ready = false
+      this.rendererGone = true
+      if (this.diagnosticsSink?.isEnabled()) {
+        this.diagnosticsSink({
+          category: 'error',
+          event: 'overlay-render-process-gone',
+          data: {
+            overlay: this.diagnosticsLabel,
+            reason: details.reason,
+            exitCode: details.exitCode,
+            recreateCount: this.recreateCount,
+          },
+        })
+      }
+      this.tryRecreateOverlay()
+    })
+
     overlay.on('closed', () => {
+      if (this.overlayWindow !== overlay) return
+      this.clearLoadRetryTimer()
       this.stopCursorTracking()
       this.cursorWasInside = false
       this.lastForwardedLocal = null
       this.overlayWindow = null
       this.parentWindow = null
       this.ready = false
+      this.loadFailed = false
+      this.rendererGone = false
       this.lastBounds = null
       this.interactive = false
       this.interactionActive = false
       this.onClosed?.()
     })
 
+    this.parentWindow = parent ?? null
+    this.overlayWindow = overlay
+    this.loadContent(overlay)
+    if (process.platform === 'darwin' && this.forwardMouseEvents) {
+      if (parent && !parent.isDestroyed()) {
+        setMacWindowAcceptsMouseMoved(parent, true)
+      }
+      setMacWindowAcceptsMouseMoved(overlay, true)
+    }
+  }
+
+  private loadContent(overlay: BrowserWindow): void {
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
       const overlayUrl = new URL(this.htmlFile, rendererUrl).toString()
@@ -213,14 +326,58 @@ export class TransparentOverlayWindow {
     } else {
       void overlay.loadFile(path.join(this.rendererDir, this.htmlFile))
     }
+  }
 
-    this.parentWindow = parent ?? null
-    this.overlayWindow = overlay
-    if (process.platform === 'darwin' && this.forwardMouseEvents) {
-      if (parent && !parent.isDestroyed()) {
-        setMacWindowAcceptsMouseMoved(parent, true)
-      }
-      setMacWindowAcceptsMouseMoved(overlay, true)
+  private clearLoadRetryTimer(): void {
+    if (this.loadRetryTimer) {
+      clearTimeout(this.loadRetryTimer)
+      this.loadRetryTimer = null
+    }
+  }
+
+  private tryRecreateOverlay(): boolean {
+    if (this.disposed || this.recreateCount >= MAX_RECREATE_ATTEMPTS) {
+      return false
+    }
+    const parent = this.parentWindow
+    if (parent && parent.isDestroyed()) {
+      return false
+    }
+    const savedBounds = this.lastBounds ? { ...this.lastBounds } : null
+    const prev = this.overlayWindow
+    this.recreateCount += 1
+    this.clearLoadRetryTimer()
+    this.stopCursorTracking()
+    this.overlayWindow = null
+    this.ready = false
+    this.loadFailed = false
+    this.rendererGone = false
+    this.lastBounds = null
+    if (prev && !prev.isDestroyed()) {
+      prev.destroy()
+    }
+    this.init(parent ?? undefined)
+    if (savedBounds) {
+      this.setBoundsIfChanged(savedBounds)
+    }
+    return this.isAlive()
+  }
+
+  recoverIfNeeded(): void {
+    if (this.disposed) return
+    if (this.rendererGone) {
+      this.tryRecreateOverlay()
+      return
+    }
+    if (
+      this.loadFailed &&
+      !this.loadRetryTimer &&
+      this.overlayWindow &&
+      !this.overlayWindow.isDestroyed() &&
+      !this.overlayWindow.webContents.isDestroyed()
+    ) {
+      this.loadFailed = false
+      this.loadContent(this.overlayWindow)
     }
   }
 
@@ -332,8 +489,24 @@ export class TransparentOverlayWindow {
 
   showInactive(): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (!this.overlayWindow.isVisible()) {
+    if (
+      !this.alwaysOnTop &&
+      this.parentWindow &&
+      !this.parentWindow.isDestroyed() &&
+      typeof this.parentWindow.isAlwaysOnTop === 'function' &&
+      typeof this.overlayWindow.isAlwaysOnTop === 'function'
+    ) {
+      const parentOnTop = this.parentWindow.isAlwaysOnTop()
+      if (parentOnTop !== this.overlayWindow.isAlwaysOnTop()) {
+        this.overlayWindow.setAlwaysOnTop(parentOnTop, this.alwaysOnTopLevel ?? 'floating')
+      }
+    }
+    const wasVisible = this.overlayWindow.isVisible()
+    if (!wasVisible) {
       this.overlayWindow.showInactive()
+      if (this.raiseOnShow && typeof this.overlayWindow.moveTop === 'function') {
+        this.overlayWindow.moveTop()
+      }
     }
     this.startCursorTracking()
   }
@@ -356,6 +529,8 @@ export class TransparentOverlayWindow {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.clearLoadRetryTimer()
     this.stopCursorTracking()
     this.cursorWasInside = false
     this.lastForwardedLocal = null
@@ -366,6 +541,9 @@ export class TransparentOverlayWindow {
     this.overlayWindow = null
     this.parentWindow = null
     this.ready = false
+    this.loadFailed = false
+    this.rendererGone = false
+    this.recreateCount = 0
     this.lastBounds = null
     this.interactive = false
   }

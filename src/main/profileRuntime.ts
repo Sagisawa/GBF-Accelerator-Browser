@@ -304,6 +304,8 @@ export class ProfileRuntime {
     this.gestureOverlay = new GestureOverlay({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
+      diagnosticsSink: options.diagnosticsSink,
+      diagnosticsLabel: `gesture-overlay:${this.profileId}`,
     })
     this.topToastOverlay =
       process.platform !== 'darwin'

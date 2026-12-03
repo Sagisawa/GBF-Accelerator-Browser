@@ -836,6 +836,7 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     getLanguage,
     onCorruptStorage: reportCorruptStorage,
+    diagnosticsSink: diagnostics.getSink(),
   })
 
   managedProxyManager = new ManagedProxyManager({

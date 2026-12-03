@@ -66,16 +66,20 @@ function drawSmoothTrail(
   ctx.restore()
 }
 
+let lastVisibleFrame: GestureOverlayFrame | null = null
+
 function renderFrame(frame: GestureOverlayFrame): void {
   if (!root || !hud || !arrowsEl || !labelEl) return
 
   if (!frame.visible) {
+    lastVisibleFrame = null
     root.classList.remove('fading')
     hud.style.display = 'none'
     syncCanvasSize()
     return
   }
 
+  lastVisibleFrame = frame
   root.classList.toggle('fading', Boolean(frame.fading))
 
   const ctx = syncCanvasSize()
@@ -96,5 +100,11 @@ function renderFrame(frame: GestureOverlayFrame): void {
     hud.style.display = 'none'
   }
 }
+
+window.addEventListener('resize', () => {
+  if (lastVisibleFrame) {
+    renderFrame(lastVisibleFrame)
+  }
+})
 
 window.gestureOverlay?.onFrame(renderFrame)

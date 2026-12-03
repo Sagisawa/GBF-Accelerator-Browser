@@ -1,20 +1,36 @@
 import type { BaseWindow, Rectangle } from 'electron'
 import type { GestureOverlayFrame } from '@shared/gestures'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { DiagnosticsSink } from './diagnostics'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 export class GestureOverlay {
   private readonly host: TransparentOverlayWindow
+  private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly diagnosticsLabel: string
+  private parentWindow: BaseWindow | null = null
   private fadeTimer: NodeJS.Timeout | null = null
   private pendingFrame: GestureOverlayFrame | null = null
+  private disposed = false
 
-  constructor(options: { preloadDir: string; rendererDir: string }) {
+  constructor(options: {
+    preloadDir: string
+    rendererDir: string
+    diagnosticsSink?: DiagnosticsSink
+    diagnosticsLabel?: string
+  }) {
+    this.diagnosticsSink = options.diagnosticsSink
+    this.diagnosticsLabel = options.diagnosticsLabel ?? 'gesture-overlay'
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       preloadFile: 'gestureOverlayPreload.js',
       htmlFile: 'gestureOverlay.html',
       forwardMouseEvents: false,
+      backgroundThrottling: false,
+      raiseOnShow: true,
+      diagnosticsSink: options.diagnosticsSink,
+      diagnosticsLabel: this.diagnosticsLabel,
       onReady: () => {
         if (this.pendingFrame) {
           const frame = this.pendingFrame
@@ -30,17 +46,49 @@ export class GestureOverlay {
   }
 
   init(parent: BaseWindow): void {
+    this.disposed = false
+    this.parentWindow = parent
     this.host.init(parent)
   }
 
+  isReady(): boolean {
+    return this.host.isReady()
+  }
+
+  isVisible(): boolean {
+    return this.host.isVisible()
+  }
+
   showFrame(bounds: Rectangle, frame: GestureOverlayFrame): void {
-    if (!this.host.isAlive()) return
+    if (this.disposed) return
+    if (!this.host.isAlive()) {
+      if (this.parentWindow && !this.parentWindow.isDestroyed()) {
+        this.host.init(this.parentWindow)
+      }
+      if (!this.host.isAlive()) return
+    }
+    this.host.recoverIfNeeded()
     if (bounds.width <= 0 || bounds.height <= 0) return
 
+    const wasVisible = this.host.isVisible()
     this.clearFadeTimer()
     this.host.setBoundsIfChanged(bounds)
     this.host.showInactive()
     this.sendFrame(frame)
+    if (!wasVisible && this.diagnosticsSink?.isEnabled()) {
+      this.diagnosticsSink({
+        category: 'app',
+        event: 'gesture-overlay-show',
+        data: {
+          overlay: this.diagnosticsLabel,
+          ready: this.host.isReady(),
+          visible: this.host.isVisible(),
+          bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+          showTrail: frame.showTrail,
+          showHint: frame.showHint,
+        },
+      })
+    }
   }
 
   fadeOut(lastFrame: GestureOverlayFrame): void {
@@ -75,8 +123,10 @@ export class GestureOverlay {
   }
 
   dispose(): void {
+    this.disposed = true
     this.clearFadeTimer()
     this.host.dispose()
+    this.parentWindow = null
     this.pendingFrame = null
   }
 
