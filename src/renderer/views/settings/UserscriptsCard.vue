@@ -19,8 +19,9 @@ const userscriptBusy = ref(false)
 const userscriptUrlBusy = ref(false)
 const userscriptUrlInput = ref('')
 const userscriptFeedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
-const userscriptsLocked = computed(() => !store.userscriptStatus.masterEnabled)
-const userscriptControlsDisabled = computed(() => userscriptsLocked.value || userscriptBusy.value)
+const userscriptControlsDisabled = computed(
+  () => !store.userscriptStatus.masterEnabled || userscriptBusy.value,
+)
 const COMMUNITY_EXAMPLE_SCRIPT_URL = 'https://blhx.danmu9.com/blhxfy/extension.user.js'
 
 function fillCommunityExampleUrl(): void {
@@ -252,9 +253,8 @@ function formatUserscriptWarning(code: string): string {
     </UiInsetPanel>
 
     <div
-      class="flex flex-col gap-3 transition-all duration-150"
-      :class="userscriptsLocked ? 'opacity-45 grayscale pointer-events-none select-none' : ''"
-      :aria-disabled="userscriptsLocked ? 'true' : undefined"
+      v-if="store.userscriptStatus.masterEnabled"
+      class="flex flex-col gap-3 animate-fade-soft"
     >
       <div class="flex flex-col gap-2">
         <div class="flex items-center gap-1.5">
