@@ -1938,6 +1938,92 @@ describe('WindowManager stable game width anti-reload guard', () => {
 
     wm.dispose()
   })
+
+  it('starts onboarding in a spacious 760px window, hides detached tool panel until onboarding completes, and restores game width afterward', async () => {
+    const dir = makeTempDir('onboarding-detached-')
+    const appSettingsStub = {
+      getSettings: () => ({
+        onboardingCompleted: false,
+        gameEntry: 'web' as const,
+        homePage: { mode: 'entry' as const, customUrl: '' },
+        theme: 'light' as const,
+        language: 'zh' as const,
+        keepRunningInBackground: true,
+        overlayPersistentWhenUnfocused: true,
+        toolPanelAttachment: 'detached' as const,
+      }),
+    }
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      appSettingsManager: appSettingsStub as never,
+    })
+    expect(wm.isOnboardingActive()).toBe(true)
+
+    const delegate = {
+      getWindow: vi.fn(() => null),
+      getWebContents: vi.fn(() => null),
+      getTarouSidePanelWebContents: vi.fn(() => null),
+      getSidePanelInfo: vi.fn(() => ({ mounted: false, url: null })),
+      show: vi.fn(),
+      hide: vi.fn(),
+      setPanelWidth: vi.fn(),
+      setActiveTabState: vi.fn(),
+      mountTarouSidePanel: vi.fn(),
+      unmountTarouSidePanel: vi.fn(),
+      setTarouSoundEnabled: vi.fn(),
+      syncGameMuted: vi.fn(),
+      playAudioInSidePanel: vi.fn(),
+      setKeepRunningInBackground: vi.fn(),
+      syncAlwaysOnTop: vi.fn(),
+      setTheme: vi.fn(),
+      setLanguage: vi.fn(),
+      setProfile: vi.fn(),
+      setGameEntry: vi.fn(),
+    }
+    wm.setToolPanelDelegate(delegate)
+
+    const { mainWindow } = wm.createWindows()
+    const win = mainWindow as unknown as {
+      bounds: { x: number; y: number; width: number; height: number }
+    }
+    expect(win.bounds.width).toBe(760)
+    expect(delegate.show).not.toHaveBeenCalled()
+
+    // Even if game metrics report 480px while onboarding is active, keep 760px until finished
+    wm.updateGameMetrics({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+      leftOffsetPx: 0,
+      hasMobageBar: false,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    })
+    expect(win.bounds.width).toBe(760)
+
+    // Completing onboarding shrinks back to the 480px game column and reveals detached panel
+    wm.setOnboardingActive(false)
+    expect(win.bounds.width).toBe(480)
+    expect(delegate.show).toHaveBeenCalledWith({ focus: false })
+
+    // Re-opening onboarding hides detached panel and widens back to 760px
+    delegate.hide.mockClear()
+    wm.setOnboardingActive(true)
+    expect(delegate.hide).toHaveBeenCalledTimes(1)
+    expect(win.bounds.width).toBe(760)
+
+    // Factory reset layout preferences while onboarding is active must not re-open detached panel
+    delegate.show.mockClear()
+    await wm.resetLayoutPreferences({ clearWindowBounds: true })
+    expect(delegate.show).not.toHaveBeenCalled()
+    expect(delegate.hide).toHaveBeenCalled()
+
+    wm.dispose()
+  })
 })
 
 describe('WindowManager toast notifications for immersive mode and URL copy', () => {

@@ -62,6 +62,7 @@ export interface WindowFitInput {
   gbfSubmenuVisible: boolean
   webZoomFactor?: number
   allowShrink?: boolean
+  onboardingActive?: boolean
   metrics: GamePageMetrics
 }
 
@@ -296,6 +297,22 @@ export function computeDesiredClipWidth(
 export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
   const m = applyWebZoomToMetrics(input.metrics, input.webZoomFactor ?? 1)
   const desiredClipWidth = computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
+
+  if (input.onboardingActive) {
+    const minOnboardingWidth = Math.min(input.maxContentWidth, LOGIN_FALLBACK_CENTER_WIDTH)
+    const targetContentWidth = Math.min(
+      input.maxContentWidth,
+      Math.max(minOnboardingWidth, input.currentContentWidth),
+    )
+    return {
+      shouldResizeWidth:
+        input.currentContentWidth < minOnboardingWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX,
+      targetContentWidth,
+      minContentWidth: Math.min(input.maxContentWidth, 420),
+      maxRightPanelWidth: input.maxRightWidth,
+      effectiveRightWidth: input.rightCollapsed ? 0 : input.rightWidth,
+    }
+  }
 
   if (!m.hasGameColumn || m.hasModalOverlay) {
     // Allow spacious login/modal views while still preserving full right-pane width when toggled

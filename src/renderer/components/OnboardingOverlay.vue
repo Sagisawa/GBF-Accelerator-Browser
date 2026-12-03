@@ -296,18 +296,18 @@ async function skipOnboardingOnly(): Promise<void> {
 
 <template>
   <div
-    class="fixed inset-x-0 bottom-0 top-[34px] z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-4"
+    class="fixed inset-x-0 bottom-0 top-[34px] z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-2.5 sm:p-4"
   >
     <div
-      class="w-full max-w-[600px] max-h-[calc(100vh-32px)] overflow-y-auto liquid-glass rounded-[20px] p-5 flex flex-col gap-4 text-[12.5px] text-label-primary animate-modal-in"
+      class="w-full max-w-[600px] max-h-full overflow-y-auto liquid-glass rounded-[20px] p-3.5 sm:p-5 flex flex-col gap-4 text-[12.5px] text-label-primary animate-modal-in"
     >
       <!-- Brand Header -->
-      <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1 basis-[260px]">
           <BrandLogo
             class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)] dark:drop-shadow-[0_4px_12px_rgba(56,189,248,0.4)]"
           />
-          <div>
+          <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <h1 class="text-[17px] font-bold text-label-primary tracking-tight">
                 {{ t('onboarding.title') }}

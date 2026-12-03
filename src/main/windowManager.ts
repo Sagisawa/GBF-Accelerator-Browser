@@ -48,6 +48,7 @@ import {
   clampWindowBoundsToWorkArea,
   computeDefaultWindowHeight,
   computeGameViewportLayout,
+  LOGIN_FALLBACK_CENTER_WIDTH,
 } from './gameViewport'
 import { MacViewClipper } from './macClipHelper'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
@@ -248,6 +249,7 @@ export class WindowManager {
         stableGbfGameWidth: this.gameViewCtrl.getStableGbfGameWidth(),
         metrics: this.gameViewCtrl.getGameMetrics(),
         isDragging: this.isDragging,
+        onboardingActive: this.onboardingActive,
       }
     },
     isClosingOrDisposed: () => this.isClosing || this.isDisposed,
@@ -885,17 +887,31 @@ export class WindowManager {
     this.toolPanelDelegate?.syncAlwaysOnTop(this.alwaysOnTop)
   }
 
+  isOnboardingActive(): boolean {
+    return this.onboardingActive
+  }
+
   setOnboardingActive(active: boolean): void {
     const next = Boolean(active)
     if (this.onboardingActive === next) return
     this.onboardingActive = next
     if (next) {
       this.onGestureCancel?.()
-    }
-    this.syncCenterSlotVisibility()
-    if (!next) {
+      if (this.toolPanelAttachment !== 'inline') {
+        this.toolPanelDelegate?.hide()
+      }
+      this.syncCenterSlotVisibility()
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+    } else {
+      this.syncCenterSlotVisibility()
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+        allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+      })
       this.syncInlineTarouSidePanel()
       this.updateViewBounds()
+      if (this.toolPanelAttachment !== 'inline' && !this.rightCollapsed) {
+        this.toolPanelDelegate?.show({ focus: false })
+      }
     }
     this.onOverlayBoundsChanged?.()
   }
@@ -1135,7 +1151,11 @@ export class WindowManager {
       this.toolPanelAttachment === 'inline' && !this.rightCollapsed
         ? this.rightWidth + SPLITTER_WIDTH
         : 0
-    const initialContentWidth = LEFT_SIDEBAR_WIDTH + DEFAULT_GAME_COLUMN_ESTIMATE + inlineRight
+    const estimatedWidth = LEFT_SIDEBAR_WIDTH + DEFAULT_GAME_COLUMN_ESTIMATE + inlineRight
+    const primaryWorkAreaWidth = screen.getPrimaryDisplay().workArea.width
+    const initialContentWidth = this.onboardingActive
+      ? Math.min(primaryWorkAreaWidth, Math.max(LOGIN_FALLBACK_CENTER_WIDTH, estimatedWidth))
+      : estimatedWidth
 
     const savedBounds = this.boundsCtrl.getPersistedWindowBounds()
     const restoredBounds = savedBounds
@@ -1304,6 +1324,10 @@ export class WindowManager {
       })
     }
 
+    if (this.onboardingActive && restoredBounds && !savedBounds?.isMaximized) {
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+    }
+
     this.syncCenterSlotVisibility()
     this.emitLayoutState()
     return { mainWindow, gameView }
@@ -1409,7 +1433,7 @@ export class WindowManager {
       }
       this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.tarouManageOpen)
       this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
-      if (!this.rightCollapsed) {
+      if (!this.onboardingActive && !this.rightCollapsed) {
         this.toolPanelDelegate?.show({ focus: true })
       }
       this.updateViewBounds()
@@ -1746,7 +1770,7 @@ export class WindowManager {
     } else {
       this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.tarouManageOpen)
       this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
-      if (this.rightCollapsed) {
+      if (this.rightCollapsed || this.onboardingActive) {
         this.toolPanelDelegate?.hide()
       } else {
         this.toolPanelDelegate?.show({ focus: false })

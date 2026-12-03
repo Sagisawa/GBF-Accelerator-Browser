@@ -52,6 +52,7 @@ export interface BoundsControllerHost {
     stableGbfGameWidth: number
     metrics: GamePageMetrics
     isDragging: boolean
+    onboardingActive?: boolean
   }
   isClosingOrDisposed(): boolean
   onRightWidthDragged(nextWidth: number): void
@@ -666,6 +667,7 @@ export class WindowBoundsController {
       gbfSubmenuVisible: inputs.gbfSubmenuVisible,
       webZoomFactor: inputs.gameZoomFactor,
       allowShrink,
+      onboardingActive: inputs.onboardingActive,
       metrics: inputs.metrics,
     })
 

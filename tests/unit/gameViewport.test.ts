@@ -767,3 +767,41 @@ describe('scrollX sanitization', () => {
     expect(sanitizeGamePageMetrics({ hasGameColumn: true, scrollX: 99999 }).scrollX).toBe(5000)
   })
 })
+
+describe('computeWindowFitPlan onboarding width', () => {
+  it('expands narrow windows to login fallback width while onboarding is active without shrinking wide ones', () => {
+    const narrowOnboarding = computeWindowFitPlan({
+      currentContentWidth: 480,
+      maxContentWidth: 1900,
+      leftSidebarWidth: 0,
+      rightWidth: 0,
+      minRightWidth: 0,
+      maxRightWidth: 0,
+      rightCollapsed: true,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      onboardingActive: true,
+      metrics: BASE_METRICS,
+    })
+    expect(narrowOnboarding.shouldResizeWidth).toBe(true)
+    expect(narrowOnboarding.targetContentWidth).toBe(760)
+
+    const alreadySpacious = computeWindowFitPlan({
+      currentContentWidth: 880,
+      maxContentWidth: 1900,
+      leftSidebarWidth: 0,
+      rightWidth: 400,
+      minRightWidth: 300,
+      maxRightWidth: 960,
+      rightCollapsed: false,
+      splitterWidth: 0,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      onboardingActive: true,
+      metrics: BASE_METRICS,
+    })
+    expect(alreadySpacious.shouldResizeWidth).toBe(false)
+    expect(alreadySpacious.targetContentWidth).toBe(880)
+  })
+})
