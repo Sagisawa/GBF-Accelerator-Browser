@@ -695,4 +695,70 @@ describe('UpdaterManager lifecycle & user choices', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('clears stale ignoredUpdateVersion on startup when currentVersion >= ignored version', () => {
+    let ignoredVersion: string | null = 'v1.1.0'
+    const setSpy = vi.fn((v: string | null) => {
+      ignoredVersion = v
+    })
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.1.1',
+      isPackaged: true,
+      platform: 'darwin',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => ignoredVersion,
+      setIgnoredVersion: setSpy,
+      getLanguage: () => 'zh',
+    })
+
+    expect(setSpy).toHaveBeenCalledWith(null)
+    expect(ignoredVersion).toBeNull()
+    mgr.dispose()
+  })
+
+  it('keeps ignoredUpdateVersion when currentVersion is still older than skipped version', () => {
+    let ignoredVersion: string | null = '1.2.0'
+    const setSpy = vi.fn((v: string | null) => {
+      ignoredVersion = v
+    })
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.1.1',
+      isPackaged: true,
+      platform: 'darwin',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => ignoredVersion,
+      setIgnoredVersion: setSpy,
+      getLanguage: () => 'zh',
+    })
+
+    expect(setSpy).not.toHaveBeenCalled()
+    expect(ignoredVersion).toBe('1.2.0')
+    mgr.dispose()
+  })
+
+  it('does not persist skipVersion if target version is <= currentVersion and tolerates read-only storage', () => {
+    const ignoredVersion: string | null = '1.1.0'
+    const throwingSetter = vi.fn(() => {
+      throw new Error('StorageReadOnlyError')
+    })
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.1.1',
+      isPackaged: true,
+      platform: 'darwin',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => ignoredVersion,
+      setIgnoredVersion: throwingSetter,
+      getLanguage: () => 'zh',
+    })
+
+    expect(throwingSetter).toHaveBeenCalledWith(null)
+    const state = mgr.skipVersion('1.1.0')
+    expect(state.dismissed).toBe(true)
+    expect(throwingSetter).toHaveBeenCalledTimes(2)
+    expect(throwingSetter).toHaveBeenLastCalledWith(null)
+    mgr.dispose()
+  })
 })

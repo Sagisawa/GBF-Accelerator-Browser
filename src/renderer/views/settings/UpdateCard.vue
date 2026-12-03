@@ -14,6 +14,7 @@ import {
 import { formatByteSize } from '@shared/releaseNotes'
 import {
   canDownloadInApp,
+  getVisibleIgnoredUpdateVersion,
   isDownloadCancellable,
   resolveAvailableHintKey,
 } from '../../utils/updateUi'
@@ -42,6 +43,12 @@ let copiedUpdateUrlTimer: ReturnType<typeof setTimeout> | null = null
 
 const canDownloadUpdateInApp = computed(() => canDownloadInApp(store.updateState))
 const canCancelUpdateDownload = computed(() => isDownloadCancellable(store.updateState))
+const visibleIgnoredUpdateVersion = computed(() =>
+  getVisibleIgnoredUpdateVersion(
+    store.appSettings.ignoredUpdateVersion,
+    store.updateState.currentVersion || store.appMeta.version,
+  ),
+)
 
 async function copySelectedUpdateUrl(): Promise<void> {
   const res = await store.copyUpdateDownloadUrl()
@@ -135,12 +142,12 @@ onBeforeUnmount(() => {
       </p>
 
       <div
-        v-if="store.appSettings.ignoredUpdateVersion"
+        v-if="visibleIgnoredUpdateVersion"
         class="text-[11px] text-label-tertiary truncate"
       >
         {{
           t('settings.update.skippedNote', {
-            version: store.appSettings.ignoredUpdateVersion,
+            version: visibleIgnoredUpdateVersion,
           })
         }}
       </div>

@@ -1,3 +1,4 @@
+import { compareSemver, normalizeVersionString } from '@shared/semver'
 import type {
   UpdateReleaseAssetKind,
   UpdateStatusState,
@@ -37,4 +38,20 @@ export function resolveAvailableHintKey(state: UpdateStatusState): string {
     return 'settings.update.portableReadOnlyHint'
   }
   return state.isPackaged ? 'settings.update.promptDetailPortable' : 'settings.update.devModeHint'
+}
+
+/**
+ * Returns the skipped version only when it is strictly newer than currentVersion.
+ */
+export function getVisibleIgnoredUpdateVersion(
+  ignoredVersion: string | null | undefined,
+  currentVersion: string | null | undefined,
+): string | null {
+  const ignored = normalizeVersionString(ignoredVersion)
+  if (!ignored) return null
+  const current = normalizeVersionString(currentVersion)
+  if (current && compareSemver(current, ignored) >= 0) {
+    return null
+  }
+  return ignored
 }
