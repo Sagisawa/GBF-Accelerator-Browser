@@ -791,6 +791,9 @@ export const zh = {
       userscriptsSectionHeader: '用户脚本（切换后刷新游戏页生效）',
       reloadGameToApply: '刷新游戏页使更改生效',
       manageUserscripts: '打开用户脚本设置...',
+      userscriptsToastTitle: '用户脚本',
+      userscriptsToggledOnToast: '已启用「{name}」，刷新游戏页后生效',
+      userscriptsToggledOffToast: '已停用「{name}」，刷新游戏页后生效',
     },
     downloads: {
       empty: '当前没有下载记录',

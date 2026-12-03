@@ -153,9 +153,8 @@ function openDownloadsMenu(event: MouseEvent): void {
     "
   >
     <div
-      v-if="store.tarouToast"
-      class="pointer-events-none absolute inset-y-1 z-30 flex items-center justify-center"
-      :class="isMac ? (isMacWindowed ? 'left-[76px] right-2' : 'left-2 right-2') : 'left-1.5 right-[140px]'"
+      v-if="!isMac && store.tarouToast"
+      class="pointer-events-none absolute inset-y-1 left-1.5 right-[140px] z-30 flex items-center justify-center"
     >
       <div
         class="liquid-pill px-3 py-0.5 rounded-full text-[11.5px] text-label-primary max-w-full truncate"

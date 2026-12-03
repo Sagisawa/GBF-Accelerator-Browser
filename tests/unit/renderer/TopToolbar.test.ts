@@ -195,4 +195,28 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('hides tarouToast in TopToolbar on macOS so only the App.vue bottom pill is shown', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'darwin',
+    })
+    store.tarouToast = {
+      title: '用户脚本',
+      message: '已启用「测试脚本」，刷新游戏页后生效',
+    }
+
+    const wrapper = mount(TopToolbar, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).not.toContain('已启用「测试脚本」')
+
+    store.appMeta.platform = 'win32'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('已启用「测试脚本」')
+  })
 })

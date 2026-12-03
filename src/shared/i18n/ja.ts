@@ -794,6 +794,9 @@ export const ja: TranslationSchema = {
       userscriptsSectionHeader: 'ユーザースクリプト（切替後に再読み込みで反映）',
       reloadGameToApply: 'ゲームページを再読み込みして反映',
       manageUserscripts: 'ユーザースクリプト設定を開く...',
+      userscriptsToastTitle: 'ユーザースクリプト',
+      userscriptsToggledOnToast: '「{name}」を有効にしました（ページ再読み込みで反映）',
+      userscriptsToggledOffToast: '「{name}」を無効にしました（ページ再読み込みで反映）',
     },
     downloads: {
       empty: 'ダウンロード履歴はありません',

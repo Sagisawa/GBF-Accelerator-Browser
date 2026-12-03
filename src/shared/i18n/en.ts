@@ -794,6 +794,9 @@ export const en: TranslationSchema = {
       userscriptsSectionHeader: 'Userscripts (reload game page to apply)',
       reloadGameToApply: 'Reload Game Page to Apply',
       manageUserscripts: 'Open Userscript Settings...',
+      userscriptsToastTitle: 'Userscripts',
+      userscriptsToggledOnToast: 'Enabled "{name}" — reload game page to apply',
+      userscriptsToggledOffToast: 'Disabled "{name}" — reload game page to apply',
     },
     downloads: {
       empty: 'No downloads in this session',

@@ -90,8 +90,22 @@ export function buildToolbarUserscriptsMenuTemplate(
         checked: script.enabled,
         ...(script.meta.description ? { toolTip: script.meta.description } : {}),
         click: () => {
+          const nextEnabled = !script.enabled
           void runtime.userscriptHost
-            .setScriptEnabled(script.id, !script.enabled)
+            .setScriptEnabled(script.id, nextEnabled)
+            .then((res) => {
+              runtime.sendToMainWindow?.(IPC_CHANNELS.TAROU_NOTIFICATION, {
+                title: ctx.t('menus.toolbar.userscriptsToastTitle'),
+                message: res.ok
+                  ? ctx.t(
+                      nextEnabled
+                        ? 'menus.toolbar.userscriptsToggledOnToast'
+                        : 'menus.toolbar.userscriptsToggledOffToast',
+                      { name: displayName },
+                    )
+                  : res.error || ctx.t('common.unknownError'),
+              })
+            })
             .catch(() => {
               // Ignore toggle error in detached menu callback
             })

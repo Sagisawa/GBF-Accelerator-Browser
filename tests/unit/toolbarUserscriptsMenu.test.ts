@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
 import type { UserscriptHostStatus, UserscriptMenuCommand } from '@shared/userscripts'
 
@@ -85,7 +86,7 @@ describe('buildToolbarUserscriptsMenuTemplate', () => {
     expect(setActiveTab).toHaveBeenCalledWith('experimental')
   })
 
-  it('lists imported scripts as checkboxes, toggles them without toast noise, and includes GM commands', async () => {
+  it('lists imported scripts as checkboxes, toggles them with reload toast, and includes GM commands', async () => {
     const status: UserscriptHostStatus = {
       masterEnabled: true,
       clipboardReadEnabled: false,
@@ -182,7 +183,12 @@ describe('buildToolbarUserscriptsMenuTemplate', () => {
     await Promise.resolve()
 
     expect(setScriptEnabled).toHaveBeenCalledWith('fedcba9876543210', true)
-    expect(sendToMainWindow).not.toHaveBeenCalled()
+    expect(sendToMainWindow).toHaveBeenCalledWith(IPC_CHANNELS.TAROU_NOTIFICATION, {
+      title: translate('zh', 'menus.toolbar.userscriptsToastTitle'),
+      message: translate('zh', 'menus.toolbar.userscriptsToggledOnToast', {
+        name: 'Extra Script',
+      }),
+    })
 
     const commandsItem = template.find(
       (item) => item.label === translate('zh', 'menus.toolbar.userscriptCommands'),
