@@ -26,6 +26,7 @@ import {
 } from './appIcon'
 import {
   createTarouCompatProfile,
+  GENERIC_EXTENSION_COMPAT_PROFILE,
   type ExtensionCompatProfile,
   type ExtensionContextMenuItem,
 } from './extensionCompatProfile'
@@ -44,6 +45,18 @@ export { encodeWsFrame, encodeWsTextFrame }
 
 export type TarouContextMenuItem = ExtensionContextMenuItem
 
+export interface ExtensionRegistration {
+  extensionId: string
+  extBaseUrl: string
+  extensionDir?: string | null
+  extensionName?: string | null
+  actionPopupPath?: string | null
+  sidePanelPath?: string | null
+  compatProfile?: ExtensionCompatProfile | null
+  audioEnabled?: boolean
+  wakeWorker?: (() => Promise<void>) | null
+}
+
 export interface BridgeHostAdapter {
   getMainWindow(): BaseWindow | null
   getGameSession(): Session
@@ -54,24 +67,50 @@ export interface BridgeHostAdapter {
   getDefaultGameEntry?(): GameEntryId
   getSidePanelInfo(): { mounted: boolean; url: string | null }
   openSidePanel(): void
+  onExclusivePopupOpening?(): void
   onWindowPanelOpening?(): void
   playAudioInExtension(audioUrl: string, volume?: number): void
   getDockManager?(): WindowDockManager | null
   getLanguage?(): AppLanguage
   getKeepRunningInBackground?(): boolean
   compatProfile?: ExtensionCompatProfile | null
-  onBadgeChanged?(badgeText: string): void
-  onContextMenuItemsChanged?(items: TarouContextMenuItem[], extensionName?: string): void
+  onBadgeChanged?(badgeText: string, extensionId?: string): void
+  onContextMenuItemsChanged?(
+    items: ExtensionContextMenuItem[],
+    extensionName?: string,
+    extensionId?: string,
+  ): void
   onNotification?(payload: { title: string; message: string }): void
   showDesktopNotification?(payload: Omit<ExtensionNotificationItem, 'profileId'>): void
 }
 
 interface PopupWindowEntry {
   win: BrowserWindow
+  extensionId: string
   metaUrl: string
   dockKey: string
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
+}
+
+interface BridgeExtensionState {
+  extensionId: string
+  extBaseUrl: string
+  extOrigin: string
+  extDir: string | null
+  extName: string
+  actionPopupPath: string | null
+  dynamicSidePanelPath: string | null
+  badgeText: string
+  badgeIconDataUrl: string | null | undefined
+  notificationIconCache: Map<string, string>
+  audioEnabled: boolean
+  compatProfile: ExtensionCompatProfile
+  menuItems: Map<string, ExtensionContextMenuItem>
+  wsClients: Set<Socket>
+  swClients: Set<Socket>
+  swWaiters: Set<(ok: boolean) => void>
+  wakeWorkerFn: (() => Promise<void>) | null
 }
 
 const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
@@ -132,48 +171,220 @@ function matchesChromeUrlPattern(targetUrl: string, pattern: string): boolean {
   }
 }
 
+function extractExtensionIdFromUrl(rawUrl?: string | null): string | null {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('chrome-extension://')) {
+    return null
+  }
+  try {
+    return new URL(rawUrl).hostname || null
+  } catch {
+    return null
+  }
+}
+
+function getExtensionOrigin(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin
+    }
+    if (parsed.protocol && parsed.host) {
+      return `${parsed.protocol}//${parsed.host}`
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return ''
+}
+
+function createEmptyExtensionState(
+  extensionId: string,
+  compatProfile: ExtensionCompatProfile,
+  audioEnabled = true,
+): BridgeExtensionState {
+  return {
+    extensionId,
+    extBaseUrl: '',
+    extOrigin: '',
+    extDir: null,
+    extName: 'Extension',
+    actionPopupPath: null,
+    dynamicSidePanelPath: null,
+    badgeText: '',
+    badgeIconDataUrl: undefined,
+    notificationIconCache: new Map<string, string>(),
+    audioEnabled,
+    compatProfile,
+    menuItems: new Map<string, ExtensionContextMenuItem>(),
+    wsClients: new Set<Socket>(),
+    swClients: new Set<Socket>(),
+    swWaiters: new Set<(ok: boolean) => void>(),
+    wakeWorkerFn: null,
+  }
+}
+
 export class ExtensionHostBridge {
   private readonly adapter: BridgeHostAdapter
   private readonly token: string
   private server: http.Server | null = null
   private port = 0
-  private extBaseUrl = ''
-  private extOrigin = ''
-  private extDir: string | null = null
-  private extName = 'Extension'
-  private badgeIconDataUrl: string | null | undefined = undefined
-  private notificationIconCache = new Map<string, string>()
-  private badgeText = ''
-  private menuItems = new Map<string, TarouContextMenuItem>()
+  private readonly defaultState: BridgeExtensionState
+  private readonly extensions = new Map<string, BridgeExtensionState>()
+  private primaryExtensionId: string | null = null
   private popupWindows = new Map<number, PopupWindowEntry>()
   private wsClients = new Set<Socket>()
   private swClients = new Set<Socket>()
   private swWaiters = new Set<(ok: boolean) => void>()
-  private wakeWorkerFn: (() => Promise<void>) | null = null
+  private socketExtensions = new WeakMap<Socket, string>()
   private heartbeatTimer: NodeJS.Timeout | null = null
   private wiredGameWebContents = new WeakSet<WebContents>()
   private cdpNetworkEnabledWebContents = new WeakSet<WebContents>()
   private logicalDebuggerWebContents = new WeakSet<WebContents>()
   private dockManager: WindowDockManager | null = null
   private getLanguageFn: (() => AppLanguage) | null = null
-  private tarouSoundEnabled = true
-  private compatProfile: ExtensionCompatProfile
-  private actionPopupPath: string | null = null
-  private dynamicSidePanelPath: string | null = null
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
     this.token = crypto.randomBytes(24).toString('hex')
-    this.compatProfile =
-      adapter.compatProfile === undefined ? createTarouCompatProfile() : (adapter.compatProfile ?? createTarouCompatProfile())
+    const initialProfile =
+      adapter.compatProfile === undefined
+        ? createTarouCompatProfile()
+        : (adapter.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE)
+    this.defaultState = createEmptyExtensionState('__default__', initialProfile, true)
   }
 
-  setCompatProfile(profile: ExtensionCompatProfile | null): void {
-    this.compatProfile = profile ?? createTarouCompatProfile()
+  private getActiveState(): BridgeExtensionState {
+    if (this.primaryExtensionId) {
+      const primary = this.extensions.get(this.primaryExtensionId)
+      if (primary) return primary
+    }
+    return this.defaultState
   }
 
-  getCompatProfile(): ExtensionCompatProfile {
-    return this.compatProfile
+  private resolveExtensionState(hint?: {
+    extensionId?: string | null
+    senderHref?: string | null
+    origin?: string | null
+  }): BridgeExtensionState {
+    if (hint?.extensionId) {
+      const byId = this.extensions.get(hint.extensionId)
+      if (byId) return byId
+    }
+    const hrefId = extractExtensionIdFromUrl(hint?.senderHref)
+    if (hrefId) {
+      const byHref = this.extensions.get(hrefId)
+      if (byHref) return byHref
+    }
+    const originId = extractExtensionIdFromUrl(hint?.origin)
+    if (originId) {
+      const byOrigin = this.extensions.get(originId)
+      if (byOrigin) return byOrigin
+    }
+    return this.getActiveState()
+  }
+
+  registerExtension(
+    reg: ExtensionRegistration,
+    options?: { primary?: boolean },
+  ): void {
+    const extBaseUrl = reg.extBaseUrl.endsWith('/') ? reg.extBaseUrl : `${reg.extBaseUrl}/`
+    const existing = this.extensions.get(reg.extensionId)
+    const state =
+      existing ??
+      createEmptyExtensionState(
+        reg.extensionId,
+        reg.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE,
+        reg.audioEnabled ?? this.defaultState.audioEnabled,
+      )
+
+    state.extBaseUrl = extBaseUrl
+    state.extOrigin = getExtensionOrigin(extBaseUrl)
+    state.extDir = reg.extensionDir ? path.resolve(reg.extensionDir) : null
+    state.extName = reg.extensionName?.trim() || 'Extension'
+    state.actionPopupPath = reg.actionPopupPath ?? null
+    state.dynamicSidePanelPath = reg.sidePanelPath ?? null
+    state.badgeIconDataUrl = undefined
+    if (reg.compatProfile !== undefined) {
+      state.compatProfile = reg.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE
+    }
+    if (reg.audioEnabled !== undefined) {
+      state.audioEnabled = Boolean(reg.audioEnabled)
+    }
+    if (reg.wakeWorker !== undefined) {
+      state.wakeWorkerFn = reg.wakeWorker
+    }
+
+    if (!existing) {
+      this.extensions.set(reg.extensionId, state)
+    }
+    if (options?.primary !== false || !this.primaryExtensionId) {
+      this.primaryExtensionId = reg.extensionId
+    }
+    if (state.menuItems.size > 0) {
+      this.emitContextMenuItemsChanged(state)
+    }
+  }
+
+  unregisterExtension(extensionId: string): void {
+    const state = this.extensions.get(extensionId)
+    if (!state) return
+    for (const waiter of state.swWaiters) {
+      waiter(false)
+    }
+    state.swWaiters.clear()
+    state.swClients.clear()
+    state.wsClients.clear()
+    state.menuItems.clear()
+    state.notificationIconCache.clear()
+    this.extensions.delete(extensionId)
+
+    for (const [winId, entry] of Array.from(this.popupWindows.entries())) {
+      if (entry.extensionId === extensionId) {
+        if (!entry.win.isDestroyed()) {
+          entry.win.close()
+        }
+        this.popupWindows.delete(winId)
+      }
+    }
+
+    if (this.primaryExtensionId === extensionId) {
+      const next = this.extensions.keys().next()
+      this.primaryExtensionId = next.done ? null : next.value
+    }
+    this.adapter.onContextMenuItemsChanged?.([], state.extName, extensionId)
+    this.adapter.onBadgeChanged?.('', extensionId)
+  }
+
+  listRegisteredExtensions(): string[] {
+    return Array.from(this.extensions.keys())
+  }
+
+  setPrimaryExtension(extensionId: string | null): void {
+    if (!extensionId) {
+      this.primaryExtensionId = null
+      return
+    }
+    if (this.extensions.has(extensionId)) {
+      this.primaryExtensionId = extensionId
+    }
+  }
+
+  setCompatProfile(profile: ExtensionCompatProfile | null, extensionId?: string): void {
+    const resolved = profile ?? GENERIC_EXTENSION_COMPAT_PROFILE
+    if (extensionId) {
+      const state = this.extensions.get(extensionId)
+      if (state) state.compatProfile = resolved
+      return
+    }
+    this.defaultState.compatProfile = resolved
+    const active = this.getActiveState()
+    if (active !== this.defaultState) {
+      active.compatProfile = resolved
+    }
+  }
+
+  getCompatProfile(extensionId?: string): ExtensionCompatProfile {
+    return this.resolveExtensionState({ extensionId }).compatProfile
   }
 
   setGetLanguage(cb: (() => AppLanguage) | null): void {
@@ -189,24 +400,65 @@ export class ExtensionHostBridge {
     this.dockManager = dockManager
   }
 
-  setTarouSoundEnabled(enabled: boolean): void {
-    this.tarouSoundEnabled = Boolean(enabled)
+  setExtensionAudioEnabled(extensionId: string, enabled: boolean): void {
+    const audioEnabled = Boolean(enabled)
+    const state = this.extensions.get(extensionId)
+    if (state) {
+      state.audioEnabled = audioEnabled
+    }
+    if (!this.primaryExtensionId || this.primaryExtensionId === extensionId) {
+      this.defaultState.audioEnabled = audioEnabled
+    }
     for (const entry of this.popupWindows.values()) {
-      if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
-        entry.win.webContents.setAudioMuted(!this.tarouSoundEnabled)
+      if (
+        (entry.extensionId === extensionId || entry.extensionId === '__default__') &&
+        !entry.win.isDestroyed() &&
+        !entry.win.webContents.isDestroyed()
+      ) {
+        entry.win.webContents.setAudioMuted(!audioEnabled)
       }
     }
   }
 
-  setWakeExtensionWorker(fn: (() => Promise<void>) | null): void {
-    this.wakeWorkerFn = fn
+  isExtensionAudioEnabled(extensionId?: string): boolean {
+    return this.resolveExtensionState({ extensionId }).audioEnabled
   }
 
-  hasBackgroundWorkerClient(): boolean {
-    for (const sock of this.swClients) {
+  setTarouSoundEnabled(enabled: boolean): void {
+    const audioEnabled = Boolean(enabled)
+    this.defaultState.audioEnabled = audioEnabled
+    const active = this.getActiveState()
+    active.audioEnabled = audioEnabled
+    for (const entry of this.popupWindows.values()) {
+      if (
+        (entry.extensionId === active.extensionId || entry.extensionId === '__default__') &&
+        !entry.win.isDestroyed() &&
+        !entry.win.webContents.isDestroyed()
+      ) {
+        entry.win.webContents.setAudioMuted(!audioEnabled)
+      }
+    }
+  }
+
+  setWakeExtensionWorker(fn: (() => Promise<void>) | null, extensionId?: string): void {
+    if (extensionId) {
+      const state = this.extensions.get(extensionId)
+      if (state) state.wakeWorkerFn = fn
+      return
+    }
+    this.defaultState.wakeWorkerFn = fn
+    const active = this.getActiveState()
+    if (active !== this.defaultState) {
+      active.wakeWorkerFn = fn
+    }
+  }
+
+  private hasActiveSwInSet(clients: Set<Socket>): boolean {
+    for (const sock of clients) {
       if (sock.destroyed) {
-        this.swClients.delete(sock)
+        clients.delete(sock)
         this.wsClients.delete(sock)
+        this.swClients.delete(sock)
       } else {
         return true
       }
@@ -214,40 +466,52 @@ export class ExtensionHostBridge {
     return false
   }
 
-  waitForBackgroundWorkerClient(timeoutMs = 1500): Promise<boolean> {
-    if (this.hasBackgroundWorkerClient()) {
+  hasBackgroundWorkerClient(extensionId?: string): boolean {
+    if (extensionId) {
+      const state = this.extensions.get(extensionId)
+      return state ? this.hasActiveSwInSet(state.swClients) : false
+    }
+    return this.hasActiveSwInSet(this.swClients)
+  }
+
+  waitForBackgroundWorkerClient(timeoutMs = 1500, extensionId?: string): Promise<boolean> {
+    if (this.hasBackgroundWorkerClient(extensionId)) {
       return Promise.resolve(true)
     }
+    const targetState = extensionId ? this.extensions.get(extensionId) : null
+    const waiterSet = targetState ? targetState.swWaiters : this.swWaiters
     return new Promise((resolve) => {
       let settled = false
       const waiter = (ok: boolean) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        this.swWaiters.delete(waiter)
+        waiterSet.delete(waiter)
         resolve(ok)
       }
-      const timer = setTimeout(() => waiter(this.hasBackgroundWorkerClient()), timeoutMs)
-      this.swWaiters.add(waiter)
+      const timer = setTimeout(() => waiter(this.hasBackgroundWorkerClient(extensionId)), timeoutMs)
+      waiterSet.add(waiter)
     })
   }
 
-  async ensureBackgroundWorkerClient(timeoutMs = 1500): Promise<boolean> {
-    if (this.hasBackgroundWorkerClient()) {
+  async ensureBackgroundWorkerClient(timeoutMs = 1500, extensionId?: string): Promise<boolean> {
+    if (this.hasBackgroundWorkerClient(extensionId)) {
       return true
     }
-    if (!this.wakeWorkerFn) {
+    const state = this.resolveExtensionState({ extensionId })
+    const wakeFn = state.wakeWorkerFn ?? this.defaultState.wakeWorkerFn
+    if (!wakeFn) {
       return false
     }
     try {
       await Promise.all([
-        this.wakeWorkerFn(),
-        this.waitForBackgroundWorkerClient(timeoutMs),
+        wakeFn(),
+        this.waitForBackgroundWorkerClient(timeoutMs, extensionId),
       ])
     } catch {
       // Fall through to current connection check
     }
-    return this.hasBackgroundWorkerClient()
+    return this.hasBackgroundWorkerClient(extensionId)
   }
 
   private resolveDockManager(): WindowDockManager | null {
@@ -262,12 +526,12 @@ export class ExtensionHostBridge {
     return this.token
   }
 
-  getBadgeText(): string {
-    return this.badgeText
+  getBadgeText(extensionId?: string): string {
+    return this.resolveExtensionState({ extensionId }).badgeText
   }
 
-  getContextMenuItems(): TarouContextMenuItem[] {
-    return Array.from(this.menuItems.values())
+  getContextMenuItems(extensionId?: string): ExtensionContextMenuItem[] {
+    return Array.from(this.resolveExtensionState({ extensionId }).menuItems.values())
   }
 
   setExtensionMeta(
@@ -279,41 +543,83 @@ export class ExtensionHostBridge {
       sidePanelPath?: string | null
     },
   ): void {
-    this.badgeIconDataUrl = undefined
     if (!extUrl) {
-      this.extBaseUrl = ''
-      this.extOrigin = ''
-      this.extDir = null
-      this.extName = 'Extension'
-      this.actionPopupPath = null
-      this.dynamicSidePanelPath = null
+      if (this.primaryExtensionId) {
+        this.extensions.delete(this.primaryExtensionId)
+        this.primaryExtensionId = null
+      }
+      this.defaultState.badgeIconDataUrl = undefined
+      this.defaultState.extBaseUrl = ''
+      this.defaultState.extOrigin = ''
+      this.defaultState.extDir = null
+      this.defaultState.extName = 'Extension'
+      this.defaultState.actionPopupPath = null
+      this.defaultState.dynamicSidePanelPath = null
       return
     }
-    this.extBaseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
-    this.extOrigin = new URL(this.extBaseUrl).origin
-    this.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
-    this.extName = options?.extensionName?.trim() || 'Extension'
-    this.actionPopupPath = options?.actionPopupPath ?? null
-    this.dynamicSidePanelPath = options?.sidePanelPath ?? null
-    if (this.menuItems.size > 0) {
-      this.emitContextMenuItemsChanged()
+
+    const extId = extractExtensionIdFromUrl(extUrl) ?? '__default__'
+    if (extId === '__default__') {
+      const baseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
+      this.defaultState.badgeIconDataUrl = undefined
+      this.defaultState.extBaseUrl = baseUrl
+      this.defaultState.extOrigin = getExtensionOrigin(baseUrl)
+      this.defaultState.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
+      this.defaultState.extName = options?.extensionName?.trim() || 'Extension'
+      this.defaultState.actionPopupPath = options?.actionPopupPath ?? null
+      this.defaultState.dynamicSidePanelPath = options?.sidePanelPath ?? null
+      if (this.defaultState.menuItems.size > 0) {
+        this.emitContextMenuItemsChanged(this.defaultState)
+      }
+      return
+    }
+
+    const hadPrimary = Boolean(this.primaryExtensionId && this.extensions.has(this.primaryExtensionId))
+    this.registerExtension(
+      {
+        extensionId: extId,
+        extBaseUrl: extUrl,
+        extensionDir: options?.extensionDir,
+        extensionName: options?.extensionName,
+        actionPopupPath: options?.actionPopupPath,
+        sidePanelPath: options?.sidePanelPath,
+        compatProfile: this.extensions.get(extId)?.compatProfile ?? this.defaultState.compatProfile,
+        audioEnabled: this.extensions.get(extId)?.audioEnabled ?? this.defaultState.audioEnabled,
+        wakeWorker: this.extensions.get(extId)?.wakeWorkerFn ?? this.defaultState.wakeWorkerFn,
+      },
+      { primary: true },
+    )
+
+    if (!hadPrimary && this.defaultState.menuItems.size > 0) {
+      const target = this.extensions.get(extId)
+      if (target && target.menuItems.size === 0) {
+        for (const [k, v] of this.defaultState.menuItems.entries()) {
+          target.menuItems.set(k, v)
+        }
+        this.defaultState.menuItems.clear()
+        this.emitContextMenuItemsChanged(target)
+      }
     }
   }
 
-  private resolveExtensionDisplayName(targetUrl?: string): string {
-    const url = targetUrl ?? this.extBaseUrl
+  private resolveExtensionDisplayName(
+    state: BridgeExtensionState,
+    targetUrl?: string,
+  ): string {
+    const url = targetUrl ?? state.extBaseUrl
     if (url) {
       const loaded = findLoadedExtensionForUrl(this.adapter.getGameSession(), url)
       const loadedName = loaded?.name?.trim()
       if (loadedName) return loadedName
     }
-    return this.extName || 'Extension'
+    return state.extName || 'Extension'
   }
 
-  private emitContextMenuItemsChanged(): void {
+  private emitContextMenuItemsChanged(state: BridgeExtensionState): void {
     this.adapter.onContextMenuItemsChanged?.(
-      this.getContextMenuItems(),
-      this.resolveExtensionDisplayName(),
+      Array.from(state.menuItems.values()),
+      this.resolveExtensionDisplayName(state),
+      state.extensionId === '__default__' ? undefined : state.extensionId,
     )
   }
 
@@ -371,8 +677,16 @@ export class ExtensionHostBridge {
       }
     }
     this.wsClients.clear()
-    this.notificationIconCache.clear()
-    this.badgeIconDataUrl = undefined
+    for (const state of [this.defaultState, ...this.extensions.values()]) {
+      for (const waiter of state.swWaiters) {
+        waiter(false)
+      }
+      state.swWaiters.clear()
+      state.swClients.clear()
+      state.wsClients.clear()
+      state.notificationIconCache.clear()
+      state.badgeIconDataUrl = undefined
+    }
     this.closeAllPopups()
 
     if (this.server) {
@@ -444,7 +758,8 @@ export class ExtensionHostBridge {
       if (entry.win.isDestroyed()) continue
       const wc = entry.win.webContents
       if (!wc.isDestroyed()) {
-        wc.setAudioMuted(entry.wasMutedBeforeBossKey || !this.tarouSoundEnabled)
+        const audioEnabled = this.isExtensionAudioEnabled(entry.extensionId)
+        wc.setAudioMuted(entry.wasMutedBeforeBossKey || !audioEnabled)
       }
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.showInactive()
@@ -457,53 +772,73 @@ export class ExtensionHostBridge {
     this.resolveDockManager()?.syncAllDockedWindows()
   }
 
-  private isWindowPanelPopup(entry: PopupWindowEntry): boolean {
+  private isExclusivePopupEntry(entry: PopupWindowEntry): boolean {
     if (entry.win.isDestroyed()) return false
     const liveUrl = entry.win.webContents.getURL() || ''
+    const state = this.resolveExtensionState({
+      extensionId: entry.extensionId,
+      senderHref: entry.metaUrl,
+    })
     return Boolean(
-      this.compatProfile.isWindowPanelPopup?.({
-        metaUrl: entry.metaUrl,
-        liveUrl,
-      }),
+      state.compatProfile.isExclusivePopup?.({ metaUrl: entry.metaUrl, liveUrl }) ??
+        state.compatProfile.isWindowPanelPopup?.({ metaUrl: entry.metaUrl, liveUrl }),
     )
   }
 
-  hasOpenWindowPanelPopup(): boolean {
+  hasOpenExclusivePopup(extensionId?: string): boolean {
     for (const entry of this.popupWindows.values()) {
-      if (this.isWindowPanelPopup(entry)) return true
+      if (extensionId && entry.extensionId !== extensionId && entry.extensionId !== '__default__') {
+        continue
+      }
+      if (this.isExclusivePopupEntry(entry)) return true
     }
     return false
   }
 
-  closeWindowPanelPopups(): void {
+  closeExclusivePopups(extensionId?: string): void {
     for (const [id, entry] of Array.from(this.popupWindows.entries())) {
-      if (this.isWindowPanelPopup(entry)) {
+      if (extensionId && entry.extensionId !== extensionId && entry.extensionId !== '__default__') {
+        continue
+      }
+      if (this.isExclusivePopupEntry(entry)) {
         entry.win.close()
         this.popupWindows.delete(id)
       }
     }
   }
 
-  clearExtensionRegistrationState(): void {
-    this.menuItems.clear()
-    this.badgeText = ''
-    this.logicalDebuggerWebContents = new WeakSet<WebContents>()
-    this.emitContextMenuItemsChanged()
-    this.adapter.onBadgeChanged?.('')
+  hasOpenWindowPanelPopup(): boolean {
+    return this.hasOpenExclusivePopup()
   }
 
-  restoreContextMenuItems(items: TarouContextMenuItem[]): void {
-    this.menuItems.clear()
+  closeWindowPanelPopups(): void {
+    this.closeExclusivePopups()
+  }
+
+  clearExtensionRegistrationState(extensionId?: string): void {
+    const state = this.resolveExtensionState({ extensionId })
+    state.menuItems.clear()
+    state.badgeText = ''
+    if (!extensionId) {
+      this.logicalDebuggerWebContents = new WeakSet<WebContents>()
+    }
+    this.emitContextMenuItemsChanged(state)
+    this.adapter.onBadgeChanged?.('', state.extensionId === '__default__' ? undefined : state.extensionId)
+  }
+
+  restoreContextMenuItems(items: ExtensionContextMenuItem[], extensionId?: string): void {
+    const state = this.resolveExtensionState({ extensionId })
+    state.menuItems.clear()
     for (const item of items) {
       if (item && typeof item.id === 'string' && typeof item.title === 'string') {
-        this.menuItems.set(item.id, {
+        state.menuItems.set(item.id, {
           id: item.id,
           title: item.title,
           contexts: Array.isArray(item.contexts) && item.contexts.length > 0 ? item.contexts : ['all'],
         })
       }
     }
-    this.emitContextMenuItemsChanged()
+    this.emitContextMenuItemsChanged(state)
   }
 
   attachToGameWebContents(wc: WebContents): void {
@@ -549,7 +884,8 @@ export class ExtensionHostBridge {
           tab: gameTab,
         }
       }
-      if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
+      const activeState = this.getActiveState()
+      if (!this.hasBackgroundWorkerClient() && (activeState.wakeWorkerFn ?? this.defaultState.wakeWorkerFn)) {
         void this.ensureBackgroundWorkerClient()
           .then(() => this.sendToBackgroundWorkerOrBroadcast(payload()))
           .catch(() => {})
@@ -562,15 +898,15 @@ export class ExtensionHostBridge {
     wc.on('did-navigate-in-page', (_e, url) => emitTabUpdated(url))
   }
 
-  private getExtensionBadgeIconDataUrl(): string | undefined {
-    if (this.badgeIconDataUrl !== undefined) {
-      return this.badgeIconDataUrl ?? undefined
+  private getExtensionBadgeIconDataUrl(state: BridgeExtensionState): string | undefined {
+    if (state.badgeIconDataUrl !== undefined) {
+      return state.badgeIconDataUrl ?? undefined
     }
     let resolved: string | undefined
     const iconPath = resolveExtensionWindowIconPath({
-      url: this.extBaseUrl,
+      url: state.extBaseUrl,
       session: this.adapter.getGameSession(),
-      fallbackExtensionDir: this.extDir,
+      fallbackExtensionDir: state.extDir,
       preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
     })
     if (iconPath) {
@@ -586,12 +922,15 @@ export class ExtensionHostBridge {
         // Ignore app icon lookup errors in headless/mocked test environments
       }
     }
-    this.badgeIconDataUrl = resolved ?? null
+    state.badgeIconDataUrl = resolved ?? null
     return resolved
   }
 
-  private resolveExtensionRelativeIconDataUrl(rawUrl: string): string | undefined {
-    if (!this.extDir) return undefined
+  private resolveExtensionRelativeIconDataUrl(
+    state: BridgeExtensionState,
+    rawUrl: string,
+  ): string | undefined {
+    if (!state.extDir) return undefined
     let relPath = rawUrl.trim()
     if (!relPath) return undefined
     if (relPath.startsWith('chrome-extension://')) {
@@ -601,21 +940,24 @@ export class ExtensionHostBridge {
         return undefined
       }
     }
-    const targetPath = resolveExtensionAssetFilePath(this.extDir, relPath)
+    const targetPath = resolveExtensionAssetFilePath(state.extDir, relPath)
     return targetPath ? readImageFileAsDataUrl(targetPath) : undefined
   }
 
-  private async resolveNotificationIconDataUrl(rawIconUrl?: string): Promise<string | undefined> {
+  private async resolveNotificationIconDataUrl(
+    state: BridgeExtensionState,
+    rawIconUrl?: string,
+  ): Promise<string | undefined> {
     const trimmed = typeof rawIconUrl === 'string' ? rawIconUrl.trim() : ''
     if (trimmed.startsWith('data:image/') && trimmed.length <= MAX_NOTIFICATION_ICON_BYTES) {
       return trimmed
     }
 
     if (trimmed.startsWith('https://') || trimmed.startsWith('http://127.0.0.1')) {
-      const cached = this.notificationIconCache.get(trimmed)
+      const cached = state.notificationIconCache.get(trimmed)
       if (cached) {
-        this.notificationIconCache.delete(trimmed)
-        this.notificationIconCache.set(trimmed, cached)
+        state.notificationIconCache.delete(trimmed)
+        state.notificationIconCache.set(trimmed, cached)
         return cached
       }
 
@@ -633,13 +975,13 @@ export class ExtensionHostBridge {
                 ? contentTypeHeader
                 : inferImageMimeFromPathOrUrl(trimmed)
               const dataUrl = `data:${mime};base64,${Buffer.from(arrBuf).toString('base64')}`
-              if (this.notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
-                const oldestKey = this.notificationIconCache.keys().next().value
+              if (state.notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
+                const oldestKey = state.notificationIconCache.keys().next().value
                 if (oldestKey !== undefined) {
-                  this.notificationIconCache.delete(oldestKey)
+                  state.notificationIconCache.delete(oldestKey)
                 }
               }
-              this.notificationIconCache.set(trimmed, dataUrl)
+              state.notificationIconCache.set(trimmed, dataUrl)
               return dataUrl
             }
           }
@@ -647,35 +989,38 @@ export class ExtensionHostBridge {
           // Fall back to extension icon when remote fetch fails or times out
         }
       }
-      return this.getExtensionBadgeIconDataUrl()
+      return this.getExtensionBadgeIconDataUrl(state)
     }
 
     if (trimmed) {
-      const localExtIcon = this.resolveExtensionRelativeIconDataUrl(trimmed)
+      const localExtIcon = this.resolveExtensionRelativeIconDataUrl(state, trimmed)
       if (localExtIcon) {
         return localExtIcon
       }
     }
 
-    return this.getExtensionBadgeIconDataUrl()
+    return this.getExtensionBadgeIconDataUrl(state)
   }
 
-  private async emitNotificationAsync(params: {
-    id?: string
-    title: string
-    message: string
-    iconUrl?: string
-    silent?: boolean
-  }): Promise<void> {
-    const sourceName = this.resolveExtensionDisplayName()
+  private async emitNotificationAsync(
+    params: {
+      id?: string
+      title: string
+      message: string
+      iconUrl?: string
+      silent?: boolean
+    },
+    state: BridgeExtensionState = this.getActiveState(),
+  ): Promise<void> {
+    const sourceName = this.resolveExtensionDisplayName(state)
     const title = params.title || sourceName
     const silent = params.silent ?? true
     this.adapter.onNotification?.({ title, message: params.message })
 
     if (this.adapter.showDesktopNotification) {
       const [iconDataUrl, badgeIconDataUrl] = await Promise.all([
-        this.resolveNotificationIconDataUrl(params.iconUrl),
-        Promise.resolve(this.getExtensionBadgeIconDataUrl()),
+        this.resolveNotificationIconDataUrl(state, params.iconUrl),
+        Promise.resolve(this.getExtensionBadgeIconDataUrl(state)),
       ])
       this.adapter.showDesktopNotification({
         id: params.id || `ext-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -693,9 +1038,9 @@ export class ExtensionHostBridge {
     if (Notification.isSupported()) {
       const iconPath =
         resolveExtensionWindowIconPath({
-          url: this.extBaseUrl,
+          url: state.extBaseUrl,
           session: this.adapter.getGameSession(),
-          fallbackExtensionDir: this.extDir,
+          fallbackExtensionDir: state.extDir,
           preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
         }) ?? resolveAppNotificationIconPath()
       new Notification({
@@ -709,15 +1054,17 @@ export class ExtensionHostBridge {
   }
 
   private async dispatchWorkerContextMenuClick(
+    state: BridgeExtensionState,
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string } | undefined,
     pageUrl: string,
     gameTab: { id: number; windowId: number; url: string; title: string },
   ): Promise<void> {
-    if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
-      await this.ensureBackgroundWorkerClient(2000)
+    const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
+    if (!this.hasBackgroundWorkerClient(targetExtId) && (state.wakeWorkerFn ?? this.defaultState.wakeWorkerFn)) {
+      await this.ensureBackgroundWorkerClient(2000, targetExtId)
     }
-    this.sendToBackgroundWorkerOrBroadcast({
+    this.sendToExtensionWorkerOrBroadcast(state, {
       type: 'contextMenus.onClicked',
       info: {
         menuItemId,
@@ -728,48 +1075,86 @@ export class ExtensionHostBridge {
     })
   }
 
-  dispatchContextMenuClick(menuItemId: string, extra?: { srcUrl?: string; pageUrl?: string }): void {
+  private findStateOwningMenuItem(menuItemId: string): BridgeExtensionState | null {
+    for (const state of this.extensions.values()) {
+      if (state.menuItems.has(menuItemId)) {
+        return state
+      }
+    }
+    return null
+  }
+
+  dispatchContextMenuClick(
+    menuItemId: string,
+    extra?: { srcUrl?: string; pageUrl?: string },
+    extensionId?: string,
+  ): void {
+    const state =
+      (extensionId ? this.extensions.get(extensionId) : null) ??
+      this.findStateOwningMenuItem(menuItemId) ??
+      this.getActiveState()
+    const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
     const gameTab = this.adapter.getGameTabInfo()
     const pageUrl = extra?.pageUrl || gameTab.url
+    const lang = this.getLanguageFn?.() ?? this.adapter.getLanguage?.() ?? 'zh'
+
+    const notify = (title: string, message: string): void => {
+      void this.emitNotificationAsync({ title, message, silent: true }, state)
+    }
 
     if (
-      this.compatProfile.dispatchContextMenuClick?.({
+      state.compatProfile.dispatchContextMenuClick?.({
         menuItemId,
         extra,
         pageUrl,
+        language: lang,
         gameTab,
+        notify,
         notifyGamePageOnly: () => {
-          void this.emitNotificationAsync({
-            title: this.t('tarou.notifyTitle'),
-            message: this.t('tarou.gamePageOnlyMessage'),
-            silent: true,
-          })
+          notify(this.t('tarou.notifyTitle'), this.t('tarou.gamePageOnlyMessage'))
+        },
+        closeExclusivePopups: () => {
+          if (state === this.getActiveState()) {
+            this.closeWindowPanelPopups()
+          } else {
+            this.closeExclusivePopups(targetExtId)
+          }
         },
         closeWindowPanelPopups: () => this.closeWindowPanelPopups(),
         openSidePanel: () => this.adapter.openSidePanel(),
         openPopup: (pathAndQuery) => {
-          this.openExtensionPopup(pathAndQuery)
+          if (state === this.getActiveState()) {
+            this.openExtensionPopup(pathAndQuery)
+          } else {
+            this.openExtensionPopup(pathAndQuery, targetExtId)
+          }
         },
         ensureWorker: () => {
-          void this.ensureBackgroundWorkerClient().catch(() => {})
+          void this.ensureBackgroundWorkerClient(1500, targetExtId).catch(() => {})
         },
       })
     ) {
       return
     }
 
-    void this.dispatchWorkerContextMenuClick(menuItemId, extra, pageUrl, gameTab)
+    void this.dispatchWorkerContextMenuClick(state, menuItemId, extra, pageUrl, gameTab)
   }
 
-  dispatchActionClicked(): void {
-    if (this.actionPopupPath) {
-      this.openExtensionPopup(this.actionPopupPath)
+  dispatchActionClicked(extensionId?: string): void {
+    const state = this.resolveExtensionState({ extensionId })
+    const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
+    if (state.actionPopupPath) {
+      if (extensionId === undefined) {
+        this.openExtensionPopup(state.actionPopupPath)
+      } else {
+        this.openExtensionPopup(state.actionPopupPath, targetExtId)
+      }
       return
     }
-    if (!this.hasBackgroundWorkerClient() && this.wakeWorkerFn) {
-      void this.ensureBackgroundWorkerClient()
+    if (!this.hasBackgroundWorkerClient(targetExtId) && (state.wakeWorkerFn ?? this.defaultState.wakeWorkerFn)) {
+      void this.ensureBackgroundWorkerClient(1500, targetExtId)
         .then(() => {
-          this.sendToBackgroundWorkerOrBroadcast({
+          this.sendToExtensionWorkerOrBroadcast(state, {
             type: 'action.onClicked',
             tab: this.adapter.getGameTabInfo(),
           })
@@ -778,23 +1163,29 @@ export class ExtensionHostBridge {
       return
     }
     const gameTab = this.adapter.getGameTabInfo()
-    this.sendToBackgroundWorkerOrBroadcast({
+    this.sendToExtensionWorkerOrBroadcast(state, {
       type: 'action.onClicked',
       tab: gameTab,
     })
   }
 
-  openExtensionPopup(pathAndQuery: string): { id: number; url: string } {
-    const created = this.createOrFocusPopupWindow({ url: pathAndQuery })
+  openExtensionPopup(pathAndQuery: string, extensionId?: string): { id: number; url: string } {
+    const state = this.resolveExtensionState({ extensionId })
+    const created = this.createOrFocusPopupWindow({ url: pathAndQuery }, state)
     return { id: created.id, url: created.url }
   }
 
-  resolveQuickViewPath(target: string, gameTabId = this.adapter.getGameTabInfo().id): string | null {
-    return this.compatProfile.resolveQuickViewPath?.(target, gameTabId) ?? null
+  resolveQuickViewPath(
+    target: string,
+    gameTabId = this.adapter.getGameTabInfo().id,
+    extensionId?: string,
+  ): string | null {
+    const state = this.resolveExtensionState({ extensionId })
+    return state.compatProfile.resolveQuickViewPath?.(target, gameTabId) ?? null
   }
 
-  getSidePanelPath(): string | null {
-    return this.dynamicSidePanelPath
+  getSidePanelPath(extensionId?: string): string | null {
+    return this.resolveExtensionState({ extensionId }).dynamicSidePanelPath
   }
 
   private writeFrameToSockets(sockets: Set<Socket>, frame: Buffer): void {
@@ -802,6 +1193,7 @@ export class ExtensionHostBridge {
       if (sock.destroyed) {
         sockets.delete(sock)
         this.wsClients.delete(sock)
+        this.swClients.delete(sock)
         continue
       }
       try {
@@ -809,8 +1201,25 @@ export class ExtensionHostBridge {
       } catch {
         sockets.delete(sock)
         this.wsClients.delete(sock)
+        this.swClients.delete(sock)
       }
     }
+  }
+
+  private sendToExtensionWorkerOrBroadcast(
+    state: BridgeExtensionState,
+    eventPayload: Record<string, unknown>,
+  ): void {
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+    if (this.hasActiveSwInSet(state.swClients)) {
+      this.writeFrameToSockets(state.swClients, frame)
+      return
+    }
+    if (state.wsClients.size > 0) {
+      this.writeFrameToSockets(state.wsClients, frame)
+      return
+    }
+    this.sendToBackgroundWorkerOrBroadcast(eventPayload)
   }
 
   private sendToBackgroundWorkerOrBroadcast(eventPayload: Record<string, unknown>): void {
@@ -825,19 +1234,7 @@ export class ExtensionHostBridge {
   broadcastEvent(eventPayload: Record<string, unknown>): void {
     if (this.wsClients.size === 0) return
     const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
-    for (const sock of this.wsClients) {
-      if (sock.destroyed) {
-        this.wsClients.delete(sock)
-        this.swClients.delete(sock)
-        continue
-      }
-      try {
-        sock.write(frame)
-      } catch {
-        this.wsClients.delete(sock)
-        this.swClients.delete(sock)
-      }
-    }
+    this.writeFrameToSockets(this.wsClients, frame)
   }
 
   private verifyToken(candidate: string | string[] | undefined | null): boolean {
@@ -878,11 +1275,18 @@ export class ExtensionHostBridge {
         method?: string
         args?: unknown[]
         senderHref?: string
+        extensionId?: string
       }
+      const extState = this.resolveExtensionState({
+        extensionId: typeof parsed.extensionId === 'string' ? parsed.extensionId : undefined,
+        senderHref: parsed.senderHref ?? '',
+        origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      })
       const result = await this.dispatchRpc(
         parsed.method ?? '',
         Array.isArray(parsed.args) ? parsed.args : [],
         parsed.senderHref ?? '',
+        extState,
       )
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: true, result }))
@@ -909,9 +1313,20 @@ export class ExtensionHostBridge {
     socket.write(buildWsHandshakeResponse(key))
 
     const role = reqUrl.searchParams.get('role')
+    const extState = this.resolveExtensionState({
+      extensionId: reqUrl.searchParams.get('extensionId'),
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+    })
+    this.socketExtensions.set(socket, extState.extensionId)
     this.wsClients.add(socket)
+    extState.wsClients.add(socket)
     if (role === 'sw') {
       this.swClients.add(socket)
+      extState.swClients.add(socket)
+      for (const waiter of extState.swWaiters) {
+        waiter(true)
+      }
+      extState.swWaiters.clear()
       for (const waiter of this.swWaiters) {
         waiter(true)
       }
@@ -939,6 +1354,8 @@ export class ExtensionHostBridge {
       buf = Buffer.alloc(0)
       this.wsClients.delete(socket)
       this.swClients.delete(socket)
+      extState.wsClients.delete(socket)
+      extState.swClients.delete(socket)
     }
     socket.on('close', cleanup)
     socket.on('error', cleanup)
@@ -984,29 +1401,42 @@ export class ExtensionHostBridge {
     method: string,
     args: unknown[],
     senderHref: string,
+    extState: BridgeExtensionState = this.getActiveState(),
   ): Promise<unknown> {
     const gameTab = this.adapter.getGameTabInfo()
+    const targetExtId = extState.extensionId === '__default__' ? undefined : extState.extensionId
 
     switch (method) {
       case 'runtime.getContexts': {
         const contexts: Array<Record<string, unknown>> = []
         const side = this.adapter.getSidePanelInfo()
-        if (side.mounted && side.url && !this.hasOpenWindowPanelPopup()) {
+        const sideMatchesExt =
+          !extState.extOrigin ||
+          !side.url ||
+          side.url.startsWith(extState.extOrigin)
+        if (side.mounted && side.url && sideMatchesExt && !this.hasOpenExclusivePopup(targetExtId)) {
+          const contextId =
+            extState.extensionId === '__default__' || extState.extensionId === this.primaryExtensionId
+              ? 'extension-side-panel'
+              : `${extState.extensionId}-side-panel`
           contexts.push({
             contextType: 'SIDE_PANEL',
-            contextId: 'tarou-side-panel',
+            contextId,
             documentUrl: side.url,
-            documentOrigin: this.extOrigin,
+            documentOrigin: extState.extOrigin,
             tabId: -1,
           })
         }
         for (const entry of this.popupWindows.values()) {
           if (entry.win.isDestroyed()) continue
+          if (targetExtId && entry.extensionId !== targetExtId && entry.extensionId !== '__default__') {
+            continue
+          }
           contexts.push({
             contextType: 'TAB',
             contextId: `popup-${entry.win.id}`,
             documentUrl: entry.win.webContents.getURL() || entry.metaUrl,
-            documentOrigin: this.extOrigin,
+            documentOrigin: extState.extOrigin,
             tabId: entry.win.webContents.id,
             windowId: entry.win.id,
           })
@@ -1066,10 +1496,11 @@ export class ExtensionHostBridge {
         const rawUrl = opts.url ?? ''
         if (rawUrl) {
           try {
-            const resolved = new URL(rawUrl, this.extBaseUrl || undefined)
+            const resolved = new URL(rawUrl, extState.extBaseUrl || undefined)
             const interceptedUrl = this.openInterceptedUrlIfHandled(
               resolved.toString(),
               gameTab.url,
+              extState,
             )
             if (interceptedUrl) {
               return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: interceptedUrl }
@@ -1077,7 +1508,7 @@ export class ExtensionHostBridge {
           } catch {
             // Fall through to popup creation
           }
-          const created = this.openExtensionPopup(rawUrl)
+          const created = this.openExtensionPopup(rawUrl, targetExtId)
           return { id: created.id, windowId: created.id, active: true, url: created.url }
         }
         return { id: gameTab.id, windowId: gameTab.windowId, active: true, url: gameTab.url }
@@ -1162,7 +1593,7 @@ export class ExtensionHostBridge {
       }
 
       case 'sidePanel.open': {
-        this.closeWindowPanelPopups()
+        this.closeExclusivePopups(targetExtId)
         this.adapter.openSidePanel()
         return undefined
       }
@@ -1170,7 +1601,7 @@ export class ExtensionHostBridge {
       case 'sidePanel.setOptions': {
         const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { path?: string }
         if (typeof opts.path === 'string' && opts.path.trim()) {
-          this.dynamicSidePanelPath = opts.path.trim().replace(/^(?:\.\/|\/)+/, '')
+          extState.dynamicSidePanelPath = opts.path.trim().replace(/^(?:\.\/|\/)+/, '')
         }
         return undefined
       }
@@ -1187,7 +1618,7 @@ export class ExtensionHostBridge {
           left?: number
           top?: number
         }
-        const created = this.openExtensionPopupWithBounds(opts)
+        const created = this.openExtensionPopupWithBounds(opts, extState)
         return created
       }
 
@@ -1278,19 +1709,19 @@ export class ExtensionHostBridge {
           contexts?: string[]
         }
         if (opts.id && opts.title) {
-          this.menuItems.set(opts.id, {
+          extState.menuItems.set(opts.id, {
             id: opts.id,
             title: opts.title,
             contexts: Array.isArray(opts.contexts) ? opts.contexts : ['all'],
           })
-          this.emitContextMenuItemsChanged()
+          this.emitContextMenuItemsChanged(extState)
         }
         return opts.id ?? 'menu'
       }
 
       case 'contextMenus.removeAll': {
-        this.menuItems.clear()
-        this.emitContextMenuItemsChanged()
+        extState.menuItems.clear()
+        this.emitContextMenuItemsChanged(extState)
         return undefined
       }
 
@@ -1303,22 +1734,25 @@ export class ExtensionHostBridge {
             ? args[0]
             : `ext-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         if (opts?.message) {
-          const title = opts.title || this.resolveExtensionDisplayName()
-          void this.emitNotificationAsync({
-            id: notifId,
-            title,
-            message: opts.message,
-            iconUrl: opts.iconUrl,
-            silent: Boolean(opts.silent),
-          })
+          const title = opts.title || this.resolveExtensionDisplayName(extState)
+          void this.emitNotificationAsync(
+            {
+              id: notifId,
+              title,
+              message: opts.message,
+              iconUrl: opts.iconUrl,
+              silent: Boolean(opts.silent),
+            },
+            extState,
+          )
         }
         return notifId
       }
 
       case 'action.setBadgeText': {
         const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { text?: string }
-        this.badgeText = String(opts.text ?? '')
-        this.adapter.onBadgeChanged?.(this.badgeText)
+        extState.badgeText = String(opts.text ?? '')
+        this.adapter.onBadgeChanged?.(extState.badgeText, targetExtId)
         return undefined
       }
 
@@ -1330,15 +1764,15 @@ export class ExtensionHostBridge {
         const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { popup?: string }
         if (typeof opts.popup === 'string') {
           const trimmed = opts.popup.trim().replace(/^(?:\.\/|\/)+/, '')
-          this.actionPopupPath = trimmed || null
+          extState.actionPopupPath = trimmed || null
         }
         return undefined
       }
 
       case 'scripting.executeScript': {
         const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { args?: unknown[] }
-        this.compatProfile.handleScriptingExecuteScript?.(details, {
-          soundEnabled: this.tarouSoundEnabled,
+        extState.compatProfile.handleScriptingExecuteScript?.(details, {
+          soundEnabled: extState.audioEnabled,
           playAudio: (audioUrl, volume) => this.adapter.playAudioInExtension(audioUrl, volume),
         })
         return []
@@ -1352,10 +1786,11 @@ export class ExtensionHostBridge {
   private openInterceptedUrlIfHandled(
     rawUrl: string,
     currentGameUrl: string,
+    state: BridgeExtensionState = this.getActiveState(),
     focusMainOnFallback = false,
   ): string | null {
     const targetUrl =
-      this.compatProfile.resolveInterceptedTabUrl?.(
+      state.compatProfile.resolveInterceptedTabUrl?.(
         rawUrl,
         currentGameUrl,
         this.adapter.getDefaultGameEntry?.(),
@@ -1372,24 +1807,30 @@ export class ExtensionHostBridge {
     return targetUrl
   }
 
-  private openExtensionPopupWithBounds(opts: {
-    url?: string
-    width?: number
-    height?: number
-    left?: number
-    top?: number
-  }): Record<string, unknown> {
-    const { url: _unusedUrl, ...winObj } = this.createOrFocusPopupWindow(opts)
+  private openExtensionPopupWithBounds(
+    opts: {
+      url?: string
+      width?: number
+      height?: number
+      left?: number
+      top?: number
+    },
+    state: BridgeExtensionState = this.getActiveState(),
+  ): Record<string, unknown> {
+    const { url: _unusedUrl, ...winObj } = this.createOrFocusPopupWindow(opts, state)
     return winObj
   }
 
-  private createOrFocusPopupWindow(opts: {
-    url?: string
-    width?: number
-    height?: number
-    left?: number
-    top?: number
-  }): {
+  private createOrFocusPopupWindow(
+    opts: {
+      url?: string
+      width?: number
+      height?: number
+      left?: number
+      top?: number
+    },
+    state: BridgeExtensionState = this.getActiveState(),
+  ): {
     id: number
     url: string
     left: number
@@ -1402,7 +1843,7 @@ export class ExtensionHostBridge {
   } {
     const rawUrl =
       (typeof opts.url === 'string' && opts.url.trim()) ||
-      this.compatProfile.defaultPopupPath ||
+      state.compatProfile.defaultPopupPath ||
       'about:blank'
     const normalizedPath = rawUrl.startsWith('/') ? rawUrl.slice(1) : rawUrl
     const fullUrl =
@@ -1411,26 +1852,35 @@ export class ExtensionHostBridge {
       normalizedPath.startsWith('https://') ||
       normalizedPath.startsWith('chrome-extension://')
         ? normalizedPath
-        : `${this.extBaseUrl}${normalizedPath}`
+        : `${state.extBaseUrl}${normalizedPath}`
 
     const key = this.extractPopupKey(fullUrl)
-    const dockKey = this.getPopupDockKey(key)
-    const isWindowPanel = Boolean(
-      this.compatProfile.isWindowPanelPopup?.({ metaUrl: fullUrl, liveUrl: fullUrl }),
+    const dockKey = this.getPopupDockKey(key, state)
+    const isExclusive = Boolean(
+      state.compatProfile.isExclusivePopup?.({ metaUrl: fullUrl, liveUrl: fullUrl }) ??
+        state.compatProfile.isWindowPanelPopup?.({ metaUrl: fullUrl, liveUrl: fullUrl }),
     )
-    this.compatProfile.onPopupOpening?.(key, {
-      onWindowPanelOpening: () => this.adapter.onWindowPanelOpening?.(),
+    const onExclusiveOpening = (): void => {
+      this.adapter.onExclusivePopupOpening?.()
+      this.adapter.onWindowPanelOpening?.()
+    }
+    state.compatProfile.onPopupOpening?.(key, {
+      onExclusivePopupOpening: onExclusiveOpening,
+      onWindowPanelOpening: onExclusiveOpening,
     })
 
     const mainWin = this.adapter.getMainWindow()
     const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
 
-    // Reuse existing popup if same key within this bridge/profile (e.g. WindowPanel or ArtifactBox)
+    // Reuse existing popup if same key within this extension (or exclusive popup slot)
     for (const [id, entry] of this.popupWindows.entries()) {
       if (entry.win.isDestroyed()) continue
+      if (entry.extensionId !== state.extensionId && entry.extensionId !== '__default__') {
+        continue
+      }
       const sameKey =
         this.extractPopupKey(entry.metaUrl) === key ||
-        (isWindowPanel && this.isWindowPanelPopup(entry))
+        (isExclusive && this.isExclusivePopupEntry(entry))
       if (sameKey) {
         if (entry.win.isMinimized()) {
           entry.win.restore()
@@ -1460,7 +1910,7 @@ export class ExtensionHostBridge {
       }
     }
 
-    const defaults = this.getPopupDefaultBounds(key)
+    const defaults = this.getPopupDefaultBounds(key, state)
     const reqWidth = opts.width ?? defaults.width
     const reqHeight = opts.height ?? defaults.height
     const dockManager = this.resolveDockManager()
@@ -1488,9 +1938,9 @@ export class ExtensionHostBridge {
       resolveExtensionWindowIconPath({
         url: fullUrl,
         session: gameSession,
-        fallbackExtensionDir: this.extDir,
+        fallbackExtensionDir: state.extDir,
       }) ?? resolveAppIconPath()
-    const initialTitle = this.resolveExtensionDisplayName(fullUrl)
+    const initialTitle = this.resolveExtensionDisplayName(state, fullUrl)
     const win = new BrowserWindow({
       width: initialBounds.width,
       height: initialBounds.height,
@@ -1513,13 +1963,14 @@ export class ExtensionHostBridge {
       win.setAlwaysOnTop(true, 'floating')
     }
     win.webContents.setBackgroundThrottling(!keepRunningInBackground)
-    win.webContents.setAudioMuted(!this.tarouSoundEnabled)
-    this.compatProfile.onPopupCreated?.(win.webContents)
+    win.webContents.setAudioMuted(!state.audioEnabled)
+    state.compatProfile.onPopupCreated?.(win.webContents)
 
     const winId = win.id
     const popupWcId = win.webContents.id
     this.popupWindows.set(winId, {
       win,
+      extensionId: state.extensionId,
       metaUrl: fullUrl,
       dockKey,
       wasVisibleBeforeBossKey: false,
@@ -1535,14 +1986,14 @@ export class ExtensionHostBridge {
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
-      if (this.openInterceptedUrlIfHandled(url, this.adapter.getGameTabInfo().url, true)) {
+      if (this.openInterceptedUrlIfHandled(url, this.adapter.getGameTabInfo().url, state, true)) {
         return { action: 'deny' }
       }
       const childIconPath =
         resolveExtensionWindowIconPath({
           url,
           session: this.adapter.getGameSession(),
-          fallbackExtensionDir: this.extDir,
+          fallbackExtensionDir: state.extDir,
         }) ?? resolveAppIconPath()
       return {
         action: 'allow',
@@ -1661,8 +2112,11 @@ export class ExtensionHostBridge {
     }
   }
 
-  private getPopupDockKey(popupKey: string): string {
-    return this.compatProfile.getPopupDockKey?.(popupKey) ?? `extPopup:${popupKey}`
+  private getPopupDockKey(
+    popupKey: string,
+    state: BridgeExtensionState = this.getActiveState(),
+  ): string {
+    return state.compatProfile.getPopupDockKey?.(popupKey) ?? `extPopup:${popupKey}`
   }
 
   private findPopupBySenderHref(senderHref: string): PopupWindowEntry | null {
@@ -1687,7 +2141,10 @@ export class ExtensionHostBridge {
     }
   }
 
-  private getPopupDefaultBounds(key: string): { width: number; height: number; left?: number; top?: number } {
-    return this.compatProfile.getPopupDefaultBounds?.(key) ?? { width: 820, height: 760 }
+  private getPopupDefaultBounds(
+    key: string,
+    state: BridgeExtensionState = this.getActiveState(),
+  ): { width: number; height: number; left?: number; top?: number } {
+    return state.compatProfile.getPopupDefaultBounds?.(key) ?? { width: 820, height: 760 }
   }
 }

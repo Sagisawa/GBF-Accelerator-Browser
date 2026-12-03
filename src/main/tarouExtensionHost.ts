@@ -7,11 +7,12 @@ import {
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
-import { BrowserWindow, type Extension, type Session } from 'electron'
+import { type Session } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, TarouHostStatus } from '@shared/types'
 import { resolveExtensionCompatProfile } from './extensionCompatProfile'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
+import { ExtensionRegistry } from './extensionRegistry'
 import {
   buildElectronShimScript,
   cleanStagedDirectorySafely,
@@ -19,9 +20,11 @@ import {
   stageMv3Extension,
   validateMv3ExtensionDir,
   validateMv3ExtensionDirAsync,
+  type ExtensionValidationResult,
 } from './extensionStaging'
 
 export const TAROU_SHIM_VERSION = EXTENSION_SHIM_VERSION
+export const TAROU_EXTENSION_SLOT_ID = 'tarou'
 export { buildElectronShimScript, cleanStagedDirectorySafely }
 
 export interface TarouValidationResult {
@@ -40,8 +43,21 @@ interface PersistedHostConfig {
   contextMenus?: TarouContextMenuItem[]
 }
 
-export function validateTarouDir(dir: string, language: AppLanguage = 'zh'): TarouValidationResult {
-  const res = validateMv3ExtensionDir(dir, { requireBackgroundJs: true, language })
+function mapTarouValidationResult(
+  res: ExtensionValidationResult,
+  language: AppLanguage,
+): TarouValidationResult {
+  if (
+    !res.valid &&
+    (res.errorCode === 'MISSING_MANIFEST' || res.errorCode === 'MISSING_BACKGROUND_JS')
+  ) {
+    return {
+      valid: false,
+      name: res.name,
+      version: res.version,
+      error: translate(language, 'tarou.errMissingManifestOrBg'),
+    }
+  }
   return {
     valid: res.valid,
     name: res.name,
@@ -50,17 +66,21 @@ export function validateTarouDir(dir: string, language: AppLanguage = 'zh'): Tar
   }
 }
 
+export function validateTarouDir(dir: string, language: AppLanguage = 'zh'): TarouValidationResult {
+  return mapTarouValidationResult(
+    validateMv3ExtensionDir(dir, { requireBackgroundJs: true, language }),
+    language,
+  )
+}
+
 export async function validateTarouDirAsync(
   dir: string,
   language: AppLanguage = 'zh',
 ): Promise<TarouValidationResult> {
-  const res = await validateMv3ExtensionDirAsync(dir, { requireBackgroundJs: true, language })
-  return {
-    valid: res.valid,
-    name: res.name,
-    version: res.version,
-    error: res.error,
-  }
+  return mapTarouValidationResult(
+    await validateMv3ExtensionDirAsync(dir, { requireBackgroundJs: true, language }),
+    language,
+  )
 }
 
 function buildTarouSourceCandidates(options: {
@@ -198,6 +218,7 @@ export function stageTarouExtension(options: {
   const result = stageMv3Extension({
     ...options,
     requireBackgroundJs: true,
+    wakeupPortName: '__tarou_host_wakeup__',
   })
   return {
     name: result.name,
@@ -213,10 +234,11 @@ export class TarouExtensionHost {
   private readonly stagedDir: string
   private readonly appRootDir: string
   private readonly bridge: ExtensionHostBridge
+  private readonly registry: ExtensionRegistry
+  private readonly ownsRegistry: boolean
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
-  private loadedExtension: Extension | null = null
-  private wakePromise: Promise<void> | null = null
+  private loadedExtensionId: string | null = null
   private contextMenuFallbackTimer: NodeJS.Timeout | null = null
   private wakeWorkerTimer: NodeJS.Timeout | null = null
   private getLanguage: () => AppLanguage
@@ -241,6 +263,7 @@ export class TarouExtensionHost {
     userDataDir: string
     appRootDir: string
     bridge: ExtensionHostBridge
+    registry?: ExtensionRegistry
     getLanguage?: () => AppLanguage
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
@@ -249,6 +272,8 @@ export class TarouExtensionHost {
     this.stagedDir = path.join(options.userDataDir, 'tarou-staged')
     this.appRootDir = options.appRootDir
     this.bridge = options.bridge
+    this.ownsRegistry = !options.registry
+    this.registry = options.registry ?? new ExtensionRegistry({ bridge: options.bridge })
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
     this.status.soundEnabled = this.isSoundEnabled()
@@ -304,6 +329,7 @@ export class TarouExtensionHost {
     }
     this.config.soundEnabled = next
     this.saveConfig()
+    this.registry.setAudioEnabled(TAROU_EXTENSION_SLOT_ID, next)
     this.status = { ...this.status, soundEnabled: next }
     this.onStatusChange?.(this.getStatus())
     return this.getStatus()
@@ -315,6 +341,7 @@ export class TarouExtensionHost {
 
   async init(gameSession: Session, initialGameTabId: number): Promise<TarouHostStatus> {
     this.gameSession = gameSession
+    this.registry.setSession(gameSession)
     return this.loadOrReload(initialGameTabId)
   }
 
@@ -325,7 +352,11 @@ export class TarouExtensionHost {
   }
 
   async setSourceDir(dir: string, initialGameTabId: number): Promise<TarouHostStatus> {
-    const check = validateMv3ExtensionDir(dir, { language: this.getLanguage() })
+    const lang = this.getLanguage()
+    const check = mapTarouValidationResult(
+      validateMv3ExtensionDir(dir, { language: lang }),
+      lang,
+    )
     if (!check.valid) {
       this.status = {
         ...this.status,
@@ -351,14 +382,8 @@ export class TarouExtensionHost {
 
   async resetConfig(initialGameTabId: number): Promise<TarouHostStatus> {
     this.clearPendingTimers()
-    if (this.gameSession && this.loadedExtension) {
-      try {
-        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
-      } catch {
-        // Ignore removal error during reset
-      }
-      this.loadedExtension = null
-    }
+    this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
+    this.loadedExtensionId = null
     this.bridge.setWakeExtensionWorker(null)
     this.bridge.closeAllPopups()
     this.bridge.clearExtensionRegistrationState()
@@ -393,14 +418,12 @@ export class TarouExtensionHost {
 
   dispose(): void {
     this.clearPendingTimers()
-    if (this.gameSession && this.loadedExtension) {
-      try {
-        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
-      } catch {
-        // Ignore removal error during shutdown
-      }
+    this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
+    if (this.ownsRegistry) {
+      this.registry.unloadAll()
+      this.registry.setSession(null)
     }
-    this.loadedExtension = null
+    this.loadedExtensionId = null
     this.gameSession = null
     this.bridge.setWakeExtensionWorker(null)
     this.bridge.closeAllPopups()
@@ -420,14 +443,8 @@ export class TarouExtensionHost {
       return this.getStatus()
     }
 
-    if (this.loadedExtension) {
-      try {
-        this.gameSession.extensions.removeExtension(this.loadedExtension.id)
-      } catch {
-        // Ignore removal error
-      }
-      this.loadedExtension = null
-    }
+    this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
+    this.loadedExtensionId = null
     this.bridge.setWakeExtensionWorker(null)
     this.bridge.closeAllPopups()
     this.bridge.clearExtensionRegistrationState()
@@ -480,49 +497,34 @@ export class TarouExtensionHost {
     }
 
     try {
-      const { staged, ext: loadedExt } = await this.stageAndLoadExtension(
-        discovered.path,
+      const needWorkerCachePurge = this.config.shimVersion !== TAROU_SHIM_VERSION
+      const { record, usedCopyFallback } = await this.registry.loadExtension({
+        slotId: TAROU_EXTENSION_SLOT_ID,
+        sourceDir: discovered.path,
+        stagedDir: this.stagedDir,
         initialGameTabId,
-      )
-      if (!this.gameSession || !loadedExt) {
+        copyResourceDirs: Boolean(this.config.preferCopyStaging),
+        wakeupPortName: '__tarou_host_wakeup__',
+        audioEnabled: this.isSoundEnabled(),
+        primary: true,
+        forceReloadWorkerCache: needWorkerCachePurge,
+        compatProfile: (meta) => resolveExtensionCompatProfile(meta),
+      })
+      if (!this.gameSession || !record) {
         return this.getStatus()
       }
-      let ext = loadedExt
-      if (this.config.shimVersion !== TAROU_SHIM_VERSION) {
-        // Purge legacy Service Worker ScriptCache holding hardcoded port/token while keeping chrome.storage.local intact
-        try {
-          this.gameSession.extensions.removeExtension(ext.id)
-        } catch {
-          // Ignore removal error during one-time shim migration
-        }
-        ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-          allowFileAccess: true,
-        })
-        if (!this.gameSession) {
-          return this.getStatus()
-        }
+
+      if (usedCopyFallback && !this.config.preferCopyStaging) {
+        this.config.preferCopyStaging = true
+        this.saveConfig()
+      }
+      if (needWorkerCachePurge) {
         this.config.shimVersion = TAROU_SHIM_VERSION
         this.saveConfig()
       }
-      this.loadedExtension = ext
-      const extName = ext.name || staged.name
-      const compatProfile = resolveExtensionCompatProfile({
-        name: extName,
-        url: ext.url,
-        dir: discovered.path,
-      })
-      this.bridge.setCompatProfile(compatProfile)
 
-      const sidePanelPath = staged.manifest.sidePanelPath ?? compatProfile.fallbackSidePanelPath
-      const sidePanelUrl = sidePanelPath ? `${ext.url}${sidePanelPath}` : null
-
-      this.bridge.setExtensionMeta(ext.url, {
-        extensionDir: staged.stagedDir,
-        extensionName: extName,
-        actionPopupPath: staged.manifest.actionPopupPath,
-        sidePanelPath,
-      })
-      this.bridge.setWakeExtensionWorker(() => this.wakeServiceWorker())
+      this.loadedExtensionId = record.extensionId
+      this.bridge.setWakeExtensionWorker(() => this.wakeServiceWorker(), record.extensionId)
 
       this.status = {
         enabled: true,
@@ -530,27 +532,30 @@ export class TarouExtensionHost {
         loaded: true,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
-        extensionId: ext.id,
-        name: extName,
-        version: ext.version || staged.version,
-        sidePanelUrl,
+        extensionId: record.extensionId,
+        name: record.name,
+        version: record.version,
+        sidePanelUrl: record.sidePanelUrl,
         badgeText: '',
         error: null,
       }
 
       if (Array.isArray(this.config.contextMenus) && this.config.contextMenus.length > 0) {
-        this.bridge.restoreContextMenuItems(this.config.contextMenus)
+        this.bridge.restoreContextMenuItems(this.config.contextMenus, record.extensionId)
       } else {
-        const defaultMenus = compatProfile.getDefaultContextMenus?.(this.getLanguage())
+        const defaultMenus = record.compatProfile.getDefaultContextMenus?.(this.getLanguage())
         if (defaultMenus && defaultMenus.length > 0) {
           // Already-installed extensions do not re-emit chrome.runtime.onInstalled across restarts;
           // allow a brief window for fresh-install SW registration, then fall back to profile defaults.
           this.contextMenuFallbackTimer = setTimeout(() => {
             this.contextMenuFallbackTimer = null
-            if (this.status.loaded && this.bridge.getContextMenuItems().length === 0) {
-              const defaults = compatProfile.getDefaultContextMenus?.(this.getLanguage()) ?? []
+            if (
+              this.status.loaded &&
+              this.bridge.getContextMenuItems(record.extensionId).length === 0
+            ) {
+              const defaults = record.compatProfile.getDefaultContextMenus?.(this.getLanguage()) ?? []
               if (defaults.length > 0) {
-                this.bridge.restoreContextMenuItems(defaults)
+                this.bridge.restoreContextMenuItems(defaults, record.extensionId)
                 this.saveContextMenuItems(defaults)
               }
             }
@@ -558,10 +563,13 @@ export class TarouExtensionHost {
         }
       }
 
-      if (staged.manifest.serviceWorker) {
+      if (record.serviceWorker) {
         this.wakeWorkerTimer = setTimeout(() => {
           this.wakeWorkerTimer = null
-          if (this.status.loaded && !this.bridge.hasBackgroundWorkerClient()) {
+          if (
+            this.status.loaded &&
+            !this.bridge.hasBackgroundWorkerClient(record.extensionId)
+          ) {
             void this.wakeServiceWorker().catch(() => {})
           }
         }, 400)
@@ -586,90 +594,9 @@ export class TarouExtensionHost {
     return this.getStatus()
   }
 
-  private async stageAndLoadExtension(
-    sourceDir: string,
-    initialGameTabId: number,
-  ): Promise<{ staged: ReturnType<typeof stageMv3Extension>; ext: Extension | null }> {
-    const preferCopy = Boolean(this.config.preferCopyStaging)
-    let staged = stageMv3Extension({
-      sourceDir,
-      stagedDir: this.stagedDir,
-      bridgePort: this.bridge.getPort(),
-      bridgeToken: this.bridge.getToken(),
-      initialGameTabId,
-      copyResourceDirs: preferCopy,
-    })
-
-    if (!this.gameSession) {
-      return { staged, ext: null }
-    }
-
-    try {
-      const ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
-      return { staged, ext }
-    } catch (firstErr) {
-      // Retry without junctions/symlinks when Chromium fails to resolve linked resource dirs (e.g. cross-volume/reparse limits)
-      if (!this.gameSession || !staged.usedLinks || preferCopy) {
-        throw firstErr
-      }
-      staged = stageMv3Extension({
-        sourceDir,
-        stagedDir: this.stagedDir,
-        bridgePort: this.bridge.getPort(),
-        bridgeToken: this.bridge.getToken(),
-        initialGameTabId,
-        copyResourceDirs: true,
-      })
-      if (!this.gameSession) {
-        return { staged, ext: null }
-      }
-      const ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
-      this.config.preferCopyStaging = true
-      this.saveConfig()
-      return { staged, ext }
-    }
-  }
-
   async wakeServiceWorker(): Promise<void> {
-    if (!this.gameSession || !this.loadedExtension || !this.status.loaded) return
-    if (this.bridge.hasBackgroundWorkerClient()) return
-    if (this.wakePromise) return this.wakePromise
-
-    const session = this.gameSession
-    const wakeupUrl = `${this.loadedExtension.url}host-wakeup.html`
-
-    const p = (async () => {
-      const wakeWin = new BrowserWindow({
-        show: false,
-        width: 16,
-        height: 16,
-        webPreferences: {
-          session,
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-        },
-      })
-      try {
-        await wakeWin.loadURL(wakeupUrl).catch(() => {})
-        await this.bridge.waitForBackgroundWorkerClient(1500)
-      } finally {
-        if (!wakeWin.isDestroyed()) {
-          wakeWin.destroy()
-        }
-      }
-    })().finally(() => {
-      if (this.wakePromise === p) {
-        this.wakePromise = null
-      }
-    })
-
-    this.wakePromise = p
-    return p
+    if (!this.gameSession || !this.loadedExtensionId || !this.status.loaded) return
+    return this.registry.wakeServiceWorker(TAROU_EXTENSION_SLOT_ID)
   }
 
   private loadConfig(): void {

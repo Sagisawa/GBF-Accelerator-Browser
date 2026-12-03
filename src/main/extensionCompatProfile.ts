@@ -26,8 +26,11 @@ export interface ExtensionContextMenuDispatchParams {
   menuItemId: string
   extra?: { srcUrl?: string; pageUrl?: string }
   pageUrl: string
+  language?: AppLanguage
   gameTab: { id: number; windowId: number; url: string; title: string }
+  notify?(title: string, message: string): void
   notifyGamePageOnly(): void
+  closeExclusivePopups?(): void
   closeWindowPanelPopups(): void
   openSidePanel(): void
   openPopup(pathAndQuery: string): void
@@ -38,11 +41,16 @@ export interface ExtensionCompatProfile {
   readonly id: string
   readonly fallbackSidePanelPath: string | null
   readonly defaultPopupPath?: string | null
+  readonly sidePanelMenuNamespace?: 'extensionSidePanel' | 'tarouPanelMenu'
   resolveQuickViewPath?(target: string, gameTabId: number): string | null
   getDefaultContextMenus?(language: AppLanguage): ExtensionContextMenuItem[]
   dispatchContextMenuClick?(params: ExtensionContextMenuDispatchParams): boolean
+  isExclusivePopup?(entry: { metaUrl: string; liveUrl: string }): boolean
   isWindowPanelPopup?(entry: { metaUrl: string; liveUrl: string }): boolean
-  onPopupOpening?(popupKey: string, hooks: { onWindowPanelOpening?: () => void }): void
+  onPopupOpening?(
+    popupKey: string,
+    hooks: { onExclusivePopupOpening?: () => void; onWindowPanelOpening?: () => void },
+  ): void
   getPopupDockKey?(popupKey: string): string | undefined
   getPopupDefaultBounds?(popupKey: string): { width: number; height: number } | undefined
   onPopupCreated?(wc: WebContents): void
@@ -63,6 +71,7 @@ export const GENERIC_EXTENSION_COMPAT_PROFILE: ExtensionCompatProfile = {
   id: 'generic',
   fallbackSidePanelPath: null,
   defaultPopupPath: null,
+  sidePanelMenuNamespace: 'extensionSidePanel',
   getPopupDockKey(popupKey: string): string {
     return `extPopup:${popupKey}`
   },
@@ -72,10 +81,16 @@ export const GENERIC_EXTENSION_COMPAT_PROFILE: ExtensionCompatProfile = {
 }
 
 export function createTarouCompatProfile(): ExtensionCompatProfile {
+  const isTarouExclusivePopup = (entry: { metaUrl: string; liveUrl: string }): boolean =>
+    entry.metaUrl.includes('WindowPanel') ||
+    entry.liveUrl.includes('WindowPanel') ||
+    entry.liveUrl.includes('src/views/sidePanel/main.html')
+
   return {
     id: 'tarou',
     fallbackSidePanelPath: 'src/views/sidePanel/main.html',
     defaultPopupPath: 'src/views/popup/main.html',
+    sidePanelMenuNamespace: 'tarouPanelMenu',
     resolveQuickViewPath(target: string, gameTabId: number): string | null {
       switch (target) {
         case 'WindowPanel':
@@ -107,12 +122,21 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
         onGameHost = false
       }
       if (!onGameHost) {
-        params.notifyGamePageOnly()
+        if (params.notify) {
+          const lang = params.language ?? 'zh'
+          params.notify(translate(lang, 'tarou.notifyTitle'), translate(lang, 'tarou.gamePageOnlyMessage'))
+        } else {
+          params.notifyGamePageOnly()
+        }
         return true
       }
 
       if (params.menuItemId === 'openSidePanel') {
-        params.closeWindowPanelPopups()
+        if (params.closeExclusivePopups) {
+          params.closeExclusivePopups()
+        } else {
+          params.closeWindowPanelPopups()
+        }
         params.openSidePanel()
         params.ensureWorker()
         return true
@@ -126,15 +150,14 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
 
       return false
     },
-    isWindowPanelPopup(entry: { metaUrl: string; liveUrl: string }): boolean {
-      return (
-        entry.metaUrl.includes('WindowPanel') ||
-        entry.liveUrl.includes('WindowPanel') ||
-        entry.liveUrl.includes('src/views/sidePanel/main.html')
-      )
-    },
-    onPopupOpening(popupKey: string, hooks: { onWindowPanelOpening?: () => void }): void {
+    isExclusivePopup: isTarouExclusivePopup,
+    isWindowPanelPopup: isTarouExclusivePopup,
+    onPopupOpening(
+      popupKey: string,
+      hooks: { onExclusivePopupOpening?: () => void; onWindowPanelOpening?: () => void },
+    ): void {
       if (popupKey.includes('WindowPanel')) {
+        hooks.onExclusivePopupOpening?.()
         hooks.onWindowPanelOpening?.()
       }
     },

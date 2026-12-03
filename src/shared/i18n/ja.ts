@@ -418,6 +418,11 @@ export const ja: TranslationSchema = {
     tarouSrcDefaultD: 'D:\\Chrome-Extension-Tarou',
     tarouSrcBundled: '同梱 extensions/tarou',
   },
+  extensionHost: {
+    errDirNotFound: 'ディレクトリが見つかりません',
+    errMissingManifest: 'manifest.json が見つかりません',
+    errMv3Only: 'Manifest V3 拡張のみサポートしています',
+  },
   tarou: {
     title: 'Tarou 互換ホスト (MV3)',
     loadedBadge: 'マウント済み v{version}',
@@ -818,6 +823,12 @@ export const ja: TranslationSchema = {
       paste: '貼り付け',
       selectAll: 'すべて選択',
       inspect: '要素を検証',
+    },
+    extensionSidePanel: {
+      reloadPanel: '拡張パネルを再読み込み',
+      openDevTools: '拡張パネルの DevTools を開く',
+      copy: 'コピー',
+      paste: '貼り付け',
     },
     tarouPanelMenu: {
       reloadPanel: 'Tarou パネルを再読み込み',

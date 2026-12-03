@@ -418,6 +418,11 @@ export const en: TranslationSchema = {
     tarouSrcDefaultD: 'D:\\Chrome-Extension-Tarou',
     tarouSrcBundled: 'Bundled extensions/tarou',
   },
+  extensionHost: {
+    errDirNotFound: 'Directory not found',
+    errMissingManifest: 'Missing manifest.json',
+    errMv3Only: 'Only Manifest V3 extensions are supported',
+  },
   tarou: {
     title: 'Tarou Compatibility Host (MV3)',
     loadedBadge: 'Mounted v{version}',
@@ -818,6 +823,12 @@ export const en: TranslationSchema = {
       paste: 'Paste',
       selectAll: 'Select All',
       inspect: 'Inspect',
+    },
+    extensionSidePanel: {
+      reloadPanel: 'Reload Extension Panel',
+      openDevTools: 'Open Extension Panel DevTools',
+      copy: 'Copy',
+      paste: 'Paste',
     },
     tarouPanelMenu: {
       reloadPanel: 'Reload Tarou Panel',

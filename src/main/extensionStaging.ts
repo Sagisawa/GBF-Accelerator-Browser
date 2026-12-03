@@ -3,7 +3,8 @@ import path from 'node:path'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 
-export const EXTENSION_SHIM_VERSION = 4
+export const EXTENSION_SHIM_VERSION = 5
+export const DEFAULT_WAKEUP_PORT_NAME = '__ext_host_wakeup__'
 
 const UNSUPPORTED_PERMISSIONS = new Set([
   'notifications',
@@ -48,11 +49,20 @@ export interface Mv3ManifestMetadata {
   devtoolsPage: string | null
 }
 
+export type ExtensionValidationErrorCode =
+  | 'DIR_NOT_FOUND'
+  | 'MISSING_MANIFEST'
+  | 'MISSING_BACKGROUND_JS'
+  | 'MV3_ONLY'
+  | 'MISSING_SERVICE_WORKER'
+  | 'INVALID_MANIFEST'
+
 export interface ExtensionValidationResult {
   valid: boolean
   name: string | null
   version: string | null
   error: string | null
+  errorCode?: ExtensionValidationErrorCode
   manifest?: Mv3ManifestMetadata
 }
 
@@ -140,17 +150,28 @@ export function validateMv3ExtensionDir(
       valid: false,
       name: null,
       version: null,
-      error: translate(language, 'tarou.errDirNotFound'),
+      error: translate(language, 'extensionHost.errDirNotFound'),
+      errorCode: 'DIR_NOT_FOUND',
     }
   }
 
   const manifestPath = path.join(dir, 'manifest.json')
-  if (!fs.existsSync(manifestPath) || (requireBackgroundJs && !fs.existsSync(path.join(dir, 'background.js')))) {
+  if (!fs.existsSync(manifestPath)) {
     return {
       valid: false,
       name: null,
       version: null,
-      error: translate(language, 'tarou.errMissingManifestOrBg'),
+      error: translate(language, 'extensionHost.errMissingManifest'),
+      errorCode: 'MISSING_MANIFEST',
+    }
+  }
+  if (requireBackgroundJs && !fs.existsSync(path.join(dir, 'background.js'))) {
+    return {
+      valid: false,
+      name: null,
+      version: null,
+      error: translate(language, 'extensionHost.errMissingManifest'),
+      errorCode: 'MISSING_BACKGROUND_JS',
     }
   }
 
@@ -161,7 +182,8 @@ export function validateMv3ExtensionDir(
         valid: false,
         name: rawManifest.name ?? null,
         version: rawManifest.version ?? null,
-        error: translate(language, 'tarou.errMv3Only'),
+        error: translate(language, 'extensionHost.errMv3Only'),
+        errorCode: 'MV3_ONLY',
       }
     }
     const meta = extractMv3ManifestMetadata(rawManifest)
@@ -171,6 +193,7 @@ export function validateMv3ExtensionDir(
         name: meta.name,
         version: meta.version,
         error: `Missing service worker: ${meta.serviceWorker}`,
+        errorCode: 'MISSING_SERVICE_WORKER',
       }
     }
     return {
@@ -186,6 +209,7 @@ export function validateMv3ExtensionDir(
       name: null,
       version: null,
       error: err instanceof Error ? err.message : String(err),
+      errorCode: 'INVALID_MANIFEST',
     }
   }
 }
@@ -202,7 +226,8 @@ export async function validateMv3ExtensionDirAsync(
       valid: false,
       name: null,
       version: null,
-      error: translate(language, 'tarou.errDirNotFound'),
+      error: translate(language, 'extensionHost.errDirNotFound'),
+      errorCode: 'DIR_NOT_FOUND',
     }
   }
   try {
@@ -212,24 +237,58 @@ export async function validateMv3ExtensionDirAsync(
       valid: false,
       name: null,
       version: null,
-      error: translate(language, 'tarou.errDirNotFound'),
+      error: translate(language, 'extensionHost.errDirNotFound'),
+      errorCode: 'DIR_NOT_FOUND',
     }
   }
 
   const manifestPath = path.join(dir, 'manifest.json')
+  let manifestRaw: string
   try {
-    const checks: Array<Promise<unknown>> = [fs.promises.readFile(manifestPath, 'utf8')]
-    if (requireBackgroundJs) {
-      checks.push(fs.promises.access(path.join(dir, 'background.js')))
+    manifestRaw = await fs.promises.readFile(manifestPath, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return {
+        valid: false,
+        name: null,
+        version: null,
+        error: translate(language, 'extensionHost.errMissingManifest'),
+        errorCode: 'MISSING_MANIFEST',
+      }
     }
-    const [manifestRaw] = (await Promise.all(checks)) as [string]
+    return {
+      valid: false,
+      name: null,
+      version: null,
+      error: err instanceof Error ? err.message : String(err),
+      errorCode: 'INVALID_MANIFEST',
+    }
+  }
+
+  if (requireBackgroundJs) {
+    try {
+      await fs.promises.access(path.join(dir, 'background.js'))
+    } catch {
+      return {
+        valid: false,
+        name: null,
+        version: null,
+        error: translate(language, 'extensionHost.errMissingManifest'),
+        errorCode: 'MISSING_BACKGROUND_JS',
+      }
+    }
+  }
+
+  try {
     const rawManifest = JSON.parse(manifestRaw) as RawMv3Manifest
     if (rawManifest.manifest_version !== 3) {
       return {
         valid: false,
         name: rawManifest.name ?? null,
         version: rawManifest.version ?? null,
-        error: translate(language, 'tarou.errMv3Only'),
+        error: translate(language, 'extensionHost.errMv3Only'),
+        errorCode: 'MV3_ONLY',
       }
     }
     const meta = extractMv3ManifestMetadata(rawManifest)
@@ -242,6 +301,7 @@ export async function validateMv3ExtensionDirAsync(
           name: meta.name,
           version: meta.version,
           error: `Missing service worker: ${meta.serviceWorker}`,
+          errorCode: 'MISSING_SERVICE_WORKER',
         }
       }
     }
@@ -253,20 +313,12 @@ export async function validateMv3ExtensionDirAsync(
       manifest: meta,
     }
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
-      return {
-        valid: false,
-        name: null,
-        version: null,
-        error: translate(language, 'tarou.errMissingManifestOrBg'),
-      }
-    }
     return {
       valid: false,
       name: null,
       version: null,
       error: err instanceof Error ? err.message : String(err),
+      errorCode: 'INVALID_MANIFEST',
     }
   }
 }
@@ -321,18 +373,23 @@ export function buildElectronShimScript(params: {
   bridgePort: number
   bridgeToken: string
   initialGameTabId: number
+  wakeupPortName?: string
 }): string {
   const initialTabJson = JSON.stringify(params.initialGameTabId)
   const tokenJson = JSON.stringify(params.bridgeToken)
+  const wakeupPortJson = JSON.stringify(params.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME)
 
   return `(() => {
   const FALLBACK_PORT = ${params.bridgePort};
   const FALLBACK_TOKEN = ${tokenJson};
   const FALLBACK_GAME_TAB_ID = ${initialTabJson};
+  const WAKEUP_PORT_NAME = ${wakeupPortJson};
   const CLIENT_ROLE =
     typeof ServiceWorkerGlobalScope !== "undefined" && globalThis instanceof ServiceWorkerGlobalScope
       ? "sw"
       : "view";
+  const getRuntimeExtensionId = () =>
+    (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.id === "string" && chrome.runtime.id) || "";
   let cachedGameTabId = FALLBACK_GAME_TAB_ID;
   let tabIdSyncedFromEvent = false;
   let bridgeCfg = null;
@@ -404,6 +461,7 @@ export function buildElectronShimScript(params: {
 
   const rpc = async (method, ...args) => {
     const senderHref = typeof globalThis.location !== "undefined" ? globalThis.location.href : "";
+    const extensionId = getRuntimeExtensionId();
     const postRpc = async (cfg) =>
       fetch("http://127.0.0.1:" + cfg.port + "/rpc", {
         method: "POST",
@@ -411,7 +469,7 @@ export function buildElectronShimScript(params: {
           "Content-Type": "application/json",
           "X-Bridge-Token": cfg.token,
         },
-        body: JSON.stringify({ method, args, senderHref }),
+        body: JSON.stringify({ method, args, senderHref, extensionId }),
       });
 
     let cfg = await loadBridgeConfig(false);
@@ -477,7 +535,14 @@ export function buildElectronShimScript(params: {
       const origAdd = chrome.runtime.onConnect.addListener.bind(chrome.runtime.onConnect);
       setProp(chrome.runtime.onConnect, "addListener", (fn) => {
         return origAdd((port) => {
-          if (port && port.name === "__tarou_host_wakeup__") return;
+          if (
+            port &&
+            (port.name === WAKEUP_PORT_NAME ||
+              port.name === "__ext_host_wakeup__" ||
+              port.name === "__tarou_host_wakeup__")
+          ) {
+            return;
+          }
           try {
             if (port && (!port.sender || !port.sender.tab)) {
               const prevSender = port.sender || {};
@@ -617,13 +682,15 @@ export function buildElectronShimScript(params: {
           consecutiveFailures = 0;
           lastFailedKey = "";
         }
+        const extId = getRuntimeExtensionId();
         const wsUrl =
           "ws://127.0.0.1:" +
           cfg.port +
           "/ws?token=" +
           encodeURIComponent(cfg.token) +
           "&role=" +
-          CLIENT_ROLE;
+          CLIENT_ROLE +
+          (extId ? "&extensionId=" + encodeURIComponent(extId) : "");
         ws = new WebSocket(wsUrl);
       } catch {
         consecutiveFailures += 1;
@@ -757,9 +824,10 @@ interface StagingPlan {
 function createStagingPlan(
   sourceDir: string,
   rawManifest: RawMv3Manifest,
-  options?: { copyResourceDirs?: boolean },
+  options?: { copyResourceDirs?: boolean; wakeupPortName?: string },
 ): StagingPlan {
   const copyResourceDirs = Boolean(options?.copyResourceDirs)
+  const wakeupPortName = options?.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
   const resolved = path.resolve(sourceDir)
   const manifestMeta = extractMv3ManifestMetadata(rawManifest)
   const declaredRelPaths = [
@@ -780,6 +848,7 @@ function createStagingPlan(
   const rootFiles: string[] = []
   const sigParts: string[] = [
     `shim=${EXTENSION_SHIM_VERSION}`,
+    `wakeupPort=${wakeupPortName}`,
     ...(copyResourceDirs ? ['copyResourceDirs=1'] : []),
     `dir=${resolved}`,
     `manifest.json=${statSignatureEntry(path.join(resolved, 'manifest.json'))}`,
@@ -988,7 +1057,9 @@ export function stageMv3Extension(options: {
   initialGameTabId: number
   requireBackgroundJs?: boolean
   copyResourceDirs?: boolean
+  wakeupPortName?: string
 }): StageExtensionResult {
+  const wakeupPortName = options.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
   const check = validateMv3ExtensionDir(options.sourceDir, {
     requireBackgroundJs: options.requireBackgroundJs,
   })
@@ -1001,6 +1072,7 @@ export function stageMv3Extension(options: {
   ) as RawMv3Manifest
   const plan = createStagingPlan(options.sourceDir, rawManifest, {
     copyResourceDirs: options.copyResourceDirs,
+    wakeupPortName,
   })
 
   const reusableMeta = canReuseStagedExtension(options.stagedDir, plan)
@@ -1089,7 +1161,7 @@ export function stageMv3Extension(options: {
     path.join(options.stagedDir, 'host-wakeup.js'),
     [
       'try {',
-      '  const p = chrome.runtime.connect({ name: "__tarou_host_wakeup__" });',
+      `  const p = chrome.runtime.connect({ name: ${JSON.stringify(wakeupPortName)} });`,
       '  setTimeout(() => { try { p.disconnect(); } catch {} }, 400);',
       '} catch {}',
       '',
@@ -1107,6 +1179,7 @@ export function stageMv3Extension(options: {
       bridgePort: options.bridgePort,
       bridgeToken: options.bridgeToken,
       initialGameTabId: options.initialGameTabId,
+      wakeupPortName,
     }),
     'utf8',
   )

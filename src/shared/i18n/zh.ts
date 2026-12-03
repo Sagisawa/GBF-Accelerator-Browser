@@ -416,6 +416,11 @@ export const zh = {
     tarouSrcDefaultD: 'D:\\Chrome-Extension-Tarou',
     tarouSrcBundled: '内置 extensions/tarou',
   },
+  extensionHost: {
+    errDirNotFound: '目录不存在',
+    errMissingManifest: '缺少 manifest.json',
+    errMv3Only: '仅支持 Manifest V3 扩展',
+  },
   tarou: {
     title: '太郎插件兼容宿主 (MV3)',
     loadedBadge: '已挂载 v{version}',
@@ -815,6 +820,12 @@ export const zh = {
       paste: '粘贴',
       selectAll: '全选',
       inspect: '检查',
+    },
+    extensionSidePanel: {
+      reloadPanel: '刷新扩展面板',
+      openDevTools: '打开扩展面板 DevTools',
+      copy: '复制',
+      paste: '粘贴',
     },
     tarouPanelMenu: {
       reloadPanel: '刷新太郎面板',

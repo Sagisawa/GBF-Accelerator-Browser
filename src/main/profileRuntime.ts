@@ -9,7 +9,9 @@ import { CompanionWindowManager } from './companionWindow'
 import type { LocalCaBundle } from './certVerifier'
 import { DownloadManager } from './downloadManager'
 import type { EngineManager } from './engineManager'
+import { GENERIC_EXTENSION_COMPAT_PROFILE } from './extensionCompatProfile'
 import { ExtensionHostBridge } from './extensionHostBridge'
+import { ExtensionRegistry } from './extensionRegistry'
 import { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
@@ -55,6 +57,7 @@ export class ProfileRuntime {
   readonly toolPanelWindow: ToolPanelWindow
   readonly companionWindows: CompanionWindowManager
   readonly extensionBridge: ExtensionHostBridge
+  readonly extensionRegistry: ExtensionRegistry
   readonly tarouHost: TarouExtensionHost
   readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
@@ -253,10 +256,11 @@ export class ProfileRuntime {
       getDefaultGameEntry: () => this.getEffectiveGameEntry(),
       getSidePanelInfo: () => this.windowManager.getSidePanelInfo(),
       openSidePanel: () => this.windowManager.openSidePanel(),
-      onWindowPanelOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
+      onExclusivePopupOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
       playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
+      compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
       onBadgeChanged: (badgeText) => this.tarouHost.setBadgeText(badgeText),
       onContextMenuItemsChanged: (items, extensionName) => {
         this.windowManager.setTarouContextMenuItems(items, extensionName)
@@ -274,10 +278,15 @@ export class ProfileRuntime {
     })
     this.extensionBridge.setDockManager(this.windowDockManager)
 
+    this.extensionRegistry = new ExtensionRegistry({
+      bridge: this.extensionBridge,
+    })
+
     this.tarouHost = new TarouExtensionHost({
       userDataDir: this.profileDataDir,
       appRootDir: options.appRootDir,
       bridge: this.extensionBridge,
+      registry: this.extensionRegistry,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       onCorruptStorage: this.reportCorruptStorage,
     })
@@ -707,6 +716,7 @@ export class ProfileRuntime {
     this.windowManager.dispose()
     this.downloadManager.dispose()
     this.tarouHost.dispose()
+    this.extensionRegistry.unloadAll()
     this.userscriptHost.dispose()
 
     await this.extensionBridge.stop().catch(() => {})
