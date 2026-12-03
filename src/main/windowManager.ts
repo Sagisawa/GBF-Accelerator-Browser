@@ -209,6 +209,7 @@ export class WindowManager {
   private immersiveMode = false
   private immersiveToolbarRevealed = false
   private isToolbarMenuOpen = false
+  private shellHoverActive = false
   private immersiveHoverTimer: NodeJS.Timeout | null = null
 
   private onGameWebContentsCreated?: (wc: WebContents) => void
@@ -331,7 +332,18 @@ export class WindowManager {
           if (this.handleBuiltInShortcut(input)) return true
           return this.onBeforeInputEvent?.(input, source) ?? false
         },
-        onBeforeMouseEvent: (mouse, source) => this.onBeforeMouseEvent?.(mouse, source) ?? false,
+        onBeforeMouseEvent: (mouse, source) => {
+          if (
+            source === 'game' &&
+            this.shellHoverActive &&
+            (mouse.type === 'mouseMove' ||
+              mouse.type === 'mouseEnter' ||
+              mouse.type === 'mouseDown')
+          ) {
+            this.clearShellHoverState()
+          }
+          return this.onBeforeMouseEvent?.(mouse, source) ?? false
+        },
         onShouldSuppressContextMenu: () => this.onShouldSuppressContextMenu?.() ?? false,
         onDeferContextMenu: (showMenu) => this.onDeferContextMenu?.(showMenu) ?? false,
         onGestureCancel: () => this.onGestureCancel?.(),
@@ -851,6 +863,32 @@ export class WindowManager {
     return { shownAtMs: this.startupShownAtMs, shellLoadedAtMs: this.startupShellLoadedAtMs }
   }
 
+  private clearShellHoverState(): void {
+    this.shellHoverActive = false
+    const wc = this.getShellWebContents()
+    if (!wc || typeof wc.sendInputEvent !== 'function') return
+    wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+    wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+  }
+
+  private attachShellWebContents(wc: Electron.WebContents, label: 'mac-shell' | 'shell'): void {
+    wc.on('before-input-event', (event, input) => {
+      if (this.handleBuiltInShortcut(input) || this.onBeforeInputEvent?.(input, 'shell')) {
+        event.preventDefault()
+      }
+    })
+    wc.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.x < 0 || mouse.y < 0) return
+      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') {
+        this.shellHoverActive = true
+      } else if (mouse.type === 'mouseLeave') {
+        this.shellHoverActive = false
+      }
+    })
+    this.attachDiagnosticsToShellWebContents(wc, label)
+    wc.once('did-finish-load', () => this.recordStartupMark('shell-loaded'))
+  }
+
   private attachDiagnosticsToShellWebContents(wc: Electron.WebContents, label: string): void {
     wc.on('render-process-gone', (_event, details) => {
       this.diagnosticsSink?.({
@@ -1101,6 +1139,7 @@ export class WindowManager {
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
     this.macShellHoleClipper.reset(this.mainWindow)
     this.shellView = null
+    this.shellHoverActive = false
     this.overlayCoord.closeAllPopups()
   }
 
@@ -1208,6 +1247,7 @@ export class WindowManager {
 
     this.mainWindow = mainWindow
     this.shellView = null
+    this.shellHoverActive = false
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
 
@@ -1247,14 +1287,23 @@ export class WindowManager {
       this.onAlwaysOnTopChanged?.(isOnTop)
     })
     mainWindow.on('minimize', () => {
+      if (this.shellHoverActive) {
+        this.clearShellHoverState()
+      }
       this.onGestureCancel?.()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('hide', () => {
+      if (this.shellHoverActive) {
+        this.clearShellHoverState()
+      }
       this.onGestureCancel?.()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
+      if (this.shellHoverActive) {
+        this.clearShellHoverState()
+      }
       this.onGestureCancel?.()
       this.onOverlayBoundsChanged?.()
     })
@@ -1290,13 +1339,7 @@ export class WindowManager {
       const [cw, ch] = mainWindow.getContentSize()
       shellView.setBounds({ x: 0, y: 0, width: Math.max(1, cw), height: Math.max(1, ch) })
       this.shellView = shellView
-      shellView.webContents.on('before-input-event', (event, input) => {
-        if (this.handleBuiltInShortcut(input) || this.onBeforeInputEvent?.(input, 'shell')) {
-          event.preventDefault()
-        }
-      })
-      this.attachDiagnosticsToShellWebContents(shellView.webContents, 'mac-shell')
-      shellView.webContents.once('did-finish-load', () => this.recordStartupMark('shell-loaded'))
+      this.attachShellWebContents(shellView.webContents, 'mac-shell')
       if (rendererUrl) {
         void shellView.webContents.loadURL(rendererUrl)
       } else {
@@ -1305,15 +1348,7 @@ export class WindowManager {
       this.updateViewBounds()
     } else {
       const browserWin = mainWindow as BrowserWindow
-      browserWin.webContents.on('before-input-event', (event, input) => {
-        if (this.handleBuiltInShortcut(input) || this.onBeforeInputEvent?.(input, 'shell')) {
-          event.preventDefault()
-        }
-      })
-      this.attachDiagnosticsToShellWebContents(browserWin.webContents, 'shell')
-      browserWin.webContents.once('did-finish-load', () =>
-        this.recordStartupMark('shell-loaded'),
-      )
+      this.attachShellWebContents(browserWin.webContents, 'shell')
       if (rendererUrl) {
         void browserWin.loadURL(rendererUrl)
       } else {
@@ -1589,6 +1624,14 @@ export class WindowManager {
   toggleImmersiveMode(): LayoutState {
     this.immersiveMode = !this.immersiveMode
     this.immersiveToolbarRevealed = false
+    if (this.immersiveMode) {
+      this.clearShellHoverState()
+    }
+    this.diagnosticsSink?.({
+      category: 'viewport',
+      event: 'immersive-mode-toggle',
+      data: { immersiveMode: this.immersiveMode },
+    })
     this.syncImmersiveHoverWatch()
     this.updateViewBounds()
     this.emitLayoutState()
@@ -1609,6 +1652,14 @@ export class WindowManager {
       return this.getLayoutState()
     }
     this.immersiveToolbarRevealed = next
+    if (!next) {
+      this.clearShellHoverState()
+    }
+    this.diagnosticsSink?.({
+      category: 'viewport',
+      event: 'immersive-toolbar-reveal',
+      data: { revealed: next },
+    })
     this.updateViewBounds()
     this.emitLayoutState()
     return this.getLayoutState()

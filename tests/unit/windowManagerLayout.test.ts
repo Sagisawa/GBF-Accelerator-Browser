@@ -33,6 +33,7 @@ const {
     private muted = false
     windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
     loadUrlCalls: string[] = []
+    sentInputEvents: Array<Record<string, unknown>> = []
 
     isDestroyed(): boolean {
       return this.destroyed
@@ -68,6 +69,13 @@ const {
     }
     async loadFile(): Promise<void> {}
     send(): void {}
+    sendInputEvent(inputEvent: Record<string, unknown>): void {
+      this.sentInputEvents.push(inputEvent)
+      const type = inputEvent.type
+      if (type === 'mouseMove' || type === 'mouseEnter' || type === 'mouseLeave') {
+        this.emit('before-mouse-event', { preventDefault: () => {} }, inputEvent)
+      }
+    }
     close(): void {
       this.destroyed = true
     }
@@ -2091,5 +2099,99 @@ describe('WindowManager toast notifications for immersive mode and URL copy', ()
     })
 
     wm.dispose()
+  })
+})
+
+describe('WindowManager shell hover & tooltip clearing across immersive/gameView transitions', () => {
+  it('clears shell hover state when immersive toolbar hides or mouse enters gameView on macOS', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    try {
+      const dir = makeTempDir('shell-hover-')
+      const diagEvents: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+      const wm = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        diagnosticsSink: Object.assign(
+          (entry: { category: string; event: string; data?: Record<string, unknown> }) => {
+            diagEvents.push(entry)
+          },
+          { isEnabled: () => true },
+        ),
+      })
+      const { mainWindow, gameView } = wm.createWindows()
+      const shellWc = wm.getShellWebContents() as unknown as {
+        emit: (e: string, ...args: unknown[]) => void
+        sentInputEvents: Array<Record<string, unknown>>
+      }
+      const gameWc = (
+        gameView as unknown as {
+          webContents: {
+            emit: (e: string, ...args: unknown[]) => void
+            sentInputEvents: Array<Record<string, unknown>>
+          }
+        }
+      ).webContents
+
+      expect(shellWc).not.toBeNull()
+      expect(shellWc).not.toBe(gameWc)
+
+      // Hovering TopToolbar button sets shell hover active, then moving into gameView clears shell hover once
+      shellWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 380, y: 18 })
+      gameWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 290, y: 95 })
+      expect(shellWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+      expect(gameWc.sentInputEvents).toEqual([])
+
+      // Subsequent mouse moves in gameView must not re-trigger or send anything to shellWc or gameWc
+      gameWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 295, y: 100 })
+      expect(shellWc.sentInputEvents).toHaveLength(2)
+      expect(gameWc.sentInputEvents).toEqual([])
+
+      // Entering immersive mode and hiding revealed toolbar also clears shell hover/tooltip state
+      shellWc.sentInputEvents.length = 0
+      wm.toggleImmersiveMode()
+      expect(shellWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+
+      shellWc.sentInputEvents.length = 0
+      wm.setImmersiveToolbarRevealed(true)
+      expect(shellWc.sentInputEvents).toEqual([])
+      shellWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 380, y: 16 })
+      wm.setImmersiveToolbarRevealed(false)
+      expect(shellWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+      expect(
+        diagEvents.filter(
+          (e) =>
+            e.category === 'viewport' &&
+            (e.event === 'immersive-mode-toggle' || e.event === 'immersive-toolbar-reveal'),
+        ),
+      ).toEqual([
+        { category: 'viewport', event: 'immersive-mode-toggle', data: { immersiveMode: true } },
+        { category: 'viewport', event: 'immersive-toolbar-reveal', data: { revealed: true } },
+        { category: 'viewport', event: 'immersive-toolbar-reveal', data: { revealed: false } },
+      ])
+
+      // Window blur while shell is hovered clears shell hover state
+      shellWc.sentInputEvents.length = 0
+      shellWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 20, y: 20 })
+      mainWindow.emit('blur')
+      expect(shellWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+
+      wm.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 })

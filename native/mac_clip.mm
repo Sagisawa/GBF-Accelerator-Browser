@@ -71,6 +71,17 @@ static void applyLayerMaskRect(CALayer* layer, CGRect maskRect) {
   }
 }
 
+static void clearViewTooltipsRecursively(NSView* view) {
+  if (!view) return;
+  if ([view toolTip] != nil) {
+    [view setToolTip:nil];
+  }
+  [view removeAllToolTips];
+  for (NSView* sub in [view subviews]) {
+    clearViewTooltipsRecursively(sub);
+  }
+}
+
 @interface GBFMacClipContainerView : NSView
 @property(nonatomic, copy) NSString* clipKey;
 @property(nonatomic, assign) BOOL isHoleMode;
@@ -83,6 +94,7 @@ static void applyLayerMaskRect(CALayer* layer, CGRect maskRect) {
 - (NSView*)hitTest:(NSPoint)point {
   if (self.isHoleMode) {
     if (self.holeEnabled && NSPointInRect(point, self.holeRect)) {
+      clearViewTooltipsRecursively(self);
       return nil;
     }
     return [super hitTest:point];
@@ -250,8 +262,11 @@ static void applyWrapperGeometry(GBFMacClipContainerView* wrapper, NSView* top,
   NSRect rect = NSMakeRect((CGFloat)x, appkitY, safeW, safeH);
 
   if (wrapper.isHoleMode) {
+    BOOL nextHoleEnabled = (visible && safeW > 0 && safeH > 0) ? YES : NO;
+    BOOL holeChanged =
+        (wrapper.holeEnabled != nextHoleEnabled) || !NSEqualRects(wrapper.holeRect, rect);
     wrapper.holeRect = rect;
-    wrapper.holeEnabled = visible && safeW > 0 && safeH > 0;
+    wrapper.holeEnabled = nextHoleEnabled;
     if (!NSEqualRects([wrapper frame], topBounds)) {
       [wrapper setFrame:topBounds];
     }
@@ -259,6 +274,9 @@ static void applyWrapperGeometry(GBFMacClipContainerView* wrapper, NSView* top,
       [wrapper setBounds:topBounds];
     }
     [wrapper setHidden:NO];
+    if (holeChanged && nextHoleEnabled) {
+      clearViewTooltipsRecursively(wrapper);
+    }
     return;
   }
 
