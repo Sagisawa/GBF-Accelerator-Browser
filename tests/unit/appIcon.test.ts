@@ -3,12 +3,90 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { createFromPathMock, dockSetIconMock, electronAppMock } = vi.hoisted(() => {
+const {
+  createEmptyMock,
+  createFromDataURLMock,
+  createFromPathMock,
+  dockSetIconMock,
+  electronAppMock,
+  nativeImageApi,
+} = vi.hoisted(() => {
   const dockSetIconMock = vi.fn()
   const createFromPathMock = vi.fn((iconPath: string) => ({
     isEmpty: () => false,
     iconPath,
   }))
+
+  interface MockBitmapImage {
+    width: number
+    height: number
+    isEmpty: () => boolean
+    getSize: () => { width: number; height: number }
+    resize: ReturnType<typeof vi.fn>
+    toPNG: ReturnType<typeof vi.fn>
+  }
+
+  const makeBitmapImage = (
+    width: number,
+    height: number,
+    empty = false,
+    emptyPng = false,
+  ): MockBitmapImage => ({
+    width,
+    height,
+    isEmpty: () => empty,
+    getSize: () => ({ width, height }),
+    resize: vi.fn((opts: { width?: number; height?: number }) => {
+      const nextWidth =
+        opts.width ??
+        (opts.height && height > 0 ? Math.round((width * opts.height) / height) : width)
+      const nextHeight =
+        opts.height ??
+        (opts.width && width > 0 ? Math.round((height * opts.width) / width) : height)
+      return makeBitmapImage(nextWidth, nextHeight, empty, emptyPng)
+    }),
+    toPNG: vi.fn(() =>
+      empty || emptyPng ? Buffer.alloc(0) : Buffer.from(`png-${width}x${height}`),
+    ),
+  })
+
+  const createFromDataURLMock = vi.fn((dataUrl: string) => {
+    if (dataUrl.includes('svg') || dataUrl.includes('empty')) {
+      return makeBitmapImage(0, 0, true)
+    }
+    if (dataUrl.includes('16x16')) {
+      return makeBitmapImage(16, 16, false)
+    }
+    if (dataUrl.includes('64x48')) {
+      return makeBitmapImage(64, 48, false)
+    }
+    if (dataUrl.includes('48x64')) {
+      return makeBitmapImage(48, 64, false)
+    }
+    if (dataUrl.includes('zero-png')) {
+      return makeBitmapImage(48, 48, false, true)
+    }
+    return makeBitmapImage(48, 48, false)
+  })
+
+  const createEmptyMock = vi.fn(() => {
+    const representations: Array<{ scaleFactor?: number; buffer?: Buffer; width?: number; height?: number }> = []
+    return {
+      representations,
+      addRepresentation: vi.fn((opts: { scaleFactor?: number; buffer?: Buffer; width?: number; height?: number }) => {
+        representations.push(opts)
+      }),
+      isEmpty: () => representations.length === 0,
+      getScaleFactors: () => representations.map((r) => r.scaleFactor ?? 1),
+    }
+  })
+
+  const nativeImageApi = {
+    createFromPath: createFromPathMock,
+    createFromDataURL: createFromDataURLMock,
+    createEmpty: createEmptyMock,
+  }
+
   const electronAppMock = {
     isPackaged: false,
     getAppPath: vi.fn<() => string>(() => process.cwd()),
@@ -16,14 +94,19 @@ const { createFromPathMock, dockSetIconMock, electronAppMock } = vi.hoisted(() =
       setIcon: dockSetIconMock,
     },
   }
-  return { createFromPathMock, dockSetIconMock, electronAppMock }
+  return {
+    createEmptyMock,
+    createFromDataURLMock,
+    createFromPathMock,
+    dockSetIconMock,
+    electronAppMock,
+    nativeImageApi,
+  }
 })
 
 vi.mock('electron', () => ({
   app: electronAppMock,
-  nativeImage: {
-    createFromPath: createFromPathMock,
-  },
+  nativeImage: nativeImageApi,
   shell: {
     readShortcutLink: vi.fn(),
   },
@@ -32,6 +115,7 @@ vi.mock('electron', () => ({
 import {
   applyMacDockIcon,
   applyWindowIconForTheme,
+  createMenuIconFromDataUrl,
   resetAppIconCacheForTests,
   resolveAppIconPath,
   resolveMacDockIconPath,
@@ -66,6 +150,9 @@ beforeEach(() => {
   resetAppIconCacheForTests()
   dockSetIconMock.mockReset()
   createFromPathMock.mockClear()
+  createFromDataURLMock.mockClear()
+  createEmptyMock.mockClear()
+  nativeImageApi.createEmpty = createEmptyMock
   electronAppMock.isPackaged = false
   electronAppMock.getAppPath.mockReturnValue(process.cwd())
   setResourcesPath(undefined)
@@ -219,5 +306,109 @@ describe('appIcon theme resolution and switching', () => {
     applyWindowIconForTheme(aliveWin, 'light')
     expect(setIcon).toHaveBeenCalledTimes(2)
     expect(setIcon).toHaveBeenLastCalledWith(expect.objectContaining({ iconPath: lightPng }))
+  })
+})
+
+describe('createMenuIconFromDataUrl', () => {
+  it('returns undefined for null, empty, non-image URLs, and undecodable images while caching negative decodes', () => {
+    expect(createMenuIconFromDataUrl(null)).toBeUndefined()
+    expect(createMenuIconFromDataUrl('')).toBeUndefined()
+    expect(createMenuIconFromDataUrl('https://example.com/icon.png')).toBeUndefined()
+    expect(createFromDataURLMock).not.toHaveBeenCalled()
+
+    const svgDataUrl = 'data:image/svg+xml;base64,PHN2Zy8+'
+    expect(createMenuIconFromDataUrl(svgDataUrl)).toBeUndefined()
+    expect(createMenuIconFromDataUrl(svgDataUrl)).toBeUndefined()
+    expect(createFromDataURLMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('builds a 1x and 2x Retina composite icon for larger sources, omits width/height on PNG buffers, and caches results', () => {
+    const pngDataUrl = 'data:image/png;base64,48x48'
+    const icon = createMenuIconFromDataUrl(pngDataUrl) as unknown as {
+      representations: Array<{
+        scaleFactor?: number
+        buffer?: Buffer
+        width?: number
+        height?: number
+      }>
+      isEmpty: () => boolean
+    }
+    expect(icon).toBeDefined()
+    expect(icon.isEmpty()).toBe(false)
+    expect(icon.representations).toHaveLength(2)
+    expect(icon.representations[0]).toEqual({
+      scaleFactor: 1,
+      buffer: Buffer.from('png-16x16'),
+    })
+    expect(icon.representations[1]).toEqual({
+      scaleFactor: 2,
+      buffer: Buffer.from('png-32x32'),
+    })
+    expect(icon.representations[0].width).toBeUndefined()
+    expect(icon.representations[0].height).toBeUndefined()
+
+    const cached = createMenuIconFromDataUrl(pngDataUrl)
+    expect(cached).toBe(icon)
+    expect(createFromDataURLMock).toHaveBeenCalledTimes(1)
+
+    resetAppIconCacheForTests()
+    createMenuIconFromDataUrl(pngDataUrl)
+    expect(createFromDataURLMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('adds only the 1x representation when the source icon is already 16x16 or smaller', () => {
+    const icon = createMenuIconFromDataUrl('data:image/png;base64,16x16') as unknown as {
+      representations: Array<{ scaleFactor?: number; buffer?: Buffer }>
+    }
+    expect(icon.representations).toHaveLength(1)
+    expect(icon.representations[0]).toEqual({
+      scaleFactor: 1,
+      buffer: Buffer.from('png-16x16'),
+    })
+  })
+
+  it('falls back to resized 1x image when nativeImage.createEmpty is unavailable', () => {
+    ;(nativeImageApi as { createEmpty?: unknown }).createEmpty = undefined
+    const icon = createMenuIconFromDataUrl('data:image/png;base64,fallback') as unknown as {
+      width: number
+      height: number
+    }
+    expect(icon).toBeDefined()
+    expect(icon.width).toBe(16)
+    expect(icon.height).toBe(16)
+  })
+
+  it('preserves aspect ratio for non-square wide and tall icons at 1x and 2x', () => {
+    const wide = createMenuIconFromDataUrl('data:image/png;base64,64x48') as unknown as {
+      representations: Array<{ scaleFactor?: number; buffer?: Buffer }>
+    }
+    expect(wide.representations).toEqual([
+      { scaleFactor: 1, buffer: Buffer.from('png-16x12') },
+      { scaleFactor: 2, buffer: Buffer.from('png-32x24') },
+    ])
+
+    const tall = createMenuIconFromDataUrl('data:image/png;base64,48x64') as unknown as {
+      representations: Array<{ scaleFactor?: number; buffer?: Buffer }>
+    }
+    expect(tall.representations).toEqual([
+      { scaleFactor: 1, buffer: Buffer.from('png-12x16') },
+      { scaleFactor: 2, buffer: Buffer.from('png-24x32') },
+    ])
+  })
+
+  it('falls back to resized 1x image when no PNG representations were added', () => {
+    createEmptyMock.mockImplementationOnce(() => ({
+      representations: [],
+      addRepresentation: vi.fn(),
+      // Intentionally omit isEmpty to verify addedCount guards fallback
+    }) as unknown as ReturnType<typeof createEmptyMock>)
+
+    const icon = createMenuIconFromDataUrl('data:image/png;base64,zero-png') as unknown as {
+      width: number
+      height: number
+    }
+    expect(icon).toBeDefined()
+    expect(icon.width).toBe(16)
+    expect(icon.height).toBe(16)
   })
 })

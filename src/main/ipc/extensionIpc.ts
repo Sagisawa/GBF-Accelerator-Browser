@@ -7,6 +7,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 import type { TarouHostStatus, TarouMenuActionId, TarouViewTarget } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
+import { createMenuIconFromDataUrl } from '../appIcon'
 import type { IpcContext } from './context'
 
 const VALID_TAROU_MENU_ACTIONS = new Set<string>(['reloadTarou', 'manageTarou', 'backToTarou'])
@@ -301,8 +302,10 @@ export function buildToolbarCustomExtensionsMenuTemplate(
       )
 
       const badgeSuffix = ext.badgeText ? ` [${ext.badgeText}]` : ''
+      const icon = createMenuIconFromDataUrl(ext.iconDataUrl)
       template.push({
         label: `${escapeMenuLabel(displayName)}${badgeSuffix}`,
+        ...(icon ? { icon } : {}),
         submenu,
       })
     }

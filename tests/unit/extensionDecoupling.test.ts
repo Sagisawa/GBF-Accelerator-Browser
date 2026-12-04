@@ -142,6 +142,42 @@ vi.mock('electron', () => ({
   Menu: {
     buildFromTemplate: mockMenuBuildFromTemplate,
   },
+  nativeImage: {
+    createFromDataURL: vi.fn((dataUrl: string) => {
+      if (dataUrl.includes('svg')) {
+        return {
+          isEmpty: (): boolean => true,
+          getSize: () => ({ width: 0, height: 0 }),
+          resize: () => ({ isEmpty: (): boolean => true, toPNG: () => Buffer.alloc(0) }),
+          toPNG: () => Buffer.alloc(0),
+        }
+      }
+      interface MockNativeImg {
+        isEmpty: () => boolean
+        getSize: () => { width: number; height: number }
+        resize: (opts: { width: number; height: number }) => MockNativeImg
+        toPNG: () => Buffer
+      }
+      const makeImg = (w: number, h: number): MockNativeImg => ({
+        isEmpty: () => false,
+        getSize: () => ({ width: w, height: h }),
+        resize: (opts: { width: number; height: number }) => makeImg(opts.width, opts.height),
+        toPNG: () => Buffer.from(`png-${w}x${h}`),
+      })
+      return makeImg(48, 48)
+    }),
+    createEmpty: vi.fn(() => {
+      const reps: Array<{ scaleFactor?: number; buffer?: Buffer }> = []
+      return {
+        addRepresentation: (opts: { scaleFactor?: number; buffer?: Buffer }) => reps.push(opts),
+        isEmpty: () => reps.length === 0,
+        getScaleFactors: () => reps.map((r) => r.scaleFactor ?? 1),
+      }
+    }),
+  },
+  shell: {
+    readShortcutLink: vi.fn(),
+  },
   Notification: class MockNotification extends MockEventEmitter {
     static isSupported() {
       return true
@@ -177,6 +213,7 @@ vi.mock('electron', () => ({
   WebContentsView: class MockWebContentsView {},
 }))
 
+import { resetAppIconCacheForTests } from '../../src/main/appIcon'
 import { ExtensionHostBridge } from '../../src/main/extensionHostBridge'
 import { createTarouCompatProfile } from '../../src/main/extensionCompatProfile'
 import { ExtensionRegistry } from '../../src/main/extensionRegistry'
@@ -190,6 +227,7 @@ const activeBridges: ExtensionHostBridge[] = []
 const tempDirs: string[] = []
 
 afterEach(async () => {
+  resetAppIconCacheForTests()
   createdWindows.length = 0
   mockMenuBuildFromTemplate.mockClear()
   while (activeBridges.length > 0) {
@@ -1300,5 +1338,80 @@ describe('Extension decoupling & multi-extension isolation', () => {
     expect(labels.some((l) => l!.includes('Toolbar Ext'))).toBe(true)
     expect(labels).toContain('全部重载已启用扩展')
     expect(labels).toContain('打开自定义扩展设置...')
+  })
+
+  it('attaches resized icons for custom extensions with valid iconDataUrl and omits undecodable ones', () => {
+    const baseExt = {
+      extensionId: 'ext-a',
+      sourceDir: '/ext/a',
+      enabled: true,
+      loaded: true,
+      manifest: {
+        manifestVersion: 3 as const,
+        name: 'Ext With PNG',
+        version: '1.0.0',
+        description: '',
+        permissions: ['storage'],
+        hostPermissions: [],
+        unsupportedPermissions: [],
+        hasServiceWorker: true,
+        hasContentScripts: false,
+        actionPopupPath: 'popup.html',
+        sidePanelPath: null,
+        optionsPath: null,
+        devtoolsPage: null,
+      },
+      warnings: [],
+      badgeText: '',
+      error: null,
+      addedAt: 1,
+      updatedAt: 1,
+    }
+    const runtime = {
+      windowManager: {
+        getGameTabInfo: () => ({ id: 1 }),
+        openExperimentalSection: vi.fn(),
+        setActiveTab: vi.fn(),
+        reload: vi.fn(),
+      },
+      customExtensionHost: {
+        getStatus: () => ({
+          masterEnabled: true,
+          extensions: [
+            { ...baseExt, id: '1', iconDataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+            {
+              ...baseExt,
+              id: '2',
+              manifest: { ...baseExt.manifest, name: 'Ext With SVG' },
+              iconDataUrl: 'data:image/svg+xml;base64,PHN2Zy8+',
+            },
+            {
+              ...baseExt,
+              id: '3',
+              manifest: { ...baseExt.manifest, name: 'Ext Without Icon' },
+              iconDataUrl: null,
+            },
+          ],
+          error: null,
+        }),
+        openView: vi.fn(),
+        triggerAction: vi.fn(),
+        reloadExtension: vi.fn(async () => ({ ok: true })),
+        setExtensionEnabled: vi.fn(async () => ({ ok: true })),
+        reloadAll: vi.fn(async () => ({ ok: true })),
+      },
+    } as unknown as Parameters<typeof buildToolbarCustomExtensionsMenuTemplate>[1]
+
+    const template = buildToolbarCustomExtensionsMenuTemplate(
+      { t: (key, vars) => translate('zh', key, vars) },
+      runtime,
+    )
+
+    const pngItem = template.find((item) => item.label === 'Ext With PNG')
+    const svgItem = template.find((item) => item.label === 'Ext With SVG')
+    const nullItem = template.find((item) => item.label === 'Ext Without Icon')
+    expect(pngItem?.icon).toBeDefined()
+    expect(svgItem?.icon).toBeUndefined()
+    expect(nullItem?.icon).toBeUndefined()
   })
 })

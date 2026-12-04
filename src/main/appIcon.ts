@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, nativeImage, shell, type BaseWindow, type BrowserWindow, type NativeImage } from 'electron'
@@ -7,8 +8,10 @@ import type { AppTheme } from '@shared/types'
 export const APP_USER_MODEL_ID = 'com.sagisawa.gbf-accelerator-browser'
 export const APP_DISPLAY_NAME = 'GBF Accelerator Browser'
 
+const MAX_CACHED_MENU_ICONS = 64
 const cachedIconPaths = new Map<AppTheme, string | null>()
 const cachedNativeIcons = new Map<string, NativeImage>()
+const cachedMenuIcons = new Map<string, NativeImage | null>()
 let cachedPngIconPath: string | null | undefined
 let lastAppliedMacDockTheme: AppTheme | null = null
 let devShortcutCleanupTimer: NodeJS.Timeout | null = null
@@ -16,6 +19,7 @@ let devShortcutCleanupTimer: NodeJS.Timeout | null = null
 export function resetAppIconCacheForTests(): void {
   cachedIconPaths.clear()
   cachedNativeIcons.clear()
+  cachedMenuIcons.clear()
   cachedPngIconPath = undefined
   lastAppliedMacDockTheme = null
 }
@@ -492,6 +496,119 @@ export function resolveExtensionWindowIconPath(options: {
   }
 
   return undefined
+}
+
+function setCachedMenuIcon(key: string, value: NativeImage | null): void {
+  if (cachedMenuIcons.size >= MAX_CACHED_MENU_ICONS && !cachedMenuIcons.has(key)) {
+    const oldestKey = cachedMenuIcons.keys().next().value
+    if (oldestKey !== undefined) {
+      cachedMenuIcons.delete(oldestKey)
+    }
+  }
+  cachedMenuIcons.set(key, value)
+}
+
+function buildProportionalResizeOptions(
+  origSize: { width: number; height: number } | null,
+  target: number,
+): Electron.ResizeOptions {
+  if (
+    !origSize ||
+    origSize.width <= 0 ||
+    origSize.height <= 0 ||
+    origSize.width === origSize.height
+  ) {
+    return { width: target, height: target, quality: 'best' }
+  }
+  return origSize.width > origSize.height
+    ? { width: target, quality: 'best' }
+    : { height: target, quality: 'best' }
+}
+
+/**
+ * Decodes an image data URL into a `NativeImage` sized for native menus (default 16x16),
+ * adding a 2x PNG representation for Retina displays when the source is larger.
+ */
+export function createMenuIconFromDataUrl(
+  dataUrl: string | null | undefined,
+  size = 16,
+): NativeImage | undefined {
+  if (
+    !dataUrl ||
+    typeof dataUrl !== 'string' ||
+    !dataUrl.startsWith('data:image/') ||
+    typeof nativeImage?.createFromDataURL !== 'function'
+  ) {
+    return undefined
+  }
+
+  const logicalSize = Number.isFinite(size) && size > 0 ? Math.round(size) : 16
+  const digest = crypto.createHash('sha256').update(dataUrl).digest('hex')
+  const cacheKey = `${logicalSize}:${digest}`
+  if (cachedMenuIcons.has(cacheKey)) {
+    return cachedMenuIcons.get(cacheKey) ?? undefined
+  }
+
+  try {
+    const src = nativeImage.createFromDataURL(dataUrl)
+    if (!src || typeof src.isEmpty !== 'function' || src.isEmpty()) {
+      setCachedMenuIcon(cacheKey, null)
+      return undefined
+    }
+
+    const origSize = typeof src.getSize === 'function' ? src.getSize() : null
+    const resized1x =
+      typeof src.resize === 'function'
+        ? src.resize(buildProportionalResizeOptions(origSize, logicalSize))
+        : src
+    if (!resized1x || (typeof resized1x.isEmpty === 'function' && resized1x.isEmpty())) {
+      setCachedMenuIcon(cacheKey, null)
+      return undefined
+    }
+
+    let result: NativeImage = resized1x
+    if (
+      typeof nativeImage.createEmpty === 'function' &&
+      typeof resized1x.toPNG === 'function'
+    ) {
+      const composite = nativeImage.createEmpty()
+      if (composite && typeof composite.addRepresentation === 'function') {
+        // Omit width/height when passing encoded PNG buffers so Electron does not treat them as raw bitmaps.
+        let addedCount = 0
+        const png1x = resized1x.toPNG()
+        if (png1x && png1x.length > 0) {
+          composite.addRepresentation({ scaleFactor: 1.0, buffer: png1x })
+          addedCount += 1
+        }
+
+        const shouldAdd2x =
+          !origSize || origSize.width > logicalSize || origSize.height > logicalSize
+        if (shouldAdd2x && typeof src.resize === 'function') {
+          const resized2x = src.resize(buildProportionalResizeOptions(origSize, logicalSize * 2))
+          if (
+            resized2x &&
+            (typeof resized2x.isEmpty !== 'function' || !resized2x.isEmpty()) &&
+            typeof resized2x.toPNG === 'function'
+          ) {
+            const png2x = resized2x.toPNG()
+            if (png2x && png2x.length > 0) {
+              composite.addRepresentation({ scaleFactor: 2.0, buffer: png2x })
+              addedCount += 1
+            }
+          }
+        }
+
+        if (addedCount > 0 && (typeof composite.isEmpty !== 'function' || !composite.isEmpty())) {
+          result = composite
+        }
+      }
+    }
+
+    setCachedMenuIcon(cacheKey, result)
+    return result
+  } catch {
+    return undefined
+  }
 }
 
 /**
