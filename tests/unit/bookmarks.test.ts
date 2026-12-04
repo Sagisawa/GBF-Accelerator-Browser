@@ -26,6 +26,7 @@ import {
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   getDefaultBookmarkList,
+  hasNonReloadBookmarkKeymap,
   localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
@@ -610,6 +611,100 @@ describe('bookmarks', () => {
       { name: 'A2', url: '#trial_battle', background: '#eee3c8', index: 2, parent: 0, keymap: 'Q' },
     ])
     expect(dupState.list.map((b) => b.keymap)).toEqual(['Q', ''])
+
+    manager.dispose()
+  })
+
+  it('disables built-in F5 reload only when F5 is bound to an active non-reload bookmark', () => {
+    expect(hasNonReloadBookmarkKeymap(DEFAULT_BOOKMARK_LIST, 'F5')).toBe(false)
+    expect(
+      hasNonReloadBookmarkKeymap(
+        [{ name: '占位', url: 'none', background: '#297fc8', index: 1, parent: 0, keymap: 'F5' }],
+        'F5',
+      ),
+    ).toBe(false)
+    expect(
+      hasNonReloadBookmarkKeymap(
+        [{ name: '刷新', url: 'reload', background: '#bb1155', index: 1, parent: 0, keymap: 'F5' }],
+        'F5',
+      ),
+    ).toBe(false)
+    expect(
+      hasNonReloadBookmarkKeymap(
+        [{ name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: 'F5' }],
+        'F5',
+      ),
+    ).toBe(true)
+    expect(
+      hasNonReloadBookmarkKeymap(
+        [{ name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: 'f5' }],
+        'F5',
+      ),
+    ).toBe(false)
+
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-f5-'))
+    tempDirs.push(userDataDir)
+
+    const navigated: string[] = []
+    const reloaded = vi.fn()
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#quest/assist',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: reloaded,
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    const f5Input = {
+      type: 'keyDown' as const,
+      key: 'F5',
+      code: 'F5',
+      isAutoRepeat: false,
+      isComposing: false,
+      shift: false,
+      control: false,
+      alt: false,
+      meta: false,
+      modifiers: [],
+      location: 0,
+    }
+
+    // Default list: F5 is unbound -> built-in F5 reload stays enabled
+    expect(manager.hasNonReloadBookmarkForKey('F5')).toBe(false)
+    expect(manager.handleBeforeInputEvent(f5Input, 'game')).toBe(false)
+
+    // Bind F5 to the reload bookmark -> still allowed, and bookmark triggers reload once
+    const reloadIdx = manager.getState().list.findIndex((item) => item.url === 'reload')
+    expect(reloadIdx).toBeGreaterThanOrEqual(0)
+    const withReloadF5 = manager.getState().list.map((item, idx) =>
+      idx === reloadIdx ? { ...item, keymap: 'F5' } : item,
+    )
+    manager.setList(withReloadF5)
+    expect(manager.hasNonReloadBookmarkForKey('F5')).toBe(false)
+    expect(manager.handleBeforeInputEvent(f5Input, 'game')).toBe(true)
+    expect(reloaded).toHaveBeenCalledTimes(1)
+
+    // Bind F5 to a non-reload bookmark (#mypage) -> built-in F5 reload disabled, bookmark triggers navigation
+    const homeIdx = manager.getState().list.findIndex((item) => item.url === '#mypage')
+    expect(homeIdx).toBeGreaterThanOrEqual(0)
+    manager.setList(assignBookmarkKeymap(manager.getState().list, homeIdx, 'F5'))
+    expect(manager.hasNonReloadBookmarkForKey('F5')).toBe(true)
+    expect(manager.handleBeforeInputEvent(f5Input, 'game')).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#mypage'])
+    expect(reloaded).toHaveBeenCalledTimes(1)
+
+    // Clear F5 from non-reload bookmark -> built-in F5 reload re-enabled
+    manager.setList(assignBookmarkKeymap(manager.getState().list, homeIdx, ''))
+    expect(manager.hasNonReloadBookmarkForKey('F5')).toBe(false)
 
     manager.dispose()
   })

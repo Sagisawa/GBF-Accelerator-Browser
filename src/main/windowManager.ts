@@ -23,7 +23,11 @@ import type {
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
-import { getImmersiveModeShortcutLabel, isImmersiveModeShortcut } from '@shared/platform'
+import {
+  getImmersiveModeShortcutLabel,
+  isImmersiveModeShortcut,
+  isWindowsF5ReloadShortcut,
+} from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import {
   DEFAULT_GAME_ENTRY,
@@ -219,6 +223,7 @@ export class WindowManager {
   private onGestureCancel?: () => void
   private onOverlayBoundsChanged?: () => void
   private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
+  private isBuiltInF5ReloadDisabled?: () => boolean
   private onBeforeMouseEvent?: (mouse: Electron.MouseInputEvent, source: 'game' | 'shell') => boolean
   private onBookmarkAppCommand?: (baseKey: '鼠标侧键1' | '鼠标侧键2') => boolean
   private onGameInputFocusReset?: () => void
@@ -332,7 +337,9 @@ export class WindowManager {
           }),
         onBeforeInputEvent: (input, source) => {
           if (this.handleBuiltInShortcut(input)) return true
-          return this.onBeforeInputEvent?.(input, source) ?? false
+          if (this.onBeforeInputEvent?.(input, source)) return true
+          if (source === 'game' && this.handleGameF5ReloadShortcut(input)) return true
+          return false
         },
         onBeforeMouseEvent: (mouse, source) => {
           if (
@@ -433,6 +440,9 @@ export class WindowManager {
   }
   setOnBeforeInputEvent(cb: (input: Electron.Input, source: 'game' | 'shell') => boolean): void {
     this.onBeforeInputEvent = cb
+  }
+  setIsBuiltInF5ReloadDisabled(cb: () => boolean): void {
+    this.isBuiltInF5ReloadDisabled = cb
   }
   setOnBeforeMouseEvent(
     cb: (mouse: Electron.MouseInputEvent, source: 'game' | 'shell') => boolean,
@@ -844,6 +854,13 @@ export class WindowManager {
       return true
     }
     return false
+  }
+
+  private handleGameF5ReloadShortcut(input: Electron.Input): boolean {
+    if (!isWindowsF5ReloadShortcut(input, process.platform)) return false
+    if (this.onboardingActive || this.isBuiltInF5ReloadDisabled?.()) return false
+    this.reload()
+    return true
   }
 
   getLayoutState(): LayoutState {

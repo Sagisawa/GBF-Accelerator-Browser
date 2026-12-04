@@ -8,6 +8,8 @@ import {
   watch,
 } from 'vue'
 import { AlertCircle, Home, Loader2, RefreshCw, Zap } from 'lucide-vue-next'
+import { hasNonReloadBookmarkKeymap } from '@shared/bookmarks'
+import { isWindowsF5ReloadShortcut } from '@shared/platform'
 import { getGameEntryUrl } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
@@ -149,11 +151,46 @@ watch(
   { flush: 'post' },
 )
 
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
+}
+
+function onShellKeyDown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.repeat) return
+  if (
+    !isWindowsF5ReloadShortcut(
+      {
+        type: 'keyDown',
+        key: event.key,
+        code: event.code,
+        alt: event.altKey,
+        shift: event.shiftKey,
+        control: event.ctrlKey,
+        meta: event.metaKey,
+        isAutoRepeat: event.repeat,
+      },
+      store.appMeta.platform,
+    )
+  ) {
+    return
+  }
+  if (store.layout.isStarting) return
+  if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return
+  if (isEditableKeyboardTarget(event.target)) return
+  if (hasNonReloadBookmarkKeymap(store.bookmarkState.list, 'F5')) return
+  event.preventDefault()
+  store.reloadGame()
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onShellKeyDown)
   void store.init({ role: 'main' })
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onShellKeyDown)
   document.documentElement.classList.remove('mac-overlay')
   mainSlotResizeObserver?.disconnect()
   mainSlotResizeObserver = null

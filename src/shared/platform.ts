@@ -98,6 +98,7 @@ export interface ShortcutInputLike {
   shift?: boolean
   control?: boolean
   meta?: boolean
+  isAutoRepeat?: boolean
 }
 
 /**
@@ -130,4 +131,18 @@ export function isImmersiveModeShortcut(
     : Boolean(input.control) && !input.meta
   if (!expectedPrimary || !input.shift || input.alt) return false
   return input.code === 'KeyF' || input.key?.toLowerCase() === 'f'
+}
+
+/**
+ * Matches bare `F5` on Windows (`win32`) for built-in game reload while
+ * ignoring auto-repeat, modifier combinations, and macOS/Linux.
+ */
+export function isWindowsF5ReloadShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (platform !== 'win32') return false
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return false
+  if (input.control || input.alt || input.shift || input.meta) return false
+  return input.code === 'F5' || input.key?.toUpperCase() === 'F5'
 }

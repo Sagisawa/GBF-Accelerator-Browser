@@ -7,6 +7,7 @@ import {
   describeKeyboardKey,
   describeMouseButton,
   getDefaultBookmarkList,
+  hasNonReloadBookmarkKeymap,
   isUnsupportedMouseKeymap,
   localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
@@ -430,6 +431,10 @@ export class BookmarkManager {
 
     this.activateBookmarkItem(matched, ctx)
     return true
+  }
+
+  hasNonReloadBookmarkForKey(keymap: string): boolean {
+    return hasNonReloadBookmarkKeymap(this.state.list, keymap)
   }
 
   private applyHoveredKeymap(targetIndex: number, keymap: string): boolean {

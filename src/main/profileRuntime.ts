@@ -433,6 +433,9 @@ export class ProfileRuntime {
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
     )
+    this.windowManager.setIsBuiltInF5ReloadDisabled(() =>
+      this.bookmarkManager.hasNonReloadBookmarkForKey('F5'),
+    )
     this.windowManager.setOnBeforeMouseEvent((mouse, source) =>
       this.bookmarkManager.handleBeforeMouseEvent(mouse, source, this.profileId),
     )

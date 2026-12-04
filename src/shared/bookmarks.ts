@@ -814,6 +814,24 @@ export function resolveBookmarkNavigationUrl(
   return { kind: 'url', url: cleaned }
 }
 
+/**
+ * Returns true if any active bookmark (`url` non-empty and not `'none'`) other
+ * than `'reload'` is bound to `keymap`. Used to disable the built-in Windows F5
+ * reload when the user assigned F5 to another bookmark.
+ */
+export function hasNonReloadBookmarkKeymap(
+  list: readonly BookmarkItem[],
+  keymap: string,
+): boolean {
+  const target = keymap.trim()
+  if (!target) return false
+  return list.some((item) => {
+    const url = item.url.trim()
+    if (!url || url === 'none' || url === 'reload') return false
+    return item.keymap.trim() === target
+  })
+}
+
 export function getBookmarkItemOuterWidth(
   size: BookmarkSize,
   customWidth = DEFAULT_BOOKMARK_CONFIG.customWidth,

@@ -25,6 +25,7 @@ import {
   type WindowDockSide,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
+import { isWindowsF5ReloadShortcut } from '@shared/platform'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -790,6 +791,14 @@ export class CompanionWindowManager {
     wc.on('before-input-event', (event, input) => {
       if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
         event.preventDefault()
+        return
+      }
+      if (
+        isWindowsF5ReloadShortcut(input, process.platform) &&
+        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+      ) {
+        event.preventDefault()
+        this.reloadEntry(entry)
         return
       }
       if (input.type !== 'keyDown') return

@@ -3,6 +3,7 @@ import {
   getImmersiveModeShortcutLabel,
   isDarwinStandardAppCacheDir,
   isImmersiveModeShortcut,
+  isWindowsF5ReloadShortcut,
   resolveInitialPlatform,
 } from '@shared/platform'
 
@@ -123,6 +124,78 @@ describe('immersive mode shortcut helpers', () => {
     expect(
       isImmersiveModeShortcut(
         { type: 'keyDown', key: 'H', code: 'KeyH', alt: true, shift: true, control: false, meta: false },
+        'win32',
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('isWindowsF5ReloadShortcut', () => {
+  it('matches bare F5 on Windows only and ignores macOS/Linux, repeats, and modifiers', () => {
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', isAutoRepeat: false, control: false, alt: false, shift: false, meta: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'Process', code: 'F5', isAutoRepeat: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', isAutoRepeat: false },
+        'win32',
+      ),
+    ).toBe(true)
+
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', isAutoRepeat: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', isAutoRepeat: false },
+        'linux',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyUp', key: 'F5', code: 'F5', isAutoRepeat: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', isAutoRepeat: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', control: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', shift: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', alt: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isWindowsF5ReloadShortcut(
+        { type: 'keyDown', key: 'F5', code: 'F5', meta: true },
         'win32',
       ),
     ).toBe(false)
