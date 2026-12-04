@@ -918,6 +918,8 @@ export const ja: TranslationSchema = {
       copyToastTitle: 'クリップボード',
       copiedCurrentUrlToast: '現在の URL をコピーしました',
       copiedLinkUrlToast: 'リンクアドレスをコピーしました',
+      downloadsMenu: 'ダウンロード',
+      downloadsMenuStatus: 'ダウンロード（{status}）',
     },
     downloads: {
       empty: 'ダウンロード履歴はありません',
@@ -929,6 +931,10 @@ export const ja: TranslationSchema = {
       showInFolder: 'フォルダに表示',
       cancelDownload: 'ダウンロードを中止',
       clearFinished: '完了した項目を消去',
+      toastTitle: 'ダウンロード',
+      toastStarted: 'ダウンロード開始：{name}',
+      toastCompleted: 'ダウンロード完了：{name}',
+      toastInterrupted: 'ダウンロード中断：{name}',
     },
     profileMenu: {
       currentSuffix: '{name}（使用中）',

@@ -1,6 +1,13 @@
 import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
-import { isMobileGameEntry, type AppTheme, type GameEntryId, type ProfileInfo } from '@shared/types'
+import { translate } from '@shared/i18n'
+import {
+  isMobileGameEntry,
+  type AppTheme,
+  type DownloadItemInfo,
+  type GameEntryId,
+  type ProfileInfo,
+} from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -91,6 +98,7 @@ export class ProfileRuntime {
   private startupWindowsCreatedMs = 0
   private disposed = false
   private closeInitiatedByDispose = false
+  private taskbarDownloadProgressActive = false
 
   constructor(options: ProfileRuntimeOptions) {
     this.profile = { ...options.profile }
@@ -116,6 +124,20 @@ export class ProfileRuntime {
     this.downloadManager = new DownloadManager({
       onChanged: (items) => {
         this.sendToShell(IPC_CHANNELS.DOWNLOADS_CHANGED, items)
+        this.syncDownloadTaskbarProgress(items)
+      },
+      onLifecycleEvent: ({ type, item }) => {
+        const lang = this.appSettingsManager.getSettings().language
+        const key =
+          type === 'started'
+            ? 'menus.downloads.toastStarted'
+            : type === 'completed'
+              ? 'menus.downloads.toastCompleted'
+              : 'menus.downloads.toastInterrupted'
+        this.notifyToolbarToast({
+          title: translate(lang, 'menus.downloads.toastTitle'),
+          message: translate(lang, key, { name: item.filename }),
+        })
       },
       onOriginResolved: (sourceWc) => {
         if (!sourceWc || typeof sourceWc !== 'object') return
@@ -785,6 +807,45 @@ export class ProfileRuntime {
     }
   }
 
+  private syncDownloadTaskbarProgress(items: DownloadItemInfo[]): void {
+    const progressing = items.filter((item) => item.state === 'progressing')
+    if (progressing.length === 0) {
+      if (!this.taskbarDownloadProgressActive) return
+      this.applyTaskbarProgress(-1)
+      this.taskbarDownloadProgressActive = false
+      return
+    }
+    const allHaveKnownTotal = progressing.every((item) => item.totalBytes > 0)
+    if (allHaveKnownTotal) {
+      const totalBytes = progressing.reduce((sum, item) => sum + item.totalBytes, 0)
+      const receivedBytes = progressing.reduce((sum, item) => sum + item.receivedBytes, 0)
+      const ratio = totalBytes > 0 ? Math.min(1, Math.max(0.01, receivedBytes / totalBytes)) : 0.01
+      this.applyTaskbarProgress(ratio, 'normal')
+    } else {
+      this.applyTaskbarProgress(2, 'indeterminate')
+    }
+    this.taskbarDownloadProgressActive = true
+  }
+
+  private applyTaskbarProgress(progress: number, mode?: 'normal' | 'indeterminate'): void {
+    const windows = [
+      this.windowManager?.getMainWindow?.(),
+      this.toolPanelWindow?.getWindow?.(),
+    ]
+    for (const win of windows) {
+      if (!win || win.isDestroyed() || typeof win.setProgressBar !== 'function') continue
+      try {
+        if (mode && progress >= 0) {
+          win.setProgressBar(progress, { mode })
+        } else {
+          win.setProgressBar(progress)
+        }
+      } catch {
+        // Ignore progress bar errors on unsupported or closing windows
+      }
+    }
+  }
+
   async dispose(options?: { fromWindowClose?: boolean }): Promise<void> {
     if (this.disposed) return
     this.disposed = true
@@ -798,6 +859,7 @@ export class ProfileRuntime {
     this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
     this.topToastOverlay?.dispose()
+    this.syncDownloadTaskbarProgress([])
     this.companionWindows.dispose()
     this.toolPanelWindow.dispose()
     this.windowDockManager.dispose()

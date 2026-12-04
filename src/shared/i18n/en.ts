@@ -918,6 +918,8 @@ export const en: TranslationSchema = {
       copyToastTitle: 'Clipboard',
       copiedCurrentUrlToast: 'Copied current URL',
       copiedLinkUrlToast: 'Copied link address',
+      downloadsMenu: 'Downloads',
+      downloadsMenuStatus: 'Downloads ({status})',
     },
     downloads: {
       empty: 'No downloads in this session',
@@ -929,6 +931,10 @@ export const en: TranslationSchema = {
       showInFolder: 'Show in Folder',
       cancelDownload: 'Cancel Download',
       clearFinished: 'Clear Finished',
+      toastTitle: 'Download',
+      toastStarted: 'Downloading: {name}',
+      toastCompleted: 'Downloaded: {name}',
+      toastInterrupted: 'Download interrupted: {name}',
     },
     profileMenu: {
       currentSuffix: '{name} (Active)',

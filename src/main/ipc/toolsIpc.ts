@@ -16,7 +16,80 @@ import type {
 } from '@shared/floatingBall'
 import type { GestureConfig } from '@shared/gestures'
 import type { GesturePointerPhase } from '../gestureManager'
+import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
+
+export function buildDownloadsMenuTemplate(
+  ctx: IpcContext,
+  runtime: ProfileRuntime,
+): MenuItemConstructorOptions[] {
+  const items = runtime.downloadManager.getDownloads().slice(0, 10)
+  const template: MenuItemConstructorOptions[] = []
+  if (items.length === 0) {
+    template.push({ label: ctx.t('menus.downloads.empty'), enabled: false })
+    return template
+  }
+
+  for (const item of items) {
+    if (item.state === 'progressing') {
+      const pctText =
+        item.percent !== null ? `${item.percent}%` : formatDownloadBytes(item.receivedBytes)
+      const speedText =
+        item.speedBytesPerSec > 0 ? ` · ${formatDownloadBytes(item.speedBytesPerSec)}/s` : ''
+      template.push({
+        label: `${item.filename} — ${pctText}${speedText}`,
+        submenu: [
+          {
+            label: ctx.t('menus.downloads.cancelDownload'),
+            click: () => {
+              runtime.downloadManager.cancel(item.id)
+            },
+          },
+        ],
+      })
+    } else if (item.state === 'completed') {
+      const sizeText = formatDownloadBytes(item.totalBytes || item.receivedBytes)
+      template.push({
+        label: `${item.filename} — ${ctx.t('menus.downloads.completed')} (${sizeText})`,
+        submenu: [
+          {
+            label: ctx.t('menus.downloads.openFile'),
+            click: () => {
+              void runtime.downloadManager.openFile(item.id)
+            },
+          },
+          {
+            label: ctx.t('menus.downloads.showInFolder'),
+            click: () => {
+              runtime.downloadManager.showInFolder(item.id)
+            },
+          },
+        ],
+      })
+    } else {
+      const stateLabel =
+        item.state === 'cancelled'
+          ? ctx.t('menus.downloads.cancelled')
+          : ctx.t('menus.downloads.interrupted')
+      template.push({
+        label: `${item.filename} — ${stateLabel}`,
+        enabled: false,
+      })
+    }
+  }
+  if (items.some((item) => item.state !== 'progressing')) {
+    template.push(
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.downloads.clearFinished'),
+        click: () => {
+          runtime.downloadManager.clearFinished()
+        },
+      },
+    )
+  }
+  return template
+}
 
 export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => ctx.gestureManager.getConfig())
@@ -309,74 +382,12 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.DOWNLOADS_POPUP_MENU, (event, anchorX?: number) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return
-    const items = runtime.downloadManager.getDownloads().slice(0, 10)
-    const template: MenuItemConstructorOptions[] = []
-    if (items.length === 0) {
-      template.push({ label: ctx.t('menus.downloads.empty'), enabled: false })
-    } else {
-      for (const item of items) {
-        if (item.state === 'progressing') {
-          const pctText =
-            item.percent !== null
-              ? `${item.percent}%`
-              : formatDownloadBytes(item.receivedBytes)
-          const speedText =
-            item.speedBytesPerSec > 0
-              ? ` · ${formatDownloadBytes(item.speedBytesPerSec)}/s`
-              : ''
-          template.push({
-            label: `${item.filename} — ${pctText}${speedText}`,
-            submenu: [
-              {
-                label: ctx.t('menus.downloads.cancelDownload'),
-                click: () => {
-                  runtime.downloadManager.cancel(item.id)
-                },
-              },
-            ],
-          })
-        } else if (item.state === 'completed') {
-          const sizeText = formatDownloadBytes(item.totalBytes || item.receivedBytes)
-          template.push({
-            label: `${item.filename} — ${ctx.t('menus.downloads.completed')} (${sizeText})`,
-            submenu: [
-              {
-                label: ctx.t('menus.downloads.openFile'),
-                click: () => {
-                  void runtime.downloadManager.openFile(item.id)
-                },
-              },
-              {
-                label: ctx.t('menus.downloads.showInFolder'),
-                click: () => {
-                  runtime.downloadManager.showInFolder(item.id)
-                },
-              },
-            ],
-          })
-        } else {
-          const stateLabel =
-            item.state === 'cancelled'
-              ? ctx.t('menus.downloads.cancelled')
-              : ctx.t('menus.downloads.interrupted')
-          template.push({
-            label: `${item.filename} — ${stateLabel}`,
-            enabled: false,
-          })
-        }
-      }
-      if (items.some((item) => item.state !== 'progressing')) {
-        template.push(
-          { type: 'separator' },
-          {
-            label: ctx.t('menus.downloads.clearFinished'),
-            click: () => {
-              runtime.downloadManager.clearFinished()
-            },
-          },
-        )
-      }
-    }
-    runtime.windowManager.popupToolbarMenu(template, anchorX)
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    runtime.windowManager.popupToolbarMenu(
+      buildDownloadsMenuTemplate(ctx, runtime),
+      anchorX,
+      undefined,
+      targetWin,
+    )
   })
 }

@@ -2,25 +2,22 @@
 import { computed } from 'vue'
 import {
   AlertTriangle,
-  ArrowDownToLine,
   ArrowLeft,
-  Check,
   ChevronDown,
   Columns2,
   Download,
   Ellipsis,
   FileCode2,
   Home,
-  Loader2,
   Pin,
   Puzzle,
   RefreshCw,
   VolumeX,
 } from 'lucide-vue-next'
-import { formatDownloadBytes } from '@shared/downloads'
 import { DEFAULT_PROFILE_NAME, getGameEntryUrl, isMobileGameEntry } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import DownloadPill from '../components/ui/DownloadPill.vue'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 
@@ -157,52 +154,6 @@ const navBtnSizeClass = computed(() =>
 const navIconSizeClass = computed(() =>
   navDense.value ? 'w-3 h-3 min-[360px]:w-3.5 min-[360px]:h-3.5' : 'w-3.5 h-3.5',
 )
-
-const activeDownload = computed(
-  () => store.downloads.find((item) => item.state === 'progressing') ?? null,
-)
-const latestDownload = computed(() => store.downloads[0] ?? null)
-
-const downloadPillLabel = computed(() => {
-  const active = activeDownload.value
-  if (active) {
-    return active.percent !== null
-      ? `${active.percent}%`
-      : formatDownloadBytes(active.receivedBytes)
-  }
-  const latest = latestDownload.value
-  if (!latest) return ''
-  return latest.state === 'completed'
-    ? t('toolbar.downloadCompletedShort')
-    : t('toolbar.downloadFailedShort')
-})
-
-const downloadPillTitle = computed(() => {
-  const active = activeDownload.value
-  if (active) {
-    const progress =
-      active.percent !== null
-        ? `${active.percent}% (${formatDownloadBytes(active.receivedBytes)} / ${formatDownloadBytes(active.totalBytes)})`
-        : formatDownloadBytes(active.receivedBytes)
-    const speed =
-      active.speedBytesPerSec > 0 ? ` · ${formatDownloadBytes(active.speedBytesPerSec)}/s` : ''
-    return t('toolbar.downloadProgressTip', {
-      name: active.filename,
-      progress: `${progress}${speed}`,
-    })
-  }
-  const latest = latestDownload.value
-  if (!latest) return ''
-  return latest.state === 'completed'
-    ? t('toolbar.downloadCompletedTip', { name: latest.filename })
-    : t('toolbar.downloadFailedTip', { name: latest.filename })
-})
-
-function openDownloadsMenu(event: MouseEvent): void {
-  const el = event.currentTarget as HTMLElement | null
-  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupDownloadsMenu(anchorX)
-}
 </script>
 
 <template>
@@ -308,39 +259,7 @@ function openDownloadsMenu(event: MouseEvent): void {
       避免出现被切掉一半的图标；静音状态仍可在「更多」菜单里看到勾选。
     -->
     <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden">
-      <button
-        v-if="latestDownload"
-        type="button"
-        class="titlebar-no-drag relative overflow-hidden h-5 w-5 min-[420px]:h-6 min-[420px]:w-6 min-[520px]:w-auto min-[520px]:px-2 rounded-lg min-[520px]:rounded-full flex items-center justify-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border max-[380px]:hidden"
-        :class="
-          activeDownload
-            ? 'bg-sys-blueBg text-sys-blue border-sky-500/30 hover:bg-sky-500/20'
-            : latestDownload.state === 'completed'
-              ? 'bg-emerald-500/15 text-sys-green border-emerald-500/30 hover:bg-emerald-500/25'
-              : 'bg-sys-amberBg text-sys-amber border-amber-500/30 hover:bg-amber-500/20'
-        "
-        :title="downloadPillTitle"
-        :aria-label="downloadPillTitle"
-        @click="openDownloadsMenu"
-      >
-        <span
-          v-if="activeDownload && activeDownload.percent !== null"
-          class="absolute inset-y-0 left-0 bg-sky-500/25 pointer-events-none transition-[width] duration-150"
-          :style="{ width: `${activeDownload.percent}%` }"
-        />
-        <Loader2
-          v-if="activeDownload && activeDownload.percent === null"
-          class="relative z-10 w-3 h-3 shrink-0 animate-spin"
-        />
-        <Check
-          v-else-if="!activeDownload && latestDownload.state === 'completed'"
-          class="relative z-10 w-3 h-3 shrink-0"
-        />
-        <ArrowDownToLine v-else class="relative z-10 w-3 h-3 shrink-0" />
-        <span class="relative z-10 hidden min-[520px]:inline whitespace-nowrap tnum">
-          {{ downloadPillLabel }}
-        </span>
-      </button>
+      <DownloadPill mode="toolbar" />
 
       <button
         v-if="
@@ -445,9 +364,15 @@ function openDownloadsMenu(event: MouseEvent): void {
       >
         <Ellipsis class="w-3.5 h-3.5" />
         <span
-          v-if="hasDesktopPageBarActive || store.layout.alwaysOnTop"
+          v-if="hasDesktopPageBarActive || store.layout.alwaysOnTop || store.downloads.length > 0"
           class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
-          :class="hasDesktopPageBarActive ? '' : 'min-[420px]:hidden'"
+          :class="
+            hasDesktopPageBarActive
+              ? ''
+              : store.layout.alwaysOnTop
+                ? 'min-[420px]:hidden'
+                : 'min-[381px]:hidden'
+          "
         />
       </button>
 

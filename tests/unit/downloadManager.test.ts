@@ -231,4 +231,70 @@ describe('download helpers and DownloadManager', () => {
     expect(mgr.getDownloads()).toEqual([])
     expect(ses.listenerCount('will-download')).toBe(0)
   })
+
+  it('emits lifecycle events for started, completed, and interrupted downloads only after confirmation', () => {
+    let nowMs = 3000
+    const events: Array<{ type: string; filename: string }> = []
+    const mgr = new DownloadManager({
+      now: () => nowMs,
+      onLifecycleEvent: (evt) => {
+        events.push({ type: evt.type, filename: evt.item.filename })
+      },
+    })
+    const ses = new FakeSession()
+    mgr.attachSession(ses)
+
+    // Unconfirmed cancel in Save As dialog should emit nothing
+    const cancelledInDialog = new FakeDownloadItem({
+      filename: 'skip.zip',
+      url: 'https://example.com/skip.zip',
+      totalBytes: 100,
+    })
+    ses.emit('will-download', {}, cancelledInDialog)
+    cancelledInDialog.cancel()
+    expect(events).toEqual([])
+
+    // Confirmed via updated -> started, then completed
+    const deferred = new FakeDownloadItem({
+      filename: 'Tarou-Extension-4.0.9.zip',
+      url: 'https://example.com/tarou.zip',
+      totalBytes: 1000,
+    })
+    ses.emit('will-download', {}, deferred)
+    expect(events).toEqual([])
+
+    deferred.savePath = path.join(os.tmpdir(), 'Tarou-Extension-4.0.9.zip')
+    deferred.receivedBytes = 100
+    deferred.emit('updated', {}, 'progressing')
+    expect(events).toEqual([{ type: 'started', filename: 'Tarou-Extension-4.0.9.zip' }])
+
+    // Subsequent updates do not duplicate 'started'
+    nowMs = 3500
+    deferred.receivedBytes = 500
+    deferred.emit('updated', {}, 'progressing')
+    expect(events).toHaveLength(1)
+
+    deferred.receivedBytes = 1000
+    deferred.state = 'completed'
+    deferred.emit('done', {}, 'completed')
+    expect(events).toEqual([
+      { type: 'started', filename: 'Tarou-Extension-4.0.9.zip' },
+      { type: 'completed', filename: 'Tarou-Extension-4.0.9.zip' },
+    ])
+
+    // Pre-confirmed item emits started immediately, then interrupted
+    const preConfirmed = new FakeDownloadItem({
+      filename: 'broken.zip',
+      url: 'https://example.com/broken.zip',
+      savePath: path.join(os.tmpdir(), 'broken.zip'),
+      totalBytes: 500,
+    })
+    ses.emit('will-download', {}, preConfirmed)
+    preConfirmed.state = 'interrupted'
+    preConfirmed.emit('done', {}, 'interrupted')
+    expect(events.slice(2)).toEqual([
+      { type: 'started', filename: 'broken.zip' },
+      { type: 'interrupted', filename: 'broken.zip' },
+    ])
+  })
 })

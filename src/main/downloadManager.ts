@@ -33,6 +33,11 @@ export interface DownloadSessionLike {
   ): unknown
 }
 
+export interface DownloadLifecycleEvent {
+  type: 'started' | 'completed' | 'interrupted'
+  item: DownloadItemInfo
+}
+
 interface TrackedDownloadEntry {
   info: DownloadItemInfo
   item: DownloadItemLike | null
@@ -56,6 +61,7 @@ export class DownloadManager {
   >()
   private readonly entries = new Map<string, TrackedDownloadEntry>()
   private readonly onChanged?: (items: DownloadItemInfo[]) => void
+  private readonly onLifecycleEvent?: (event: DownloadLifecycleEvent) => void
   private readonly onOriginResolved?: (sourceWebContents: unknown) => void
   private readonly openPathFn: (targetPath: string) => Promise<string>
   private readonly showItemInFolderFn: (targetPath: string) => void
@@ -66,6 +72,7 @@ export class DownloadManager {
 
   constructor(options?: {
     onChanged?: (items: DownloadItemInfo[]) => void
+    onLifecycleEvent?: (event: DownloadLifecycleEvent) => void
     onOriginResolved?: (sourceWebContents: unknown) => void
     openPath?: (targetPath: string) => Promise<string>
     showItemInFolder?: (targetPath: string) => void
@@ -73,6 +80,7 @@ export class DownloadManager {
     now?: () => number
   }) {
     this.onChanged = options?.onChanged
+    this.onLifecycleEvent = options?.onLifecycleEvent
     this.onOriginResolved = options?.onOriginResolved
     this.openPathFn = options?.openPath ?? ((targetPath) => shell.openPath(targetPath))
     this.showItemInFolderFn =
@@ -207,6 +215,7 @@ export class DownloadManager {
       this.onOriginResolved?.(sourceWebContents)
       entry.sourceWebContents = null
       this.emitChanged()
+      this.onLifecycleEvent?.({ type: 'started', item: { ...entry.info } })
     }
 
     item.on('updated', (_event, updatedState) => {
@@ -254,6 +263,9 @@ export class DownloadManager {
         current.lastEmittedAt = tickNow
         this.emitChanged()
       }
+      if (justConfirmed && current.info.state === 'progressing') {
+        this.onLifecycleEvent?.({ type: 'started', item: { ...current.info } })
+      }
     })
 
     item.once('done', (_event, doneState) => {
@@ -297,6 +309,9 @@ export class DownloadManager {
         updatedAt: doneNow,
       }
       this.emitChanged()
+      if (doneState === 'completed' || doneState === 'interrupted') {
+        this.onLifecycleEvent?.({ type: doneState, item: { ...current.info } })
+      }
     })
   }
 

@@ -1,4 +1,5 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
@@ -152,6 +153,29 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         {
           label: ctx.t('menus.toolbar.currentAccount', { name: profileName }),
           submenu: ctx.buildProfileMenuTemplate(runtime),
+        },
+        { type: 'separator' },
+      )
+    }
+    const downloads = runtime.downloadManager?.getDownloads?.() ?? []
+    if (downloads.length > 0 && typeof ctx.buildDownloadsMenuTemplate === 'function') {
+      const active = downloads.find((item) => item.state === 'progressing') ?? null
+      let downloadsLabel = ctx.t('menus.toolbar.downloadsMenu')
+      if (active) {
+        const status =
+          active.percent !== null
+            ? `${active.percent}%`
+            : formatDownloadBytes(active.receivedBytes)
+        downloadsLabel = ctx.t('menus.toolbar.downloadsMenuStatus', { status })
+      } else if (downloads[0]?.state === 'completed') {
+        downloadsLabel = ctx.t('menus.toolbar.downloadsMenuStatus', {
+          status: ctx.t('menus.downloads.completed'),
+        })
+      }
+      template.push(
+        {
+          label: downloadsLabel,
+          submenu: ctx.buildDownloadsMenuTemplate(runtime),
         },
         { type: 'separator' },
       )

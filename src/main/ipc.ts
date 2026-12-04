@@ -16,7 +16,7 @@ import {
 import { registerLayoutNavIpc } from './ipc/layoutNavIpc'
 import { buildProfileMenuTemplate, registerProfileIpc } from './ipc/profileIpc'
 import { registerSystemIpc } from './ipc/systemIpc'
-import { registerToolsIpc } from './ipc/toolsIpc'
+import { buildDownloadsMenuTemplate, registerToolsIpc } from './ipc/toolsIpc'
 
 export type { IpcBridgeDeps, RuntimeCoordinator }
 
@@ -68,6 +68,7 @@ export class IpcBridge {
         buildToolbarUserscriptsMenuTemplate(this.ctx, runtime),
       buildToolbarCustomExtensionsMenuTemplate: (runtime) =>
         buildToolbarCustomExtensionsMenuTemplate(this.ctx, runtime),
+      buildDownloadsMenuTemplate: (runtime) => buildDownloadsMenuTemplate(this.ctx, runtime),
       setLogStreamActive: (sender, active) => this.sseController.setLogStreamActive(sender, active),
     }
   }

@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
+import DownloadPill from './components/ui/DownloadPill.vue'
 import ToolPanelWorkspace from './views/ToolPanelWorkspace.vue'
 
 const store = useShellStore()
@@ -43,7 +44,7 @@ onBeforeUnmount(() => {
     >
       <button
         type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[160px]"
+        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[140px] shrink"
         :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"
       >
@@ -54,6 +55,8 @@ onBeforeUnmount(() => {
         <span class="truncate font-medium">{{ displayProfileName }}</span>
         <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
       </button>
+
+      <DownloadPill mode="panel" />
     </div>
 
     <ToolPanelWorkspace class="flex-1 min-h-0" />

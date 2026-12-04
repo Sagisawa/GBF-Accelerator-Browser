@@ -16,19 +16,29 @@ vi.mock('electron', () => ({
 }))
 
 import { registerLayoutNavIpc } from '@main/ipc/layoutNavIpc'
+import { registerToolsIpc } from '@main/ipc/toolsIpc'
 import type { IpcContext } from '@main/ipc/context'
+import type { DownloadItemInfo } from '@shared/types'
 
 describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentEntry: GameEntryId
   let capturedTemplate: MenuItemConstructorOptions[]
+  let currentDownloads: DownloadItemInfo[]
+  let popupTargetWinArg: unknown
+  const senderWin = { id: 42, isDestroyed: () => false }
 
   beforeEach(() => {
     ipcHandlers.clear()
     currentEntry = 'web'
     capturedTemplate = []
+    currentDownloads = []
+    popupTargetWinArg = undefined
 
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
+      downloadManager: {
+        getDownloads: () => currentDownloads,
+      },
       windowManager: {
         getLayoutState: () => ({
           profileId: 'default',
@@ -41,8 +51,14 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
           mobageBarVisible: false,
           gbfSubmenuVisible: false,
         }),
-        popupToolbarMenu: (template: MenuItemConstructorOptions[]) => {
+        popupToolbarMenu: (
+          template: MenuItemConstructorOptions[],
+          _anchorX?: number,
+          _anchorY?: number,
+          targetWin?: unknown,
+        ) => {
           capturedTemplate = template
+          popupTargetWinArg = targetWin
         },
         copyCurrentUrl: vi.fn(),
         toggleMute: vi.fn(),
@@ -59,12 +75,19 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
 
     const fakeCtx = {
       resolveRuntime: () => fakeRuntime,
+      resolveShellRuntime: () => fakeRuntime,
+      resolveSenderWindow: () => senderWin,
       t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
       buildProfileMenuTemplate: () => [],
       buildUserscriptMenuTemplate: () => [],
+      buildDownloadsMenuTemplate: () => [{ label: 'item-entry' }],
+      gestureManager: { getConfig: () => ({}) },
+      bookmarkManager: {},
+      floatingBallManager: {},
     } as unknown as IpcContext
 
     registerLayoutNavIpc(fakeCtx)
+    registerToolsIpc(fakeCtx)
   })
 
   it('includes Mobage bar and GBF submenu toggles for web and steam entries, and hides them for gree', () => {
@@ -94,5 +117,56 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(greeLabels).not.toContain(mobageLabel)
     expect(greeLabels).not.toContain(submenuLabel)
     expect(greeLabels).toContain(expandLabel)
+  })
+
+  it('includes Downloads submenu in more menu when downloads exist and anchors downloads popup to sender window', () => {
+    const moreHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)
+    const dlHandler = ipcHandlers.get(IPC_CHANNELS.DOWNLOADS_POPUP_MENU)
+    expect(moreHandler).toBeTypeOf('function')
+    expect(dlHandler).toBeTypeOf('function')
+
+    // No downloads -> omitted
+    moreHandler!({ sender: {} }, 100)
+    expect(capturedTemplate.some((item) => item.label?.startsWith('下载'))).toBe(false)
+
+    // Active download with percent
+    currentDownloads = [
+      {
+        id: 'dl-1',
+        filename: 'Tarou-Extension-4.0.9.zip',
+        url: 'https://example.com/tarou.zip',
+        savePath: 'C:\\Downloads\\Tarou-Extension-4.0.9.zip',
+        receivedBytes: 420,
+        totalBytes: 1000,
+        percent: 42,
+        speedBytesPerSec: 100,
+        state: 'progressing',
+        startedAt: 1,
+        updatedAt: 2,
+      },
+    ]
+    moreHandler!({ sender: {} }, 100)
+    const dlMenuItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.downloadsMenuStatus', { status: '42%' }),
+    )
+    expect(dlMenuItem).toBeDefined()
+    expect(Array.isArray(dlMenuItem?.submenu)).toBe(true)
+
+    // Completed download
+    currentDownloads = [{ ...currentDownloads[0], state: 'completed', percent: 100, receivedBytes: 1000 }]
+    moreHandler!({ sender: {} }, 100)
+    expect(
+      capturedTemplate.some(
+        (item) =>
+          item.label ===
+          translate('zh', 'menus.toolbar.downloadsMenuStatus', {
+            status: translate('zh', 'menus.downloads.completed'),
+          }),
+      ),
+    ).toBe(true)
+
+    // DOWNLOADS_POPUP_MENU anchors to resolved sender window (e.g. ToolPanelWindow)
+    dlHandler!({ sender: {} }, 120)
+    expect(popupTargetWinArg).toBe(senderWin)
   })
 })

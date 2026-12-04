@@ -6,6 +6,7 @@ import { reactive } from 'vue'
 import { DEFAULT_APP_SETTINGS, DEFAULT_DOCK_STATE, DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useShellStore } from '@renderer/stores/shellStore'
 import { translate } from '@shared/i18n'
+import ToolPanelApp from '@renderer/ToolPanelApp.vue'
 import TopToolbar from '@renderer/views/TopToolbar.vue'
 
 vi.mock('@renderer/i18n', () => ({
@@ -380,5 +381,88 @@ describe('TopToolbar.vue', () => {
     store.layout.gameEntry = 'steam'
     await wrapper.vm.$nextTick()
     expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
+  })
+
+  it('renders download pill in TopToolbar with narrow-window dot fallback and also renders visibly in ToolPanelApp', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      gameEntry: 'gree',
+      alwaysOnTop: false,
+    })
+    store.downloads = reactive([
+      {
+        id: 'dl-1',
+        filename: 'Tarou-Extension-4.0.9.zip',
+        url: 'https://example.com/tarou.zip',
+        savePath: 'C:\\Downloads\\Tarou-Extension-4.0.9.zip',
+        receivedBytes: 512,
+        totalBytes: 1024,
+        percent: 50,
+        speedBytesPerSec: 128,
+        state: 'progressing',
+        startedAt: 1,
+        updatedAt: 2,
+      },
+    ])
+
+    const popupDownloadsMenu = vi.fn(async () => {})
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { popupDownloadsMenu },
+    })
+
+    try {
+      const toolbarWrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const expectedTip = translate('zh', 'toolbar.downloadProgressTip', {
+        name: 'Tarou-Extension-4.0.9.zip',
+        progress: '50% (512 B / 1.0 KB) · 128 B/s',
+      })
+      const toolbarPill = toolbarWrapper.find(`button[aria-label="${expectedTip}"]`)
+      expect(toolbarPill.exists()).toBe(true)
+      expect(toolbarPill.classes()).toContain('max-[380px]:hidden')
+      expect(toolbarPill.text()).toContain('50%')
+      expect(toolbarPill.find('span.hidden').classes()).toContain('min-[440px]:inline')
+
+      // Narrow-window indicator dot appears on More button for hidden download pill
+      const moreBtn = toolbarWrapper.find(`button[title="${translate('zh', 'toolbar.moreToolsTip')}"]`)
+      const dot = moreBtn.find('span.bg-sky-500')
+      expect(dot.exists()).toBe(true)
+      expect(dot.classes()).toContain('min-[381px]:hidden')
+
+      // Detached ToolPanelApp renders DownloadPill visibly without max-[380px]:hidden
+      const panelWrapper = mount(ToolPanelApp, {
+        global: {
+          plugins: [pinia],
+          stubs: { ToolPanelWorkspace: true },
+        },
+      })
+      const panelPill = panelWrapper.find(`button[aria-label="${expectedTip}"]`)
+      expect(panelPill.exists()).toBe(true)
+      expect(panelPill.classes()).not.toContain('max-[380px]:hidden')
+      expect(panelPill.text()).toContain('50%')
+
+      await panelPill.trigger('click')
+      expect(popupDownloadsMenu).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
   })
 })

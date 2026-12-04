@@ -915,6 +915,8 @@ export const zh = {
       copyToastTitle: '剪贴板',
       copiedCurrentUrlToast: '已复制当前网址',
       copiedLinkUrlToast: '已复制链接地址',
+      downloadsMenu: '下载',
+      downloadsMenuStatus: '下载（{status}）',
     },
     downloads: {
       empty: '当前没有下载记录',
@@ -926,6 +928,10 @@ export const zh = {
       showInFolder: '在文件夹中显示',
       cancelDownload: '取消下载',
       clearFinished: '清除已完成记录',
+      toastTitle: '下载',
+      toastStarted: '开始下载：{name}',
+      toastCompleted: '下载完成：{name}',
+      toastInterrupted: '下载中断：{name}',
     },
     profileMenu: {
       currentSuffix: '{name}（当前）',
