@@ -142,6 +142,8 @@ export const IPC_CHANNELS = {
   USERSCRIPTS_IMPORT_URL: 'userscripts:importUrl',
   USERSCRIPTS_SET_SCRIPT_ENABLED: 'userscripts:setScriptEnabled',
   USERSCRIPTS_RELOAD_SCRIPT: 'userscripts:reloadScript',
+  USERSCRIPTS_RELOAD_ALL: 'userscripts:reloadAll',
+  USERSCRIPTS_CLEAR_STORAGE: 'userscripts:clearStorage',
   USERSCRIPTS_REMOVE_SCRIPT: 'userscripts:removeScript',
   USERSCRIPTS_STATUS_CHANGED: 'userscripts:statusChanged',
   EXPERIMENTAL_FOCUS_SECTION: 'experimental:focusSection',

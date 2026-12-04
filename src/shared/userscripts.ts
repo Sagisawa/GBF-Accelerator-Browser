@@ -47,6 +47,7 @@ export interface UserscriptItem {
   effectiveMatches: string[]
   warnings: string[]
   cachedRequires?: CachedUserscriptRequire[]
+  storageGeneration?: number
   sizeBytes: number
   updatedAt: number
 }

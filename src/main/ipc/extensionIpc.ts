@@ -4,7 +4,7 @@ import type {
   CustomExtensionViewTarget,
 } from '@shared/customExtensions'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { UserscriptMenuCommand } from '@shared/userscripts'
+import type { UserscriptActionResult, UserscriptMenuCommand } from '@shared/userscripts'
 import type { TarouHostStatus, TarouMenuActionId, TarouViewTarget } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
 import { createMenuIconFromDataUrl } from '../appIcon'
@@ -16,6 +16,19 @@ const VALID_TAROU_MENU_ACTIONS = new Set<string>(['reloadTarou', 'manageTarou', 
  * Management IPC must not rely on the renderer hiding its controls: re-check the master
  * switch in the main process so a compromised/errant shell cannot drive a disabled feature.
  */
+function rejectWhenUserscriptsDisabled(
+  runtime: ProfileRuntime,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): UserscriptActionResult | null {
+  const status = runtime.userscriptHost.getStatus()
+  if (status.masterEnabled) return null
+  return {
+    ok: false,
+    status,
+    error: t('settings.userscripts.errMasterDisabled'),
+  }
+}
+
 function rejectWhenCustomExtensionsDisabled(
   runtime: ProfileRuntime,
   t: (key: string, params?: Record<string, string | number>) => string,
@@ -463,10 +476,12 @@ export function registerExtensionIpc(ctx: IpcContext): void {
 
   ipcMain.handle(
     IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED,
-    async (event, enabled: boolean) => {
+    async (event, enabled: boolean, riskAcknowledged?: boolean) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
-      return runtime.userscriptHost.setMasterEnabled(Boolean(enabled))
+      return runtime.userscriptHost.setMasterEnabled(Boolean(enabled), {
+        riskAcknowledged: riskAcknowledged === true,
+      })
     },
   )
 
@@ -475,6 +490,8 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     async (event, enabled: boolean) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
+      const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+      if (blocked) return blocked
       return runtime.userscriptHost.setClipboardReadEnabled(Boolean(enabled))
     },
   )
@@ -482,6 +499,8 @@ export function registerExtensionIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return { ...blocked, canceled: false }
     const win = ctx.resolveSenderWindow(event.sender, runtime)
     const dialogOpts: Electron.OpenDialogOptions = {
       title: ctx.t('menus.selectUserscriptTitle'),
@@ -504,6 +523,8 @@ export function registerExtensionIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, async (event, rawUrl: string) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
     return runtime.userscriptHost.importUrl(String(rawUrl || ''))
   })
 
@@ -512,6 +533,8 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     async (event, scriptId: string, enabled: boolean) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
+      const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+      if (blocked) return blocked
       return runtime.userscriptHost.setScriptEnabled(String(scriptId || ''), Boolean(enabled))
     },
   )
@@ -519,12 +542,32 @@ export function registerExtensionIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, async (event, scriptId: string) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
     return runtime.userscriptHost.reloadScriptFromSource(String(scriptId || ''))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL, async (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    return runtime.userscriptHost.reloadAllScripts()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE, async (event, scriptId: string) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    return runtime.userscriptHost.clearScriptStorage(String(scriptId || ''))
   })
 
   ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, async (event, scriptId: string) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
     return runtime.userscriptHost.removeScript(String(scriptId || ''))
   })
 

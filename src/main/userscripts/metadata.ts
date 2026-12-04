@@ -5,10 +5,26 @@ import {
   type UserscriptRunAt,
 } from '@shared/userscripts'
 
-const GBF_SAMPLE_TARGETS: ReadonlyArray<{ pattern: (typeof ALLOWED_USERSCRIPT_ORIGIN_PATTERNS)[number]; sampleUrl: string }> = [
-  { pattern: 'https://game.granbluefantasy.jp/*', sampleUrl: 'https://game.granbluefantasy.jp/#mypage' },
-  { pattern: 'https://gbf.game.mbga.jp/*', sampleUrl: 'https://gbf.game.mbga.jp/#mypage' },
-  { pattern: 'https://steam.granbluefantasy.com/*', sampleUrl: 'https://steam.granbluefantasy.com/#mypage' },
+const GBF_SAMPLE_TARGETS: ReadonlyArray<{
+  pattern: (typeof ALLOWED_USERSCRIPT_ORIGIN_PATTERNS)[number]
+  origin: string
+  sampleUrl: string
+}> = [
+  {
+    pattern: 'https://game.granbluefantasy.jp/*',
+    origin: 'https://game.granbluefantasy.jp',
+    sampleUrl: 'https://game.granbluefantasy.jp/#mypage',
+  },
+  {
+    pattern: 'https://gbf.game.mbga.jp/*',
+    origin: 'https://gbf.game.mbga.jp',
+    sampleUrl: 'https://gbf.game.mbga.jp/#mypage',
+  },
+  {
+    pattern: 'https://steam.granbluefantasy.com/*',
+    origin: 'https://steam.granbluefantasy.com',
+    sampleUrl: 'https://steam.granbluefantasy.com/#mypage',
+  },
 ]
 
 function normalizeRunAt(raw: string | undefined): UserscriptRunAt {
@@ -48,14 +64,14 @@ export function matchesUserscriptPattern(rawPattern: string, targetUrl: string):
     }
   }
 
-  // Standard Chrome match pattern: scheme://host/path
-  const matchScheme = /^(https?|wss?|\*):\/\/([^/]+)(\/.*)$/i.exec(pattern)
+  // Standard Chrome match pattern: scheme://host/path (also normalizes scheme://host#hash or ?query)
+  const matchScheme = /^(https?|wss?|\*):\/\/([^/#?]+)(\/.*|[#?].*)$/i.exec(pattern)
   if (matchScheme) {
     try {
       const parsed = new URL(targetUrl)
       const scheme = matchScheme[1].toLowerCase()
       const hostPattern = matchScheme[2].toLowerCase()
-      const pathPattern = matchScheme[3]
+      const pathPattern = matchScheme[3].startsWith('/') ? matchScheme[3] : `/${matchScheme[3]}`
 
       const urlProtocol = parsed.protocol.replace(/:$/, '').toLowerCase()
       if (scheme === '*') {
@@ -65,15 +81,8 @@ export function matchesUserscriptPattern(rawPattern: string, targetUrl: string):
       }
 
       const targetHost = parsed.hostname.toLowerCase()
-      if (hostPattern !== '*') {
-        if (hostPattern.startsWith('*.')) {
-          const suffix = hostPattern.slice(2)
-          if (targetHost !== suffix && !targetHost.endsWith(`.${suffix}`)) {
-            return false
-          }
-        } else if (targetHost !== hostPattern) {
-          return false
-        }
+      if (!matchesHostPattern(hostPattern, targetHost)) {
+        return false
       }
 
       const fullPath = `${parsed.pathname}${parsed.search}${parsed.hash}`
@@ -143,6 +152,135 @@ export function parseUserscriptMetadata(sourceText: string, fallbackName = 'Unna
   }
 }
 
+function matchesHostPattern(hostPattern: string, targetHost: string): boolean {
+  const hp = hostPattern.trim().toLowerCase()
+  if (!hp) return false
+  if (hp === '*') return true
+  if (hp.startsWith('*.')) {
+    const suffix = hp.slice(2)
+    if (targetHost === suffix || targetHost.endsWith(`.${suffix}`)) {
+      return true
+    }
+  }
+  if (hp.includes('*')) {
+    const hostRegex = new RegExp(`^${hp.split('*').map(escapeRegExp).join('.*')}$`, 'i')
+    return hostRegex.test(targetHost)
+  }
+  return targetHost === hp
+}
+
+export function patternTargetsOrigin(rawPattern: string, targetOrigin: string): boolean {
+  const pattern = rawPattern.trim()
+  if (!pattern) return false
+  if (pattern === '<all_urls>' || pattern === '*') return true
+
+  let targetHost: string
+  let targetProtocol: string
+  try {
+    const parsed = new URL(targetOrigin)
+    targetHost = parsed.hostname.toLowerCase()
+    targetProtocol = parsed.protocol.replace(/:$/, '').toLowerCase()
+  } catch {
+    return false
+  }
+
+  // Regex @include / @exclude form: /pattern/flags
+  if (pattern.length >= 2 && pattern.startsWith('/')) {
+    const lastSlash = pattern.lastIndexOf('/')
+    if (lastSlash > 0) {
+      if (
+        matchesUserscriptPattern(pattern, `${targetOrigin}/`) ||
+        matchesUserscriptPattern(pattern, `${targetOrigin}/#mypage`)
+      ) {
+        return true
+      }
+      const body = pattern.slice(1, lastSlash)
+      const flags = pattern.slice(lastSlash + 1)
+      const escapedSepIdx = body.indexOf(':\\/\\/')
+      const plainSepIdx = body.indexOf('://')
+      const afterSchemeIdx =
+        escapedSepIdx >= 0
+          ? escapedSepIdx + 7
+          : plainSepIdx >= 0
+            ? plainSepIdx + 3
+            : -1
+      if (afterSchemeIdx >= 0) {
+        let splitIdx = -1
+        for (let i = afterSchemeIdx; i < body.length; i += 1) {
+          const ch = body[i]
+          if (ch === '\\' && i + 1 < body.length) {
+            const next = body[i + 1]
+            if (next === '/' || next === '?') {
+              splitIdx = i
+              break
+            }
+            i += 1
+            continue
+          }
+          if (ch === '/' || ch === '#') {
+            splitIdx = i
+            break
+          }
+        }
+        const prefix = splitIdx >= 0 ? body.slice(0, splitIdx) : body
+        if (prefix) {
+          try {
+            if (new RegExp(`(?:${prefix})$`, flags).test(targetOrigin)) {
+              return true
+            }
+          } catch {
+            // Fall through to URL probe checks when regex prefix cannot compile standalone.
+          }
+        }
+      }
+      return ['/#raid', '/#quest', '/#party', '/quest'].some((suffix) =>
+        matchesUserscriptPattern(pattern, `${targetOrigin}${suffix}`),
+      )
+    }
+  }
+
+  // Standard Chrome match pattern: scheme://host/path
+  const matchScheme = /^(https?|wss?|\*):\/\/([^/]+)(\/.*)$/i.exec(pattern)
+  if (matchScheme) {
+    const scheme = matchScheme[1].toLowerCase()
+    if (scheme !== '*' && scheme !== targetProtocol) return false
+    return matchesHostPattern(matchScheme[2], targetHost)
+  }
+
+  // Scheme + host without slash before hash/query/wildcard (e.g. https://game.granbluefantasy.jp#raid*)
+  const matchNoSlash = /^(https?|wss?|\*):\/\/([^/#?]+)(?:[/#?].*)?$/i.exec(pattern)
+  if (matchNoSlash) {
+    const scheme = matchNoSlash[1].toLowerCase()
+    if (scheme !== '*' && scheme !== targetProtocol) return false
+    return matchesHostPattern(matchNoSlash[2], targetHost)
+  }
+
+  // Fallback glob without scheme:// — check host portion only
+  const hostOnly = pattern.split(/[/#?]/, 1)[0]?.trim().toLowerCase() ?? ''
+  if (!hostOnly) return false
+  return matchesHostPattern(hostOnly, targetHost)
+}
+
+export function patternExcludesEntireOrigin(rawPattern: string, targetOrigin: string): boolean {
+  return (
+    matchesUserscriptPattern(rawPattern, `${targetOrigin}/`) &&
+    matchesUserscriptPattern(rawPattern, `${targetOrigin}/__gbf_exclude_probe_a__`) &&
+    matchesUserscriptPattern(rawPattern, `${targetOrigin}/#__gbf_exclude_probe_b__`)
+  )
+}
+
+export function hasFineGrainedUrlRules(meta: UserscriptMetadata): boolean {
+  if (meta.excludes.length > 0) return true
+  const positiveRules = [...meta.matches, ...meta.includes]
+  return positiveRules.some((pat) =>
+    GBF_SAMPLE_TARGETS.some(
+      (target) =>
+        patternTargetsOrigin(pat, target.origin) &&
+        !patternExcludesEntireOrigin(pat, target.origin),
+    ),
+  )
+}
+
 export function resolveUserscriptGbfScope(meta: UserscriptMetadata): {
   effectiveMatches: string[]
   warnings: string[]
@@ -151,9 +289,9 @@ export function resolveUserscriptGbfScope(meta: UserscriptMetadata): {
   const effectiveMatches: string[] = []
 
   for (const target of GBF_SAMPLE_TARGETS) {
-    const excluded = meta.excludes.some((pat) => matchesUserscriptPattern(pat, target.sampleUrl))
+    const excluded = meta.excludes.some((pat) => patternExcludesEntireOrigin(pat, target.origin))
     if (excluded) continue
-    const included = positiveRules.some((pat) => matchesUserscriptPattern(pat, target.sampleUrl))
+    const included = positiveRules.some((pat) => patternTargetsOrigin(pat, target.origin))
     if (included) {
       effectiveMatches.push(target.pattern)
     }

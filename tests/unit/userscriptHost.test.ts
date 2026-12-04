@@ -147,7 +147,7 @@ GM_setValue('hello', 'world');`
     expect(loadExtension).not.toHaveBeenCalled()
     expect(fs.existsSync(path.join(userDataDir, 'userscripts-staged'))).toBe(false)
 
-    const enabledRes = await host.setMasterEnabled(true)
+    const enabledRes = await host.setMasterEnabled(true, { riskAcknowledged: true })
     expect(enabledRes.ok).toBe(true)
     expect(enabledRes.status.masterEnabled).toBe(true)
     expect(enabledRes.status.loaded).toBe(true)
@@ -226,7 +226,7 @@ GM_setValue('hello', 'world');`
       'utf8',
     )
     await host.importFile(goodFile)
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
     expect(host.getStatus().loaded).toBe(true)
 
     const resetStatus = await host.resetConfig()
@@ -312,7 +312,7 @@ GM_setValue('hello', 'world');`
     const host = new UserscriptHost({ userDataDir, fetchFn })
     await host.init(session)
     await host.importFile(scriptFile)
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const { port, token } = host.getRelayInfo()
     expect(port).toBeGreaterThan(0)
@@ -392,7 +392,7 @@ GM_setValue('hello', 'world');`
     const host = new UserscriptHost({ userDataDir, fetchFn })
     await host.init(session)
     await host.importFile(scriptFile)
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const badRemove = await host.removeScript('../victim')
     expect(badRemove.ok).toBe(false)
@@ -454,7 +454,7 @@ GM_setValue('hello', 'world');`
     expect(host.getStatus().clipboardReadEnabled).toBe(false)
     expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
 
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
     expect(host.canAllowClipboardAccess('https://game.granbluefantasy.jp/#mypage')).toBe(false)
 
     const enabledClip = await host.setClipboardReadEnabled(true)
@@ -529,7 +529,7 @@ GM_setValue('hello', 'world');`
     const idB = resB.item!.id
 
     expect(host.getMenuCommands()).toEqual([])
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const stagedDir = path.join(userDataDir, 'userscripts-staged')
     const bgText = fs.readFileSync(path.join(stagedDir, 'background.js'), 'utf8')
@@ -696,7 +696,7 @@ globalThis.__menuTest = { id1, id1Dup, id2, id2Upd, calls, unregister: GM_unregi
     await host.init(session)
     const imported = await host.importFile(scriptFile)
     const scriptId = imported.item!.id
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const runnerCode = fs.readFileSync(
       path.join(userDataDir, 'userscripts-staged', 'scripts', `${scriptId}.runner.js`),
@@ -906,7 +906,7 @@ globalThis.__grantNoneCheck = {
     await host.init(session)
     const grantedImported = await host.importFile(grantedFile)
     const noneImported = await host.importFile(grantNoneFile)
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const grantedCode = fs.readFileSync(
       path.join(userDataDir, 'userscripts-staged', 'scripts', `${grantedImported.item!.id}.runner.js`),
@@ -1178,7 +1178,7 @@ globalThis.__grantNoneCheck = {
     expect(fs.existsSync(path.join(reqDir, '0.js'))).toBe(true)
     expect(fs.existsSync(path.join(reqDir, '1.js'))).toBe(true)
 
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
     const runnerCode = fs.readFileSync(
       path.join(userDataDir, 'userscripts-staged', 'scripts', `${scriptId}.runner.js`),
       'utf8',
@@ -1301,7 +1301,7 @@ globalThis.__fdElCheck = { styleEl, divEl, spanPromise, fdReq, binReq };
     await host.init(session)
     const imported = await host.importFile(scriptFile)
     const scriptId = imported.item!.id
-    await host.setMasterEnabled(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
 
     const { port, token } = host.getRelayInfo()
     const runnerCode = fs.readFileSync(
@@ -1468,6 +1468,469 @@ globalThis.__fdElCheck = { styleEl, divEl, spanPromise, fdReq, binReq };
     expect(Array.from(binCallArgs![1]?.body as Buffer)).toEqual([1, 2, 3, 4])
     expect(receivedBody).toBeTruthy()
     expect(receivedHeaders === undefined || typeof receivedHeaders === 'object').toBe(true)
+
+    await host.setMasterEnabled(false)
+    host.dispose()
+  })
+
+  it('requires riskAcknowledged to enable, migrates legacy v1.2.0 enabled configs, and fails closed on v2 configs lacking riskAcknowledgedAt', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-ack-'))
+    tempDirs.push(tmp)
+
+    const userDataDir = path.join(tmp, 'profile-data')
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+
+    const refused = await host.setMasterEnabled(true)
+    expect(refused.ok).toBe(false)
+    expect(refused.status.masterEnabled).toBe(false)
+    expect(refused.error).toContain('风险确认')
+
+    const accepted = await host.setMasterEnabled(true, { riskAcknowledged: true })
+    expect(accepted.ok).toBe(true)
+    expect(accepted.status.masterEnabled).toBe(true)
+
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, 'userscripts-host.json'), 'utf8'),
+    ) as { schemaVersion?: number; masterEnabled: boolean; riskAcknowledgedAt?: number }
+    expect(persisted.schemaVersion).toBe(2)
+    expect(persisted.masterEnabled).toBe(true)
+    expect(typeof persisted.riskAcknowledgedAt).toBe('number')
+    host.dispose()
+
+    // Legacy v1.2.0 config (no schemaVersion and no riskAcknowledgedAt) keeps masterEnabled=true and migrates to v2
+    const legacyDir = path.join(tmp, 'legacy-data')
+    fs.mkdirSync(legacyDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(legacyDir, 'userscripts-host.json'),
+      JSON.stringify({ masterEnabled: true, scripts: [] }),
+      'utf8',
+    )
+    const legacyHost = new UserscriptHost({ userDataDir: legacyDir })
+    const legacyStatus = await legacyHost.init(session)
+    expect(legacyStatus.masterEnabled).toBe(true)
+    const migrated = JSON.parse(
+      fs.readFileSync(path.join(legacyDir, 'userscripts-host.json'), 'utf8'),
+    ) as { schemaVersion?: number; masterEnabled: boolean; riskAcknowledgedAt?: number }
+    expect(migrated.schemaVersion).toBe(2)
+    expect(migrated.masterEnabled).toBe(true)
+    expect(typeof migrated.riskAcknowledgedAt).toBe('number')
+    legacyHost.dispose()
+
+    // Modern v2 config missing riskAcknowledgedAt must fail closed
+    const v2TamperedDir = path.join(tmp, 'v2-tampered-data')
+    fs.mkdirSync(v2TamperedDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(v2TamperedDir, 'userscripts-host.json'),
+      JSON.stringify({ schemaVersion: 2, masterEnabled: true, scripts: [] }),
+      'utf8',
+    )
+    const v2Host = new UserscriptHost({ userDataDir: v2TamperedDir })
+    const v2Status = await v2Host.init(session)
+    expect(v2Status.masterEnabled).toBe(false)
+    const corrected = JSON.parse(
+      fs.readFileSync(path.join(v2TamperedDir, 'userscripts-host.json'), 'utf8'),
+    ) as { schemaVersion?: number; masterEnabled: boolean }
+    expect(corrected.masterEnabled).toBe(false)
+    v2Host.dispose()
+
+    // Invalid riskAcknowledgedAt value must also fail closed
+    const badAckDir = path.join(tmp, 'bad-ack-data')
+    fs.mkdirSync(badAckDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(badAckDir, 'userscripts-host.json'),
+      JSON.stringify({ masterEnabled: true, riskAcknowledgedAt: 0, scripts: [] }),
+      'utf8',
+    )
+    const badAckHost = new UserscriptHost({ userDataDir: badAckDir })
+    const badAckStatus = await badAckHost.init(session)
+    expect(badAckStatus.masterEnabled).toBe(false)
+    badAckHost.dispose()
+  })
+
+  it('supports fine-grained path/hash @match/@include/@exclude during import and filters at runtime in runner', async () => {
+    const hashMeta = parseUserscriptMetadata(`// ==UserScript==
+// @name         Raid Hash Only
+// @match        https://game.granbluefantasy.jp/#raid*
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(hashMeta).effectiveMatches).toEqual([
+      'https://game.granbluefantasy.jp/*',
+    ])
+
+    const regexMeta = parseUserscriptMetadata(`// ==UserScript==
+// @name         Regex Quest Only
+// @include      /^https:\\/\\/game\\.granbluefantasy\\.jp\\/#quest\\//
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(regexMeta).effectiveMatches).toEqual([
+      'https://game.granbluefantasy.jp/*',
+    ])
+
+    const partialExcludeMeta = parseUserscriptMetadata(`// ==UserScript==
+// @name         Exclude Mypage
+// @match        https://game.granbluefantasy.jp/*
+// @exclude      https://game.granbluefantasy.jp/#mypage
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(partialExcludeMeta).effectiveMatches).toEqual([
+      'https://game.granbluefantasy.jp/*',
+    ])
+
+    const fullExcludeMeta = parseUserscriptMetadata(`// ==UserScript==
+// @name         Exclude Whole Origin
+// @match        https://game.granbluefantasy.jp/*
+// @exclude      https://game.granbluefantasy.jp/*
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(fullExcludeMeta).effectiveMatches).toEqual([])
+
+    const rejectedHttp = parseUserscriptMetadata(`// ==UserScript==
+// @name         Insecure Http
+// @match        http://game.granbluefantasy.jp/*
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(rejectedHttp).effectiveMatches).toEqual([])
+
+    const rejectedQueryBypass = parseUserscriptMetadata(`// ==UserScript==
+// @name         Query Param Spoof
+// @match        https://example.com/?u=game.granbluefantasy.jp
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(rejectedQueryBypass).effectiveMatches).toEqual([])
+
+    const rejectedMobage = parseUserscriptMetadata(`// ==UserScript==
+// @name         Auth Page
+// @match        https://connect.mobage.jp/*
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(rejectedMobage).effectiveMatches).toEqual([])
+
+    const rejectedRegexUnescapedQ = parseUserscriptMetadata(`// ==UserScript==
+// @name         Regex Quantifier Evil Host
+// @include      /^https:\\/\\/game\\.?evil\\.com\\/#raid/
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(rejectedRegexUnescapedQ).effectiveMatches).toEqual([])
+
+    const acceptedRegexGroup = parseUserscriptMetadata(`// ==UserScript==
+// @name         Regex Non-Capturing Group
+// @include      /^https:\\/\\/(?:game|gbf)\\.granbluefantasy\\.jp\\/#raid/
+// ==/UserScript==`)
+    expect(resolveUserscriptGbfScope(acceptedRegexGroup).effectiveMatches).toEqual([
+      'https://game.granbluefantasy.jp/*',
+    ])
+
+    // Verify runtime hashchange filtering inside staged runner.js
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-fine-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+
+    const raidFile = path.join(tmp, 'raid-only.user.js')
+    fs.writeFileSync(
+      raidFile,
+      `// ==UserScript==
+// @name         Raid Only
+// @match        https://game.granbluefantasy.jp/#raid*
+// @grant        none
+// ==/UserScript==
+window.__raidRuns = (window.__raidRuns || 0) + 1;`,
+      'utf8',
+    )
+
+    const excludeFile = path.join(tmp, 'exclude-mypage.user.js')
+    fs.writeFileSync(
+      excludeFile,
+      `// ==UserScript==
+// @name         No Mypage
+// @match        https://game.granbluefantasy.jp/*
+// @exclude      https://game.granbluefantasy.jp/#mypage
+// @grant        none
+// ==/UserScript==
+window.__questRuns = (window.__questRuns || 0) + 1;`,
+      'utf8',
+    )
+
+    const wildcardHostFile = path.join(tmp, 'wildcard-host.user.js')
+    fs.writeFileSync(
+      wildcardHostFile,
+      `// ==UserScript==
+// @name         Wildcard Host
+// @include      https://game.granbluefantasy.*/*
+// @grant        none
+// ==/UserScript==
+window.__wildcardRuns = (window.__wildcardRuns || 0) + 1;`,
+      'utf8',
+    )
+
+    const noSlashHashFile = path.join(tmp, 'noslash-hash.user.js')
+    fs.writeFileSync(
+      noSlashHashFile,
+      `// ==UserScript==
+// @name         No Slash Hash
+// @include      https://game.granbluefantasy.jp#raid*
+// @grant        none
+// ==/UserScript==
+window.__noSlashRuns = (window.__noSlashRuns || 0) + 1;`,
+      'utf8',
+    )
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+    const raidImported = await host.importFile(raidFile)
+    const excludeImported = await host.importFile(excludeFile)
+    const wildcardImported = await host.importFile(wildcardHostFile)
+    const noSlashImported = await host.importFile(noSlashHashFile)
+    expect(raidImported.ok).toBe(true)
+    expect(excludeImported.ok).toBe(true)
+    expect(wildcardImported.ok).toBe(true)
+    expect(noSlashImported.ok).toBe(true)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
+
+    const runInMockBrowser = (runnerCode: string) => {
+      const listeners = new Map<string, Array<() => void>>()
+      const fakeWindow: Record<string, unknown> = {
+        location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+        localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        fetch: async () => new Response('ok'),
+        addEventListener: (name: string, fn: () => void) => {
+          const arr = listeners.get(name) ?? []
+          arr.push(fn)
+          listeners.set(name, arr)
+        },
+        removeEventListener: (name: string, fn: () => void) => {
+          const arr = listeners.get(name) ?? []
+          listeners.set(
+            name,
+            arr.filter((item) => item !== fn),
+          )
+        },
+        dispatchEvent: () => true,
+      }
+      fakeWindow.window = fakeWindow
+      fakeWindow.self = fakeWindow
+      const sandbox: Record<string, unknown> = {
+        window: fakeWindow,
+        document: { readyState: 'complete', addEventListener: () => {}, removeEventListener: () => {} },
+        URL,
+        CustomEvent: class { constructor(public type: string) {} },
+        console,
+      }
+      sandbox.globalThis = sandbox
+      vm.runInNewContext(runnerCode, sandbox)
+      return {
+        fakeWindow,
+        triggerHash: (nextHref: string) => {
+          ;(fakeWindow.location as { href: string }).href = nextHref
+          for (const fn of [...(listeners.get('hashchange') ?? [])]) {
+            fn()
+          }
+        },
+      }
+    }
+
+    const raidRunner = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${raidImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const raidSim = runInMockBrowser(raidRunner)
+    expect(raidSim.fakeWindow.__raidRuns).toBeUndefined()
+    raidSim.triggerHash('https://game.granbluefantasy.jp/#raid/12345')
+    expect(raidSim.fakeWindow.__raidRuns).toBe(1)
+    // Subsequent hash changes should not re-run the same script twice
+    raidSim.triggerHash('https://game.granbluefantasy.jp/#raid/67890')
+    expect(raidSim.fakeWindow.__raidRuns).toBe(1)
+
+    const excludeRunner = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${excludeImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const excludeSim = runInMockBrowser(excludeRunner)
+    expect(excludeSim.fakeWindow.__questRuns).toBeUndefined()
+    excludeSim.triggerHash('https://game.granbluefantasy.jp/#quest/index')
+    expect(excludeSim.fakeWindow.__questRuns).toBe(1)
+
+    const wildcardRunner = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${wildcardImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const wildcardSim = runInMockBrowser(wildcardRunner)
+    expect(wildcardSim.fakeWindow.__wildcardRuns).toBe(1)
+
+    const noSlashRunner = fs.readFileSync(
+      path.join(userDataDir, 'userscripts-staged', 'scripts', `${noSlashImported.item!.id}.runner.js`),
+      'utf8',
+    )
+    const noSlashSim = runInMockBrowser(noSlashRunner)
+    expect(noSlashSim.fakeWindow.__noSlashRuns).toBeUndefined()
+    noSlashSim.triggerHash('https://game.granbluefantasy.jp/#raid/123')
+    expect(noSlashSim.fakeWindow.__noSlashRuns).toBe(1)
+
+    await host.setMasterEnabled(false)
+    host.dispose()
+  })
+
+  it('clears script storage by advancing storageGeneration, preserves sibling storage, and supports reloadAllScripts', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-clear-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+
+    const scriptA = path.join(tmp, 'script-a.user.js')
+    const scriptB = path.join(tmp, 'script-b.user.js')
+    fs.writeFileSync(
+      scriptA,
+      `// ==UserScript==
+// @name         Script A
+// @version      1.0.0
+// @match        https://game.granbluefantasy.jp/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// ==/UserScript==`,
+      'utf8',
+    )
+    fs.writeFileSync(
+      scriptB,
+      `// ==UserScript==
+// @name         Script B
+// @version      1.0.0
+// @match        https://game.granbluefantasy.jp/*
+// @grant        GM_getValue
+// ==/UserScript==`,
+      'utf8',
+    )
+
+    const { session, loadExtension } = createMockSession()
+    const host = new UserscriptHost({ userDataDir })
+    await host.init(session)
+
+    const impA = await host.importFile(scriptA)
+    const impB = await host.importFile(scriptB)
+    const idA = impA.item!.id
+    const idB = impB.item!.id
+
+    // Disable Script B so we verify its storage key stays in VALID_STORAGE_KEYS
+    await host.setScriptEnabled(idB, false)
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
+
+    // Clear storage for Script A
+    const cleared = await host.clearScriptStorage(idA)
+    expect(cleared.ok).toBe(true)
+    const itemA = cleared.status.scripts.find((s) => s.id === idA)!
+    expect(itemA.storageGeneration).toBe(1)
+
+    // Verify staged runner.js uses generation-scoped localStorage key and sweeps stale local keys
+    const stagedDir = path.join(userDataDir, 'userscripts-staged')
+    const runnerCode = fs.readFileSync(path.join(stagedDir, 'scripts', `${idA}.runner.js`), 'utf8')
+    const localMap = new Map<string, string>([
+      [`__gbf_us_gm_${idA}`, JSON.stringify({ old: 'val' })],
+      ['unrelated_key', 'keep'],
+    ])
+    const fakeLocalStorage = {
+      get length() { return localMap.size },
+      key: (idx: number) => Array.from(localMap.keys())[idx] ?? null,
+      getItem: (k: string) => localMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { localMap.set(k, v) },
+      removeItem: (k: string) => { localMap.delete(k) },
+    }
+    const fakeWindow: Record<string, unknown> = {
+      location: { href: 'https://game.granbluefantasy.jp/#mypage' },
+      localStorage: fakeLocalStorage,
+      fetch: async () => new Response('ok'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    }
+    fakeWindow.window = fakeWindow
+    fakeWindow.self = fakeWindow
+    const runnerSandbox: Record<string, unknown> = {
+      window: fakeWindow,
+      document: { readyState: 'complete', addEventListener: () => {}, removeEventListener: () => {} },
+      CustomEvent: class { constructor(public type: string) {} },
+      URL,
+      console,
+    }
+    runnerSandbox.globalThis = runnerSandbox
+    vm.runInNewContext(runnerCode, runnerSandbox)
+    expect(localMap.has(`__gbf_us_gm_${idA}`)).toBe(false)
+    expect(localMap.get('unrelated_key')).toBe('keep')
+
+    // Verify background.js removes stale chrome.storage.local key for Script A while preserving Script B
+    const bgCode = fs.readFileSync(path.join(stagedDir, 'background.js'), 'utf8')
+    const chromeStorage: Record<string, unknown> = {
+      [`us_gm:${idA}`]: { old: 1 },
+      [`us_gm:${idB}`]: { keep: 2 },
+    }
+    let messageHandler: ((msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => boolean) | null = null
+    vm.runInNewContext(bgCode, {
+      chrome: {
+        runtime: {
+          lastError: null,
+          onConnect: { addListener: () => {} },
+          onMessage: { addListener: (fn: typeof messageHandler) => { messageHandler = fn } },
+        },
+        storage: {
+          local: {
+            get: (keys: string[] | null, cb: (res: Record<string, unknown>) => void) => {
+              if (keys === null) {
+                cb({ ...chromeStorage })
+                return
+              }
+              const out: Record<string, unknown> = {}
+              for (const k of keys) {
+                if (k in chromeStorage) out[k] = chromeStorage[k]
+              }
+              cb(out)
+            },
+            set: (items: Record<string, unknown>, cb?: () => void) => {
+              Object.assign(chromeStorage, items)
+              cb?.()
+            },
+            remove: (keys: string[], cb?: () => void) => {
+              for (const k of keys) delete chromeStorage[k]
+              cb?.()
+            },
+          },
+        },
+      },
+      URL,
+      console,
+    })
+    expect(chromeStorage[`us_gm:${idA}`]).toBeUndefined()
+    expect(chromeStorage[`us_gm:${idB}`]).toEqual({ keep: 2 })
+
+    // Writing via background.js writes to the new generation key
+    await new Promise<void>((resolve) => {
+      messageHandler!(
+        { type: 'gm.storage.set', scriptId: idA, name: 'fresh', value: 42 },
+        null,
+        () => resolve(),
+      )
+    })
+    expect(chromeStorage[`us_gm:${idA}:g1`]).toEqual({ fresh: 42 })
+
+    // Update both files on disk and verify reloadAllScripts syncs extension only once
+    fs.writeFileSync(
+      scriptA,
+      `// ==UserScript==
+// @name         Script A
+// @version      1.0.1
+// @match        https://game.granbluefantasy.jp/*
+// @grant        GM_getValue
+// ==/UserScript==`,
+      'utf8',
+    )
+    fs.writeFileSync(
+      scriptB,
+      `// ==UserScript==
+// @name         Script B
+// @version      1.0.1
+// @match        https://game.granbluefantasy.jp/*
+// @grant        GM_getValue
+// ==/UserScript==`,
+      'utf8',
+    )
+    loadExtension.mockClear()
+    const reloadedAll = await host.reloadAllScripts()
+    expect(reloadedAll.ok).toBe(true)
+    expect(loadExtension).toHaveBeenCalledTimes(1)
+    const updatedA = reloadedAll.status.scripts.find((s) => s.id === idA)!
+    expect(updatedA.meta.version).toBe('1.0.1')
+    // storageGeneration must survive script reload
+    expect(updatedA.storageGeneration).toBe(1)
 
     await host.setMasterEnabled(false)
     host.dispose()

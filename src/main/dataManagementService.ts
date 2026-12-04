@@ -99,6 +99,7 @@ export interface DataManagementRuntimeLike {
   userscriptHost?: {
     setMasterEnabled(enabled: boolean): Promise<unknown>
     setClipboardReadEnabled?(enabled: boolean): Promise<unknown>
+    reloadExtension?(): Promise<unknown>
     resetConfig(): Promise<unknown>
   }
   customExtensionHost?: {
@@ -837,6 +838,7 @@ export class DataManagementService {
         const gameTabId = running.windowManager.getGameTabInfo().id
         await running.tarouHost.reload(gameTabId).catch(() => {})
         await running.customExtensionHost?.reloadAll?.(gameTabId).catch(() => {})
+        await running.userscriptHost?.reloadExtension?.().catch(() => {})
       }
       running.windowManager.navigateToEntryHome()
       reloaded = true

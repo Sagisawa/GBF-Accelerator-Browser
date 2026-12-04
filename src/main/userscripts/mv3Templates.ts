@@ -1,16 +1,47 @@
 import type { UserscriptItem } from '@shared/userscripts'
+import { hasFineGrainedUrlRules } from './metadata'
 
 export interface UserscriptRequireSource {
   url: string
   code: string
 }
 
-export function buildBackgroundScript(relayPort: number, relayToken: string): string {
+export function buildBackgroundScript(
+  relayPort: number,
+  relayToken: string,
+  storageOptions?: {
+    scriptStorageGenerations?: Record<string, number>
+    validStorageKeys?: string[]
+  },
+): string {
   return `(() => {
   const STORAGE_PREFIX = 'us_gm:';
+  const SCRIPT_STORAGE_GENS = ${JSON.stringify(storageOptions?.scriptStorageGenerations ?? {})};
+  const VALID_STORAGE_KEYS = ${storageOptions?.validStorageKeys ? JSON.stringify(storageOptions.validStorageKeys) : 'null'};
   const RELAY_PORT = ${relayPort};
   const RELAY_TOKEN = ${JSON.stringify(relayToken)};
   const BLOCKED_HOST_RE = /^(localhost|127\\.\\d+\\.\\d+\\.\\d+|0\\.0\\.0\\.0|\\[::1\\]|::1)$/i;
+
+  function getStorageKey(scriptId) {
+    const id = String(scriptId || '');
+    const gen = Number(SCRIPT_STORAGE_GENS[id] || 0);
+    return STORAGE_PREFIX + id + (gen > 0 ? ':g' + gen : '');
+  }
+
+  if (Array.isArray(VALID_STORAGE_KEYS) && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+    try {
+      const validSet = new Set(VALID_STORAGE_KEYS);
+      chrome.storage.local.get(null, (all) => {
+        if (chrome.runtime.lastError || !all || typeof all !== 'object') return;
+        const staleKeys = Object.keys(all).filter((k) => k.startsWith(STORAGE_PREFIX) && !validSet.has(k));
+        if (staleKeys.length > 0) {
+          chrome.storage.local.remove(staleKeys, () => {
+            void chrome.runtime.lastError;
+          });
+        }
+      });
+    } catch {}
+  }
 
   function isSafeExternalHttpUrl(rawUrl) {
     try {
@@ -224,7 +255,7 @@ export function buildBackgroundScript(relayPort: number, relayToken: string): st
     if (!message || typeof message !== 'object') return false;
 
     if (message.type === 'gm.storage.getAll') {
-      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      const key = getStorageKey(message.scriptId);
       chrome.storage.local.get([key], (res) => {
         if (chrome.runtime.lastError) {
           sendResponse({ ok: false, error: chrome.runtime.lastError.message });
@@ -236,7 +267,7 @@ export function buildBackgroundScript(relayPort: number, relayToken: string): st
     }
 
     if (message.type === 'gm.storage.set') {
-      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      const key = getStorageKey(message.scriptId);
       chrome.storage.local.get([key], (res) => {
         const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
         current[String(message.name)] = message.value;
@@ -248,7 +279,7 @@ export function buildBackgroundScript(relayPort: number, relayToken: string): st
     }
 
     if (message.type === 'gm.storage.delete') {
-      const key = STORAGE_PREFIX + String(message.scriptId || '');
+      const key = getStorageKey(message.scriptId);
       chrome.storage.local.get([key], (res) => {
         const current = res[key] && typeof res[key] === 'object' ? { ...res[key] } : {};
         delete current[String(message.name)];
@@ -582,6 +613,8 @@ export function buildUserscriptRunner(params: {
 }): string {
   const { item, sourceText, requireSources = [], reqEvent, resEvent } = params
   const scriptIdJson = JSON.stringify(item.id)
+  const storageGen = Math.max(0, Math.floor(item.storageGeneration ?? 0))
+  const fineGrainedUrlRules = hasFineGrainedUrlRules(item.meta)
   const hasSandboxGrants = item.meta.grants.some((g) => g !== 'none')
   const requiresBlock = requireSources
     .map(
@@ -611,9 +644,10 @@ export function buildUserscriptRunner(params: {
 
   return `(() => {
   const SCRIPT_ID = ${scriptIdJson};
+  const STORAGE_GEN = ${JSON.stringify(storageGen)};
   const REQ_EVENT = ${JSON.stringify(reqEvent)};
   const RES_EVENT = ${JSON.stringify(resEvent)};
-  const STORAGE_KEY = '__gbf_us_gm_' + SCRIPT_ID;
+  const STORAGE_KEY = '__gbf_us_gm_' + SCRIPT_ID + (STORAGE_GEN > 0 ? '_g' + STORAGE_GEN : '');
   const SCRIPT_META = ${metaJson};
   const HAS_SANDBOX_GRANTS = ${JSON.stringify(hasSandboxGrants)};
   const rawWindow = window;
@@ -668,6 +702,23 @@ export function buildUserscriptRunner(params: {
         detail: JSON.stringify({ rpcId, message }),
       }));
     });
+  }
+
+  if (STORAGE_GEN > 0) {
+    try {
+      const legacyKey = '__gbf_us_gm_' + SCRIPT_ID;
+      const genPrefix = legacyKey + '_g';
+      const staleLocalKeys = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k !== STORAGE_KEY && (k === legacyKey || k.startsWith(genPrefix))) {
+          staleLocalKeys.push(k);
+        }
+      }
+      for (let i = 0; i < staleLocalKeys.length; i++) {
+        window.localStorage.removeItem(staleLocalKeys[i]);
+      }
+    } catch {}
   }
 
   let memStore = {};
@@ -1444,7 +1495,115 @@ ${combinedSourceBody}
     }
   }
 
-  if (SCRIPT_META['run-at'] === 'document-body' && !document.body) {
+${
+  fineGrainedUrlRules
+    ? `  function escapeRuntimeRegExp(text) {
+    return String(text).replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+  }
+  function matchesRuntimePattern(rawPattern, targetUrl) {
+    const pattern = String(rawPattern || '').trim();
+    if (!pattern) return false;
+    if (pattern === '<all_urls>' || pattern === '*') return true;
+    if (pattern.length >= 2 && pattern.startsWith('/')) {
+      const lastSlash = pattern.lastIndexOf('/');
+      if (lastSlash > 0) {
+        try {
+          return new RegExp(pattern.slice(1, lastSlash), pattern.slice(lastSlash + 1)).test(targetUrl);
+        } catch {
+          return false;
+        }
+      }
+    }
+    const matchScheme = /^(https?|wss?|\\*):\\/\\/([^/#?]+)(\\/.*|[#?].*)$/i.exec(pattern);
+    if (matchScheme) {
+      try {
+        const parsed = new URL(targetUrl);
+        const scheme = matchScheme[1].toLowerCase();
+        const hostPattern = matchScheme[2].toLowerCase();
+        const pathPattern = matchScheme[3].startsWith('/') ? matchScheme[3] : '/' + matchScheme[3];
+        const urlProtocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+        if (scheme === '*') {
+          if (urlProtocol !== 'http' && urlProtocol !== 'https') return false;
+        } else if (scheme !== urlProtocol) {
+          return false;
+        }
+        const targetHost = parsed.hostname.toLowerCase();
+        if (hostPattern !== '*') {
+          let hostMatched = false;
+          if (hostPattern.startsWith('*.')) {
+            const suffix = hostPattern.slice(2);
+            if (targetHost === suffix || targetHost.endsWith('.' + suffix)) {
+              hostMatched = true;
+            }
+          }
+          if (!hostMatched) {
+            if (hostPattern.includes('*')) {
+              const hostRegex = new RegExp('^' + hostPattern.split('*').map(escapeRuntimeRegExp).join('.*') + '$', 'i');
+              hostMatched = hostRegex.test(targetHost);
+            } else {
+              hostMatched = targetHost === hostPattern;
+            }
+          }
+          if (!hostMatched) return false;
+        }
+        const fullPath = parsed.pathname + parsed.search + parsed.hash;
+        const pathRegex = new RegExp('^' + pathPattern.split('*').map(escapeRuntimeRegExp).join('.*') + '$');
+        return pathRegex.test(fullPath) || pathRegex.test(parsed.pathname + parsed.search);
+      } catch {
+        return false;
+      }
+    }
+    const globRegex = new RegExp('^' + pattern.split('*').map(escapeRuntimeRegExp).join('.*') + '$', 'i');
+    return globRegex.test(targetUrl);
+  }
+  function matchesCurrentUrl() {
+    const href = String((rawWindow.location && rawWindow.location.href) || '');
+    if (!href) return false;
+    const excludes = Array.isArray(SCRIPT_META.excludes) ? SCRIPT_META.excludes : [];
+    for (let i = 0; i < excludes.length; i++) {
+      if (matchesRuntimePattern(excludes[i], href)) return false;
+    }
+    const positives = []
+      .concat(Array.isArray(SCRIPT_META.matches) ? SCRIPT_META.matches : [])
+      .concat(Array.isArray(SCRIPT_META.includes) ? SCRIPT_META.includes : []);
+    for (let i = 0; i < positives.length; i++) {
+      if (matchesRuntimePattern(positives[i], href)) return true;
+    }
+    return false;
+  }
+  let scriptStarted = false;
+  function scheduleRunOnce() {
+    if (scriptStarted) return;
+    scriptStarted = true;
+    if (SCRIPT_META['run-at'] === 'document-body' && !document.body) {
+      let executed = false;
+      const triggerOnce = () => {
+        if (executed) return;
+        executed = true;
+        observer.disconnect();
+        document.removeEventListener('DOMContentLoaded', triggerOnce);
+        runUserScriptBody();
+      };
+      const observer = new MutationObserver(() => {
+        if (document.body) triggerOnce();
+      });
+      observer.observe(document.documentElement || document, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', triggerOnce, { once: true });
+    } else {
+      runUserScriptBody();
+    }
+  }
+  if (matchesCurrentUrl()) {
+    scheduleRunOnce();
+  } else {
+    const onHashChange = () => {
+      if (!matchesCurrentUrl()) return;
+      rawWindow.removeEventListener('hashchange', onHashChange);
+      scheduleRunOnce();
+    };
+    rawWindow.addEventListener('hashchange', onHashChange);
+  }`
+    : `  if (SCRIPT_META['run-at'] === 'document-body' && !document.body) {
     let executed = false;
     const triggerOnce = () => {
       if (executed) return;
@@ -1460,7 +1619,8 @@ ${combinedSourceBody}
     document.addEventListener('DOMContentLoaded', triggerOnce, { once: true });
   } else {
     runUserScriptBody();
-  }
+  }`
+}
 })();
 //# sourceURL=userscript://${encodeURIComponent(item.fileName)}
 `

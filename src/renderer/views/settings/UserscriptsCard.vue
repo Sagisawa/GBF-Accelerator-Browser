@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { AlertTriangle, Download, FileCode2, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  Download,
+  Eraser,
+  FileCode2,
+  RefreshCw,
+  RotateCw,
+  Trash2,
+  Upload,
+} from 'lucide-vue-next'
+import type { UserscriptItem } from '@shared/userscripts'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
 import UiBadge from '../../components/ui/UiBadge.vue'
@@ -18,9 +28,16 @@ const pendingUserscriptRiskConfirm = ref(false)
 const userscriptBusy = ref(false)
 const userscriptUrlBusy = ref(false)
 const userscriptUrlInput = ref('')
-const userscriptFeedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+const userscriptFeedback = ref<{
+  type: 'ok' | 'warn' | 'err'
+  text: string
+  showReloadGame?: boolean
+} | null>(null)
 const userscriptControlsDisabled = computed(
   () => !store.userscriptStatus.masterEnabled || userscriptBusy.value,
+)
+const hasReloadableScripts = computed(() =>
+  store.userscriptStatus.scripts.some((s) => Boolean(s.sourcePath || s.sourceUrl)),
 )
 const COMMUNITY_EXAMPLE_SCRIPT_URL = 'https://blhx.danmu9.com/blhxfy/extension.user.js'
 
@@ -35,6 +52,7 @@ function onUserscriptMasterSwitch(nextChecked: boolean): void {
     pendingUserscriptRiskConfirm.value = true
     return
   }
+  const wasLoaded = store.userscriptStatus.loaded
   pendingUserscriptRiskConfirm.value = false
   userscriptBusy.value = true
   void store
@@ -42,8 +60,14 @@ function onUserscriptMasterSwitch(nextChecked: boolean): void {
     .then((res) => {
       if (!res.ok) {
         userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      } else if (wasLoaded) {
+        userscriptFeedback.value = {
+          type: 'warn',
+          text: t('settings.userscripts.reloadPageHint'),
+          showReloadGame: true,
+        }
       } else {
-        userscriptFeedback.value = { type: 'warn', text: t('settings.userscripts.reloadPageHint') }
+        userscriptFeedback.value = null
       }
     })
     .finally(() => {
@@ -55,11 +79,15 @@ async function confirmEnableUserscripts(): Promise<void> {
   pendingUserscriptRiskConfirm.value = false
   userscriptBusy.value = true
   try {
-    const res = await store.setUserscriptsMasterEnabled(true)
+    const res = await store.setUserscriptsMasterEnabled(true, true)
     if (!res.ok) {
       userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
     } else if (res.status.scripts.some((s) => s.enabled)) {
-      userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.reloadPageHint') }
+      userscriptFeedback.value = {
+        type: 'ok',
+        text: t('settings.userscripts.reloadPageHint'),
+        showReloadGame: true,
+      }
     } else {
       userscriptFeedback.value = null
     }
@@ -108,6 +136,7 @@ async function handleImportUserscript(): Promise<void> {
       text: store.userscriptStatus.masterEnabled
         ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
         : msg,
+      showReloadGame: store.userscriptStatus.masterEnabled,
     }
   } finally {
     userscriptBusy.value = false
@@ -132,6 +161,7 @@ async function handleImportUserscriptUrl(): Promise<void> {
       text: store.userscriptStatus.masterEnabled
         ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
         : msg,
+      showReloadGame: store.userscriptStatus.masterEnabled,
     }
   } finally {
     userscriptUrlBusy.value = false
@@ -147,7 +177,11 @@ async function handleToggleUserscriptItem(scriptId: string, enabled: boolean): P
     if (!res.ok) {
       userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
     } else if (store.userscriptStatus.masterEnabled) {
-      userscriptFeedback.value = { type: 'ok', text: t('settings.userscripts.reloadPageHint') }
+      userscriptFeedback.value = {
+        type: 'ok',
+        text: t('settings.userscripts.reloadPageHint'),
+        showReloadGame: true,
+      }
     }
   } finally {
     userscriptBusy.value = false
@@ -168,7 +202,52 @@ async function handleReloadUserscriptItem(scriptId: string, name: string): Promi
         text: store.userscriptStatus.masterEnabled
           ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
           : msg,
+        showReloadGame: store.userscriptStatus.masterEnabled,
       }
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleReloadAllUserscripts(): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.reloadAllUserscripts()
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      return
+    }
+    const msg = t('settings.userscripts.reloadedAllMsg')
+    userscriptFeedback.value = {
+      type: 'ok',
+      text: store.userscriptStatus.masterEnabled
+        ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
+        : msg,
+      showReloadGame: store.userscriptStatus.masterEnabled,
+    }
+  } finally {
+    userscriptBusy.value = false
+  }
+}
+
+async function handleClearUserscriptStorage(scriptId: string, name: string): Promise<void> {
+  if (userscriptControlsDisabled.value) return
+  userscriptBusy.value = true
+  try {
+    const res = await store.clearUserscriptStorage(scriptId)
+    if (!res.ok) {
+      userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+      return
+    }
+    const msg = t('settings.userscripts.clearedStorageMsg', { name })
+    userscriptFeedback.value = {
+      type: 'ok',
+      text: store.userscriptStatus.masterEnabled
+        ? `${msg} · ${t('settings.userscripts.reloadPageHint')}`
+        : msg,
+      showReloadGame: store.userscriptStatus.masterEnabled,
     }
   } finally {
     userscriptBusy.value = false
@@ -183,11 +262,37 @@ async function handleRemoveUserscriptItem(scriptId: string): Promise<void> {
     if (!res.ok) {
       userscriptFeedback.value = { type: 'err', text: res.error || t('common.unknownError') }
     } else if (store.userscriptStatus.masterEnabled) {
-      userscriptFeedback.value = { type: 'warn', text: t('settings.userscripts.reloadPageHint') }
+      userscriptFeedback.value = {
+        type: 'warn',
+        text: t('settings.userscripts.reloadPageHint'),
+        showReloadGame: true,
+      }
     }
   } finally {
     userscriptBusy.value = false
   }
+}
+
+function handleReloadGamePage(): void {
+  store.reloadGame()
+  userscriptFeedback.value = null
+}
+
+function formatPermissionsSummary(script: UserscriptItem): string {
+  const grants = script.meta.grants.filter((g) => g !== 'none')
+  const parts: string[] = [
+    grants.length > 0 ? grants.join(', ') : t('settings.userscripts.noPermissions'),
+  ]
+  if (script.meta.connects.length > 0) {
+    parts.push(`@connect: ${script.meta.connects.join(', ')}`)
+  }
+  parts.push(`run-at: ${script.meta.runAt}`)
+  if (script.cachedRequires && script.cachedRequires.length > 0) {
+    parts.push(
+      t('settings.userscripts.requiresCachedLabel', { count: script.cachedRequires.length }),
+    )
+  }
+  return parts.join(' · ')
 }
 
 function formatUserscriptWarning(code: string): string {
@@ -312,7 +417,7 @@ function formatUserscriptWarning(code: string): string {
         </UiInsetPanel>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <UiButton
           size="xs"
           variant="desktop"
@@ -321,6 +426,16 @@ function formatUserscriptWarning(code: string): string {
         >
           <template #icon><Upload class="w-3.5 h-3.5 text-sys-blue" /></template>
           {{ t('settings.userscripts.importBtn') }}
+        </UiButton>
+        <UiButton
+          v-if="hasReloadableScripts"
+          size="xs"
+          variant="desktop"
+          :disabled="userscriptControlsDisabled"
+          @click="handleReloadAllUserscripts"
+        >
+          <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
+          {{ t('settings.userscripts.reloadAllBtn') }}
         </UiButton>
       </div>
 
@@ -340,9 +455,31 @@ function formatUserscriptWarning(code: string): string {
           class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]"
         >
           <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0 flex items-center gap-1.5">
+            <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
               <span class="font-semibold text-label-primary truncate">{{ script.meta.name }}</span>
               <UiBadge variant="neutral" mono>v{{ script.meta.version }}</UiBadge>
+              <UiBadge
+                :variant="
+                  store.userscriptStatus.error && script.enabled
+                    ? 'red'
+                    : script.enabled && store.userscriptStatus.loaded
+                      ? 'green'
+                      : script.enabled
+                        ? 'amber'
+                        : 'neutral'
+                "
+                dot
+              >
+                {{
+                  store.userscriptStatus.error && script.enabled
+                    ? t('settings.userscripts.errorBadge')
+                    : script.enabled && store.userscriptStatus.loaded
+                      ? t('settings.userscripts.enabledBadge')
+                      : script.enabled
+                        ? t('settings.userscripts.pendingBadge')
+                        : t('settings.userscripts.disabledBadge')
+                }}
+              </UiBadge>
             </div>
             <div class="flex items-center gap-1 shrink-0">
               <button
@@ -354,6 +491,15 @@ function formatUserscriptWarning(code: string): string {
                 @click="handleReloadUserscriptItem(script.id, script.meta.name)"
               >
                 <RefreshCw class="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer"
+                :title="t('settings.userscripts.clearStorageTip')"
+                :disabled="userscriptControlsDisabled"
+                @click="handleClearUserscriptStorage(script.id, script.meta.name)"
+              >
+                <Eraser class="w-3 h-3" />
               </button>
               <button
                 type="button"
@@ -377,11 +523,24 @@ function formatUserscriptWarning(code: string): string {
             {{ script.meta.description }}
           </div>
 
-          <div class="text-[11px] text-label-tertiary font-mono truncate">
+          <div
+            class="text-[11px] text-label-tertiary font-mono truncate"
+            :title="script.effectiveMatches.join(', ')"
+          >
             {{ t('settings.userscripts.scopePrefix') }}{{ script.effectiveMatches.join(', ') }}
           </div>
-          <div v-if="script.sourceUrl" class="text-[11px] text-label-tertiary font-mono truncate">
-            {{ script.sourceUrl }}
+          <div
+            v-if="script.sourceUrl || script.sourcePath"
+            class="text-[11px] text-label-tertiary font-mono truncate"
+            :title="script.sourceUrl || script.sourcePath || undefined"
+          >
+            {{ t('settings.userscripts.sourcePrefix') }}{{ script.sourceUrl || script.sourcePath }}
+          </div>
+          <div
+            class="text-[11px] text-label-tertiary font-mono truncate"
+            :title="formatPermissionsSummary(script)"
+          >
+            {{ t('settings.userscripts.permissionsPrefix') }}{{ formatPermissionsSummary(script) }}
           </div>
 
           <div
@@ -425,9 +584,19 @@ function formatUserscriptWarning(code: string): string {
     <UiInsetPanel
       v-if="userscriptFeedback"
       :tone="userscriptFeedback.type === 'err' ? 'rose' : userscriptFeedback.type === 'warn' ? 'amber' : 'sky'"
-      class="text-[11.5px] animate-fade-soft break-all"
+      class="flex items-center justify-between gap-2 text-[11.5px] animate-fade-soft break-all"
     >
-      {{ userscriptFeedback.text }}
+      <span>{{ userscriptFeedback.text }}</span>
+      <UiButton
+        v-if="userscriptFeedback.showReloadGame"
+        size="xs"
+        variant="desktop"
+        class="shrink-0"
+        @click="handleReloadGamePage"
+      >
+        <template #icon><RotateCw class="w-3 h-3" /></template>
+        {{ t('settings.userscripts.reloadGameNowBtn') }}
+      </UiButton>
     </UiInsetPanel>
   </UiCard>
 </template>

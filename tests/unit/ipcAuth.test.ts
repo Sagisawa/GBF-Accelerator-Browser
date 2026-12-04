@@ -100,9 +100,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         })),
         setMasterEnabled: vi.fn(async () => ({ ok: true, status: {} })),
         setClipboardReadEnabled: vi.fn(async () => ({ ok: true, status: {} })),
+        importFile: vi.fn(async () => ({ ok: true, status: {} })),
         importUrl: vi.fn(async () => ({ ok: true })),
         setScriptEnabled: vi.fn(async () => ({ ok: true })),
         reloadScriptFromSource: vi.fn(async () => ({ ok: true })),
+        reloadAllScripts: vi.fn(async () => ({ ok: true, status: {} })),
+        clearScriptStorage: vi.fn(async () => ({ ok: true, status: {} })),
         removeScript: vi.fn(async () => ({ ok: true })),
         getMenuCommands: vi.fn((): UserscriptMenuCommand[] => []),
         invokeMenuCommand: vi.fn(() => true),
@@ -288,6 +291,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT)!(badEvent, 'id')).rejects.toThrow(
         'Unauthorized IPC sender',
       )
+      await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL)!(badEvent)).rejects.toThrow(
+        'Unauthorized IPC sender',
+      )
+      await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE)!(badEvent, 'id')).rejects.toThrow(
+        'Unauthorized IPC sender',
+      )
       await expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT)!(badEvent, 'id')).rejects.toThrow(
         'Unauthorized IPC sender',
       )
@@ -306,6 +315,50 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(ipcHandlers.get(IPC_CHANNELS.TAROU_GET_STATUS)!(shellEvent)).toMatchObject({ loaded: false })
     expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_GET_STATUS)!(shellEvent)).toMatchObject({ masterEnabled: false })
     expect(ipcHandlers.get(IPC_CHANNELS.DOWNLOADS_CANCEL)!(shellEvent, 'dl-1')).toBe(true)
+
+    // USERSCRIPTS_SET_MASTER_ENABLED forwards riskAcknowledged
+    await ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED)!(shellEvent, true, true)
+    expect(runtime.userscriptHost.setMasterEnabled).toHaveBeenLastCalledWith(true, {
+      riskAcknowledged: true,
+    })
+    await ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED)!(shellEvent, true)
+    expect(runtime.userscriptHost.setMasterEnabled).toHaveBeenLastCalledWith(true, {
+      riskAcknowledged: false,
+    })
+
+    // When masterEnabled is false, legitimate shell calls to userscript mutations are blocked
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED)!(shellEvent, true),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE)!(shellEvent),
+    ).resolves.toMatchObject({ ok: false, canceled: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL)!(shellEvent, 'https://example.com/a.user.js'),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED)!(shellEvent, 'id', true),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT)!(shellEvent, 'id'),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL)!(shellEvent),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE)!(shellEvent, 'id'),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT)!(shellEvent, 'id'),
+    ).resolves.toMatchObject({ ok: false })
+    expect(runtime.userscriptHost.setClipboardReadEnabled).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.importFile).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.importUrl).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.setScriptEnabled).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.reloadScriptFromSource).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.reloadAllScripts).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.clearScriptStorage).not.toHaveBeenCalled()
+    expect(runtime.userscriptHost.removeScript).not.toHaveBeenCalled()
 
     bridge.dispose()
   })

@@ -74,9 +74,12 @@ const MAX_FORM_DATA_ENTRIES = 256
 const SAFE_SCRIPT_ID_RE = /^[a-f0-9]{16}$/
 const SAFE_REQUIRE_FILE_RE = /^\d+\.js$/
 const MAX_MENU_COMMANDS_PER_SOCKET = 64
+const USERSCRIPTS_CONFIG_SCHEMA_VERSION = 2
 
 interface PersistedUserscriptsConfig {
+  schemaVersion?: number
   masterEnabled: boolean
+  riskAcknowledgedAt?: number
   clipboardReadEnabled?: boolean
   scripts: UserscriptItem[]
 }
@@ -102,6 +105,7 @@ export class UserscriptHost {
   private readonly relayToken = crypto.randomBytes(24).toString('hex')
   private getLanguage: () => AppLanguage
   private config: PersistedUserscriptsConfig = {
+    schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
     masterEnabled: false,
     clipboardReadEnabled: false,
     scripts: [],
@@ -191,21 +195,61 @@ export class UserscriptHost {
     )
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
-      this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
+      this.config = {
+        schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
+        masterEnabled: false,
+        clipboardReadEnabled: false,
+        scripts: [],
+      }
       return
     }
     if (result.status !== 'ok') return
     try {
       const raw = result.value
-      this.config = {
-        masterEnabled: Boolean(raw.masterEnabled),
-        clipboardReadEnabled: Boolean(raw.clipboardReadEnabled),
-        scripts: Array.isArray(raw.scripts)
-          ? raw.scripts.filter(
+      const acknowledgedAt =
+        typeof raw.riskAcknowledgedAt === 'number' &&
+        Number.isFinite(raw.riskAcknowledgedAt) &&
+        raw.riskAcknowledgedAt > 0
+          ? raw.riskAcknowledgedAt
+          : null
+      // Preserve enabled state for users upgrading from pre-schemaVersion (v1.2.0) configs
+      // while failing closed for v2+ configs or malformed riskAcknowledgedAt values.
+      const isLegacyEnabled =
+        raw.schemaVersion === undefined &&
+        raw.riskAcknowledgedAt === undefined &&
+        raw.masterEnabled === true
+      const effectiveAcknowledgedAt = isLegacyEnabled ? Date.now() : acknowledgedAt
+      const enabled = isLegacyEnabled || (Boolean(raw.masterEnabled) && effectiveAcknowledgedAt !== null)
+      const scripts = Array.isArray(raw.scripts)
+        ? raw.scripts
+            .filter(
               (item): item is UserscriptItem =>
                 Boolean(item && typeof item.id === 'string' && SAFE_SCRIPT_ID_RE.test(item.id)),
             )
-          : [],
+            .map((item) => {
+              const gen =
+                typeof item.storageGeneration === 'number' &&
+                Number.isSafeInteger(item.storageGeneration) &&
+                item.storageGeneration > 0
+                  ? item.storageGeneration
+                  : undefined
+              if (gen !== undefined) {
+                return { ...item, storageGeneration: gen }
+              }
+              const copy = { ...item }
+              delete copy.storageGeneration
+              return copy
+            })
+        : []
+      this.config = {
+        schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
+        masterEnabled: enabled,
+        ...(effectiveAcknowledgedAt !== null ? { riskAcknowledgedAt: effectiveAcknowledgedAt } : {}),
+        clipboardReadEnabled: Boolean(raw.clipboardReadEnabled),
+        scripts,
+      }
+      if (isLegacyEnabled || (raw.masterEnabled === true && !enabled)) {
+        this.saveConfig()
       }
       this.status = {
         masterEnabled: this.config.masterEnabled,
@@ -216,7 +260,12 @@ export class UserscriptHost {
         error: null,
       }
     } catch {
-      this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
+      this.config = {
+        schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
+        masterEnabled: false,
+        clipboardReadEnabled: false,
+        scripts: [],
+      }
     }
   }
 
@@ -247,8 +296,22 @@ export class UserscriptHost {
     return this.syncExtension()
   }
 
-  async setMasterEnabled(enabled: boolean): Promise<UserscriptActionResult> {
+  async setMasterEnabled(
+    enabled: boolean,
+    options?: { riskAcknowledged?: boolean },
+  ): Promise<UserscriptActionResult> {
+    if (enabled && options?.riskAcknowledged !== true) {
+      return {
+        ok: false,
+        status: this.getStatus(),
+        error: this.t('settings.userscripts.errRiskNotAcknowledged'),
+      }
+    }
+    this.config.schemaVersion = USERSCRIPTS_CONFIG_SCHEMA_VERSION
     this.config.masterEnabled = Boolean(enabled)
+    if (enabled) {
+      this.config.riskAcknowledgedAt = Date.now()
+    }
     this.saveConfig()
     const status = await this.syncExtension()
     return {
@@ -469,8 +532,9 @@ export class UserscriptHost {
     fileName: string
     sourcePath: string | null
     sourceUrl: string | null
+    skipSync?: boolean
   }): Promise<ImportUserscriptResult> {
-    const { sourceText, fileName, sourcePath, sourceUrl } = params
+    const { sourceText, fileName, sourcePath, sourceUrl, skipSync } = params
     const sizeBytes = Buffer.byteLength(sourceText, 'utf8')
     if (sizeBytes <= 0) {
       return { ok: false, status: this.getStatus(), error: this.t('settings.userscripts.errEmptyFile') }
@@ -500,6 +564,13 @@ export class UserscriptHost {
       warnings.push('remoteRequireFailed')
     }
 
+    const existingGeneration =
+      typeof existing?.storageGeneration === 'number' &&
+      Number.isSafeInteger(existing.storageGeneration) &&
+      existing.storageGeneration > 0
+        ? existing.storageGeneration
+        : undefined
+
     const item: UserscriptItem = {
       id,
       fileName,
@@ -510,6 +581,7 @@ export class UserscriptHost {
       effectiveMatches,
       warnings,
       ...(cachedRequires.length > 0 ? { cachedRequires } : {}),
+      ...(existingGeneration !== undefined ? { storageGeneration: existingGeneration } : {}),
       sizeBytes,
       updatedAt: Date.now(),
     }
@@ -521,6 +593,11 @@ export class UserscriptHost {
     }
     this.saveConfig()
 
+    if (skipSync) {
+      const status = this.emitStatus(this.status.error)
+      return { ok: true, item, status }
+    }
+
     const status = await this.syncExtension()
     return {
       ok: !status.error,
@@ -530,7 +607,10 @@ export class UserscriptHost {
     }
   }
 
-  async importFile(filePath: string): Promise<ImportUserscriptResult> {
+  async importFile(
+    filePath: string,
+    options?: { skipSync?: boolean },
+  ): Promise<ImportUserscriptResult> {
     try {
       if (!filePath || !fs.existsSync(filePath)) {
         const err = this.t('settings.userscripts.errFileNotFound')
@@ -552,6 +632,7 @@ export class UserscriptHost {
         fileName: path.basename(filePath),
         sourcePath: path.resolve(filePath),
         sourceUrl: null,
+        skipSync: options?.skipSync,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -559,7 +640,10 @@ export class UserscriptHost {
     }
   }
 
-  async importUrl(rawUrl: string): Promise<ImportUserscriptResult> {
+  async importUrl(
+    rawUrl: string,
+    options?: { skipSync?: boolean },
+  ): Promise<ImportUserscriptResult> {
     const normalizedUrl = sanitizeUserscriptSourceUrl(rawUrl)
     if (!normalizedUrl) {
       return {
@@ -605,6 +689,7 @@ export class UserscriptHost {
         fileName,
         sourcePath: null,
         sourceUrl: normalizedUrl,
+        skipSync: options?.skipSync,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -633,7 +718,10 @@ export class UserscriptHost {
     }
   }
 
-  async reloadScriptFromSource(scriptId: string): Promise<UserscriptActionResult> {
+  async reloadScriptFromSource(
+    scriptId: string,
+    options?: { skipSync?: boolean },
+  ): Promise<UserscriptActionResult> {
     const found = this.config.scripts.find((s) => s.id === scriptId)
     if (!found || (!found.sourcePath && !found.sourceUrl)) {
       return {
@@ -643,13 +731,62 @@ export class UserscriptHost {
       }
     }
     const res = found.sourcePath
-      ? await this.importFile(found.sourcePath)
-      : await this.importUrl(found.sourceUrl!)
+      ? await this.importFile(found.sourcePath, options)
+      : await this.importUrl(found.sourceUrl!, options)
     return {
       ok: res.ok,
       status: res.status,
       ...(res.error ? { error: res.error } : {}),
     }
+  }
+
+  async reloadAllScripts(): Promise<UserscriptActionResult> {
+    const reloadable = this.config.scripts.filter((s) => Boolean(s.sourcePath || s.sourceUrl))
+    if (reloadable.length === 0) {
+      return { ok: true, status: this.getStatus() }
+    }
+    const errors: string[] = []
+    for (const script of reloadable) {
+      const res = await this.reloadScriptFromSource(script.id, { skipSync: true })
+      if (!res.ok) {
+        const label = script.meta.name || script.fileName || script.id
+        errors.push(`${label}: ${res.error || this.t('common.unknownError')}`)
+      }
+    }
+    const status = await this.syncExtension()
+    const combinedError = errors.length > 0 ? errors.join('; ') : status.error ?? undefined
+    return {
+      ok: errors.length === 0 && !status.error,
+      status,
+      ...(combinedError ? { error: combinedError } : {}),
+    }
+  }
+
+  async clearScriptStorage(scriptId: string): Promise<UserscriptActionResult> {
+    const found = this.config.scripts.find((s) => s.id === scriptId)
+    if (!found) {
+      return { ok: false, status: this.getStatus(), error: 'Script not found' }
+    }
+    const nextGen =
+      (typeof found.storageGeneration === 'number' &&
+      Number.isSafeInteger(found.storageGeneration) &&
+      found.storageGeneration > 0
+        ? found.storageGeneration
+        : 0) + 1
+    this.config.scripts = this.config.scripts.map((s) =>
+      s.id === scriptId ? { ...s, storageGeneration: nextGen } : s,
+    )
+    this.saveConfig()
+    const status = await this.syncExtension()
+    return {
+      ok: !status.error,
+      status,
+      ...(status.error ? { error: status.error } : {}),
+    }
+  }
+
+  async reloadExtension(): Promise<UserscriptHostStatus> {
+    return this.syncExtension()
   }
 
   async removeScript(scriptId: string): Promise<UserscriptActionResult> {
@@ -686,7 +823,12 @@ export class UserscriptHost {
     } catch {
       // Ignore cleanup errors
     }
-    this.config = { masterEnabled: false, clipboardReadEnabled: false, scripts: [] }
+    this.config = {
+      schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
+      masterEnabled: false,
+      clipboardReadEnabled: false,
+      scripts: [],
+    }
     return this.emitStatus(null)
   }
 
@@ -1314,9 +1456,27 @@ export class UserscriptHost {
       })
     }
 
+    const scriptStorageGenerations: Record<string, number> = {}
+    const validStorageKeys: string[] = []
+    for (const s of this.config.scripts) {
+      const gen =
+        typeof s.storageGeneration === 'number' &&
+        Number.isSafeInteger(s.storageGeneration) &&
+        s.storageGeneration > 0
+          ? s.storageGeneration
+          : 0
+      validStorageKeys.push(`us_gm:${s.id}${gen > 0 ? `:g${gen}` : ''}`)
+      if (gen > 0) {
+        scriptStorageGenerations[s.id] = gen
+      }
+    }
+
     fs.writeFileSync(
       path.join(this.stagedDir, 'background.js'),
-      buildBackgroundScript(this.relayPort, this.relayToken),
+      buildBackgroundScript(this.relayPort, this.relayToken, {
+        scriptStorageGenerations,
+        validStorageKeys,
+      }),
       'utf8',
     )
     fs.writeFileSync(

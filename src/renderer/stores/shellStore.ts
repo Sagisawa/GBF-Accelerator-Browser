@@ -1787,8 +1787,14 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
-  async function setUserscriptsMasterEnabled(enabled: boolean): Promise<UserscriptActionResult> {
-    const res = await window.gbfShell.setUserscriptsMasterEnabled(Boolean(enabled))
+  async function setUserscriptsMasterEnabled(
+    enabled: boolean,
+    riskAcknowledged = false,
+  ): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.setUserscriptsMasterEnabled(
+      Boolean(enabled),
+      riskAcknowledged,
+    )
     userscriptStatus.value = res.status
     return res
   }
@@ -1822,6 +1828,18 @@ export const useShellStore = defineStore('shell', () => {
 
   async function reloadUserscript(scriptId: string): Promise<UserscriptActionResult> {
     const res = await window.gbfShell.reloadUserscript(scriptId)
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function reloadAllUserscripts(): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.reloadAllUserscripts()
+    userscriptStatus.value = res.status
+    return res
+  }
+
+  async function clearUserscriptStorage(scriptId: string): Promise<UserscriptActionResult> {
+    const res = await window.gbfShell.clearUserscriptStorage(scriptId)
     userscriptStatus.value = res.status
     return res
   }
@@ -2036,6 +2054,8 @@ export const useShellStore = defineStore('shell', () => {
     importUserscriptUrl,
     setUserscriptEnabled,
     reloadUserscript,
+    reloadAllUserscripts,
+    clearUserscriptStorage,
     removeUserscript,
     setCustomExtensionsMasterEnabled,
     importCustomExtensionDir,

@@ -197,12 +197,17 @@ export interface GbfShellApi {
   onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
 
   getUserscriptStatus(): Promise<UserscriptHostStatus>
-  setUserscriptsMasterEnabled(enabled: boolean): Promise<UserscriptActionResult>
+  setUserscriptsMasterEnabled(
+    enabled: boolean,
+    riskAcknowledged?: boolean,
+  ): Promise<UserscriptActionResult>
   setUserscriptsClipboardReadEnabled(enabled: boolean): Promise<UserscriptActionResult>
   importUserscriptFile(): Promise<ImportUserscriptResult>
   importUserscriptUrl(url: string): Promise<ImportUserscriptResult>
   setUserscriptEnabled(scriptId: string, enabled: boolean): Promise<UserscriptActionResult>
   reloadUserscript(scriptId: string): Promise<UserscriptActionResult>
+  reloadAllUserscripts(): Promise<UserscriptActionResult>
+  clearUserscriptStorage(scriptId: string): Promise<UserscriptActionResult>
   removeUserscript(scriptId: string): Promise<UserscriptActionResult>
   onUserscriptStatusChanged(cb: (status: UserscriptHostStatus) => void): () => void
 
@@ -405,8 +410,12 @@ const api: GbfShellApi = {
   onTarouNotification: (cb) => subscribe(IPC_CHANNELS.TAROU_NOTIFICATION, cb),
 
   getUserscriptStatus: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_GET_STATUS),
-  setUserscriptsMasterEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED, Boolean(enabled)),
+  setUserscriptsMasterEnabled: (enabled, riskAcknowledged) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED,
+      Boolean(enabled),
+      riskAcknowledged === true,
+    ),
   setUserscriptsClipboardReadEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED, Boolean(enabled)),
   importUserscriptFile: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE),
@@ -415,6 +424,9 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED, scriptId, Boolean(enabled)),
   reloadUserscript: (scriptId) =>
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, scriptId),
+  reloadAllUserscripts: () => ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL),
+  clearUserscriptStorage: (scriptId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE, scriptId),
   removeUserscript: (scriptId) =>
     ipcRenderer.invoke(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, scriptId),
   onUserscriptStatusChanged: (cb) => subscribe(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, cb),
