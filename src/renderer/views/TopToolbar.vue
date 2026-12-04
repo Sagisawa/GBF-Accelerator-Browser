@@ -18,7 +18,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import { formatDownloadBytes } from '@shared/downloads'
-import { DEFAULT_PROFILE_NAME, getGameEntryUrl } from '@shared/types'
+import { DEFAULT_PROFILE_NAME, getGameEntryUrl, isMobileGameEntry } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
@@ -29,6 +29,11 @@ const { t } = useI18n()
 
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !store.layout.isFullScreen)
+const hasDesktopPageBarActive = computed(
+  () =>
+    !isMobileGameEntry(store.layout.gameEntry) &&
+    (store.layout.mobageBarVisible || store.layout.gbfSubmenuVisible),
+)
 
 const displayProfileName = computed(() => {
   const raw = store.layout.profileName
@@ -440,13 +445,9 @@ function openDownloadsMenu(event: MouseEvent): void {
       >
         <Ellipsis class="w-3.5 h-3.5" />
         <span
-          v-if="store.layout.mobageBarVisible || store.layout.gbfSubmenuVisible || store.layout.alwaysOnTop"
+          v-if="hasDesktopPageBarActive || store.layout.alwaysOnTop"
           class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
-          :class="
-            store.layout.mobageBarVisible || store.layout.gbfSubmenuVisible
-              ? ''
-              : 'min-[420px]:hidden'
-          "
+          :class="hasDesktopPageBarActive ? '' : 'min-[420px]:hidden'"
         />
       </button>
 

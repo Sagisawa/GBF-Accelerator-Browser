@@ -15,6 +15,7 @@ export const DEFAULT_GAME_METRICS: GamePageMetrics = {
 }
 
 export const STABLE_GBF_VIEW_MIN_WIDTH = 1280
+export const STABLE_MOBILE_GBF_VIEW_WIDTH = 320
 export const LOGIN_FALLBACK_CENTER_WIDTH = 760
 /**
  * Windows can only land the window on a handful of outer widths: DWM frame insets and fractional
@@ -85,7 +86,7 @@ export class ReloadMetricsGuard {
     mobageBarVisible: boolean,
     gbfSubmenuVisible: boolean,
     webZoomFactor: number,
-    options?: { allowUncommitted?: boolean },
+    options?: { allowUncommitted?: boolean; mobileViewportMode?: boolean },
   ): void {
     if (!this.mainFrameLoading) {
       return
@@ -107,14 +108,22 @@ export class ReloadMetricsGuard {
     }
     this.suppressedShrinkWhileLoading = false
 
+    const mobileMode = Boolean(options?.mobileViewportMode)
     const currentWidth = currentMetrics.hasGameColumn
-      ? computeDesiredClipWidth(mobageBarVisible, gbfSubmenuVisible, currentMetrics, webZoomFactor)
+      ? computeDesiredClipWidth(
+          mobageBarVisible,
+          gbfSubmenuVisible,
+          currentMetrics,
+          webZoomFactor,
+          mobileMode,
+        )
       : null
     const preReloadWidth = computeDesiredClipWidth(
       mobageBarVisible,
       gbfSubmenuVisible,
       this.preReloadMetrics,
       webZoomFactor,
+      mobileMode,
     )
     const alreadyRecovered =
       this.sawCommittedRecoveredMetrics &&
@@ -140,6 +149,7 @@ export class ReloadMetricsGuard {
     mobageBarVisible: boolean,
     gbfSubmenuVisible: boolean,
     webZoomFactor: number,
+    options?: { mobileViewportMode?: boolean },
   ): ReloadMetricsGuardDecision {
     if (!this.preReloadMetrics) {
       const suppressShrink = this.mainFrameLoading || this.settleTimer !== null
@@ -161,14 +171,16 @@ export class ReloadMetricsGuard {
       }
     }
 
+    const mobileMode = Boolean(options?.mobileViewportMode)
     const preReloadWidth = computeDesiredClipWidth(
       mobageBarVisible,
       gbfSubmenuVisible,
       this.preReloadMetrics,
       webZoomFactor,
+      mobileMode,
     )
     const nextWidth = next.hasGameColumn
-      ? computeDesiredClipWidth(mobageBarVisible, gbfSubmenuVisible, next, webZoomFactor)
+      ? computeDesiredClipWidth(mobageBarVisible, gbfSubmenuVisible, next, webZoomFactor, mobileMode)
       : null
 
     const isTransientShrinkOrEmpty =
@@ -243,6 +255,8 @@ export interface GameViewportInput {
   webZoomFactor?: number
   /** Latched GBF webContents width so transient reload metrics cannot shrink it back. */
   minStableGameWidth?: number
+  /** Mobile SP mode (e.g. GREE) locks CSS viewport to 320px * webZoomFactor instead of 1280px. */
+  mobileViewportMode?: boolean
   metrics: GamePageMetrics
 }
 
@@ -267,6 +281,7 @@ export interface WindowFitInput {
   webZoomFactor?: number
   allowShrink?: boolean
   onboardingActive?: boolean
+  mobileViewportMode?: boolean
   metrics: GamePageMetrics
 }
 
@@ -480,10 +495,15 @@ export function computeDesiredClipWidth(
   gbfSubmenuVisible: boolean,
   metrics: GamePageMetrics,
   webZoomFactor = 1,
+  mobileViewportMode = false,
 ): number {
   const m = applyWebZoomToMetrics(metrics, webZoomFactor)
   if (!m.hasGameColumn) {
     return LOGIN_FALLBACK_CENTER_WIDTH
+  }
+  if (mobileViewportMode) {
+    const z = clampGameZoomFactor(webZoomFactor)
+    return Math.max(1, Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * z))
   }
   const leftBarPx = m.hasMobageBar ? m.leftOffsetPx : 0
   const leftVisiblePx = mobageBarVisible ? leftBarPx : 0
@@ -499,8 +519,12 @@ export function computeDesiredClipWidth(
 }
 
 export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
-  const m = applyWebZoomToMetrics(input.metrics, input.webZoomFactor ?? 1)
-  const desiredClipWidth = computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
+  const z = clampGameZoomFactor(input.webZoomFactor ?? 1)
+  const m = applyWebZoomToMetrics(input.metrics, z)
+  const desiredClipWidth =
+    input.mobileViewportMode && m.hasGameColumn
+      ? Math.max(1, Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * z))
+      : computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
 
   if (input.onboardingActive) {
     const minOnboardingWidth = Math.min(input.maxContentWidth, LOGIN_FALLBACK_CENTER_WIDTH)
@@ -578,8 +602,12 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
 }
 
 export function computeGameViewportLayout(input: GameViewportInput): GameViewportLayout {
-  const m = applyWebZoomToMetrics(input.metrics, input.webZoomFactor ?? 1)
-  const desiredClipWidth = computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
+  const z = clampGameZoomFactor(input.webZoomFactor ?? 1)
+  const m = applyWebZoomToMetrics(input.metrics, z)
+  const desiredClipWidth =
+    input.mobileViewportMode && m.hasGameColumn
+      ? Math.max(1, Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * z))
+      : computeDesiredClipWidth(input.mobageBarVisible, input.gbfSubmenuVisible, m)
   const effectiveMinCenter = m.hasGameColumn
     ? Math.max(1, Math.min(desiredClipWidth, input.contentWidth - input.leftSidebarWidth))
     : input.minCenterWidth
@@ -600,6 +628,31 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
     return {
       clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
       gameBounds: { x: 0, y: 0, width: availableCenterWidth, height },
+      effectiveRightWidth,
+      desiredClipWidth,
+    }
+  }
+
+  if (input.mobileViewportMode) {
+    // Keep SP mode innerWidth fixed at 320 CSS px across zoom & panel transitions so GBF's
+    // SP zoom (`innerWidth / 320`) stays 1:1 and window.onresize never triggers reload.
+    const mobileStableWidth = Math.max(1, Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * z))
+    const stableGameWidth = m.hasModalOverlay
+      ? Math.max(mobileStableWidth, availableCenterWidth)
+      : mobileStableWidth
+    if (m.hasModalOverlay) {
+      return {
+        clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
+        gameBounds: { x: 0, y: 0, width: stableGameWidth, height },
+        effectiveRightWidth,
+        desiredClipWidth,
+      }
+    }
+    const clipWidth = Math.max(1, Math.min(availableCenterWidth, desiredClipWidth))
+    const clipX = centerX + Math.max(0, Math.floor((availableCenterWidth - clipWidth) / 2))
+    return {
+      clipBounds: { x: clipX, y: topY, width: clipWidth, height },
+      gameBounds: { x: 0, y: 0, width: stableGameWidth, height },
       effectiveRightWidth,
       desiredClipWidth,
     }

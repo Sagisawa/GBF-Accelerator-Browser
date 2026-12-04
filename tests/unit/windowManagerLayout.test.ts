@@ -33,6 +33,7 @@ const {
     private muted = false
     windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
     loadUrlCalls: string[] = []
+    reloadCalls = 0
     sentInputEvents: Array<Record<string, unknown>> = []
 
     isDestroyed(): boolean {
@@ -66,6 +67,9 @@ const {
     }
     async loadURL(url: string): Promise<void> {
       this.loadUrlCalls.push(url)
+    }
+    reload(): void {
+      this.reloadCalls += 1
     }
     async loadFile(): Promise<void> {}
     send(): void {}
@@ -2438,6 +2442,61 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
       expect(win.setBoundsCalls).toHaveLength(0)
       expect(win.bounds.width).toBe(627)
 
+      wm.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auto-shrinks window width from wide desktop web mode down to 320px on hot switch to gree', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('hot-switch-gree-')
+    try {
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+      }
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+        reloadCalls: number
+      }
+
+      // Establish wide desktop web layout (627px)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      expect(win.bounds.width).toBe(627)
+
+      // Hot switch from 'web' to 'gree' on same origin
+      wm.setGameEntry('gree', { navigateIfChanged: true })
+      expect(gameWc.reloadCalls).toBe(1)
+
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/', false, true)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      gameWc.emit('did-finish-load')
+      vi.advanceTimersByTime(1000)
+
+      expect(win.bounds.width).toBe(320)
       wm.dispose()
     } finally {
       vi.useRealTimers()

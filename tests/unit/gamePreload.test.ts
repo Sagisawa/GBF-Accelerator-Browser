@@ -503,4 +503,145 @@ describe('gamePreload', () => {
       }),
     })
   })
+
+  it('reads documentElement zoom and settles observers in GREE SP layout without #submenu', async () => {
+    const sentMessages: Array<{ channel: string; payload: unknown }> = []
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: (channel: string, payload: unknown) => {
+          sentMessages.push({ channel, payload })
+        },
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const docListeners = new Map<string, EventListener[]>()
+    const winListeners = new Map<string, EventListener[]>()
+    const timeouts: Array<{ cb: () => void; delay: number }> = []
+    const observerRecords: Array<{ target: unknown; disconnected: boolean }> = []
+
+    const docEl = { tagName: 'HTML', style: { zoom: '1.2875' }, parentElement: null }
+    const bodyEl = { tagName: 'BODY', style: {}, parentElement: docEl, children: [] }
+    const containerEl = {
+      id: 'gree-game-container',
+      tagName: 'DIV',
+      style: { zoom: '1' },
+      parentElement: bodyEl,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(0, 412),
+    }
+    const wrapperEl = {
+      id: 'wrapper',
+      tagName: 'DIV',
+      style: {},
+      parentElement: containerEl,
+      contains: () => false,
+      getBoundingClientRect: () => createFakeRect(0, 412),
+    }
+
+    const mockDocument = {
+      hidden: false,
+      readyState: 'complete',
+      head: { tagName: 'HEAD' },
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: (id: string) => {
+        if (id === 'gree-game-container') return containerEl
+        if (id === 'wrapper') return wrapperEl
+        return null
+      },
+      querySelector: () => null,
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = docListeners.get(type) ?? []
+        list.push(cb)
+        docListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn((cb: () => void, delay = 0) => {
+        timeouts.push({ cb, delay })
+        return timeouts.length
+      }),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn((el: { style?: { zoom?: string } }) => ({
+        zoom: el?.style?.zoom || '1',
+        display: 'block',
+        visibility: 'visible',
+      })),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      private record = { target: null as unknown, disconnected: false }
+      observe(target: unknown) {
+        this.record.target = target
+        observerRecords.push(this.record)
+      }
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    for (const cb of winListeners.get('load') ?? []) {
+      cb({} as Event)
+    }
+    while (rafQueue.length > 0) {
+      rafQueue.shift()!(16)
+    }
+
+    expect(sentMessages[0]).toEqual({
+      channel: 'game:metricsChanged',
+      payload: expect.objectContaining({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 412,
+        hasSubmenu: false,
+        zoom: 1.2875,
+      }),
+    })
+
+    // Fire the 3000ms post-load settle timer and flush the resulting rAF
+    for (const t of timeouts.filter((item) => item.delay === 3000)) {
+      t.cb()
+    }
+    while (rafQueue.length > 0) {
+      rafQueue.shift()!(16)
+    }
+
+    // Bootstrap subtree observer on documentElement must now be disconnected without needing #submenu
+    const bootstrapRec = observerRecords.find((r) => r.target === docEl)
+    expect(bootstrapRec?.disconnected).toBe(true)
+
+    // Subsequent hashchange uses the settled short delays [80, 300], not the unsettled 5-tier timers
+    timeouts.length = 0
+    for (const cb of winListeners.get('hashchange') ?? []) {
+      cb({} as Event)
+    }
+    expect(timeouts.map((t) => t.delay)).toEqual([80, 300])
+  })
 })

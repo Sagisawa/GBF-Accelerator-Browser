@@ -84,6 +84,13 @@ const gameEntryOptions = computed<
     url: `${GAME_ENTRY_ORIGINS.steam}/`,
     desc: t('onboarding.entrySteamDesc'),
   },
+  {
+    id: 'gree',
+    title: t('onboarding.entryGreeTitle'),
+    badge: t('onboarding.entryBadgeGree'),
+    url: `${GAME_ENTRY_ORIGINS.gree}/`,
+    desc: t('onboarding.entryGreeDesc'),
+  },
 ])
 
 watch(
@@ -403,7 +410,9 @@ async function skipOnboardingOnly(): Promise<void> {
             {{
               selectedGameEntry === 'steam'
                 ? t('onboarding.entryBadgeSteam')
-                : t('onboarding.entryBadgeWeb')
+                : selectedGameEntry === 'gree'
+                  ? t('onboarding.entryBadgeGree')
+                  : t('onboarding.entryBadgeWeb')
             }}
           </UiBadge>
         </div>
@@ -414,11 +423,12 @@ async function skipOnboardingOnly(): Promise<void> {
             :key="opt.id"
             type="button"
             class="text-left rounded-xl p-3 border transition-all cursor-pointer flex flex-col gap-1.5"
-            :class="
+            :class="[
+              opt.id === 'gree' ? 'sm:col-span-2' : '',
               selectedGameEntry === opt.id
                 ? 'bg-sys-blueBg/70 border-sky-500/60 ring-1 ring-sky-500/30'
-                : 'inset-panel border-hairline hover:border-sky-500/35'
-            "
+                : 'inset-panel border-hairline hover:border-sky-500/35',
+            ]"
             @click="selectedGameEntry = opt.id"
           >
             <div class="flex items-center justify-between gap-2">

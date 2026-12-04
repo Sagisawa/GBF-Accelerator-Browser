@@ -55,6 +55,7 @@ const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>
 const gameEntryOptions = computed<ReadonlyArray<{ value: GameEntryId; label: string }>>(() => [
   { value: 'web', label: t('settings.window.gameEntryShortWeb') },
   { value: 'steam', label: t('settings.window.gameEntryShortSteam') },
+  { value: 'gree', label: t('settings.window.gameEntryShortGree') },
 ])
 
 const toolPanelAttachmentOptions = computed<

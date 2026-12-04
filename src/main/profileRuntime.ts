@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
-import type { AppTheme, GameEntryId, ProfileInfo } from '@shared/types'
+import { isMobileGameEntry, type AppTheme, type GameEntryId, type ProfileInfo } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -111,6 +111,7 @@ export class ProfileRuntime {
       onDiagnostics: options.diagnosticsSink,
       canAllowUserscriptClipboard: (targetUrl, details) =>
         this.userscriptHost?.canAllowClipboardAccess(targetUrl, details) ?? false,
+      initialMobileUaMode: isMobileGameEntry(this.getEffectiveGameEntry()),
     })
     this.downloadManager = new DownloadManager({
       onChanged: (items) => {
@@ -153,6 +154,9 @@ export class ProfileRuntime {
         this.windowDockManager.syncAlwaysOnTop(alwaysOnTop)
         this.extensionBridge.syncPopupsAlwaysOnTop(alwaysOnTop)
         this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
+      },
+      onGreeAuthPreconnectRequested: () => {
+        this.sessionCtrl.preconnectGreeAuthOrigins()
       },
     })
 
@@ -624,6 +628,7 @@ export class ProfileRuntime {
         },
       })
     })
+    this.windowManager.syncGameUserAgent(this.sessionCtrl.getEffectiveUserAgent())
     this.windowManager.commitGameNavigation()
     navigationCommittedMs = Math.round(process.uptime() * 1000)
     this.diagnosticsSink?.({
@@ -667,7 +672,11 @@ export class ProfileRuntime {
   }
 
   syncGameEntry(options?: { navigateIfChanged?: boolean }): void {
-    this.windowManager.setGameEntry(this.getEffectiveGameEntry(), options)
+    const nextEntry = this.getEffectiveGameEntry()
+    const targetUa = this.sessionCtrl.setMobileUaMode(isMobileGameEntry(nextEntry))
+    this.windowManager.syncGameUserAgent(targetUa)
+    this.companionWindows.syncUserAgent(targetUa)
+    this.windowManager.setGameEntry(nextEntry, options)
   }
 
   syncKeepRunningInBackground(enabled: boolean): void {

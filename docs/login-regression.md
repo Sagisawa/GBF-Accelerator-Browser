@@ -20,3 +20,9 @@
 
 - 任一步失败：先导出诊断 JSON（Debug 模式 → 保存 JSON），再对照 `session` 类事件判断是 FedCM、Cookie 还是证书问题。
 - 通过后在 PR / 提交说明里写明「登录回归：必做 2 项通过」。
+
+## 平台专项：GREE 移动模式（改动 GREE / UA / 视口时必做）
+
+1. **GREE 正常登录与刷新持久**：将某个独立账号（或全局入口）设为 `GREE` → 进入 `game.granbluefantasy.jp` 确认出现 GREE 登录按钮并完成登录 → 进入 `#mypage` 后连续刷新 3 次、重启应用，均保持已登录且不出现 `/od/query` 500 踢出。
+2. **Mobage + GREE 双开隔离**：同时打开主号（`网页端` / Mobage 桌面）与副号（`GREE` 移动），确认两边登录态互不干扰；在 GREE 账号打开伴随窗仍保持移动登录态。
+3. **SP 缩放与无引擎直连**：在 GREE 窗口中折叠/展开面板、缩放画面无 4 倍爆放大且不触发整页重载；停用 Go 引擎直连下仍能完成 GREE 登录；开启 Debug 模式确认诊断中无 `storage-access-*-denied` 或 `certificate-rejected`。

@@ -103,23 +103,29 @@ export function clampGameZoomFactor(raw: unknown): number {
   return Math.round(clamped * 100) / 100
 }
 
-export type GameEntryId = 'web' | 'steam'
+export type GameEntryId = 'web' | 'steam' | 'gree'
 
 export const DEFAULT_GAME_ENTRY: GameEntryId = 'web'
 
 export const GAME_ENTRY_ORIGINS: Record<GameEntryId, string> = {
   web: 'https://game.granbluefantasy.jp',
   steam: 'https://steam.granbluefantasy.com',
+  gree: 'https://game.granbluefantasy.jp',
 }
 
 export function sanitizeGameEntry(raw: unknown): GameEntryId {
-  return raw === 'steam' ? 'steam' : 'web'
+  if (raw === 'steam') return 'steam'
+  if (raw === 'gree') return 'gree'
+  return 'web'
 }
 
 export function sanitizeOptionalGameEntry(raw: unknown): GameEntryId | undefined {
-  if (raw === 'steam') return 'steam'
-  if (raw === 'web') return 'web'
+  if (raw === 'steam' || raw === 'web' || raw === 'gree') return raw
   return undefined
+}
+
+export function isMobileGameEntry(entry: GameEntryId | undefined): boolean {
+  return entry === 'gree'
 }
 
 export function getGameEntryOrigin(entry: GameEntryId = DEFAULT_GAME_ENTRY): string {

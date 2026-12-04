@@ -89,6 +89,10 @@ export const GBF_SESSION_CLEAR_ORIGINS: readonly string[] = [
   'https://store.steampowered.com',
   'https://login.yahoo.co.jp',
   'https://gree.jp',
+  'https://gree.net',
+  'https://link.gree.net',
+  'https://api.gree.net',
+  'https://id.gree.net',
 ]
 
 export async function clearElectronPartitionSessionData(

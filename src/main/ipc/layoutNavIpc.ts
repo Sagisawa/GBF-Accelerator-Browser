@@ -4,6 +4,7 @@ import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_PROFILE_NAME,
+  isMobileGameEntry,
   type ActiveRightTab,
   type OpenCompanionInput,
   type SetProfileDockModeInput,
@@ -197,23 +198,27 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           runtime.windowManager.toggleRightCollapse()
         },
       },
-      {
-        label: ctx.t('menus.toolbar.showMobageBar'),
-        type: 'checkbox',
-        checked: layout.mobageBarVisible,
-        click: () => {
-          runtime.windowManager.toggleMobageBar()
-        },
-      },
-      {
-        label: ctx.t('menus.toolbar.showGbfSubmenu'),
-        type: 'checkbox',
-        checked: layout.gbfSubmenuVisible,
-        click: () => {
-          runtime.windowManager.toggleGbfSubmenu()
-        },
-      },
     )
+    if (!isMobileGameEntry(layout.gameEntry)) {
+      template.push(
+        {
+          label: ctx.t('menus.toolbar.showMobageBar'),
+          type: 'checkbox',
+          checked: layout.mobageBarVisible,
+          click: () => {
+            runtime.windowManager.toggleMobageBar()
+          },
+        },
+        {
+          label: ctx.t('menus.toolbar.showGbfSubmenu'),
+          type: 'checkbox',
+          checked: layout.gbfSubmenuVisible,
+          click: () => {
+            runtime.windowManager.toggleGbfSubmenu()
+          },
+        },
+      )
+    }
     const userscriptCommands = runtime.userscriptHost.getMenuCommands?.() ?? []
     if (userscriptCommands.length > 0) {
       template.push(

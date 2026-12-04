@@ -8,6 +8,10 @@ export const EXCLUDED_USERSCRIPT_AUTH_PATTERNS = [
   'https://*.mobage.jp/*',
   'https://mobage.jp/*',
   'https://connect.mobage.jp/*',
+  'https://*.gree.net/*',
+  'https://gree.net/*',
+  'https://*.gree.jp/*',
+  'https://gree.jp/*',
 ] as const
 
 export type UserscriptRunAt =

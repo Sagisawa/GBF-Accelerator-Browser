@@ -24,7 +24,6 @@ import { resolveAppIconPath } from '../appIcon'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { TarouContextMenuItem } from '../extensionHostBridge'
 import {
-  applyWebZoomToMetrics,
   computeDesiredClipWidth,
   computeGameViewportScale,
   DEFAULT_GAME_METRICS,
@@ -33,6 +32,8 @@ import {
 } from '../gameViewport'
 import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
 import { MacViewClipper } from '../macClipHelper'
+import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
+import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
 
 export interface GameViewCallbacks {
@@ -69,6 +70,8 @@ export interface GameViewCallbacks {
   ): void
   getMobageBarVisible?(): boolean
   getGbfSubmenuVisible?(): boolean
+  getMobileViewportMode?(): boolean
+  onGreeAuthPreconnectRequested?(): void
   onReloadMetricsSettled?(committedMetrics: GamePageMetrics | null): void
   onStateChanged(): void
   onSyncVisibility(): void
@@ -86,6 +89,8 @@ export class GameViewController {
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly callbacks: GameViewCallbacks
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
+  private readonly mobileScrollbarCssCtrl: MobileScrollbarCssController
+  private readonly greeAuthReadiness: GreeAuthReadinessTracker
   private readonly macClipper = new MacViewClipper('main-game')
   private readonly reloadMetricsGuard: ReloadMetricsGuard
 
@@ -122,6 +127,21 @@ export class GameViewController {
     this.currentUrl = options.initialUrl
     this.diagnosticsSink = options.diagnosticsSink
     this.callbacks = options.callbacks
+    this.mobileScrollbarCssCtrl = new MobileScrollbarCssController(
+      Boolean(options.callbacks.getMobileViewportMode?.()),
+    )
+    this.greeAuthReadiness = new GreeAuthReadinessTracker({
+      onEnterAuthPage: () => {
+        this.callbacks.onGreeAuthPreconnectRequested?.()
+      },
+      onStateChanged: (event) => {
+        if (this.callbacks.isClosingOrDisposed()) return
+        this.callbacks.onToastNotification?.({
+          title: this.t('greeAuth.toastTitle'),
+          message: this.t(event === 'loading' ? 'greeAuth.initializing' : 'greeAuth.ready'),
+        })
+      },
+    })
     this.reloadMetricsGuard = new ReloadMetricsGuard({
       onSettled: (committedMetrics) => {
         if (this.callbacks.isClosingOrDisposed()) return
@@ -168,6 +188,10 @@ export class GameViewController {
 
   async setSkipRaidAnimCss(enabled: boolean): Promise<void> {
     await this.raidNoAnimCtrl.setEnabled(enabled, this.getAliveGameWebContents())
+  }
+
+  async setMobileScrollbarHidden(enabled: boolean): Promise<void> {
+    await this.mobileScrollbarCssCtrl.setEnabled(enabled, this.getAliveGameWebContents())
   }
 
   isMutedState(): boolean {
@@ -261,15 +285,34 @@ export class GameViewController {
     return computeGameViewportScale(this.gameMetrics, this.gameZoomFactor)
   }
 
-  getGameHoleWidth(mobageBarVisible: boolean, gbfSubmenuVisible: boolean): number | null {
+  getGameHoleWidth(
+    mobageBarVisible: boolean,
+    gbfSubmenuVisible: boolean,
+    mobileViewportMode = false,
+  ): number | null {
     if (!this.gameMetrics.hasGameColumn || this.gameMetrics.hasModalOverlay) {
       return null
     }
     return computeDesiredClipWidth(
       mobageBarVisible,
       gbfSubmenuVisible,
-      applyWebZoomToMetrics(this.gameMetrics, this.gameZoomFactor),
+      this.gameMetrics,
+      this.gameZoomFactor,
+      mobileViewportMode,
     )
+  }
+
+  setUserAgent(ua: string): void {
+    const wc = this.getAliveGameWebContents()
+    if (wc && ua) {
+      wc.setUserAgent(ua)
+    }
+  }
+
+  resetStableViewportWidth(): void {
+    this.stableGbfGameWidth = 0
+    this.gameMetrics = { ...DEFAULT_GAME_METRICS }
+    this.reloadMetricsGuard.reset()
   }
 
   resetForNewWindow(): void {
@@ -300,8 +343,13 @@ export class GameViewController {
     clipBounds: Rectangle,
     gameBounds: Rectangle,
     hideCenter: boolean,
+    options?: { mobileViewportMode?: boolean },
   ): void {
-    if (this.gameMetrics.hasGameColumn && !this.gameMetrics.hasModalOverlay) {
+    if (
+      !options?.mobileViewportMode &&
+      this.gameMetrics.hasGameColumn &&
+      !this.gameMetrics.hasModalOverlay
+    ) {
       this.stableGbfGameWidth = Math.max(this.stableGbfGameWidth, gameBounds.width)
     }
     const clipChanged = !boundsEqual(this.lastClipBounds, clipBounds)
@@ -332,13 +380,16 @@ export class GameViewController {
     raw: unknown,
     mobageBarVisible: boolean,
     gbfSubmenuVisible: boolean,
+    options?: { mobileViewportMode?: boolean },
   ): void {
     const nextMetrics = sanitizeGamePageMetrics(raw)
+    const mobileViewportMode = Boolean(options?.mobileViewportMode)
     const decision = this.reloadMetricsGuard.evaluateIncomingMetrics(
       nextMetrics,
       mobageBarVisible,
       gbfSubmenuVisible,
       this.gameZoomFactor,
+      { mobileViewportMode },
     )
     if (!decision.applyNow) {
       this.diagnosticsSink?.({
@@ -353,7 +404,11 @@ export class GameViewController {
       return
     }
     const prevHasGameColumn = this.gameMetrics.hasGameColumn
-    const prevHoleWidth = this.getGameHoleWidth(mobageBarVisible, gbfSubmenuVisible)
+    const prevHoleWidth = this.getGameHoleWidth(
+      mobageBarVisible,
+      gbfSubmenuVisible,
+      mobileViewportMode,
+    )
     this.gameMetrics = nextMetrics
     this.diagnosticsSink?.({
       category: 'viewport',
@@ -403,6 +458,7 @@ export class GameViewController {
     this.macClipper.captureBeforeMount(mainWindow)
     this.gameClipView.addChildView(gameView)
     this.gameView = gameView
+    this.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
 
     const wc = gameView.webContents
     wc.setBackgroundThrottling(!keepRunning)
@@ -446,6 +502,7 @@ export class GameViewController {
         this.callbacks.onStateChanged()
       }
       this.raidNoAnimCtrl.onMainFrameNavigationStart()
+      this.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       this.callbacks.onGestureCancel?.()
       this.callbacks.onGameInputFocusReset?.()
       this.callbacks.onOverlayBoundsChanged?.()
@@ -462,15 +519,34 @@ export class GameViewController {
       }
       this.callbacks.onOverlayBoundsChanged?.()
       this.callbacks.onStateChanged()
+      if (!wc.isDestroyed()) {
+        void this.mobileScrollbarCssCtrl.sync(wc)
+      }
+      this.greeAuthReadiness.onMainFrameUrl(
+        url,
+        Boolean(this.callbacks.getMobileViewportMode?.()),
+      )
     })
     wc.on('did-navigate-in-page', (_e, url) => {
       this.currentUrl = url
       this.callbacks.onStateChanged()
+      this.greeAuthReadiness.onMainFrameUrl(
+        url,
+        Boolean(this.callbacks.getMobileViewportMode?.()),
+      )
+    })
+    wc.on('did-frame-navigate', (_e, url, _httpResponseCode, _httpStatusText, isMainFrame) => {
+      if (isMainFrame) return
+      this.greeAuthReadiness.onSubFrameNavigate(
+        url,
+        Boolean(this.callbacks.getMobileViewportMode?.()),
+      )
     })
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(this.gameZoomFactor)
         void this.raidNoAnimCtrl.sync(wc)
+        void this.mobileScrollbarCssCtrl.sync(wc)
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -479,7 +555,10 @@ export class GameViewController {
         this.callbacks.getMobageBarVisible?.() ?? false,
         this.callbacks.getGbfSubmenuVisible?.() ?? false,
         this.gameZoomFactor,
-        { allowUncommitted },
+        {
+          allowUncommitted,
+          mobileViewportMode: this.callbacks.getMobileViewportMode?.() ?? false,
+        },
       )
     }
     wc.on('did-finish-load', () => {
@@ -500,6 +579,7 @@ export class GameViewController {
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return
       this.reloadMetricsGuard.onLoadFailed()
+      this.greeAuthReadiness.reset()
       this.gameLoadError = {
         errorCode,
         errorDescription: errorDescription || this.t('gameError.fallbackDesc'),
@@ -716,6 +796,7 @@ export class GameViewController {
 
   clearPendingTasks(): void {
     this.reloadMetricsGuard.reset()
+    this.greeAuthReadiness.reset()
     if (this.recreateGameViewImmediate) {
       clearImmediate(this.recreateGameViewImmediate)
       this.recreateGameViewImmediate = null
@@ -759,6 +840,7 @@ export class GameViewController {
         event: 'window-open-requested',
         data: { url: redactUrlForDiagnostics(url) },
       })
+      this.greeAuthReadiness.onAuthPopupOpened()
       const iconPath = resolveAppIconPath(this.callbacks.getTheme())
       return {
         action: 'allow',
@@ -773,6 +855,10 @@ export class GameViewController {
     })
 
     wc.on('did-create-window', (childWin) => {
+      const parentUa = typeof wc.getUserAgent === 'function' ? wc.getUserAgent() : ''
+      if (parentUa) {
+        childWin.webContents.setUserAgent(parentUa)
+      }
       childWin.setMenuBarVisibility(false)
       childWin.webContents.setBackgroundThrottling(!this.callbacks.getKeepRunningInBackground())
       this.callbacks.trackPopupWindow(childWin)
@@ -804,6 +890,11 @@ export class GameViewController {
       },
     })
     popup.setMenuBarVisibility(false)
+    const parentWc = this.getAliveGameWebContents()
+    const parentUa = parentWc && typeof parentWc.getUserAgent === 'function' ? parentWc.getUserAgent() : ''
+    if (parentUa) {
+      popup.webContents.setUserAgent(parentUa)
+    }
     popup.webContents.setBackgroundThrottling(!this.callbacks.getKeepRunningInBackground())
     this.callbacks.trackPopupWindow(popup)
     this.configureWindowOpenHandler(popup.webContents)

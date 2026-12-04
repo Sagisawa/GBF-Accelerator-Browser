@@ -11,7 +11,11 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { buildProfilePartition, ProfileManager } from '../../src/main/profileManager'
+import {
+  buildProfilePartition,
+  GBF_SESSION_CLEAR_ORIGINS,
+  ProfileManager,
+} from '../../src/main/profileManager'
 import type { CorruptJsonFileReport } from '../../src/main/atomicFile'
 import { stageTarouExtension } from '../../src/main/tarouExtensionHost'
 import {
@@ -158,6 +162,10 @@ describe('ProfileManager', () => {
     expect(steamAlt.ok).toBe(true)
     expect(steamAlt.profile?.gameEntry).toBe('steam')
 
+    const greeAlt = mgr.createProfile({ name: 'GREE小号', gameEntry: 'gree' })
+    expect(greeAlt.ok).toBe(true)
+    expect(greeAlt.profile?.gameEntry).toBe('gree')
+
     const updatedDefault = mgr.setProfileGameEntry({ id: DEFAULT_PROFILE_ID, gameEntry: 'steam' })
     expect(updatedDefault.ok).toBe(true)
     expect(updatedDefault.profile?.gameEntry).toBe('steam')
@@ -165,11 +173,25 @@ describe('ProfileManager', () => {
     const reloaded = new ProfileManager({ userDataDir: dir })
     expect(reloaded.getDefaultProfile().gameEntry).toBe('steam')
     expect(reloaded.getProfile(steamAlt.profile!.id)?.gameEntry).toBe('steam')
+    expect(reloaded.getProfile(greeAlt.profile!.id)?.gameEntry).toBe('gree')
+
+    const updatedGree = reloaded.setProfileGameEntry({ id: DEFAULT_PROFILE_ID, gameEntry: 'gree' })
+    expect(updatedGree.ok).toBe(true)
+    expect(updatedGree.profile?.gameEntry).toBe('gree')
 
     const cleared = reloaded.setProfileGameEntry({ id: DEFAULT_PROFILE_ID, gameEntry: null })
     expect(cleared.ok).toBe(true)
     expect(cleared.profile?.gameEntry).toBeUndefined()
     expect(new ProfileManager({ userDataDir: dir }).getDefaultProfile().gameEntry).toBeUndefined()
+    expect(GBF_SESSION_CLEAR_ORIGINS).toEqual(
+      expect.arrayContaining([
+        'https://gree.jp',
+        'https://gree.net',
+        'https://link.gree.net',
+        'https://api.gree.net',
+        'https://id.gree.net',
+      ]),
+    )
   })
 
   it('localizes profile error messages across zh, en, and ja while keeping zh as default', async () => {

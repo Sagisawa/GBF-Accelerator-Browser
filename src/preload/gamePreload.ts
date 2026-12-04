@@ -106,12 +106,9 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     const wrapper = document.getElementById('wrapper')
     const hasGameColumn = Boolean(container || wrapper)
 
-    let zoom = 1
-    if (container) {
-      zoom = parseZoomValue(container)
-    } else if (document.documentElement) {
-      zoom = parseZoomValue(document.documentElement)
-    }
+    const containerZoom = container ? parseZoomValue(container) : 1
+    const docZoom = document.documentElement ? parseZoomValue(document.documentElement) : 1
+    const zoom = container ? (containerZoom !== 1 ? containerZoom : docZoom) : docZoom
 
     let leftOffsetPx = 0
     let gameWidthPx = 0
@@ -329,6 +326,13 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       disconnectHeadObserver()
       bootstrapObserverSettled = true
       observersSettled = Boolean(bodyObserverAttached && wrapper)
+      if (bootstrapObserver) {
+        bootstrapObserver.disconnect()
+        bootstrapObserver = null
+      }
+    } else if (bootstrapObserverSettled && container && wrapper && bodyObserverAttached) {
+      disconnectHeadObserver()
+      observersSettled = true
       if (bootstrapObserver) {
         bootstrapObserver.disconnect()
         bootstrapObserver = null

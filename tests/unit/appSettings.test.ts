@@ -196,6 +196,13 @@ describe('AppSettingsManager', () => {
 
     expect(
       sanitizeAppSettings({
+        onboardingCompleted: true,
+        gameEntry: 'gree',
+      }).gameEntry,
+    ).toBe('gree')
+
+    expect(
+      sanitizeAppSettings({
         onboardingCompleted: false,
         gameEntry: 'invalid-entry',
         theme: 'invalid-theme',

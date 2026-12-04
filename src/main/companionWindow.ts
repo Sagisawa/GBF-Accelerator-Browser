@@ -16,7 +16,9 @@ import {
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_NAME,
+  getGameEntryOrigin,
   getGameEntryUrl,
+  isMobileGameEntry,
   type AppLanguage,
   type AppTheme,
   type GameEntryId,
@@ -44,6 +46,7 @@ import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } fro
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
+import { MobileScrollbarCssController } from './mobileScrollbarCss'
 import type { WindowDockManager } from './windowDockManager'
 
 const DEFAULT_COMPANION_HASH = '#quest/assist'
@@ -109,6 +112,7 @@ interface CompanionWindowEntry {
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
   reloadGuard: ReloadMetricsGuard
+  mobileScrollbarCssCtrl: MobileScrollbarCssController
   metrics: GamePageMetrics
   stableGbfGameWidth: number
   lastClipBounds: Rectangle | null
@@ -136,6 +140,29 @@ function normalizeCompanionUrl(
     }
   }
   return getGameEntryUrl(fallbackEntry, DEFAULT_COMPANION_HASH)
+}
+
+export function resolveCompanionEntryReloadAction(
+  currentUrl: string,
+  targetEntry: GameEntryId,
+): { kind: 'reload' } | { kind: 'navigate'; url: string } | { kind: 'none' } {
+  if (!currentUrl) return { kind: 'none' }
+  try {
+    const parsed = new URL(currentUrl)
+    if (!isGBFGameApiHost(parsed.hostname)) {
+      return { kind: 'none' }
+    }
+    const targetOrigin = getGameEntryOrigin(targetEntry)
+    if (parsed.origin === targetOrigin) {
+      return { kind: 'reload' }
+    }
+    return {
+      kind: 'navigate',
+      url: `${targetOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`,
+    }
+  } catch {
+    return { kind: 'none' }
+  }
 }
 
 function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
@@ -215,6 +242,30 @@ export class CompanionWindowManager {
   setProfile(profile: ProfileInfo): void {
     this.profile = profile
     this.syncLanguage()
+  }
+
+  syncUserAgent(ua: string): void {
+    if (!ua) return
+    const targetEntry = this.getDefaultGameEntry()
+    const mobileViewportMode = isMobileGameEntry(targetEntry)
+    for (const entry of this.windows.values()) {
+      const wc = entry.gameView.webContents
+      if (wc.isDestroyed()) continue
+      void entry.mobileScrollbarCssCtrl.setEnabled(mobileViewportMode, wc)
+      this.applyWindowMenu(entry)
+      const prevUa = typeof wc.getUserAgent === 'function' ? wc.getUserAgent() : ''
+      if (prevUa === ua) continue
+      wc.setUserAgent(ua)
+      entry.stableGbfGameWidth = 0
+      entry.reloadGuard.reset()
+      this.syncWindowFitWidth(entry)
+      const action = resolveCompanionEntryReloadAction(this.getEntryCurrentUrl(entry), targetEntry)
+      if (action.kind === 'reload') {
+        wc.reload()
+      } else if (action.kind === 'navigate') {
+        void wc.loadURL(action.url)
+      }
+    }
   }
 
   syncLanguage(): void {
@@ -388,6 +439,9 @@ export class CompanionWindowManager {
           this.syncWindowFitWidth(entry)
         },
       }),
+      mobileScrollbarCssCtrl: new MobileScrollbarCssController(
+        isMobileGameEntry(this.getDefaultGameEntry()),
+      ),
       metrics: { ...DEFAULT_GAME_METRICS },
       stableGbfGameWidth: 0,
       lastClipBounds: null,
@@ -724,6 +778,10 @@ export class CompanionWindowManager {
     })
 
     wc.on('did-create-window', (childWin) => {
+      const parentUa = typeof wc.getUserAgent === 'function' ? wc.getUserAgent() : ''
+      if (parentUa) {
+        childWin.webContents.setUserAgent(parentUa)
+      }
       childWin.setMenuBarVisibility(false)
       childWin.webContents.setBackgroundThrottling(!(this.getKeepRunningInBackground?.() ?? true))
       this.trackEntryPopup(entry, childWin)
@@ -737,6 +795,7 @@ export class CompanionWindowManager {
     wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       entry.reloadGuard.onNavigationStart(entry.metrics)
+      entry.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -756,6 +815,9 @@ export class CompanionWindowManager {
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      if (!wc.isDestroyed()) {
+        void entry.mobileScrollbarCssCtrl.sync(wc)
+      }
     })
     wc.on('did-navigate-in-page', (_e, url) => {
       entry.currentUrl = url
@@ -763,6 +825,7 @@ export class CompanionWindowManager {
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(entry.zoomFactor)
+        void entry.mobileScrollbarCssCtrl.sync(wc)
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -771,7 +834,10 @@ export class CompanionWindowManager {
         entry.mobageBarVisible,
         entry.gbfSubmenuVisible,
         entry.zoomFactor,
-        { allowUncommitted },
+        {
+          allowUncommitted,
+          mobileViewportMode: isMobileGameEntry(this.getDefaultGameEntry()),
+        },
       )
     }
     wc.on('did-finish-load', () => {
@@ -911,10 +977,14 @@ export class CompanionWindowManager {
               },
             ],
           },
-          {
-            label: this.t('menus.companionWindow.pageBars'),
-            submenu: this.buildPageBarsMenuItems(entry),
-          },
+          ...(!isMobileGameEntry(this.getDefaultGameEntry())
+            ? [
+                {
+                  label: this.t('menus.companionWindow.pageBars'),
+                  submenu: this.buildPageBarsMenuItems(entry),
+                },
+              ]
+            : []),
           { type: 'separator' },
         )
 
@@ -1026,10 +1096,14 @@ export class CompanionWindowManager {
           },
         ],
       },
-      {
-        label: this.t('menus.companionWindow.pageBars'),
-        submenu: this.buildPageBarsMenuItems(entry),
-      },
+      ...(!isMobileGameEntry(this.getDefaultGameEntry())
+        ? [
+            {
+              label: this.t('menus.companionWindow.pageBars'),
+              submenu: this.buildPageBarsMenuItems(entry),
+            },
+          ]
+        : []),
     ]
     const menu = Menu.buildFromTemplate(template)
     entry.win.setMenu(menu)
@@ -1101,6 +1175,7 @@ export class CompanionWindowManager {
       const workArea = screen.getDisplayMatching(currentBounds).workArea
       const maxContentWidth = Math.max(MIN_COMPANION_WIDTH - frameExtraW, workArea.width - frameExtraW)
 
+      const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
       const plan = computeWindowFitPlan({
         currentContentWidth: contentW,
         maxContentWidth,
@@ -1114,6 +1189,7 @@ export class CompanionWindowManager {
         gbfSubmenuVisible: entry.gbfSubmenuVisible,
         webZoomFactor: entry.zoomFactor,
         allowShrink: options?.allowShrink,
+        mobileViewportMode,
         metrics: entry.metrics,
       })
 
@@ -1172,6 +1248,7 @@ export class CompanionWindowManager {
     if (wc.isDestroyed()) return
 
     const [contentWidth, contentHeight] = entry.win.getContentSize()
+    const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
@@ -1185,9 +1262,10 @@ export class CompanionWindowManager {
       gbfSubmenuVisible: entry.gbfSubmenuVisible,
       webZoomFactor: entry.zoomFactor,
       minStableGameWidth: entry.stableGbfGameWidth,
+      mobileViewportMode,
       metrics: entry.metrics,
     })
-    if (entry.metrics.hasGameColumn && !entry.metrics.hasModalOverlay) {
+    if (!mobileViewportMode && entry.metrics.hasGameColumn && !entry.metrics.hasModalOverlay) {
       entry.stableGbfGameWidth = Math.max(entry.stableGbfGameWidth, layout.gameBounds.width)
     }
 
@@ -1238,12 +1316,14 @@ export class CompanionWindowManager {
       return false
     }
 
+    const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
     const nextMetrics = sanitizeGamePageMetrics(rawMetrics)
     const decision = entry.reloadGuard.evaluateIncomingMetrics(
       nextMetrics,
       entry.mobageBarVisible,
       entry.gbfSubmenuVisible,
       entry.zoomFactor,
+      { mobileViewportMode },
     )
     if (!decision.applyNow) {
       return true
@@ -1255,6 +1335,7 @@ export class CompanionWindowManager {
       entry.gbfSubmenuVisible,
       entry.metrics,
       entry.zoomFactor,
+      mobileViewportMode,
     )
     entry.metrics = nextMetrics
     const nextDesiredClipWidth = computeDesiredClipWidth(
@@ -1262,6 +1343,7 @@ export class CompanionWindowManager {
       entry.gbfSubmenuVisible,
       entry.metrics,
       entry.zoomFactor,
+      mobileViewportMode,
     )
     if (
       (!prevHasGameColumn && entry.metrics.hasGameColumn) ||

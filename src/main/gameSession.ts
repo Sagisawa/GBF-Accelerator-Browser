@@ -2,11 +2,12 @@ import crypto from 'node:crypto'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import fs from 'node:fs'
 import path from 'node:path'
-import { session, type Session } from 'electron'
+import { app, session, type Session } from 'electron'
 import { loadAndVerifyLocalCa, verifyPinnedLocalCert, type LocalCaBundle } from './certVerifier'
 import { retryAsync } from './asyncRetry'
 import {
   buildCleanChromeUserAgent,
+  buildMobileChromeUserAgent,
   isTrustedAuthOrigin,
   sanitizeMobageAuthSetCookieHeaders,
   shouldResetMobageChipsCookies,
@@ -14,6 +15,22 @@ import {
 import type { DiagnosticsSink } from './diagnostics'
 
 export const GAME_PARTITION = 'persist:gbf-game'
+
+const GREE_MOBILE_AUTH_HEADER_URLS = [
+  'https://*.gree.net/*',
+  'https://gree.net/*',
+  'https://*.gree.jp/*',
+  'https://gree.jp/*',
+]
+
+const GREE_PRECONNECT_ORIGINS: ReadonlyArray<{ url: string; numSockets: number }> = [
+  { url: 'https://link.gree.net', numSockets: 2 },
+  { url: 'https://api.gree.net', numSockets: 1 },
+  { url: 'https://id.gree.net', numSockets: 2 },
+  { url: 'https://gree.jp', numSockets: 1 },
+]
+
+const sessionDesktopUaCache = new WeakMap<Session, string>()
 
 const USERSCRIPT_CLIPBOARD_PERMISSIONS = new Set([
   'clipboard-read',
@@ -28,6 +45,7 @@ export type UserscriptClipboardPermissionChecker = (
 export interface GameSessionOptions {
   onDiagnostics?: DiagnosticsSink
   canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
+  initialMobileUaMode?: boolean
 }
 
 function isExtensionOrigin(rawUrl: string): boolean {
@@ -49,6 +67,8 @@ export class GameSessionController {
   private baselineHeadersRegistered = false
   private readonly onDiagnostics?: DiagnosticsSink
   private readonly canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
+  private readonly desktopUa: string
+  private mobileUaMode: boolean
 
   constructor(
     partition: string = GAME_PARTITION,
@@ -58,10 +78,90 @@ export class GameSessionController {
     this.gameSession = session.fromPartition(this.partition)
     if (typeof onDiagnosticsOrOptions === 'function') {
       this.onDiagnostics = onDiagnosticsOrOptions
+      this.mobileUaMode = false
     } else if (onDiagnosticsOrOptions) {
       this.onDiagnostics = onDiagnosticsOrOptions.onDiagnostics
       this.canAllowUserscriptClipboard = onDiagnosticsOrOptions.canAllowUserscriptClipboard
+      this.mobileUaMode = Boolean(onDiagnosticsOrOptions.initialMobileUaMode)
+    } else {
+      this.mobileUaMode = false
     }
+    let resolvedDesktopUa = sessionDesktopUaCache.get(this.gameSession) ?? ''
+    if (!resolvedDesktopUa) {
+      const rawUa =
+        typeof this.gameSession.getUserAgent === 'function' ? this.gameSession.getUserAgent() : ''
+      const cleaned = buildCleanChromeUserAgent(rawUa || '')
+      if (cleaned && !/\bMobile\b/i.test(cleaned)) {
+        resolvedDesktopUa = cleaned
+      } else {
+        const fallbackUa = typeof app?.userAgentFallback === 'string' ? app.userAgentFallback : ''
+        const cleanedFallback = buildCleanChromeUserAgent(fallbackUa)
+        resolvedDesktopUa =
+          cleanedFallback && !/\bMobile\b/i.test(cleanedFallback) ? cleanedFallback : cleaned
+      }
+      if (resolvedDesktopUa && !/\bMobile\b/i.test(resolvedDesktopUa)) {
+        sessionDesktopUaCache.set(this.gameSession, resolvedDesktopUa)
+      }
+    }
+    this.desktopUa = resolvedDesktopUa
+    // Apply effective UA synchronously before any WebContentsView is constructed on this partition.
+    this.applyEffectiveUserAgent()
+    this.registerGreeMobileAuthUaHeader()
+  }
+
+  getEffectiveUserAgent(): string {
+    if (this.mobileUaMode) {
+      return buildMobileChromeUserAgent(this.desktopUa)
+    }
+    return this.desktopUa
+  }
+
+  private applyEffectiveUserAgent(): string {
+    const targetUa = this.getEffectiveUserAgent()
+    if (targetUa && typeof this.gameSession.setUserAgent === 'function') {
+      this.gameSession.setUserAgent(targetUa)
+    }
+    return targetUa
+  }
+
+  setMobileUaMode(enabled: boolean): string {
+    const next = Boolean(enabled)
+    const changed = this.mobileUaMode !== next
+    this.mobileUaMode = next
+    const applied = this.applyEffectiveUserAgent()
+    if (changed) {
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'user-agent-mode-applied',
+        data: { partition: this.partition, mobileUaMode: this.mobileUaMode },
+      })
+      if (this.mobileUaMode) {
+        this.preconnectGreeAuthOrigins()
+      }
+    }
+    return applied
+  }
+
+  /**
+   * Pre-warms TCP/TLS sockets for GREE OAuth/SSO origins on opt-in `gree` partitions
+   * to reduce cold tunnel setup latency on first login. Complete no-op for `web`/`steam`.
+   */
+  preconnectGreeAuthOrigins(): void {
+    if (!this.mobileUaMode || typeof this.gameSession.preconnect !== 'function') {
+      return
+    }
+    for (const target of GREE_PRECONNECT_ORIGINS) {
+      try {
+        this.gameSession.preconnect({ url: target.url, numSockets: target.numSockets })
+      } catch {
+        // Ignore transient session teardown / preconnect errors
+      }
+    }
+    this.onDiagnostics?.({
+      category: 'session',
+      event: 'gree-auth-preconnected',
+      data: { partition: this.partition, originCount: GREE_PRECONNECT_ORIGINS.length },
+    })
   }
 
   getPartition(): string {
@@ -77,13 +177,17 @@ export class GameSessionController {
   }
 
   async configureBaseline(): Promise<void> {
+    this.applyEffectiveUserAgent()
     this.registerMobageHeaderSanitizer()
     await this.clearStaleChipsMobageCookies()
     this.onDiagnostics?.({
       category: 'session',
       event: 'mobage-baseline-configured',
-      data: { partition: this.partition },
+      data: { partition: this.partition, mobileUaMode: this.mobileUaMode },
     })
+    if (this.mobileUaMode) {
+      this.preconnectGreeAuthOrigins()
+    }
   }
 
   /** True while the game session is pointed at the local engine proxy. */
@@ -119,10 +223,7 @@ export class GameSessionController {
     caLoader?: () => Promise<LocalCaBundle>,
   ): Promise<string | null> {
     this.registerMobageHeaderSanitizer()
-    const cleanUa = buildCleanChromeUserAgent(this.gameSession.getUserAgent())
-    if (cleanUa) {
-      this.gameSession.setUserAgent(cleanUa)
-    }
+    this.applyEffectiveUserAgent()
 
     // Fetch and pin the CA before pointing the session at the local proxy.
     // If this fails the browser keeps using the system network instead of a
@@ -162,6 +263,9 @@ export class GameSessionController {
     if (!this.handlersRegistered) {
       this.handlersRegistered = true
       this.registerSecurityAndPermissionHandlers()
+    }
+    if (this.mobileUaMode) {
+      this.preconnectGreeAuthOrigins()
     }
 
     return this.pinnedSha256
@@ -308,6 +412,34 @@ export class GameSessionController {
           })
         }
         callback(changed ? { responseHeaders } : {})
+      },
+    )
+  }
+
+  private registerGreeMobileAuthUaHeader(): void {
+    if (typeof this.gameSession.webRequest?.onBeforeSendHeaders !== 'function') {
+      return
+    }
+    this.gameSession.webRequest.onBeforeSendHeaders(
+      { urls: GREE_MOBILE_AUTH_HEADER_URLS },
+      (details, callback) => {
+        if (!this.mobileUaMode) {
+          callback({})
+          return
+        }
+        const targetUa = this.getEffectiveUserAgent()
+        if (!targetUa || !details.requestHeaders) {
+          callback({})
+          return
+        }
+        const requestHeaders: Record<string, string> = {}
+        for (const [key, value] of Object.entries(details.requestHeaders)) {
+          if (key.toLowerCase() !== 'user-agent') {
+            requestHeaders[key] = value
+          }
+        }
+        requestHeaders['User-Agent'] = targetUa
+        callback({ requestHeaders })
       },
     )
   }

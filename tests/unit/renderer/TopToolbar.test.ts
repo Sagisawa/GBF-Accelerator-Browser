@@ -337,4 +337,48 @@ describe('TopToolbar.vue', () => {
     expect(backBtn.find('svg').classes()).toContain('w-3')
     expect(backBtn.find('svg').classes()).toContain('min-[360px]:w-3.5')
   })
+
+  it('hides desktop page-bar indicator dot on the more-tools button in GREE mobile mode while preserving it for web/steam and alwaysOnTop', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'darwin',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      gameEntry: 'web',
+      mobageBarVisible: true,
+      gbfSubmenuVisible: false,
+      alwaysOnTop: false,
+    })
+
+    const wrapper = mount(TopToolbar, {
+      global: { plugins: [pinia] },
+    })
+
+    const moreBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.moreToolsTip')}"]`)
+    expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
+
+    // Switch to GREE mobile mode: desktop page-bar flags should no longer show indicator dot
+    store.layout.gameEntry = 'gree'
+    await wrapper.vm.$nextTick()
+    expect(moreBtn.find('span.bg-sky-500').exists()).toBe(false)
+
+    // alwaysOnTop still shows indicator dot in GREE mode
+    store.layout.alwaysOnTop = true
+    await wrapper.vm.$nextTick()
+    expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
+
+    // Switching back to steam restores indicator dot even without alwaysOnTop
+    store.layout.alwaysOnTop = false
+    store.layout.gameEntry = 'steam'
+    await wrapper.vm.$nextTick()
+    expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
+  })
 })

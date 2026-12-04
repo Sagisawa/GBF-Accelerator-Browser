@@ -13,6 +13,7 @@ import {
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
+  STABLE_MOBILE_GBF_VIEW_WIDTH,
 } from '../../src/main/gameViewport'
 import type { GamePageMetrics } from '../../src/shared/types'
 
@@ -992,5 +993,95 @@ describe('ReloadMetricsGuard', () => {
     vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS)
     expect(onSettled).toHaveBeenCalledTimes(1)
     expect(guard.shouldSuppressShrink()).toBe(false)
+  })
+
+  it('locks mobile SP viewport to 320px * webZoomFactor across panel transitions and zoom levels without 1280px inflation', () => {
+    const spMetrics: GamePageMetrics = {
+      hasGameColumn: true,
+      hasMobageBar: false,
+      leftOffsetPx: 0,
+      gameWidthPx: 320,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    }
+
+    const zoomedOut = computeGameViewportLayout({
+      contentWidth: 960,
+      contentHeight: 900,
+      leftSidebarWidth: 56,
+      rightWidth: 400,
+      rightCollapsed: false,
+      splitterWidth: 6,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      webZoomFactor: 1.0,
+      minStableGameWidth: 1280,
+      mobileViewportMode: true,
+      metrics: spMetrics,
+    })
+    expect(zoomedOut.desiredClipWidth).toBe(STABLE_MOBILE_GBF_VIEW_WIDTH)
+    expect(zoomedOut.gameBounds).toEqual({
+      x: 0,
+      y: 0,
+      width: STABLE_MOBILE_GBF_VIEW_WIDTH,
+      height: 900,
+    })
+    expect(zoomedOut.clipBounds.width).toBe(320)
+
+    const zoomedInCollapsed = computeGameViewportLayout({
+      contentWidth: 960,
+      contentHeight: 900,
+      leftSidebarWidth: 56,
+      rightWidth: 400,
+      rightCollapsed: true,
+      splitterWidth: 6,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      webZoomFactor: 1.5,
+      mobileViewportMode: true,
+      metrics: spMetrics,
+    })
+    expect(zoomedInCollapsed.desiredClipWidth).toBe(Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * 1.5))
+    expect(zoomedInCollapsed.gameBounds.width).toBe(Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * 1.5))
+    expect(zoomedInCollapsed.clipBounds.width).toBe(480)
+
+    const fit = computeWindowFitPlan({
+      currentContentWidth: 500,
+      maxContentWidth: 1900,
+      leftSidebarWidth: 56,
+      rightWidth: 400,
+      minRightWidth: 280,
+      maxRightWidth: 760,
+      rightCollapsed: false,
+      splitterWidth: 6,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      webZoomFactor: 1.25,
+      mobileViewportMode: true,
+      metrics: spMetrics,
+    })
+    expect(fit.targetContentWidth).toBe(56 + Math.round(STABLE_MOBILE_GBF_VIEW_WIDTH * 1.25) + 6 + 400)
+
+    const modal = computeGameViewportLayout({
+      contentWidth: 960,
+      contentHeight: 900,
+      leftSidebarWidth: 56,
+      rightWidth: 400,
+      rightCollapsed: true,
+      splitterWidth: 6,
+      minCenterWidth: 320,
+      mobageBarVisible: false,
+      gbfSubmenuVisible: false,
+      webZoomFactor: 1.0,
+      mobileViewportMode: true,
+      metrics: { ...spMetrics, hasModalOverlay: true },
+    })
+    expect(modal.clipBounds.width).toBe(904)
+    expect(modal.gameBounds.width).toBe(904)
   })
 })

@@ -50,6 +50,7 @@ export interface BoundsControllerHost {
     gbfSubmenuVisible: boolean
     gameZoomFactor: number
     stableGbfGameWidth: number
+    mobileViewportMode?: boolean
     metrics: GamePageMetrics
     isDragging: boolean
     onboardingActive?: boolean
@@ -453,6 +454,7 @@ export class WindowBoundsController {
         gbfSubmenuVisible: inputs.gbfSubmenuVisible,
         webZoomFactor: inputs.gameZoomFactor,
         minStableGameWidth: inputs.stableGbfGameWidth,
+        mobileViewportMode: inputs.mobileViewportMode,
         metrics: inputs.metrics,
       })
       const draggedRight =
@@ -668,6 +670,7 @@ export class WindowBoundsController {
       webZoomFactor: inputs.gameZoomFactor,
       allowShrink,
       onboardingActive: inputs.onboardingActive,
+      mobileViewportMode: inputs.mobileViewportMode,
       metrics: inputs.metrics,
     })
 

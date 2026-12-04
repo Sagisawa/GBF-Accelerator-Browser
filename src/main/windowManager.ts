@@ -37,6 +37,7 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
+  isMobileGameEntry,
   resolveHomePageUrl,
   sanitizeGameEntry,
   sanitizeHomePage,
@@ -135,6 +136,7 @@ export interface WindowManagerOptions {
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  onGreeAuthPreconnectRequested?: () => void
   diagnosticsSink?: DiagnosticsSink
 }
 
@@ -234,6 +236,7 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private onGreeAuthPreconnectRequested?: () => void
   private onToastNotification?: (payload: { title: string; message: string }) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private diagnosticsSink?: DiagnosticsSink
@@ -255,6 +258,7 @@ export class WindowManager {
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
         stableGbfGameWidth: this.gameViewCtrl.getStableGbfGameWidth(),
+        mobileViewportMode: isMobileGameEntry(this.gameEntry),
         metrics: this.gameViewCtrl.getGameMetrics(),
         isDragging: this.isDragging,
         onboardingActive: this.onboardingActive,
@@ -305,6 +309,7 @@ export class WindowManager {
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
+    this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
     this.diagnosticsSink = options.diagnosticsSink
 
     this.boundsCtrl = new WindowBoundsController({
@@ -383,6 +388,8 @@ export class WindowManager {
         },
         getMobageBarVisible: () => this.mobageBarVisible,
         getGbfSubmenuVisible: () => this.gbfSubmenuVisible,
+        getMobileViewportMode: () => isMobileGameEntry(this.gameEntry),
+        onGreeAuthPreconnectRequested: () => this.onGreeAuthPreconnectRequested?.(),
         onReloadMetricsSettled: (committedMetrics) => {
           if (committedMetrics) {
             this.updateGameMetrics(committedMetrics)
@@ -836,7 +843,11 @@ export class WindowManager {
   }
 
   private getGameHoleWidth(): number | null {
-    return this.gameViewCtrl.getGameHoleWidth(this.mobageBarVisible, this.gbfSubmenuVisible)
+    return this.gameViewCtrl.getGameHoleWidth(
+      this.mobageBarVisible,
+      this.gbfSubmenuVisible,
+      isMobileGameEntry(this.gameEntry),
+    )
   }
 
   private isScrollXAnomaly(): boolean {
@@ -1045,18 +1056,46 @@ export class WindowManager {
     this.gameViewCtrl.setCurrentUrl(this.getDefaultEntryUrl())
   }
 
+  syncGameUserAgent(ua: string): void {
+    this.gameViewCtrl.setUserAgent(ua)
+  }
+
   setGameEntry(entry: GameEntryId, options?: { navigateIfChanged?: boolean }): void {
+    const prevEntry = this.gameEntry
     const next = sanitizeGameEntry(entry)
-    const changed = this.gameEntry !== next
+    const changed = prevEntry !== next
+    const mobileChanged = isMobileGameEntry(prevEntry) !== isMobileGameEntry(next)
     this.gameEntry = next
     this.toolPanelDelegate?.setGameEntry(next)
     if (changed) {
+      if (mobileChanged) {
+        this.gameViewCtrl.resetStableViewportWidth()
+        void this.gameViewCtrl.setMobileScrollbarHidden(isMobileGameEntry(next))
+        this.updateViewBounds()
+      }
       this.emitLayoutState()
       if (options?.navigateIfChanged) {
+        const targetUrl = this.getDefaultEntryUrl()
         if (this.gameViewCtrl.isGameNavigationCommitted()) {
-          this.navigate(this.getDefaultEntryUrl())
+          const currentUrl = this.gameViewCtrl.getCurrentUrl()
+          let sameOriginAndPath = currentUrl === targetUrl
+          if (!sameOriginAndPath && mobileChanged) {
+            try {
+              const curParsed = new URL(currentUrl)
+              const tgtParsed = new URL(targetUrl)
+              sameOriginAndPath =
+                curParsed.origin === tgtParsed.origin && curParsed.pathname === tgtParsed.pathname
+            } catch {
+              sameOriginAndPath = false
+            }
+          }
+          if (sameOriginAndPath) {
+            this.reload()
+          } else {
+            this.navigate(targetUrl)
+          }
         } else {
-          this.gameViewCtrl.setPendingNavigation(this.getDefaultEntryUrl())
+          this.gameViewCtrl.setPendingNavigation(targetUrl)
         }
       }
     }
@@ -1736,7 +1775,9 @@ export class WindowManager {
 
   updateGameMetrics(raw: unknown): void {
     const prevScrollXAnomaly = this.isScrollXAnomaly()
-    this.gameViewCtrl.updateGameMetrics(raw, this.mobageBarVisible, this.gbfSubmenuVisible)
+    this.gameViewCtrl.updateGameMetrics(raw, this.mobageBarVisible, this.gbfSubmenuVisible, {
+      mobileViewportMode: isMobileGameEntry(this.gameEntry),
+    })
     if (this.isScrollXAnomaly() !== prevScrollXAnomaly) {
       this.emitLayoutState()
     }
@@ -1978,6 +2019,7 @@ export class WindowManager {
     const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
     const inline = this.toolPanelAttachment === 'inline'
     const topBarHeight = this.getEffectiveTopBarHeight()
+    const mobileViewportMode = isMobileGameEntry(this.gameEntry)
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
@@ -1991,6 +2033,7 @@ export class WindowManager {
       gbfSubmenuVisible: this.gbfSubmenuVisible,
       webZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
       minStableGameWidth: this.gameViewCtrl.getStableGbfGameWidth(),
+      mobileViewportMode,
       metrics: this.gameViewCtrl.getGameMetrics(),
     })
 
@@ -2003,6 +2046,7 @@ export class WindowManager {
       layout.clipBounds,
       layout.gameBounds,
       hideCenter,
+      { mobileViewportMode },
     )
 
     if (this.shellView && !this.shellView.webContents.isDestroyed()) {

@@ -44,6 +44,7 @@ const entryChoiceOptions = computed<ReadonlyArray<{ value: AccountEntryChoice; l
   { value: 'inherit', label: t('accounts.entryFollowGlobal') },
   { value: 'web', label: t('accounts.entryWeb') },
   { value: 'steam', label: t('accounts.entrySteam') },
+  { value: 'gree', label: t('accounts.entryGree') },
 ])
 
 function displayProfileName(profile: ProfileInfo): string {
@@ -263,7 +264,13 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 <span class="text-[13px] font-semibold text-label-primary truncate max-w-full">{{ displayProfileName(p) }}</span>
                 <UiBadge v-if="p.isDefault" variant="neutral">{{ t('accounts.defaultBadge') }}</UiBadge>
                 <UiBadge v-if="p.gameEntry" variant="neutral" mono>
-                  {{ p.gameEntry === 'steam' ? t('accounts.entryBadgeSteam') : t('accounts.entryBadgeWeb') }}
+                  {{
+                    p.gameEntry === 'steam'
+                      ? t('accounts.entryBadgeSteam')
+                      : p.gameEntry === 'gree'
+                        ? t('accounts.entryBadgeGree')
+                        : t('accounts.entryBadgeWeb')
+                  }}
                 </UiBadge>
                 <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
                 <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>

@@ -45,9 +45,10 @@ function createMockDiagnosticsSink() {
 
 const fake = vi.hoisted(() => {
   let storagePath: string | undefined
+  let overrideSession: typeof session | null = null
   const session = {
     getStoragePath: () => storagePath,
-    webRequest: { onHeadersReceived: vi.fn() },
+    webRequest: { onHeadersReceived: vi.fn(), onBeforeSendHeaders: vi.fn() },
     setProxy: vi.fn(async () => {}),
     cookies: {
       get: vi.fn(async () => [] as Array<{ name: string; domain?: string; path?: string; secure?: boolean }>),
@@ -58,6 +59,7 @@ const fake = vi.hoisted(() => {
     setCertificateVerifyProc: vi.fn(),
     setPermissionCheckHandler: vi.fn(),
     setPermissionRequestHandler: vi.fn(),
+    preconnect: vi.fn(),
     setUserAgent: vi.fn(),
     getUserAgent: () => 'Mozilla/5.0 Chrome/140.0.0.0 Electron/45.5.0 Safari/537.36',
   }
@@ -66,11 +68,17 @@ const fake = vi.hoisted(() => {
     setStoragePath(next: string | undefined) {
       storagePath = next
     },
+    setOverrideSession(next: typeof session | null) {
+      overrideSession = next
+    },
+    resolveSession() {
+      return overrideSession ?? session
+    },
   }
 })
 
 vi.mock('electron', () => ({
-  session: { fromPartition: () => fake.session },
+  session: { fromPartition: () => fake.resolveSession() },
 }))
 
 import { GAME_PARTITION, GameSessionController } from '@main/gameSession'
@@ -81,6 +89,7 @@ describe('GameSessionController', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-session-test-'))
     fake.setStoragePath(undefined)
+    fake.setOverrideSession(null)
     vi.clearAllMocks()
   })
 
@@ -316,6 +325,187 @@ describe('GameSessionController', () => {
     )
     expect(cbChanged).toHaveBeenCalledWith({
       responseHeaders: { 'set-cookie': ['sid=1; Path=/'] },
+    })
+  })
+
+  it('applies mobile UA on construction/baseline/configure for GREE mode, switches cleanly, and allows link.gree.net storage-access', async () => {
+    const diag = createMockDiagnosticsSink()
+    const ca = createTestCa('GBF Test CA')
+    const mobileUa =
+      'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+    const desktopUa = 'Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36'
+
+    const controller = new GameSessionController('persist:gree-profile', {
+      onDiagnostics: diag,
+      initialMobileUaMode: true,
+    })
+    expect(controller.getEffectiveUserAgent()).toBe(mobileUa)
+    expect(fake.session.setUserAgent).toHaveBeenCalledWith(mobileUa)
+
+    fake.session.setUserAgent.mockClear()
+    await controller.configureBaseline()
+    expect(fake.session.setUserAgent).toHaveBeenCalledWith(mobileUa)
+
+    fake.session.setUserAgent.mockClear()
+    await controller.configure(8124, 8125, async () => ({
+      caCert: ca.cert,
+      sha256: ca.sha256,
+    }))
+    expect(fake.session.setUserAgent).toHaveBeenCalledWith(mobileUa)
+
+    const checkHandler = fake.session.setPermissionCheckHandler.mock.calls[0][0] as (
+      wc: { getURL?: () => string } | null,
+      permission: string,
+      requestingOrigin: string,
+      details: { embeddingOrigin?: string },
+    ) => boolean
+    expect(
+      checkHandler(null, 'storage-access', 'https://link.gree.net/', {
+        embeddingOrigin: 'https://game.granbluefantasy.jp/',
+      }),
+    ).toBe(true)
+
+    expect(controller.setMobileUaMode(false)).toBe(desktopUa)
+    expect(fake.session.setUserAgent).toHaveBeenLastCalledWith(desktopUa)
+    expect(controller.setMobileUaMode(true)).toBe(mobileUa)
+    expect(fake.session.setUserAgent).toHaveBeenLastCalledWith(mobileUa)
+  })
+
+  it('restores original desktop UA when recreating GameSessionController on a stateful Electron Session after gree hibernation', () => {
+    let currentUa = 'Mozilla/5.0 Chrome/141.0.0.0 Electron/45.5.0 Safari/537.36'
+    const statefulSession = {
+      ...fake.session,
+      getUserAgent: () => currentUa,
+      setUserAgent: vi.fn((next: string) => {
+        currentUa = next
+      }),
+    }
+    fake.setOverrideSession(statefulSession)
+
+    const greeCtrl = new GameSessionController('persist:stateful-profile', {
+      initialMobileUaMode: true,
+    })
+    expect(greeCtrl.getEffectiveUserAgent()).toBe(
+      'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36',
+    )
+    expect(currentUa).toContain('Mobile Safari/537.36')
+
+    // Simulate hibernate + switching entry back to 'web' + recreating ProfileRuntime on same Session singleton
+    const webCtrl = new GameSessionController('persist:stateful-profile', {
+      initialMobileUaMode: false,
+    })
+    expect(webCtrl.getEffectiveUserAgent()).toBe('Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36')
+    expect(currentUa).toBe('Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36')
+  })
+
+  it('registers GREE-only onBeforeSendHeaders to align mobile User-Agent on auth popups without affecting web/steam', () => {
+    const mobileUa =
+      'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+    const greeCtrl = new GameSessionController('persist:gree-popup-headers', {
+      initialMobileUaMode: true,
+    })
+
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenCalledTimes(1)
+    const [filter, listener] = fake.session.webRequest.onBeforeSendHeaders.mock.calls[0] as [
+      { urls: string[] },
+      (
+        details: { url: string; requestHeaders?: Record<string, string> },
+        cb: (res: { requestHeaders?: Record<string, string> }) => void,
+      ) => void,
+    ]
+
+    expect(filter).toEqual({
+      urls: [
+        'https://*.gree.net/*',
+        'https://gree.net/*',
+        'https://*.gree.jp/*',
+        'https://gree.jp/*',
+      ],
+    })
+    expect(filter.urls.some((u) => u.includes('granbluefantasy.jp'))).toBe(false)
+
+    // In GREE mobile mode: strips duplicate lowercase user-agent, sets User-Agent to mobileUa, preserves other headers
+    const cbMobile = vi.fn()
+    listener(
+      {
+        url: 'https://link.gree.net/authorize?client_id=123',
+        requestHeaders: {
+          Accept: 'text/html',
+          'user-agent': 'Mozilla/5.0 Desktop/1.0',
+          'User-Agent': 'Mozilla/5.0 Desktop/1.0',
+        },
+      },
+      cbMobile,
+    )
+    expect(cbMobile).toHaveBeenCalledWith({
+      requestHeaders: {
+        Accept: 'text/html',
+        'User-Agent': mobileUa,
+      },
+    })
+
+    // Switching off mobile mode makes the same handler a zero-touch no-op
+    greeCtrl.setMobileUaMode(false)
+    const cbDisabled = vi.fn()
+    listener(
+      {
+        url: 'https://link.gree.net/authorize?client_id=123',
+        requestHeaders: {
+          Accept: 'text/html',
+          'User-Agent': 'Mozilla/5.0 Desktop/1.0',
+        },
+      },
+      cbDisabled,
+    )
+    expect(cbDisabled).toHaveBeenCalledWith({})
+
+    // Recreating a desktop controller on the same Session singleton replaces the listener with a no-op listener
+    new GameSessionController('persist:gree-popup-headers', {
+      initialMobileUaMode: false,
+    })
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenCalledTimes(2)
+    const latestListener = fake.session.webRequest.onBeforeSendHeaders.mock.calls[1][1] as typeof listener
+    const cbWeb = vi.fn()
+    latestListener(
+      {
+        url: 'https://link.gree.net/authorize',
+        requestHeaders: {
+          Accept: 'text/html',
+          'User-Agent': 'Mozilla/5.0 Desktop/1.0',
+        },
+      },
+      cbWeb,
+    )
+    expect(cbWeb).toHaveBeenCalledWith({})
+  })
+
+  it('preconnects GREE auth/SSO origins only when mobileUaMode is enabled', async () => {
+    const webCtrl = new GameSessionController('persist:web-preconnect', {
+      initialMobileUaMode: false,
+    })
+    await webCtrl.configureBaseline()
+    webCtrl.preconnectGreeAuthOrigins()
+    expect(fake.session.preconnect).not.toHaveBeenCalled()
+
+    const greeCtrl = new GameSessionController('persist:gree-preconnect', {
+      initialMobileUaMode: true,
+    })
+    await greeCtrl.configureBaseline()
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://link.gree.net',
+      numSockets: 2,
+    })
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://api.gree.net',
+      numSockets: 1,
+    })
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://id.gree.net',
+      numSockets: 2,
+    })
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://gree.jp',
+      numSockets: 1,
     })
   })
 })

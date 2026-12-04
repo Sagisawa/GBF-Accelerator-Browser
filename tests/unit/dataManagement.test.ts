@@ -405,12 +405,14 @@ describe('DataManagementService', () => {
     hA.runtimes.set(defA.id, hA.makeMockRuntime(defA))
     hA.profileManager.renameProfile({ id: defA.id, name: '大号', color: '#fbbf24' })
     const altA = hA.profileManager.createProfile({ name: '古战场小号', gameEntry: 'steam' }).profile!
+    const greeA = hA.profileManager.createProfile({ name: 'GREE小号', gameEntry: 'gree' }).profile!
     hA.runtimes.set(altA.id, hA.makeMockRuntime(altA))
+    hA.runtimes.set(greeA.id, hA.makeMockRuntime(greeA))
     hA.runtimes.get(altA.id)!.setTarouSoundEnabled(true)
 
     const bundle = await hA.service.exportBrowserConfig({ includeAccounts: true })
     expect(bundle.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
-    expect(bundle.accounts).toHaveLength(2)
+    expect(bundle.accounts).toHaveLength(3)
     expect(bundle.accounts?.find((a) => a.id === altA.id)?.tarouSoundEnabled).toBe(true)
 
     // Importing with includeAccounts: false ignores accounts in the bundle
@@ -430,13 +432,14 @@ describe('DataManagementService', () => {
     const importRes = await hB.service.importBrowserConfigFromJsonText(JSON.stringify(bundle))
     expect(importRes.ok).toBe(true)
     expect(importRes.accountsUpdated).toBe(1)
-    expect(importRes.accountsAdded).toBe(1)
+    expect(importRes.accountsAdded).toBe(2)
 
     const profilesB = hB.profileManager.listProfiles()
-    expect(profilesB).toHaveLength(2)
+    expect(profilesB).toHaveLength(3)
     expect(profilesB.filter((p) => p.isDefault)).toHaveLength(1)
     expect(hB.profileManager.getDefaultProfile().name).toBe('大号')
     expect(hB.profileManager.getProfile(altA.id)?.gameEntry).toBe('steam')
+    expect(hB.profileManager.getProfile(greeA.id)?.gameEntry).toBe('gree')
     const tarouCfgB = JSON.parse(
       fs.readFileSync(path.join(hB.profileManager.resolveProfileDataDir(altA.id), 'tarou-host.json'), 'utf8'),
     ) as { soundEnabled?: boolean }
@@ -454,7 +457,7 @@ describe('DataManagementService', () => {
       }),
     )
     expect(legacyAccountsRes.ok).toBe(true)
-    expect(legacyAccountsRes.accountsAdded).toBe(1)
+    expect(legacyAccountsRes.accountsAdded).toBe(2)
     expect(legacyAccountsRes.accountsUpdated).toBe(1)
   })
 

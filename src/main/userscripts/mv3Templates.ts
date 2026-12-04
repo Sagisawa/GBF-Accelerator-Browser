@@ -1180,6 +1180,10 @@ export function buildUserscriptRunner(params: {
       h.endsWith('.mobage.jp') ||
       h === 'mbga.jp' ||
       h.endsWith('.mbga.jp') ||
+      h === 'gree.net' ||
+      h.endsWith('.gree.net') ||
+      h === 'gree.jp' ||
+      h.endsWith('.gree.jp') ||
       h.endsWith('.akamaized.net')
     );
   }

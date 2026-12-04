@@ -127,4 +127,59 @@ describe('App.vue inline vs detached tool panel mode', () => {
     await flushPromises()
     expect(wrapper.find('main > div.liquid-glass').classes()).toContain('top-3')
   })
+
+  it('keeps zero left gutter and shrinks min-width below 320px on macOS when gameHoleWidth is zoomed below 320px (e.g. GREE 50% = 206px)', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'darwin',
+    })
+    store.appSettingsLoaded = true
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      toolPanelAttachment: 'detached',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      rightWidth: 400,
+      rightCollapsed: false,
+      gameHoleWidth: 206,
+      isStarting: false,
+      gameLoadError: null,
+    })
+
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(206)
+
+    try {
+      const wrapper = mount(App, {
+        global: { plugins: [pinia] },
+      })
+      await flushPromises()
+
+      const main = wrapper.find('main')
+      expect(main.classes()).toContain('min-w-0')
+      expect(main.classes()).not.toContain('min-w-[320px]')
+
+      // macOS overlay slot should have zero left gutter and a 206px transparent hole
+      const holeChildren = wrapper.findAll('main > div')
+      expect(holeChildren[0]?.classes()).toContain('bg-transparent')
+      expect(holeChildren[0]?.attributes('style')).toContain('width: 206px')
+
+      // Inline right panel max-width should clamp against 206px instead of 320px
+      store.appSettings.toolPanelAttachment = 'inline'
+      await flushPromises()
+      const aside = wrapper.find('aside')
+      expect(aside.attributes('style')).toContain('max-width: calc(100vw - 206px)')
+    } finally {
+      clientWidthSpy.mockRestore()
+    }
+  })
 })

@@ -184,6 +184,14 @@ GM_setValue('hello', 'world');`
       matches: ['https://game.granbluefantasy.jp/*'],
       exclude_matches: [...EXCLUDED_USERSCRIPT_AUTH_PATTERNS],
     })
+    expect(EXCLUDED_USERSCRIPT_AUTH_PATTERNS).toEqual(
+      expect.arrayContaining([
+        'https://*.gree.net/*',
+        'https://gree.net/*',
+        'https://*.gree.jp/*',
+        'https://gree.jp/*',
+      ]),
+    )
 
     const bgText = fs.readFileSync(path.join(stagedDir, 'background.js'), 'utf8')
     expect(bgText).toContain('BLOCKED_HOST_RE')

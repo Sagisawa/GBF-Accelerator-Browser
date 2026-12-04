@@ -113,6 +113,14 @@ const leftGutterPx = computed(() => {
   return Math.max(0, Math.floor((mainSlotWidth.value - clipW) / 2))
 })
 
+const minMainSlotWidth = computed(() => {
+  const holeW = store.layout.gameHoleWidth
+  if (typeof holeW === 'number' && holeW > 0) {
+    return Math.min(320, Math.round(holeW))
+  }
+  return 320
+})
+
 const centerHoleStyle = computed<Record<string, string>>(() => {
   const holeW = store.layout.gameHoleWidth
   if (typeof holeW !== 'number' || holeW <= 0) {
@@ -210,7 +218,7 @@ onBeforeUnmount(() => {
       <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->
       <main
         ref="mainSlotRef"
-        class="relative flex-1 h-full flex min-w-[320px]"
+        class="relative flex-1 h-full flex min-w-0"
         :class="
           isMacOverlay && !isCenterCovered
             ? 'bg-transparent'
@@ -322,7 +330,7 @@ onBeforeUnmount(() => {
         class="relative shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
         :style="{
           width: `${effectiveRightWidth}px`,
-          maxWidth: 'calc(100vw - 320px)',
+          maxWidth: `calc(100vw - ${minMainSlotWidth}px)`,
         }"
       >
         <div

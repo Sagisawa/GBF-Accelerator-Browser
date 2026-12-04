@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildCleanChromeUserAgent,
+  buildMobileChromeUserAgent,
   isAllowedPopupUrl,
   isGBFAkamaiHost,
   isGBFGameApiHost,
@@ -76,11 +77,28 @@ describe('gbfDomains (aligned with Go proxy.go)', () => {
     )
   })
 
-  it('validates trusted auth origins for storage-access permissions', () => {
+  it('builds an idempotent mobile Chrome UA preserving the embedded Chromium version', () => {
+    const rawElectron =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.109 Electron/45.5.0 Safari/537.36'
+    const expected =
+      'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.109 Mobile Safari/537.36'
+    expect(buildMobileChromeUserAgent(rawElectron)).toBe(expected)
+    expect(buildMobileChromeUserAgent(expected)).toBe(expected)
+  })
+
+  it('validates trusted auth origins for storage-access permissions and keeps GREE non-MITM', () => {
     expect(isTrustedAuthOrigin('https://game.granbluefantasy.jp')).toBe(true)
     expect(isTrustedAuthOrigin('https://connect.mobage.jp/connect/1.0/jssdk/session_iframe')).toBe(true)
     expect(isTrustedAuthOrigin('https://gbf.game.mbga.jp')).toBe(true)
     expect(isTrustedAuthOrigin('https://login.yahoo.co.jp')).toBe(true)
+    expect(isTrustedAuthOrigin('https://link.gree.net/apiframe')).toBe(true)
+    expect(isTrustedAuthOrigin('https://api.gree.net/v3/clients/1.public')).toBe(true)
+    expect(isTrustedAuthOrigin('https://id.gree.net/login')).toBe(true)
+    expect(isTrustedAuthOrigin('https://gree.jp')).toBe(true)
+
+    expect(isGBFMitmDomain('link.gree.net')).toBe(false)
+    expect(isGBFMitmDomain('api.gree.net')).toBe(false)
+    expect(isGBFMitmDomain('gree.jp')).toBe(false)
 
     expect(isTrustedAuthOrigin('https://evil.example.com')).toBe(false)
     expect(isTrustedAuthOrigin('javascript:alert(1)')).toBe(false)

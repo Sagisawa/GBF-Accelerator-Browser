@@ -175,6 +175,18 @@ export function buildCleanChromeUserAgent(rawUa: string): string {
     .trim()
 }
 
+/**
+ * Builds a standard Android Mobile Chrome User-Agent preserving the real
+ * embedded Chromium version from `rawUa`. Used exclusively for opt-in
+ * mobile-required game entries (e.g. GREE) on their isolated session partition.
+ */
+export function buildMobileChromeUserAgent(rawUa: string): string {
+  const clean = buildCleanChromeUserAgent(rawUa)
+  const chromeMatch = /Chrome\/([0-9.]+)/i.exec(clean)
+  const chromeVersion = chromeMatch?.[1] ?? process.versions.chrome ?? '130.0.0.0'
+  return `Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Mobile Safari/537.36`
+}
+
 export function isTrustedAuthOrigin(originOrUrl: string): boolean {
   try {
     const parsed = new URL(originOrUrl)
@@ -187,6 +199,8 @@ export function isTrustedAuthOrigin(originOrUrl: string): boolean {
       isDomainOrSubdomain(h, 'granbluefantasy.com') ||
       isDomainOrSubdomain(h, 'mobage.jp') ||
       isDomainOrSubdomain(h, 'mbga.jp') ||
+      isDomainOrSubdomain(h, 'gree.net') ||
+      isDomainOrSubdomain(h, 'gree.jp') ||
       isDomainOrSubdomain(h, 'dmm.com') ||
       isDomainOrSubdomain(h, 'dmm.co.jp') ||
       isDomainOrSubdomain(h, 'yahoo.co.jp')
