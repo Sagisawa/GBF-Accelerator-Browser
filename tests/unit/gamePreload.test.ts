@@ -157,7 +157,7 @@ describe('gamePreload', () => {
     }
 
     const mockWindow = {
-      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '#mypage' },
       scrollX: 0,
       requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
         rafQueue.push(cb)
@@ -453,7 +453,7 @@ describe('gamePreload', () => {
     }
 
     const mockWindow = {
-      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '#mypage' },
       scrollX: 0,
       requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
         rafQueue.push(cb)
@@ -561,7 +561,7 @@ describe('gamePreload', () => {
     }
 
     const mockWindow = {
-      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:' },
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '#mypage' },
       scrollX: 0,
       requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
         rafQueue.push(cb)
@@ -643,5 +643,83 @@ describe('gamePreload', () => {
       cb({} as Event)
     }
     expect(timeouts.map((t) => t.delay)).toEqual([80, 300])
+  })
+
+  it('forwards trusted middle and side mousedown buttons with modifier flags via bookmark:mouseInput', async () => {
+    const sentMessages: Array<{ channel: string; payload: unknown }> = []
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: (channel: string, payload: unknown) => {
+          sentMessages.push({ channel, payload })
+        },
+      },
+    }))
+
+    const winListeners = new Map<string, EventListener[]>()
+    const mockDocument = {
+      hidden: false,
+      head: null,
+      body: null,
+      documentElement: null,
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '#mypage' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn(() => 1),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+    sentMessages.length = 0
+
+    const mousedownHandlers = winListeners.get('mousedown') ?? []
+    expect(mousedownHandlers.length).toBeGreaterThan(0)
+
+    const fireMouseDown = (event: Partial<MouseEvent>) => {
+      for (const handler of mousedownHandlers) {
+        handler(event as MouseEvent)
+      }
+    }
+
+    // Untrusted and primary left click are ignored
+    fireMouseDown({ isTrusted: false, button: 1, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })
+    fireMouseDown({ isTrusted: true, button: 0, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })
+    expect(sentMessages.filter((m) => m.channel === 'bookmark:mouseInput')).toEqual([])
+
+    // Trusted middle (1), lower side (3), and upper side (4) forward exact modifier flags
+    fireMouseDown({ isTrusted: true, button: 1, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })
+    fireMouseDown({ isTrusted: true, button: 3, ctrlKey: false, altKey: true, shiftKey: false, metaKey: false })
+    fireMouseDown({ isTrusted: true, button: 4, ctrlKey: false, altKey: false, shiftKey: true, metaKey: true })
+
+    expect(sentMessages.filter((m) => m.channel === 'bookmark:mouseInput')).toEqual([
+      {
+        channel: 'bookmark:mouseInput',
+        payload: { button: 1, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false },
+      },
+      {
+        channel: 'bookmark:mouseInput',
+        payload: { button: 3, ctrlKey: false, altKey: true, shiftKey: false, metaKey: false },
+      },
+      {
+        channel: 'bookmark:mouseInput',
+        payload: { button: 4, ctrlKey: false, altKey: false, shiftKey: true, metaKey: true },
+      },
+    ])
   })
 })

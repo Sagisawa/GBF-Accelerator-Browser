@@ -507,7 +507,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     'mousedown',
     (event: MouseEvent) => {
       if (!event.isTrusted) return
-      if (event.button === 3 || event.button === 4) {
+      if (event.button === 1 || event.button === 3 || event.button === 4) {
         ipcRenderer.send('bookmark:mouseInput', {
           button: event.button,
           ctrlKey: event.ctrlKey,

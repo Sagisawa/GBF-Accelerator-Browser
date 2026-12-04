@@ -35,6 +35,12 @@ import { MacViewClipper } from '../macClipHelper'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
+import {
+  canNavigateHistoryBack,
+  canNavigateHistoryForward,
+  navigateHistoryBack,
+  navigateHistoryForward,
+} from './historyNavigation'
 
 export interface GameViewCallbacks {
   getMainWindow(): BaseWindow | null
@@ -714,15 +720,15 @@ export class GameViewController {
 
   goBack(): void {
     const wc = this.getAliveGameWebContents()
-    if (wc?.navigationHistory.canGoBack()) {
-      wc.navigationHistory.goBack()
+    if (wc) {
+      navigateHistoryBack(wc)
     }
   }
 
   goForward(): void {
     const wc = this.getAliveGameWebContents()
-    if (wc?.navigationHistory.canGoForward()) {
-      wc.navigationHistory.goForward()
+    if (wc) {
+      navigateHistoryForward(wc)
     }
   }
 
@@ -966,13 +972,13 @@ export class GameViewController {
         template.push(
           {
             label: this.t('menus.gameMenu.back'),
-            enabled: wc.navigationHistory.canGoBack(),
+            enabled: canNavigateHistoryBack(wc),
             click: () => this.goBack(),
           },
           {
             label: this.t('menus.gameMenu.forward'),
-            enabled: wc.navigationHistory.canGoForward(),
-            click: () => wc.navigationHistory.goForward(),
+            enabled: canNavigateHistoryForward(wc),
+            click: () => this.goForward(),
           },
           { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
           { type: 'separator' },

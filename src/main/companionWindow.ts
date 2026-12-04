@@ -47,6 +47,12 @@ import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
+import {
+  canNavigateHistoryBack,
+  canNavigateHistoryForward,
+  navigateHistoryBack,
+  navigateHistoryForward,
+} from './window/historyNavigation'
 import type { WindowDockManager } from './windowDockManager'
 
 const DEFAULT_COMPANION_HASH = '#quest/assist'
@@ -658,16 +664,12 @@ export class CompanionWindowManager {
 
   private goBackEntry(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
-    if (!wc.isDestroyed() && wc.navigationHistory.canGoBack()) {
-      wc.navigationHistory.goBack()
-    }
+    navigateHistoryBack(wc)
   }
 
   private goForwardEntry(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
-    if (!wc.isDestroyed() && wc.navigationHistory.canGoForward()) {
-      wc.navigationHistory.goForward()
-    }
+    navigateHistoryForward(wc)
   }
 
   private reloadEntry(entry: CompanionWindowEntry): void {
@@ -910,12 +912,12 @@ export class CompanionWindowManager {
         template.push(
           {
             label: this.t('menus.companionWindow.back'),
-            enabled: wc.navigationHistory.canGoBack(),
+            enabled: canNavigateHistoryBack(wc),
             click: () => this.goBackEntry(entry),
           },
           {
             label: this.t('menus.companionWindow.forward'),
-            enabled: wc.navigationHistory.canGoForward(),
+            enabled: canNavigateHistoryForward(wc),
             click: () => this.goForwardEntry(entry),
           },
           { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },

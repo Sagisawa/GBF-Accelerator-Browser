@@ -47,6 +47,33 @@ export interface BookmarkActionHandlers {
   onStateChanged?: (state: BookmarkState) => void
 }
 
+type SuppressedMouseButtonKey = 'middle' | 'back' | 'forward'
+type MouseBaseKey = '鼠标中键' | '鼠标侧键1' | '鼠标侧键2'
+
+const MOUSE_UP_SUPPRESS_TTL_MS = 10_000
+
+function mapBeforeMouseButton(
+  button: string | undefined,
+): { mouseButtonKey: SuppressedMouseButtonKey; buttonCode: 1 | 3 | 4; baseKey: MouseBaseKey } | null {
+  switch (button) {
+    case 'middle':
+      return { mouseButtonKey: 'middle', buttonCode: 1, baseKey: '鼠标中键' }
+    case 'back':
+      return { mouseButtonKey: 'back', buttonCode: 3, baseKey: '鼠标侧键1' }
+    case 'forward':
+      return { mouseButtonKey: 'forward', buttonCode: 4, baseKey: '鼠标侧键2' }
+    default:
+      return null
+  }
+}
+
+function mapKeyTextToMouseButtonKey(keyText: string): SuppressedMouseButtonKey | null {
+  if (keyText === '鼠标中键' || keyText.endsWith('+鼠标中键')) return 'middle'
+  if (keyText === '鼠标侧键1' || keyText.endsWith('+鼠标侧键1')) return 'back'
+  if (keyText === '鼠标侧键2' || keyText.endsWith('+鼠标侧键2')) return 'forward'
+  return null
+}
+
 interface RuntimeBookmarkContext {
   runtimeId: string
   overlay: BookmarkOverlay
@@ -55,6 +82,7 @@ interface RuntimeBookmarkContext {
   gameInputFocused: boolean
   backForwardTimer: NodeJS.Timeout | null
   lastMouseTrigger: { keyText: string; at: number } | null
+  suppressedMouseButtons: Map<SuppressedMouseButtonKey, number>
 }
 
 export class BookmarkManager {
@@ -105,6 +133,7 @@ export class BookmarkManager {
       gameInputFocused: false,
       backForwardTimer: null,
       lastMouseTrigger: null,
+      suppressedMouseButtons: new Map(),
     })
     this.syncOverlay(runtimeId)
   }
@@ -116,6 +145,7 @@ export class BookmarkManager {
       clearTimeout(ctx.backForwardTimer)
       ctx.backForwardTimer = null
     }
+    ctx.suppressedMouseButtons.clear()
     this.runtimes.delete(runtimeId)
   }
 
@@ -493,8 +523,22 @@ export class BookmarkManager {
     }
 
     ctx.lastMouseTrigger = { keyText: cleaned, at: Date.now() }
+    const mouseButtonKey = mapKeyTextToMouseButtonKey(cleaned)
+    if (mouseButtonKey) {
+      ctx.suppressedMouseButtons.set(mouseButtonKey, ctx.lastMouseTrigger.at)
+    }
     this.activateBookmarkItem(matched, ctx)
     return true
+  }
+
+  private hasModifiedMouseKeymap(baseButtonKey: MouseBaseKey): boolean {
+    if (!this.state.config.keymapEnabled) {
+      return false
+    }
+    const suffix = `+${baseButtonKey}`
+    return this.state.list.some(
+      (item) => Boolean(item.url && item.url !== 'none' && item.keymap.endsWith(suffix)),
+    )
   }
 
   handleBeforeMouseEvent(
@@ -502,19 +546,61 @@ export class BookmarkManager {
     source: 'game' | 'shell',
     runtimeId?: string,
   ): boolean {
-    if (mouse.type !== 'mouseDown' || mouse.button !== 'middle') {
+    // Electron emits 'back' / 'forward' on before-mouse-event (narrowly typed in .d.ts).
+    const mapped = mapBeforeMouseButton(mouse.button as string | undefined)
+    if (!mapped) {
       return false
     }
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) {
+      return false
+    }
+
+    if (mouse.type === 'mouseUp') {
+      const suppressedAt = ctx.suppressedMouseButtons.get(mapped.mouseButtonKey)
+      ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+      return suppressedAt !== undefined && Date.now() - suppressedAt <= MOUSE_UP_SUPPRESS_TTL_MS
+    }
+
+    if (mouse.type !== 'mouseDown') {
+      return false
+    }
+
+    // Electron v45 Converter<blink::WebMouseEvent>::ToV8 does not populate `modifiers` on
+    // `before-mouse-event`. When any modified binding exists for this button, defer mouseDown
+    // to gamePreload.ts so DOM MouseEvent modifier flags dispatch accurately via BOOKMARK_MOUSE_INPUT,
+    // while handleMouseKeymap arms suppressedMouseButtons so the matching mouseUp is still blocked.
+    if (
+      source === 'game' &&
+      mouse.modifiers === undefined &&
+      !(this.state.config.hoverBindEnabled && ctx.hoveredBookmarkIndex !== null) &&
+      this.hasModifiedMouseKeymap(mapped.baseKey)
+    ) {
+      ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+      return false
+    }
+
     const mods = mouse.modifiers ?? []
     const keyText = describeMouseButton({
-      button: 1,
+      button: mapped.buttonCode,
       ctrlKey: mods.includes('control') || mods.includes('ctrl'),
       altKey: mods.includes('alt'),
       shiftKey: mods.includes('shift'),
       metaKey: mods.includes('meta') || mods.includes('command') || mods.includes('cmd'),
     })
-    if (!keyText) return false
-    return this.handleMouseKeymap(keyText, source, runtimeId)
+    if (!keyText) {
+      ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+      return false
+    }
+
+    const handled = this.handleMouseKeymap(keyText, source, runtimeId)
+    if (handled) {
+      ctx.suppressedMouseButtons.set(mapped.mouseButtonKey, Date.now())
+      return true
+    }
+
+    ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+    return false
   }
 
   handleAppCommand(baseButtonKey: '鼠标侧键1' | '鼠标侧键2', runtimeId?: string): boolean {
@@ -627,6 +713,7 @@ export class BookmarkManager {
         ctx.backForwardTimer = null
       }
       ctx.hoveredBookmarkIndex = null
+      ctx.suppressedMouseButtons.clear()
     }
     this.runtimes.clear()
     this.writer.dispose()

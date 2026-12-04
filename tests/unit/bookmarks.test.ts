@@ -708,4 +708,197 @@ describe('bookmarks', () => {
 
     manager.dispose()
   })
+
+  it('intercepts bound mouse side buttons on both mouseDown and matching mouseUp while letting unbound buttons pass through', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-side-suppress-'))
+    tempDirs.push(userDataDir)
+
+    const navigated: string[] = []
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    const settingsIdx = manager.getState().list.findIndex((item) => item.url === '#setting/battle')
+    const raidIdIdx = manager.getState().list.findIndex((item) => item.url === '#quest/assist_entry_id/0')
+    expect(settingsIdx).toBeGreaterThanOrEqual(0)
+    expect(raidIdIdx).toBeGreaterThanOrEqual(0)
+
+    // Unbound side buttons pass through on both mouseDown and mouseUp
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+
+    // Bind 鼠标侧键1 -> #setting/battle and 鼠标侧键2 -> #quest/assist_entry_id/0
+    expect(manager.bindHoveredKeymap('鼠标侧键1', settingsIdx)).toBe(true)
+    expect(manager.bindHoveredKeymap('鼠标侧键2', raidIdIdx)).toBe(true)
+
+    // Lower side button ('back'): mouseDown triggers once & returns true; matching mouseUp returns true to block native Back
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#setting/battle'])
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+    // Subsequent stray mouseUp is not suppressed
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+
+    // Upper side button ('forward'): mouseDown & matching mouseUp both return true
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'forward' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual([
+      'https://game.granbluefantasy.jp/#setting/battle',
+      'https://game.granbluefantasy.jp/#quest/assist_entry_id/0',
+    ])
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'forward' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+
+    // Modifier binding: Ctrl+鼠标侧键1 still suppresses mouseUp even if Ctrl is released before mouseUp
+    expect(manager.bindHoveredKeymap('Ctrl+鼠标侧键1', settingsIdx)).toBe(true)
+    // Bare 'back' is now unbound and passes through
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    // Ctrl+back triggers and suppresses mouseUp without modifiers
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, modifiers: ['control'], x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, modifiers: [], x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+
+    // Fallback IPC path (handleMouseKeymap) also arms mouseUp suppression for that button
+    expect(manager.bindHoveredKeymap('鼠标侧键1', settingsIdx)).toBe(true)
+    expect(manager.handleMouseKeymap('鼠标侧键1', 'game')).toBe(true)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+
+    // Unbinding side button clears suppression before the next click
+    manager.setList(assignBookmarkKeymap(manager.getState().list, settingsIdx, ''))
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+
+    // Realistic Electron v45 coexistence: mouse.modifiers is undefined on before-mouse-event.
+    // When both bare 鼠标侧键1 and Ctrl+鼠标侧键1 are bound, before-mouse-event defers mouseDown
+    // so gamePreload IPC dispatches the accurate modified or bare bookmark, and mouseUp still suppresses.
+    const homeIdx = manager.getState().list.findIndex((item) => item.url === '#mypage')
+    const coopIdx = manager.getState().list.findIndex((item) => item.url === '#coopraid/offer/null/0/1')
+    const trialIdx = manager.getState().list.findIndex((item) => item.url === '#trial_battle')
+    expect(homeIdx).toBeGreaterThanOrEqual(0)
+    expect(coopIdx).toBeGreaterThanOrEqual(0)
+    expect(trialIdx).toBeGreaterThanOrEqual(0)
+
+    expect(manager.bindHoveredKeymap('鼠标侧键1', homeIdx)).toBe(true)
+    expect(manager.bindHoveredKeymap('Ctrl+鼠标侧键1', settingsIdx)).toBe(true)
+    navigated.length = 0
+
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    expect(navigated).toEqual([])
+    expect(manager.handleMouseKeymap('Ctrl+鼠标侧键1', 'game')).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#setting/battle'])
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+
+    // Same coexistence for middle button: 鼠标中键 + Ctrl+鼠标中键
+    expect(manager.bindHoveredKeymap('鼠标中键', coopIdx)).toBe(true)
+    expect(manager.bindHoveredKeymap('Ctrl+鼠标中键', trialIdx)).toBe(true)
+    navigated.length = 0
+
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'middle', x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(false)
+    expect(navigated).toEqual([])
+    expect(manager.handleMouseKeymap('Ctrl+鼠标中键', 'game')).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#trial_battle'])
+    expect(
+      manager.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'middle', x: 10, y: 10 },
+        'game',
+      ),
+    ).toBe(true)
+
+    manager.dispose()
+  })
 })
