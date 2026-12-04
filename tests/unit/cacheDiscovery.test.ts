@@ -107,6 +107,27 @@ describe('cacheDiscovery', () => {
     expect(result.cacheSource).toBe('heuristic-scan')
   })
 
+  it('scans Program Files ACGPower heuristic drive paths on Windows', () => {
+    const root = makeTempDir('gbf-scan-pf-')
+    const userDataDir = path.join(root, 'userdata')
+    const fakeDrive = path.join(root, 'driveD')
+    const assetsDir = path.join(fakeDrive, 'Program Files', 'ACGPower', 'cache', 'gbf', 'https', 'assets')
+    fs.mkdirSync(assetsDir, { recursive: true })
+
+    const result = discoverEngineBootstrapConfig({
+      userDataDir,
+      platform: 'win32',
+      env: {},
+      drives: [fakeDrive],
+      devBinaryPaths: [],
+    })
+
+    expect(result.cacheDir.toLowerCase()).toBe(
+      path.join(fakeDrive, 'Program Files', 'ACGPower', 'cache', 'gbf', 'https').toLowerCase(),
+    )
+    expect(result.cacheSource).toBe('heuristic-scan')
+  })
+
   it('falls back to userData cache directory when no existing cache is found', () => {
     const root = makeTempDir('gbf-fallback-')
     const userDataDir = path.join(root, 'userdata')

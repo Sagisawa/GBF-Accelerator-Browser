@@ -310,6 +310,10 @@ function buildDriveSubdirCandidates(drive: string): string[] {
   return [
     path.join(root, 'acgpower', 'cache', 'gbf', 'https'),
     path.join(root, 'ACGPower', 'cache', 'gbf', 'https'),
+    path.join(root, 'Program Files', 'acgpower', 'cache', 'gbf', 'https'),
+    path.join(root, 'Program Files', 'ACGPower', 'cache', 'gbf', 'https'),
+    path.join(root, 'Program Files (x86)', 'acgpower', 'cache', 'gbf', 'https'),
+    path.join(root, 'Program Files (x86)', 'ACGPower', 'cache', 'gbf', 'https'),
     path.join(root, 'GBF-Accelerator', 'cache', 'gbf', 'https'),
   ]
 }
