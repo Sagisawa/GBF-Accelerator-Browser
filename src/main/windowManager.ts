@@ -75,6 +75,7 @@ const SPLITTER_WIDTH = 0
 const MIN_RIGHT_WIDTH = TOOL_PANEL_MIN_WIDTH
 const MAX_RIGHT_WIDTH = TOOL_PANEL_MAX_WIDTH
 const MIN_CENTER_WIDTH = 320
+const MIN_PERSISTED_WINDOW_SIZE = 200
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 
 function getWindowBgForTheme(theme: AppTheme): string {
@@ -148,7 +149,9 @@ function sanitizePersistedWindowBounds(raw: unknown): PersistedWindowBounds | un
   ) {
     return undefined
   }
-  if (obj.width < 200 || obj.height < 200) return undefined
+  if (obj.width < MIN_PERSISTED_WINDOW_SIZE || obj.height < MIN_PERSISTED_WINDOW_SIZE) {
+    return undefined
+  }
   return {
     x: Math.round(obj.x),
     y: Math.round(obj.y),
@@ -1298,12 +1301,19 @@ export class WindowManager {
       ? Math.min(primaryWorkAreaWidth, Math.max(LOGIN_FALLBACK_CENTER_WIDTH, estimatedWidth))
       : estimatedWidth
 
+    const minStartupWidth = Math.max(
+      MIN_PERSISTED_WINDOW_SIZE,
+      Math.min(
+        MIN_CENTER_WIDTH,
+        Math.round(MIN_CENTER_WIDTH * this.gameViewCtrl.getGameZoomFactor()),
+      ),
+    )
     const savedBounds = this.boundsCtrl.getPersistedWindowBounds()
     const restoredBounds = savedBounds
       ? clampWindowBoundsToWorkArea(
           savedBounds,
           screen.getDisplayMatching(savedBounds).workArea,
-          { width: 420, height: 640 },
+          { width: minStartupWidth, height: 640 },
         )
       : null
 
@@ -1325,7 +1335,7 @@ export class WindowManager {
             height: defaultHeight,
             useContentSize: true,
           }),
-      minWidth: 420,
+      minWidth: minStartupWidth,
       minHeight: 640,
       ...(iconPath ? { icon: iconPath } : {}),
       backgroundColor: getWindowBgForTheme(this.theme),

@@ -2658,3 +2658,100 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
     },
   )
 })
+
+describe('WindowManager persisted startup width restoration', () => {
+  it('restores a persisted 320px window without clamping to 420px or flashing side gutters on cold load', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('restore-320-no-gutter-')
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'layout.json'),
+        JSON.stringify({
+          rightWidth: 400,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          detachedPanelMigrated: true,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+          gameZoomFactor: 1,
+          windowBounds: { x: 200, y: 120, width: 320, height: 843, isMaximized: false },
+        }),
+      )
+
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        ctorOpts: { minWidth?: number }
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      }
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+      }
+      const clipView = (
+        wm as unknown as {
+          gameViewCtrl: {
+            getGameClipView: () => { getBounds: () => { x: number; width: number } } | null
+          }
+        }
+      ).gameViewCtrl.getGameClipView()
+
+      expect(win.bounds.width).toBe(320)
+      expect(win.ctorOpts.minWidth).toBe(320)
+
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/', false, true)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 320,
+        hasSubmenu: true,
+        submenuOpen: false,
+        submenuWidthPx: 64,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      expect(clipView?.getBounds()).toMatchObject({ x: 0, width: 320 })
+      expect(win.bounds.width).toBe(320)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      gameWc.emit('did-finish-load')
+      vi.advanceTimersByTime(1100)
+      expect(win.bounds.width).toBe(320)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      wm.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restores sub-320px persisted width when gameZoomFactor is below 1 without clamping up', () => {
+    const dir = makeTempDir('restore-zoomed-out-')
+    fs.writeFileSync(
+      path.join(dir, 'layout.json'),
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: false,
+        detachedPanelMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        gameZoomFactor: 0.8,
+        windowBounds: { x: 200, y: 120, width: 256, height: 800, isMaximized: false },
+      }),
+    )
+
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow } = wm.createWindows()
+    const win = mainWindow as unknown as {
+      bounds: { width: number }
+      ctorOpts: { minWidth?: number }
+    }
+    expect(win.bounds.width).toBe(256)
+    expect(win.ctorOpts.minWidth).toBe(256)
+    wm.dispose()
+  })
+})
