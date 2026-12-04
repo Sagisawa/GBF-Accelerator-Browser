@@ -323,10 +323,20 @@ function getCandidateMetrics(url: string): {
 
             <div
               v-if="getCandidateMetrics(cand.url)?.ok"
-              class="flex items-center gap-2.5 text-[10.5px] font-mono tnum text-label-tertiary"
+              class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-mono tnum text-label-tertiary"
             >
               <span v-if="getCandidateMetrics(cand.url)!.warmMs !== null">
                 {{ t('accelerator.warmLabel') }} {{ getCandidateMetrics(cand.url)!.warmMs }} ms
+              </span>
+              <span
+                v-if="
+                  getCandidateMetrics(cand.url)!.warmMs !== null &&
+                  getCandidateMetrics(cand.url)!.coldMs !== null
+                "
+                aria-hidden="true"
+                class="opacity-50"
+              >
+                ·
               </span>
               <span v-if="getCandidateMetrics(cand.url)!.coldMs !== null">
                 {{ t('accelerator.coldLabel') }} {{ getCandidateMetrics(cand.url)!.coldMs }} ms

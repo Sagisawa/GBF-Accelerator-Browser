@@ -369,8 +369,8 @@ describe('ProxyStrategyCard.vue', () => {
     const clashCard = wrapper.find('button[title="http://127.0.0.1:7897"]')
     const shimakazeCard = wrapper.find('button[title="http://127.0.0.1:8099"]')
     expect(clashCard.text()).toContain('120 ms')
-    expect(clashCard.text()).toContain('热 120 ms')
-    expect(clashCard.text()).toContain('冷 190 ms')
+    expect(clashCard.text()).toContain('复用连接 120 ms')
+    expect(clashCard.text()).toContain('首次连接 190 ms')
     expect(shimakazeCard.text()).toContain('测速中...')
 
     resolvers.get('http://127.0.0.1:8099')!({ ok: true, cold_ms: 310, warm_mid_ms: 205 })
@@ -379,8 +379,8 @@ describe('ProxyStrategyCard.vue', () => {
     expect(clashCard.text()).toContain('最快')
     expect(shimakazeCard.text()).toContain('205 ms')
     expect(shimakazeCard.text()).toContain('+85 ms')
-    expect(shimakazeCard.text()).toContain('热 205 ms')
-    expect(shimakazeCard.text()).toContain('冷 310 ms')
+    expect(shimakazeCard.text()).toContain('复用连接 205 ms')
+    expect(shimakazeCard.text()).toContain('首次连接 310 ms')
 
     wrapper.unmount()
   })
