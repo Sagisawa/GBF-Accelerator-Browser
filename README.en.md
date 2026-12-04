@@ -4,7 +4,7 @@
   <a href="README.md">简体中文</a> | <b>English</b> | <a href="README.ja.md">日本語</a>
 </p>
 
-A clean-room desktop browser shell for **Granblue Fantasy** built with **Electron 45.5.0 (Chromium 156) + Vue 3.5**, tightly integrated with the Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** local static asset cache / transparent proxy engine and a non-destructive MV3 host for the unpacked Tarou extension.
+A clean-room desktop browser shell for **Granblue Fantasy** built with **Electron 45.5.0 (Chromium 156) + Vue 3.5**, tightly integrated with the Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** local static asset cache / transparent proxy engine and a non-destructive MV3 host for the unpacked Tarou extension (plus opt-in experimental hosts for custom unpacked MV3 extensions and local `.user.js` userscripts, disabled by default).
 
 [![Release](https://img.shields.io/github/v/release/Sagisawa/GBF-Accelerator-Browser?color=blue&logo=github)](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)
 [![Electron](https://img.shields.io/badge/Electron-45.5.0%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
@@ -13,11 +13,11 @@ A clean-room desktop browser shell for **Granblue Fantasy** built with **Electro
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)
 [![Sponsor](https://img.shields.io/badge/Sponsor-☕-ea4aaa.svg)](#sponsor--support)
 
-Scope boundary: **The `main` branch hosts exclusively the browser shell, Go accelerator integration, Tarou MV3 host, native viewport clipping, and productivity tools.** It never alters game logic, never injects scripts/styles into the game world, and provides zero gameplay automation.
+Scope boundary: **The `main` branch hosts exclusively the browser shell, Go accelerator integration, MV3 extension host, native viewport clipping, and productivity tools.** It never alters game client logic, injects zero scripts/styles into the game main world by default, and provides zero gameplay automation.
 
 > 📥 **Download Ready-to-Use Releases**: Visit [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases):
-> - **Windows (`x64`)**: Available as both **NSIS Installer (`Setup.exe`)** and **Portable (`.zip`)**, bundled with the Go accelerator binary.
-> - **macOS (`Universal 2`)**: Available as **`.dmg`** (native support for both Apple Silicon and Intel Macs).
+> - **Windows (`x64`)**: Available as both **NSIS Installer (`Setup.exe`)** and **Portable (`.zip`)**, bundled with the Go accelerator binary and supporting user-confirmed in-app updates.
+> - **macOS (`Universal 2`)**: Available as **`.dmg`** (native support for both Apple Silicon and Intel Macs, with in-app streamed download and SHA-256 verification).
 
 ---
 
@@ -47,21 +47,21 @@ Scope boundary: **The `main` branch hosts exclusively the browser shell, Go acce
 
 ## Architecture & Security Boundaries
 
-The browser enforces **strict physical separation between the host shell (Main / Vue UI) and the game sandbox (`WebContentsView`)**, ensuring acceleration routing, extension bridging, and overlay widgets execute strictly at the host or separate overlay-window layer without mutating the game page.
+The browser enforces **strict physical separation between the host shell (Main / Vue UI) and the game sandbox (`WebContentsView`)**, ensuring acceleration routing, extension bridging, dual-mode tool panels, and overlay widgets execute strictly at the host or separate window layer without mutating the game page by default.
 
 ### Core Data Flow Diagram
 
 ```mermaid
 flowchart TD
     User["Real Hardware Input (Mouse / Keyboard)"]
-    Shell["Vue 3.5 Shell UI (shellPreload · sandbox)"]
+    Shell["Vue 3.5 Shell UI (shellPreload · sandbox)<br/>Main Window + Detached/Inline Tool Panel"]
     Main["Electron Main Process<br/>(EngineManager / WindowManager / ProfileManager)"]
     GameView["Game WebContentsView<br/>(persist:gbf-game* · gamePreload · sandbox)"]
-    TarouPanel["Tarou SidePanel / WindowPanel<br/>(Isolated Extension View)"]
-    Overlays["Transparent Click-Through Overlays<br/>(Bookmarks / Floating Ball / Gestures / Toast)"]
+    ExtPanel["Tarou / Custom Extension Views<br/>(SidePanel / WindowPanel / Popup)"]
+    Overlays["Transparent Overlays & Auxiliary Windows<br/>(Bookmarks / Floating Ball / Gestures / Toast / Notifications / Updater / Diagnostics)"]
 
     subgraph Bridge ["Authenticated Local Bridge (127.0.0.1:0 · 24B Random Token)"]
-        ExtHost["TarouExtensionHost + ExtensionHostBridge<br/>(Junction / Symlink Read-Only Mount for assets/)"]
+        ExtHost["ExtensionRegistry + ExtensionHostBridge<br/>TarouHost · CustomExtensionHost (opt-in) · UserscriptHost (opt-in)"]
     end
 
     subgraph GoSidecar ["Go Accelerator Sidecar (GBF-Accelerator)"]
@@ -76,7 +76,7 @@ flowchart TD
     GameView -->|"HTTP/HTTPS + Pinned Local CA (MITM Domains)<br/>ws.game.* Defers to System Trust (-3)"| DataPlane
     Main -->|"attached Reuse / spawned (-nogui -watch-stdin)"| CtrlPlane
     Main <-->|"Authenticated WS"| ExtHost
-    ExtHost <-->|"chrome.* API Shims"| TarouPanel
+    ExtHost <-->|"chrome.* API Shims & Host Gate"| ExtPanel
 ```
 
 <details>
@@ -85,32 +85,39 @@ flowchart TD
 ```text
 ======================================================================
 1. Host Shell & Compositor Layer
-   ├─ Windows: BrowserWindow (titleBarOverlay) + parent View (gameClipView) offset clipping
-   ├─ macOS:   BaseWindow (hidden + trafficLightPosition) + transparent-hole shellView
-   │           + native/mac_clip.mm (AppKit/QuartzCore layer masks & hitTest hole passthrough)
-   └─ Overlays: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TarouNotificationOverlay
-                (Non-focusable transparent BrowserWindow; Win forward: true / macOS NSTrackingArea)
+   ├─ Windows: BrowserWindow (titleBarStyle: hidden + custom toolbar caption buttons, hidden cleanly in immersive mode)
+   │           + parent View (gameClipView) offset clipping
+   ├─ macOS:   BaseWindow (hidden + trafficLightPosition; traffic lights hidden in immersive mode)
+   │           + transparent-hole shellView + native/mac_clip.mm (CALayer masks & hitTest hole passthrough)
+   ├─ Dual-Mode Tool Panel: detached (dockable ToolPanelWindow) / inline (right-hand pane with splitter)
+   │                        Shares ToolPanelWorkspace.vue & tarouSidePanelView.ts with zero game-width drift
+   └─ Overlays & Aux Windows: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TopToastOverlay
+                              ExtensionNotificationOverlay / TabOverflowMenuWindow / UpdateDialog / Diagnostics
 ======================================================================
 2. Game Sandbox Layer (WebContentsView - Zero Intrusion)
    ├─ contextIsolation: true, nodeIntegration: false, sandbox: true
    ├─ gamePreload.ts: Single-file bundle; NO contextBridge global exposure
    ├─ Startup-only observer for #mobage-game-container & #submenu (immediate disconnect on match/timeout)
-   ├─ Never injects <style>/<script> or modifies style/class; never calls sendInputEvent on gameView
-   └─ Optional opt-in experiment toggle uses insertCSS({ cssOrigin: 'user' }) only when enabled
+   ├─ Never injects <style>/<script> or modifies style/class by default; never calls sendInputEvent on gameView
+   └─ Explicitly authorized boundaries:
+      • Disable expansion animations (off by default) / GREE SP root scrollbar hide: insertCSS({ cssOrigin: 'user' }) only
+      • Click-to-paste Raid IDs (on by default, toggleable): native webContents.paste() only on hardware click in #quest/assist_entry_id
+      • Local userscripts (.user.js) & custom unpacked extensions: off by default; require risk acknowledgement & host gating
 ======================================================================
 3. Session & Certificate Verification Layer
    ├─ Partitioned Sessions: persist:gbf-game (and per-profile persist:gbf-game-<id>)
    ├─ Direct Proxy: fixed_servers -> 127.0.0.1:<proxyPort>, bypass: 127.0.0.1;localhost;<local>
    ├─ Local CA Pinning: Cross-checks SHA-256 of :8125/api/cert/status and :8124/ca.crt
    │                    Validates only isGBFMitmDomain hosts; non-MITM & ws.game.* return -3
-   ├─ User-Agent: Strips only Electron/... suffix while keeping authentic Chromium major/minor version
-   └─ Mobage Auth: Strips USE_CHIPS and ; Partitioned only for https://*.mobage.jp/*
+   ├─ User-Agent: Desktop mode strips only Electron/... while keeping authentic Chromium version;
+   │              Opt-in GREE mobile partitions apply standard Android Mobile Chrome UA with real Chromium version
+   └─ Auth Compat: Strips USE_CHIPS / ; Partitioned only on https://*.mobage.jp/* (even without Go engine) & disables FedCM
 ======================================================================
-4. Go Sidecar & Tarou MV3 Host Layer
-   ├─ EngineManager: Attaches to :8125 if running; else spawns -nogui -watch-stdin sidecar
+4. Go Sidecar & MV3 Extension Host Layer
+   ├─ EngineManager: Shows shell immediately, probes :8125 asynchronously; attaches if running or spawns -nogui -watch-stdin
    │                 Enforces clean_zombies=false, auto_system_proxy=false, auto_start=false
-   └─ TarouHost: 127.0.0.1:0 + 24B random token; stages assets/ via junction/symlink
-                 Calls cleanStagedDirectorySafely() to unlink before cleanup; never edits sourceDir
+   └─ ExtensionHost: 127.0.0.1:0 + 24B random token; ExtensionRegistry isolates Tarou and custom extensions
+                     Calls cleanStagedDirectorySafely() to unlink junctions/symlinks before cleanup; never edits sourceDir
 ======================================================================
 ```
 </details>
@@ -119,11 +126,13 @@ flowchart TD
 
 | Boundary | Enforcement Details |
 | :--- | :--- |
-| **Clean Main World** | No `<style>` or `<script>` injection, no DOM/attribute mutation, and no exposed globals inside the game page. Official `/ob/r` heartbeats, `/rest/error/js`, and Datadog RUM pass through untouched. Only the opt-in "Disable expansion animations" switch (off by default) applies `insertCSS(..., { cssOrigin: 'user' })`. |
-| **Zero Automation** | Never calls `sendInputEvent`, CDP `Input.dispatch*`, or `.click()` macros on `gameView`. All gameplay interactions originate from real user hardware input. |
-| **Viewport Width Invariant** | Hiding the Mobage left bar (`64px`), GBF `#submenu`, and black borders relies exclusively on host compositor clipping. `gameView.width` tracks only the main content width so collapsing sidebars or dragging splitters never triggers GBF `onresize` page reloads. |
+| **Clean Main World by Default** | No `<style>` or `<script>` injection, no DOM/attribute mutation, and no exposed globals inside the game page by default. Official `/ob/r` heartbeats, `/rest/error/js`, and Datadog RUM pass through untouched. Only the opt-in "Disable expansion animations" switch or an explicit `GREE` mobile SP profile applies pure CSS via Chromium `insertCSS(..., { cssOrigin: 'user' })` (never inserting DOM `<style>` nodes). |
+| **Zero Automation & Synthetic Input** | Never calls `sendInputEvent`, CDP `Input.dispatch*`, or `.click()` macros on `gameView`. The built-in click-to-paste Raid ID helper (enabled by default, toggleable in Settings) activates only on real hardware clicks into an empty input on `#quest/assist_entry_id`, validates an 8-character Raid ID in the main process, and executes Chromium's native `webContents.paste()`—never auto-submitting the Join button. |
+| **Viewport Width Invariant** | Hiding the Mobage left bar (`64px`), GBF `#submenu`, and black borders relies exclusively on host compositor clipping. Toggling sidebars, switching `detached`/`inline` panel modes, toggling immersive mode, or dragging splitters never changes `gameView` width (`GREE` mobile mode locks width to `320 * webZoomFactor`), preventing GBF `onresize` reloads. |
+| **Opt-In Experimental Gating** | Both "Local Userscripts (`.user.js`)" and "Custom Unpacked Extensions" are **off by default** and require explicit risk acknowledgement recorded in main-process config (`riskAcknowledgedAt`, failing closed if absent). Userscripts are restricted to GBF game domains excluding auth/payment origins; custom extensions' `chrome.scripting` calls go through host permission gating (`host_permissions` / `activeTab`) and staged-path traversal checks, while Tarou remains audio-only. |
 | **Strict Local CA Pinning** | `ignore-certificate-errors` is never used. Leaf certificates are verified via `X509Certificate` exclusively for GBF / Mobage MITM domains; all other hosts and WebSockets defer to system trust (`-3`), and invalid certs are rejected (`-2`). |
-| **Single-File Preload Rule** | Every `src/preload/*.ts` entrypoint compiles to a standalone bundle with zero shared `chunks/`, guaranteeing compatibility with `sandbox: true`. |
+| **Single-File Preload Rule** | All **10** `src/preload/*.ts` entrypoints are validated at build time by `assertSingleFilePreloadsPlugin` to ensure zero shared `chunks/` or relative `require` calls under `sandbox: true`. |
+| **Atomic Persistence & Quarantine** | All user JSON configs use `atomicFile.ts` (`writeJsonAtomicSync` / `readJsonFileWithQuarantine`). Corrupt files are quarantined to `.corrupt-<timestamp>` before falling back to defaults; if quarantine fails, writes freeze for the session to avoid overwriting user data. |
 | **Anti-Detection Restraint** | Avoids superfluous hooks on `navigator.webdriver`, `plugins`, Canvas/WebGL/Audio fingerprints, TLS ordering, or artificial delays—keeping native Chromium as clean as possible. |
 
 ---
@@ -131,32 +140,34 @@ flowchart TD
 ## Core Feature Matrix
 
 ### ⚡ Dual-Mode Go Engine Integration & Proxy Sync
-- **Seamless Attach or Sidecar Spawn**: Probes `127.0.0.1:8125` on launch. If a standalone `GBF-Accelerator` instance is active, attaches to it (`attached`) without killing it on browser exit; otherwise spawns the bundled sidecar (`spawned`) with `-watch-stdin` lifecycle binding and clean lock release before quitting or updating.
-- **Managed Upstream Proxy (`ManagedProxyManager`)**: Resolves system proxy rules (filtering self-loop ports) and keeps the Go sidecar's upstream proxy setting in sync.
-- **Live Telemetry & Cache Tools**: Displays real-time RAM/disk hit ratios, API P50 latency, connection reuse rate, and bounded SSE logs (`<= 150` entries), plus one-click ACGPower cache discovery, RAM clear, cache health repair, and old-version slimming.
+- **Seamless Attach, Fast First Paint & Sidecar Spawn**: Renders the shell immediately while probing the engine and pre-warming CA verification asynchronously. Attaches cleanly to an existing standalone `GBF-Accelerator` (`:8125`) without killing it on exit, or spawns the bundled sidecar (`-nogui -watch-stdin`) and releases file locks cleanly before quitting or updating.
+- **System Proxy Sync & Local Proxy Benchmarking**: `ManagedProxyManager` resolves system proxy rules (filtering self-loop ports) and keeps the Go sidecar's upstream proxy synchronized. Built-in local proxy candidate cards provide one-click switching and parallel 3-sample latency comparison (distinguishing initial vs. reused connection latency and highlighting the fastest candidate).
+- **Live Telemetry & Cache Management**: Real-time RAM/disk hit ratios, API P50 latency, connection reuse rate, and bounded SSE logs (pushed only to visible active panels, `<= 150` entries); one-click ACGPower cache discovery (with path normalization and localized permission checks), macOS cache migration, RAM clear, progress-tracked cache health repair, and old-version slimming.
 
-### 🧩 Non-Destructive Tarou MV3 Extension Host
-- **Read-Only Source Handling**: Discovers an unpacked `Chrome-Extension-Tarou` directory (or accepts user selection / `TAROU_EXTENSION_DIR`), validates `manifest_version: 3` + `background.js`, and stages an isolated runtime copy linking `assets/` via Windows junction or macOS symlink. `cleanStagedDirectorySafely()` always unlinks `assets/` before removing staged directories.
-- **Authenticated Local MV3 Bridge**: Exposes `chrome.sidePanel`, `chrome.windows`, `chrome.tabs`, `chrome.contextMenus`, `chrome.scripting`, and read-only `chrome.debugger` (`Network.enable` bounded to `16MB/4MB/64KB`) over a `127.0.0.1:0` WebSocket protected by a 24-byte random token.
-- **Flexible Extension Surfaces**: Supports an embedded right-hand SidePanel (deferred mount to avoid conflicts with pop-out mode), standalone dockable `WindowPanel`, independent Tarou notification sound mute, and desktop toast overlays (`TarouNotificationOverlay`).
+### 🧩 Non-Destructive MV3 Extension Host, Custom Extensions & Userscripts
+- **Tarou MV3 Extension Host**: Discovers or accepts an unpacked `Chrome-Extension-Tarou` directory (or `TAROU_EXTENSION_DIR`), validates `manifest_version: 3` + `background.js`, stages an isolated copy linking `assets/` via Windows junction / macOS symlink (falling back to copy if symlinks fail), and unlinks safely via `cleanStagedDirectorySafely()` without touching source files. Supports embedded SidePanel, standalone dockable `WindowPanel`, opt-in toolbar shortcut, independent sound mute, desktop notification overlays (`ExtensionNotificationOverlay`), and opening GBF links from Tarou in a companion window.
+- **Experimental Custom Unpacked Extensions (Off by Default)**: Built on the decoupled `ExtensionRegistry` and `ExtensionHostBridge` to stage and load unpacked MV3 extensions per profile in read-only isolation. Supports `chrome.sidePanel`, `chrome.windows`, `chrome.tabs`, `chrome.contextMenus`, `chrome.webNavigation`, `chrome.offscreen`, `chrome.runtime.onInstalled`, content-sized action popups, toolbar icon menu previews, and host-gated `chrome.scripting` (`executeScript` / `insertCSS` / `removeCSS` / validated dynamic content scripts).
+- **Experimental Local Userscripts (`.user.js`, Off by Default)**: Dynamically packages user-selected local `.user.js` files or user-confirmed HTTPS script URLs into read-only MV3 extensions (no bundled third-party scripts; optional community example quick-fill only), scoped to GBF game origins and excluding auth/payment pages. Supports cached `@require`, `GM_registerMenuCommand` (surfaced in the toolbar menu), `GM_addElement`, `FormData` uploads, an opt-in game-origin clipboard permission toggle (off by default), and a quick-toggle toolbar menu.
 
-### 🖥️ Windows & macOS Native Compositing & Multi-Window
-- **Native macOS Support**:
-  - **Compositor Clipping (`native/mac_clip.mm`)**: Works around Electron macOS `View` non-clipping behavior using `BaseWindow` + transparent-hole `shellView` + universal Objective-C++ `mac_clip.node` (`arm64` + `x86_64`) applying `CALayer` masks and `hitTest` hole passthrough.
-  - **Overlay Cursor Forwarding**: Uses AppKit `NSTrackingArea (NSTrackingActiveAlways)` and local cursor monitoring so focusless transparent overlays retain accurate hover/leave detection.
-  - **Localized Native Menus & UX**: Provides localized `zh` / `ja` / `en` macOS application menus (`Cmd+C/V/X/A/Z/Q/W`), traffic-light titlebar insets (automatically collapsed in fullscreen), Squircle Dock icon, and `Option` modifier labels for the Boss Key.
-- **Multi-Account Profiles & Companion Window (Dual-Box)**:
-  - Isolated per-profile sessions (`persist:gbf-game-*`) with per-account game entry overrides (`Web` / `Steam`) and window/switch launching.
-  - **Companion Window**: Opens additional game windows sharing the active account session, with smart left/right edge snapping and docking (`WindowDockManager`).
+### 🖥️ Windows & macOS Native Compositing, Dual-Mode Panel & Multi-Account
+- **Dual-Mode Tool Panel (`detached` / `inline`)**: Ships with a freely movable, edge-dockable standalone `ToolPanelWindow` by default, with a one-click setting to switch back to an inline right-hand pane with a drag splitter—both sharing `ToolPanelWorkspace` with zero `gameView` width drift.
+- **Immersive Mode & Visual Themes**: Toggle and persist immersive mode via `Cmd/Ctrl+Shift+F` with top-edge hover toolbar reveal; Windows uses custom toolbar caption buttons instead of `titleBarOverlay` so immersive mode never overlaps the game's top-right Menu button, while macOS hides traffic lights automatically. Features radial light/dark theme transitions and synchronized nightcap app/Dock/taskbar icons.
+- **Web / Steam / GREE Entries & Multi-Account Isolation**: Choose **Web (Mobage/DMM)**, **Steam**, or **GREE Mobile SP** globally or per account (`GREE` runs in an isolated partition with a mobile UA and locked `320px` SP viewport). Supports isolated `persist:gbf-game-*` sessions, **Profile Hibernation** (releasing windows/views while preserving login state), and **Same-Account Companion Windows** with smart edge docking and native theme sync.
+- **Native macOS Engineering**: `BaseWindow` + transparent-hole `shellView` + universal Objective-C++ `native/mac_clip.mm` (`arm64` + `x86_64`) for `CALayer` clipping and `hitTest` passthrough; `NSTrackingArea` overlay mouse forwarding; trilingual native menus; `Option` Boss Key; trackpad overscroll navigation guard; and optional background throttling prevention (App Nap mitigation).
 
-### 🔖 Desktop Productivity Suite
-- **Floating Bookmarks (`BookmarkOverlay`)**: 15 localized (`zh` / `ja` / `en`) default GBF bookmarks (auto-translating untouched presets on language change while preserving custom names), top-edge hover bar, keyboard shortcuts (auto-paused when game inputs are focused), and JSON import/export.
-- **Liquid-Glass Floating Balls (`FloatingBallOverlay`)**: Multiple draggable floating shortcuts inside the game area (click to navigate saved URL, long-press `0.55s` to save current page, customizable tint and opacity).
-- **Mouse Gestures (`GestureOverlay`)**: Right-button drag gesture recognition with customizable bindings and URL navigation; includes macOS `mousedown` context-menu deferral (`deferContextMenuIfTracking`) so gestures never conflict with right-click menus.
-- **Boss Key, Zoom & Data Management**: Global hide-and-mute Boss Key (`app.hide()`/`app.show()` for macOS fullscreen), `50%–200%` viewport zoom, Always-on-Top, full browser config export/import, per-profile session reset, and factory reset.
+### 🔖 Desktop Productivity Suite, Downloads & Diagnostics
+- **Floating Bookmarks (`BookmarkOverlay`)**: 15 localized (`zh` / `ja` / `en`) default GBF bookmarks (auto-translating untouched presets on language switch), top-edge hover bar, viewport scaling & custom tag size slider, keyboard + mouse side-button shortcuts, default reload on same-page re-click, keep-visible-when-unfocused option, and JSON import/export.
+- **Liquid-Glass Floating Balls (`FloatingBallOverlay`)**: Multiple draggable transparent shortcuts inside the game viewport (click to open saved URL, long-press `0.55s` to save current page, global reload-on-same-URL toggle, custom tint and opacity).
+- **Built-In Click-to-Paste Raid IDs (On by Default, Toggleable)**: Clicking an empty text input on `#quest/assist_entry_id` validates a single 8-character Raid ID in the clipboard and pastes it via Chromium's native `webContents.paste()`, with zero DOM edits and zero auto-submit.
+- **Mouse Gestures (`GestureOverlay`)**: Right-button drag gesture recognition for custom actions/URLs, with macOS `deferContextMenuIfTracking` preventing right-click menu conflicts.
+- **Downloads Pill, Shortcuts & Data Management**: Session download progress pill in both the top toolbar and detached tool panel (collapsing cleanly into the More menu on narrow windows and syncing OS taskbar progress); configurable startup page (Top / My Page / custom GBF URL); built-in Windows `F5` game reload; opt-in "Keep running in background"; Boss Key hide & mute; `50%–200%` zoom; Always-on-Top; and full atomic config backup/restore.
+- **Opt-In Diagnostics Window (Debug Mode)**: Disabled by default; when enabled, captures redacted startup timings, session/engine events, and per-process CPU, memory, and idle wakeup stats, with one-click JSON export for troubleshooting.
 
-### 🔄 Restrained Updates & Portable Storage
-- **User-Confirmed Updates**: `autoDownload` and `autoInstallOnAppQuit` are strictly disabled. Update availability and install prompts occur only with explicit user confirmation (supporting "Not now" and "Skip this version"), releasing Go sidecar file locks before `quitAndInstall`.
+### 🔄 Restrained Cross-Platform In-App Updates & Portable Storage
+- **User-Confirmed Updates Across All Targets**: `autoDownload` and `autoInstallOnAppQuit` are strictly disabled. A dedicated light/dark Vue update dialog (supporting "Update now", "Not now", "Skip this version", and collapsible direct links) guides updates:
+  - **Windows NSIS Installer**: Downloads in-app and releases Go sidecar file locks cleanly before launching the installer.
+  - **Windows Portable (`.zip`)**: Streams download in-app with SHA-256 verification and runs a detached PowerShell swapper script that updates binaries in place while preserving `<exeDir>\data`.
+  - **macOS (`.dmg`)**: Streams download in-app with SHA-256 verification and opens the `.dmg` so you can drag the app into **Applications**.
 - **Windows Portable Isolation**: In packaged Windows builds without `Uninstall*.exe` and with a writable `<exeDir>\data` folder, `userData` and `sessionData` automatically redirect to `<exeDir>\data`; NSIS installs, dev builds, and macOS keep standard OS paths.
 
 ---
@@ -167,12 +178,12 @@ flowchart TD
 
 #### Windows (`x64`)
 1. Download from [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases):
-   - **Installer**: `GBF Accelerator Browser Setup x.y.z.exe` (supports user-confirmed in-app updates).
-   - **Portable**: `GBF Accelerator Browser-x.y.z-win.zip` (extract and run; settings and caches are stored in `<exeDir>\data`).
-2. On first launch, follow the onboarding wizard to confirm your **game entry**, **cache folder**, **upstream proxy**, and **unpacked Tarou folder**.
+   - **Installer**: `GBF-Accelerator-Browser-Setup-<version>.exe` (supports user-confirmed in-app updates).
+   - **Portable**: `GBF-Accelerator-Browser-<version>-win.zip` (extract and run; settings and caches are stored in `<exeDir>\data`, with in-app verified self-updates that preserve `data/`).
+2. On first launch, follow the onboarding wizard to confirm your **game entry**, **cache folder**, **upstream proxy (with local proxy discovery)**, and **unpacked Tarou folder**.
 
 #### macOS (`Universal 2`: Apple Silicon & Intel)
-1. Download the `.dmg` from [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases).
+1. Download `GBF-Accelerator-Browser-<version>-universal.dmg` from [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases).
 2. Drag `GBF Accelerator Browser.app` into **Applications**.
 3. **Unsigned Build Notice**: Releases are not Apple-notarized. If Gatekeeper blocks first launch, allow it in **System Settings -> Privacy & Security** or run:
    ```bash
@@ -184,7 +195,7 @@ flowchart TD
 ### Option 2: Run & Build from Source
 
 #### Prerequisites
-- **Node.js** `22+` and **pnpm**
+- **Node.js** `22+` and **pnpm** `10+`
 - **macOS**: Xcode Command Line Tools (`clang++` to compile `native/mac_clip.mm`)
 
 #### Clone, Sync Engine & Launch
@@ -195,7 +206,7 @@ cd GBF-Accelerator-Browser
 pnpm install --frozen-lockfile
 
 # 2. Sync the Go Accelerator binary into resources/engine/
-#    Checks ../go-Accelerator/bin first, otherwise downloads from Sagisawa/GBF-Accelerator releases
+#    Checks ../go-Accelerator/bin first, otherwise resolves via engine-ref.txt / GitHub Releases
 pnpm engine:sync
 # Force download from GitHub Release:
 pnpm engine:sync:release
@@ -221,25 +232,29 @@ pnpm dev
 - **No**. `EngineManager` probes `127.0.0.1:8125` on startup. When a standalone Go instance is detected, the browser switches to **`attached` mode** and reuses its proxy/control ports cleanly without terminating it when the browser exits.
 
 ### Q3: How can I reuse my existing ACGPower or legacy accelerator cache?
-- Click **Auto Detect** or **Select Folder** during onboarding or in the **Accelerator** tab and point it to your existing cache root (e.g. `D:\acgpower\cache\gbf\https` or `~/Library/Application Support/ACGPower/cache/gbf`). If a standalone Go instance is already attached, the browser inherits its active cache directory automatically.
+- Click **Auto Detect** or **Select Folder** during onboarding or in the **Accelerator** tab and point it to your existing cache root (e.g. `D:\acgpower\cache\gbf\https`, Windows `Program Files` ACGPower paths, or `~/Library/Application Support/ACGPower/cache/gbf`). Path normalization and write-permission checks run automatically. If a standalone Go instance is already attached, the browser inherits its active cache directory.
 
 ### Q4: Where are user data and settings stored on Windows Installer vs Portable `.zip`?
 - **NSIS Installer** (when `Uninstall*.exe` exists alongside the executable): `%APPDATA%\gbf-accelerator-browser`.
 - **Portable `.zip`** (packaged Windows build without `Uninstall*.exe` and writable `<exeDir>\data`): `<exeDir>\data`.
-- **Migration**: Use **Settings -> Data Management** to export or import a complete configuration bundle (bookmarks, floating balls, gestures, profiles, and app settings).
+- **Migration**: Use **Settings -> Data Management** to export or import a complete configuration bundle (bookmarks, floating balls, gestures, profiles, layout, and app settings).
 
-### Q5: Why does macOS open GitHub Releases instead of auto-installing updates in-app?
-- Squirrel.Mac requires paid Apple Developer code signing and notarization for in-place self-updates. Unsigned open-source builds automatically fall back to opening the release download page after user confirmation.
+### Q5: Do Windows Portable and macOS support in-app updates?
+- **Yes—both support user-confirmed in-app streamed downloads with SHA-256 verification**:
+  - **Windows Portable**: After verification, a detached PowerShell swapper updates the application binaries in place while keeping `<exeDir>\data` intact.
+  - **macOS**: Because unsigned open-source builds cannot use Squirrel.Mac silent in-place replacement, the app downloads and verifies the `.dmg` in-app and opens it for drag-and-drop replacement in **Applications** (direct GitHub Release links are also available in the dialog).
 
-### Q6: How do I switch between Web (Mobage/DMM) and Steam entries, or fix Mobage login issues?
-- Switch globally under **Settings -> Window -> Default Game Entry**, or override the entry per account in the **Accounts** tab.
-- The browser automatically strips `USE_CHIPS` and `; Partitioned` on `https://*.mobage.jp/*` responses. If stale cookies persist from an older session, clear the session for that profile in **Accounts** and sign in again.
+### Q6: How do I switch between Web (Mobage/DMM), Steam, and GREE Mobile entries, or fix login issues?
+- Switch globally under **Settings**, or override the entry per account in the **Accounts** tab (`GREE` runs in an isolated mobile partition with a mobile UA and `320px` SP viewport, leaving other accounts untouched).
+- The session layer automatically strips `USE_CHIPS` and `; Partitioned` on `https://*.mobage.jp/*` responses (even without the Go engine running) and disables FedCM for smooth OAuth handoffs. If stale cookies persist, clear that profile's session in **Accounts** and sign in again. Developers can refer to [docs/login-regression.md](docs/login-regression.md).
 
 ### Q7: Right-click gestures or transparent overlays behave unexpectedly on macOS?
 - `GestureManager` defers `context-menu` events on `mousedown` until button release (`deferContextMenuIfTracking`), and `native/mac_clip.mm` forwards cursor tracking via `NSTrackingArea` so focusless overlays regain click-through cleanly on mouse leave.
 
-### Q8: Does the experimental "Disable expansion animations" toggle break the zero-intrusion rule?
-- The switch is **off by default**. Only when explicitly enabled by the user does the browser call `webContents.insertCSS(..., { cssOrigin: 'user' })` on game domains; it never inserts DOM `<style>` nodes or executes injected JavaScript.
+### Q8: Do experimental toggles (Disable animations, Local Userscripts, Custom Extensions) or Raid ID click-to-paste violate zero-intrusion?
+- **Disable expansion animations** (off by default): Applies pure CSS via Chromium `webContents.insertCSS(..., { cssOrigin: 'user' })` only when explicitly enabled; never inserts `<style>` nodes or JavaScript.
+- **Local Userscripts (`.user.js`) & Custom Unpacked Extensions** (both off by default): Require explicit risk confirmation before activation, mount read-only MV3 extensions per profile under host scope/permission gating, never modify `gamePreload.ts`, and unload immediately when turned off.
+- **Click-to-paste Raid IDs** (on by default, toggleable): Triggers only on a hardware click into an empty input on `#quest/assist_entry_id`, validates an 8-char Raid ID, and uses Chromium's native `webContents.paste()`—zero DOM edits, zero synthetic input, and never clicks Join.
 
 ---
 
@@ -249,9 +264,13 @@ pnpm dev
 
 **Windows PowerShell 5.1**:
 ```powershell
+pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# When touching persistence code, also verify the >= 55% coverage floor
+pnpm test:coverage
 
 pnpm dist:dir
 pnpm dist:win
@@ -259,7 +278,7 @@ pnpm dist:win
 
 **macOS**:
 ```bash
-pnpm typecheck && pnpm test && pnpm build
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 # Universal 2 (.dmg)
 pnpm dist:mac
@@ -270,34 +289,27 @@ pnpm exec electron-builder --mac --arm64 --dir
 
 ### Automated Test Matrix
 
-The repository includes **25 Vitest unit test files (157 tests)** plus build/sandbox verification:
+The repository includes **68 Vitest test files (576 tests, including 10 Vue renderer component & store suites)**, ESLint + strict `tsc`/`vue-tsc` checks, a 55% coverage floor across `src/shared` and `src/main`, and a build-time single-file preload guard:
 
-| Check | Coverage | Status |
+| Area | Coverage | Status |
 | :--- | :--- | :---: |
-| `pnpm typecheck` | Strict TypeScript checks across main/preload (`tsconfig.node.json`) and Vue renderer (`tsconfig.web.json`) | **PASS** |
-| `certPinning.test.ts` (14) | GBF / Mobage MITM host matching, X.509 local CA chain verification, expiry checks, `ws.game.*` passthrough (`-3`) | **PASS** |
-| `gamePreload.test.ts` (2) | Startup-only DOM observer teardown and zero global exposure | **PASS** |
-| `gameViewport.test.ts` (14) | Host clipping bounds, `gameView` width invariant, modal/auth relaxation | **PASS** |
-| `extensionHostBridge.test.ts` (4) | Dead IPC channel cleanup, `ENGINE_CONTROL_REQUEST` validation, authenticated bridge | **PASS** |
-| `tarouExtensionHost.test.ts` (14) | Unpacked manifest validation, Win/Mac source discovery, `cleanStagedDirectorySafely` junction/symlink unlinking | **PASS** |
-| `engineManager.test.ts` / `cacheDiscovery.test.ts` (14) | `attached` / `spawned` args, `-watch-stdin` fallback, cross-platform cache scanning | **PASS** |
-| `managedProxyManager.test.ts` (7) | System proxy directive parsing and self-loop port filtering | **PASS** |
-| `gestureManager.test.ts` / `gestures.test.ts` (11) | Gesture pattern recognition and macOS `mousedown` context-menu deferral | **PASS** |
-| `transparentOverlayWindow.test.ts` / `windowDockManager.test.ts` (12) | Overlay mouse passthrough state and multi-window edge docking math | **PASS** |
-| `bookmarks.test.ts` / `floatingBall.test.ts` (15) | Trilingual default bookmark localization/migration and floating ball state sanitization | **PASS** |
-| `appSettings.test.ts` / `profileManager.test.ts` / `dataManagement.test.ts` (20) | Boss Key, profile isolation, config export/import/reset, and atomic file writes (`atomicFile.test.ts`) | **PASS** |
-| `portableUserData.test.ts` / `updaterManager.test.ts` / `appMenu.test.ts` / `platform.test.ts` / `i18n.test.ts` (18) | Windows portable routing, restrained updater, macOS localized menus, synchronous initial platform resolution | **PASS** |
-| `raidNoAnimCss.test.ts` / `tarouPanelStyle.test.ts` (8) | Opt-in user CSS rules and Tarou side panel style normalization | **PASS** |
-| Sandboxed Preload & Headless Probe | Verified 6 standalone bundles in `out/preload/` (zero `chunks/`); Windows `spawnSync` headless Electron probe exited `0` | **PASS** |
+| Static Checks (`pnpm lint` & `pnpm typecheck`) | ESLint + main/preload (`tsconfig.node.json`) + Vue renderer (`tsconfig.web.json`) | **PASS** |
+| Session, Certs & Auth Security | Local CA pinning (`certPinning`), Mobage CHIPS sanitization & baselines (`gameSession*`), GREE auth readiness, IPC auth (`ipcAuth`), sandboxed `gamePreload` | **PASS** |
+| Viewport, Compositing & Multi-Window | Clipping bounds & width invariant (`gameViewport`), dual-mode tool panel & layout (`windowManagerLayout` / `toolPanelWindow`), companion entry switching, edge docking, `mac_clip`, mobile scrollbar CSS | **PASS** |
+| Go Engine, Cache & Proxy Sync | `attached`/`spawned` lifecycle (`engineManager`), ACGPower cache discovery & validation (`cacheDiscovery`), system proxy & loop filtering (`managedProxyManager`), bounded SSE logs | **PASS** |
+| MV3 Extensions & Userscripts | `ExtensionRegistry` / `ExtensionHostBridge` decoupling, Tarou host, custom unpacked extension host & gated `chrome.scripting`, local userscript host (`userscriptHost`) | **PASS** |
+| Productivity, Downloads & Theming | Bookmarks, floating balls, mouse gestures, transparent overlays, top toast, Raid ID click-to-paste, download manager, nightcap icons & theme transitions | **PASS** |
+| Updater, Atomic Storage & Diagnostics | NSIS / Windows portable / macOS updaters (`updaterManager` / `portableUpdater`), portable routing, atomic writes & corruption quarantine (`atomicFile` / `storageQuarantine`), backup/restore, diagnostics | **PASS** |
+| Renderer Components & Store (`tests/unit/renderer/`) | `TopToolbar`, `ToolPanelWorkspace`, `AppInlinePanel`, `ProxyStrategyCard`, `UserscriptsCard`, `CustomExtensionsCard`, `UpdateCard`, `WindowBehaviorCard`, `ExperimentalTab`, `shellStore` | **PASS** |
+| Sandboxed Preload Guard | `electron.vite.config.mts` enforces all **10** `out/preload/*.js` bundles have zero shared `chunks/` | **PASS** |
 
 ### Verification Boundaries
 
-- **Verified**:
-  - **Windows x64**: Full `typecheck`, `vitest` (25 files / 157 tests), `electron-vite build`, `electron-builder --dir`, headless Electron `sandbox: true` preload probe, and live desktop launch verification.
-  - **macOS (`feat/macos-compatibility` merged into `main`)**: Apple Silicon implementation and verification of `BaseWindow` + `mac_clip.mm` compositor clipping, transparent overlay cursor tracking, Option Boss Key, trilingual native menu, and right-click gesture deferral.
-- **Environment-Dependent**:
-  - Synchronous initial platform resolution (`7167378`) has been verified across build, unit tests, and Electron preload probe on Windows; cold-start visual check on macOS should be reconfirmed after pulling `main`.
-  - Unsigned macOS `.dmg` launch behavior depends on local macOS Gatekeeper settings.
+- **Automated Verified**:
+  - Verified on `v1.3.0`: `pnpm lint`, `pnpm typecheck`, and `pnpm test` (**68 test files / 576 tests passing**), plus verification of all 10 standalone preload bundles in `out/preload/`.
+- **Environment-Dependent / Manual**:
+  - **Real Login Regression**: Unit tests cannot cover live Chromium + Mobage/GREE authentication flows; follow [docs/login-regression.md](docs/login-regression.md) after Electron upgrades or auth/cookie/proxy/GREE changes.
+  - **Unsigned macOS `.dmg`**: First-launch behavior depends on local macOS Gatekeeper settings (`xattr -cr` or System Settings approval).
 
 ---
 
@@ -305,18 +317,21 @@ The repository includes **25 Vitest unit test files (157 tests)** plus build/san
 
 ```text
 .
-├── .github/workflows/   # Dual-platform Windows & macOS release workflow
-├── build/               # Application icons (icon.ico / icon.icns / icon-mac.png / icon.png)
-├── docs/images/         # Trilingual UI screenshots & sponsor QR image
-├── native/              # macOS native compositor clipping & cursor monitor addon (mac_clip.mm)
-├── resources/           # Bundled extra resources (engine/ Go sidecar, native/ .node addon)
-├── scripts/             # sync-engine.mjs & build-mac-clip.mjs build helpers
+├── .github/workflows/       # Dual-platform Windows & macOS CI and release workflows
+├── build/                   # Application icons (icon.ico / icon.icns / icon-mac*.png / icon.png)
+├── docs/
+│   ├── images/              # Trilingual UI screenshots & sponsor QR image
+│   └── login-regression.md  # Manual Mobage / GREE login regression checklist
+├── engine-ref.txt           # Pinned upstream Go accelerator reference
+├── native/                  # macOS native compositor clipping & cursor monitor addon (mac_clip.mm)
+├── resources/               # Bundled extra resources (engine/ Go sidecar, native/ .node addon, light/dark icons)
+├── scripts/                 # sync-engine.mjs & build-mac-clip.mjs build helpers
 ├── src/
-│   ├── main/            # Electron main process (engine, CA pinning, viewport, Tarou host, dock, updater)
-│   ├── preload/         # Sandboxed single-file preload scripts (zero chunks/)
-│   ├── renderer/        # Vue 3.5 + Pinia + Tailwind CSS 4 shell UI & overlay windows
-│   └── shared/          # Shared types, platform detection, zh/ja/en i18n, bookmarks & gestures
-└── tests/unit/          # Vitest unit test suite (25 files / 157 tests)
+│   ├── main/                # Electron main process (engine, CA pinning, viewport, entries, MV3/userscript hosts, dock, updater, diagnostics, atomic storage)
+│   ├── preload/             # 10 sandboxed single-file preload scripts (build-verified zero chunks/)
+│   ├── renderer/            # Vue 3.5 + Pinia + Tailwind CSS 4 shell UI, dual-mode tool panel & overlays
+│   └── shared/              # Shared types, platform detection, zh/ja/en i18n, bookmarks, gestures, extensions & backup schemas
+└── tests/unit/              # Vitest unit test suite (68 files / 576 tests, including renderer/ suites)
 ```
 
 ---
@@ -324,7 +339,7 @@ The repository includes **25 Vitest unit test files (157 tests)** plus build/san
 ## Credits & Disclaimer
 
 - Core acceleration engine: [Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
-- This software provides only local static asset caching, a clean browser viewport container, and a non-destructive extension host compatibility layer. It does not modify game data, scripts, or memory, nor does it automate gameplay. Please comply with the Cygames End User License Agreement and use third-party extensions at your own discretion.
+- This software provides only local static asset caching, a clean browser viewport container, and a non-destructive extension host compatibility layer. It does not modify game data, scripts, or memory, nor does it automate gameplay. Please comply with the Cygames End User License Agreement and use third-party extensions, userscripts, and auxiliary tools at your own discretion.
 
 ---
 

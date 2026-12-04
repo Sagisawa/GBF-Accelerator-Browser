@@ -4,7 +4,7 @@
   <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <b>日本語</b>
 </p>
 
-**Electron 45.5.0（Chromium 156）+ Vue 3.5** で構築された『グランブルーファンタジー（Granblue Fantasy）』向け専用デスクトップブラウザシェルです。Go 製の高速静的キャッシュ＆透過プロキシエンジン **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** を統合し、展開済み Tarou 拡張機能を非破壊 MV3 ホストとしてネイティブにマウントします。
+**Electron 45.5.0（Chromium 156）+ Vue 3.5** で構築された『グランブルーファンタジー（Granblue Fantasy）』向け専用デスクトップブラウザシェルです。Go 製の高速静的キャッシュ＆透過プロキシエンジン **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** を統合し、展開済み Tarou 拡張機能を非破壊 MV3 ホストとしてネイティブにマウントします（既定オフの実験機能として、カスタム展開済み MV3 拡張機能およびローカル `.user.js` ユーザースクリプトホストにも対応）。
 
 [![Release](https://img.shields.io/github/v/release/Sagisawa/GBF-Accelerator-Browser?color=blue&logo=github)](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)
 [![Electron](https://img.shields.io/badge/Electron-45.5.0%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
@@ -13,11 +13,11 @@
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)
 [![Sponsor](https://img.shields.io/badge/Sponsor-☕-ea4aaa.svg)](#スポンサーサポート)
 
-対象範囲：**`main` ブランチは「ブラウザシェル + Go 加速エンジン連携 + Tarou MV3 ホスト + ネイティブビュー切り抜き・補助ツール」のみ**を担当します。ゲームロジックの改変、ゲーム画面へのスクリプト／スタイル注入、および自動操作機能は一切含みません。
+対象範囲：**`main` ブランチは「ブラウザシェル + Go 加速エンジン連携 + MV3 拡張ホスト + ネイティブビュー切り抜き・補助ツール」のみ**を担当します。ゲームクライアントのロジック改変は行わず、既定でゲーム画面メインワールドへのスクリプト／スタイル注入を行わず、自動操作機能も一切提供しません。
 
 > 📥 **ビルド済みパッケージのダウンロード**：[GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から入手できます：
-> - **Windows (`x64`)**：**NSIS インストーラー（`Setup.exe`）** および **ポータブル版（`.zip`）** を提供（Go 加速コア同梱）。
-> - **macOS (`Universal 2`)**：**`.dmg`** を提供（Apple Silicon / Intel Mac 両対応のネイティブバイナリ）。
+> - **Windows (`x64`)**：**NSIS インストーラー（`Setup.exe`）** および **ポータブル版（`.zip`）** を提供（Go 加速コア同梱、いずれもユーザー確認型のアプリ内アップデートに対応）。
+> - **macOS (`Universal 2`)**：**`.dmg`** を提供（Apple Silicon / Intel Mac 両対応のネイティブバイナリ、アプリ内ストリーミングダウンロード＆SHA-256 検証に対応）。
 
 ---
 
@@ -47,211 +47,230 @@
 
 ## アーキテクチャとセキュリティ境界
 
-本プロジェクトは、**ホストシェル（Main / Vue UI）とゲームサンドボックス（`WebContentsView`）を厳格に物理分離**したマルチプロセス構成を採用しており、プロキシ連携・拡張機能ブリッジ・補助オーバーレイをすべてホスト側または別ウィンドウ層で完結させることで、ゲーム画面のメインワールドへの非介入を徹底しています。
+本プロジェクトは、**ホストシェル（Main / Vue UI）とゲームサンドボックス（`WebContentsView`）を厳格に物理分離**したマルチプロセス構成を採用しており、プロキシ連携・拡張機能ブリッジ・デュアルモード機能パネル・補助オーバーレイをすべてホスト側または別ウィンドウ層で完結させることで、既定でゲーム画面メインワールドへの非介入を徹底しています。
 
 ### コアデータフロー図
 
 ```mermaid
 flowchart TD
     User["ユーザーの物理入力 (マウス / キーボード)"]
-    Shell["Vue 3.5 シェル UI (shellPreload · sandbox)"]
+    Shell["Vue 3.5 シェル UI (shellPreload · sandbox)<br/>メイン窓 + 独立/内蔵デュアル機能パネル"]
     Main["Electron メインプロセス<br/>(EngineManager / WindowManager / ProfileManager)"]
     GameView["ゲーム WebContentsView<br/>(persist:gbf-game* · gamePreload · sandbox)"]
-    TarouPanel["Tarou SidePanel / WindowPanel<br/>(独立拡張ビュー)"]
-    Overlays["透過クリックスルーオーバーレイ<br/>(ブックマーク / 浮遊ボール / ジェスチャー / 通知)"]
+    ExtPanel["Tarou / カスタム拡張ビュー<br/>(SidePanel / WindowPanel / Popup)"]
+    Overlays["透過オーバーレイ＆補助ウィンドウ群<br/>(ブックマーク / 浮遊ボール / ジェスチャー / 通知 / トースト / 更新 / 診断)"]
 
-    subgraph Bridge ["認証付きローカルブリッジ (127.0.0.1:0 · 24B ランダムトークン)"]
-        ExtHost["TarouExtensionHost + ExtensionHostBridge<br/>(Junction / Symlink で assets/ を読み取り専用マウント)"]
+    subgraph Bridge ["ローカル認証ブリッジ (127.0.0.1:0 · 24B ランダムトークン)"]
+        ExtHost["ExtensionRegistry + ExtensionHostBridge<br/>TarouHost · CustomExtensionHost(任意) · UserscriptHost(任意)"]
     end
 
     subgraph GoSidecar ["Go 加速サイドカー (GBF-Accelerator)"]
-        DataPlane["データプレーン (デフォルト :8124)<br/>RAM SLRU + SSD キャッシュ + HTTP/2 多重化 + 透過転送"]
-        CtrlPlane["制御プレーン (デフォルト :8125)<br/>REST API / SSE リアルタイムログ / /api/cert/status"]
+        DataPlane["データプレーン (既定 :8124)<br/>RAM SLRU + SSD キャッシュ + HTTP/2 多重化 + 透過転送"]
+        CtrlPlane["コントロールプレーン (既定 :8125)<br/>REST API / SSE リアルタイムログ / /api/cert/status"]
     end
 
-    User -->|"直接の物理操作"| GameView
-    Shell <-->|"IPC (ゲーム DOM へ一切触れない)"| Main
+    User -->|"物理ハードウェア入力"| GameView
+    Shell <-->|"IPC (ゲーム DOM へ一切非接触)"| Main
     Main -->|"読み取り専用 CDP 1.3 Network.enable (上限付き)"| GameView
-    Main <-->|"境界同期 / マウスイベント転送"| Overlays
-    GameView -->|"HTTP/HTTPS + ローカル CA ピニング (MITM ドメイン)<br/>ws.game.* はシステム信頼ストアへ委譲 (-3)"| DataPlane
+    Main <-->|"境界同期 / マウス透過転送"| Overlays
+    GameView -->|"HTTP/HTTPS + ローカル CA ピニング (MITM ドメイン)<br/>ws.game.* はシステム信頼チェーン (-3)"| DataPlane
     Main -->|"attached 再利用 / spawned (-nogui -watch-stdin)"| CtrlPlane
     Main <-->|"認証済み WS"| ExtHost
-    ExtHost <-->|"chrome.* API 互換シム"| TarouPanel
+    ExtHost <-->|"chrome.* API 互換シム＆権限ゲート"| ExtPanel
 ```
 
 <details>
-<summary>ASCII アーキテクチャ図を表示（Mermaid 非対応環境向け）</summary>
+<summary>ASCII 構成図を表示（グラフ描画が利用できない環境向け）</summary>
 
 ```text
 ======================================================================
-1. ホストシェル＆コンポジタ層 (Host Shell & Compositor)
-   ├─ Windows: BrowserWindow (titleBarOverlay) + 親 View (gameClipView) オフセット切り抜き
-   ├─ macOS:   BaseWindow (hidden + trafficLightPosition) + 透過穴あき shellView
-   │           + native/mac_clip.mm (AppKit/QuartzCore レイヤーマスク＆hitTest 透過)
-   └─ 透過オーバーレイ: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TarouNotificationOverlay
-                (フォーカス非奪取・透過 BrowserWindow; Win forward: true / macOS NSTrackingArea)
+1. ホストシェル＆コンポジター層 (Host Shell & Compositor)
+   ├─ Windows: BrowserWindow (titleBarStyle: hidden + 自前ツールバー窓ボタン、没入モードで完全に非表示)
+   │           + 親コンテナ View (gameClipView) によるオフセット切り抜き
+   ├─ macOS:   BaseWindow (hidden + trafficLightPosition、没入モードで信号機ボタンを自動非表示)
+   │           + 透過くり抜き shellView + native/mac_clip.mm (CALayer マスク＆hitTest 透過)
+   ├─ デュアル機能パネル: detached (独立ドッキング可能 ToolPanelWindow) / inline (右側内蔵ペイン)
+   │                    ToolPanelWorkspace.vue / tarouSidePanelView.ts を共有、ゲーム幅ドリフトゼロ
+   └─ オーバーレイ＆補助窓: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TopToastOverlay
+                          ExtensionNotificationOverlay / TabOverflowMenuWindow / UpdateDialog / Diagnostics
 ======================================================================
-2. ゲームサンドボックス層 (WebContentsView - 完全非介入)
+2. ゲームサンドボックス層 (Game WebContentsView - 非介入ライン)
    ├─ contextIsolation: true, nodeIntegration: false, sandbox: true
-   ├─ gamePreload.ts: 単一ファイル構成（chunk 分割禁止）；contextBridge によるグローバル公開ゼロ
+   ├─ gamePreload.ts: 単一ファイル出力（chunks 禁止）、contextBridge によるグローバル公開を厳禁
    ├─ 起動時のみ #mobage-game-container と #submenu を監視（検出またはタイムアウトで即 disconnect）
-   ├─ <style>/<script> 注入・style/class 改変・gameView への sendInputEvent は一切禁止
-   └─ 実験用「展開アニメーション無効化」をユーザーが明示的に ON にした場合のみ insertCSS(user) を適用
+   ├─ 既定で <style>/<script> 注入や style/class 改変、sendInputEvent 送信を一切禁止
+   └─ 明示許可された境界:
+      • 展開アニメーション無効化 (既定オフ) / GREE SP ルートスクロールバー非表示: insertCSS({ cssOrigin: 'user' }) のみ
+      • 救援ID入力欄クリック自動貼り付け (既定オン・切替可): #quest/assist_entry_id での物理クリック後に標準 paste() 実行
+      • ローカルユーザースクリプト (.user.js) ＆ カスタム展開済み拡張: 既定オフ、リスク確認とホスト権限ゲートが必須
 ======================================================================
 3. セッション＆証明書検証層 (GameSessionController & certVerifier)
-   ├─ 分離 Partition: persist:gbf-game（およびアカウント別 persist:gbf-game-<id>）
-   ├─ プロキシ直結: fixed_servers -> 127.0.0.1:<proxyPort>, bypass: 127.0.0.1;localhost;<local>
-   ├─ CA ピニング: :8125/api/cert/status と :8124/ca.crt の SHA-256 指紋を照合
-   │                isGBFMitmDomain のみローカル CA で検証（その他・ws.game.* は -3 でシステム検証）
-   ├─ User-Agent: Electron/... 表記のみ除去し、実際の Chromium バージョンを維持
-   └─ Mobage 認証: https://*.mobage.jp/* に限り USE_CHIPS / ; Partitioned を除去
+   ├─ 独立 Partition: persist:gbf-game（マルチアカウント時は persist:gbf-game-<id>）
+   ├─ プロキシ直結: fixed_servers -> 127.0.0.1:<proxyPort>、bypass: 127.0.0.1;localhost;<local>
+   ├─ CA ピニング: 起動時に :8125/api/cert/status と :8124/ca.crt の SHA-256 指紋を照合
+   │              isGBFMitmDomain のみローカル CA を検証（非 MITM と ws.game.* は -3 でシステム検証へ）
+   ├─ UA 規範: デスクトップモードは Electron/... のみ除去し実 Chromium バージョンを保持；
+   │          GREE モバイル指定パーティションのみ実 Chromium バージョン保持の標準 Android Mobile UA を適用
+   └─ 認証互換: https://*.mobage.jp/* のみ USE_CHIPS / ; Partitioned を除去（エンジン未接続時も動作）＆ FedCM 無効化
 ======================================================================
-4. Go サイドカー＆Tarou MV3 ホスト層
-   ├─ EngineManager: :8125 稼働中なら attached 再利用；無ければ -nogui -watch-stdin で起動
+4. Go サイドカー＆MV3 拡張ホスト層
+   ├─ EngineManager: シェルを即時表示し非同期で :8125 を検出；稼働中なら attached、未起動なら -nogui -watch-stdin で起動
    │                 clean_zombies=false, auto_system_proxy=false, auto_start=false を強制
-   └─ TarouHost: 127.0.0.1:0 + 24B ランダムトークン保護；assets/ は junction/symlink 参照
-                 クリーンアップ時は cleanStagedDirectorySafely() で事前解除し元フォルダを保護
+   └─ ExtensionHost: 127.0.0.1:0 + 24B ランダムトークン認証；ExtensionRegistry で Tarou とカスタム拡張を分離管理
+                     クリーンアップ前に cleanStagedDirectorySafely() でリンク解除し元フォルダを保護
 ======================================================================
 ```
 </details>
 
-### セキュリティと非介入の原則
+### セキュリティと非介入の保証
 
-| 領域 | 実装ポリシー |
+| 項目 | 実装境界 |
 | :--- | :--- |
-| **メインワールド非改変** | ゲームページへの `<style>` / `<script>` 挿入、DOM/属性の書き換え、グローバル変数公開は一切行いません。`/ob/r` ハートビート、`/rest/error/js`、Datadog RUM は 100% 透過転送されます。設定内「展開アニメーション無効化（実験）」をユーザーが手動で ON にした場合のみ、Chromium 標準の `insertCSS(..., { cssOrigin: 'user' })` を適用します。 |
-| **自動化・合成入力ゼロ** | `gameView` に対して `sendInputEvent`、CDP `Input.dispatch*`、`.click()` マクロを呼び出すことは一切ありません。ゲーム内操作はすべて物理入力に限定されます。 |
-| **ビューポート幅の不変性** | Mobage 左バー（`64px`）、GBF `#submenu`、黒帯の非表示化はホスト側の合成器切り抜きのみで行います。サイドパネルの開閉や幅調整時に `gameView.width` を変えないため、GBF の `onresize` によるリロードが発生しません。 |
-| **ローカル CA ピニング** | `ignore-certificate-errors` は使用しません。GBF / Mobage の MITM 対象ドメインのみ `X509Certificate` 検証を通じたローカル Go CA を信頼し、それ以外と WebSocket はシステム信頼ストア（`-3`）、不正証明書は拒否（`-2`）とします。 |
-| **Preload 単一ファイル鉄則** | すべての `src/preload/*.ts` は `chunks/` を生成しない単一バンドルとして出力され、`sandbox: true` の要件を厳守します。 |
-| **過度な偽装の抑止** | `navigator.webdriver`、`plugins`、Canvas/WebGL/Audio 指紋フックや TLS/Header 順改変、人為的遅延の挿入を行わず、クリーンなネイティブ Chromium の挙動を維持します。 |
+| **メインワールド既定非改変** | 既定ではゲームページへの `<style>` / `<script>` 注入、DOM/属性の書き換え、グローバル変数の追加を一切行いません。`/ob/r`・`/rest/error/js`・Datadog RUM は 100% 透過します。「展開アニメーション無効化」や `GREE` モバイル SP 入口を有効化した場合のみ、Chromium 標準の `insertCSS(..., { cssOrigin: 'user' })` で純 CSS を適用します（DOM `<style>` ノードは挿入しません）。 |
+| **自動化・合成入力の完全禁止** | `gameView` に対して `sendInputEvent`、CDP `Input.dispatch*`、スクリプトによる `.click()` 連打は一切行いません。内蔵の「救援IDクリック自動貼り付け」（既定オン、設定でオフ可）は `#quest/assist_entry_id` の空入力欄への物理クリック時のみ 8 桁 ID を検証し、Chromium 標準の `webContents.paste()` を実行します（「参戦」ボタンの自動クリックは厳禁）。 |
+| **ビュー幅不変の原則** | Mobage 左バー（`64px`）・GBF `#submenu`・左右黒帯の非表示はすべてホストコンポジター切り抜きで実現します。サイドバー切替、`detached`/`inline` パネル切替、没入モード切替、境界ドラッグでも `gameView` の幅を変更せず（`GREE` モバイルモードは `320 * webZoomFactor` に固定）、GBF の `onresize` ページリロードを防ぎます。 |
+| **実験機能の明示許可とゲート** | 「ローカルユーザースクリプト（`.user.js`）」と「カスタム展開済み拡張機能」はいずれも**既定オフ**で、メインプロセスがリスク確認時刻（`riskAcknowledgedAt`）を記録して初めて有効化されます（欠落時は fail closed）。ユーザースクリプトは GBF ゲームドメイン限定（認証・決済ドメイン除外）、カスタム拡張の `chrome.scripting` はホスト権限ゲート（`host_permissions` / `activeTab`）とパストラバーサル検証を通過した場合のみ実行されます。 |
+| **ローカル CA ピニング** | `ignore-certificate-errors` は使用しません。GBF / Mobage の MITM 対象ドメインのみ `X509Certificate` による署名チェーン検証を行い、その他ドメインおよび WebSocket はシステム信頼チェーン（`-3`）へ委譲、不正証明書は即時拒否（`-2`）します。 |
+| **Preload 単一ファイル制約** | 全 **10 本**の `src/preload/*.ts` はビルド時に `assertSingleFilePreloadsPlugin` により共有 `chunks/` および相対 `require` がゼロであることを強制検証し、Electron `sandbox: true` に準拠します。 |
+| **設定の原子保存と破損隔離** | すべてのユーザー JSON 設定は `atomicFile.ts`（`writeJsonAtomicSync` / `readJsonFileWithQuarantine`）経由で読み書きされます。破損ファイルは `.corrupt-<タイムスタンプ>` へ退避した上で既定値へフォールバックし、退避に失敗した場合はセッション中の書き込みを凍結してデータ消失を防ぎます。 |
+| **過剰な検知回避の自制** | `navigator.webdriver` や `plugins`、Canvas/WebGL/Audio フィンガープリントのフック、TLS/ヘッダー順序の改変や人工的な操作遅延は行わず、ネイティブ Chromium の自然な状態を維持します。 |
 
 ---
 
 ## 主な機能マトリクス
 
-### ⚡ Go 加速エンジンとのデュアルモード連携
-- **シームレスなアタッチ／自動起動**：起動時に `127.0.0.1:8125` をプローブし、単体版 `GBF-Accelerator` がすでに稼働していれば `attached` モードでそのまま共有（ブラウザ終了時も単体版を誤終了させません）。未起動の場合は同梱のサイドカーを `spawned` モード（`-watch-stdin`）で起動し、終了やアップデート時に安全にロックを解放します。
-- **上流プロキシ自動同期（`ManagedProxyManager`）**：システムプロキシ設定を解析し（自ポートへのループ参照を除外）、Go サイドカーの上流プロキシ設定と自動同期します。
-- **リアルタイム計測＆キャッシュ管理**：RAM / ディスクヒット率、API P50 レイテンシ、接続再利用率、有界 SSE ログ（`<= 150` 行）をリアルタイム表示。ACGPower 履歴キャッシュの自動検出、RAM クリア、破損チェック修復、旧バージョンキャッシュの安全スリム化に対応します。
+### ⚡ Go 加速エンジン デュアルモード連携＆プロキシ最適化
+- **シームレス接続・高速初期表示・自動起動**：シェル UI を先に描画しつつエンジン探索と CA 事前検証を並列実行。スタンドアロン版 `GBF-Accelerator`（`:8125`）が稼働中なら `attached` モードでそのまま再利用し、終了時に誤停止しません。未起動時は同梱サイドカーを `-nogui -watch-stdin` で起動し、終了・更新前にプロセスロックを解放します。
+- **システムプロキシ連動＆ローカルプロキシ速度比較**：`ManagedProxyManager` がシステムプロキシを自動解析（自己ループポート除外）して Go サイドカーの上流プロキシと同期。ローカルプロキシ候補カードからワンクリック切替や 3 サンプル並列レイテンシ計測（初回接続／再利用接続の内訳表示＆最速バッジ）を行えます。
+- **リアルタイム統計＆キャッシュ管理**：RAM / ディスクヒット率、API P50 レイテンシ、接続再利用率、表示中パネル限定の有界 SSE ログ（`<= 150` 件）を表示。ACGPower キャッシュ自動検出（パス正規化・書き込み権限の多言語エラー案内）、macOS キャッシュ移行、RAM クリア、進捗表示付きキャッシュ修復・旧版スリム化に対応。
 
-### 🧩 非破壊 MV3 Tarou 拡張機能ホスト
-- **元ディレクトリ完全保護**：展開済みの `Chrome-Extension-Tarou` を自動検出（または手動選択 / `TAROU_EXTENSION_DIR` 指定）し、`manifest_version: 3` と `background.js` を検証した上でステージング領域を構築します。`assets/` は Windows ジャンクションまたは macOS シンボリックリンクで参照し、削除前に `cleanStagedDirectorySafely()` で必ずリンク解除します。
-- **認証付きローカル MV3 ブリッジ**：`127.0.0.1:0` と 24 バイトのランダムトークンで保護された WebSocket 経由で、`chrome.sidePanel`、`chrome.windows`、`chrome.tabs`、`chrome.contextMenus`、`chrome.scripting`、および読み取り専用 `chrome.debugger`（上限付き `Network.enable`: `16MB/4MB/64KB`）を提供します。
-- **柔軟な表示形態**：右サイドパネル埋め込み（別ウィンドウ利用時の競合を防ぐ遅延マウント）、ドッキング可能な独立戦闘ウィンドウ（`WindowPanel`）、Tarou 効果音ミュート切替、デスクトップ通知オーバーレイ（`TarouNotificationOverlay`）に対応。
+### 🧩 非破壊 MV3 拡張ホスト・カスタム拡張・ユーザースクリプト
+- **Tarou MV3 拡張ホスト**：展開済み `Chrome-Extension-Tarou` を自動検出または手動選択（`TAROU_EXTENSION_DIR` 指定も可）。`manifest_version: 3` と `background.js` を検証して隔離ステージングを作成し、`assets/` は Windows Junction / macOS Symlink でマウント（失敗時はコピーへ自動フォールバック）。削除時は `cleanStagedDirectorySafely()` でリンク解除してから片付けるため元フォルダを一切変更しません。内蔵 SidePanel、独立ドッキング可能 `WindowPanel`、ツールバーショートカット、通知音独立ミュート、通知オーバーレイ（`ExtensionNotificationOverlay`）、Tarou からの GBF リンクをコンパニオン窓で開く機能を備えます。
+- **実験的カスタム展開済み拡張機能（既定オフ）**：Tarou と分離された `ExtensionRegistry` / `ExtensionHostBridge` 上で、アカウントパーティションごとにローカル MV3 拡張を読み取り専用ステージングしてマウント。`chrome.sidePanel`、`chrome.windows`、`chrome.tabs`、`chrome.contextMenus`、`chrome.webNavigation`、`chrome.offscreen`、`chrome.runtime.onInstalled`、内容サイズ適応ポップアップ、アイコン付きツールバーメニュー、およびホスト権限ゲート付き `chrome.scripting`（`executeScript` / `insertCSS` / `removeCSS` / 動的スクリプト検証）に対応。
+- **実験的ローカルユーザースクリプト（`.user.js`・既定オフ）**：ユーザー指定のローカル `.user.js` または確認済み HTTPS URL から読み取り専用 MV3 拡張を動的生成（サードパーティ製スクリプト本体は同梱せず、任意のコミュニティ例リンク入力のみ提供）。対象は GBF ゲームドメイン限定（認証・決済ページ除外）。キャッシュ済み `@require`、`GM_registerMenuCommand`（ツールバーメニュー統合）、`GM_addElement`、`FormData` 送信、既定オフのゲームドメイン向けクリップボード許可サブスイッチ、ツールバークイック切替に対応。
 
-### 🖥️ Windows & macOS ネイティブ合成とマルチウィンドウ
-- **macOS ネイティブ最適化**：
-  - **ハードウェア合成器クリッピング（`native/mac_clip.mm`）**：macOS の Electron `View` が幅広の子ビューを切り抜かない制約に対し、`BaseWindow` + 透過穴あき `shellView` + ユニバーサル Objective-C++ アドオン `mac_clip.node`（`arm64` + `x86_64`）を用いて `CALayer` マスクと `hitTest` 透過を実現しています。
-  - **非フォーカス透過ウィンドウのカーソル転送**：AppKit `NSTrackingArea (NSTrackingActiveAlways)` とローカルイベント監視により、透過オーバーレイのホバー／離脱判定を正確に維持します。
-  - **3言語ネイティブメニューと操作感**：日/中/英のアプリメニュー（`Cmd+C/V/X/A/Z/Q/W`）、信号機ボタンの余白自動調整（全画面時は自動解除）、Squircle Dock アイコン、ボスキーの `Option` 表記に対応。
-- **マルチアカウント＆コンパニオンウィンドウ（2窓）**：
-  - アカウント別の独立 Session（`persist:gbf-game-*`）で複数アカウントを管理し、個別に入口（Web版 / Steam版）を上書き設定可能。
-  - **コンパニオンウィンドウ**：同一アカウントのログイン状態を共有したままサブウィンドウを開き、メインウィンドウ左右へのスマートスナップ／ドッキング（`WindowDockManager`）に対応します。
+### 🖥️ Windows & macOS ネイティブ合成・デュアル機能パネル・マルチアカウント
+- **デュアルモード機能パネル（`detached` / `inline`）**：既定では自由に移動・吸着できる独立 `ToolPanelWindow` として動作し、設定からワンクリックでメイン窓右側の内蔵ペイン（ドラッグ境界バー付き）へ切替可能。どちらも `ToolPanelWorkspace` を共有し、ゲーム幅を変動させません。
+- **没入モード＆テーマ表現**：`Cmd/Ctrl+Shift+F` で没入モードを切替・永続化（画面上端ホバーでツールバー表示）。Windows は `titleBarOverlay` の代わりにツールバー自前ウィンドウボタンを採用し没入モード時のゲーム右上メニュー被りを解消、macOS は信号機ボタンを自動非表示にします。ライト／ダークの放射状トランジションやダーク時アプリアイコン／Dock／タスクバー同期も搭載。
+- **Web / Steam / GREE の 3 入口＆マルチアカウント分離**：グローバルまたはアカウント個別に **Web（Mobage/DMM）**・**Steam**・**GREE モバイル SP** を選択可能（`GREE` は独立パーティションでモバイル UA と `320px` SP ビューポートを分離維持）。`persist:gbf-game-*` による完全なアカウント分離、**サブアカウント休止**（ログイン状態を保持したまま窓とビューを解放）、および**同一アカウント 2 窓（コンパニオンウィンドウ）**のエッジ吸着ドッキング＆テーマ同期に対応。
+- **macOS ネイティブ最適化**：`BaseWindow` + 透過くり抜き `shellView` + ユニバーサルバイナリ `native/mac_clip.mm`（`arm64` + `x86_64`）による `CALayer` 切り抜き＆`hitTest` 透過、`NSTrackingArea` による非フォーカス浮遊窓のホバー転送、日/中/英ネイティブメニュー、`Option` ボスキー、トラックパッドの誤スワイプ戻る防止、バックグラウンド動作維持（App Nap 回避オプション）を実装。
 
-### 🔖 デスクトップ補助機能
-- **フローティングブックマーク（`BookmarkOverlay`）**：日/中/英に対応した 15 個の初期ブックマーク（未編集プリセットは言語切替時に自動翻訳）、ゲーム領域上端ホバーバー、キーボードショートカット（入力欄フォーカス時は自動回避）、JSON インポート／エクスポートに対応。
-- **リキッドガラス・浮遊ボール（`FloatingBallOverlay`）**：ゲーム画面上にドラッグ配置できる透過ショートカットボタンを複数配置可能（短押しで移動、0.55 秒長押しで現在ページを登録）。
-- **マウスジェスチャー（`GestureOverlay`）**：右ドラッグでコマンド実行・URL 遷移。macOS では `deferContextMenuIfTracking` により右クリック押下時のメニュー表示をボタン離脱まで遅延させ、ジェスチャーと両立しています。
-- **ボスキー・ズーム・データ管理**：グローバルショートカットで全窓非表示＆ミュート（macOS 全画面時は `app.hide()` / `app.show()`）、`50%–200%` ズーム、最前面固定、設定全体のバックアップ／復元、プロファイル別セッション消去、初期化に対応。
+### 🔖 デスクトップ補助ツール・ダウンロード管理・診断
+- **フローティングブックマーク（`BookmarkOverlay`）**：日/中/英 15 件の既定ブックマーク（未編集の既定名は言語切替時に自動翻訳）、ゲーム上端ホバー展開、表示倍率連動＆タグサイズスライダー、キーボード＆マウスサイドボタンショートカット、同一ページ再クリック時の既定リロード、非フォーカス時維持オプション、JSON インポート／エクスポート。
+- **リキッドガラス浮遊ボール（`FloatingBallOverlay`）**：ゲーム画面内に複数配置できる半透明ショートカット。クリックで移動、0.55 秒長押しで現在ページを保存、同一 URL クリック時リロード設定、色調・透明度調整に対応。
+- **救援IDクリック自動貼り付け（既定オン・切替可）**：`#quest/assist_entry_id` の空入力欄を物理クリックすると、クリップボード内の単一 8 桁 ID を検証し Chromium 標準 `paste()` で入力します（DOM 非改変・自動参戦なし）。
+- **マウスジェスチャー（`GestureOverlay`）**：右ドラッグ方向認識による操作・URL ジャンプ。macOS では `deferContextMenuIfTracking` により右クリックメニューとの競合を回避。
+- **ダウンロード進捗・ショートカット・データ管理**：トップツールバーと独立パネルの双方にダウンロード進捗ピルを表示（狭い幅では「その他」メニューへ収束し、OS タスクバー進捗とも同期）。起動ページ設定（Top / マイページ / 任意 GBF URL）、Windows 標準 `F5` リロード、バックグラウンド実行維持オプション、ボスキーによる一括非表示＆ミュート、`50%–200%` ズーム、最前面固定、設定一括バックアップ／復元に対応。
+- **内蔵診断ウィンドウ（Debug モード・既定オフ）**：オンにすると匿名化済みの起動タイミング、エンジン／セッションイベント、プロセス別 CPU・メモリ・アイドルウェイクアップ統計を記録し、単一 JSON として出力できます。
 
-### 🔄 節度あるアップデートとポータブルデータ分離
-- **ユーザー主導の更新**：`autoDownload` と `autoInstallOnAppQuit` を無効化し、新バージョン検出時は必ずユーザー確認の上で実行（「今はしない」「このバージョンをスキップ」に対応）。インストール前には Go サイドカーのファイルロックを安全に解放します。
-- **Windows ポータブルモード**：パッケージ済み Windows 版で同一ディレクトリに `Uninstall*.exe` が無く `<exeDir>\data` が書き込み可能な場合、`userData` と `sessionData` を `<exeDir>\data` へ自動リダイレクトします。
+### 🔄 控えめな全プラットフォームアプリ内更新＆ポータブル分離
+- **ユーザー主導のアップデート**：`autoDownload` と `autoInstallOnAppQuit` を厳格に無効化し、ライト／ダーク対応の専用更新ダイアログ（「今すぐ更新」「後で」「このバージョンをスキップ」および直リンク折りたたみ付き）から更新できます：
+  - **Windows インストーラー版（NSIS）**：アプリ内でダウンロード後、Go サイドカーのロックを解放してインストーラーを起動。
+  - **Windows ポータブル版（`.zip`）**：アプリ内ストリーミングダウンロード＆SHA-256 検証後、独立した PowerShell スワッパーで `<exeDir>\data` を保持したまま上書き更新。
+  - **macOS（`.dmg`）**：アプリ内ストリーミングダウンロード＆SHA-256 検証後、`.dmg` を自動で開き「アプリケーション」へのドラッグ上書きを案内。
+- **Windows ポータブル自動分離**：Windows パッケージ実行時に同階層の `Uninstall*.exe` が無く `<exeDir>\data` が書き込み可能な場合のみ、`userData` / `sessionData` を `<exeDir>\data` へ自動リダイレクトします。
 
 ---
 
 ## クイックスタート
 
-### 方法 1：ビルド済みパッケージを使用（推奨）
+### 方法 1：ビルド済みリリースを使う（推奨）
 
 #### Windows (`x64`)
-1. [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) からダウンロード：
-   - **インストーラー版**：`GBF Accelerator Browser Setup x.y.z.exe`（アプリ内確認による自動更新に対応）。
-   - **ポータブル版**：`GBF Accelerator Browser-x.y.z-win.zip`（解凍して即起動。設定やキャッシュは同階層の `data/` に保存されます）。
-2. 初回起動時のガイドに従い、**ゲーム入口**・**キャッシュディレクトリ**・**上流プロキシ**・**Tarou 展開フォルダ**を設定します。
+1. [Releases ページ](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) からダウンロード：
+   - **インストーラー版**：`GBF-Accelerator-Browser-Setup-<version>.exe`（ユーザー確認型アプリ内更新に対応）。
+   - **ポータブル版**：`GBF-Accelerator-Browser-<version>-win.zip`（展開して即起動、設定とキャッシュは同階層の `data/` に保存され、`data/` を維持したアプリ内更新にも対応）。
+2. 初回起動ウィザードで **ゲーム入口**、**静的キャッシュフォルダ**、**上流プロキシ（ローカルプロキシ自動検出付き）**、**展開済み Tarou フォルダ** を設定します。
 
 #### macOS (`Universal 2`: Apple Silicon & Intel)
-1. [GitHub Releases](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から `.dmg` をダウンロードします。
-2. `GBF Accelerator Browser.app` を「アプリケーション」フォルダへドラッグします。
-3. **未公証ビルドに関する注意**：Apple Developer による公証を行っていないため、初回起動時に Gatekeeper でブロックされた場合は「システム設定 -> プライバシーとセキュリティ」から許可するか、以下を実行してください：
+1. [Releases ページ](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases) から `GBF-Accelerator-Browser-<version>-universal.dmg` をダウンロード。
+2. `.dmg` を開き、`GBF Accelerator Browser.app` を「アプリケーション」フォルダへドラッグ。
+3. **未公証ビルドの注意**：Apple Developer による公証を行っていないため、初回起動時に Gatekeeper でブロックされた場合は「システム設定 -> プライバシーとセキュリティ」で許可するか、ターミナルで次を実行してください：
    ```bash
    xattr -cr "/Applications/GBF Accelerator Browser.app"
    ```
 
 ---
 
-### 方法 2：ソースコードから実行・ビルド
+### 方法 2：ソースコードから起動・ビルド
 
-#### 動作要件
-- **Node.js** `22+` および **pnpm**
-- **macOS**：Xcode Command Line Tools（`native/mac_clip.mm` のビルドに `clang++` が必要）
+#### 必要環境
+- **Node.js** `22+` および **pnpm** `10+`
+- **macOS の追加要件**：Xcode Command Line Tools（`native/mac_clip.mm` の自動ビルドに必要な `clang++`）
 
 #### クローン・エンジン同期・起動
 ```bash
-# 1. リポジトリ取得と依存パッケージ導入
+# 1. リポジトリ取得と依存パッケージのインストール
 git clone https://github.com/Sagisawa/GBF-Accelerator-Browser.git
 cd GBF-Accelerator-Browser
 pnpm install --frozen-lockfile
 
-# 2. Go 加速エンジンバイナリを resources/engine/ へ同期
-#    ../go-Accelerator/bin を優先し、無い場合は Sagisawa/GBF-Accelerator Release から取得
+# 2. Go 加速エンジンバイナリを resources/engine/ に同期
+#    ローカル隣接の ../go-Accelerator/bin を優先探索し、無ければ engine-ref.txt / GitHub Release から取得
 pnpm engine:sync
 # GitHub Release から強制取得する場合：
 pnpm engine:sync:release
 
-# 3. 開発モード起動（macOS では mac_clip.node を自動コンパイル）
+# 3. 開発モードで起動（macOS では resources/native/mac_clip.node を自動ビルド）
 pnpm dev
 ```
 
 #### 主な環境変数
-- `GBF_ACCELERATOR_BIN`：ローカルの `GBF_Accelerator` / `Chrome` バイナリを明示指定。
-- `TAROU_EXTENSION_DIR`：展開済み Tarou 拡張フォルダを明示指定。
-- `GBF_UPDATE_FEED_URL`：ローカル更新テスト用の静的フィード URL。
+- `GBF_ACCELERATOR_BIN`：ローカルの `GBF_Accelerator`（または `Chrome`）実行ファイルパスを明示指定。
+- `TAROU_EXTENSION_DIR`：展開済み Tarou 拡張フォルダのパスを明示指定。
+- `GBF_UPDATE_FEED_URL`：ローカルの静的更新フィードを使ったアップデート検証用 URL。
 
 ---
 
 ## よくある質問とトラブルシューティング (FAQ)
 
-### Q1: Tarou 拡張を読み込めない／`.zip` や `.crx` をそのまま指定できますか？
-- **原因**：MV3 拡張ホストは展開済みの `manifest.json`（`manifest_version: 3`）や `background.js` を直接参照する仕様のため、圧縮アーカイブは読み込めません。
-- **対処**：Tarou を通常のフォルダに展開し、その直下に `manifest.json` と `background.js` がある状態でガイドまたは「太郎 -> ディレクトリ管理」から指定してください。Windows は各ドライブ直下の `Chrome-Extension-Tarou`、macOS は `~/Chrome-Extension-Tarou`、`~/Downloads/Chrome-Extension-Tarou`、`~/Documents/Chrome-Extension-Tarou` を自動探索します。
+### Q1: Tarou 拡張が読み込めない／`.zip` や `.crx` を選ぶと失敗します
+- **原因**：MV3 拡張ホストは展開済みの `manifest.json`（`manifest_version: 3` 必須）と `background.js` を直接参照します。
+- **対処**：Tarou 拡張を通常フォルダに展開し、直下に `manifest.json` と `background.js` がある状態でウィザードまたは「太郎 -> フォルダ管理」から選択してください。Windows は各ドライブ直下の `Chrome-Extension-Tarou`、macOS は `~/Chrome-Extension-Tarou`・`~/Downloads/Chrome-Extension-Tarou`・`~/Documents/Chrome-Extension-Tarou` を自動探索します。
 
-### Q2: 単体版 `GBF-Accelerator` をすでに起動している場合、競合しませんか？
-- **競合しません**。起動時に `127.0.0.1:8125` を確認し、稼働中のインスタンスを検知した場合は **`attached` モード** でそのまま相乗り接続します。本ブラウザを閉じても単体版側を強制終了することはありません。
+### Q2: 単体版 `GBF-Accelerator` をすでに起動していますが、ポート競合しませんか？
+- **競合しません**。起動時に `EngineManager` が `127.0.0.1:8125` を検知すると自動的に **`attached` モード**へ切り替わり、稼働中のプロキシ／コントロールポートをそのまま再利用します。本ブラウザ終了時に単体版エンジンを停止することもありません。
 
-### Q3: ACGPower や旧バージョン加速器のキャッシュを再利用するには？
-- 初回ガイドまたは「加速」タブの **【自動検出】** / **【フォルダ選択】** から既存のキャッシュルート（例：`D:\acgpower\cache\gbf\https` や `~/Library/Application Support/ACGPower/cache/gbf`）を指定してください。単体版 Go エンジンへアタッチ済みの場合は、その設定を自動で引き継ぎます。
+### Q3: ACGPower や旧バージョンで蓄積した数十 GB のキャッシュを引き継げますか？
+- 初回ウィザードまたは「加速」タブの **【自動検出】**／**【フォルダ選択】** から既存キャッシュ（Windows: `D:\acgpower\cache\gbf\https` や `Program Files` 配下、macOS: `~/Library/Application Support/ACGPower/cache/gbf` 等）を指定してください。パスの正規化と書き込み権限確認を自動で行います。単体版エンジンへアタッチしている場合はその設定をそのまま継承します。
 
-### Q4: Windows のインストーラー版とポータブル版でデータ保存先はどう違いますか？
-- **NSIS インストーラー版**（`Uninstall*.exe` が存在する場合）：`%APPDATA%\gbf-accelerator-browser`。
-- **ポータブル版**（`Uninstall*.exe` が無く `<exeDir>\data` が書き込み可能な場合）：`<exeDir>\data`。
-- **設定移行**：「設定 -> データ管理」から設定一式を JSON エクスポート／インポートできます。
+### Q4: Windows インストーラー版とポータブル版で設定データの保存先はどこですか？
+- **インストーラー版**（同階層に `Uninstall*.exe` が存在）：`%APPDATA%\gbf-accelerator-browser`
+- **ポータブル版**（Windows パッケージ実行・`Uninstall*.exe` 無し・`<exeDir>\data` 書込可）：`<exeDir>\data`
+- **移行方法**：「設定 -> データ管理」から設定一式（ブックマーク・浮遊ボール・ジェスチャー・アカウント情報・パネルレイアウト・一般設定）を JSON でエクスポート／インポートできます。
 
-### Q5: macOS でアプリ内自動インストールではなく Release ページが開くのはなぜですか？
-- macOS の Squirrel.Mac による上書き自動更新には、Apple Developer 証明書による署名と公証（Notarization）が必須であるためです。未署名ビルドでは安全のため確認後に GitHub Releases ページを案内します。
+### Q5: Windows ポータブル版や macOS でもアプリ内アップデートに対応していますか？
+- **はい、いずれもユーザー確認型のアプリ内ストリーミングダウンロード＆SHA-256 検証に対応しています**：
+  - **Windows ポータブル版**：検証後、独立した PowerShell スクリプトにより `data/` を保持したまま実行ファイルを上書き更新します。
+  - **macOS**：未署名オープンソースビルドのため Squirrel.Mac によるサイレント置換は行いませんが、アプリ内で `.dmg` を検証付きダウンロードした後に自動で開き、ドラッグ上書きできます（ダイアログ内に GitHub Releases の直リンクも併設）。
 
-### Q6: Web 版（Mobage/DMM）と Steam 版の切り替えや Mobage ログイン不調の対処は？
-- 「設定 -> ウィンドウ -> 既定のゲーム入口」で全体切替できるほか、「アカウント」タブで**アカウントごとに個別上書き**できます。
-- セッションは `https://*.mobage.jp/*` の `USE_CHIPS` / `; Partitioned` 除去を標準適用しています。古い Cookie が残ってログインできない場合は、「アカウント」タブから対象プロファイルのセッション消去を実行してください。
+### Q6: Web 版（Mobage / DMM）・Steam 版・GREE モバイル版の切替やログイン不具合の対処は？
+- 「設定」で全体の既定入口を切り替えられるほか、「アカウント」タブで**アカウントごとに個別指定**できます（`GREE` は独立パーティションでモバイル UA と `320px` 画面幅を分離維持するため他アカウントへ影響しません）。
+- `https://*.mobage.jp/*` の `USE_CHIPS` / `; Partitioned` 除去（Go エンジン未接続時も有効）および FedCM 無効化を内蔵しています。古い Cookie が原因で認証が通らない場合は「アカウント」タブから対象プロファイルのセッションをクリアして再ログインしてください。開発者向け回帰チェックは [docs/login-regression.md](docs/login-regression.md) を参照してください。
 
-### Q7: macOS でマウスジェスチャーや透過オーバーレイの挙動がおかしい場合は？
-- `GestureManager` は `mousedown` 時のコンテキストメニューをボタン離脱まで遅延（`deferContextMenuIfTracking`）し、`native/mac_clip.mm` の `NSTrackingArea` でオーバーレイのカーソル移動／離脱判定を補助しています。
+### Q7: macOS でマウスジェスチャー時に右クリックメニューが出る／浮遊窓のホバーが解除されない場合は？
+- `GestureManager` の `deferContextMenuIfTracking` により右ボタン押下中はメニュー表示を保留し、ドラッグでジェスチャーが成立した場合はメニューを抑止します。また `native/mac_clip.mm` の `NSTrackingArea` が非フォーカス浮遊窓へマウス出入りイベントを転送します。
 
-### Q8: 実験機能の「展開アニメーション無効化」は非介入ルールに反しませんか？
-- デフォルトでは **OFF** です。ユーザーが明示的に有効化した場合にのみ、Electron 標準の `insertCSS(..., { cssOrigin: 'user' })` によって CSS のみを適用しており、DOM への `<style>` 挿入や JS 注入は行いません。
+### Q8: 実験スイッチ（アニメーション無効化・ローカルユーザースクリプト・カスタム拡張）や救援ID貼り付けは非介入原則に反しませんか？
+- **展開アニメーション無効化**（既定オフ）：有効時のみ Chromium 標準 `webContents.insertCSS(..., { cssOrigin: 'user' })` で純 CSS を適用し、DOM `<style>` ノード挿入や JS 注入は行いません。
+- **ローカルユーザースクリプト（`.user.js`）＆カスタム展開済み拡張**（いずれも既定オフ）：リスク確認後にのみ有効化され、ホストのスコープ／権限ゲート管理下で標準 MV3 拡張としてアカウント別に読み取り専用マウントされます（`gamePreload.ts` は変更せず、オフで即時アンロード）。
+- **救援IDクリック自動貼り付け**（既定オン・設定でオフ可）：`#quest/assist_entry_id` の空入力欄を物理クリックしたときのみ 8 桁 ID を検証して標準 `webContents.paste()` を実行します（DOM 非改変・合成入力ゼロ・自動参戦なし）。
 
 ---
 
-## 開発・テストと検証境界
+## 開発・テスト・検証境界
 
-### ビルド＆パッケージコマンド
+### 検証およびビルドコマンド
 
 **Windows PowerShell 5.1**：
 ```powershell
+pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 永続化関連の変更時はカバレッジ閾値 (>= 55%) も確認
+pnpm test:coverage
 
 pnpm dist:dir
 pnpm dist:win
@@ -259,45 +278,38 @@ pnpm dist:win
 
 **macOS**：
 ```bash
-pnpm typecheck && pnpm test && pnpm build
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
-# Universal 2 (.dmg)
+# Universal 2 (.dmg) パッケージ作成
 pnpm dist:mac
 
-# Apple Silicon ローカル高速ビルド
+# Apple Silicon 向けローカル高速ビルド
 pnpm exec electron-builder --mac --arm64 --dir
 ```
 
-### 自動テストマトリクス (Test Matrix)
+### 自動テストマトリクス
 
-リポジトリには **25 個の Vitest テストファイル（計 157 テスト）** とビルド検証が組み込まれています：
+本リポジトリには **68 ファイル・576 件の Vitest ユニットテスト（うち 10 ファイルは Vue レンダラーコンポーネント＆Store テスト）**、ESLint / `tsc` / `vue-tsc` 静的検査、`src/shared`・`src/main` の 55% カバレッジ基準、およびビルド時 Preload 単一ファイルガードが含まれます：
 
-| テスト項目 | 検証内容 | 状態 |
+| 検証領域 | カバー範囲 | 状態 |
 | :--- | :--- | :---: |
-| `pnpm typecheck` | Main / Preload (`tsconfig.node.json`) と Vue レンダラー (`tsconfig.web.json`) の厳格型チェック | **PASS** |
-| `certPinning.test.ts` (14) | GBF / Mobage MITM ドメイン判定、X.509 ローカル CA 検証、有効期限、および `ws.game.*` 委譲 (`-3`) | **PASS** |
-| `gamePreload.test.ts` (2) | 起動期オブザーバーの自動切断とグローバル変数非公開境界 | **PASS** |
-| `gameViewport.test.ts` (14) | ビューポート切り抜き計算、`gameView` 幅不変性、モーダル／外部ドメイン緩和 | **PASS** |
-| `extensionHostBridge.test.ts` (4) | 無効 IPC チャネル破棄、`ENGINE_CONTROL_REQUEST` 検証、認証付きブリッジ | **PASS** |
-| `tarouExtensionHost.test.ts` (14) | 展開済み Manifest 検証、Win/Mac 自動探索、`cleanStagedDirectorySafely` リンク安全解除 | **PASS** |
-| `engineManager.test.ts` / `cacheDiscovery.test.ts` (14) | `attached` / `spawned` 起動引数、`-watch-stdin` フォールバック、OS 別キャッシュ探索 | **PASS** |
-| `managedProxyManager.test.ts` (7) | Chromium プロキシ設定文字列解析と自己ループ除外 | **PASS** |
-| `gestureManager.test.ts` / `gestures.test.ts` (11) | ジェスチャー方向判定と macOS 右クリック遅延メニュー制御 | **PASS** |
-| `transparentOverlayWindow.test.ts` / `windowDockManager.test.ts` (12) | 透過オーバーレイのクリックスルー制御とマルチウィンドウ端吸着計算 | **PASS** |
-| `bookmarks.test.ts` / `floatingBall.test.ts` (15) | 3 言語デフォルトブックマーク同期／保持と浮遊ボール状態サニタイズ | **PASS** |
-| `appSettings.test.ts` / `profileManager.test.ts` / `dataManagement.test.ts` (20) | ボスキー、プロファイル分離、設定エクスポート／インポート／初期化、アトミック書き込み (`atomicFile.test.ts`) | **PASS** |
-| `portableUserData.test.ts` / `updaterManager.test.ts` / `appMenu.test.ts` / `platform.test.ts` / `i18n.test.ts` (18) | Windows ポータブル分岐、節度ある更新管理、macOS 3 言語メニュー、起動時同期プラットフォーム判定 | **PASS** |
-| `raidNoAnimCss.test.ts` / `tarouPanelStyle.test.ts` (8) | ユーザー CSS ルールおよび Tarou サイドパネルスタイル正規化 | **PASS** |
-| Sandboxed Preload & ヘッドレス検証 | `out/preload/` に 6 つの単一バンドルのみ出力（`chunks/` 無し）；Windows `spawnSync` ヘッドレス探針終了コード `0` | **PASS** |
+| 静的検査 (`pnpm lint` & `pnpm typecheck`) | ESLint + メイン/Preload (`tsconfig.node.json`) + Vue レンダラー (`tsconfig.web.json`) | **PASS** |
+| セッション・証明書・認証セキュリティ | ローカル CA ピニング (`certPinning`)、Mobage CHIPS 洗浄＆ベースライン (`gameSession*`)、GREE 認証準備、IPC 認可 (`ipcAuth`)、サンドボックス `gamePreload` | **PASS** |
+| ビューポート・コンポジター・マルチウィンドウ | 切り抜き境界＆幅不変 (`gameViewport`)、デュアルパネル＆レイアウト (`windowManagerLayout` / `toolPanelWindow`)、コンパニオン入口切替、吸着 (`windowDockManager`)、`mac_clip`、モバイルスクロールバー CSS | **PASS** |
+| Go エンジン・キャッシュ・プロキシ連動 | `attached`/`spawned` 制御 (`engineManager`)、ACGPower キャッシュ検出＆検証 (`cacheDiscovery`)、システムプロキシ＆ループ除外 (`managedProxyManager`)、有界 SSE ログ | **PASS** |
+| MV3 拡張ホスト＆ユーザースクリプト | `ExtensionRegistry` / `ExtensionHostBridge` 分離、Tarou ホスト、カスタム拡張ホスト＆ゲート付き `chrome.scripting`、ローカルユーザースクリプト (`userscriptHost`) | **PASS** |
+| 補助ツール・ダウンロード・テーマアイコン | ブックマーク、浮遊ボール、マウスジェスチャー、透過オーバーレイ、トップトースト、救援IDクリック貼り付け、ダウンロード管理、ダークアイコン＆テーマ遷移 | **PASS** |
+| アップデータ・原子保存・診断 | NSIS / Windows ポータブル / macOS 更新 (`updaterManager` / `portableUpdater`)、ポータブル分離、原子書き込み＆破損隔離 (`atomicFile` / `storageQuarantine`)、データバックアップ、診断 | **PASS** |
+| レンダラーコンポーネント＆Store (`tests/unit/renderer/`) | `TopToolbar`、`ToolPanelWorkspace`、`AppInlinePanel`、`ProxyStrategyCard`、`UserscriptsCard`、`CustomExtensionsCard`、`UpdateCard`、`WindowBehaviorCard`、`ExperimentalTab`、`shellStore` | **PASS** |
+| Sandboxed Preload ガード | `electron.vite.config.mts` がビルド時に `out/preload/` 全 **10 本**の共有 `chunks/` ゼロを強制検証 | **PASS** |
 
-### 検証境界 (Verification Boundaries)
+### 検証境界
 
-- **検証済み (Verified)**：
-  - **Windows x64**：`typecheck`、`vitest`（25 ファイル / 157 ケース）、`electron-vite build`、`electron-builder --dir`、ヘッドレス Electron `sandbox: true` Preload 探針、および Windows 実機起動・ゲーム動作確認を完了。
-  - **macOS (`feat/macos-compatibility` を `main` へ統合)**：Apple Silicon 実機にて `BaseWindow` + `mac_clip.mm` コンポジタクリッピング、透過オーバーレイのカーソル追従、Option ボスキー、3 言語ネイティブメニュー、右クリック遅延メニューを実装・検証。
-- **環境依存の再確認項目 (Environment-Dependent)**：
-  - 初回フレームの同期プラットフォーム判定（`7167378`）は Windows で全ビルド／単テスト／探針を通過済みです。macOS 実機側では `main` を pull 後にコールドスタート時の見た目をご確認いただくことを推奨します。
-  - 未署名 macOS `.dmg` はご利用環境の Gatekeeper ポリシーに応じて隔離属性解除が必要です。
+- **自動検証済み (`Automated Verified`)**：
+  - 現行 `v1.3.0` にて `pnpm lint`・`pnpm typecheck`・`pnpm test`（**68 テストファイル / 576 テスト全合格**）および `out/preload/` 10 本の単一ファイル生成を確認済み。
+- **環境依存・手動確認が必要 (`Environment-Dependent / Manual`)**：
+  - **実機ログイン回帰**：単体テストでは実 Chromium と Mobage / GREE 認証挙動を代替できないため、Electron 更新や認証・Cookie・プロキシ・GREE 変更時は [docs/login-regression.md](docs/login-regression.md) に従い手動確認を実施してください。
+  - **未署名 macOS `.dmg`**：初回起動時の挙動は各 macOS 環境の Gatekeeper 設定に依存します。
 
 ---
 
@@ -305,38 +317,41 @@ pnpm exec electron-builder --mac --arm64 --dir
 
 ```text
 .
-├── .github/workflows/   # Windows / macOS デュアルプラットフォーム Release ワークフロー
-├── build/               # アプリアイコン (icon.ico / icon.icns / icon-mac.png / icon.png)
-├── docs/images/         # 日/中/英スクリーンショット ＆ スポンサー QR 画像
-├── native/              # macOS ネイティブクリッピング＆カーソル監視アドオン (mac_clip.mm)
-├── resources/           # 同梱リソース (engine/ Go サイドカー, native/ .node アドオン)
-├── scripts/             # sync-engine.mjs / build-mac-clip.mjs ビルド補助スクリプト
+├── .github/workflows/       # Windows / macOS デュアルプラットフォーム CI & Release ワークフロー
+├── build/                   # アプリアイコン (icon.ico / icon.icns / icon-mac*.png / icon.png)
+├── docs/
+│   ├── images/              # 日/中/英 画面スクリーンショットおよびスポンサー画像
+│   └── login-regression.md  # Mobage / GREE 手動ログイン回帰チェックリスト
+├── engine-ref.txt           # ピン留めされた上流 Go 加速エンジン参照バージョン
+├── native/                  # macOS ネイティブ切り抜き＆マウス監視アドオン (mac_clip.mm)
+├── resources/               # 同梱リソース (engine/ Go サイドカー, native/ .node アドオン, ライト/ダークアイコン)
+├── scripts/                 # sync-engine.mjs / build-mac-clip.mjs ビルド補助スクリプト
 ├── src/
-│   ├── main/            # Electron メインプロセス（エンジン・CA 検証・ビュー管理・Tarou ホスト・更新）
-│   ├── preload/         # サンドボックス化単一ファイル Preload スクリプト
-│   ├── renderer/        # Vue 3.5 + Pinia + Tailwind CSS 4 シェル UI ＆ オーバーレイ画面
-│   └── shared/          # 共通型定義、プラットフォーム判定、3 言語 i18n、ブックマーク＆ジェスチャー
-└── tests/unit/          # Vitest ユニットテストスイート（25 ファイル / 157 ケース）
+│   ├── main/                # Electron メインプロセス（エンジン、CA ピニング、ビュー、3 入口、MV3/スクリプトホスト、吸着、更新、診断、原子保存）
+│   ├── preload/             # 10 本のサンドボックス Preload（ビルド時 chunks/ ゼロ保証）
+│   ├── renderer/            # Vue 3.5 + Pinia + Tailwind CSS 4 シェル UI、デュアルパネル＆オーバーレイ
+│   └── shared/              # 共通型、プラットフォーム判定、日/中/英 i18n、ブックマーク・ジェスチャー・拡張＆バックアップ定義
+└── tests/unit/              # Vitest ユニットテスト（68 ファイル / 576 テスト、renderer/ テスト含む）
 ```
 
 ---
 
-## クレジット＆免責事項
+## クレジット・免責事項
 
 - コア加速エンジン：[Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
-- 本ツールはローカル静的キャッシュ、標準的なデスクトップブラウザシェル、および拡張機能ホスト互換レイヤーのみを提供するものであり、ゲームデータやスクリプト・メモリの改変および自動操作機能は含みません。Cygames 利用規約を遵守の上、外部拡張機能のご利用はご自身の責任にてご判断ください。
+- 本ソフトウェアはローカル静的リソースキャッシュ、クリーンなブラウザコンテナ、および非破壊の拡張機能ホスト互換層のみを提供します。ゲームデータ・スクリプト・メモリの改変や自動操作機能は含みません。Cygames の利用規約を遵守し、サードパーティ製拡張機能・ユーザースクリプト・補助ツールの利用はご自身の責任で判断してください。
 
 ---
 
-## スポンサー＆サポート
+## スポンサー・サポート
 
-**GBF Accelerator Browser** が快適な騎空士ライフに役立ちましたら、WeChat Pay にて開発者へコーヒーをご馳走いただけると励みになります ☕：
+**GBF Accelerator Browser** が空の旅のお役に立てましたら、WeChat Pay で作者にコーヒーをご馳走いただけると励みになります ☕：
 
 <details>
-  <summary>☕ <b>クリックして WeChat Pay QR コードを表示</b></summary>
+  <summary>☕ <b>WeChat Pay QR コードを表示</b></summary>
   <br/>
   <div align="center">
     <img src="docs/images/wechat_sponsor.jpg" alt="WeChat Sponsor" width="240" />
-    <p><i>いつもご支援ありがとうございます ~</i></p>
+    <p><i>応援ありがとうございます ~</i></p>
   </div>
 </details>
