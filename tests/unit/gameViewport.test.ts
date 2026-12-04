@@ -921,4 +921,76 @@ describe('ReloadMetricsGuard', () => {
     vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 100)
     expect(onSettled).not.toHaveBeenCalled()
   })
+
+  it('keeps suppressing shrink through post-load settle window on cold start / post-login load (no preReloadMetrics)', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    // Cold start or return from Mobage login: current metrics have no game column yet
+    guard.onNavigationStart(DEFAULT_GAME_METRICS)
+    guard.onNavigationCommitted(false)
+
+    // First unzoomed 320px metric arrives during load -> shrink suppressed
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_METRICS, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+
+    // did-finish-load arms the settle timer; shrink must remain suppressed until settle expires
+    guard.onLoadFinished(TRANSIENT_320_METRICS, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(true)
+
+    // Subsequent metric update (e.g. #submenu appearing while still zoom=1) 10ms after did-finish-load
+    vi.advanceTimersByTime(10)
+    expect(
+      guard.evaluateIncomingMetrics({ ...TRANSIENT_320_METRICS, hasSubmenu: true }, false, false, 1),
+    ).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+
+    // After settle expires, onSettled triggers final layout sync and shrink is no longer suppressed
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenCalledWith(null)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+  })
+
+  it('ignores stale did-finish-load before did-navigate commits, while still cleaning up on aborted did-stop-loading', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    guard.onNavigationStart(WIDE_METRICS)
+    // Outgoing document fires did-finish-load before the new navigation commits
+    guard.onLoadFinished(WIDE_METRICS, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(true)
+
+    // Even if server response takes longer than POST_LOAD_SHRINK_SETTLE_MS, guard must not expire early
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 500)
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(guard.shouldSuppressShrink()).toBe(true)
+
+    // New navigation finally commits and reports transient 320px -> still deferred
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_METRICS, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+    guard.onLoadFinished(WIDE_METRICS, false, false, 1)
+    vi.advanceTimersByTime(36)
+    expect(guard.evaluateIncomingMetrics(WIDE_METRICS, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: false,
+    })
+    expect(guard.shouldSuppressShrink()).toBe(false)
+
+    // Aborted navigation (never commits): did-stop-loading (allowUncommitted) cleans up after settle
+    guard.onNavigationStart(WIDE_METRICS)
+    guard.onLoadFinished(WIDE_METRICS, false, false, 1, { allowUncommitted: true })
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+  })
 })

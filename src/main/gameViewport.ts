@@ -58,7 +58,7 @@ export class ReloadMetricsGuard {
   }
 
   shouldSuppressShrink(): boolean {
-    return this.mainFrameLoading || this.preReloadMetrics !== null
+    return this.mainFrameLoading || this.preReloadMetrics !== null || this.settleTimer !== null
   }
 
   onNavigationStart(currentMetrics: GamePageMetrics): void {
@@ -85,14 +85,21 @@ export class ReloadMetricsGuard {
     mobageBarVisible: boolean,
     gbfSubmenuVisible: boolean,
     webZoomFactor: number,
+    options?: { allowUncommitted?: boolean },
   ): void {
     if (!this.mainFrameLoading) {
+      return
+    }
+    if (!this.navigationCommitted && !options?.allowUncommitted) {
       return
     }
     this.mainFrameLoading = false
 
     if (!this.preReloadMetrics) {
-      if (this.suppressedShrinkWhileLoading && currentMetrics.hasGameColumn) {
+      if (
+        this.navigationCommitted ||
+        (this.suppressedShrinkWhileLoading && currentMetrics.hasGameColumn)
+      ) {
         this.scheduleSettle()
       }
       this.suppressedShrinkWhileLoading = false
@@ -135,12 +142,13 @@ export class ReloadMetricsGuard {
     webZoomFactor: number,
   ): ReloadMetricsGuardDecision {
     if (!this.preReloadMetrics) {
+      const suppressShrink = this.mainFrameLoading || this.settleTimer !== null
       if (this.mainFrameLoading) {
         this.suppressedShrinkWhileLoading = true
       }
       return {
         applyNow: true,
-        suppressShrink: this.mainFrameLoading,
+        suppressShrink,
       }
     }
 

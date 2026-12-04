@@ -764,22 +764,23 @@ export class CompanionWindowManager {
         wc.setZoomFactor(entry.zoomFactor)
       }
     })
-    const handleMainFrameLoadDone = (): void => {
+    const handleMainFrameLoadDone = (allowUncommitted = false): void => {
       entry.reloadGuard.onLoadFinished(
         entry.metrics,
         entry.mobageBarVisible,
         entry.gbfSubmenuVisible,
         entry.zoomFactor,
+        { allowUncommitted },
       )
     }
     wc.on('did-finish-load', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(entry.zoomFactor)
       }
-      handleMainFrameLoadDone()
+      handleMainFrameLoadDone(false)
     })
     wc.on('did-stop-loading', () => {
-      handleMainFrameLoadDone()
+      handleMainFrameLoadDone(true)
     })
     wc.on('did-fail-load', (_e, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return

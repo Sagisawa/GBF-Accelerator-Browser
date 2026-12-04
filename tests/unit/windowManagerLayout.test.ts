@@ -2333,4 +2333,114 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
       vi.useRealTimers()
     }
   })
+
+  it('prevents 320px shrink flash after returning from login (cold metrics) and ignores stale pre-commit did-finish-load', async () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('reload-edge-cases-')
+    try {
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      }
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+      }
+
+      // Establish 627px fitted window first
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      expect(win.bounds.width).toBe(627)
+
+      // Edge case 1: Navigate away to Mobage login (resets metrics) then return to GBF
+      gameWc.emit('did-start-navigation', {}, 'https://connect.mobage.jp/login', false, true)
+      gameWc.emit('did-navigate', {}, 'https://connect.mobage.jp/login')
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/#mypage', false, true)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#mypage')
+      win.setBoundsCalls.length = 0
+
+      // did-finish-load arrives before GBF zoom applies; transient 320px arrives right after
+      gameWc.emit('did-finish-load')
+      vi.advanceTimersByTime(5)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+
+      // 36ms later GBF applies zoom and restores 627px
+      vi.advanceTimersByTime(36)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+
+      // Edge case 2: Slow reload where outgoing document fires did-finish-load before did-navigate
+      gameWc.emit('did-start-navigation', {}, 'https://game.granbluefantasy.jp/#mypage', false, true)
+      gameWc.emit('did-finish-load')
+      vi.advanceTimersByTime(1500)
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#mypage')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+
+      gameWc.emit('did-finish-load')
+      vi.advanceTimersByTime(36)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 627,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1.96,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(627)
+
+      wm.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

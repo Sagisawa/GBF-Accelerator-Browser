@@ -473,19 +473,20 @@ export class GameViewController {
         void this.raidNoAnimCtrl.sync(wc)
       }
     })
-    const handleMainFrameLoadDone = (): void => {
+    const handleMainFrameLoadDone = (allowUncommitted = false): void => {
       this.reloadMetricsGuard.onLoadFinished(
         this.gameMetrics,
         this.callbacks.getMobageBarVisible?.() ?? false,
         this.callbacks.getGbfSubmenuVisible?.() ?? false,
         this.gameZoomFactor,
+        { allowUncommitted },
       )
     }
     wc.on('did-finish-load', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(this.gameZoomFactor)
       }
-      handleMainFrameLoadDone()
+      handleMainFrameLoadDone(false)
       if (this.gameLoadError) {
         this.gameLoadError = null
         this.callbacks.onSyncVisibility()
@@ -494,7 +495,7 @@ export class GameViewController {
       }
     })
     wc.on('did-stop-loading', () => {
-      handleMainFrameLoadDone()
+      handleMainFrameLoadDone(true)
     })
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return
