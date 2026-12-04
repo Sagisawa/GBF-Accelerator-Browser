@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { ChevronDown, ChevronUp, Gauge, Globe, RefreshCw, Search } from 'lucide-vue-next'
+import { CheckCircle2, ChevronDown, ChevronUp, Gauge, Globe, Loader2, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
   useShellStore,
   type GoConfig,
@@ -8,6 +8,7 @@ import {
   type UpstreamCandidate,
 } from '../../stores/shellStore'
 import { useI18n } from '../../i18n'
+import type { CandidateLatencyEntry } from '../../utils/latency'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
@@ -15,6 +16,7 @@ import UiCompoundField from '../../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
+import UpstreamCandidatesPanel from '../../components/UpstreamCandidatesPanel.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -36,11 +38,27 @@ let lastSubmittedUpstream: string | null = null
 const detectingUpstream = ref(false)
 const detectedProxies = ref<UpstreamCandidate[]>([])
 const detectProxyNote = ref<string | null>(null)
+const detectProxyNoteTone = ref<'amber' | 'rose'>('amber')
+const savingUpstream = ref(false)
+const applyingCandidateUrl = ref<string | null>(null)
+const justAppliedUpstream = ref(false)
+const proxyFeedback = ref<{ tone: 'emerald' | 'sky' | 'rose'; text: string } | null>(null)
 const testingLatency = ref(false)
 const latencyResult = ref<LatencyTestResult | null>(null)
+const comparingCandidates = ref(false)
+const candidateLatencyMap = ref<Record<string, CandidateLatencyEntry>>({})
 const refreshingSystemProxy = ref(false)
 
+let upstreamRequestSeq = 0
+let compareRequestSeq = 0
+let feedbackTimer: number | null = null
+let appliedIconTimer: number | null = null
+
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
+const appliedUpstreamUrl = computed(() => (store.goConfig?.upstream_proxy ?? '').trim())
+const isUpstreamDirty = computed(
+  () => !directMode.value && upstreamInput.value.trim() !== appliedUpstreamUrl.value,
+)
 const isManagedFollowSystemProxy = computed(
   () => store.managedProxyState.supported && store.managedProxyState.followSystemProxy,
 )
@@ -150,22 +168,104 @@ function patchGoConfig(patch: Partial<GoConfig>): Promise<boolean> {
   return task
 }
 
+function clearFeedbackTimer(): void {
+  if (feedbackTimer !== null) {
+    window.clearTimeout(feedbackTimer)
+    feedbackTimer = null
+  }
+}
+
+function clearAppliedIconTimer(): void {
+  if (appliedIconTimer !== null) {
+    window.clearTimeout(appliedIconTimer)
+    appliedIconTimer = null
+  }
+}
+
+function clearProxyFeedback(): void {
+  clearFeedbackTimer()
+  proxyFeedback.value = null
+}
+
+function showProxyFeedback(tone: 'emerald' | 'sky' | 'rose', text: string): void {
+  clearFeedbackTimer()
+  proxyFeedback.value = { tone, text }
+  if (tone === 'emerald' || tone === 'sky') {
+    feedbackTimer = window.setTimeout(() => {
+      proxyFeedback.value = null
+      feedbackTimer = null
+    }, 3500)
+  }
+}
+
+function markJustApplied(): void {
+  clearAppliedIconTimer()
+  justAppliedUpstream.value = true
+  appliedIconTimer = window.setTimeout(() => {
+    justAppliedUpstream.value = false
+    appliedIconTimer = null
+  }, 2200)
+}
+
 function setBooleanConfig(key: BooleanGoConfigKey, next: boolean): void {
   if (!isConnected.value) return
   const targetRef = booleanConfigRefs[key]
   if (targetRef.value === next) return
   targetRef.value = next
+  if (key === 'direct_mode') {
+    latencyResult.value = null
+  }
   void patchGoConfig({ [key]: next })
 }
 
-function commitUpstreamProxy(): Promise<boolean> {
-  if (!isConnected.value || directMode.value) return Promise.resolve(false)
+async function commitUpstreamProxy(options?: {
+  label?: string
+  candidateUrl?: string
+  notifyIfUnchanged?: boolean
+  silent?: boolean
+}): Promise<boolean> {
+  if (!isConnected.value || directMode.value) return false
   const next = upstreamInput.value.trim()
   upstreamInput.value = next
   const current = (store.goConfig?.upstream_proxy ?? '').trim()
-  if (next === (lastSubmittedUpstream ?? current)) return Promise.resolve(true)
+  if (next === (lastSubmittedUpstream ?? current)) {
+    if (options?.notifyIfUnchanged && next) {
+      showProxyFeedback('sky', t('accelerator.upstreamAlreadyActive', { target: options.label || next }))
+    }
+    return true
+  }
   lastSubmittedUpstream = next
-  return patchGoConfig({ upstream_proxy: next })
+  const seq = ++upstreamRequestSeq
+  savingUpstream.value = true
+  applyingCandidateUrl.value = options?.candidateUrl ?? null
+  justAppliedUpstream.value = false
+
+  const ok = await patchGoConfig({ upstream_proxy: next })
+  if (seq === upstreamRequestSeq) {
+    savingUpstream.value = false
+    applyingCandidateUrl.value = null
+    if (!options?.silent) {
+      if (ok) {
+        latencyResult.value = null
+        markJustApplied()
+        showProxyFeedback(
+          'emerald',
+          next
+            ? t('accelerator.upstreamSwitched', { target: options?.label || next })
+            : t('accelerator.upstreamCleared'),
+        )
+      } else {
+        const errMsg = store.statusMessage || t('accelerator.configApplyFailed')
+        store.statusMessage = null
+        showProxyFeedback('rose', errMsg)
+      }
+    }
+  }
+  return ok
+}
+
+function onUpstreamInput(): void {
+  justAppliedUpstream.value = false
 }
 
 function onUpstreamBlur(): void {
@@ -173,10 +273,26 @@ function onUpstreamBlur(): void {
   void commitUpstreamProxy()
 }
 
-function selectUpstreamCandidate(url: string): void {
+function selectUpstreamCandidate(cand: UpstreamCandidate): void {
   if (!isConnected.value || directMode.value) return
-  upstreamInput.value = url
-  void commitUpstreamProxy()
+  upstreamInput.value = cand.url
+  void commitUpstreamProxy({
+    label: cand.name || cand.url,
+    candidateUrl: cand.url,
+    notifyIfUnchanged: true,
+  })
+}
+
+function resetCandidateLatency(): void {
+  compareRequestSeq += 1
+  comparingCandidates.value = false
+  candidateLatencyMap.value = {}
+}
+
+function dismissDetectedProxies(): void {
+  detectedProxies.value = []
+  detectProxyNote.value = null
+  resetCandidateLatency()
 }
 
 function onSelectRamPreset(value: string): void {
@@ -234,23 +350,60 @@ async function handleDetectUpstream(): Promise<void> {
   if (!isConnected.value || detectingUpstream.value) return
   detectingUpstream.value = true
   detectProxyNote.value = null
+  detectProxyNoteTone.value = 'amber'
+  resetCandidateLatency()
   try {
     const res = await store.detectUpstreamProxies()
     detectedProxies.value = res.candidates
     if (!res.ok) {
+      detectProxyNoteTone.value = 'rose'
       detectProxyNote.value = res.error ?? t('accelerator.detectProxyFailed')
       return
     }
     if (res.found && res.primary) {
       if (!directMode.value && !upstreamInput.value.trim()) {
         upstreamInput.value = res.primary
-        await commitUpstreamProxy()
+        const primaryCand = res.candidates.find((c) => c.url === res.primary)
+        await commitUpstreamProxy({
+          label: primaryCand?.name || res.primary,
+          candidateUrl: res.primary,
+        })
       }
     } else {
+      detectProxyNoteTone.value = 'amber'
       detectProxyNote.value = t('accelerator.detectProxyNone')
     }
   } finally {
     detectingUpstream.value = false
+  }
+}
+
+async function handleCompareCandidates(): Promise<void> {
+  if (!isConnected.value || comparingCandidates.value || detectedProxies.value.length === 0) return
+  const targets = detectedProxies.value.map((c) => c.url)
+  const seq = ++compareRequestSeq
+  comparingCandidates.value = true
+  const initialMap: Record<string, CandidateLatencyEntry> = {}
+  for (const url of targets) {
+    initialMap[url] = { status: 'testing' }
+  }
+  candidateLatencyMap.value = initialMap
+
+  try {
+    await Promise.all(
+      targets.map(async (url) => {
+        const result = await store.testUpstreamLatency(url)
+        if (seq !== compareRequestSeq) return
+        candidateLatencyMap.value = {
+          ...candidateLatencyMap.value,
+          [url]: { status: 'done', result },
+        }
+      }),
+    )
+  } finally {
+    if (seq === compareRequestSeq) {
+      comparingCandidates.value = false
+    }
   }
 }
 
@@ -261,35 +414,65 @@ async function handleTestLatency(): Promise<void> {
     const targetProxy = isManagedFollowSystemProxy.value
       ? undefined
       : (directMode.value ? 'direct' : upstreamInput.value.trim()) || undefined
-    latencyResult.value = await store.testUpstreamLatency(targetProxy)
+    const res = await store.testUpstreamLatency(targetProxy)
+    latencyResult.value = res
+    if (
+      !isManagedFollowSystemProxy.value &&
+      !directMode.value &&
+      targetProxy &&
+      detectedProxies.value.some((c) => c.url === targetProxy)
+    ) {
+      candidateLatencyMap.value = {
+        ...candidateLatencyMap.value,
+        [targetProxy]: { status: 'done', result: res },
+      }
+    }
   } finally {
     testingLatency.value = false
   }
 }
 
 async function onToggleFollowSystemProxy(enabled: boolean): Promise<void> {
-  if (!store.managedProxyState.supported || refreshingSystemProxy.value) return
+  if (!isConnected.value || !store.managedProxyState.supported || refreshingSystemProxy.value) return
   refreshingSystemProxy.value = true
   try {
-    await store.setFollowSystemProxy(enabled)
+    const next = await store.setFollowSystemProxy(enabled)
+    latencyResult.value = null
+    if (enabled) {
+      if (next.noteCode === 'syncFailed') {
+        clearProxyFeedback()
+      } else {
+        showProxyFeedback('emerald', t('accelerator.followSystemProxyEnabled'))
+      }
+    } else {
+      showProxyFeedback('sky', t('accelerator.followSystemProxyDisabled'))
+    }
   } finally {
     refreshingSystemProxy.value = false
   }
 }
 
 async function handleRefreshSystemProxy(): Promise<void> {
-  if (!store.managedProxyState.supported || refreshingSystemProxy.value) return
+  if (!isConnected.value || !store.managedProxyState.supported || refreshingSystemProxy.value) return
   refreshingSystemProxy.value = true
   try {
-    await store.refreshSystemProxy()
+    const next = await store.refreshSystemProxy()
+    if (next.noteCode === 'syncFailed') {
+      clearProxyFeedback()
+    } else {
+      showProxyFeedback('emerald', t('accelerator.systemProxyRefreshed'))
+    }
   } finally {
     refreshingSystemProxy.value = false
   }
 }
 
 onBeforeUnmount(() => {
+  compareRequestSeq += 1
+  clearFeedbackTimer()
+  clearAppliedIconTimer()
   upstreamInputFocused.value = false
-  void commitUpstreamProxy()
+  void commitUpstreamProxy({ silent: true })
 })
 </script>
 
@@ -302,6 +485,7 @@ onBeforeUnmount(() => {
     <UiSettingRow
       v-if="store.managedProxyState.supported"
       :model-value="store.managedProxyState.followSystemProxy"
+      :disabled="!isConnected || refreshingSystemProxy"
       :label="t('accelerator.followSystemProxyLabel')"
       :description="t('accelerator.followSystemProxyDesc')"
       @update:model-value="onToggleFollowSystemProxy"
@@ -356,9 +540,28 @@ onBeforeUnmount(() => {
           :disabled="!isConnected || directMode"
           placeholder="socks5://127.0.0.1:7897"
           class="flex-1 px-2.5 py-1 font-mono text-[12px]"
+          @input="onUpstreamInput"
           @focus="upstreamInputFocused = true"
           @blur="onUpstreamBlur"
-          @keydown.enter="commitUpstreamProxy"
+          @keydown.enter="commitUpstreamProxy()"
+        />
+        <Loader2
+          v-if="savingUpstream"
+          class="w-3.5 h-3.5 animate-spin text-sys-blue mr-1.5 shrink-0"
+        />
+        <UiButton
+          v-else-if="isUpstreamDirty && isConnected"
+          size="xs"
+          variant="primary"
+          class="shrink-0"
+          @mousedown.prevent
+          @click="commitUpstreamProxy()"
+        >
+          {{ t('accelerator.applyUpstream') }}
+        </UiButton>
+        <CheckCircle2
+          v-else-if="justAppliedUpstream"
+          class="w-3.5 h-3.5 text-sys-green mr-1.5 shrink-0"
         />
       </UiCompoundField>
 
@@ -385,24 +588,38 @@ onBeforeUnmount(() => {
         </UiButton>
       </div>
 
-      <div v-if="detectedProxies.length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
-        <button
-          v-for="cand in detectedProxies"
-          :key="cand.url"
-          type="button"
-          :disabled="!isConnected || directMode"
-          class="px-2.5 py-1 rounded-full text-[11px] font-mono border border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary transition-colors cursor-pointer disabled:opacity-50"
-          :title="cand.url"
-          @click="selectUpstreamCandidate(cand.url)"
-        >
-          {{ cand.name ? `${cand.name}: ${cand.url}` : cand.url }}
-        </button>
-      </div>
-
-      <div v-else-if="detectProxyNote" class="text-[12px] text-label-tertiary leading-relaxed">
-        {{ detectProxyNote }}
-      </div>
+      <UpstreamCandidatesPanel
+        :candidates="detectedProxies"
+        :active-url="directMode ? '' : appliedUpstreamUrl"
+        :applying-url="applyingCandidateUrl"
+        :disabled="!isConnected || directMode"
+        :disabled-hint="directMode ? t('accelerator.detectProxyDirectModeHint') : null"
+        :note="detectProxyNote"
+        :note-tone="detectProxyNoteTone"
+        :can-compare="isConnected"
+        :comparing="comparingCandidates"
+        :latency-map="candidateLatencyMap"
+        @select="selectUpstreamCandidate"
+        @dismiss="dismissDetectedProxies"
+        @compare="handleCompareCandidates"
+      />
     </div>
+
+    <UiInsetPanel
+      v-if="proxyFeedback"
+      :tone="proxyFeedback.tone"
+      class="flex items-start justify-between gap-2 text-[12px] leading-relaxed animate-fade-soft"
+    >
+      <span class="min-w-0 break-words">{{ proxyFeedback.text }}</span>
+      <button
+        type="button"
+        class="shrink-0 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40"
+        :aria-label="t('common.close')"
+        @click="clearProxyFeedback"
+      >
+        <X class="w-3.5 h-3.5" />
+      </button>
+    </UiInsetPanel>
 
     <UiInsetPanel
       v-if="latencyResult"
@@ -514,7 +731,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <UiInsetPanel v-if="store.statusMessage" tone="sky" class="text-[12px]">
+    <UiInsetPanel v-if="store.statusMessage" tone="rose" class="text-[12px]">
       {{ store.statusMessage }}
     </UiInsetPanel>
   </UiCard>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CheckCircle2,
   Compass,
@@ -13,12 +13,14 @@ import {
 import { GAME_ENTRY_ORIGINS, type AppLanguage, type GameEntryId } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
+import type { CandidateLatencyEntry } from '../utils/latency'
 import TarouDogIcon from './ui/TarouDogIcon.vue'
 import UiBadge from './ui/UiBadge.vue'
 import BrandLogo from './ui/BrandLogo.vue'
 import UiButton from './ui/UiButton.vue'
 import UiInsetPanel from './ui/UiInsetPanel.vue'
 import UiSegmentedControl from './ui/UiSegmentedControl.vue'
+import UpstreamCandidatesPanel from './UpstreamCandidatesPanel.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -53,7 +55,11 @@ const refreshingSystemProxy = ref(false)
 const detectingUpstream = ref(false)
 const detectedProxies = ref<UpstreamCandidate[]>([])
 const detectProxyNote = ref<string | null>(null)
+const detectProxyNoteTone = ref<'amber' | 'rose'>('amber')
+const comparingCandidates = ref(false)
+const candidateLatencyMap = ref<Record<string, CandidateLatencyEntry>>({})
 const proxyFeedback = ref<string | null>(null)
+let compareRequestSeq = 0
 
 const gameEntryOptions = computed<
   ReadonlyArray<{
@@ -164,15 +170,24 @@ async function refreshSystemProxyInOnboarding(): Promise<void> {
   }
 }
 
+function resetCandidateLatency(): void {
+  compareRequestSeq += 1
+  comparingCandidates.value = false
+  candidateLatencyMap.value = {}
+}
+
 async function detectUpstreamInOnboarding(): Promise<void> {
   if (!isEngineConnected.value || detectingUpstream.value) return
   detectingUpstream.value = true
   detectProxyNote.value = null
+  detectProxyNoteTone.value = 'amber'
   proxyFeedback.value = null
+  resetCandidateLatency()
   try {
     const res = await store.detectUpstreamProxies()
     detectedProxies.value = res.candidates
     if (!res.ok) {
+      detectProxyNoteTone.value = 'rose'
       detectProxyNote.value = res.error ?? t('accelerator.detectProxyFailed')
       return
     }
@@ -181,6 +196,7 @@ async function detectUpstreamInOnboarding(): Promise<void> {
         customProxy.value = res.primary
       }
     } else {
+      detectProxyNoteTone.value = 'amber'
       detectProxyNote.value = t('accelerator.detectProxyNone')
     }
   } finally {
@@ -188,10 +204,49 @@ async function detectUpstreamInOnboarding(): Promise<void> {
   }
 }
 
-function selectUpstreamCandidate(url: string): void {
-  customProxy.value = url
+function selectUpstreamCandidate(cand: UpstreamCandidate): void {
+  customProxy.value = cand.url
   proxyFeedback.value = null
 }
+
+function dismissDetectedProxies(): void {
+  detectedProxies.value = []
+  detectProxyNote.value = null
+  resetCandidateLatency()
+}
+
+async function handleCompareCandidatesInOnboarding(): Promise<void> {
+  if (!isEngineConnected.value || comparingCandidates.value || detectedProxies.value.length === 0) return
+  const targets = detectedProxies.value.map((c) => c.url)
+  const seq = ++compareRequestSeq
+  comparingCandidates.value = true
+  const initialMap: Record<string, CandidateLatencyEntry> = {}
+  for (const url of targets) {
+    initialMap[url] = { status: 'testing' }
+  }
+  candidateLatencyMap.value = initialMap
+
+  try {
+    await Promise.all(
+      targets.map(async (url) => {
+        const result = await store.testUpstreamLatency(url)
+        if (seq !== compareRequestSeq) return
+        candidateLatencyMap.value = {
+          ...candidateLatencyMap.value,
+          [url]: { status: 'done', result },
+        }
+      }),
+    )
+  } finally {
+    if (seq === compareRequestSeq) {
+      comparingCandidates.value = false
+    }
+  }
+}
+
+onBeforeUnmount(() => {
+  compareRequestSeq += 1
+})
 
 function onSelectProxyMode(nextMode: string): void {
   proxyMode.value = nextMode as ProxyModeChoice
@@ -471,29 +526,19 @@ async function skipOnboardingOnly(): Promise<void> {
                 {{ t('accelerator.detectProxy') }}
               </UiButton>
             </div>
-            <div v-if="detectedProxies.length > 0" class="flex flex-wrap gap-1.5">
-              <button
-                v-for="cand in detectedProxies"
-                :key="cand.url"
-                type="button"
-                class="px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors cursor-pointer"
-                :class="
-                  customProxy.trim() === cand.url
-                    ? 'border-sky-500/60 bg-sky-500/15 text-sys-blue'
-                    : 'border-hairline bg-slate-500/10 hover:bg-sky-500/15 hover:text-sys-blue text-label-secondary'
-                "
-                :title="cand.url"
-                @click="selectUpstreamCandidate(cand.url)"
-              >
-                {{ cand.name ? `${cand.name}: ${cand.url}` : cand.url }}
-              </button>
-            </div>
-            <div
-              v-else-if="detectProxyNote"
-              class="text-[12px] text-label-tertiary leading-relaxed"
-            >
-              {{ detectProxyNote }}
-            </div>
+            <UpstreamCandidatesPanel
+              :candidates="detectedProxies"
+              :active-url="customProxy.trim()"
+              :note="detectProxyNote"
+              :note-tone="detectProxyNoteTone"
+              :action-label="t('accelerator.detectProxySelectAction')"
+              :can-compare="isEngineConnected"
+              :comparing="comparingCandidates"
+              :latency-map="candidateLatencyMap"
+              @select="selectUpstreamCandidate"
+              @dismiss="dismissDetectedProxies"
+              @compare="handleCompareCandidatesInOnboarding"
+            />
           </div>
           <UiInsetPanel v-if="proxyFeedback" tone="rose" class="text-[12px]">
             {{ proxyFeedback }}
