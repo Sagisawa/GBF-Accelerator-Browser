@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import {
@@ -21,8 +21,30 @@ vi.mock('@renderer/i18n', () => ({
 }))
 
 describe('App.vue inline vs detached tool panel mode', () => {
+  const mountedWrappers: VueWrapper[] = []
+
+  function mountApp(pinia: ReturnType<typeof createPinia>): VueWrapper {
+    const wrapper = mount(App, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          ToolPanelWorkspace: true,
+          OnboardingOverlay: true,
+        },
+      },
+    })
+    mountedWrappers.push(wrapper)
+    return wrapper
+  }
+
   beforeEach(() => {
     setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    while (mountedWrappers.length > 0) {
+      mountedWrappers.pop()?.unmount()
+    }
   })
 
   it('mounts inline right pane and splitter only when toolPanelAttachment is inline and expanded, with Back button', async () => {
@@ -59,9 +81,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
     })
     store.dockState = reactive({ ...DEFAULT_DOCK_STATE })
 
-    const wrapper = mount(App, {
-      global: { plugins: [pinia] },
-    })
+    const wrapper = mountApp(pinia)
     await flushPromises()
 
     // Detached mode: no inline <aside> in App.vue and Back button is present in TopToolbar
@@ -112,9 +132,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       message: '按 ⌘⇧F 或移至顶端退出',
     }
 
-    const wrapper = mount(App, {
-      global: { plugins: [pinia] },
-    })
+    const wrapper = mountApp(pinia)
     await flushPromises()
 
     const toast = wrapper.find('main > div.liquid-glass')
@@ -159,9 +177,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       .mockReturnValue(206)
 
     try {
-      const wrapper = mount(App, {
-        global: { plugins: [pinia] },
-      })
+      const wrapper = mountApp(pinia)
       await flushPromises()
 
       const main = wrapper.find('main')
@@ -207,9 +223,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       gameLoadError: null,
     })
 
-    const wrapper = mount(App, {
-      global: { plugins: [pinia] },
-    })
+    const wrapper = mountApp(pinia)
     await flushPromises()
 
     expect(wrapper.find('header').exists()).toBe(false)
