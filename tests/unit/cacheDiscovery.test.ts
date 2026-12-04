@@ -38,6 +38,61 @@ describe('cacheDiscovery', () => {
     expect(normalizeCacheDir(path.join(root, 'acgpower'))).toBe(httpsDir)
   })
 
+  it('normalizes empty ACGPower roots/subpaths and preserves Mac & standard cache layouts', async () => {
+    const root = makeTempDir('gbf-norm-foolproof-')
+    const acgpRoot = path.join(root, 'Program Files', 'Acgpower')
+    const acgpCache = path.join(acgpRoot, 'cache')
+    const acgpGbf = path.join(acgpCache, 'gbf')
+    const wantHttps = path.join(acgpGbf, 'https')
+    fs.mkdirSync(acgpRoot, { recursive: true })
+
+    for (const raw of [
+      acgpRoot,
+      `${acgpRoot}${path.sep}`,
+      acgpCache,
+      `${acgpCache}${path.sep}`,
+      acgpGbf,
+      `${acgpGbf}${path.sep}`,
+    ]) {
+      expect(normalizeCacheDir(raw)).toBe(wantHttps)
+      const envDisc = await discoverEngineBootstrapConfigAsync({
+        userDataDir: path.join(root, 'userdata'),
+        platform: 'win32',
+        env: { GBF_CACHE_DIR: raw },
+        drives: [],
+        skipHeuristicScan: true,
+      })
+      expect(envDisc.cacheDir).toBe(wantHttps)
+    }
+
+    const renamed = path.join(root, 'Games', 'ACGP')
+    fs.mkdirSync(renamed, { recursive: true })
+    fs.writeFileSync(path.join(renamed, 'acgpower.exe'), 'stub')
+    const renamedHttps = path.join(renamed, 'cache', 'gbf', 'https')
+    expect(normalizeCacheDir(renamed)).toBe(renamedHttps)
+    expect(normalizeCacheDir(path.join(renamed, 'cache'))).toBe(renamedHttps)
+
+    const macAcgp = path.join(root, 'ACGPower-Mac')
+    const macGbf = path.join(macAcgp, 'cache', 'gbf')
+    fs.mkdirSync(path.join(macGbf, 'assets'), { recursive: true })
+    expect(normalizeCacheDir(macAcgp)).toBe(macGbf)
+    expect(normalizeCacheDir(path.join(macAcgp, 'cache'))).toBe(macGbf)
+    expect(normalizeCacheDir(macGbf)).toBe(macGbf)
+
+    const stdCache = path.join(root, 'Library', 'Application Support', 'GBF-Accelerator', 'cache')
+    fs.mkdirSync(stdCache, { recursive: true })
+    expect(normalizeCacheDir(stdCache)).toBe(stdCache)
+    fs.writeFileSync(path.join(stdCache, '.gbf_cache'), 'GBF-Accelerator Cache Root\n')
+    expect(normalizeCacheDir(stdCache)).toBe(stdCache)
+    const stdDisc = await discoverEngineBootstrapConfigAsync({
+      userDataDir: path.join(root, 'userdata2'),
+      platform: 'darwin',
+      env: { GBF_CACHE_DIR: stdCache },
+      skipHeuristicScan: true,
+    })
+    expect(stdDisc.cacheDir).toBe(stdCache)
+  })
+
   it('inherits cache_dir and upstream_proxy from sibling Go config.json', () => {
     const root = makeTempDir('gbf-inherit-')
     const userDataDir = path.join(root, 'userdata')

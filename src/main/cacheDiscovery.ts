@@ -96,6 +96,43 @@ async function getDirMtimeAsync(target: string): Promise<number | null> {
   }
 }
 
+const ACTIVE_CACHE_SUBDIRS = ['assets', 'assets_en', 'assets_jp', 'hosts'] as const
+const ACGPOWER_EXE_NAMES = ['acgpower.exe', 'ACGPower.exe'] as const
+
+function isACGPowerDirName(name: string): boolean {
+  return name.toLowerCase().includes('acgpower')
+}
+
+function isActiveCacheRoot(fsImpl: FsLike, dir: string): boolean {
+  return (
+    ACTIVE_CACHE_SUBDIRS.some((sub) => isDir(fsImpl, path.join(dir, sub))) ||
+    isFile(fsImpl, path.join(dir, '.gbf_cache'))
+  )
+}
+
+function hasACGPowerExecutable(fsImpl: FsLike, dir: string): boolean {
+  return (
+    ACGPOWER_EXE_NAMES.some((exeName) => isFile(fsImpl, path.join(dir, exeName))) ||
+    isDir(fsImpl, path.join(dir, 'ACGPower.app'))
+  )
+}
+
+async function isActiveCacheRootAsync(dir: string): Promise<boolean> {
+  const checks = await Promise.all([
+    ...ACTIVE_CACHE_SUBDIRS.map((sub) => isDirAsync(path.join(dir, sub))),
+    isFileAsync(path.join(dir, '.gbf_cache')),
+  ])
+  return checks.some(Boolean)
+}
+
+async function hasACGPowerExecutableAsync(dir: string): Promise<boolean> {
+  const checks = await Promise.all([
+    ...ACGPOWER_EXE_NAMES.map((exeName) => isFileAsync(path.join(dir, exeName))),
+    isDirAsync(path.join(dir, 'ACGPower.app')),
+  ])
+  return checks.some(Boolean)
+}
+
 /**
  * Normalizes a user-supplied or discovered cache path identically to
  * `engine/config/config.go` (`NormalizeCacheDir`).
@@ -107,36 +144,67 @@ export function normalizeCacheDir(rawPath: string, fsImpl: FsLike = fs): string 
   }
   const abs = path.resolve(trimmed)
   const base = path.basename(abs).toLowerCase()
+  const parent = path.dirname(abs)
+  const parentBase = path.basename(parent).toLowerCase()
 
-  if (base === 'assets') {
-    const parent = path.dirname(abs)
-    if (isDir(fsImpl, abs)) {
-      return parent
-    }
+  // 0. If user selected 'assets' folder directly, its parent is the actual cache root
+  if (base === 'assets' && isDir(fsImpl, abs)) {
+    return parent
   }
-  if (isDir(fsImpl, path.join(abs, 'assets'))) {
+
+  // 1. If directory already looks like an initialized cache root, return it as-is
+  if (isActiveCacheRoot(fsImpl, abs)) {
     return abs
   }
+
+  // 2. Check .../https/assets or .../cache/gbf
   if (isDir(fsImpl, path.join(abs, 'https', 'assets'))) {
     return path.join(abs, 'https')
   }
-  if (base === 'gbf' && isDir(fsImpl, path.join(abs, 'https'))) {
+  if (base === 'gbf' && (isDir(fsImpl, path.join(abs, 'https')) || parentBase === 'cache')) {
     return path.join(abs, 'https')
   }
+
+  // 3. Check .../gbf/https/assets, .../gbf/https, Mac .../gbf/assets, or ACGPower .../cache
   if (isDir(fsImpl, path.join(abs, 'gbf', 'https', 'assets'))) {
     return path.join(abs, 'gbf', 'https')
   }
-  if (base === 'cache' && isDir(fsImpl, path.join(abs, 'gbf', 'https'))) {
-    return path.join(abs, 'gbf', 'https')
+  if (base === 'cache') {
+    if (isDir(fsImpl, path.join(abs, 'gbf', 'https'))) {
+      return path.join(abs, 'gbf', 'https')
+    }
+    if (isDir(fsImpl, path.join(abs, 'gbf', 'assets'))) {
+      return path.join(abs, 'gbf')
+    }
+    if (
+      isDir(fsImpl, path.join(abs, 'gbf')) ||
+      isACGPowerDirName(parentBase) ||
+      hasACGPowerExecutable(fsImpl, parent)
+    ) {
+      return path.join(abs, 'gbf', 'https')
+    }
   }
-  if (isDir(fsImpl, path.join(abs, 'cache', 'gbf', 'https', 'assets'))) {
+
+  // 4. Check ACGPower root: .../cache/gbf/https/assets (or .../cache/gbf/https)
+  if (
+    isDir(fsImpl, path.join(abs, 'cache', 'gbf', 'https', 'assets')) ||
+    isDir(fsImpl, path.join(abs, 'cache', 'gbf', 'https'))
+  ) {
     return path.join(abs, 'cache', 'gbf', 'https')
   }
-  if (isDir(fsImpl, path.join(abs, 'cache', 'gbf', 'https'))) {
-    return path.join(abs, 'cache', 'gbf', 'https')
-  }
+
+  // 5. Check Mac ACGPower: .../cache/gbf/assets
   if (isDir(fsImpl, path.join(abs, 'cache', 'gbf', 'assets'))) {
     return path.join(abs, 'cache', 'gbf')
+  }
+
+  // 6. Foolproof ACGPower root fallback (even before cache/gbf/https has been created)
+  if (
+    isDir(fsImpl, path.join(abs, 'cache', 'gbf')) ||
+    isACGPowerDirName(base) ||
+    hasACGPowerExecutable(fsImpl, abs)
+  ) {
+    return path.join(abs, 'cache', 'gbf', 'https')
   }
 
   return abs
@@ -149,23 +217,77 @@ async function normalizeCacheDirAsync(rawPath: string): Promise<string> {
   }
   const abs = path.resolve(trimmed)
   const base = path.basename(abs).toLowerCase()
+  const parent = path.dirname(abs)
+  const parentBase = path.basename(parent).toLowerCase()
 
-  const checks: Array<{ testPath: string; result: string; guard?: boolean }> = [
-    { testPath: abs, result: path.dirname(abs), guard: base === 'assets' },
-    { testPath: path.join(abs, 'assets'), result: abs },
-    { testPath: path.join(abs, 'https', 'assets'), result: path.join(abs, 'https') },
-    { testPath: path.join(abs, 'https'), result: path.join(abs, 'https'), guard: base === 'gbf' },
-    { testPath: path.join(abs, 'gbf', 'https', 'assets'), result: path.join(abs, 'gbf', 'https') },
-    { testPath: path.join(abs, 'gbf', 'https'), result: path.join(abs, 'gbf', 'https'), guard: base === 'cache' },
-    { testPath: path.join(abs, 'cache', 'gbf', 'https', 'assets'), result: path.join(abs, 'cache', 'gbf', 'https') },
-    { testPath: path.join(abs, 'cache', 'gbf', 'https'), result: path.join(abs, 'cache', 'gbf', 'https') },
-    { testPath: path.join(abs, 'cache', 'gbf', 'assets'), result: path.join(abs, 'cache', 'gbf') },
-  ]
+  if (base === 'assets' && (await isDirAsync(abs))) {
+    return parent
+  }
+  if (await isActiveCacheRootAsync(abs)) {
+    return abs
+  }
 
-  const active = checks.filter((c) => c.guard !== false)
-  const existsFlags = await Promise.all(active.map((c) => isDirAsync(c.testPath)))
-  const idx = existsFlags.indexOf(true)
-  return idx >= 0 ? active[idx].result : abs
+  const [
+    hasHttpsAssets,
+    hasHttps,
+    hasGbfHttpsAssets,
+    hasGbfHttps,
+    hasGbfAssets,
+    hasGbf,
+    hasParentAcgExe,
+    hasCacheGbfHttpsAssets,
+    hasCacheGbfHttps,
+    hasCacheGbfAssets,
+    hasCacheGbf,
+    hasSelfAcgExe,
+  ] = await Promise.all([
+    isDirAsync(path.join(abs, 'https', 'assets')),
+    base === 'gbf' ? isDirAsync(path.join(abs, 'https')) : Promise.resolve(false),
+    isDirAsync(path.join(abs, 'gbf', 'https', 'assets')),
+    base === 'cache' ? isDirAsync(path.join(abs, 'gbf', 'https')) : Promise.resolve(false),
+    base === 'cache' ? isDirAsync(path.join(abs, 'gbf', 'assets')) : Promise.resolve(false),
+    base === 'cache' ? isDirAsync(path.join(abs, 'gbf')) : Promise.resolve(false),
+    base === 'cache' && !isACGPowerDirName(parentBase)
+      ? hasACGPowerExecutableAsync(parent)
+      : Promise.resolve(false),
+    isDirAsync(path.join(abs, 'cache', 'gbf', 'https', 'assets')),
+    isDirAsync(path.join(abs, 'cache', 'gbf', 'https')),
+    isDirAsync(path.join(abs, 'cache', 'gbf', 'assets')),
+    isDirAsync(path.join(abs, 'cache', 'gbf')),
+    !isACGPowerDirName(base) ? hasACGPowerExecutableAsync(abs) : Promise.resolve(false),
+  ])
+
+  if (hasHttpsAssets) {
+    return path.join(abs, 'https')
+  }
+  if (base === 'gbf' && (hasHttps || parentBase === 'cache')) {
+    return path.join(abs, 'https')
+  }
+  if (hasGbfHttpsAssets) {
+    return path.join(abs, 'gbf', 'https')
+  }
+  if (base === 'cache') {
+    if (hasGbfHttps) {
+      return path.join(abs, 'gbf', 'https')
+    }
+    if (hasGbfAssets) {
+      return path.join(abs, 'gbf')
+    }
+    if (hasGbf || isACGPowerDirName(parentBase) || hasParentAcgExe) {
+      return path.join(abs, 'gbf', 'https')
+    }
+  }
+  if (hasCacheGbfHttpsAssets || hasCacheGbfHttps) {
+    return path.join(abs, 'cache', 'gbf', 'https')
+  }
+  if (hasCacheGbfAssets) {
+    return path.join(abs, 'cache', 'gbf')
+  }
+  if (hasCacheGbf || isACGPowerDirName(base) || hasSelfAcgExe) {
+    return path.join(abs, 'cache', 'gbf', 'https')
+  }
+
+  return abs
 }
 
 function hasValidAssetsRoot(fsImpl: FsLike, cacheRoot: string): boolean {
