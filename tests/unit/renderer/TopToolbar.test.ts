@@ -465,4 +465,72 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders custom Windows caption buttons on win32 (hidden on darwin) and calls window control APIs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      isMaximized: false,
+    })
+
+    const minimizeWindow = vi.fn()
+    const toggleMaximizeWindow = vi.fn()
+    const closeWindow = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { minimizeWindow, toggleMaximizeWindow, closeWindow },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const controls = wrapper.find('[data-testid="window-controls"]')
+      expect(controls.exists()).toBe(true)
+
+      const minBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowMinimize')}"]`)
+      const maxBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowMaximize')}"]`)
+      const closeBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowClose')}"]`)
+      expect(minBtn.exists()).toBe(true)
+      expect(maxBtn.exists()).toBe(true)
+      expect(closeBtn.exists()).toBe(true)
+
+      await minBtn.trigger('click')
+      await maxBtn.trigger('click')
+      await closeBtn.trigger('click')
+      expect(minimizeWindow).toHaveBeenCalledTimes(1)
+      expect(toggleMaximizeWindow).toHaveBeenCalledTimes(1)
+      expect(closeWindow).toHaveBeenCalledTimes(1)
+
+      // Toggles tooltip to Restore when maximized
+      store.layout.isMaximized = true
+      await wrapper.vm.$nextTick()
+      expect(
+        controls.find(`button[title="${translate('zh', 'toolbar.windowRestore')}"]`).exists(),
+      ).toBe(true)
+
+      // Hidden on macOS
+      store.appMeta.platform = 'darwin'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

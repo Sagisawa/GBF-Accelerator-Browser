@@ -182,4 +182,47 @@ describe('App.vue inline vs detached tool panel mode', () => {
       clientWidthSpy.mockRestore()
     }
   })
+
+  it('hides TopToolbar and custom Windows caption buttons in win32 immersive mode and reveals them on hover or onboarding', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+    store.appSettingsLoaded = true
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+    })
+    store.layout = reactive({
+      ...store.layout,
+      immersiveMode: true,
+      immersiveToolbarRevealed: false,
+      isStarting: false,
+      gameLoadError: null,
+    })
+
+    const wrapper = mount(App, {
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('header').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(false)
+
+    store.layout.immersiveToolbarRevealed = true
+    await flushPromises()
+    expect(wrapper.find('header').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(true)
+
+    store.layout.immersiveToolbarRevealed = false
+    store.appSettings.onboardingCompleted = false
+    await flushPromises()
+    expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(true)
+  })
 })

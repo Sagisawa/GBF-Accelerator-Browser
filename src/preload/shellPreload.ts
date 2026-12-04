@@ -96,6 +96,9 @@ export interface GbfShellApi {
   toggleAlwaysOnTop(): Promise<LayoutState>
   toggleImmersiveMode(): Promise<LayoutState>
   setImmersiveToolbarRevealed(revealed: boolean): Promise<LayoutState>
+  minimizeWindow(): void
+  toggleMaximizeWindow(): void
+  closeWindow(): void
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   openCompanionUrl(input?: OpenCompanionInput): Promise<void>
@@ -294,6 +297,9 @@ const api: GbfShellApi = {
   toggleImmersiveMode: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE),
   setImmersiveToolbarRevealed: (revealed) =>
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, Boolean(revealed)),
+  minimizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MINIMIZE),
+  toggleMaximizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
+  closeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   openCompanionUrl: (input) => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_OPEN_URL, input),

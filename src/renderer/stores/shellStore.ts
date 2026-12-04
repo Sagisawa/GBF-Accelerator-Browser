@@ -285,6 +285,7 @@ export const useShellStore = defineStore('shell', () => {
     gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
     alwaysOnTop: false,
     isFullScreen: false,
+    isMaximized: false,
     gameEntry: DEFAULT_GAME_ENTRY,
     profileId: DEFAULT_PROFILE_ID,
     profileName: DEFAULT_PROFILE_NAME,

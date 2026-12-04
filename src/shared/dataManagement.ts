@@ -24,6 +24,7 @@ export interface BrowserLayoutSnapshot {
   skipRaidAnimCss: boolean
   gameZoomFactor: number
   alwaysOnTop: boolean
+  immersiveMode?: boolean
 }
 
 export interface BrowserDockModesSnapshot {
@@ -53,6 +54,7 @@ export interface AccountProfileLayoutSnapshot {
   skipRaidAnimCss?: boolean
   gameZoomFactor?: number
   alwaysOnTop?: boolean
+  immersiveMode?: boolean
 }
 
 export interface AccountProfileConfigEntry {

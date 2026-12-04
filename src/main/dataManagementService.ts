@@ -67,6 +67,7 @@ export interface DataManagementRuntimeLike {
       skipRaidAnimCss: boolean
       gameZoomFactor: number
       alwaysOnTop: boolean
+      immersiveMode?: boolean
     }
     getGameTabInfo(): { id: number }
     applyLayoutPreferences(prefs: Partial<BrowserLayoutSnapshot>): Promise<unknown>
@@ -200,6 +201,7 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
+    immersiveMode: typeof obj.immersiveMode === 'boolean' ? obj.immersiveMode : false,
   }
 }
 
@@ -232,6 +234,9 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   }
   if (typeof raw.alwaysOnTop === 'boolean') {
     out.alwaysOnTop = raw.alwaysOnTop
+  }
+  if (typeof raw.immersiveMode === 'boolean') {
+    out.immersiveMode = raw.immersiveMode
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -346,6 +351,7 @@ export class DataManagementService {
         skipRaidAnimCss: s.skipRaidAnimCss,
         gameZoomFactor: s.gameZoomFactor,
         alwaysOnTop: s.alwaysOnTop,
+        immersiveMode: Boolean(s.immersiveMode),
       }
     }
     return sanitizeLayoutPrefs(readJsonFileSafe(path.join(this.userDataDir, 'layout.json')))

@@ -41,6 +41,9 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_ALWAYS_ON_TOP: 'layout:toggleAlwaysOnTop',
   LAYOUT_TOGGLE_IMMERSIVE: 'layout:toggleImmersive',
   LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED: 'layout:setImmersiveToolbarRevealed',
+  WINDOW_MINIMIZE: 'window:minimize',
+  WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',
+  WINDOW_CLOSE: 'window:close',
   TOOL_PANEL_CLOSE: 'toolPanel:close',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
 

@@ -81,14 +81,6 @@ function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
 }
 
-function getTitleBarOverlayForTheme(theme: AppTheme): Electron.TitleBarOverlayOptions {
-  return {
-    color: '#00000000',
-    symbolColor: theme === 'light' ? '#334155' : '#cbd5e1',
-    height: TITLE_BAR_HEIGHT - 1,
-  }
-}
-
 interface PersistedLayout {
   rightWidth: number
   activeTab: ActiveRightTab
@@ -100,6 +92,7 @@ interface PersistedLayout {
   windowBounds?: PersistedWindowBounds
   gameZoomFactor?: number
   alwaysOnTop?: boolean
+  immersiveMode?: boolean
 }
 
 export interface ToolPanelDelegate {
@@ -212,6 +205,7 @@ export class WindowManager {
   private wasFullScreenHideViaAppBeforeBossKey = false
   private wasMutedBeforeBossKey = false
   private isFullScreen = false
+  private isMaximized = false
   private immersiveMode = false
   private immersiveToolbarRevealed = false
   private isToolbarMenuOpen = false
@@ -574,6 +568,7 @@ export class WindowManager {
       this.boundsCtrl.setPersistedWindowBounds(restoredBounds)
       this.gameViewCtrl.setGameZoomFactorValue(data.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR)
       this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
+      this.immersiveMode = typeof data.immersiveMode === 'boolean' ? data.immersiveMode : false
       if (needsDetachedPanelMigration) {
         this.savePersistedLayout()
       }
@@ -600,6 +595,7 @@ export class WindowManager {
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
         gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
         alwaysOnTop: this.alwaysOnTop,
+        immersiveMode: this.immersiveMode,
         ...(persistedBounds ? { windowBounds: persistedBounds } : {}),
       }
       writeJsonAtomicSync(this.layoutPath, payload)
@@ -856,6 +852,7 @@ export class WindowManager {
   }
 
   private getEffectiveTopBarHeight(): number {
+    if (this.onboardingActive) return TITLE_BAR_HEIGHT
     return this.immersiveMode && !this.immersiveToolbarRevealed ? 0 : TITLE_BAR_HEIGHT
   }
 
@@ -889,6 +886,7 @@ export class WindowManager {
       gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
       alwaysOnTop: this.alwaysOnTop,
       isFullScreen: this.isFullScreen,
+      isMaximized: this.isMaximized,
       immersiveMode: this.immersiveMode,
       immersiveToolbarRevealed: this.immersiveToolbarRevealed,
       scrollXAnomaly: this.isScrollXAnomaly(),
@@ -1005,13 +1003,19 @@ export class WindowManager {
     if (this.onboardingActive === next) return
     this.onboardingActive = next
     if (next) {
+      const wasRevealed = this.immersiveToolbarRevealed
+      this.immersiveToolbarRevealed = false
       this.onGestureCancel?.()
       if (this.toolPanelAttachment !== 'inline') {
         this.toolPanelDelegate?.hide()
       }
       this.syncCenterSlotVisibility()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      this.updateViewBounds()
       this.syncMacTrafficLightVisibility()
+      if (wasRevealed) {
+        this.emitLayoutState()
+      }
     } else {
       this.syncCenterSlotVisibility()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
@@ -1020,6 +1024,7 @@ export class WindowManager {
       this.syncInlineTarouSidePanel()
       this.updateViewBounds()
       this.syncMacTrafficLightVisibility()
+      this.syncImmersiveHoverWatch()
       if (this.toolPanelAttachment !== 'inline' && !this.rightCollapsed) {
         this.toolPanelDelegate?.show({ focus: false })
       }
@@ -1033,13 +1038,6 @@ export class WindowManager {
     this.theme = next
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.setBackgroundColor(getWindowBgForTheme(next))
-      if (
-        process.platform !== 'darwin' &&
-        this.mainWindow instanceof BrowserWindow &&
-        typeof this.mainWindow.setTitleBarOverlay === 'function'
-      ) {
-        this.mainWindow.setTitleBarOverlay(getTitleBarOverlayForTheme(next))
-      }
       applyWindowIconForTheme(this.mainWindow, next)
     }
     this.overlayCoord.setTheme(next)
@@ -1216,7 +1214,7 @@ export class WindowManager {
         this.stopImmersiveHoverWatch()
         return
       }
-      if (this.isToolbarMenuOpen) return
+      if (this.isToolbarMenuOpen || this.onboardingActive) return
       const win = this.mainWindow
       if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return
       const pt = screen.getCursorScreenPoint()
@@ -1241,6 +1239,8 @@ export class WindowManager {
     this.macShellHoleClipper.reset(this.mainWindow)
     this.shellView = null
     this.shellHoverActive = false
+    this.isMaximized = false
+    this.immersiveToolbarRevealed = false
     this.lastMacTrafficLightsVisible = null
     this.overlayCoord.closeAllPopups()
   }
@@ -1331,9 +1331,7 @@ export class WindowManager {
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
       titleBarStyle: 'hidden' as const,
-      ...(process.platform === 'darwin'
-        ? { trafficLightPosition: { x: 12, y: 10 } }
-        : { titleBarOverlay: getTitleBarOverlayForTheme(this.theme) }),
+      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 12, y: 10 } } : {}),
       autoHideMenuBar: true,
     }
     const shellWebPreferences: Electron.WebPreferences = {
@@ -1350,6 +1348,8 @@ export class WindowManager {
     this.mainWindow = mainWindow
     this.shellView = null
     this.shellHoverActive = false
+    this.isMaximized = false
+    this.immersiveToolbarRevealed = false
     this.lastMacTrafficLightsVisible = null
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
@@ -1357,11 +1357,28 @@ export class WindowManager {
     if (savedBounds?.isMaximized) {
       mainWindow.maximize()
     }
+    this.isMaximized =
+      typeof mainWindow.isMaximized === 'function'
+        ? mainWindow.isMaximized()
+        : Boolean(savedBounds?.isMaximized)
     if (this.alwaysOnTop) {
       mainWindow.setAlwaysOnTop(true, 'floating')
     }
 
     this.boundsCtrl.attachToWindow(mainWindow, this.boundsHost)
+
+    mainWindow.on('maximize', () => {
+      if (!this.isMaximized) {
+        this.isMaximized = true
+        this.emitLayoutState()
+      }
+    })
+    mainWindow.on('unmaximize', () => {
+      if (this.isMaximized) {
+        this.isMaximized = false
+        this.emitLayoutState()
+      }
+    })
 
     mainWindow.on('move', () => {
       this.onOverlayBoundsChanged?.()
@@ -1462,6 +1479,7 @@ export class WindowManager {
       gameView = this.gameViewCtrl.mountGameView(this.getDefaultEntryUrl(), {
         deferNavigation: options?.deferGameNavigation,
       })
+      this.updateViewBounds()
     }
 
     if (this.onboardingActive && restoredBounds && !savedBounds?.isMaximized) {
@@ -1470,6 +1488,7 @@ export class WindowManager {
 
     this.syncCenterSlotVisibility()
     this.syncMacTrafficLightVisibility()
+    this.syncImmersiveHoverWatch()
     this.emitLayoutState()
     return { mainWindow, gameView }
   }
@@ -1727,12 +1746,32 @@ export class WindowManager {
     this.onOverlayBoundsChanged?.()
   }
 
+  minimizeMainWindow(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this.mainWindow.minimize()
+  }
+
+  toggleMaximizeMainWindow(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    if (this.mainWindow.isMaximized()) {
+      this.mainWindow.unmaximize()
+    } else {
+      this.mainWindow.maximize()
+    }
+  }
+
+  closeMainWindow(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    this.mainWindow.close()
+  }
+
   toggleImmersiveMode(): LayoutState {
     this.immersiveMode = !this.immersiveMode
     this.immersiveToolbarRevealed = false
     if (this.immersiveMode) {
       this.clearShellHoverState()
     }
+    this.savePersistedLayout()
     this.diagnosticsSink?.({
       category: 'viewport',
       event: 'immersive-mode-toggle',
@@ -1887,6 +1926,7 @@ export class WindowManager {
     skipRaidAnimCss?: boolean
     gameZoomFactor?: number
     alwaysOnTop?: boolean
+    immersiveMode?: boolean
   }): Promise<LayoutState> {
     if (typeof prefs.rightWidth === 'number' && Number.isFinite(prefs.rightWidth)) {
       this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, prefs.rightWidth)))
@@ -1925,6 +1965,17 @@ export class WindowManager {
       this.syncOverlaysAlwaysOnTop()
       this.onAlwaysOnTopChanged?.(this.alwaysOnTop)
     }
+    let immersiveModeChanged = false
+    if (typeof prefs.immersiveMode === 'boolean' && this.immersiveMode !== prefs.immersiveMode) {
+      this.immersiveMode = prefs.immersiveMode
+      this.immersiveToolbarRevealed = false
+      if (this.immersiveMode) {
+        this.clearShellHoverState()
+      }
+      this.syncImmersiveHoverWatch()
+      this.syncMacTrafficLightVisibility()
+      immersiveModeChanged = true
+    }
     if (this.toolPanelAttachment === 'inline') {
       this.toolPanelDelegate?.hide()
       this.syncInlineTarouSidePanel()
@@ -1941,6 +1992,9 @@ export class WindowManager {
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
       allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
     })
+    if (immersiveModeChanged) {
+      this.updateViewBounds()
+    }
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
     return this.getLayoutState()
@@ -1959,6 +2013,7 @@ export class WindowManager {
       skipRaidAnimCss: false,
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,
+      immersiveMode: false,
     })
   }
 

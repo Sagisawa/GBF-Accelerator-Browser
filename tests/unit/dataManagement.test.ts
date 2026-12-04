@@ -102,6 +102,7 @@ function createTestHarness(userDataDir: string) {
       skipRaidAnimCss: false,
       gameZoomFactor: 1,
       alwaysOnTop: false,
+      immersiveMode: false,
     }
     let floatingBall = {
       enabled: true,
@@ -140,6 +141,7 @@ function createTestHarness(userDataDir: string) {
             skipRaidAnimCss: false,
             gameZoomFactor: 1,
             alwaysOnTop: false,
+            immersiveMode: false,
           }
           return layoutState
         },
@@ -342,6 +344,7 @@ describe('DataManagementService', () => {
       rightCollapsed: true,
       mobageBarVisible: true,
       gbfSubmenuVisible: true,
+      immersiveMode: true,
     })
 
     const exported = await h.service.exportBrowserConfig()
@@ -357,6 +360,7 @@ describe('DataManagementService', () => {
     expect(exported.primaryLayout.rightCollapsed).toBe(true)
     expect(exported.primaryLayout.mobageBarVisible).toBe(true)
     expect(exported.primaryLayout.gbfSubmenuVisible).toBe(true)
+    expect(exported.primaryLayout.immersiveMode).toBe(true)
     expect(exported.enginePolicy?.ram_limit_mb).toBe(1024)
     expect((exported.enginePolicy as Record<string, unknown>)?.cache_dir).toBeUndefined()
 
@@ -372,6 +376,7 @@ describe('DataManagementService', () => {
     expect(h.gestureManager.getConfig().trailWidth).toBe(3)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(false)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().gbfSubmenuVisible).toBe(false)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().immersiveMode).toBe(false)
     expect(h.profileManager.getProfile(alt.id)?.name).toBe('保留小号')
 
     // Import back
@@ -386,6 +391,7 @@ describe('DataManagementService', () => {
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().rightCollapsed).toBe(true)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().mobageBarVisible).toBe(true)
     expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().gbfSubmenuVisible).toBe(true)
+    expect(h.runtimes.get(defaultProfile.id)!.windowManager.getLayoutState().immersiveMode).toBe(true)
 
     // Reject unknown bundle format
     const badRes = await h.service.importBrowserConfigFromJsonText(

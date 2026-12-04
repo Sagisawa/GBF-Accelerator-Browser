@@ -5,13 +5,16 @@ import { translate } from '@shared/i18n'
 import type { GameEntryId } from '@shared/types'
 
 const ipcHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
+const ipcOnListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
 
 vi.mock('electron', () => ({
   ipcMain: {
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
       ipcHandlers.set(channel, handler)
     }),
-    on: vi.fn(),
+    on: vi.fn((channel: string, listener: (...args: unknown[]) => unknown) => {
+      ipcOnListeners.set(channel, listener)
+    }),
   },
 }))
 
@@ -26,13 +29,22 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentDownloads: DownloadItemInfo[]
   let popupTargetWinArg: unknown
   const senderWin = { id: 42, isDestroyed: () => false }
+  const mainShellSender = { id: 101 }
+  const toolPanelSender = { id: 102 }
+  let minimizeMainWindow: ReturnType<typeof vi.fn>
+  let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
+  let closeMainWindow: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     ipcHandlers.clear()
+    ipcOnListeners.clear()
     currentEntry = 'web'
     capturedTemplate = []
     currentDownloads = []
     popupTargetWinArg = undefined
+    minimizeMainWindow = vi.fn()
+    toggleMaximizeMainWindow = vi.fn()
+    closeMainWindow = vi.fn()
 
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
@@ -67,6 +79,10 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         toggleRightCollapse: vi.fn(),
         toggleMobageBar: vi.fn(),
         toggleGbfSubmenu: vi.fn(),
+        getShellWebContents: () => mainShellSender,
+        minimizeMainWindow,
+        toggleMaximizeMainWindow,
+        closeMainWindow,
       },
       userscriptHost: {
         getMenuCommands: () => [],
@@ -168,5 +184,30 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     // DOWNLOADS_POPUP_MENU anchors to resolved sender window (e.g. ToolPanelWindow)
     dlHandler!({ sender: {} }, 120)
     expect(popupTargetWinArg).toBe(senderWin)
+  })
+
+  it('allows window control IPCs only from the main window shell WebContents', () => {
+    const onMin = ipcOnListeners.get(IPC_CHANNELS.WINDOW_MINIMIZE)
+    const onMax = ipcOnListeners.get(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE)
+    const onClose = ipcOnListeners.get(IPC_CHANNELS.WINDOW_CLOSE)
+    expect(onMin).toBeTypeOf('function')
+    expect(onMax).toBeTypeOf('function')
+    expect(onClose).toBeTypeOf('function')
+
+    // Non-main-shell senders (e.g. detached ToolPanelWindow or gameView) are ignored
+    onMin!({ sender: toolPanelSender })
+    onMax!({ sender: toolPanelSender })
+    onClose!({ sender: toolPanelSender })
+    expect(minimizeMainWindow).not.toHaveBeenCalled()
+    expect(toggleMaximizeMainWindow).not.toHaveBeenCalled()
+    expect(closeMainWindow).not.toHaveBeenCalled()
+
+    // Main shell sender triggers window controls
+    onMin!({ sender: mainShellSender })
+    onMax!({ sender: mainShellSender })
+    onClose!({ sender: mainShellSender })
+    expect(minimizeMainWindow).toHaveBeenCalledTimes(1)
+    expect(toggleMaximizeMainWindow).toHaveBeenCalledTimes(1)
+    expect(closeMainWindow).toHaveBeenCalledTimes(1)
   })
 })

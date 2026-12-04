@@ -211,8 +211,14 @@ onBeforeUnmount(() => {
     class="w-full h-full flex flex-col overflow-hidden"
     :class="isMacOverlay ? 'bg-transparent' : 'bg-canvas'"
   >
-    <!-- Integrated 34px Titlebar Toolbar (hidden during immersiveMode unless top-edge hovered) -->
-    <TopToolbar v-if="!store.layout.immersiveMode || store.layout.immersiveToolbarRevealed" />
+    <!-- Integrated 34px Titlebar Toolbar (hidden during immersiveMode unless top-edge hovered or onboarding) -->
+    <TopToolbar
+      v-if="
+        !store.layout.immersiveMode ||
+        store.layout.immersiveToolbarRevealed ||
+        (store.appSettingsLoaded && !store.appSettings.onboardingCompleted)
+      "
+    />
 
     <div class="flex-1 min-h-0 flex overflow-hidden">
       <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->

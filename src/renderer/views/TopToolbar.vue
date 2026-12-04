@@ -68,6 +68,18 @@ function toggleRightCollapse(): void {
   void store.toggleRightCollapse()
 }
 
+function minimizeWindow(): void {
+  window.gbfShell.minimizeWindow()
+}
+
+function toggleMaximizeWindow(): void {
+  window.gbfShell.toggleMaximizeWindow()
+}
+
+function closeWindow(): void {
+  window.gbfShell.closeWindow()
+}
+
 function openProfileMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
@@ -157,7 +169,7 @@ const navIconSizeClass = computed(() =>
 </script>
 
 <template>
-  <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows titleBarOverlay) -->
+  <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows custom caption buttons) -->
   <header
     class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden select-none"
     :class="
@@ -165,7 +177,7 @@ const navIconSizeClass = computed(() =>
         ? isMacWindowed
           ? 'pl-[76px] pr-2'
           : 'pl-2 pr-2'
-        : 'pl-1 min-[420px]:pl-1.5 pr-[138px] min-[420px]:pr-[140px]'
+        : 'pl-1 min-[420px]:pl-1.5 pr-0'
     "
   >
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
@@ -394,6 +406,60 @@ const navIconSizeClass = computed(() =>
         }}</span>
       </button>
     </div>
+    </div>
+
+    <!-- Custom Windows / Linux caption buttons so immersive mode hides them together with TopToolbar -->
+    <div
+      v-if="!isMac"
+      class="titlebar-no-drag flex items-stretch h-full shrink-0"
+      data-testid="window-controls"
+    >
+      <button
+        type="button"
+        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:bg-black/[0.11] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+        :title="t('toolbar.windowMinimize')"
+        :aria-label="t('toolbar.windowMinimize')"
+        @click="minimizeWindow"
+      >
+        <svg class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" stroke-width="1" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:bg-black/[0.11] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+        :title="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
+        :aria-label="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
+        @click="toggleMaximizeWindow"
+      >
+        <svg
+          v-if="store.layout.isMaximized"
+          class="w-2.5 h-2.5"
+          viewBox="0 0 10 10"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path d="M3 2.5V1.5H8.5V7H7.5" stroke="currentColor" stroke-width="1" />
+          <rect x="1.5" y="3" width="5.5" height="5.5" stroke="currentColor" stroke-width="1" />
+        </svg>
+        <svg v-else class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" stroke-width="1" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:bg-[#e81123] hover:text-white active:bg-[#c50f1f] active:text-white transition-colors cursor-pointer"
+        :title="t('toolbar.windowClose')"
+        :aria-label="t('toolbar.windowClose')"
+        @click="closeWindow"
+      >
+        <svg class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+          <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" stroke="currentColor" stroke-width="1" />
+          <line x1="8.5" y1="1.5" x2="1.5" y2="8.5" stroke="currentColor" stroke-width="1" />
+        </svg>
+      </button>
     </div>
   </header>
 </template>

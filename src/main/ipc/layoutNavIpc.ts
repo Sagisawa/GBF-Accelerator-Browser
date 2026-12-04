@@ -87,6 +87,21 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.windowManager.setImmersiveToolbarRevealed(Boolean(revealed))
   })
+  ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+    runtime.windowManager.minimizeMainWindow()
+  })
+  ipcMain.on(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+    runtime.windowManager.toggleMaximizeMainWindow()
+  })
+  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+    runtime.windowManager.closeMainWindow()
+  })
 
   ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {
     const runtime = ctx.resolveRuntime(event.sender)

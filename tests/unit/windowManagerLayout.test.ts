@@ -72,7 +72,10 @@ const {
       this.reloadCalls += 1
     }
     async loadFile(): Promise<void> {}
-    send(): void {}
+    sentMessages: Array<{ channel: string; payload: unknown }> = []
+    send(channel: string, payload?: unknown): void {
+      this.sentMessages.push({ channel, payload })
+    }
     sendInputEvent(inputEvent: Record<string, unknown>): void {
       this.sentInputEvents.push(inputEvent)
       const type = inputEvent.type
@@ -120,7 +123,13 @@ const {
     readonly contentView = new MockView()
     bounds: { x: number; y: number; width: number; height: number }
     backgroundColor = ''
+    readonly ctorOpts: Record<string, unknown>
     setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }> = []
+    setTitleBarOverlayCalls: unknown[] = []
+    minimizeCalls = 0
+    maximizeCalls = 0
+    unmaximizeCalls = 0
+    closeCalls = 0
     contentExtraH = 0
     maximized = false
     windowMessageHooks = new Map<number, () => void>()
@@ -135,9 +144,10 @@ const {
     private destroyed = false
 
     constructor(
-      opts: { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string } = {},
+      opts: { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string } & Record<string, unknown> = {},
     ) {
       super()
+      this.ctorOpts = { ...opts }
       this.backgroundColor = opts.backgroundColor ?? ''
       this.bounds = {
         x: opts.x ?? 100,
@@ -201,7 +211,24 @@ const {
     }
     setTitle(): void {}
     setMinimumSize(): void {}
-    setTitleBarOverlay(): void {}
+    setTitleBarOverlay(opts: unknown): void {
+      this.setTitleBarOverlayCalls.push(opts)
+    }
+    minimize(): void {
+      this.minimizeCalls += 1
+      this.minimized = true
+      this.emit('minimize')
+    }
+    maximize(): void {
+      this.maximizeCalls += 1
+      this.maximized = true
+      this.emit('maximize')
+    }
+    unmaximize(): void {
+      this.unmaximizeCalls += 1
+      this.maximized = false
+      this.emit('unmaximize')
+    }
     windowButtonVisibilityCalls: boolean[] = []
     setWindowButtonVisibility(visible: boolean): void {
       this.windowButtonVisibilityCalls.push(visible)
@@ -236,6 +263,7 @@ const {
       this.bounds = applied ? { ...applied } : { ...next }
     }
     close(): void {
+      this.closeCalls += 1
       this.destroyed = true
       this.emit('closed')
     }
@@ -275,6 +303,7 @@ vi.mock('electron', () => ({
     getPrimaryDisplay: vi.fn(() => ({
       workArea: { x: 0, y: 0, width: 1920, height: 1080 },
     })),
+    getCursorScreenPoint: vi.fn(() => ({ x: 500, y: 500 })),
   },
 }))
 
@@ -307,7 +336,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
   },
 }))
 
-import { Menu, clipboard } from 'electron'
+import { Menu, clipboard, screen } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
@@ -2502,4 +2531,130 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
       vi.useRealTimers()
     }
   })
+
+  it('omits Windows titleBarOverlay on mainWindow and exposes window control actions with isMaximized state', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const dir = makeTempDir('win-controls-')
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        ctorOpts: Record<string, unknown>
+        setTitleBarOverlayCalls: unknown[]
+        minimizeCalls: number
+        maximizeCalls: number
+        unmaximizeCalls: number
+        closeCalls: number
+      }
+
+      expect(win.ctorOpts.titleBarStyle).toBe('hidden')
+      expect('titleBarOverlay' in win.ctorOpts).toBe(false)
+
+      wm.setTheme('dark')
+      expect(win.setTitleBarOverlayCalls).toHaveLength(0)
+
+      expect(wm.getLayoutState().isMaximized).toBe(false)
+      wm.toggleMaximizeMainWindow()
+      expect(win.maximizeCalls).toBe(1)
+      expect(wm.getLayoutState().isMaximized).toBe(true)
+
+      wm.toggleMaximizeMainWindow()
+      expect(win.unmaximizeCalls).toBe(1)
+      expect(wm.getLayoutState().isMaximized).toBe(false)
+
+      wm.minimizeMainWindow()
+      expect(win.minimizeCalls).toBe(1)
+
+      wm.closeMainWindow()
+      expect(win.closeCalls).toBe(1)
+      wm.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it.each(['win32', 'darwin'] as const)(
+    'persists immersiveMode across restarts on %s and restores hover watch, clipView top, onboarding guard, and reset',
+    async (targetPlatform) => {
+      vi.useFakeTimers()
+      const originalPlatform = process.platform
+      Object.defineProperty(process, 'platform', { value: targetPlatform, configurable: true })
+      const cursorMock = vi.mocked(screen.getCursorScreenPoint)
+      cursorMock.mockReturnValue({ x: 500, y: 500 })
+      const dir = makeTempDir(`immersive-persist-${targetPlatform}-`)
+      try {
+        // First session: enable immersive mode and dispose
+        const wm1 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        wm1.createWindows()
+        const state1 = wm1.toggleImmersiveMode()
+        expect(state1.immersiveMode).toBe(true)
+        wm1.dispose()
+
+        const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf-8')) as {
+          immersiveMode?: boolean
+        }
+        expect(persisted.immersiveMode).toBe(true)
+
+        // Second session: restarts into immersive mode directly
+        const wm2 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        const { mainWindow } = wm2.createWindows()
+        expect(wm2.getLayoutState().immersiveMode).toBe(true)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        const clipView = (
+          wm2 as unknown as {
+            gameViewCtrl: { getGameClipView: () => { getBounds: () => { y: number } } | null }
+          }
+        ).gameViewCtrl.getGameClipView()
+        expect(clipView?.getBounds().y).toBe(0)
+
+        if (targetPlatform === 'darwin') {
+          const winWithButtons = mainWindow as unknown as {
+            windowButtonVisibilityCalls: boolean[]
+          }
+          expect(winWithButtons.windowButtonVisibilityCalls).toEqual([false])
+        }
+
+        // Hover watch must already be armed after restart
+        const bounds = mainWindow.getContentBounds()
+        cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 4 })
+        vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        expect(clipView?.getBounds().y).toBe(34)
+
+        cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 120 })
+        vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        expect(clipView?.getBounds().y).toBe(0)
+
+        // Onboarding while toolbar is revealed clears revealed state and emits layout update to shell
+        wm2.setImmersiveToolbarRevealed(true)
+        const shellWc = wm2.getShellWebContents() as unknown as {
+          sentMessages: Array<{ channel: string; payload: { immersiveToolbarRevealed?: boolean } }>
+        }
+        shellWc.sentMessages.length = 0
+        wm2.setOnboardingActive(true)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        expect(shellWc.sentMessages.at(-1)?.payload.immersiveToolbarRevealed).toBe(false)
+        expect(clipView?.getBounds().y).toBe(34)
+        wm2.setOnboardingActive(false)
+        expect(clipView?.getBounds().y).toBe(0)
+
+        // Resetting layout preferences disables immersiveMode and persists false
+        await wm2.resetLayoutPreferences()
+        expect(wm2.getLayoutState().immersiveMode).toBe(false)
+        const afterReset = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf-8')) as {
+          immersiveMode?: boolean
+        }
+        expect(afterReset.immersiveMode).toBe(false)
+
+        wm2.dispose()
+      } finally {
+        cursorMock.mockReturnValue({ x: 500, y: 500 })
+        Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+        vi.useRealTimers()
+      }
+    },
+  )
 })

@@ -233,6 +233,7 @@ export interface LayoutState {
   gameZoomFactor: number
   alwaysOnTop: boolean
   isFullScreen?: boolean
+  isMaximized?: boolean
   immersiveMode?: boolean
   immersiveToolbarRevealed?: boolean
   scrollXAnomaly?: boolean
