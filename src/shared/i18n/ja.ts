@@ -628,6 +628,16 @@ export const ja: TranslationSchema = {
     configApplyFailed: '設定の適用に失敗しました',
     acgpNotFound: '標準パスから ACGPower キャッシュを検出できませんでした',
     openFolderFailed: 'キャッシュフォルダを開けませんでした',
+    cacheDirErrNotWritable:
+      'このフォルダには書き込み権限がありません（Program Files は Windows の権限で保護されている場合があります）。ACGPower を Program Files 外（例: D:\\Acgpower）へ移動するか、書き込み権限を付与してください。',
+    cacheDirErrSystemDir:
+      'システムフォルダやアプリのインストール直下はキャッシュ先に指定できません。配下の専用サブフォルダ（例: ...\\cache\\gbf\\https）を指定してください。',
+    cacheDirErrRootDir:
+      'ドライブ直下や共有ルートはキャッシュ先に指定できません。専用のサブフォルダを指定してください。',
+    cacheDirErrUserProtected:
+      'ホームフォルダやデスクトップ・ダウンロード・書類などの標準フォルダ直下は指定できません。配下に専用サブフォルダを作成してください。',
+    cacheDirErrOpenFailed:
+      'キャッシュフォルダを作成・開くことができません。パスの存在と書き込み権限を確認してください。',
     clearedRam: 'RAM ホットキャッシュをクリアしました',
     clearedAll: 'すべての静的キャッシュを削除しました',
     clearedAllWithCount: 'すべての静的キャッシュを削除しました（{count} ファイル削除）',

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { en, getHtmlLangForLanguage, ja, normalizeAppLanguage, translate, zh } from '../../src/shared/i18n'
+import {
+  en,
+  getHtmlLangForLanguage,
+  ja,
+  normalizeAppLanguage,
+  resolveCacheDirErrorKey,
+  translate,
+  zh,
+} from '../../src/shared/i18n'
 
 function collectLeafEntries(obj: Record<string, unknown>, prefix = ''): Array<[string, string]> {
   const out: Array<[string, string]> = []
@@ -85,5 +93,32 @@ describe('i18n dictionaries', () => {
     expect(
       translate('ja', 'settings.window.immersiveModeLabel', { shortcut: 'Command+Shift+F' }),
     ).toBe('没入モード (Command+Shift+F)')
+  })
+
+  it('maps cache directory validation codes to localized accelerator error keys', () => {
+    expect(
+      resolveCacheDirErrorKey({
+        code: 'CACHE_DIR_NOT_WRITABLE',
+        validation_code: 'ERR_DIRECTORY_NOT_WRITABLE',
+      }),
+    ).toBe('accelerator.cacheDirErrNotWritable')
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_SYSTEM_DIRECTORY' })).toBe(
+      'accelerator.cacheDirErrSystemDir',
+    )
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_DRIVE_ROOT' })).toBe(
+      'accelerator.cacheDirErrRootDir',
+    )
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_USER_PROTECTED_DIRECTORY' })).toBe(
+      'accelerator.cacheDirErrUserProtected',
+    )
+    expect(resolveCacheDirErrorKey({ code: 'CACHE_DIR_OPEN_FAILED' })).toBe(
+      'accelerator.cacheDirErrOpenFailed',
+    )
+    expect(
+      resolveCacheDirErrorKey({
+        error: 'invalid cache directory (ERR_DIRECTORY_NOT_WRITABLE): Access is denied',
+      }),
+    ).toBe('accelerator.cacheDirErrNotWritable')
+    expect(resolveCacheDirErrorKey({ error: 'unrelated error' })).toBeNull()
   })
 })

@@ -61,4 +61,39 @@ export function translate(
   return interpolate(text, params)
 }
 
+const CACHE_DIR_VALIDATION_KEY_MAP: Record<string, string> = {
+  ERR_DIRECTORY_NOT_WRITABLE: 'accelerator.cacheDirErrNotWritable',
+  CACHE_DIR_NOT_WRITABLE: 'accelerator.cacheDirErrNotWritable',
+  ERR_SYSTEM_DIRECTORY: 'accelerator.cacheDirErrSystemDir',
+  ERR_ROOT_DIRECTORY: 'accelerator.cacheDirErrRootDir',
+  ERR_DRIVE_ROOT: 'accelerator.cacheDirErrRootDir',
+  ERR_UNC_ROOT: 'accelerator.cacheDirErrRootDir',
+  ERR_USER_PROTECTED_DIRECTORY: 'accelerator.cacheDirErrUserProtected',
+  ERR_ANCESTOR_PROTECTED_DIRECTORY: 'accelerator.cacheDirErrUserProtected',
+  CACHE_DIR_OPEN_FAILED: 'accelerator.cacheDirErrOpenFailed',
+}
+
+export function resolveCacheDirErrorKey(
+  payload?: {
+    code?: string
+    validation_code?: string
+    error?: string
+    message?: string
+  } | null,
+): string | null {
+  if (!payload) return null
+  for (const code of [payload.validation_code, payload.code]) {
+    if (code && CACHE_DIR_VALIDATION_KEY_MAP[code]) {
+      return CACHE_DIR_VALIDATION_KEY_MAP[code]
+    }
+  }
+  const msg = `${payload.message ?? ''} ${payload.error ?? ''}`
+  for (const [code, key] of Object.entries(CACHE_DIR_VALIDATION_KEY_MAP)) {
+    if (msg.includes(`(${code})`) || msg.includes(code)) {
+      return key
+    }
+  }
+  return null
+}
+
 export { zh, ja, en }

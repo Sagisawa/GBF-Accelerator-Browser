@@ -628,6 +628,16 @@ export const en: TranslationSchema = {
     configApplyFailed: 'Failed to apply configuration',
     acgpNotFound: 'No ACGPower cache found in standard locations',
     openFolderFailed: 'Failed to open cache folder',
+    cacheDirErrNotWritable:
+      'This folder is not writable (Program Files is often protected by Windows permissions). Move ACGPower out of Program Files (e.g. D:\\Acgpower) or grant write permission to this folder.',
+    cacheDirErrSystemDir:
+      'System directories and application install roots cannot be used directly as cache directories. Choose a dedicated subdirectory inside (e.g. ...\\cache\\gbf\\https).',
+    cacheDirErrRootDir:
+      'Drive roots and network share roots cannot be used as cache directories. Please choose a dedicated subfolder.',
+    cacheDirErrUserProtected:
+      'Your home folder or standard user folders (Desktop, Downloads, Documents, etc.) cannot be used directly. Please create a dedicated subfolder inside.',
+    cacheDirErrOpenFailed:
+      'Cannot create or access the cache directory. Please check that the path exists and is writable.',
     clearedRam: 'Flushed RAM hot cache',
     clearedAll: 'Purged all static asset cache',
     clearedAllWithCount: 'Purged all static asset cache ({count} disk files deleted)',

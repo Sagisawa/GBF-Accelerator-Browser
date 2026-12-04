@@ -62,7 +62,7 @@ import {
   type FloatingBallSaveResult,
   type FloatingBallState,
 } from '@shared/floatingBall'
-import { translate } from '@shared/i18n'
+import { resolveCacheDirErrorKey, translate } from '@shared/i18n'
 import type {
   ClearAllDataInput,
   ClearAllDataResult,
@@ -841,14 +841,25 @@ export const useShellStore = defineStore('shell', () => {
 
   async function applyConfigPatch(patch: Partial<GoConfig>): Promise<boolean> {
     statusMessage.value = null
-    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+    const resp = await window.gbfShell.controlRequest<{
+      ok?: boolean
+      code?: string
+      validation_code?: string
+      error?: string
+      message?: string
+    }>({
       method: 'POST',
       path: '/api/config/apply',
       body: patch,
     })
     if (!resp.ok) {
+      const errorKey = resolveCacheDirErrorKey(resp.data ?? (resp.error ? { error: resp.error } : null))
       statusMessage.value =
-        resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('accelerator.configApplyFailed')
+        (errorKey ? tr(errorKey) : null) ??
+        resp.data?.message ??
+        resp.data?.error ??
+        resp.error ??
+        tr('accelerator.configApplyFailed')
       return false
     }
     await refreshEngineState()
@@ -890,14 +901,26 @@ export const useShellStore = defineStore('shell', () => {
 
   async function openCacheFolder(): Promise<void> {
     cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
+    const resp = await window.gbfShell.controlRequest<{
+      ok?: boolean
+      code?: string
+      validation_code?: string
+      error?: string
+      message?: string
+    }>({
       method: 'POST',
       path: '/api/cache/open-folder',
     })
     if (!resp.ok) {
+      const errorKey = resolveCacheDirErrorKey(resp.data ?? (resp.error ? { error: resp.error } : null))
       cacheFeedback.value = {
         tone: 'rose',
-        text: resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('accelerator.openFolderFailed'),
+        text:
+          (errorKey ? tr(errorKey) : null) ??
+          resp.data?.message ??
+          resp.data?.error ??
+          resp.error ??
+          tr('accelerator.openFolderFailed'),
       }
     }
   }
