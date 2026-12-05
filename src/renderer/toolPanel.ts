@@ -6,8 +6,10 @@ import { initDomLanguageSync } from './utils/language'
 import ToolPanelApp from './ToolPanelApp.vue'
 import './assets/main.css'
 
-if (typeof document !== 'undefined' && resolveInitialPlatform() === 'darwin') {
-  document.documentElement.classList.add('platform-mac')
+if (typeof document !== 'undefined') {
+  const platform = resolveInitialPlatform()
+  if (platform === 'darwin') document.documentElement.classList.add('platform-mac')
+  else if (platform === 'win32') document.documentElement.classList.add('platform-win')
 }
 
 initDomThemeSync()

@@ -295,6 +295,22 @@
       0 2px 10px -4px var(--glass-edge);
   }
 
+  /* Windows' CJK UI face (Microsoft YaHei UI) has no 500 weight, so the
+     medium labels fall back to regular and read thinner than PingFang SC on
+     macOS. 11.5px also lands on fractional device pixels at 125%/150%
+     display scaling. Keep the 500 weight but move to 12px for a whole-pixel
+     em box, drop the light-mode white halo (it reads as blur at 1x-1.5x),
+     and give the trough a little more body to compensate for the lighter
+     strokes. The macOS material is untouched. */
+  html.platform-win .nav-glass > button {
+    font-size: 12px;
+  }
+
+  html.platform-win:not(.dark) .nav-glass {
+    --nav-glass-bg: rgba(250, 252, 255, 0.52);
+    --nav-text-shadow: none;
+  }
+
   /* Small glass sphere for single-icon controls that float on scrolled content.
      Reuses the shared glass tokens so it sits in the same material family. */
   .glass-orb {
