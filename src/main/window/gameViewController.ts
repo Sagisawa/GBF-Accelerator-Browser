@@ -32,7 +32,7 @@ import {
 } from '../gameViewport'
 import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
 import { MacViewClipper, registerMacScrollSwipeListener } from '../macClipHelper'
-import { handleTrackpadSwipeGesture } from '../macTrackpadSwipeBack'
+import { handleTrackpadSwipeGesture, resolveActiveSwipeMode } from '../macTrackpadSwipeBack'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
@@ -160,25 +160,53 @@ export class GameViewController {
     })
 
     // Trackpad swipe navigation. The gesture source is AppKit's NSEvent monitor, so it
-    // only exists on macOS; registering unconditionally there keeps the settings toggle
-    // live without a restart (the policy reads the setting per gesture). The monitor is
-    // observation-only — it never consumes the event and only accumulates two doubles.
+    // only exists on macOS. The monitor is installed only while the feature is actually
+    // live — an off switch must cost nothing — and `setTrackpadSwipeEnabled` re-evaluates
+    // on every settings change, so toggling does not need a restart.
     if (process.platform === 'darwin') {
-      this.disposeTrackpadSwipe = registerMacScrollSwipeListener((gesture) => {
-        if (this.callbacks.isClosingOrDisposed()) {
-          this.releaseTrackpadSwipe()
-          return
-        }
-        handleTrackpadSwipeGesture(gesture, {
-          getWebContents: () => this.getAliveGameWebContents(),
-          getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
-        })
-      })
+      this.setTrackpadSwipeEnabled()
     } else if (this.callbacks.getTrackpadSwipeConfig?.().enabled) {
       console.warn(
         `[swipe-back] trackpad swipe is macOS-only; setting ignored on ${process.platform}`,
       )
     }
+  }
+
+  /**
+   * Turns the native gesture monitor on or off at runtime (macOS).
+   *
+   * Registration follows the setting instead of being unconditional: while the feature
+   * is off, no monitor is installed at all, so scrolling costs exactly what it did
+   * before the feature existed. Called from the settings-changed handler, and safe to
+   * call repeatedly.
+   */
+  setTrackpadSwipeEnabled(): void {
+    if (process.platform !== 'darwin') return
+    // A settings change can reach a controller whose window is already closing; attaching
+    // a listener to it would outlive the view it serves.
+    if (this.callbacks.isClosingOrDisposed()) return
+    const config = this.callbacks.getTrackpadSwipeConfig?.() ?? null
+    if (resolveActiveSwipeMode(config) !== 'off') {
+      this.attachTrackpadSwipe()
+    } else {
+      this.releaseTrackpadSwipe()
+    }
+  }
+
+  /** Installs the gesture monitor once; no-op when it is already attached. */
+  private attachTrackpadSwipe(): void {
+    if (process.platform !== 'darwin' || this.disposeTrackpadSwipe) return
+    this.disposeTrackpadSwipe = registerMacScrollSwipeListener((gesture) => {
+      if (this.callbacks.isClosingOrDisposed()) {
+        this.releaseTrackpadSwipe()
+        return
+      }
+      handleTrackpadSwipeGesture(gesture, {
+        getWebContents: () => this.getAliveGameWebContents(),
+        getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
+        getDiagnostics: () => this.diagnosticsSink ?? null,
+      })
+    })
   }
 
   /** Detaches the trackpad swipe listener (macOS). Safe to call more than once. */

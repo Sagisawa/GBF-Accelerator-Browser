@@ -91,6 +91,10 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     followSystemProxy: null,
     theme: null,
     language: null,
+    trackpadSwipeEnabled: null,
+    trackpadSwipeBackDirection: null,
+    swipeMonitorActive: null,
+    systemSwipeBetweenPages: null,
   }
 }
 

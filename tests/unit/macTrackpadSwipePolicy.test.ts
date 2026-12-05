@@ -9,6 +9,7 @@ import {
   resolveEffectiveSwipeMode,
   resolveSwipeThresholds,
   resolveTrackpadSwipeMode,
+  shouldRecordSwipeGesture,
   type SwipeContext,
 } from '../../src/main/macTrackpadSwipePolicy'
 
@@ -230,5 +231,27 @@ describe('environment overrides', () => {
       if (prevDir === undefined) delete process.env.GBF_SWIPE_BACK_DIR
       else process.env.GBF_SWIPE_BACK_DIR = prevDir
     }
+  })
+})
+
+describe('shouldRecordSwipeGesture', () => {
+  it('records anything that acted', () => {
+    const verdict = decideTrackpadSwipe(gesture(), context())
+    expect(verdict.action).toBe('back')
+    expect(shouldRecordSwipeGesture(gesture(), verdict)).toBe(true)
+  })
+
+  it('skips plain vertical scrolling so it cannot flush the timeline', () => {
+    // Hardware: vertical scrolling moves sumX only 8-24.
+    const vertical = gesture({ sumX: 16, sumY: -216 })
+    expect(shouldRecordSwipeGesture(vertical, decideTrackpadSwipe(vertical, context()))).toBe(false)
+  })
+
+  it('keeps near misses, which is where "it does nothing" reports hide', () => {
+    // 40pt of travel is short of the 50pt trigger but clearly horizontal.
+    const nearMiss = gesture({ sumX: 40, sumY: -6 })
+    const verdict = decideTrackpadSwipe(nearMiss, context())
+    expect(verdict.reason).toBe('too-short')
+    expect(shouldRecordSwipeGesture(nearMiss, verdict)).toBe(true)
   })
 })

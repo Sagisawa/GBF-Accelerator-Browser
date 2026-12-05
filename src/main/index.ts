@@ -49,6 +49,8 @@ import { ProfileRuntime } from './profileRuntime'
 import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { UpdaterManager } from './updaterManager'
+import { isMacScrollSwipeMonitorActive } from './macClipHelper'
+import { isSystemSwipeBetweenPagesEnabled } from './macTrackpadSwipeBack'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -140,6 +142,10 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     followSystemProxy: proxyState?.followSystemProxy ?? null,
     theme: settings?.theme ?? null,
     language: settings?.language ?? null,
+    trackpadSwipeEnabled: settings?.trackpadSwipeEnabled ?? null,
+    trackpadSwipeBackDirection: settings?.trackpadSwipeBackDirection ?? null,
+    swipeMonitorActive: isMacScrollSwipeMonitorActive(),
+    systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(),
   }
 }
 
@@ -734,6 +740,10 @@ async function bootstrap(): Promise<void> {
         },
       })
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
+      // Attach/detach the native swipe monitor so an off switch costs nothing.
+      for (const runtime of runtimes.values()) {
+        runtime.windowManager.setTrackpadSwipeEnabled()
+      }
       extensionNotificationOverlay?.setAppearance({
         theme: settings.theme,
         language: settings.language,

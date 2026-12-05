@@ -336,13 +336,17 @@ describe('AppSettingsManager', () => {
     const dir = makeTempDir()
     const onSettingsChanged = vi.fn()
     const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
-    expect(mgr.getSettings().trackpadSwipeEnabled).toBe(defaultTrackpadSwipeEnabled())
+    const platformDefault = defaultTrackpadSwipeEnabled()
+    expect(mgr.getSettings().trackpadSwipeEnabled).toBe(platformDefault)
     expect(mgr.getSettings().trackpadSwipeBackDirection).toBe('left')
 
-    const disabled = mgr.setTrackpadSwipeEnabled(false)
-    expect(disabled.trackpadSwipeEnabled).toBe(false)
+    // Flip away from the platform default: on Windows the default is already false, and a
+    // no-op setter correctly skips the write and the notification.
+    const flippedEnabled = !platformDefault
+    const updated = mgr.setTrackpadSwipeEnabled(flippedEnabled)
+    expect(updated.trackpadSwipeEnabled).toBe(flippedEnabled)
     expect(onSettingsChanged).toHaveBeenCalledWith(
-      expect.objectContaining({ trackpadSwipeEnabled: false }),
+      expect.objectContaining({ trackpadSwipeEnabled: flippedEnabled }),
     )
 
     const flipped = mgr.setTrackpadSwipeBackDirection('right')
@@ -353,7 +357,7 @@ describe('AppSettingsManager', () => {
       new AppSettingsManager({ userDataDir: dir }).getSettings(),
     ).toEqual(
       expect.objectContaining({
-        trackpadSwipeEnabled: false,
+        trackpadSwipeEnabled: flippedEnabled,
         trackpadSwipeBackDirection: 'right',
       }),
     )

@@ -15,6 +15,10 @@ export interface DiagnosticsEntry {
   category: DiagnosticsCategory
   event: string
   message?: string
+  /**
+   * Structured fields. `message` is redacted on record; `data` is stored verbatim, so it
+   * must only carry scalars and internal enums — never URLs, ids or page content.
+   */
   data?: Record<string, unknown>
 }
 
@@ -43,6 +47,13 @@ export interface DiagnosticsEnvironment {
   followSystemProxy: boolean | null
   theme: string | null
   language: string | null
+  /** Snapshot of the macOS trackpad-swipe feature, so a report shows its real state. */
+  trackpadSwipeEnabled?: boolean | null
+  trackpadSwipeBackDirection?: string | null
+  /** Whether the native NSEvent monitor actually registered. */
+  swipeMonitorActive?: boolean | null
+  /** System "swipe between pages" preference; the feature is inert when it is off. */
+  systemSwipeBetweenPages?: boolean | null
 }
 
 export interface DiagnosticsProcessMetric {

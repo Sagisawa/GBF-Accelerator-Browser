@@ -19,6 +19,7 @@
  *   GBF_SWIPE_BACK=1    observe + log + navigate back when the gesture qualifies
  */
 import { app, systemPreferences, type WebContents } from 'electron'
+import type { DiagnosticsSink } from './diagnostics'
 import type { MacScrollSwipeGesture } from './macClipHelper'
 import {
   backDirectionSign,
@@ -27,6 +28,9 @@ import {
   resolveEffectiveSwipeMode,
   resolveSwipeThresholds,
   resolveTrackpadSwipeMode,
+  shouldRecordSwipeGesture,
+  type SwipeThresholds,
+  type SwipeVerdict,
   type TrackpadSwipeConfig,
   type TrackpadSwipeMode,
 } from './macTrackpadSwipePolicy'
@@ -43,12 +47,28 @@ export type { TrackpadSwipeConfig, TrackpadSwipeMode }
 let lastTriggerAt = 0
 
 /**
+ * The mode this process should run in: the setting decides, the developer env vars can
+ * force `dry`/`act` but only outside packaged builds. Used both for the per-gesture
+ * decision and for deciding whether the native monitor should be installed at all, so a
+ * dry-run session still works while the setting is off.
+ */
+export function resolveActiveSwipeMode(config: TrackpadSwipeConfig | null): TrackpadSwipeMode {
+  const devOverrides = !app.isPackaged
+  const envMode = devOverrides ? resolveTrackpadSwipeMode() : 'off'
+  return resolveEffectiveSwipeMode(envMode, Boolean(config?.enabled))
+}
+
+/**
  * Reads the system "swipe between pages" preference. Cached briefly: it is a
  * CFPreferences lookup, the value changes only when the user edits System Settings, and
  * a gesture should not pay for a system call every time.
  */
 const SYSTEM_SWIPE_CACHE_MS = 500
 let systemSwipeCache: { value: boolean; at: number } | null = null
+
+export function isSystemSwipeBetweenPagesEnabled(): boolean {
+  return readSystemSwipeEnabled()
+}
 
 function readSystemSwipeEnabled(): boolean {
   if (process.platform !== 'darwin') return false
@@ -70,6 +90,42 @@ function log(line: string): void {
   console.log(`[swipe-back] ${line}`)
 }
 
+/**
+ * Writes the gesture decision to the debug diagnostics timeline. Console logs never reach
+ * a user's report — the diagnostics controller records structured entries separately — so
+ * without this a "swiping does nothing" report would carry no evidence at all.
+ */
+function recordSwipeDiagnostics(
+  gesture: MacScrollSwipeGesture,
+  verdict: SwipeVerdict,
+  thresholds: SwipeThresholds,
+  mode: TrackpadSwipeMode,
+  focused: boolean,
+  systemSwipeEnabled: boolean,
+  sink: DiagnosticsSink | null | undefined,
+): void {
+  if (!sink?.isEnabled()) return
+  if (!shouldRecordSwipeGesture(gesture, verdict, thresholds)) return
+  sink({
+    category: 'nav',
+    event: 'trackpad-swipe',
+    message: `${verdict.action}${verdict.reason ? `: ${verdict.reason}` : ''}`,
+    data: {
+      action: verdict.action,
+      reason: verdict.reason ?? null,
+      sumX: Math.round(verdict.sumX),
+      sumY: Math.round(gesture.sumY),
+      samples: gesture.samples,
+      durationMs: Math.round(gesture.durationMs),
+      momentum: gesture.closedByMomentum,
+      cancelled: gesture.cancelled,
+      focused,
+      mode,
+      systemSwipe: systemSwipeEnabled,
+    },
+  })
+}
+
 /** Ignore lines are useful while tuning but noise in daily use; dry mode always logs. */
 function isVerboseLogging(mode: TrackpadSwipeMode, devOverrides: boolean): boolean {
   return mode === 'dry' || (devOverrides && process.env.GBF_SWIPE_DEBUG === '1')
@@ -88,28 +144,54 @@ export function handleTrackpadSwipeGesture(
   deps: {
     getWebContents: () => WebContents | null
     getConfig?: () => TrackpadSwipeConfig | null
+    /** Debug diagnostics sink; only written when the user has debug mode on. */
+    getDiagnostics?: () => DiagnosticsSink | null
   },
 ): void {
-  // Packaged builds ignore the tuning env vars entirely: a leftover export in a shell
-  // profile must not override the user's choice in the settings UI.
   const devOverrides = !app.isPackaged
   const config = deps.getConfig?.() ?? null
-  const envMode = devOverrides ? resolveTrackpadSwipeMode() : 'off'
-  const mode = resolveEffectiveSwipeMode(envMode, Boolean(config?.enabled))
+  const mode = resolveActiveSwipeMode(config)
   if (mode === 'off') return
 
   const wc = deps.getWebContents()
   const alive = Boolean(wc && !wc.isDestroyed())
   const focused = alive && Boolean(wc?.isFocused())
 
-  const verdict = classifyTrackpadGesture(
+  const thresholds = resolveSwipeThresholds(
+    backDirectionSign(config?.backDirection ?? 'left'),
+    devOverrides,
+  )
+
+  const systemSwipeEnabled = readSystemSwipeEnabled()
+  let verdict = classifyTrackpadGesture(
     gesture,
     {
       focused,
-      systemSwipeEnabled: readSystemSwipeEnabled(),
+      systemSwipeEnabled,
       msSinceLastTrigger: lastTriggerAt === 0 ? Infinity : Date.now() - lastTriggerAt,
     },
-    resolveSwipeThresholds(backDirectionSign(config?.backDirection ?? 'left'), devOverrides),
+    thresholds,
+  )
+
+  // Resolve the history question up front so the verdict reported to diagnostics is the
+  // final one, including "the gesture was fine but there is nowhere to go".
+  if (mode === 'act' && verdict.action !== 'ignore' && wc) {
+    const canStep =
+      verdict.action === 'back' ? canNavigateHistoryBack(wc) : canNavigateHistoryForward(wc)
+    const blocker = historyBlocker(verdict.action, canStep)
+    if (blocker) {
+      verdict = { ...verdict, action: 'ignore', reason: blocker }
+    }
+  }
+
+  recordSwipeDiagnostics(
+    gesture,
+    verdict,
+    thresholds,
+    mode,
+    focused,
+    systemSwipeEnabled,
+    deps.getDiagnostics?.(),
   )
 
   const verbose = isVerboseLogging(mode, devOverrides)
@@ -128,14 +210,6 @@ export function handleTrackpadSwipeGesture(
     return
   }
   if (!wc) return
-
-  const canStep =
-    verdict.action === 'back' ? canNavigateHistoryBack(wc) : canNavigateHistoryForward(wc)
-  const blocker = historyBlocker(verdict.action, canStep)
-  if (blocker) {
-    if (verbose) log(`${summary} => ignore(${blocker})`)
-    return
-  }
 
   const navigated =
     verdict.action === 'back' ? navigateHistoryBack(wc) : navigateHistoryForward(wc)

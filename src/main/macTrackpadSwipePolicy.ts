@@ -208,3 +208,22 @@ export function decideTrackpadSwipe(
   const blocker = historyBlocker(verdict.action, canStep)
   return blocker ? { ...verdict, action: 'ignore', reason: blocker } : verdict
 }
+
+/**
+ * Should this gesture be written to the diagnostics timeline?
+ *
+ * The diagnostics log is a 2000-entry ring buffer shared with everything else, and
+ * vertical scrolling produces a gesture summary every time — recording all of them would
+ * push the interesting entries out within seconds of normal play. So keep anything that
+ * actually acted, plus anything carrying at least half the travel a swipe needs, which
+ * is where "it didn't work" reports usually hide.
+ */
+export function shouldRecordSwipeGesture(
+  gesture: MacScrollSwipeGesture,
+  verdict: SwipeVerdict,
+  thresholds: SwipeThresholds = DEFAULT_SWIPE_THRESHOLDS,
+): boolean {
+  if (verdict.action !== 'ignore') return true
+  const sumX = Number.isFinite(gesture.sumX) ? gesture.sumX : 0
+  return Math.abs(sumX) >= thresholds.minAbsX * 0.5
+}

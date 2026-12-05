@@ -363,7 +363,7 @@ export class WindowManager {
         getTheme: () => this.theme,
         getLanguage: () => this.language,
         getTrackpadSwipeConfig: () =>
-          this.appSettingsManager?.getTrackpadSwipeConfig() ?? {
+          this.appSettingsManager?.getTrackpadSwipeConfig?.() ?? {
             enabled: false,
             backDirection: 'left',
           },
@@ -717,6 +717,11 @@ export class WindowManager {
       return true
     }
     return false
+  }
+
+  /** Re-evaluates the trackpad-swipe setting so no native monitor runs while it is off. */
+  setTrackpadSwipeEnabled(): void {
+    this.gameViewCtrl.setTrackpadSwipeEnabled()
   }
 
   getAliveGameWebContents(): WebContents | null {

@@ -272,6 +272,11 @@ export function registerMacMouseDragListener(
 const scrollSwipeListeners = new Set<(gesture: MacScrollSwipeGesture) => void>()
 let scrollSwipeMonitorActive = false
 
+/** Whether the native monitor is currently registered (always false off macOS). */
+export function isMacScrollSwipeMonitorActive(): boolean {
+  return scrollSwipeMonitorActive
+}
+
 /**
  * Subscribes to native trackpad scroll-gesture summaries (macOS only).
  * The monitor is observation-only: it never consumes the event, so page scrolling
@@ -308,6 +313,7 @@ export function registerMacScrollSwipeListener(
     if (scrollSwipeListeners.size === 0 && scrollSwipeMonitorActive) {
       scrollSwipeMonitorActive = false
       addon?.stopScrollSwipeMonitor?.()
+      console.log('[mac-clip] scroll-swipe monitor stopped (no subscribers)')
     }
   }
 }
