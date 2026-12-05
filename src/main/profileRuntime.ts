@@ -766,10 +766,15 @@ export class ProfileRuntime {
   }
 
   sendToShell(channel: string, payload: unknown): void {
-    this.sendToMainWindow(channel, payload)
+    const targets = new Set<WebContents>()
+    const mainWc = this.windowManager.getShellWebContents()
+    if (mainWc && !mainWc.isDestroyed()) targets.add(mainWc)
+    const inlinePanelWc = this.windowManager.getInlineToolPanelWebContents?.()
+    if (inlinePanelWc && !inlinePanelWc.isDestroyed()) targets.add(inlinePanelWc)
     const panelWc = this.toolPanelWindow.getWebContents()
-    if (panelWc && !panelWc.isDestroyed()) {
-      panelWc.send(channel, payload)
+    if (panelWc && !panelWc.isDestroyed()) targets.add(panelWc)
+    for (const wc of targets) {
+      wc.send(channel, payload)
     }
   }
 

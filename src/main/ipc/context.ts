@@ -74,6 +74,7 @@ export interface IpcContext {
   resolveRuntime(sender: WebContents): ProfileRuntime | null
   resolveShellRuntime(sender: WebContents): ProfileRuntime | null
   resolveSenderWindow(sender: WebContents, runtime: ProfileRuntime): BaseWindow | null
+  resolveSenderContentOffset?(sender: WebContents, runtime: ProfileRuntime): { x: number; y: number }
   isShellSender(sender: WebContents): boolean
   isRaidIdGameSender(sender: WebContents): boolean
   readAppVersion(): string

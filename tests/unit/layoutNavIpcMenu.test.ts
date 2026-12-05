@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
 }))
 
 import { registerLayoutNavIpc } from '@main/ipc/layoutNavIpc'
+import { registerExtensionIpc } from '@main/ipc/extensionIpc'
 import { registerToolsIpc } from '@main/ipc/toolsIpc'
 import type { IpcContext } from '@main/ipc/context'
 import type { DownloadItemInfo, ImmersiveToolbarTriggerMode } from '@shared/types'
@@ -30,6 +31,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let capturedTemplate: MenuItemConstructorOptions[]
   let currentDownloads: DownloadItemInfo[]
   let popupTargetWinArg: unknown
+  let tabOverflowOpen: ReturnType<typeof vi.fn>
   const senderWin = { id: 42, isDestroyed: () => false }
   const mainShellSender = { id: 101 }
   const toolPanelSender = { id: 102 }
@@ -48,6 +50,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     capturedTemplate = []
     currentDownloads = []
     popupTargetWinArg = undefined
+    tabOverflowOpen = vi.fn()
     minimizeMainWindow = vi.fn()
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
@@ -104,6 +107,23 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       resolveRuntime: () => fakeRuntime,
       resolveShellRuntime: () => fakeRuntime,
       resolveSenderWindow: () => senderWin,
+      resolveSenderContentOffset: (sender: unknown) =>
+        sender === toolPanelSender ? { x: 480, y: 34 } : { x: 0, y: 0 },
+      tabOverflowMenu: {
+        open: tabOverflowOpen,
+        owns: () => false,
+        close: vi.fn(),
+        handleSelect: vi.fn(),
+      },
+      tarouHost: {
+        getStatus: () => ({ loaded: false }),
+      },
+      customExtensionHost: {
+        getStatus: () => ({ masterEnabled: false, riskAcknowledged: false, extensions: [] }),
+      },
+      userscriptHost: {
+        getStatus: () => ({ masterEnabled: false, riskAcknowledged: false, scripts: [] }),
+      },
       appSettingsManager: {
         getSettings: () => ({ immersiveToolbarTrigger: currentTriggerMode }),
         setImmersiveToolbarTrigger,
@@ -118,6 +138,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     } as unknown as IpcContext
 
     registerLayoutNavIpc(fakeCtx)
+    registerExtensionIpc(fakeCtx)
     registerToolsIpc(fakeCtx)
   })
 
@@ -262,5 +283,52 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(setImmersiveToolbarTrigger).toHaveBeenCalledWith('hover')
     sub[4].click?.({} as never, undefined, {} as never)
     expect(openImmersiveSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('offsets tab overflow and tarou action menu anchors by sender content bounds when opened from inlineToolPanelView', async () => {
+    const openOverflow = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW)!
+    const openTarouMenu = ipcHandlers.get(IPC_CHANNELS.TAROU_OPEN_ACTION_MENU)!
+
+    await openOverflow(
+      { sender: toolPanelSender },
+      {
+        items: [{ id: 'settings', label: '手势' }],
+        anchor: { left: 100, top: 8, right: 128, bottom: 36 },
+        theme: 'light',
+      },
+    )
+    expect(tabOverflowOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        anchor: { left: 580, top: 42, right: 608, bottom: 70 },
+      }),
+    )
+
+    await openTarouMenu(
+      { sender: mainShellSender },
+      {
+        items: [{ id: 'reloadTarou', label: '重载' }],
+        anchor: { left: 20, top: 10, right: 48, bottom: 38 },
+        theme: 'dark',
+      },
+    )
+    expect(tabOverflowOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        anchor: { left: 20, top: 10, right: 48, bottom: 38 },
+      }),
+    )
+
+    await openTarouMenu(
+      { sender: toolPanelSender },
+      {
+        items: [{ id: 'reloadTarou', label: '重载' }],
+        anchor: { left: 20, top: 10, right: 48, bottom: 38 },
+        theme: 'dark',
+      },
+    )
+    expect(tabOverflowOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        anchor: { left: 500, top: 44, right: 528, bottom: 72 },
+      }),
+    )
   })
 })

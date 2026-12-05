@@ -57,6 +57,8 @@ export class IpcBridge {
       resolveRuntime: (sender) => deps.coordinator.resolveRuntimeBySender(sender),
       resolveShellRuntime: (sender) => this.resolveShellRuntime(sender),
       resolveSenderWindow: (sender, runtime) => this.resolveSenderWindow(sender, runtime),
+      resolveSenderContentOffset: (sender, runtime) =>
+        this.resolveSenderContentOffset(sender, runtime),
       isShellSender: (sender) => this.resolveShellRuntime(sender) !== null,
       isRaidIdGameSender: (sender) => this.isRaidIdGameSender(sender),
       readAppVersion: () => this.readAppVersion(),
@@ -77,12 +79,27 @@ export class IpcBridge {
     for (const runtime of this.ctx.coordinator.listRuntimes()) {
       if (
         runtime.windowManager?.getShellWebContents?.() === sender ||
+        runtime.windowManager?.getInlineToolPanelWebContents?.() === sender ||
         runtime.toolPanelWindow?.getWebContents?.() === sender
       ) {
         return runtime
       }
     }
     return null
+  }
+
+  private resolveSenderContentOffset(
+    sender: WebContents,
+    runtime: ProfileRuntime,
+  ): { x: number; y: number } {
+    const inlinePanelWc = runtime.windowManager?.getInlineToolPanelWebContents?.()
+    if (inlinePanelWc && inlinePanelWc === sender) {
+      const bounds = runtime.windowManager?.getInlineToolPanelBounds?.()
+      if (bounds) {
+        return { x: bounds.x, y: bounds.y }
+      }
+    }
+    return { x: 0, y: 0 }
   }
 
   private resolveSenderWindow(sender: WebContents, runtime: ProfileRuntime): BaseWindow | null {

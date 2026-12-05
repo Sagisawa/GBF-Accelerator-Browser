@@ -8,11 +8,10 @@ import {
   watch,
 } from 'vue'
 import { AlertCircle, Home, Loader2, RefreshCw, Zap } from 'lucide-vue-next'
-import { hasNonReloadBookmarkKeymap } from '@shared/bookmarks'
-import { isWindowsF5ReloadShortcut } from '@shared/platform'
 import { getGameEntryUrl } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
+import { handleShellF5ReloadKeyDown } from './utils/shellKeyboard'
 import UiBadge from './components/ui/UiBadge.vue'
 import UiButton from './components/ui/UiButton.vue'
 import UiInsetPanel from './components/ui/UiInsetPanel.vue'
@@ -93,6 +92,12 @@ function resetRightPaneWidth(): void {
 }
 
 const isMacOverlay = computed(() => store.appMeta.platform === 'darwin')
+const rendersInlinePanelInMainShell = computed(
+  () => isInlinePanelExpanded.value && isMacOverlay.value,
+)
+const reservesInlinePanelSpacer = computed(
+  () => isInlinePanelExpanded.value && !isMacOverlay.value && !store.layout.isDragging,
+)
 const isCenterCovered = computed(
   () =>
     Boolean(store.layout.gameLoadError) ||
@@ -159,37 +164,8 @@ watch(
   { flush: 'post' },
 )
 
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
-}
-
 function onShellKeyDown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.repeat) return
-  if (
-    !isWindowsF5ReloadShortcut(
-      {
-        type: 'keyDown',
-        key: event.key,
-        code: event.code,
-        alt: event.altKey,
-        shift: event.shiftKey,
-        control: event.ctrlKey,
-        meta: event.metaKey,
-        isAutoRepeat: event.repeat,
-      },
-      store.appMeta.platform,
-    )
-  ) {
-    return
-  }
-  if (store.layout.isStarting) return
-  if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return
-  if (isEditableKeyboardTarget(event.target)) return
-  if (hasNonReloadBookmarkKeymap(store.bookmarkState.list, 'F5')) return
-  event.preventDefault()
-  store.reloadGame()
+  handleShellF5ReloadKeyDown(event, store)
 }
 
 onMounted(() => {
@@ -330,9 +306,9 @@ onBeforeUnmount(() => {
         </div>
       </main>
 
-      <!-- Inline Right Tool Panel (optional mode replicating integrated layout) -->
+      <!-- Inline Right Tool Panel (macOS uses transparent shell overlay; Windows/Linux host via dedicated WebContentsView) -->
       <aside
-        v-if="isInlinePanelExpanded"
+        v-if="rendersInlinePanelInMainShell"
         class="relative shrink-0 h-full app-canvas border-l border-hairline text-label-primary flex flex-col overflow-hidden"
         :style="{
           width: `${effectiveRightWidth}px`,
@@ -362,6 +338,16 @@ onBeforeUnmount(() => {
         </div>
         <ToolPanelWorkspace class="flex-1 min-h-0" />
       </aside>
+      <aside
+        v-else-if="reservesInlinePanelSpacer"
+        aria-hidden="true"
+        data-testid="inline-panel-spacer"
+        class="shrink-0 h-full app-canvas border-l border-hairline"
+        :style="{
+          width: `${effectiveRightWidth}px`,
+          maxWidth: `calc(100vw - ${minMainSlotWidth}px)`,
+        }"
+      />
     </div>
 
     <!-- Single-screen Onboarding Card (unmounted once completed) -->

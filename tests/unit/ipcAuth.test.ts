@@ -55,6 +55,7 @@ afterEach(() => {
 describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metrics)', () => {
   function setupBridge() {
     const shellWc = { id: 10, isDestroyed: () => false }
+    const inlineToolPanelWc = { id: 11, isDestroyed: () => false }
     const gameWc = { id: 20, isDestroyed: () => false }
     const companionGameWc = { id: 21, isDestroyed: () => false }
     const handleOverlayWc = { id: 22, isDestroyed: () => false }
@@ -73,6 +74,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       getMainWindow: () => null,
       windowManager: {
         getShellWebContents: () => shellWc,
+        getInlineToolPanelWebContents: () => inlineToolPanelWc,
+        getInlineToolPanelBounds: () => ({ x: 480, y: 0, width: 400, height: 820 }),
         getAliveGameWebContents: () => gameWc,
         updateGameMetrics,
         setImmersiveToolbarRevealed,
@@ -182,6 +185,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         listRuntimes: () => [runtime as never],
         resolveRuntimeBySender: (sender: unknown) =>
           sender === shellWc ||
+          sender === inlineToolPanelWc ||
           sender === gameWc ||
           sender === companionGameWc ||
           sender === handleOverlayWc
@@ -199,6 +203,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       bridge,
       runtime,
       shellEvent: { sender: shellWc },
+      inlineToolPanelEvent: { sender: inlineToolPanelWc },
       gameEvent: { sender: gameWc },
       companionEvent: { sender: companionGameWc },
       handleOverlayEvent: { sender: handleOverlayWc },
@@ -545,6 +550,21 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     clickListener(handleOverlayEvent)
     expect(setImmersiveToolbarRevealed).toHaveBeenCalledTimes(1)
     expect(setImmersiveToolbarRevealed).toHaveBeenCalledWith(true)
+
+    bridge.dispose()
+  })
+
+  it('authorizes inlineToolPanelView.webContents as a shell sender across privileged shell IPCs', async () => {
+    const { bridge, inlineToolPanelEvent } = setupBridge()
+
+    expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_LIST)!(inlineToolPanelEvent)).toEqual([])
+    expect(ipcHandlers.get(IPC_CHANNELS.TAROU_GET_STATUS)!(inlineToolPanelEvent)).toMatchObject({
+      enabled: false,
+      loaded: false,
+    })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY)!(inlineToolPanelEvent, true),
+    ).resolves.toMatchObject({ followSystemProxy: false })
 
     bridge.dispose()
   })

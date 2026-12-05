@@ -34,6 +34,7 @@ const {
     windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
     loadUrlCalls: string[] = []
     reloadCalls = 0
+    focusCalls = 0
     sentInputEvents: Array<Record<string, unknown>> = []
 
     isDestroyed(): boolean {
@@ -82,6 +83,9 @@ const {
       if (type === 'mouseMove' || type === 'mouseEnter' || type === 'mouseLeave') {
         this.emit('before-mouse-event', { preventDefault: () => {} }, inputEvent)
       }
+    }
+    focus(): void {
+      this.focusCalls += 1
     }
     close(): void {
       this.destroyed = true
@@ -336,7 +340,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
   },
 }))
 
-import { Menu, clipboard, screen } from 'electron'
+import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
@@ -1936,18 +1940,32 @@ describe('WindowManager stable game width anti-reload guard', () => {
     const gameWidthBefore = gv.bounds.width
     const viewsBefore = createdWebContentsViews.length
 
-    // Switch to inline mode -> hides detached delegate, widens mainWindow, mounts inline Tarou view
+    // Switch to inline mode -> hides detached delegate, widens mainWindow, mounts inline views
     wm.setToolPanelAttachmentMode('inline')
     expect(wm.isInlineToolPanel()).toBe(true)
     expect(delegate.hide).toHaveBeenCalled()
     expect(delegate.unmountTarouSidePanel).toHaveBeenCalled()
     expect(win.bounds.width).toBe(480 + 400)
     expect(gv.bounds.width).toBe(gameWidthBefore)
-    expect(createdWebContentsViews.length).toBe(viewsBefore + 1)
+    const expectedAddedViews = process.platform === 'darwin' ? 1 : 2
+    expect(createdWebContentsViews.length).toBe(viewsBefore + expectedAddedViews)
     expect(wm.getSidePanelInfo()).toEqual({
       mounted: true,
       url: 'chrome-extension://tarou/sidepanel.html',
     })
+    if (process.platform === 'darwin') {
+      expect(wm.getInlineToolPanelWebContents()).toBeNull()
+    } else {
+      const inlineToolView = createdWebContentsViews[createdWebContentsViews.length - 2]
+      expect(wm.getInlineToolPanelWebContents()).toBe(inlineToolView.webContents)
+      expect(inlineToolView.visible).toBe(true)
+      expect(inlineToolView.bounds).toEqual({
+        x: 480,
+        y: 34,
+        width: 400,
+        height: 820 - 34,
+      })
+    }
     const inlineSideView = createdWebContentsViews[createdWebContentsViews.length - 1]
     expect(inlineSideView.visible).toBe(true)
     expect(inlineSideView.bounds).toEqual({
@@ -1963,16 +1981,25 @@ describe('WindowManager stable game width anti-reload guard', () => {
     expect(win.bounds.width).toBe(480)
     expect(gv.bounds.width).toBe(gameWidthBefore)
     expect(inlineSideView.visible).toBe(false)
+    if (process.platform !== 'darwin') {
+      const inlineToolView = createdWebContentsViews[createdWebContentsViews.length - 2]
+      expect(inlineToolView.visible).toBe(false)
+    }
 
     // Expanding inline pane restores width & Tarou side panel
     wm.toggleRightCollapse()
     expect(wm.getLayoutState().rightCollapsed).toBe(false)
     expect(win.bounds.width).toBe(480 + 400)
     expect(inlineSideView.visible).toBe(true)
+    if (process.platform !== 'darwin') {
+      const inlineToolView = createdWebContentsViews[createdWebContentsViews.length - 2]
+      expect(inlineToolView.visible).toBe(true)
+    }
 
-    // Switching back to detached unmounts inline view, shrinks mainWindow, and shows detached delegate
+    // Switching back to detached unmounts inline view(s), shrinks mainWindow, and shows detached delegate
     wm.setToolPanelAttachmentMode('detached')
     expect(wm.isInlineToolPanel()).toBe(false)
+    expect(wm.getInlineToolPanelWebContents()).toBeNull()
     expect(win.bounds.width).toBe(480)
     expect(gv.bounds.width).toBe(gameWidthBefore)
     expect(delegate.mountTarouSidePanel).toHaveBeenCalledWith(
@@ -1982,6 +2009,185 @@ describe('WindowManager stable game width anti-reload guard', () => {
     expect(delegate.show).toHaveBeenCalledWith({ focus: true })
 
     wm.dispose()
+  })
+
+  it('hosts win32 inline tool panel in dedicated sibling WebContentsView during immersive collapse & drag preview while leaving darwin untouched', () => {
+    const originalPlatform = process.platform
+    try {
+      // 1. Windows: immersive collapsed inline panel uses sibling WebContentsView above gameView
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      const winDir = makeTempDir('inline-win32-immersive-')
+      const winWm = new WindowManager({
+        profileDataDir: winDir,
+        preloadDir: winDir,
+        rendererDir: winDir,
+      })
+      const { mainWindow: winMain, gameView: winGame } = winWm.createWindows()
+      const winBoundsObj = winMain as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+      }
+      winBoundsObj.bounds = { x: 100, y: 80, width: 480, height: 820 }
+      winWm.updateGameMetrics({
+        hasGameColumn: true,
+        gameWidthPx: 480,
+        leftOffsetPx: 0,
+        hasMobageBar: false,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      const viewsBeforeWin = createdWebContentsViews.length
+      winWm.setToolPanelAttachmentMode('inline')
+      winWm.mountTarouSidePanel('chrome-extension://tarou/sidepanel.html', {} as never)
+      expect(createdWebContentsViews.length).toBe(viewsBeforeWin + 2)
+      const inlineToolView = createdWebContentsViews[createdWebContentsViews.length - 2]
+      const inlineSideView = createdWebContentsViews[createdWebContentsViews.length - 1]
+      expect(winWm.getInlineToolPanelWebContents()).toBe(inlineToolView.webContents)
+      expect(winWm.ownsWebContents(inlineToolView.webContents as unknown as Electron.WebContents)).toBe(true)
+
+      // Enter immersive mode (topBarHeight becomes 0 while width <= 1280)
+      winWm.toggleImmersiveMode()
+      const gameWidthBefore = (winGame as unknown as { bounds: { width: number } }).bounds.width
+      expect(inlineToolView.visible).toBe(true)
+      expect(inlineToolView.bounds).toEqual({
+        x: 480,
+        y: 0,
+        width: 400,
+        height: 820,
+      })
+      expect(winWm.getInlineToolPanelBounds()).toEqual({
+        x: 480,
+        y: 0,
+        width: 400,
+        height: 820,
+      })
+      expect(inlineSideView.bounds).toEqual({
+        x: 484,
+        y: 44,
+        width: 396,
+        height: 820 - 44,
+      })
+
+      // Splitter drag preview supports BOTH widening (400 -> 460) and shrinking (460 -> 340) on exact-fit 880px window without altering gameView width
+      const gameBoundsBeforeDrag = { ...(winGame as unknown as { bounds: Rectangle }).bounds }
+      winWm.setRightWidth(460, { dragging: true })
+      expect(winWm.getLayoutState().isDragging).toBe(true)
+      expect(inlineToolView.visible).toBe(true)
+      expect(inlineToolView.bounds).toEqual({
+        x: 420,
+        y: 0,
+        width: 460,
+        height: 820,
+      })
+      winWm.setRightWidth(340, { dragging: true })
+      expect(inlineToolView.bounds).toEqual({
+        x: 540,
+        y: 0,
+        width: 340,
+        height: 820,
+      })
+      expect((winGame as unknown as { bounds: Rectangle }).bounds).toEqual(gameBoundsBeforeDrag)
+      expect((winGame as unknown as { bounds: { width: number } }).bounds.width).toBe(gameWidthBefore)
+
+      winWm.setRightWidth(460, { dragging: false })
+      expect(winWm.getLayoutState().isDragging).toBe(false)
+      expect(winWm.getLayoutState().rightWidth).toBe(460)
+      expect(inlineToolView.bounds).toEqual({
+        x: 480,
+        y: 0,
+        width: 460,
+        height: 820,
+      })
+      expect((winGame as unknown as { bounds: { width: number } }).bounds.width).toBe(gameWidthBefore)
+
+      // Hover state separation between TopToolbar (main shell) and inlineToolPanelView
+      const winMainWc = (winMain as unknown as {
+        webContents: {
+          sentInputEvents: Array<Record<string, unknown>>
+          emit: (e: string, ...args: unknown[]) => void
+        }
+      }).webContents
+      const inlineToolWc = inlineToolView.webContents as unknown as {
+        sentInputEvents: Array<Record<string, unknown>>
+        focusCalls: number
+        emit: (e: string, ...args: unknown[]) => void
+      }
+      const winGameWc = (winGame as unknown as {
+        webContents: { emit: (e: string, ...args: unknown[]) => void }
+      }).webContents
+
+      winWm.setImmersiveToolbarRevealed(true)
+      winMainWc.sentInputEvents.length = 0
+      inlineToolWc.sentInputEvents.length = 0
+      winMainWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 100, y: 12 })
+      // Moving into inlineToolPanelView clears TopToolbar hover
+      inlineToolWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 40, y: 20 })
+      expect(winMainWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+      expect(inlineToolWc.sentInputEvents).toEqual([])
+      // Auto-hiding revealed toolbar must NOT clear active hover inside inlineToolPanelView
+      winMainWc.sentInputEvents.length = 0
+      winWm.setImmersiveToolbarRevealed(false)
+      expect(inlineToolWc.sentInputEvents).toEqual([])
+      // Moving into gameView or blurring mainWindow clears inlineToolPanelView hover
+      winGameWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 120, y: 200 })
+      expect(inlineToolWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+      inlineToolWc.sentInputEvents.length = 0
+      inlineToolWc.emit('before-mouse-event', { preventDefault: () => {} }, { type: 'mouseMove', x: 40, y: 20 })
+      winMain.emit('blur')
+      expect(inlineToolWc.sentInputEvents).toEqual([
+        { type: 'mouseMove', x: -1, y: -1 },
+        { type: 'mouseLeave', x: -1, y: -1 },
+      ])
+
+      // Opening settings focuses inlineToolPanelView.webContents
+      const focusBefore = inlineToolWc.focusCalls
+      winWm.openImmersiveSettings()
+      expect(inlineToolWc.focusCalls).toBe(focusBefore + 1)
+
+      // Onboarding hides inlineToolPanelView and clears bounds, then restores on completion
+      winWm.setOnboardingActive(true)
+      expect(inlineToolView.visible).toBe(false)
+      expect(winWm.getInlineToolPanelBounds()).toBeNull()
+      winWm.setOnboardingActive(false)
+      expect(inlineToolView.visible).toBe(true)
+
+      // Unmounting mid-drag (switching to detached while dragging) resets isDragging to false
+      winWm.setRightWidth(360, { dragging: true })
+      expect(winWm.getLayoutState().isDragging).toBe(true)
+      winWm.setToolPanelAttachmentMode('detached')
+      expect(winWm.getLayoutState().isDragging).toBe(false)
+      expect(winWm.getInlineToolPanelWebContents()).toBeNull()
+      expect(winWm.getInlineToolPanelBounds()).toBeNull()
+      winWm.setToolPanelAttachmentMode('inline')
+      expect(winWm.getInlineToolPanelWebContents()).not.toBeNull()
+      winWm.dispose()
+      expect(winWm.getInlineToolPanelWebContents()).toBeNull()
+
+      // 2. macOS: inline mode never creates inlineToolPanelView (macOS keeps shellView overlay)
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const macDir = makeTempDir('inline-darwin-isolated-')
+      const macWm = new WindowManager({
+        profileDataDir: macDir,
+        preloadDir: macDir,
+        rendererDir: macDir,
+      })
+      macWm.createWindows()
+      macWm.setToolPanelAttachmentMode('inline')
+      expect(macWm.getInlineToolPanelWebContents()).toBeNull()
+      expect(macWm.getInlineToolPanelBounds()).toBeNull()
+      macWm.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 
   it('starts onboarding in a spacious 760px window, hides detached tool panel until onboarding completes, and restores game width afterward', async () => {
@@ -2978,12 +3184,15 @@ describe('WindowManager persisted startup width restoration', () => {
     panelWc.emit('did-finish-load')
     expect(panelWc.send).toHaveBeenCalledWith('experimental:focusSection', 'immersive')
 
-    // Inline mode dispatches immediately to main shell WebContents
+    // Inline mode dispatches immediately to inline panel WebContents (win32) or main shell WebContents (darwin)
     wm.setToolPanelAttachmentMode('inline')
     mainWc.sentMessages.length = 0
     wm.openImmersiveSettings()
     expect(wm.getLayoutState().activeTab).toBe('experimental')
-    expect(mainWc.sentMessages).toContainEqual({
+    const inlineTargetWc = (wm.getInlineToolPanelWebContents() ?? mainWc) as unknown as {
+      sentMessages: Array<{ channel: string; payload: unknown }>
+    }
+    expect(inlineTargetWc.sentMessages).toContainEqual({
       channel: 'experimental:focusSection',
       payload: 'immersive',
     })

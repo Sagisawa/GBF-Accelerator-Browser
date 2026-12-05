@@ -444,14 +444,15 @@ export function registerExtensionIpc(ctx: IpcContext): void {
       }
       if (items.length === 0) return
       const anchor = payload?.anchor ?? {}
+      const offset = ctx.resolveSenderContentOffset?.(event.sender, runtime) ?? { x: 0, y: 0 }
       ctx.tabOverflowMenu.open({
         parent: parentWin,
         items,
         anchor: {
-          left: Number(anchor.left) || 0,
-          top: Number(anchor.top) || 0,
-          right: Number(anchor.right) || 0,
-          bottom: Number(anchor.bottom) || 0,
+          left: (Number(anchor.left) || 0) + offset.x,
+          top: (Number(anchor.top) || 0) + offset.y,
+          right: (Number(anchor.right) || 0) + offset.x,
+          bottom: (Number(anchor.bottom) || 0) + offset.y,
         },
         theme: payload?.theme === 'dark' ? 'dark' : 'light',
         width: 268,
