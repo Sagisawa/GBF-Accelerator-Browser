@@ -14,6 +14,7 @@ const PRELOAD_ENTRY_NAMES = [
   'extensionNotificationPreload',
   'tabOverflowMenuPreload',
   'updateDialogPreload',
+  'immersiveHandleOverlayPreload',
 ] as const
 
 const EXPECTED_PRELOAD_FILES = new Set(PRELOAD_ENTRY_NAMES.map((name) => `${name}.js`))
@@ -80,6 +81,7 @@ export default defineConfig({
           extensionNotification: resolve(__dirname, 'src/renderer/extensionNotification.html'),
           tabOverflowMenu: resolve(__dirname, 'src/renderer/tabOverflowMenu.html'),
           updateDialog: resolve(__dirname, 'src/renderer/updateDialog.html'),
+          immersiveHandleOverlay: resolve(__dirname, 'src/renderer/immersiveHandleOverlay.html'),
         },
       },
     },

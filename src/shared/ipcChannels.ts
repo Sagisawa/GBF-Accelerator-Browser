@@ -70,6 +70,11 @@ export const IPC_CHANNELS = {
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SET_TOOL_PANEL_ATTACHMENT: 'app:setToolPanelAttachment',
+  APP_SET_IMMERSIVE_TOOLBAR_TRIGGER: 'app:setImmersiveToolbarTrigger',
+  APP_SET_IMMERSIVE_HOVER_DELAY_MS: 'app:setImmersiveHoverDelayMs',
+  APP_SET_IMMERSIVE_HOVER_AREA: 'app:setImmersiveHoverArea',
+  APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX: 'app:setImmersiveDragAreaHeightPx',
+  APP_SET_IMMERSIVE_HANDLE_OPACITY: 'app:setImmersiveHandleOpacity',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater
@@ -128,6 +133,12 @@ export const IPC_CHANNELS = {
   TAROU_STATUS_CHANGED: 'tarou:statusChanged',
   TAROU_NOTIFICATION: 'tarou:notification',
   TOP_TOAST_STATE: 'topToast:state',
+  IMMERSIVE_HANDLE_STATE: 'immersiveHandle:state',
+  IMMERSIVE_HANDLE_CLICK: 'immersiveHandle:click',
+  IMMERSIVE_HANDLE_SET_INTERACTIVE: 'immersiveHandle:setInteractive',
+  IMMERSIVE_HANDLE_DRAG_START: 'immersiveHandle:dragStart',
+  IMMERSIVE_HANDLE_DRAG_MOVE: 'immersiveHandle:dragMove',
+  IMMERSIVE_HANDLE_DRAG_END: 'immersiveHandle:dragEnd',
 
   // Extension Desktop Notification Overlay
   EXTENSION_NOTIFICATION_GET_SNAPSHOT: 'extensionNotification:getSnapshot',

@@ -1,0 +1,467 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
+
+const { createdWindows, cursorPoint, MockBrowserWindow } = vi.hoisted(() => {
+  const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
+  const windows: InstanceType<typeof MockWindow>[] = []
+  const cursor = { x: 0, y: 0 }
+
+  class MockWC extends EE {
+    private destroyed = false
+    send = vi.fn()
+    sendInputEvent = vi.fn()
+    isDestroyed = (): boolean => this.destroyed
+    destroyMock(): void {
+      this.destroyed = true
+    }
+  }
+
+  class MockWindow extends EE {
+    readonly options: Record<string, unknown>
+    readonly webContents = new MockWC()
+    private destroyed = false
+    private visible = false
+    private bounds = { x: 100, y: 100, width: 800, height: 600 }
+    maximized = false
+    fullScreen = false
+    focused = true
+
+    setIgnoreMouseEvents = vi.fn()
+    setMenuBarVisibility = vi.fn()
+    setAlwaysOnTop = vi.fn()
+    setVisibleOnAllWorkspaces = vi.fn()
+    loadURL = vi.fn(async () => {})
+    loadFile = vi.fn(async () => {})
+    setBounds = vi.fn((rect: { x: number; y: number; width: number; height: number }) => {
+      this.bounds = { ...rect }
+    })
+    setPosition = vi.fn((x: number, y: number) => {
+      this.bounds = { ...this.bounds, x, y }
+    })
+    showInactive = vi.fn(() => {
+      this.visible = true
+    })
+    moveTop = vi.fn()
+    hide = vi.fn(() => {
+      this.visible = false
+    })
+    destroy = vi.fn(() => {
+      this.destroyed = true
+      this.webContents.destroyMock()
+      this.emit('closed')
+    })
+
+    isDestroyed = (): boolean => this.destroyed
+    isVisible = (): boolean => this.visible
+    isMaximized = (): boolean => this.maximized
+    isFullScreen = (): boolean => this.fullScreen
+    isFocused = (): boolean => this.focused
+    isAlwaysOnTop = vi.fn(() => false)
+    getBounds = () => ({ ...this.bounds })
+
+    constructor(options: Record<string, unknown>) {
+      super()
+      this.options = options
+      windows.push(this)
+    }
+  }
+
+  return { createdWindows: windows, cursorPoint: cursor, MockBrowserWindow: MockWindow }
+})
+
+vi.mock('electron', () => ({
+  BaseWindow: MockBrowserWindow,
+  BrowserWindow: MockBrowserWindow,
+  screen: {
+    getCursorScreenPoint: () => ({ ...cursorPoint }),
+  },
+}))
+
+vi.mock('@main/macClipHelper', () => ({
+  isMacPrimaryMouseButtonPressed: () => false,
+  registerMacMouseDragListener: () => () => {},
+  registerMacMouseMoveListener: () => () => {},
+  setMacWindowAcceptsMouseMoved: () => {},
+  setMacWindowExcludedFromWindowsMenu: () => {},
+}))
+
+import {
+  IMMERSIVE_HANDLE_EDGE_MARGIN,
+  IMMERSIVE_HANDLE_HEIGHT,
+  ImmersiveHandleOverlay,
+  resolveImmersiveHandleBounds,
+} from '@main/immersiveHandleOverlay'
+import { CURSOR_POLL_INTERVAL_MS } from '@main/transparentOverlayWindow'
+
+describe('ImmersiveHandleOverlay', () => {
+  afterEach(() => {
+    createdWindows.length = 0
+    cursorPoint.x = 0
+    cursorPoint.y = 0
+  })
+
+  it('computes top-edge drag/handle bounds with corner margins on wide windows and rejects empty anchors', () => {
+    expect(resolveImmersiveHandleBounds(null)).toBeNull()
+    expect(resolveImmersiveHandleBounds({ x: 10, y: 20, width: 0, height: 500 })).toBeNull()
+    expect(resolveImmersiveHandleBounds({ x: 10, y: 20, width: 400, height: 0 })).toBeNull()
+    // Narrow window (<160px) uses full width without corner margins
+    expect(resolveImmersiveHandleBounds({ x: 100, y: 80, width: 100, height: 600 })).toEqual({
+      x: 100,
+      y: 80,
+      width: 100,
+      height: IMMERSIVE_HANDLE_HEIGHT,
+    })
+    // Standard window leaves 16px corner resize margins on both sides
+    const expectedWidth = 820 - IMMERSIVE_HANDLE_EDGE_MARGIN * 2
+    expect(resolveImmersiveHandleBounds({ x: 100, y: 80, width: 820, height: 600 })).toEqual({
+      x: 100 + IMMERSIVE_HANDLE_EDGE_MARGIN,
+      y: 80,
+      width: expectedWidth,
+      height: IMMERSIVE_HANDLE_HEIGHT,
+    })
+  })
+
+  it('lazily creates a click-through overlay window, hit-tests strip and pill accurately, and hides cleanly', () => {
+    const parent = new MockBrowserWindow({})
+    parent.isAlwaysOnTop.mockReturnValue(true)
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+
+    overlay.init(parent as unknown as Electron.BaseWindow)
+    expect(createdWindows).toHaveLength(1)
+
+    overlay.syncLayout({
+      visible: false,
+      showHandlePill: true,
+      dragAreaHeight: 20,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'light',
+      title: 'Click to reveal',
+    })
+    expect(createdWindows).toHaveLength(1)
+
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: true,
+      dragAreaHeight: 20,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'light',
+      title: 'Click to reveal',
+    })
+    expect(createdWindows).toHaveLength(2)
+    const win = createdWindows[1]
+    const expectedWidth = 800 - IMMERSIVE_HANDLE_EDGE_MARGIN * 2
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 100 + IMMERSIVE_HANDLE_EDGE_MARGIN,
+      y: 64,
+      width: expectedWidth,
+      height: IMMERSIVE_HANDLE_HEIGHT,
+    })
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledTimes(1)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
+    expect(win.showInactive).toHaveBeenCalledTimes(1)
+    expect(overlay.ownsWebContents(win.webContents as unknown as Electron.WebContents)).toBe(true)
+
+    win.webContents.emit('did-finish-load')
+    expect(win.webContents.send).toHaveBeenCalledTimes(1)
+    expect(win.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.IMMERSIVE_HANDLE_STATE, {
+      visible: true,
+      showHandlePill: true,
+      theme: 'light',
+      title: 'Click to reveal',
+      dragAreaHeight: 20,
+      handleOpacity: 0.5,
+    })
+
+    // Top 20px drag band is hit-testable across the overlay width; centered pill extends to y=14; below is click-through
+    const centerX = Math.floor(expectedWidth / 2)
+    expect(overlay.isPointOverHandle(20, 4)).toBe(true)
+    expect(overlay.isPointOverHandle(20, 18)).toBe(true)
+    expect(overlay.isPointOverHandle(20, 24)).toBe(false)
+    expect(overlay.isPointOverHandle(centerX, 14)).toBe(true)
+    expect(overlay.isPointOverHandle(centerX, 24)).toBe(false)
+    expect(overlay.isPointOverHandle(centerX, 32)).toBe(false)
+
+    // Strip-only mode (showHandlePill: false) only hit-tests the top drag band
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: false,
+      dragAreaHeight: 20,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'dark',
+      title: '',
+    })
+    expect(overlay.isPointOverHandle(centerX, 4)).toBe(true)
+    expect(overlay.isPointOverHandle(centerX, 20)).toBe(true)
+    expect(overlay.isPointOverHandle(centerX, 24)).toBe(false)
+
+    // Drag band disabled (0px) with handle pill keeps only the pill hit-testable, and forwards custom opacity
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: true,
+      dragAreaHeight: 0,
+      handleOpacity: 0.85,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'dark',
+      title: 'Pill only',
+    })
+    expect(win.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.IMMERSIVE_HANDLE_STATE, {
+      visible: true,
+      showHandlePill: true,
+      theme: 'dark',
+      title: 'Pill only',
+      dragAreaHeight: 0,
+      handleOpacity: 0.85,
+    })
+    expect(overlay.isPointOverHandle(20, 4)).toBe(false)
+    expect(overlay.isPointOverHandle(centerX, 4)).toBe(true)
+    expect(overlay.isPointOverHandle(centerX, 13)).toBe(true)
+    expect(overlay.isPointOverHandle(centerX, 14)).toBe(false)
+
+    // Out-of-range heights are clamped to the 0..40 range
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: false,
+      dragAreaHeight: 999,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'dark',
+      title: '',
+    })
+    expect(overlay.isPointOverHandle(20, 40)).toBe(true)
+    expect(overlay.isPointOverHandle(20, 42)).toBe(false)
+
+    overlay.setInteractive(true)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+    overlay.setInteractive(false)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+
+    overlay.syncLayout({
+      visible: false,
+      showHandlePill: false,
+      dragAreaHeight: 20,
+      anchorBounds: null,
+      theme: 'dark',
+      title: '',
+    })
+    expect(win.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.IMMERSIVE_HANDLE_STATE, {
+      visible: false,
+      showHandlePill: false,
+      theme: 'light',
+      title: '',
+      dragAreaHeight: 0,
+      handleOpacity: 0.5,
+    })
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(overlay.isPointOverHandle(centerX, 4)).toBe(false)
+
+    overlay.dispose()
+    expect(win.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes handle click (reveal) from top-edge drag (moves mainWindow) and skips move when maximized', () => {
+    const parent = new MockBrowserWindow({})
+    parent.setBounds({ x: 200, y: 150, width: 640, height: 800 })
+    const dragStates: boolean[] = []
+    const onRequestReveal = vi.fn()
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+      onDragStateChanged: (dragging) => dragStates.push(dragging),
+      onRequestReveal,
+    })
+
+    overlay.init(parent as unknown as Electron.BaseWindow)
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: true,
+      dragAreaHeight: 20,
+      anchorBounds: { x: 200, y: 150, width: 640, height: 800 },
+      theme: 'light',
+      title: 'Handle',
+    })
+
+    // 1. Short click on handle (<4px movement) reveals toolbar without moving window
+    parent.setBounds.mockClear()
+    cursorPoint.x = 520
+    cursorPoint.y = 156
+    overlay.beginDrag('handle')
+    expect(overlay.isDragging()).toBe(true)
+    cursorPoint.x = 521
+    cursorPoint.y = 157
+    overlay.updateDrag()
+    overlay.endDrag(false)
+    expect(overlay.isDragging()).toBe(false)
+    expect(onRequestReveal).toHaveBeenCalledTimes(1)
+    expect(parent.setBounds).not.toHaveBeenCalled()
+    expect(parent.setPosition).not.toHaveBeenCalled()
+
+    // 2. Dragging top strip >=4px moves mainWindow via setBounds (preserving DIP width/height) without revealing toolbar
+    cursorPoint.x = 300
+    cursorPoint.y = 153
+    overlay.beginDrag('strip')
+    cursorPoint.x = 380
+    cursorPoint.y = 210
+    overlay.updateDrag()
+    expect(parent.setBounds).toHaveBeenLastCalledWith({ x: 280, y: 207, width: 640, height: 800 })
+    expect(parent.setPosition).not.toHaveBeenCalled()
+    overlay.endDrag(false)
+    expect(onRequestReveal).toHaveBeenCalledTimes(1)
+    expect(dragStates).toEqual([true, false, true, false])
+
+    // 3. Dragging handle >=4px also moves window via setBounds and does NOT reveal toolbar
+    parent.setBounds({ x: 280, y: 207, width: 640, height: 800 })
+    cursorPoint.x = 500
+    cursorPoint.y = 212
+    overlay.beginDrag('handle')
+    cursorPoint.x = 450
+    cursorPoint.y = 242
+    overlay.updateDrag()
+    expect(parent.setBounds).toHaveBeenLastCalledWith({ x: 230, y: 237, width: 640, height: 800 })
+    overlay.endDrag(false)
+    expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+    // 4. Maximized window ignores move while dragging handle, and drag does not misfire click
+    parent.maximized = true
+    parent.setBounds.mockClear()
+    parent.setPosition.mockClear()
+    cursorPoint.x = 500
+    cursorPoint.y = 5
+    overlay.beginDrag('handle')
+    cursorPoint.x = 560
+    cursorPoint.y = 25
+    overlay.updateDrag()
+    overlay.endDrag(false)
+    expect(parent.setBounds).not.toHaveBeenCalled()
+    expect(parent.setPosition).not.toHaveBeenCalled()
+    expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+    overlay.dispose()
+  })
+
+  it('re-shows and re-sends handle state automatically after render-process-gone recreation', () => {
+    const parent = new MockBrowserWindow({})
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+
+    overlay.init(parent as unknown as Electron.BaseWindow)
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: true,
+      dragAreaHeight: 20,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'dark',
+      title: 'Recovered handle',
+    })
+    const win1 = createdWindows[1]
+    win1.webContents.emit('did-finish-load')
+    expect(win1.webContents.send).toHaveBeenCalledTimes(1)
+
+    win1.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+    expect(createdWindows).toHaveLength(3)
+    const win2 = createdWindows[2]
+
+    win2.webContents.emit('did-finish-load')
+    expect(win2.showInactive).toHaveBeenCalledTimes(1)
+    expect(win2.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.IMMERSIVE_HANDLE_STATE, {
+      visible: true,
+      showHandlePill: true,
+      theme: 'dark',
+      title: 'Recovered handle',
+      dragAreaHeight: 20,
+      handleOpacity: 0.5,
+    })
+
+    overlay.dispose()
+  })
+
+  it('hides entirely when both the handle pill and the drag band are disabled', () => {
+    const parent = new MockBrowserWindow({})
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+    overlay.init(parent as unknown as Electron.BaseWindow)
+    overlay.syncLayout({
+      visible: true,
+      showHandlePill: false,
+      dragAreaHeight: 0,
+      anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+      theme: 'light',
+      title: '',
+    })
+    // No overlay window is created when there is nothing to show
+    expect(createdWindows).toHaveLength(1)
+    overlay.beginDrag('strip')
+    expect(overlay.isDragging()).toBe(false)
+    overlay.dispose()
+  })
+
+  it('arms the drag band synchronously from the win32 cursor poll before any renderer IPC', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow({})
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+    try {
+      overlay.init(parent as unknown as Electron.BaseWindow)
+      overlay.syncLayout({
+        visible: true,
+        showHandlePill: false,
+        dragAreaHeight: 20,
+        anchorBounds: { x: 100, y: 64, width: 800, height: 600 },
+        theme: 'light',
+        title: '',
+      })
+      const win = createdWindows[1]
+      win.webContents.emit('did-finish-load')
+      win.setIgnoreMouseEvents.mockClear()
+
+      // Cursor below the band stays click-through
+      cursorPoint.x = 400
+      cursorPoint.y = 64 + 30
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+
+      // Cursor ~15px from the top edge arms interactive immediately on the next poll tick
+      cursorPoint.y = 64 + 15
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      // Leaving the drag band while parent IS focused and no drag is active disarms immediately
+      parent.focused = true
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+      cursorPoint.y = 64 + 30
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledWith({ type: 'mouseLeave', x: -1, y: -1 })
+
+      // Re-arm and start a drag: moving cursor outside overlay bounds keeps interactive=true until endDrag
+      cursorPoint.y = 64 + 10
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      overlay.beginDrag('strip')
+      win.setIgnoreMouseEvents.mockClear()
+      cursorPoint.y = 64 + 120
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+
+      // Ending the drag outside the hit band disarms on the next poll tick
+      overlay.endDrag(false)
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    } finally {
+      overlay.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+})

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Immersive Handle Overlay</title>
+    <style>
+      :root {
+        --handle-opacity: 0.5;
+        --handle-bg: rgba(255, 255, 255, 0.72);
+        --handle-bg-hover: rgba(255, 255, 255, 0.92);
+        --handle-bg-solid: #fafcff;
+        --handle-border: rgba(255, 255, 255, 0.86);
+        --handle-edge: rgba(15, 23, 42, 0.14);
+        --handle-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.22);
+        --handle-grip: rgba(15, 23, 42, 0.42);
+        --handle-grip-hover: rgba(3, 105, 161, 0.88);
+      }
+
+      html.dark {
+        --handle-bg: rgba(14, 21, 35, 0.76);
+        --handle-bg-hover: rgba(14, 21, 35, 0.94);
+        --handle-bg-solid: #0e1523;
+        --handle-border: rgba(255, 255, 255, 0.14);
+        --handle-edge: rgba(0, 0, 0, 0.55);
+        --handle-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.65);
+        --handle-grip: rgba(248, 250, 252, 0.48);
+        --handle-grip-hover: rgba(125, 211, 252, 0.94);
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      #root {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      #drag-strip {
+        display: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 12px;
+        /* Near-invisible but non-zero alpha: fully transparent pixels can be hit-test
+           transparent at the OS compositor level, letting presses fall through to the game. */
+        background: rgba(0, 0, 0, 0.01);
+        pointer-events: auto;
+        cursor: grab;
+      }
+
+      body.is-dragging #drag-strip,
+      body.is-dragging #handle-btn {
+        cursor: grabbing;
+      }
+
+      #handle-btn {
+        position: relative;
+        z-index: 1;
+        display: none;
+        width: 48px;
+        height: 11px;
+        padding: 0;
+        border: none;
+        border-radius: 0 0 8px 8px;
+        /* Keep an imperceptible alpha hit layer so 0% resting opacity stays clickable. */
+        background: rgba(0, 0, 0, 0.01);
+        pointer-events: auto;
+        cursor: pointer;
+        outline: none;
+        transition: height 130ms ease;
+      }
+
+      #handle-btn:hover {
+        height: 13px;
+      }
+
+      #handle-surface {
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--handle-border);
+        border-top: none;
+        border-radius: 0 0 8px 8px;
+        background: var(--handle-bg);
+        -webkit-backdrop-filter: blur(16px) saturate(160%);
+        backdrop-filter: blur(16px) saturate(160%);
+        box-shadow:
+          0 0 0 0.5px var(--handle-edge),
+          var(--handle-shadow);
+        opacity: var(--handle-opacity);
+        transition:
+          background-color 130ms ease,
+          opacity 130ms ease,
+          transform 100ms ease;
+      }
+
+      #handle-btn:hover #handle-surface,
+      body.is-dragging #handle-surface {
+        background: var(--handle-bg-hover);
+        opacity: max(var(--handle-opacity), 0.92);
+      }
+
+      #handle-btn:active #handle-surface {
+        transform: scaleX(0.96);
+      }
+
+      #handle-grip {
+        width: 18px;
+        height: 2.5px;
+        border-radius: 9999px;
+        background: var(--handle-grip);
+        transition:
+          width 130ms ease,
+          background-color 130ms ease;
+      }
+
+      #handle-btn:hover #handle-grip {
+        width: 24px;
+        background: var(--handle-grip-hover);
+      }
+
+      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        #handle-surface {
+          background: var(--handle-bg-solid);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="drag-strip" aria-hidden="true"></div>
+      <button id="handle-btn" type="button">
+        <span id="handle-surface" aria-hidden="true">
+          <span id="handle-grip"></span>
+        </span>
+      </button>
+    </div>
+    <script type="module" src="./immersiveHandleOverlay.ts"></script>
+  </body>
+</html>

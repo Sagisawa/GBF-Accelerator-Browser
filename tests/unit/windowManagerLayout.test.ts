@@ -2088,11 +2088,11 @@ describe('WindowManager toast notifications for immersive mode and URL copy', ()
     const gameWc = (gameView as unknown as { webContents: { emit: (e: string, ...args: unknown[]) => void } })
       .webContents
 
-    // Immersive enter & exit
+    // Immersive enter & exit (defaults to handle trigger)
     wm.toggleImmersiveMode()
     expect(toasts.at(-1)).toEqual({
       title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
-      message: translate('zh', 'menus.toolbar.immersiveModeEnteredToast', {
+      message: translate('zh', 'menus.toolbar.immersiveModeEnteredHandleToast', {
         shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
       }),
     })
@@ -2102,6 +2102,27 @@ describe('WindowManager toast notifications for immersive mode and URL copy', ()
       title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
       message: translate('zh', 'menus.toolbar.immersiveModeExitedToast'),
     })
+
+    // Hover & shortcut trigger toast variants
+    wm.setImmersiveToolbarTrigger('hover')
+    wm.toggleImmersiveMode()
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
+      message: translate('zh', 'menus.toolbar.immersiveModeEnteredToast', {
+        shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
+      }),
+    })
+    wm.toggleImmersiveMode()
+
+    wm.setImmersiveToolbarTrigger('shortcut')
+    wm.toggleImmersiveMode()
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.immersiveModeToastTitle'),
+      message: translate('zh', 'menus.toolbar.immersiveModeEnteredShortcutToast', {
+        shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
+      }),
+    })
+    wm.toggleImmersiveMode()
 
     // Copy current URL
     const copiedUrl = wm.copyCurrentUrl()
@@ -2616,17 +2637,166 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
           expect(winWithButtons.windowButtonVisibilityCalls).toEqual([false])
         }
 
-        // Hover watch must already be armed after restart
+        // Default trigger is 'handle': hover does NOT reveal toolbar, handle anchor is present while collapsed
         const bounds = mainWindow.getContentBounds()
-        cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 4 })
-        vi.advanceTimersByTime(150)
+        expect(wm2.getImmersiveToolbarTrigger()).toBe('handle')
+        expect(wm2.getImmersiveHandleAnchorBounds()).toEqual(bounds)
+        cursorMock.mockReturnValue({ x: bounds.x + Math.floor(bounds.width / 2), y: bounds.y + 4 })
+        vi.advanceTimersByTime(500)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        expect(clipView?.getBounds().y).toBe(0)
+
+        // Simulating a handle click reveals the toolbar, keeps it for a 0.2s grace period when cursor leaves, and cancels hide if re-entered
+        wm2.setImmersiveToolbarRevealed(true)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        expect(wm2.getImmersiveHandleAnchorBounds()).toBeNull()
         expect(clipView?.getBounds().y).toBe(34)
 
         cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 120 })
         vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+
+        // Returning inside the revealed toolbar before 0.2s elapses cancels collapse
+        cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 16 })
+        vi.advanceTimersByTime(100)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+
+        // Staying outside >=0.2s collapses the toolbar and restores the handle anchor
+        cursorMock.mockReturnValue({ x: bounds.x + 120, y: bounds.y + 120 })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        expect(wm2.getImmersiveHandleAnchorBounds()).toEqual(bounds)
+        expect(clipView?.getBounds().y).toBe(0)
+
+        // Switching to 'hover': enforces native resize guard, handle-drag guard, centered hotzone, and ~200ms dwell delay (works even when unfocused)
+        wm2.setImmersiveToolbarTrigger('hover')
+        expect(wm2.getImmersiveHandleAnchorBounds()).toEqual(bounds)
+        const centerX = bounds.x + Math.floor(bounds.width / 2)
+
+        // While dragging via top strip, hover watch must not reveal toolbar
+        wm2.setImmersiveHandleDragging(true)
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 2 })
+        vi.advanceTimersByTime(500)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        wm2.setImmersiveHandleDragging(false)
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 120 })
+        vi.advanceTimersByTime(100)
+
+        // Unfocused window still reveals after sustained dwell in centered hotzone
+        ;(mainWindow as unknown as { focused: boolean }).focused = false
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 2 })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 120 })
+        vi.advanceTimersByTime(650)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        ;(mainWindow as unknown as { focused: boolean }).focused = true
+
+        // Active Win32 native border resize/move suppresses hover reveal until WM_EXITSIZEMOVE
+        if (targetPlatform === 'win32') {
+          const hooks = (mainWindow as unknown as { windowMessageHooks: Map<number, () => void> })
+            .windowMessageHooks
+          hooks.get(0x0231)?.()
+          cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 2 })
+          vi.advanceTimersByTime(500)
+          expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+          hooks.get(0x0232)?.()
+          cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 120 })
+          vi.advanceTimersByTime(100)
+        }
+
+        // Edge outside centered hotzone ignores hover
+        cursorMock.mockReturnValue({ x: bounds.x + 8, y: bounds.y + 2 })
+        vi.advanceTimersByTime(500)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Brief sweep (<200ms) in centered hotzone does not reveal
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 2 })
+        vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Sustained dwell (>=200ms) reveals toolbar
+        vi.advanceTimersByTime(200)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        expect(clipView?.getBounds().y).toBe(34)
+
+        // Leaving revealed toolbar band waits 0.2s before collapsing
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 120 })
+        vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        vi.advanceTimersByTime(200)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
         expect(clipView?.getBounds().y).toBe(0)
+
+        // Customizing hover area to 'full' and delay to 0ms reveals immediately on far-left edge
+        wm2.setImmersiveHoverArea('full')
+        wm2.setImmersiveHoverDelayMs(0)
+        cursorMock.mockReturnValue({ x: bounds.x + 8, y: bounds.y + 2 })
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: bounds.x + 8, y: bounds.y + 120 })
+        vi.advanceTimersByTime(650)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Customizing hover delay to 500ms requires >=500ms dwell before revealing
+        wm2.setImmersiveHoverDelayMs(500)
+        cursorMock.mockReturnValue({ x: bounds.x + 8, y: bounds.y + 2 })
+        vi.advanceTimersByTime(400)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        vi.advanceTimersByTime(250)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: bounds.x + 8, y: bounds.y + 120 })
+        vi.advanceTimersByTime(650)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Restore defaults before testing shortcut mode
+        wm2.setImmersiveHoverArea('center')
+        wm2.setImmersiveHoverDelayMs(200)
+
+        // When inline tool panel is expanded, anchor bounds and hover hotzone exclude the right panel header
+        wm2.setToolPanelAttachmentMode('inline')
+        if (wm2.getLayoutState().rightCollapsed) {
+          wm2.toggleRightCollapse()
+        }
+        const inlineFullBounds = mainWindow.getContentBounds()
+        const inlineAnchor = wm2.getImmersiveHandleAnchorBounds()
+        expect(inlineAnchor).not.toBeNull()
+        expect(inlineAnchor!.x).toBe(inlineFullBounds.x)
+        expect(inlineAnchor!.y).toBe(inlineFullBounds.y)
+        expect(inlineAnchor!.width).toBeLessThan(inlineFullBounds.width)
+
+        wm2.setImmersiveHoverArea('full')
+        wm2.setImmersiveHoverDelayMs(0)
+        // Hovering over the inline panel tab header on the right does NOT trigger toolbar reveal
+        cursorMock.mockReturnValue({
+          x: inlineFullBounds.x + inlineAnchor!.width + 40,
+          y: inlineFullBounds.y + 2,
+        })
+        vi.advanceTimersByTime(200)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        // Hovering over the left game slot DOES trigger toolbar reveal
+        cursorMock.mockReturnValue({ x: inlineFullBounds.x + 40, y: inlineFullBounds.y + 2 })
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: inlineFullBounds.x + 40, y: inlineFullBounds.y + 120 })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        wm2.setToolPanelAttachmentMode('detached')
+        wm2.setImmersiveHoverArea('center')
+        wm2.setImmersiveHoverDelayMs(200)
+
+        // Switching to 'shortcut': never reveals on hover, keeps top drag strip only when not maximized
+        const boundsAfterInline = mainWindow.getContentBounds()
+        wm2.setImmersiveToolbarTrigger('shortcut')
+        expect(wm2.getImmersiveHandleAnchorBounds()).toEqual(boundsAfterInline)
+        ;(mainWindow as unknown as { maximized: boolean }).maximized = true
+        expect(wm2.getImmersiveHandleAnchorBounds()).toBeNull()
+        ;(mainWindow as unknown as { maximized: boolean }).maximized = false
+        cursorMock.mockReturnValue({ x: centerX, y: bounds.y + 2 })
+        vi.advanceTimersByTime(500)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        wm2.setImmersiveToolbarTrigger('handle')
 
         // Onboarding while toolbar is revealed clears revealed state and emits layout update to shell
         wm2.setImmersiveToolbarRevealed(true)
@@ -2752,6 +2922,72 @@ describe('WindowManager persisted startup width restoration', () => {
     }
     expect(win.bounds.width).toBe(256)
     expect(win.ctorOpts.minWidth).toBe(256)
+    wm.dispose()
+  })
+
+  it('openImmersiveSettings activates experimental tab and focuses immersive section in both inline and loading detached modes', () => {
+    const dir = makeTempDir('immersive-settings-focus-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow } = wm.createWindows()
+    const mainWc = (
+      mainWindow as unknown as {
+        webContents: {
+          sentMessages: Array<{ channel: string; payload: unknown }>
+        }
+      }
+    ).webContents
+
+    // Detached mode with a panel WebContents that is still loading defers focus IPC until did-finish-load
+    const { EventEmitter } = require('node:events') as typeof import('node:events')
+    const panelWc = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      isDestroyed: () => false,
+      isLoading: () => true,
+    })
+    wm.setToolPanelDelegate({
+      getWindow: () =>
+        ({
+          isDestroyed: () => false,
+          isMinimized: () => false,
+          focus: vi.fn(),
+          restore: vi.fn(),
+        }) as unknown as Electron.BrowserWindow,
+      getWebContents: () => panelWc as unknown as Electron.WebContents,
+      getTarouSidePanelWebContents: () => null,
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      show: vi.fn(),
+      hide: vi.fn(),
+      setPanelWidth: vi.fn(),
+      setActiveTabState: vi.fn(),
+      mountTarouSidePanel: vi.fn(),
+      unmountTarouSidePanel: vi.fn(),
+      setTarouSoundEnabled: vi.fn(),
+      syncGameMuted: vi.fn(),
+      playAudioInSidePanel: vi.fn(),
+      setKeepRunningInBackground: vi.fn(),
+      syncAlwaysOnTop: vi.fn(),
+      setTheme: vi.fn(),
+      setLanguage: vi.fn(),
+      setProfile: vi.fn(),
+      setGameEntry: vi.fn(),
+    })
+
+    wm.openImmersiveSettings()
+    expect(wm.getLayoutState().activeTab).toBe('experimental')
+    expect(panelWc.send).not.toHaveBeenCalledWith('experimental:focusSection', expect.anything())
+    panelWc.emit('did-finish-load')
+    expect(panelWc.send).toHaveBeenCalledWith('experimental:focusSection', 'immersive')
+
+    // Inline mode dispatches immediately to main shell WebContents
+    wm.setToolPanelAttachmentMode('inline')
+    mainWc.sentMessages.length = 0
+    wm.openImmersiveSettings()
+    expect(wm.getLayoutState().activeTab).toBe('experimental')
+    expect(mainWc.sentMessages).toContainEqual({
+      channel: 'experimental:focusSection',
+      payload: 'immersive',
+    })
+
     wm.dispose()
   })
 })

@@ -16,6 +16,8 @@ import type {
   AppTheme,
   ExperimentalSectionId,
   GameEntryId,
+  ImmersiveHoverArea,
+  ImmersiveToolbarTriggerMode,
   LayoutState,
   PersistedWindowBounds,
   ProfileInfo,
@@ -30,9 +32,11 @@ import {
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import {
+  clampImmersiveHoverDelayMs,
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_HOME_PAGE,
+  DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
@@ -77,6 +81,13 @@ const MAX_RIGHT_WIDTH = TOOL_PANEL_MAX_WIDTH
 const MIN_CENTER_WIDTH = 320
 const MIN_PERSISTED_WINDOW_SIZE = 200
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
+const IMMERSIVE_HOVER_POLL_MS = 100
+const IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = 200
+const IMMERSIVE_HOVER_HOTZONE_MIN_WIDTH = 140
+const IMMERSIVE_HOVER_HOTZONE_MAX_WIDTH = 320
+const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
+const IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX = 8
+const IMMERSIVE_HOVER_TOP_INNER_PX = 4
 
 function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
@@ -211,10 +222,17 @@ export class WindowManager {
   private isMaximized = false
   private immersiveMode = false
   private immersiveToolbarRevealed = false
+  private immersiveToolbarTrigger: ImmersiveToolbarTriggerMode = 'handle'
+  private immersiveHoverDelayMs = DEFAULT_IMMERSIVE_HOVER_DELAY_MS
+  private immersiveHoverArea: ImmersiveHoverArea = 'center'
+  private immersiveHandleDragging = false
   private isToolbarMenuOpen = false
   private shellHoverActive = false
   private lastMacTrafficLightsVisible: boolean | null = null
   private immersiveHoverTimer: NodeJS.Timeout | null = null
+  private immersiveHoverEnterAt: number | null = null
+  private immersiveToolbarLeaveAt: number | null = null
+  private lastEffectiveRightWidth = 0
 
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onShouldSuppressContextMenu?: () => boolean
@@ -303,6 +321,13 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().overlayPersistentWhenUnfocused ?? true
     this.toolPanelAttachment =
       options.appSettingsManager?.getSettings().toolPanelAttachment ?? 'detached'
+    this.immersiveToolbarTrigger =
+      options.appSettingsManager?.getSettings().immersiveToolbarTrigger ?? 'handle'
+    this.immersiveHoverDelayMs = clampImmersiveHoverDelayMs(
+      options.appSettingsManager?.getSettings().immersiveHoverDelayMs,
+    )
+    this.immersiveHoverArea =
+      options.appSettingsManager?.getSettings().immersiveHoverArea === 'full' ? 'full' : 'center'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
@@ -670,6 +695,84 @@ export class WindowManager {
     return WindowOverlayCoordinator.getGameClipScreenBounds(this.mainWindow, clip)
   }
 
+  getImmersiveToolbarTrigger(): ImmersiveToolbarTriggerMode {
+    return this.immersiveToolbarTrigger
+  }
+
+  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): void {
+    const next: ImmersiveToolbarTriggerMode =
+      mode === 'hover' || mode === 'shortcut' ? mode : 'handle'
+    if (this.immersiveToolbarTrigger === next) return
+    this.immersiveToolbarTrigger = next
+    this.immersiveHoverEnterAt = null
+    this.syncImmersiveHoverWatch()
+    this.onOverlayBoundsChanged?.()
+  }
+
+  setImmersiveHoverDelayMs(delayMs: number): void {
+    const next = clampImmersiveHoverDelayMs(delayMs)
+    if (this.immersiveHoverDelayMs === next) return
+    this.immersiveHoverDelayMs = next
+    this.immersiveHoverEnterAt = null
+  }
+
+  setImmersiveHoverArea(area: ImmersiveHoverArea): void {
+    const next: ImmersiveHoverArea = area === 'full' ? 'full' : 'center'
+    if (this.immersiveHoverArea === next) return
+    this.immersiveHoverArea = next
+    this.immersiveHoverEnterAt = null
+  }
+
+  setImmersiveHandleDragging(dragging: boolean): void {
+    this.immersiveHandleDragging = Boolean(dragging)
+    this.immersiveHoverEnterAt = null
+  }
+
+  private getImmersiveTopZoneBounds(contentBounds: Rectangle): Rectangle {
+    if (this.toolPanelAttachment !== 'inline' || this.rightCollapsed) {
+      return contentBounds
+    }
+    const reservedRight =
+      this.lastEffectiveRightWidth > 0
+        ? this.lastEffectiveRightWidth
+        : Math.min(this.rightWidth, Math.max(0, contentBounds.width - MIN_CENTER_WIDTH))
+    const width = Math.max(1, contentBounds.width - reservedRight)
+    return {
+      x: contentBounds.x,
+      y: contentBounds.y,
+      width,
+      height: contentBounds.height,
+    }
+  }
+
+  getImmersiveHandleAnchorBounds(): Rectangle | null {
+    if (
+      !this.immersiveMode ||
+      this.immersiveToolbarRevealed ||
+      this.onboardingActive ||
+      this.isDragging ||
+      this.isClosing ||
+      this.isDisposed
+    ) {
+      return null
+    }
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
+      !this.mainWindow.isVisible()
+    ) {
+      return null
+    }
+    if (
+      this.immersiveToolbarTrigger !== 'handle' &&
+      (this.mainWindow.isMaximized() || this.mainWindow.isFullScreen())
+    ) {
+      return null
+    }
+    return this.getImmersiveTopZoneBounds(this.mainWindow.getContentBounds())
+  }
+
   getTopToastAnchorBounds(): Rectangle | null {
     const clipBounds = this.getGameClipScreenBounds()
     if (clipBounds) {
@@ -757,7 +860,15 @@ export class WindowManager {
       this.toolPanelAttachment === 'inline'
         ? this.getShellWebContents()
         : this.toolPanelDelegate?.getWebContents() ?? this.getShellWebContents()
-    targetWc?.send(channel, payload)
+    if (!targetWc || (typeof targetWc.isDestroyed === 'function' && targetWc.isDestroyed())) return
+    // A freshly created detached panel may still be loading; deliver once its renderer is ready.
+    if (typeof targetWc.isLoading === 'function' && targetWc.isLoading()) {
+      targetWc.once('did-finish-load', () => {
+        if (!targetWc.isDestroyed()) targetWc.send(channel, payload)
+      })
+      return
+    }
+    targetWc.send(channel, payload)
   }
 
   openBookmarkManager(editIndex?: number): void {
@@ -769,6 +880,10 @@ export class WindowManager {
   openFloatingBallSettings(): void {
     this.setActiveTab('floatingBall')
     this.focusToolPanelWindow()
+  }
+
+  openImmersiveSettings(): void {
+    this.openExperimentalSection('immersive')
   }
 
   openExperimentalSection(section: ExperimentalSectionId): void {
@@ -1016,6 +1131,7 @@ export class WindowManager {
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
       this.updateViewBounds()
       this.syncMacTrafficLightVisibility()
+      this.syncImmersiveHoverWatch()
       if (wasRevealed) {
         this.emitLayoutState()
       }
@@ -1198,6 +1314,8 @@ export class WindowManager {
   }
 
   private stopImmersiveHoverWatch(): void {
+    this.immersiveHoverEnterAt = null
+    this.immersiveToolbarLeaveAt = null
     if (this.immersiveHoverTimer) {
       clearInterval(this.immersiveHoverTimer)
       this.immersiveHoverTimer = null
@@ -1205,7 +1323,13 @@ export class WindowManager {
   }
 
   private syncImmersiveHoverWatch(): void {
-    if (!this.immersiveMode || this.isDisposed || this.isClosing) {
+    const shouldWatch =
+      this.immersiveMode &&
+      !this.isDisposed &&
+      !this.isClosing &&
+      !this.onboardingActive &&
+      (this.immersiveToolbarTrigger === 'hover' || this.immersiveToolbarRevealed)
+    if (!shouldWatch) {
       this.stopImmersiveHoverWatch()
       return
     }
@@ -1213,22 +1337,110 @@ export class WindowManager {
     if (typeof screen.getCursorScreenPoint !== 'function') return
 
     this.immersiveHoverTimer = setInterval(() => {
-      if (!this.immersiveMode || this.isDisposed || this.isClosing) {
+      if (
+        !this.immersiveMode ||
+        this.isDisposed ||
+        this.isClosing ||
+        (this.immersiveToolbarTrigger !== 'hover' && !this.immersiveToolbarRevealed)
+      ) {
         this.stopImmersiveHoverWatch()
         return
       }
-      if (this.isToolbarMenuOpen || this.onboardingActive) return
+      if (this.isToolbarMenuOpen || this.onboardingActive) {
+        this.immersiveHoverEnterAt = null
+        this.immersiveToolbarLeaveAt = null
+        return
+      }
       const win = this.mainWindow
-      if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return
+      if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) {
+        this.immersiveHoverEnterAt = null
+        this.immersiveToolbarLeaveAt = null
+        return
+      }
       const pt = screen.getCursorScreenPoint()
       const bounds = win.getContentBounds()
-      const withinX = pt.x >= bounds.x && pt.x <= bounds.x + bounds.width
-      const maxY = this.immersiveToolbarRevealed ? TITLE_BAR_HEIGHT + 8 : 12
-      const shouldReveal = withinX && pt.y >= bounds.y - 4 && pt.y <= bounds.y + maxY
-      if (shouldReveal !== this.immersiveToolbarRevealed) {
-        this.setImmersiveToolbarRevealed(shouldReveal)
+
+      if (this.immersiveToolbarRevealed) {
+        if (this.isDragging || this.boundsCtrl.isUserResizingOrMoving()) {
+          this.immersiveToolbarLeaveAt = null
+          return
+        }
+        const withinX = pt.x >= bounds.x && pt.x <= bounds.x + bounds.width
+        const withinRevealedBand =
+          withinX && pt.y >= bounds.y - 4 && pt.y <= bounds.y + TITLE_BAR_HEIGHT + 8
+        if (withinRevealedBand) {
+          this.immersiveToolbarLeaveAt = null
+          return
+        }
+        const now = Date.now()
+        if (this.immersiveToolbarLeaveAt === null) {
+          this.immersiveToolbarLeaveAt = now
+          return
+        }
+        if (now - this.immersiveToolbarLeaveAt >= IMMERSIVE_TOOLBAR_HIDE_DELAY_MS) {
+          this.immersiveToolbarLeaveAt = null
+          this.setImmersiveToolbarRevealed(false)
+        }
+        return
       }
-    }, 100)
+
+      if (this.immersiveToolbarTrigger !== 'hover') {
+        this.immersiveHoverEnterAt = null
+        return
+      }
+
+      if (
+        this.isDragging ||
+        this.immersiveHandleDragging ||
+        this.boundsCtrl.isUserResizingOrMoving()
+      ) {
+        this.immersiveHoverEnterAt = null
+        return
+      }
+
+      const hoverBounds = this.getImmersiveTopZoneBounds(bounds)
+      let inHotzoneX: boolean
+      if (this.immersiveHoverArea === 'full') {
+        inHotzoneX = pt.x >= hoverBounds.x && pt.x <= hoverBounds.x + hoverBounds.width
+      } else {
+        const hotWidth = Math.min(
+          hoverBounds.width,
+          Math.max(
+            IMMERSIVE_HOVER_HOTZONE_MIN_WIDTH,
+            Math.min(
+              IMMERSIVE_HOVER_HOTZONE_MAX_WIDTH,
+              Math.round(hoverBounds.width * IMMERSIVE_HOVER_HOTZONE_RATIO),
+            ),
+          ),
+        )
+        const hotLeft = hoverBounds.x + Math.floor((hoverBounds.width - hotWidth) / 2)
+        inHotzoneX = pt.x >= hotLeft && pt.x <= hotLeft + hotWidth
+      }
+      const inHotzoneY =
+        pt.y >= hoverBounds.y - IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX &&
+        pt.y <= hoverBounds.y + IMMERSIVE_HOVER_TOP_INNER_PX
+
+      if (!inHotzoneX || !inHotzoneY) {
+        this.immersiveHoverEnterAt = null
+        return
+      }
+
+      if (this.immersiveHoverDelayMs <= 0) {
+        this.immersiveHoverEnterAt = null
+        this.setImmersiveToolbarRevealed(true)
+        return
+      }
+
+      const now = Date.now()
+      if (this.immersiveHoverEnterAt === null) {
+        this.immersiveHoverEnterAt = now
+        return
+      }
+      if (now - this.immersiveHoverEnterAt >= this.immersiveHoverDelayMs) {
+        this.immersiveHoverEnterAt = null
+        this.setImmersiveToolbarRevealed(true)
+      }
+    }, IMMERSIVE_HOVER_POLL_MS)
     this.immersiveHoverTimer.unref?.()
   }
 
@@ -1245,6 +1457,7 @@ export class WindowManager {
     this.isMaximized = false
     this.immersiveToolbarRevealed = false
     this.lastMacTrafficLightsVisible = null
+    this.lastEffectiveRightWidth = 0
     this.overlayCoord.closeAllPopups()
   }
 
@@ -1361,6 +1574,7 @@ export class WindowManager {
     this.isMaximized = false
     this.immersiveToolbarRevealed = false
     this.lastMacTrafficLightsVisible = null
+    this.lastEffectiveRightWidth = 0
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
 
@@ -1794,9 +2008,16 @@ export class WindowManager {
     this.onToastNotification?.({
       title: this.t('menus.toolbar.immersiveModeToastTitle'),
       message: this.immersiveMode
-        ? this.t('menus.toolbar.immersiveModeEnteredToast', {
-            shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
-          })
+        ? this.t(
+            this.immersiveToolbarTrigger === 'handle'
+              ? 'menus.toolbar.immersiveModeEnteredHandleToast'
+              : this.immersiveToolbarTrigger === 'shortcut'
+                ? 'menus.toolbar.immersiveModeEnteredShortcutToast'
+                : 'menus.toolbar.immersiveModeEnteredToast',
+            {
+              shortcut: getImmersiveModeShortcutLabel(process.platform, { compact: true }),
+            },
+          )
         : this.t('menus.toolbar.immersiveModeExitedToast'),
     })
     return this.getLayoutState()
@@ -1808,6 +2029,8 @@ export class WindowManager {
       return this.getLayoutState()
     }
     this.immersiveToolbarRevealed = next
+    this.immersiveHoverEnterAt = null
+    this.immersiveToolbarLeaveAt = null
     if (!next) {
       this.clearShellHoverState()
     }
@@ -1816,6 +2039,7 @@ export class WindowManager {
       event: 'immersive-toolbar-reveal',
       data: { revealed: next },
     })
+    this.syncImmersiveHoverWatch()
     this.syncMacTrafficLightVisibility()
     this.updateViewBounds()
     this.emitLayoutState()
@@ -2101,6 +2325,7 @@ export class WindowManager {
       mobileViewportMode,
       metrics: this.gameViewCtrl.getGameMetrics(),
     })
+    this.lastEffectiveRightWidth = layout.effectiveRightWidth
 
     const hideCenter =
       this.isDragging ||

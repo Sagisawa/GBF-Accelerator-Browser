@@ -28,6 +28,8 @@ import {
   type ExperimentalSectionId,
   type GameEntryId,
   type HomePageConfig,
+  type ImmersiveHoverArea,
+  type ImmersiveToolbarTriggerMode,
   type LayoutState,
   type LogEntry,
   type ManagedProxyState,
@@ -643,7 +645,7 @@ export const useShellStore = defineStore('shell', () => {
         }
       }),
       api.onFocusExperimentalSection((section) => {
-        if (section === 'userscripts' || section === 'extensions') {
+        if (section === 'userscripts' || section === 'extensions' || section === 'immersive') {
           pendingExperimentalSection.value = section
         }
       }),
@@ -1392,6 +1394,38 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setImmersiveToolbarTrigger(
+    mode: ImmersiveToolbarTriggerMode,
+  ): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveToolbarTrigger(mode)
+    appSettings.value = next
+    return next
+  }
+
+  async function setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveHoverDelayMs(delayMs)
+    appSettings.value = next
+    return next
+  }
+
+  async function setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveHoverArea(area)
+    appSettings.value = next
+    return next
+  }
+
+  async function setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveDragAreaHeightPx(heightPx)
+    appSettings.value = next
+    return next
+  }
+
+  async function setImmersiveHandleOpacity(opacity: number): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveHandleOpacity(opacity)
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -2001,6 +2035,11 @@ export const useShellStore = defineStore('shell', () => {
     setUserscriptsToolbarButtonEnabled,
     setCustomExtensionsToolbarButtonEnabled,
     setToolPanelAttachment,
+    setImmersiveToolbarTrigger,
+    setImmersiveHoverDelayMs,
+    setImmersiveHoverArea,
+    setImmersiveDragAreaHeightPx,
+    setImmersiveHandleOpacity,
     checkForUpdates,
     downloadUpdate,
     cancelUpdateDownload,

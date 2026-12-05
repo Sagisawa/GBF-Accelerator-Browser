@@ -192,6 +192,11 @@ describe('AppSettingsManager', () => {
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       toolPanelAttachment: 'detached',
+      immersiveToolbarTrigger: 'handle',
+      immersiveHoverDelayMs: 200,
+      immersiveHoverArea: 'center',
+      immersiveDragAreaHeightPx: 12,
+      immersiveHandleOpacity: 0.5,
     })
 
     expect(
@@ -230,6 +235,11 @@ describe('AppSettingsManager', () => {
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
       toolPanelAttachment: 'detached',
+      immersiveToolbarTrigger: 'handle',
+      immersiveHoverDelayMs: 200,
+      immersiveHoverArea: 'center',
+      immersiveDragAreaHeightPx: 12,
+      immersiveHandleOpacity: 0.5,
     })
   })
 
@@ -529,5 +539,97 @@ describe('AppSettingsManager', () => {
     expect(new AppSettingsManager({ userDataDir: dir }).getSettings().toolPanelAttachment).toBe(
       'detached',
     )
+  })
+
+  it('defaults immersiveToolbarTrigger to handle, sanitizes invalid values, and persists mode changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().immersiveToolbarTrigger).toBe('handle')
+
+    const hover = mgr.setImmersiveToolbarTrigger('hover')
+    expect(hover.immersiveToolbarTrigger).toBe('hover')
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ immersiveToolbarTrigger: 'hover' }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().immersiveToolbarTrigger).toBe('hover')
+
+    const shortcut = reloaded.setImmersiveToolbarTrigger('shortcut')
+    expect(shortcut.immersiveToolbarTrigger).toBe('shortcut')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().immersiveToolbarTrigger).toBe(
+      'shortcut',
+    )
+
+    // @ts-expect-error testing invalid runtime input sanitization
+    expect(reloaded.setImmersiveToolbarTrigger('invalid').immersiveToolbarTrigger).toBe('handle')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().immersiveToolbarTrigger).toBe(
+      'handle',
+    )
+  })
+
+  it('defaults immersiveHoverDelayMs to 200 and immersiveHoverArea to center, clamps/sanitizes, and persists', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+    expect(mgr.getSettings().immersiveHoverDelayMs).toBe(200)
+    expect(mgr.getSettings().immersiveHoverArea).toBe('center')
+
+    expect(mgr.setImmersiveHoverDelayMs(0).immersiveHoverDelayMs).toBe(0)
+    expect(mgr.setImmersiveHoverDelayMs(540).immersiveHoverDelayMs).toBe(500)
+    expect(mgr.setImmersiveHoverDelayMs(9999).immersiveHoverDelayMs).toBe(1000)
+    expect(mgr.setImmersiveHoverDelayMs(-100).immersiveHoverDelayMs).toBe(0)
+    expect(mgr.setImmersiveHoverArea('full').immersiveHoverArea).toBe('full')
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().immersiveHoverDelayMs).toBe(0)
+    expect(reloaded.getSettings().immersiveHoverArea).toBe('full')
+
+    // @ts-expect-error testing invalid runtime input sanitization
+    expect(reloaded.setImmersiveHoverArea('invalid').immersiveHoverArea).toBe('center')
+    expect(reloaded.setImmersiveHoverDelayMs(Number.NaN).immersiveHoverDelayMs).toBe(200)
+  })
+
+  it('defaults immersiveDragAreaHeightPx to 12, clamps to 0..40 in 4px steps, and persists', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().immersiveDragAreaHeightPx).toBe(12)
+
+    expect(mgr.setImmersiveDragAreaHeightPx(12).immersiveDragAreaHeightPx).toBe(12)
+    expect(onSettingsChanged).not.toHaveBeenCalled()
+    expect(mgr.setImmersiveDragAreaHeightPx(0).immersiveDragAreaHeightPx).toBe(0)
+    expect(mgr.setImmersiveDragAreaHeightPx(13).immersiveDragAreaHeightPx).toBe(12)
+    expect(mgr.setImmersiveDragAreaHeightPx(999).immersiveDragAreaHeightPx).toBe(40)
+    expect(mgr.setImmersiveDragAreaHeightPx(-8).immersiveDragAreaHeightPx).toBe(0)
+    expect(onSettingsChanged).toHaveBeenCalled()
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().immersiveDragAreaHeightPx).toBe(0)
+    expect(reloaded.setImmersiveDragAreaHeightPx(Number.NaN).immersiveDragAreaHeightPx).toBe(12)
+    expect(
+      reloaded.applyImportedSettings({ immersiveDragAreaHeightPx: 28 }).immersiveDragAreaHeightPx,
+    ).toBe(28)
+  })
+
+  it('defaults immersiveHandleOpacity to 0.5, clamps to 0.0..1.0 in 0.05 steps, and persists', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().immersiveHandleOpacity).toBe(0.5)
+
+    expect(mgr.setImmersiveHandleOpacity(0.5).immersiveHandleOpacity).toBe(0.5)
+    expect(onSettingsChanged).not.toHaveBeenCalled()
+    expect(mgr.setImmersiveHandleOpacity(0.37).immersiveHandleOpacity).toBe(0.35)
+    expect(mgr.setImmersiveHandleOpacity(9).immersiveHandleOpacity).toBe(1)
+    expect(mgr.setImmersiveHandleOpacity(-1).immersiveHandleOpacity).toBe(0)
+    expect(onSettingsChanged).toHaveBeenCalled()
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().immersiveHandleOpacity).toBe(0)
+    expect(reloaded.setImmersiveHandleOpacity(Number.NaN).immersiveHandleOpacity).toBe(0.5)
+    expect(
+      reloaded.applyImportedSettings({ immersiveHandleOpacity: 0.8 }).immersiveHandleOpacity,
+    ).toBe(0.8)
   })
 })

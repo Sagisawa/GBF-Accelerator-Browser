@@ -7,6 +7,7 @@ import {
   DEFAULT_PROFILE_NAME,
   isMobileGameEntry,
   type ActiveRightTab,
+  type ImmersiveHandleDragSource,
   type OpenCompanionInput,
   type SetProfileDockModeInput,
   type WindowDockSide,
@@ -86,6 +87,34 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.windowManager.setImmersiveToolbarRevealed(Boolean(revealed))
+  })
+  ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
+    runtime.windowManager.setImmersiveToolbarRevealed(true)
+  })
+  ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_SET_INTERACTIVE, (event, interactive: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
+    runtime.immersiveHandleOverlay.setInteractive(Boolean(interactive))
+  })
+  ipcMain.on(
+    IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_START,
+    (event, source: ImmersiveHandleDragSource) => {
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
+      runtime.immersiveHandleOverlay.beginDrag(source === 'handle' ? 'handle' : 'strip')
+    },
+  )
+  ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_MOVE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
+    runtime.immersiveHandleOverlay.updateDrag()
+  })
+  ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_END, (event, canceled?: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
+    runtime.immersiveHandleOverlay.endDrag(Boolean(canceled))
   })
   ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
@@ -228,6 +257,48 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           runtime.windowManager.toggleImmersiveMode()
         },
       },
+    )
+    if (layout.immersiveMode) {
+      const currentTrigger =
+        ctx.appSettingsManager?.getSettings?.().immersiveToolbarTrigger ?? 'handle'
+      template.push({
+        label: ctx.t('menus.toolbar.immersiveTriggerMenu'),
+        submenu: [
+          {
+            label: ctx.t('settings.window.immersiveTriggerHandle'),
+            type: 'radio',
+            checked: currentTrigger === 'handle',
+            click: () => {
+              ctx.appSettingsManager?.setImmersiveToolbarTrigger?.('handle')
+            },
+          },
+          {
+            label: ctx.t('settings.window.immersiveTriggerHover'),
+            type: 'radio',
+            checked: currentTrigger === 'hover',
+            click: () => {
+              ctx.appSettingsManager?.setImmersiveToolbarTrigger?.('hover')
+            },
+          },
+          {
+            label: ctx.t('settings.window.immersiveTriggerShortcut'),
+            type: 'radio',
+            checked: currentTrigger === 'shortcut',
+            click: () => {
+              ctx.appSettingsManager?.setImmersiveToolbarTrigger?.('shortcut')
+            },
+          },
+          { type: 'separator' },
+          {
+            label: ctx.t('menus.toolbar.openImmersiveSettings'),
+            click: () => {
+              runtime.windowManager.openImmersiveSettings()
+            },
+          },
+        ],
+      })
+    }
+    template.push(
       { type: 'separator' },
       {
         label: layout.rightCollapsed

@@ -16,6 +16,8 @@ import type {
   ExperimentalSectionId,
   GameEntryId,
   HomePageConfig,
+  ImmersiveHoverArea,
+  ImmersiveToolbarTriggerMode,
   LayoutState,
   LogEntry,
   ManagedProxyState,
@@ -115,6 +117,11 @@ export interface GbfShellApi {
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
+  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): Promise<AppSettings>
+  setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings>
+  setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings>
+  setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings>
+  setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -321,6 +328,16 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
   setToolPanelAttachment: (mode) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
+  setImmersiveToolbarTrigger: (mode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER, mode),
+  setImmersiveHoverDelayMs: (delayMs) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS, delayMs),
+  setImmersiveHoverArea: (area) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA, area),
+  setImmersiveDragAreaHeightPx: (heightPx) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, heightPx),
+  setImmersiveHandleOpacity: (opacity) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY, opacity),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),

@@ -7,6 +7,8 @@ import type {
   AppTheme,
   BossKeyConfig,
   GameEntryId,
+  ImmersiveHoverArea,
+  ImmersiveToolbarTriggerMode,
   ToolPanelAttachmentMode,
   WindowDockSide,
 } from './types'
@@ -86,6 +88,11 @@ export interface BrowserConfigBundle {
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode
+    immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
+    immersiveHoverDelayMs?: number
+    immersiveHoverArea?: ImmersiveHoverArea
+    immersiveDragAreaHeightPx?: number
+    immersiveHandleOpacity?: number
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

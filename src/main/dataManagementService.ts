@@ -37,7 +37,15 @@ import {
   type SetProfileDockModeInput,
   type WindowDockSide,
 } from '@shared/types'
-import { sanitizeToolPanelAttachment, type AppSettingsManager } from './appSettingsManager'
+import {
+  sanitizeImmersiveDragAreaHeightPx,
+  sanitizeImmersiveHandleOpacity,
+  sanitizeImmersiveHoverArea,
+  sanitizeImmersiveHoverDelayMs,
+  sanitizeImmersiveToolbarTrigger,
+  sanitizeToolPanelAttachment,
+  type AppSettingsManager,
+} from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import type { GestureManager } from './gestureManager'
 import type { ProfileManager } from './profileManager'
@@ -575,6 +583,11 @@ export class DataManagementService {
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
         toolPanelAttachment: settings.toolPanelAttachment,
+        immersiveToolbarTrigger: settings.immersiveToolbarTrigger,
+        immersiveHoverDelayMs: settings.immersiveHoverDelayMs,
+        immersiveHoverArea: settings.immersiveHoverArea,
+        immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
+        immersiveHandleOpacity: settings.immersiveHandleOpacity,
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -671,6 +684,27 @@ export class DataManagementService {
           : {}),
         ...(s.toolPanelAttachment !== undefined
           ? { toolPanelAttachment: sanitizeToolPanelAttachment(s.toolPanelAttachment) }
+          : {}),
+        ...(s.immersiveToolbarTrigger !== undefined
+          ? { immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(s.immersiveToolbarTrigger) }
+          : {}),
+        ...(s.immersiveHoverDelayMs !== undefined
+          ? { immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(s.immersiveHoverDelayMs) }
+          : {}),
+        ...(s.immersiveHoverArea !== undefined
+          ? { immersiveHoverArea: sanitizeImmersiveHoverArea(s.immersiveHoverArea) }
+          : {}),
+        ...(s.immersiveDragAreaHeightPx !== undefined
+          ? {
+              immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(
+                s.immersiveDragAreaHeightPx,
+              ),
+            }
+          : {}),
+        ...(s.immersiveHandleOpacity !== undefined
+          ? {
+              immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(s.immersiveHandleOpacity),
+            }
           : {}),
         ...(bossKey
           ? {

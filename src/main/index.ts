@@ -747,6 +747,10 @@ async function bootstrap(): Promise<void> {
           settings.overlayPersistentWhenUnfocused,
         )
         runtime.windowManager.setToolPanelAttachmentMode(settings.toolPanelAttachment)
+        runtime.setImmersiveToolbarTrigger(settings.immersiveToolbarTrigger)
+        runtime.windowManager.setImmersiveHoverDelayMs(settings.immersiveHoverDelayMs)
+        runtime.windowManager.setImmersiveHoverArea(settings.immersiveHoverArea)
+        runtime.syncImmersiveHandleOverlay()
         runtime.companionWindows.setOverlayPersistentWhenUnfocused(
           settings.overlayPersistentWhenUnfocused,
         )

@@ -17,6 +17,8 @@ import {
   type BossKeyConfig,
   type GameEntryId,
   type HomePageConfig,
+  type ImmersiveHoverArea,
+  type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
   type UpdateDialogAction,
   type UpdateDialogActionPayload,
@@ -88,6 +90,27 @@ export function registerSystemIpc(ctx: IpcContext): void {
     IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT,
     (_event, mode: ToolPanelAttachmentMode) =>
       ctx.appSettingsManager.setToolPanelAttachment(mode),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER,
+    (_event, mode: ImmersiveToolbarTriggerMode) =>
+      ctx.appSettingsManager.setImmersiveToolbarTrigger(mode),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS,
+    (_event, delayMs: number) => ctx.appSettingsManager.setImmersiveHoverDelayMs(delayMs),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA,
+    (_event, area: ImmersiveHoverArea) => ctx.appSettingsManager.setImmersiveHoverArea(area),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
+    (_event, heightPx: number) => ctx.appSettingsManager.setImmersiveDragAreaHeightPx(heightPx),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY,
+    (_event, opacity: number) => ctx.appSettingsManager.setImmersiveHandleOpacity(opacity),
   )
   ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
     ctx.appSettingsManager.updateBossKey(patch),

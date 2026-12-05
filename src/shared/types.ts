@@ -50,13 +50,77 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
-export type ExperimentalSectionId = 'userscripts' | 'extensions'
+export type ExperimentalSectionId = 'userscripts' | 'extensions' | 'immersive'
 
 export interface TopToastOverlayState {
   visible: boolean
   title: string
   message: string
   theme: AppTheme
+}
+
+export type ImmersiveToolbarTriggerMode = 'handle' | 'hover' | 'shortcut'
+
+export type ImmersiveHoverArea = 'center' | 'full'
+
+export const DEFAULT_IMMERSIVE_HOVER_DELAY_MS = 200
+export const MIN_IMMERSIVE_HOVER_DELAY_MS = 0
+export const MAX_IMMERSIVE_HOVER_DELAY_MS = 1000
+export const IMMERSIVE_HOVER_DELAY_STEP_MS = 100
+
+export function clampImmersiveHoverDelayMs(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_IMMERSIVE_HOVER_DELAY_MS
+  }
+  const clamped = Math.min(MAX_IMMERSIVE_HOVER_DELAY_MS, Math.max(MIN_IMMERSIVE_HOVER_DELAY_MS, raw))
+  return Math.round(clamped / IMMERSIVE_HOVER_DELAY_STEP_MS) * IMMERSIVE_HOVER_DELAY_STEP_MS
+}
+
+/** Height (CSS px) of the top-edge window drag band in immersive mode; 0 disables it. */
+export const DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX = 12
+export const MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX = 0
+export const MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX = 40
+export const IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX = 4
+
+export function clampImmersiveDragAreaHeightPx(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX
+  }
+  const clamped = Math.min(
+    MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
+    Math.max(MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX, raw),
+  )
+  return Math.round(clamped / IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX) * IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX
+}
+
+/** Resting opacity (0.00..1.00) of the immersive top-center handle pill. */
+export const DEFAULT_IMMERSIVE_HANDLE_OPACITY = 0.5
+export const MIN_IMMERSIVE_HANDLE_OPACITY = 0
+export const MAX_IMMERSIVE_HANDLE_OPACITY = 1
+export const IMMERSIVE_HANDLE_OPACITY_STEP = 0.05
+
+export function clampImmersiveHandleOpacity(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_IMMERSIVE_HANDLE_OPACITY
+  }
+  const clamped = Math.min(MAX_IMMERSIVE_HANDLE_OPACITY, Math.max(MIN_IMMERSIVE_HANDLE_OPACITY, raw))
+  return (
+    Math.round(Math.round(clamped / IMMERSIVE_HANDLE_OPACITY_STEP) * IMMERSIVE_HANDLE_OPACITY_STEP * 100) /
+    100
+  )
+}
+
+export type ImmersiveHandleDragSource = 'handle' | 'strip'
+
+export interface ImmersiveHandleOverlayState {
+  visible: boolean
+  showHandlePill: boolean
+  theme: AppTheme
+  title: string
+  /** Top drag band height in CSS px (0 = disabled). */
+  dragAreaHeight: number
+  /** Handle pill resting opacity (0.00..1.00). */
+  handleOpacity: number
 }
 
 export interface GamePageMetrics {
@@ -379,6 +443,16 @@ export interface AppSettings {
   raidIdAutoPasteEnabled: boolean
   /** Where the functional tool panel lives: separate dockable window or inline right pane. */
   toolPanelAttachment: ToolPanelAttachmentMode
+  /** How the top toolbar is revealed while immersive mode is active. */
+  immersiveToolbarTrigger: ImmersiveToolbarTriggerMode
+  /** Hover dwell duration in milliseconds before revealing the top toolbar in hover mode (0..1000). */
+  immersiveHoverDelayMs: number
+  /** Horizontal trigger area for immersive hover mode: top-center or full top edge. */
+  immersiveHoverArea: ImmersiveHoverArea
+  /** Top-edge drag band height in immersive mode (0..40 px, 0 disables window dragging). */
+  immersiveDragAreaHeightPx: number
+  /** Resting opacity of the immersive top-center handle pill (0.00..1.00). */
+  immersiveHandleOpacity: number
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -406,6 +480,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
   toolPanelAttachment: 'detached',
+  immersiveToolbarTrigger: 'handle',
+  immersiveHoverDelayMs: DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+  immersiveHoverArea: 'center',
+  immersiveDragAreaHeightPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
+  immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
 }
 
 export type UpdatePhase =

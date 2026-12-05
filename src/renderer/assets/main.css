@@ -422,6 +422,23 @@
   animation: ui-fade 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes section-focus-flash {
+  0%,
+  45% {
+    background-color: rgba(56, 189, 248, 0.16);
+    box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.55);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 1.5px transparent;
+  }
+}
+
+.section-focus-flash {
+  border-radius: 10px;
+  animation: section-focus-flash 1600ms ease-out both;
+}
+
 @keyframes brand-nightcap-drop {
   0% {
     opacity: 0;

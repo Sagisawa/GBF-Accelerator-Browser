@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { FlaskConical, Github, Palette, Sparkles } from 'lucide-vue-next'
 import {
   getGameEntryUrl,
@@ -87,23 +87,64 @@ function cancelEnableSkipRaidAnim(): void {
 
 const userscriptsSectionRef = ref<HTMLElement | null>(null)
 const extensionsSectionRef = ref<HTMLElement | null>(null)
+const windowBehaviorSectionRef = ref<HTMLElement | null>(null)
+const SECTION_HIGHLIGHT_CLASS = 'section-focus-flash'
+const SECTION_HIGHLIGHT_MS = 1600
+let sectionFlashTimer: ReturnType<typeof setTimeout> | null = null
+let sectionFlashTarget: HTMLElement | null = null
+
+function clearSectionFlash(): void {
+  if (sectionFlashTimer !== null) {
+    clearTimeout(sectionFlashTimer)
+    sectionFlashTimer = null
+  }
+  if (sectionFlashTarget) {
+    sectionFlashTarget.classList.remove(SECTION_HIGHLIGHT_CLASS)
+    sectionFlashTarget = null
+  }
+}
+
+function flashSection(target: HTMLElement): void {
+  clearSectionFlash()
+  void target.offsetWidth
+  target.classList.add(SECTION_HIGHLIGHT_CLASS)
+  sectionFlashTarget = target
+  sectionFlashTimer = setTimeout(() => {
+    target.classList.remove(SECTION_HIGHLIGHT_CLASS)
+    sectionFlashTimer = null
+    sectionFlashTarget = null
+  }, SECTION_HIGHLIGHT_MS)
+}
 
 async function scrollToPendingSection(): Promise<void> {
   const section = store.pendingExperimentalSection
   if (!section) return
   await nextTick()
+  const immersiveTarget =
+    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="immersive"]') ??
+    windowBehaviorSectionRef.value
   const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
     userscripts: userscriptsSectionRef.value,
     extensions: extensionsSectionRef.value,
+    immersive: immersiveTarget,
   }
   const target = targetMap[section]
   if (!target) return
   store.consumePendingExperimentalSection()
+  if (section === 'immersive') {
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    flashSection(target)
+    return
+  }
   target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
 }
 
 onMounted(() => {
   void scrollToPendingSection()
+})
+
+onBeforeUnmount(() => {
+  clearSectionFlash()
 })
 
 watch(
@@ -230,7 +271,9 @@ watch(
       </div>
     </UiCard>
 
-    <WindowBehaviorCard />
+    <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
+      <WindowBehaviorCard />
+    </div>
 
     <!-- Onboarding Card -->
     <UiCard>

@@ -1,11 +1,13 @@
 import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import { translate } from '@shared/i18n'
+import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   isMobileGameEntry,
   type AppTheme,
   type DownloadItemInfo,
   type GameEntryId,
+  type ImmersiveToolbarTriggerMode,
   type ProfileInfo,
 } from '@shared/types'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -25,6 +27,7 @@ import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { TopToastOverlay } from './topToastOverlay'
+import { ImmersiveHandleOverlay } from './immersiveHandleOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { CustomExtensionHost } from './customExtensionHost'
@@ -73,6 +76,7 @@ export class ProfileRuntime {
   readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
   readonly topToastOverlay: TopToastOverlay | null
+  readonly immersiveHandleOverlay: ImmersiveHandleOverlay
   readonly bookmarkOverlay: BookmarkOverlay
   readonly floatingBallOverlay: FloatingBallOverlay
   readonly downloadManager: DownloadManager
@@ -176,6 +180,7 @@ export class ProfileRuntime {
         this.windowDockManager.syncAlwaysOnTop(alwaysOnTop)
         this.extensionBridge.syncPopupsAlwaysOnTop(alwaysOnTop)
         this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
+        this.immersiveHandleOverlay.syncAlwaysOnTop(alwaysOnTop)
       },
       onGreeAuthPreconnectRequested: () => {
         this.sessionCtrl.preconnectGreeAuthOrigins()
@@ -375,6 +380,16 @@ export class ProfileRuntime {
             theme: this.appSettingsManager.getSettings().theme,
           })
         : null
+    this.immersiveHandleOverlay = new ImmersiveHandleOverlay({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      onDragStateChanged: (dragging) => {
+        this.windowManager.setImmersiveHandleDragging(dragging)
+      },
+      onRequestReveal: () => {
+        this.windowManager.setImmersiveToolbarRevealed(true)
+      },
+    })
     this.bookmarkOverlay = new BookmarkOverlay({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -455,6 +470,7 @@ export class ProfileRuntime {
       this.bookmarkManager.syncOverlay(this.profileId)
       this.floatingBallManager.syncOverlay(this.profileId)
       this.topToastOverlay?.syncBounds(this.windowManager.getTopToastAnchorBounds())
+      this.syncImmersiveHandleOverlay()
     })
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
@@ -507,6 +523,7 @@ export class ProfileRuntime {
 
     this.gestureOverlay.init(mainWindow)
     this.topToastOverlay?.init(mainWindow)
+    this.immersiveHandleOverlay.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
     this.floatingBallOverlay.init(mainWindow)
     if (this.windowManager.getLayoutState().alwaysOnTop) {
@@ -586,6 +603,7 @@ export class ProfileRuntime {
 
     this.bookmarkManager.syncOverlay(this.profileId)
     this.floatingBallManager.syncOverlay(this.profileId)
+    this.syncImmersiveHandleOverlay()
     this.extensionBridge.attachToGameWebContents(gameView.webContents)
 
     mainWindow.once('closed', () => {
@@ -721,6 +739,7 @@ export class ProfileRuntime {
     return (
       this.windowManager.ownsWebContents(wc) ||
       this.toolPanelWindow.ownsWebContents(wc) ||
+      this.immersiveHandleOverlay.ownsWebContents(wc) ||
       this.bookmarkOverlay.ownsWebContents(wc) ||
       this.floatingBallOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
@@ -767,11 +786,46 @@ export class ProfileRuntime {
     this.topToastOverlay?.setTheme(theme)
   }
 
+  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): void {
+    this.windowManager.setImmersiveToolbarTrigger(mode)
+  }
+
+  syncImmersiveHandleOverlay(): void {
+    if (this.disposed) return
+    const anchorBounds = this.windowManager.getImmersiveHandleAnchorBounds()
+    if (!anchorBounds) {
+      this.immersiveHandleOverlay.hideImmediate()
+      return
+    }
+    const settings = this.appSettingsManager.getSettings()
+    const showHandlePill = this.windowManager.getImmersiveToolbarTrigger() === 'handle'
+    const mainWindow = this.windowManager.getMainWindow()
+    const canDragWindow = Boolean(
+      mainWindow &&
+        !mainWindow.isDestroyed() &&
+        !mainWindow.isMaximized() &&
+        !mainWindow.isFullScreen(),
+    )
+    const shortcut = getImmersiveModeShortcutLabel(process.platform, { compact: true })
+    this.immersiveHandleOverlay.syncLayout({
+      visible: true,
+      showHandlePill,
+      dragAreaHeight: canDragWindow ? settings.immersiveDragAreaHeightPx : 0,
+      handleOpacity: settings.immersiveHandleOpacity,
+      anchorBounds,
+      theme: settings.theme,
+      title: showHandlePill
+        ? translate(settings.language, 'menus.toolbar.immersiveHandleTip', { shortcut })
+        : '',
+    })
+  }
+
   hideForBossKey(muteOnHide: boolean): void {
     // Capture docked popup & companion visibility BEFORE mainWindow.hide() triggers dock hide sync
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
     this.topToastOverlay?.hideImmediate()
+    this.immersiveHandleOverlay.hideImmediate()
     this.floatingBallOverlay.hideImmediate()
     this.toolPanelWindow.hideForBossKey()
     this.windowManager.hideForBossKey(muteOnHide)
@@ -785,6 +839,7 @@ export class ProfileRuntime {
     this.windowDockManager.syncAllDockedWindows()
     this.bookmarkManager.syncOverlay()
     this.floatingBallManager.syncOverlay()
+    this.syncImmersiveHandleOverlay()
   }
 
   async refreshPinnedCa(
@@ -859,6 +914,7 @@ export class ProfileRuntime {
     this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
     this.topToastOverlay?.dispose()
+    this.immersiveHandleOverlay.dispose()
     this.syncDownloadTaskbarProgress([])
     this.companionWindows.dispose()
     this.toolPanelWindow.dispose()

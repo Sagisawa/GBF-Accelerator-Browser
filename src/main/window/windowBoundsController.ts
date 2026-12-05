@@ -100,6 +100,10 @@ export class WindowBoundsController {
     return this.persistedWindowBounds
   }
 
+  isUserResizingOrMoving(): boolean {
+    return this.isNativeSizeMoveActive
+  }
+
   setPersistedWindowBounds(bounds: PersistedWindowBounds | undefined): void {
     this.persistedWindowBounds = bounds
   }

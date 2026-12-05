@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { globalShortcut } from 'electron'
 import {
+  clampImmersiveDragAreaHeightPx,
+  clampImmersiveHandleOpacity,
+  clampImmersiveHoverDelayMs,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   sanitizeGameEntry,
@@ -12,6 +15,8 @@ import {
   type BossKeyConfig,
   type GameEntryId,
   type HomePageConfig,
+  type ImmersiveHoverArea,
+  type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
@@ -51,10 +56,35 @@ interface PersistedAppSettings {
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
   toolPanelAttachment?: ToolPanelAttachmentMode
+  immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
+  immersiveHoverDelayMs?: number
+  immersiveHoverArea?: ImmersiveHoverArea
+  immersiveDragAreaHeightPx?: number
+  immersiveHandleOpacity?: number
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
   return raw === 'inline' ? 'inline' : 'detached'
+}
+
+export function sanitizeImmersiveToolbarTrigger(raw: unknown): ImmersiveToolbarTriggerMode {
+  return raw === 'hover' || raw === 'shortcut' ? raw : 'handle'
+}
+
+export function sanitizeImmersiveHoverArea(raw: unknown): ImmersiveHoverArea {
+  return raw === 'full' ? 'full' : 'center'
+}
+
+export function sanitizeImmersiveHoverDelayMs(raw: unknown): number {
+  return clampImmersiveHoverDelayMs(raw)
+}
+
+export function sanitizeImmersiveDragAreaHeightPx(raw: unknown): number {
+  return clampImmersiveDragAreaHeightPx(raw)
+}
+
+export function sanitizeImmersiveHandleOpacity(raw: unknown): number {
+  return clampImmersiveHandleOpacity(raw)
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -139,6 +169,11 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         ? obj.raidIdAutoPasteEnabled
         : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
     toolPanelAttachment: sanitizeToolPanelAttachment(obj.toolPanelAttachment),
+    immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(obj.immersiveToolbarTrigger),
+    immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(obj.immersiveHoverDelayMs),
+    immersiveHoverArea: sanitizeImmersiveHoverArea(obj.immersiveHoverArea),
+    immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(obj.immersiveDragAreaHeightPx),
+    immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(obj.immersiveHandleOpacity),
   }
 }
 
@@ -226,6 +261,11 @@ export class AppSettingsManager {
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
       toolPanelAttachment: target.toolPanelAttachment,
+      immersiveToolbarTrigger: target.immersiveToolbarTrigger,
+      immersiveHoverDelayMs: target.immersiveHoverDelayMs,
+      immersiveHoverArea: target.immersiveHoverArea,
+      immersiveDragAreaHeightPx: target.immersiveDragAreaHeightPx,
+      immersiveHandleOpacity: target.immersiveHandleOpacity,
     }))
   }
 
@@ -253,6 +293,11 @@ export class AppSettingsManager {
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
       toolPanelAttachment: this.settings.toolPanelAttachment,
+      immersiveToolbarTrigger: this.settings.immersiveToolbarTrigger,
+      immersiveHoverDelayMs: this.settings.immersiveHoverDelayMs,
+      immersiveHoverArea: this.settings.immersiveHoverArea,
+      immersiveDragAreaHeightPx: this.settings.immersiveDragAreaHeightPx,
+      immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
     }
   }
 
@@ -466,6 +511,76 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): AppSettings {
+    const next = sanitizeImmersiveToolbarTrigger(mode)
+    if (this.settings.immersiveToolbarTrigger === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveToolbarTrigger: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setImmersiveHoverDelayMs(delayMs: number): AppSettings {
+    const next = sanitizeImmersiveHoverDelayMs(delayMs)
+    if (this.settings.immersiveHoverDelayMs === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveHoverDelayMs: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setImmersiveHoverArea(area: ImmersiveHoverArea): AppSettings {
+    const next = sanitizeImmersiveHoverArea(area)
+    if (this.settings.immersiveHoverArea === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveHoverArea: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setImmersiveDragAreaHeightPx(heightPx: number): AppSettings {
+    const next = sanitizeImmersiveDragAreaHeightPx(heightPx)
+    if (this.settings.immersiveDragAreaHeightPx === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveDragAreaHeightPx: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setImmersiveHandleOpacity(opacity: number): AppSettings {
+    const next = sanitizeImmersiveHandleOpacity(opacity)
+    if (this.settings.immersiveHandleOpacity === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveHandleOpacity: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -508,6 +623,11 @@ export class AppSettingsManager {
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
     toolPanelAttachment?: ToolPanelAttachmentMode
+    immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
+    immersiveHoverDelayMs?: number
+    immersiveHoverArea?: ImmersiveHoverArea
+    immersiveDragAreaHeightPx?: number
+    immersiveHandleOpacity?: number
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -552,6 +672,26 @@ export class AppSettingsManager {
         input.toolPanelAttachment !== undefined
           ? sanitizeToolPanelAttachment(input.toolPanelAttachment)
           : this.settings.toolPanelAttachment,
+      immersiveToolbarTrigger:
+        input.immersiveToolbarTrigger !== undefined
+          ? sanitizeImmersiveToolbarTrigger(input.immersiveToolbarTrigger)
+          : this.settings.immersiveToolbarTrigger,
+      immersiveHoverDelayMs:
+        input.immersiveHoverDelayMs !== undefined
+          ? sanitizeImmersiveHoverDelayMs(input.immersiveHoverDelayMs)
+          : this.settings.immersiveHoverDelayMs,
+      immersiveHoverArea:
+        input.immersiveHoverArea !== undefined
+          ? sanitizeImmersiveHoverArea(input.immersiveHoverArea)
+          : this.settings.immersiveHoverArea,
+      immersiveDragAreaHeightPx:
+        input.immersiveDragAreaHeightPx !== undefined
+          ? sanitizeImmersiveDragAreaHeightPx(input.immersiveDragAreaHeightPx)
+          : this.settings.immersiveDragAreaHeightPx,
+      immersiveHandleOpacity:
+        input.immersiveHandleOpacity !== undefined
+          ? sanitizeImmersiveHandleOpacity(input.immersiveHandleOpacity)
+          : this.settings.immersiveHandleOpacity,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

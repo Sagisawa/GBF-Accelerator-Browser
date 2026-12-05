@@ -101,6 +101,12 @@ export interface TransparentOverlayWindowOptions {
   diagnosticsSink?: DiagnosticsSink
   diagnosticsLabel?: string
   shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
+  /**
+   * win32 only: when the cursor poller samples a point where `shouldBeInteractiveAt` is true,
+   * flip the overlay interactive synchronously instead of waiting for a renderer IPC round-trip.
+   * Prevents a quick press on a thin hit region from slipping through to the window underneath.
+   */
+  preArmInteractiveFromCursorPoll?: boolean
   onInteractiveChanged?: (interactive: boolean) => void
   onStaleInteractionEnd?: () => void
   onReady?: () => void
@@ -125,6 +131,7 @@ export class TransparentOverlayWindow {
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly diagnosticsLabel: string
   private readonly shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
+  private readonly preArmInteractiveFromCursorPoll: boolean
   private readonly onInteractiveChanged?: (interactive: boolean) => void
   private readonly onStaleInteractionEnd?: () => void
   private readonly onReady?: () => void
@@ -161,6 +168,7 @@ export class TransparentOverlayWindow {
     this.diagnosticsSink = options.diagnosticsSink
     this.diagnosticsLabel = options.diagnosticsLabel ?? options.htmlFile
     this.shouldBeInteractiveAt = options.shouldBeInteractiveAt
+    this.preArmInteractiveFromCursorPoll = Boolean(options.preArmInteractiveFromCursorPoll)
     this.onInteractiveChanged = options.onInteractiveChanged
     this.onStaleInteractionEnd = options.onStaleInteractionEnd
     this.onReady = options.onReady
@@ -571,16 +579,33 @@ export class TransparentOverlayWindow {
     if (this.interactive && !shouldForwardCursorWhileInteractive(process.platform)) {
       this.cursorWasInside = false
       this.lastForwardedLocal = null
+      if (this.preArmInteractiveFromCursorPoll && this.shouldBeInteractiveAt && !this.interactionActive) {
+        const stillOverTarget =
+          inside &&
+          this.shouldBeInteractiveAt({
+            x: Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x))),
+            y: Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y))),
+          })
+        if (!stillOverTarget) {
+          this.setInteractive(false)
+          wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+          wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+        }
+        return
+      }
       // Un-wedge an occluded unfocused overlay if the cursor moved outside its bounds
       // and never delivered native mouseleave, while leaving focused drags and inside clicks intact.
       if (
         !inside &&
+        !this.interactionActive &&
         this.parentWindow &&
         !this.parentWindow.isDestroyed() &&
         typeof this.parentWindow.isFocused === 'function' &&
         !this.parentWindow.isFocused()
       ) {
         this.setInteractive(false)
+        wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+        wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
       }
       return
     }
@@ -604,6 +629,15 @@ export class TransparentOverlayWindow {
         if (shouldInteract !== this.interactive) {
           this.setInteractive(shouldInteract)
         }
+      } else if (
+        this.preArmInteractiveFromCursorPoll &&
+        this.shouldBeInteractiveAt &&
+        !this.interactive &&
+        !this.interactionActive &&
+        this.shouldBeInteractiveAt({ x: localX, y: localY })
+      ) {
+        // win32: arm immediately; native WM_MOUSEMOVE/WM_MOUSELEAVE handles disarming afterwards.
+        this.setInteractive(true)
       }
       if (
         this.lastForwardedLocal &&

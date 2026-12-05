@@ -61,4 +61,62 @@ describe('ExperimentalTab.vue', () => {
       HTMLElement.prototype.scrollIntoView = origScrollIntoView
     }
   })
+
+  it('scrolls to and highlights the immersive settings block when pendingExperimentalSection is immersive', async () => {
+    vi.useFakeTimers()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(ExperimentalTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            WindowBehaviorCard: {
+              template: '<div><div data-settings-section="immersive" class="immersive-probe" /></div>',
+            },
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+            DataBackupCard: true,
+          },
+        },
+      })
+      await nextTick()
+
+      store.pendingExperimentalSection = 'immersive'
+      await nextTick()
+      await nextTick()
+
+      const target = wrapper.find('.immersive-probe')
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      expect(scrollSpy.mock.contexts[0]).toBe(target.element)
+      expect(target.classes()).toContain('section-focus-flash')
+      expect(store.pendingExperimentalSection).toBeNull()
+      await nextTick()
+
+      // Re-triggering within 1.6s cancels the prior timer so the second flash runs the full duration
+      vi.advanceTimersByTime(1000)
+      store.pendingExperimentalSection = 'immersive'
+      await nextTick()
+      await nextTick()
+      expect(scrollSpy).toHaveBeenCalledTimes(2)
+      expect(target.classes()).toContain('section-focus-flash')
+      vi.advanceTimersByTime(800)
+      expect(target.classes()).toContain('section-focus-flash')
+      vi.advanceTimersByTime(900)
+      expect(target.classes()).not.toContain('section-focus-flash')
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+      vi.useRealTimers()
+    }
+  })
 })

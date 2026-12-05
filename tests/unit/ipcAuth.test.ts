@@ -57,10 +57,16 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const shellWc = { id: 10, isDestroyed: () => false }
     const gameWc = { id: 20, isDestroyed: () => false }
     const companionGameWc = { id: 21, isDestroyed: () => false }
+    const handleOverlayWc = { id: 22, isDestroyed: () => false }
     const unknownWc = { id: 99, isDestroyed: () => false }
 
     const updateGameMetrics = vi.fn()
     const handleCompanionMetrics = vi.fn((wc: unknown) => wc === companionGameWc)
+    const setImmersiveToolbarRevealed = vi.fn()
+    const setImmersiveHandleInteractive = vi.fn()
+    const beginImmersiveHandleDrag = vi.fn()
+    const updateImmersiveHandleDrag = vi.fn()
+    const endImmersiveHandleDrag = vi.fn()
 
     const runtime = {
       profileId: 'default',
@@ -69,6 +75,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         getShellWebContents: () => shellWc,
         getAliveGameWebContents: () => gameWc,
         updateGameMetrics,
+        setImmersiveToolbarRevealed,
         getLayoutState: () => ({
           profileId: 'default',
           profileName: 'Default',
@@ -83,6 +90,13 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
         handleGameMetrics: handleCompanionMetrics,
+      },
+      immersiveHandleOverlay: {
+        ownsWebContents: (wc: unknown) => wc === handleOverlayWc,
+        setInteractive: setImmersiveHandleInteractive,
+        beginDrag: beginImmersiveHandleDrag,
+        updateDrag: updateImmersiveHandleDrag,
+        endDrag: endImmersiveHandleDrag,
       },
       tarouHost: {
         getStatus: vi.fn(() => ({ enabled: false, loaded: false })),
@@ -167,7 +181,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         getRuntime: () => runtime as never,
         listRuntimes: () => [runtime as never],
         resolveRuntimeBySender: (sender: unknown) =>
-          sender === shellWc || sender === gameWc || sender === companionGameWc
+          sender === shellWc ||
+          sender === gameWc ||
+          sender === companionGameWc ||
+          sender === handleOverlayWc
             ? (runtime as never)
             : null,
         openProfile: vi.fn(async () => ({ ok: true })),
@@ -184,9 +201,15 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       shellEvent: { sender: shellWc },
       gameEvent: { sender: gameWc },
       companionEvent: { sender: companionGameWc },
+      handleOverlayEvent: { sender: handleOverlayWc },
       unknownEvent: { sender: unknownWc },
       updateGameMetrics,
       handleCompanionMetrics,
+      setImmersiveToolbarRevealed,
+      setImmersiveHandleInteractive,
+      beginImmersiveHandleDrag,
+      updateImmersiveHandleDrag,
+      endImmersiveHandleDrag,
     }
   }
 
@@ -465,6 +488,63 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       'bbbbbbbbbbbbbbbb',
       'bbbbbbbbbbbbbbbb:menu:1',
     )
+
+    bridge.dispose()
+  })
+
+  it('reveals immersive toolbar, toggles interactive, and handles top drag only from immersiveHandleOverlay', () => {
+    const {
+      bridge,
+      shellEvent,
+      gameEvent,
+      handleOverlayEvent,
+      unknownEvent,
+      setImmersiveToolbarRevealed,
+      setImmersiveHandleInteractive,
+      beginImmersiveHandleDrag,
+      updateImmersiveHandleDrag,
+      endImmersiveHandleDrag,
+    } = setupBridge()
+
+    const clickListener = ipcOnListeners.get(IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK)!
+    const interactiveListener = ipcOnListeners.get(IPC_CHANNELS.IMMERSIVE_HANDLE_SET_INTERACTIVE)!
+    const dragStartListener = ipcOnListeners.get(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_START)!
+    const dragMoveListener = ipcOnListeners.get(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_MOVE)!
+    const dragEndListener = ipcOnListeners.get(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_END)!
+    expect(clickListener).toBeTypeOf('function')
+    expect(interactiveListener).toBeTypeOf('function')
+    expect(dragStartListener).toBeTypeOf('function')
+    expect(dragMoveListener).toBeTypeOf('function')
+    expect(dragEndListener).toBeTypeOf('function')
+
+    for (const badEvent of [shellEvent, gameEvent, unknownEvent]) {
+      clickListener(badEvent)
+      interactiveListener(badEvent, true)
+      dragStartListener(badEvent, 'strip')
+      dragMoveListener(badEvent)
+      dragEndListener(badEvent, false)
+    }
+    expect(setImmersiveToolbarRevealed).not.toHaveBeenCalled()
+    expect(setImmersiveHandleInteractive).not.toHaveBeenCalled()
+    expect(beginImmersiveHandleDrag).not.toHaveBeenCalled()
+    expect(updateImmersiveHandleDrag).not.toHaveBeenCalled()
+    expect(endImmersiveHandleDrag).not.toHaveBeenCalled()
+
+    interactiveListener(handleOverlayEvent, true)
+    interactiveListener(handleOverlayEvent, false)
+    expect(setImmersiveHandleInteractive).toHaveBeenNthCalledWith(1, true)
+    expect(setImmersiveHandleInteractive).toHaveBeenNthCalledWith(2, false)
+
+    dragStartListener(handleOverlayEvent, 'handle')
+    dragMoveListener(handleOverlayEvent)
+    dragEndListener(handleOverlayEvent, false)
+    expect(beginImmersiveHandleDrag).toHaveBeenCalledWith('handle')
+    expect(updateImmersiveHandleDrag).toHaveBeenCalledTimes(1)
+    expect(endImmersiveHandleDrag).toHaveBeenCalledWith(false)
+
+    clickListener(handleOverlayEvent)
+    expect(setImmersiveToolbarRevealed).toHaveBeenCalledTimes(1)
+    expect(setImmersiveToolbarRevealed).toHaveBeenCalledWith(true)
 
     bridge.dispose()
   })

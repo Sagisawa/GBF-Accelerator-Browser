@@ -21,10 +21,12 @@ vi.mock('electron', () => ({
 import { registerLayoutNavIpc } from '@main/ipc/layoutNavIpc'
 import { registerToolsIpc } from '@main/ipc/toolsIpc'
 import type { IpcContext } from '@main/ipc/context'
-import type { DownloadItemInfo } from '@shared/types'
+import type { DownloadItemInfo, ImmersiveToolbarTriggerMode } from '@shared/types'
 
 describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentEntry: GameEntryId
+  let currentImmersiveMode: boolean
+  let currentTriggerMode: ImmersiveToolbarTriggerMode
   let capturedTemplate: MenuItemConstructorOptions[]
   let currentDownloads: DownloadItemInfo[]
   let popupTargetWinArg: unknown
@@ -34,17 +36,25 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let minimizeMainWindow: ReturnType<typeof vi.fn>
   let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
   let closeMainWindow: ReturnType<typeof vi.fn>
+  let openImmersiveSettings: ReturnType<typeof vi.fn>
+  let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     ipcHandlers.clear()
     ipcOnListeners.clear()
     currentEntry = 'web'
+    currentImmersiveMode = false
+    currentTriggerMode = 'handle'
     capturedTemplate = []
     currentDownloads = []
     popupTargetWinArg = undefined
     minimizeMainWindow = vi.fn()
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
+    openImmersiveSettings = vi.fn()
+    setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
+      currentTriggerMode = mode
+    })
 
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
@@ -58,7 +68,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
           gameEntry: currentEntry,
           isMuted: false,
           alwaysOnTop: false,
-          immersiveMode: false,
+          immersiveMode: currentImmersiveMode,
           rightCollapsed: true,
           mobageBarVisible: false,
           gbfSubmenuVisible: false,
@@ -79,6 +89,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         toggleRightCollapse: vi.fn(),
         toggleMobageBar: vi.fn(),
         toggleGbfSubmenu: vi.fn(),
+        openImmersiveSettings,
         getShellWebContents: () => mainShellSender,
         minimizeMainWindow,
         toggleMaximizeMainWindow,
@@ -93,6 +104,10 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       resolveRuntime: () => fakeRuntime,
       resolveShellRuntime: () => fakeRuntime,
       resolveSenderWindow: () => senderWin,
+      appSettingsManager: {
+        getSettings: () => ({ immersiveToolbarTrigger: currentTriggerMode }),
+        setImmersiveToolbarTrigger,
+      },
       t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
       buildProfileMenuTemplate: () => [],
       buildUserscriptMenuTemplate: () => [],
@@ -209,5 +224,43 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(minimizeMainWindow).toHaveBeenCalledTimes(1)
     expect(toggleMaximizeMainWindow).toHaveBeenCalledTimes(1)
     expect(closeMainWindow).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows immersive trigger quick-settings submenu only when immersiveMode is active', () => {
+    const moreHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    const submenuLabel = translate('zh', 'menus.toolbar.immersiveTriggerMenu')
+
+    // Hidden when immersiveMode is off
+    currentImmersiveMode = false
+    moreHandler({ sender: {} }, 100)
+    expect(capturedTemplate.some((item) => item.label === submenuLabel)).toBe(false)
+
+    // Visible when immersiveMode is on, reflects active trigger, switches modes, and opens settings
+    currentImmersiveMode = true
+    currentTriggerMode = 'handle'
+    moreHandler({ sender: {} }, 100)
+    const triggerItem = capturedTemplate.find((item) => item.label === submenuLabel)
+    expect(triggerItem).toBeDefined()
+    const sub = triggerItem?.submenu as MenuItemConstructorOptions[]
+    expect(sub).toHaveLength(5)
+    expect(sub[0]).toMatchObject({
+      label: translate('zh', 'settings.window.immersiveTriggerHandle'),
+      type: 'radio',
+      checked: true,
+    })
+    expect(sub[1]).toMatchObject({
+      label: translate('zh', 'settings.window.immersiveTriggerHover'),
+      type: 'radio',
+      checked: false,
+    })
+    expect(sub[2]).toMatchObject({
+      label: translate('zh', 'settings.window.immersiveTriggerShortcut'),
+      type: 'radio',
+      checked: false,
+    })
+    sub[1].click?.({} as never, undefined, {} as never)
+    expect(setImmersiveToolbarTrigger).toHaveBeenCalledWith('hover')
+    sub[4].click?.({} as never, undefined, {} as never)
+    expect(openImmersiveSettings).toHaveBeenCalledTimes(1)
   })
 })

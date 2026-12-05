@@ -637,11 +637,31 @@ describe('win32 cursor forwarding', () => {
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
       expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
 
-      // Moving outside bounds while parent is unfocused resets interactive=false (anti-wedge)
+      // Moving outside bounds while interactionActive is true keeps interactive=true even when unfocused
+      host.setInteractionActive(true)
+      cursorState.x = 10
+      cursorState.y = 10
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+      host.setInteractionActive(false)
+
+      // Moving outside bounds while parent is unfocused and idle resets interactive=false (anti-wedge)
+      // and clears renderer hover/lastInteractive state via mouseMove/mouseLeave(-1, -1)
+      win.webContents.sendInputEvent.mockClear()
       cursorState.x = 10
       cursorState.y = 10
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
       expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true })
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(1, {
+        type: 'mouseMove',
+        x: -1,
+        y: -1,
+      })
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(2, {
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
     } finally {
       host.dispose()
     }
