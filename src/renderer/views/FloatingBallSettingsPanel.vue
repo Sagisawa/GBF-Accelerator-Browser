@@ -60,7 +60,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pt-2 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
     <!-- Master Control Card -->
     <UiCard>
       <UiCardHeader :title="t('settings.floatingBall.title')">

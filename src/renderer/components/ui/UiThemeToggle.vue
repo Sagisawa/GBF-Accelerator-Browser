@@ -9,9 +9,16 @@ withDefaults(
   defineProps<{
     theme: AppTheme
     size?: 'sm' | 'md'
+    /**
+     * 放在玻璃底上时，hover 只靠图标和文字颜色反馈。
+     * hover:bg 在 utilities 层，会直接覆盖掉 .glass-orb 的 background-color，
+     * 表现为鼠标移上去玻璃底突然消失；这里让玻璃场景跳过填色。
+     */
+    onGlass?: boolean
   }>(),
   {
     size: 'sm',
+    onGlass: false,
   },
 )
 
@@ -23,8 +30,8 @@ const emit = defineEmits<{
 <template>
   <button
     type="button"
-    class="rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer group shrink-0"
-    :class="size === 'md' ? 'w-8 h-8' : 'w-7 h-7'"
+    class="rounded-full flex items-center justify-center text-label-secondary hover:text-label-primary active:scale-95 transition-all cursor-pointer group shrink-0"
+    :class="[size === 'md' ? 'w-8 h-8' : 'w-7 h-7', onGlass ? '' : 'hover:bg-slate-500/10']"
     :title="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
     :aria-label="theme === 'dark' ? t('toolbar.themeToLight') : t('toolbar.themeToDark')"
     @click="emit('toggle', $event)"

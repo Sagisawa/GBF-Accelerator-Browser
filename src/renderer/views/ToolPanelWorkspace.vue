@@ -186,6 +186,40 @@ const tabIndicator = ref<{ x: number; width: number; ready: boolean; animate: bo
 })
 let tabResizeObserver: ResizeObserver | null = null
 
+/**
+ * 液态玻璃的表面高光：指针在导航条上移动时，用一个极淡的径向光斑跟随光标，模拟玻璃板的反光。
+ * 只向宿主元素写入自定义属性（--specular-x/y/opacity），不进入响应式系统、不改几何样式，
+ * 因此每帧不触发重排；光标位置按动画帧合批，每帧最多采样一次。
+ * 触控没有悬停语义，pointerType === 'touch' 直接跳过。
+ */
+let navSpecularFrame: number | null = null
+let navSpecularPoint: { x: number; y: number } | null = null
+
+function onNavPointerMove(event: PointerEvent): void {
+  if (event.pointerType === 'touch') return
+  navSpecularPoint = { x: event.clientX, y: event.clientY }
+  if (navSpecularFrame !== null) return
+  navSpecularFrame = requestAnimationFrame(() => {
+    navSpecularFrame = null
+    const nav = tabNavRef.value
+    const point = navSpecularPoint
+    if (!nav || !point) return
+    const rect = nav.getBoundingClientRect()
+    nav.style.setProperty('--specular-x', `${Math.round(point.x - rect.left)}px`)
+    nav.style.setProperty('--specular-y', `${Math.round(point.y - rect.top)}px`)
+    nav.style.setProperty('--specular-opacity', '1')
+  })
+}
+
+function onNavPointerLeave(): void {
+  navSpecularPoint = null
+  if (navSpecularFrame !== null) {
+    cancelAnimationFrame(navSpecularFrame)
+    navSpecularFrame = null
+  }
+  tabNavRef.value?.style.setProperty('--specular-opacity', '0')
+}
+
 function setTabButtonRef(id: ActiveRightTab, el: unknown): void {
   tabButtonRefs[id] = el instanceof HTMLButtonElement ? el : null
 }
@@ -415,6 +449,11 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener('blur', onWindowBlur)
   finishMainWindowDrag()
+  if (navSpecularFrame !== null) {
+    cancelAnimationFrame(navSpecularFrame)
+    navSpecularFrame = null
+  }
+  navSpecularPoint = null
   if (tabOverflowTimer) {
     clearTimeout(tabOverflowTimer)
     tabOverflowTimer = null
@@ -429,17 +468,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="w-full h-full flex flex-col overflow-hidden">
-    <!-- 44px Tab Header (synchronized with TOOL_PANEL_TAB_BAR_HEIGHT & RIGHT_HEADER_HEIGHT) -->
+  <div ref="rootRef" class="relative w-full h-full flex flex-col overflow-hidden">
+    <!-- 44px Tab Header (synchronized with TOOL_PANEL_TAB_BAR_HEIGHT & RIGHT_HEADER_HEIGHT).
+         Floats above the scroll container instead of occupying its own row, so scrolled
+         content passes behind the glass and the bar finally has something to blur. -->
     <header
       data-testid="tool-panel-header"
-      class="shrink-0 h-[44px] px-3 pt-1 flex items-center justify-between gap-2"
+      class="absolute inset-x-0 top-0 z-30 h-[44px] px-3 flex items-center justify-between gap-2"
       :class="
         isDraggingMainWindow
           ? 'cursor-grabbing select-none touch-none'
           : canDragMainWindowFromHeader
             ? 'cursor-grab select-none touch-none'
-            : ''
+            : 'pointer-events-none'
       "
       @pointerdown="onHeaderPointerDown"
       @pointermove="onHeaderPointerMove"
@@ -449,14 +490,16 @@ onBeforeUnmount(() => {
     >
       <nav
         ref="tabNavRef"
-        class="relative bg-white/75 dark:bg-slate-900/55 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.05)] rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden cursor-default"
+        class="nav-glass nav-specular pointer-events-auto rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden cursor-default"
+        @pointermove="onNavPointerMove"
+        @pointerleave="onNavPointerLeave"
       >
         <div
           v-if="tabIndicator.ready"
-          class="liquid-pill absolute top-0.5 bottom-0.5 left-0 rounded-full pointer-events-none z-0"
+          class="glass-float absolute top-0.5 bottom-0.5 left-0 rounded-full pointer-events-none z-0"
           :class="
             tabIndicator.animate
-              ? 'transition-[transform,width] duration-[240ms] ease-fluid'
+              ? 'transition-[transform,width] duration-[240ms] ease-liquid'
               : ''
           "
           :style="{
@@ -516,7 +559,7 @@ onBeforeUnmount(() => {
       <div
         ref="actionGroupRef"
         data-no-window-drag
-        class="flex items-center gap-1.5 shrink-0 cursor-default"
+        class="pointer-events-auto flex items-center gap-1.5 shrink-0 cursor-default"
       >
         <span
           v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
@@ -580,7 +623,12 @@ onBeforeUnmount(() => {
           aria-hidden="true"
         />
 
-        <UiThemeToggle :theme="store.appSettings.theme" @toggle="store.toggleTheme($event)" />
+        <UiThemeToggle
+          class="glass-orb"
+          on-glass
+          :theme="store.appSettings.theme"
+          @toggle="store.toggleTheme($event)"
+        />
       </div>
     </header>
 

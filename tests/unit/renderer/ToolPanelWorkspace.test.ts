@@ -330,4 +330,38 @@ describe('ToolPanelWorkspace.vue', () => {
       })
     }
   })
+  it('drives the specular highlight from a mouse pointer and clears it on leave', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    installLoadedTarouState(store)
+
+    const wrapper = mount(ToolPanelWorkspace, {
+      global: { plugins: [pinia] },
+    })
+    activeWrapper = wrapper
+
+    const nav = wrapper.get('nav').element as HTMLElement
+    const pointerEvent = (type: string, pointerType: string, x: number, y: number): Event => {
+      const event = new Event(type, { bubbles: true })
+      Object.defineProperty(event, 'pointerType', { value: pointerType })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      return event
+    }
+
+    // Touch has no hover semantics: it must not arm the highlight at all
+    nav.dispatchEvent(pointerEvent('pointermove', 'touch', 60, 12))
+    await new Promise((resolve) => setTimeout(resolve, 32))
+    expect(nav.style.getPropertyValue('--specular-opacity')).toBe('')
+
+    nav.dispatchEvent(pointerEvent('pointermove', 'mouse', 120, 14))
+    await new Promise((resolve) => setTimeout(resolve, 32))
+    expect(nav.style.getPropertyValue('--specular-opacity')).toBe('1')
+    expect(nav.style.getPropertyValue('--specular-x')).toBe('120px')
+    expect(nav.style.getPropertyValue('--specular-y')).toBe('14px')
+
+    nav.dispatchEvent(pointerEvent('pointerleave', 'mouse', 120, 14))
+    expect(nav.style.getPropertyValue('--specular-opacity')).toBe('0')
+  })
 })

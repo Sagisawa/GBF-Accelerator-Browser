@@ -275,7 +275,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pt-2 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
     <!-- General & Visual Options -->
     <UiCard>
       <UiCardHeader :title="t('gestures.title')">
