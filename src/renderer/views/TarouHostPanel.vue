@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-vue-next'
 import type { WindowDockSide } from '@shared/types'
+import { describeExtensionLoadFailure } from '@shared/extensionLoadFailure'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
@@ -49,6 +50,36 @@ const scanSourceLabel = computed(() => {
   if (src.startsWith('scan:')) return `${src.slice(5)}:\\Chrome-Extension-Tarou`
   return src
 })
+
+const dirFound = computed(() => Boolean(store.tarouStatus.sourceDir))
+
+// Three distinct outcomes used to collapse into one misleading "directory not
+// found" banner: disabled, directory truly absent, directory found but the
+// extension failed to load. Keep them apart so the title names the real blocker.
+const bannerTitle = computed(() => {
+  if (!store.tarouStatus.enabled) return t('tarou.disabledTitle')
+  return dirFound.value ? t('tarou.loadFailedTitle') : t('tarou.notDetectedTitle')
+})
+
+const loadFailure = computed(() => store.tarouStatus.loadFailure ?? null)
+
+// The generic loader already attributed the failure; this panel only renders it.
+// Code → wording lives in `describeExtensionLoadFailure` (shared, extension-agnostic).
+const loadFailureText = computed(() => {
+  const failure = loadFailure.value
+  if (!failure) return null
+  const message = describeExtensionLoadFailure(failure)
+  return t(message.key, message.params)
+})
+
+const missingResources = computed(() => loadFailure.value?.missingResources ?? [])
+// Re-extracting only helps when a declared resource is genuinely absent; for an
+// unattributed failure the honest advice is to open the details instead.
+const showRepackHint = computed(() => {
+  const code = loadFailure.value?.code
+  return Boolean(code) && code !== 'UNKNOWN'
+})
+const rawErrorOpen = ref(false)
 </script>
 
 <template>
@@ -86,15 +117,22 @@ const scanSourceLabel = computed(() => {
           <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
           <div class="flex flex-col gap-0.5 min-w-0">
             <div class="text-[13px] font-semibold">
-              {{ store.tarouStatus.enabled ? t('tarou.notDetectedTitle') : t('tarou.disabledTitle') }}
+              {{ bannerTitle }}
             </div>
             <div class="text-[12px] opacity-85">
               {{ t('tarou.probeSource') }}<span class="font-mono">{{ scanSourceLabel }}</span>
             </div>
+            <div v-if="dirFound && store.tarouStatus.enabled" class="text-[12px] opacity-85">
+              {{ t('tarou.loadFailedDirOk') }}
+            </div>
           </div>
         </div>
 
-        <UiInsetPanel borderless class="flex flex-col gap-1.5 text-[12px] text-label-secondary px-3 py-2.5">
+        <UiInsetPanel
+          v-if="!dirFound"
+          borderless
+          class="flex flex-col gap-1.5 text-[12px] text-label-secondary px-3 py-2.5"
+        >
           <div class="flex items-center gap-1.5 font-semibold text-label-primary">
             <FileCode2 class="w-3.5 h-3.5 text-sys-blue shrink-0" />
             <span>{{ t('tarou.dirReqTitle') }}</span>
@@ -109,7 +147,34 @@ const scanSourceLabel = computed(() => {
         </UiInsetPanel>
       </UiInsetPanel>
 
-      <UiInsetPanel v-if="store.tarouStatus.error" tone="rose" class="text-[12px]">
+      <UiInsetPanel v-if="loadFailureText" tone="rose" class="flex flex-col gap-2 text-[12px]">
+        <div class="flex items-start gap-2">
+          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+          <div class="flex flex-col gap-1 min-w-0">
+            <div class="font-semibold">{{ loadFailureText }}</div>
+            <div v-if="loadFailure?.file" class="font-mono text-[11px] opacity-85 break-all">
+              {{ loadFailure.file }}
+            </div>
+            <div v-if="missingResources.length" class="opacity-85 break-all">
+              {{ t('extensionHost.missingListTitle') }}<span class="font-mono">{{ missingResources.join('  ·  ') }}</span>
+            </div>
+            <div v-if="showRepackHint" class="opacity-85">{{ t('extensionHost.fixHintRepack') }}</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="self-start text-[11px] underline underline-offset-2 opacity-75 hover:opacity-100"
+          @click="rawErrorOpen = !rawErrorOpen"
+        >
+          {{ rawErrorOpen ? t('tarou.hideRawError') : t('tarou.viewRawError') }}
+        </button>
+        <pre
+          v-if="rawErrorOpen"
+          class="font-mono text-[11px] whitespace-pre-wrap break-all opacity-85"
+        >{{ store.tarouStatus.error }}</pre>
+      </UiInsetPanel>
+
+      <UiInsetPanel v-else-if="store.tarouStatus.error" tone="rose" class="text-[12px]">
         {{ store.tarouStatus.error }}
       </UiInsetPanel>
 

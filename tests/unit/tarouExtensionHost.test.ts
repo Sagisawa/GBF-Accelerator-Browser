@@ -1252,6 +1252,9 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
 
     expect(firstStatus.loaded).toBe(true)
     expect(firstStatus.error).toBeNull()
+    // A successful copy fallback must not leave the failed first attempt's
+    // attribution behind (the status is rebuilt wholesale on success).
+    expect(firstStatus.loadFailure).toBeUndefined()
     expect(loadExtension).toHaveBeenCalledTimes(3)
     expect(fs.lstatSync(path.join(userDataDir, 'tarou-staged', 'assets')).isSymbolicLink()).toBe(false)
 
@@ -1328,6 +1331,10 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     expect(status.loaded).toBe(false)
     expect(status.error).toContain("Could not load icon './assets/icon-16.png'")
     expect(loadExtension).toHaveBeenCalledTimes(2)
+    // The copy-fallback retry failed too: the attribution must describe the
+    // second (final) attempt, not the discarded junction-related first one.
+    expect(status.loadFailure?.code).toBe('MISSING_ICON')
+    expect(status.loadFailure?.file).toBe('assets/icon-16.png')
 
     const savedCfg = JSON.parse(fs.readFileSync(path.join(userDataDir, 'tarou-host.json'), 'utf8')) as {
       preferCopyStaging?: boolean

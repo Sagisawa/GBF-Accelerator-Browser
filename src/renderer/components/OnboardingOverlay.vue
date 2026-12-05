@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-vue-next'
 import { GAME_ENTRY_ORIGINS, type AppLanguage, type GameEntryId } from '@shared/types'
+import { describeExtensionLoadFailure } from '@shared/extensionLoadFailure'
 import { useI18n } from '../i18n'
 import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
 import type { CandidateLatencyEntry } from '../utils/latency'
@@ -166,6 +167,23 @@ const tarouSourceLabel = computed(() => {
   if (src.startsWith('scan:')) return `${src.slice(5)}:\\Chrome-Extension-Tarou`
   return src
 })
+
+// Onboarding hits the same three outcomes as the panel: no directory, directory
+// present but the extension failed to load, or disabled. Only the first one is
+// a "missing folder" problem, so keep the copy honest.
+const tarouDirFound = computed(() => Boolean(store.tarouStatus.sourceDir))
+
+const tarouFailureReason = computed(() => {
+  const failure = store.tarouStatus.loadFailure
+  if (!failure) return null
+  const message = describeExtensionLoadFailure(failure)
+  return t(message.key, message.params)
+})
+
+/** Localized reason when available, otherwise the raw probe message. */
+const tarouProbeDetail = computed(
+  () => tarouFailureReason.value ?? store.tarouStatus.error ?? '',
+)
 
 async function refreshSystemProxyInOnboarding(): Promise<void> {
   if (!isManagedEngine.value || refreshingSystemProxy.value) return
@@ -594,13 +612,17 @@ async function skipOnboardingOnly(): Promise<void> {
         <template v-else>
           <UiInsetPanel borderless class="text-[12px] text-label-secondary leading-relaxed space-y-1 px-3 py-2.5">
             <div class="font-semibold text-sys-amber">
-              {{ t('onboarding.tarouMissingTitle', { source: tarouSourceLabel }) }}
+              {{
+                tarouDirFound
+                  ? t('onboarding.tarouLoadFailedTitle', { source: tarouSourceLabel })
+                  : t('onboarding.tarouMissingTitle', { source: tarouSourceLabel })
+              }}
             </div>
             <p>
               {{ t('onboarding.tarouMissingPrefix') }}<code class="code-chip">manifest.json</code>{{ t('onboarding.tarouMissingMid') }}<code class="code-chip">background.js</code>{{ t('onboarding.tarouMissingSuffix') }}
             </p>
-            <p v-if="store.tarouStatus.error" class="text-sys-red">
-              {{ t('onboarding.tarouProbeInfo', { error: store.tarouStatus.error }) }}
+            <p v-if="tarouProbeDetail" class="text-sys-red">
+              {{ t('onboarding.tarouProbeInfo', { error: tarouProbeDetail }) }}
             </p>
           </UiInsetPanel>
           <div class="flex items-center gap-2">

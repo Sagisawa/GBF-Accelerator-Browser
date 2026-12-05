@@ -11,6 +11,7 @@ import { type Session } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, TarouHostStatus } from '@shared/types'
 import { resolveExtensionCompatProfile } from './extensionCompatProfile'
+import { diagnoseExtensionLoadFailure, readLoadFailure } from './extensionLoadDiagnostics'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
 import {
@@ -361,6 +362,9 @@ export class TarouExtensionHost {
       this.status = {
         ...this.status,
         error: check.error ?? this.t('tarou.errInvalidDir'),
+        // Directory validation replaced the previous outcome: drop any stale
+        // load-failure attribution so the panel never mixes two causes.
+        loadFailure: null,
       }
       this.onStatusChange?.(this.getStatus())
       return this.getStatus()
@@ -595,6 +599,11 @@ export class TarouExtensionHost {
         }, 400)
       }
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      // The generic registry already annotated the rejection; only fall back to
+      // a local diagnosis if it did not (defensive, keeps the panel informative).
+      const failure =
+        readLoadFailure(err) ?? diagnoseExtensionLoadFailure(message, discovered.path)
       this.status = {
         enabled: true,
         soundEnabled: this.isSoundEnabled(),
@@ -606,7 +615,8 @@ export class TarouExtensionHost {
         version: null,
         sidePanelUrl: null,
         badgeText: '',
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
+        loadFailure: failure,
       }
     }
 

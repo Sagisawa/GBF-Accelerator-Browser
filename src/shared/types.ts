@@ -1,3 +1,5 @@
+import type { ExtensionLoadFailure } from './extensionLoadFailure'
+
 export type EngineMode = 'attached' | 'spawned' | 'unavailable'
 
 export type ManagedProxyAppliedMode = 'system' | 'auto' | 'direct' | 'custom' | 'none'
@@ -336,6 +338,12 @@ export interface TarouHostStatus {
   sidePanelUrl: string | null
   badgeText: string
   error: string | null
+  /**
+   * Structured attribution of `error`, produced by the generic extension loader
+   * on the failure path only. Optional so existing status literals stay valid,
+   * and typed generically so any extension host can carry the same field.
+   */
+  loadFailure?: ExtensionLoadFailure | null
 }
 
 export const DEFAULT_PROFILE_ID = 'default'

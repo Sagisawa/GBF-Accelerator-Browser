@@ -4,6 +4,7 @@ import {
   type ExtensionCompatProfile,
 } from './extensionCompatProfile'
 import type { ExtensionHostBridge } from './extensionHostBridge'
+import { attachLoadFailure } from './extensionLoadDiagnostics'
 import {
   stageMv3Extension,
   type Mv3ManifestMetadata,
@@ -92,6 +93,23 @@ export class ExtensionRegistry {
     return Array.from(this.records.values())
   }
 
+  /**
+   * Single generic entry point for Chromium loads. Failure-path only: annotates
+   * the rejected error with a structured attribution so any host (Tarou or a
+   * custom extension) can describe the failure without re-parsing messages.
+   */
+  private async loadChromiumExtension(stagedDir: string, sourceDir: string): Promise<Extension> {
+    const session = this.gameSession
+    if (!session) {
+      throw new Error('Extension session is not available')
+    }
+    try {
+      return await session.extensions.loadExtension(stagedDir, { allowFileAccess: true })
+    } catch (err) {
+      throw attachLoadFailure(err, sourceDir)
+    }
+  }
+
   async loadExtension(options: LoadRegistryExtensionOptions): Promise<LoadRegistryExtensionResult> {
     if (!this.gameSession) {
       return { record: null, usedCopyFallback: false }
@@ -119,9 +137,7 @@ export class ExtensionRegistry {
 
     let ext: Extension
     try {
-      ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
+      ext = await this.loadChromiumExtension(staged.stagedDir, options.sourceDir)
     } catch (firstErr) {
       // Retry without junctions/symlinks when Chromium fails to resolve linked resource dirs
       if (!this.gameSession || !staged.usedLinks || preferCopy) {
@@ -143,9 +159,7 @@ export class ExtensionRegistry {
       if (!this.gameSession) {
         return { record: null, usedCopyFallback: false }
       }
-      ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
+      ext = await this.loadChromiumExtension(staged.stagedDir, options.sourceDir)
       usedCopyFallback = true
     }
 
@@ -159,9 +173,7 @@ export class ExtensionRegistry {
       } catch {
         // Ignore removal error during one-time shim migration
       }
-      ext = await this.gameSession.extensions.loadExtension(staged.stagedDir, {
-        allowFileAccess: true,
-      })
+      ext = await this.loadChromiumExtension(staged.stagedDir, options.sourceDir)
       if (!this.gameSession) {
         return { record: null, usedCopyFallback }
       }
