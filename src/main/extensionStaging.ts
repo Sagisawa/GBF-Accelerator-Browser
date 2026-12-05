@@ -1,5 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  detectExtensionCapabilityGaps,
+  type ExtensionCapabilityGap,
+} from '@shared/extensionCapability'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 
@@ -62,6 +66,12 @@ export interface Mv3ManifestMetadata {
   permissions: string[]
   hostPermissions: string[]
   unsupportedPermissions: string[]
+  /**
+   * Declared permissions the host cannot honour at runtime (see
+   * `@shared/extensionCapability`). Distinct from `unsupportedPermissions`, which are
+   * stripped from the staged manifest; these stay declared and fail only when used.
+   */
+  capabilityGaps: ExtensionCapabilityGap[]
   serviceWorker: string | null
   serviceWorkerType: 'module' | 'classic'
   backgroundScripts: string[]
@@ -264,6 +274,7 @@ export function extractMv3ManifestMetadata(
   const unsupportedPermissions = Array.from(
     new Set(permissions.filter((p) => TRUE_UNSUPPORTED_PERMISSIONS.has(p))),
   )
+  const capabilityGaps = detectExtensionCapabilityGaps(permissions)
 
   const serviceWorker =
     manifestVersion === 3 ? normalizeExtensionRelPath(raw.background?.service_worker) : null
@@ -282,6 +293,7 @@ export function extractMv3ManifestMetadata(
     permissions,
     hostPermissions,
     unsupportedPermissions,
+    capabilityGaps,
     serviceWorker,
     serviceWorkerType: raw.background?.type === 'module' ? 'module' : 'classic',
     backgroundScripts,
@@ -1472,6 +1484,15 @@ function copyResourceDirectory(srcSub: string, dstSub: string): void {
   fs.cpSync(srcSub, dstSub, { recursive: true })
 }
 
+/**
+ * `.stage-meta.json` written by an older build has no `capabilityGaps`. Recompute it
+ * instead of restaging: the value is a pure function of the manifest we already cached.
+ */
+function withCapabilityGaps(meta: Mv3ManifestMetadata): Mv3ManifestMetadata {
+  if (Array.isArray(meta.capabilityGaps)) return meta
+  return { ...meta, capabilityGaps: detectExtensionCapabilityGaps(meta.permissions) }
+}
+
 function canReuseStagedExtension(
   stagedDir: string,
   plan: StagingPlan,
@@ -1517,7 +1538,7 @@ function canReuseStagedExtension(
       name: meta.name,
       version: meta.version,
       usedLinks: typeof meta.usedLinks === 'boolean' ? meta.usedLinks : plan.linkDirs.length > 0,
-      manifest: meta.manifest ?? plan.manifestMeta,
+      manifest: meta.manifest ? withCapabilityGaps(meta.manifest) : plan.manifestMeta,
     }
   } catch {
     return null

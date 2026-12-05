@@ -32,6 +32,7 @@ function installState(store: Store, status: Partial<Store['tarouStatus']>): void
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+    capabilityGaps: [],
     ...status,
   })
   store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
@@ -188,5 +189,42 @@ describe('TarouHostPanel.vue load-state messaging', () => {
 
     expect(wrapper.text()).toContain(zh('tarou.disabledTitle'))
     expect(wrapper.text()).not.toContain(zh('tarou.notDetectedTitle'))
+  })
+
+  it('warns about declared APIs the host cannot provide without blocking the mount', async () => {
+    const { wrapper, store } = mountPanel()
+    activeWrapper = wrapper
+    installState(store, {
+      loaded: true,
+      sourceDir: 'D:\\Chrome-Extension-Tarou',
+      sourceSource: 'saved-config',
+      version: '3.7.1',
+      capabilityGaps: [{ permission: 'webRequest', apis: ['chrome.webRequest'] }],
+    })
+    await wrapper.vm.$nextTick()
+
+    const text = wrapper.text()
+    expect(text).toContain(zh('extensionHost.capabilityGapTitle'))
+    expect(text).toContain(zh('extensionHost.capabilityGap.webRequest'))
+    // The prompt has to be actionable: name the fixed version range, not just the symptom
+    expect(text).toContain(zh('extensionHost.capabilityGapUpgrade.webRequest'))
+    expect(zh('extensionHost.capabilityGapUpgrade.webRequest')).toContain('4.0.x')
+    // A capability gap is a degradation notice, not a load failure
+    expect(text).toContain(zh('tarou.loadedBadge', { version: '3.7.1' }))
+    expect(text).not.toContain(zh('tarou.loadFailedTitle'))
+  })
+
+  it('keeps the capability warning hidden for extensions the host fully supports', async () => {
+    const { wrapper, store } = mountPanel()
+    activeWrapper = wrapper
+    installState(store, {
+      loaded: true,
+      sourceDir: 'D:\\Chrome-Extension-Tarou',
+      sourceSource: 'saved-config',
+      version: '4.0.9',
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).not.toContain(zh('extensionHost.capabilityGapTitle'))
   })
 })

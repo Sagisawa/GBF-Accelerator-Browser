@@ -408,6 +408,7 @@ export const zh = {
       sourceDirPrefix: '源目录：',
       warnMv2Deprecated: '该扩展为 Manifest V2（Chromium 已弃用，未来版本可能不再兼容）',
       warnUnsupportedPermissions: '部分桌面 Chrome 专属权限（如 bookmarks/history/downloads/cookies 等）在 Electron 中不支持，已在暂存时安全剥离',
+      warnCapabilityGaps: '该扩展声明了本宿主不提供的接口（如 chrome.webRequest），依赖它的功能将无法工作；请升级扩展版本（太郎需 4.0.x 及以上）',
       importedMsg: '已导入扩展「{name}」',
       reloadedMsg: '已重载扩展「{name}」',
       reloadedAllMsg: '已重载全部已启用扩展',
@@ -523,6 +524,21 @@ export const zh = {
     errLoadUnknown: '扩展加载失败（原因未知）',
     fixHintRepack: '请重新解压安装包，确认资源目录完整后点「重载」',
     missingListTitle: '同时缺失：',
+    capabilityGapTitle: '部分功能不可用',
+    capabilityGap: {
+      webRequest:
+        '该扩展声明了 chrome.webRequest（网络请求监听），本宿主不提供该接口，依赖它的功能（请求监听、结算数据抓取等）将无法工作。',
+    },
+    capabilityGapUpgrade: {
+      webRequest:
+        '请升级到不再声明该接口的新版本；太郎（Tarou）需 4.0.x 及以上（自 4.0.0 起已移除该依赖，建议直接用最新版），升级后掉落统计与结算提示即可恢复。',
+    },
+    capabilityGapNoticeTitle: '功能受限',
+    capabilityGapNotice: '{name} v{version} → {detail}',
+    capabilityGapNoticeLatest: '最新版本',
+    capabilityGapToast: {
+      webRequest: '4.0.x+',
+    },
   },
   tarou: {
     title: '太郎插件兼容宿主 (MV3)',

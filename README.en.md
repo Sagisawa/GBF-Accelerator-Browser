@@ -256,6 +256,11 @@ pnpm dev
 - **Local Userscripts (`.user.js`) & Custom Unpacked Extensions** (both off by default): Require explicit risk confirmation before activation, mount read-only MV3 extensions per profile under host scope/permission gating, never modify `gamePreload.ts`, and unload immediately when turned off.
 - **Click-to-paste Raid IDs** (on by default, toggleable): Triggers only on a hardware click into an empty input on `#quest/assist_entry_id`, validates an 8-char Raid ID, and uses Chromium's native `webContents.paste()`—zero DOM edits, zero synthetic input, and never clicks Join.
 
+### Q9: The extension mounts, but drop tracking / result notifications do nothing?
+- **Cause**: Those features rely on `chrome.webRequest` (network request monitoring). Electron does not provide that API, so the extension loads without an error and only the dependent feature fails silently at runtime.
+- **Detect**: If "Some features will not work" appears in Tarou → Directory or in the custom extension list, the mounted build depends on an API this host does not provide.
+- **Fix**: Update to a build that no longer relies on it (Tarou needs 4.0.x; 3.x drives drop tracking and result notifications entirely through `chrome.webRequest`). The check only looks at declared manifest permissions, so it applies to any extension, not just Tarou.
+
 ---
 
 ## Development, Testing & Verification Boundaries

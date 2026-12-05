@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-vue-next'
 import type { WindowDockSide } from '@shared/types'
+import { capabilityGapMessageKey, capabilityGapUpgradeKey } from '@shared/extensionCapability'
 import { describeExtensionLoadFailure } from '@shared/extensionLoadFailure'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -176,6 +177,27 @@ const rawErrorOpen = ref(false)
 
       <UiInsetPanel v-else-if="store.tarouStatus.error" tone="rose" class="text-[12px]">
         {{ store.tarouStatus.error }}
+      </UiInsetPanel>
+
+      <UiInsetPanel
+        v-if="store.tarouStatus.loaded && store.tarouStatus.capabilityGaps.length > 0"
+        tone="amber"
+        class="flex flex-col gap-1.5 text-[12px]"
+      >
+        <div class="flex items-start gap-2">
+          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+          <div class="flex flex-col gap-1 min-w-0">
+            <div class="font-semibold">{{ t('extensionHost.capabilityGapTitle') }}</div>
+            <div
+              v-for="gap in store.tarouStatus.capabilityGaps"
+              :key="gap.permission"
+              class="flex flex-col gap-0.5"
+            >
+              <div class="opacity-90 leading-relaxed">{{ t(capabilityGapMessageKey(gap)) }}</div>
+              <div class="font-medium leading-relaxed">{{ t(capabilityGapUpgradeKey(gap)) }}</div>
+            </div>
+          </div>
+        </div>
       </UiInsetPanel>
 
       <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">

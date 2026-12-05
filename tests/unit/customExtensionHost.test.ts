@@ -393,6 +393,7 @@ describe('CustomExtensionHost', () => {
         permissions: [],
         hostPermissions: [],
         unsupportedPermissions: [],
+        capabilityGaps: [],
         hasServiceWorker: true,
         hasContentScripts: false,
         actionPopupPath: null,
@@ -554,6 +555,45 @@ describe('CustomExtensionHost', () => {
     expect(loaded.size).toBe(0)
     expect(fs.existsSync(stagedDir)).toBe(false)
     expect(fs.existsSync(path.join(extDir, 'bg.js'))).toBe(true)
+  })
+
+  it('flags extensions that declare APIs the host cannot provide', async () => {
+    const userDataDir = makeTempDir('gbf-custom-ext-gap-userdata-')
+    const extDir = makeTempDir('gbf-custom-ext-gap-')
+    cleanupDirs.push(userDataDir, extDir)
+
+    writeUnpackedExt(
+      extDir,
+      {
+        manifest_version: 3,
+        name: 'Legacy Net Hook',
+        version: '1.0.0',
+        permissions: ['storage', 'webRequest'],
+        host_permissions: ['https://game.granbluefantasy.jp/*'],
+        background: { service_worker: 'bg.js', type: 'module' },
+      },
+      {
+        'bg.js': 'console.log("gap bg");',
+      },
+    )
+
+    const { session } = createFakeSession()
+    const bridge = await createStartedBridge(session)
+    const host = new CustomExtensionHost({ userDataDir, bridge })
+    cleanupHosts.push(host)
+    await host.init(session, 1)
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
+
+    const imported = await host.importDirectory(extDir, 1)
+    expect(imported.ok).toBe(true)
+    const item = imported.item!
+    expect(item.manifest.capabilityGaps).toEqual([
+      { permission: 'webRequest', apis: ['chrome.webRequest'] },
+    ])
+    expect(item.warnings).toContain('capabilityGaps')
+    // Declared-but-unimplemented permissions stay in the manifest; only truly
+    // unsupported ones are stripped during staging.
+    expect(item.manifest.permissions).toContain('webRequest')
   })
 
   it('quarantines corrupt config files and resets cleanly', async () => {

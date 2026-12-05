@@ -410,6 +410,7 @@ export const en: TranslationSchema = {
       sourceDirPrefix: 'Source: ',
       warnMv2Deprecated: 'Manifest V2 is deprecated by Chromium and may stop working in future Electron upgrades',
       warnUnsupportedPermissions: 'Some desktop Chrome-only permissions (e.g. bookmarks/history/downloads/cookies) are unsupported in Electron and were stripped during staging',
+      warnCapabilityGaps: 'This extension declares APIs the host does not provide (e.g. chrome.webRequest); features built on them will not work, so updating the extension is recommended (Tarou needs 4.0.x or newer)',
       importedMsg: 'Imported extension "{name}"',
       reloadedMsg: 'Reloaded extension "{name}"',
       reloadedAllMsg: 'Reloaded all enabled extensions',
@@ -525,6 +526,21 @@ export const en: TranslationSchema = {
     errLoadUnknown: 'Extension failed to load (unknown reason)',
     fixHintRepack: 'Re-extract the package, make sure resource folders are complete, then click Reload',
     missingListTitle: 'Also missing: ',
+    capabilityGapTitle: 'Some features will not work',
+    capabilityGap: {
+      webRequest:
+        'This extension declares chrome.webRequest (network request monitoring). The host does not provide that API, so anything built on it (request interception, result scraping) will not work.',
+    },
+    capabilityGapUpgrade: {
+      webRequest:
+        'Update to a build that no longer declares this API; for Tarou that means 4.0.x or newer (the dependency was removed in 4.0.0, latest recommended), which restores drop tracking and result notifications.',
+    },
+    capabilityGapNoticeTitle: 'Limited',
+    capabilityGapNotice: '{name} v{version} → {detail}',
+    capabilityGapNoticeLatest: 'the latest version',
+    capabilityGapToast: {
+      webRequest: '4.0.x+',
+    },
   },
   tarou: {
     title: 'Tarou Compatibility Host (MV3)',

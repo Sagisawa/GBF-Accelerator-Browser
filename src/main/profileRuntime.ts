@@ -19,6 +19,11 @@ import type { LocalCaBundle } from './certVerifier'
 import { DownloadManager } from './downloadManager'
 import type { EngineManager } from './engineManager'
 import { GENERIC_EXTENSION_COMPAT_PROFILE } from './extensionCompatProfile'
+import {
+  CapabilityNoticeTracker,
+  formatCapabilityNotice,
+  type CapabilityNoticeTarget,
+} from './extensionCapabilityNotice'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
 import { FloatingBallManager } from './floatingBallManager'
@@ -97,6 +102,7 @@ export class ProfileRuntime {
       data: { quarantinedPath: report.quarantinedPath, profileId: this.profileId },
     })
   }
+  private readonly capabilityNoticeTracker = new CapabilityNoticeTracker()
   private started = false
   private startupEngineWaitMs = 0
   private startupWindowsCreatedMs = 0
@@ -493,9 +499,29 @@ export class ProfileRuntime {
 
     this.tarouHost.setOnStatusChange((status) => {
       this.sendToShell(IPC_CHANNELS.TAROU_STATUS_CHANGED, status)
+      if (status.loaded) {
+        this.announceCapabilityGaps([
+          {
+            extensionId: status.extensionId,
+            extensionName: status.name,
+            version: status.version,
+            gaps: status.capabilityGaps,
+          },
+        ])
+      }
     })
     this.customExtensionHost.setOnStatusChange((status) => {
       this.sendToShell(IPC_CHANNELS.CUSTOM_EXTENSIONS_STATUS_CHANGED, status)
+      this.announceCapabilityGaps(
+        status.extensions
+          .filter((item) => item.loaded)
+          .map((item) => ({
+            extensionId: item.extensionId,
+            extensionName: item.manifest.name,
+            version: item.manifest.version,
+            gaps: item.manifest.capabilityGaps,
+          })),
+      )
     })
     this.userscriptHost.setOnStatusChange((status) => {
       this.sendToShell(IPC_CHANNELS.USERSCRIPTS_STATUS_CHANGED, status)
@@ -778,12 +804,32 @@ export class ProfileRuntime {
     }
   }
 
-  notifyToolbarToast(payload: { title: string; message: string }): void {
+  notifyToolbarToast(payload: { title: string; message: string }): boolean {
     if (this.topToastOverlay) {
-      this.topToastOverlay.show(payload, this.windowManager.getTopToastAnchorBounds())
-      return
+      return this.topToastOverlay.show(payload, this.windowManager.getTopToastAnchorBounds())
     }
     this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
+    return true
+  }
+
+  /**
+   * Peripheral only: announce a loaded extension whose declared APIs this host cannot honour.
+   * Never gates loading and never runs for extensions without gaps, so other extensions keep
+   * their current behaviour untouched. One toast per status change, de-duplicated by
+   * extension id + version inside the tracker.
+   */
+  private announceCapabilityGaps(targets: readonly CapabilityNoticeTarget[]): void {
+    const target = this.capabilityNoticeTracker.pick(targets)
+    if (!target) return
+    const notice = formatCapabilityNotice(
+      this.appSettingsManager.getSettings().language,
+      target,
+    )
+    if (!notice) return
+    // Mark only on delivery: a toast dropped before the overlay is laid out must be retried.
+    if (this.notifyToolbarToast(notice)) {
+      this.capabilityNoticeTracker.mark(target)
+    }
   }
 
   setTheme(theme: AppTheme): void {

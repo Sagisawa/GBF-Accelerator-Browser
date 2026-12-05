@@ -1,3 +1,4 @@
+import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
 
 export type EngineMode = 'attached' | 'spawned' | 'unavailable'
@@ -338,6 +339,11 @@ export interface TarouHostStatus {
   sidePanelUrl: string | null
   badgeText: string
   error: string | null
+  /**
+   * Declared permissions this host cannot honour. Populated on a successful load so the
+   * panel can warn about silently dead features instead of reporting a clean mount.
+   */
+  capabilityGaps: ExtensionCapabilityGap[]
   /**
    * Structured attribution of `error`, produced by the generic extension loader
    * on the failure path only. Optional so existing status literals stay valid,

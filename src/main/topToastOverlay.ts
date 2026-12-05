@@ -60,12 +60,13 @@ export class TopToastOverlay {
     this.parentWindow = parent
   }
 
-  show(toast: { title: string; message: string }, anchorBounds: Rectangle | null): void {
+  /** @returns true when the toast was actually rendered, so callers can retry a dropped notice. */
+  show(toast: { title: string; message: string }, anchorBounds: Rectangle | null): boolean {
     const stripBounds = resolveTopToastStripBounds(anchorBounds)
-    if (!stripBounds) return
+    if (!stripBounds) return false
 
     if (!this.host.isAlive()) {
-      if (!this.parentWindow || this.parentWindow.isDestroyed()) return
+      if (!this.parentWindow || this.parentWindow.isDestroyed()) return false
       this.host.init(this.parentWindow)
       if (typeof this.parentWindow.isAlwaysOnTop === 'function' && this.parentWindow.isAlwaysOnTop()) {
         this.host.syncAlwaysOnTop(true)
@@ -87,6 +88,7 @@ export class TopToastOverlay {
       this.hideTimer = null
       this.hideImmediate()
     }, this.durationMs)
+    return true
   }
 
   syncBounds(anchorBounds: Rectangle | null): void {

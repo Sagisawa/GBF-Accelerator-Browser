@@ -185,6 +185,7 @@ function formatPermissionsSummary(ext: CustomExtensionItem): string {
 function formatWarning(code: CustomExtensionWarningCode): string {
   if (code === 'mv2Deprecated') return t('settings.customExtensions.warnMv2Deprecated')
   if (code === 'unsupportedPermissions') return t('settings.customExtensions.warnUnsupportedPermissions')
+  if (code === 'capabilityGaps') return t('settings.customExtensions.warnCapabilityGaps')
   return code
 }
 </script>

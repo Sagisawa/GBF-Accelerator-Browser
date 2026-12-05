@@ -410,6 +410,7 @@ export const ja: TranslationSchema = {
       sourceDirPrefix: '参照元：',
       warnMv2Deprecated: 'Manifest V2 は Chromium で非推奨となっており、将来の Electron 更新で動作しなくなる可能性があります',
       warnUnsupportedPermissions: '一部の Chrome デスクトップ専用権限（bookmarks/history/downloads/cookies 等）は Electron 非対応のためステージング時に安全に除外されました',
+      warnCapabilityGaps: 'この拡張は本ホストが提供しない API（chrome.webRequest 等）を宣言しています。依存する機能は動作しないため、拡張の更新を推奨します（Tarou は 4.0.x 以降が必要）',
       importedMsg: '拡張機能「{name}」を追加しました',
       reloadedMsg: '拡張機能「{name}」を再読み込みしました',
       reloadedAllMsg: '有効な拡張機能をすべて再読み込みしました',
@@ -525,6 +526,21 @@ export const ja: TranslationSchema = {
     errLoadUnknown: '拡張の読み込みに失敗しました（原因不明）',
     fixHintRepack: 'パッケージを再展開し、リソースが揃っていることを確認してから「再読み込み」を押してください',
     missingListTitle: '同時に不足：',
+    capabilityGapTitle: '一部の機能は利用できません',
+    capabilityGap: {
+      webRequest:
+        'この拡張は chrome.webRequest（ネットワークリクエスト監視）を宣言していますが、本ホストはこの API を提供しないため、依存する機能（リクエスト監視・リザルト取得など）は動作しません。',
+    },
+    capabilityGapUpgrade: {
+      webRequest:
+        'この API を宣言しない新しいバージョンへ更新してください。Tarou の場合は 4.0.x 以降（4.0.0 で依存を削除済み・最新版推奨）で、ドロップ集計とリザルト通知が復旧します。',
+    },
+    capabilityGapNoticeTitle: '機能制限',
+    capabilityGapNotice: '{name} v{version} → {detail}',
+    capabilityGapNoticeLatest: '最新版',
+    capabilityGapToast: {
+      webRequest: '4.0.x 以降',
+    },
   },
   tarou: {
     title: 'Tarou 互換ホスト (MV3)',

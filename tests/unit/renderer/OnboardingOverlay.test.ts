@@ -43,6 +43,7 @@ describe('OnboardingOverlay.vue Tarou status copy', () => {
       sidePanelUrl: null,
       badgeText: '',
       error: null,
+      capabilityGaps: [],
       ...status,
     })
     const wrapper = mount(OnboardingOverlay, { global: { plugins: [pinia] } })

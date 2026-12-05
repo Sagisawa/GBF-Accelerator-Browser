@@ -33,6 +33,7 @@ function installLoadedTarouState(store: ReturnType<typeof useShellStore>): void 
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+    capabilityGaps: [],
   })
   store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
   store.layout = reactive({

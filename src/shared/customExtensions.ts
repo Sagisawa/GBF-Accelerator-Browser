@@ -1,3 +1,5 @@
+import type { ExtensionCapabilityGap } from './extensionCapability'
+
 export interface CustomExtensionManifestSummary {
   manifestVersion: 2 | 3
   name: string
@@ -6,6 +8,7 @@ export interface CustomExtensionManifestSummary {
   permissions: string[]
   hostPermissions: string[]
   unsupportedPermissions: string[]
+  capabilityGaps: ExtensionCapabilityGap[]
   hasServiceWorker: boolean
   hasContentScripts: boolean
   actionPopupPath: string | null
@@ -14,7 +17,10 @@ export interface CustomExtensionManifestSummary {
   devtoolsPage: string | null
 }
 
-export type CustomExtensionWarningCode = 'mv2Deprecated' | 'unsupportedPermissions'
+export type CustomExtensionWarningCode =
+  | 'mv2Deprecated'
+  | 'unsupportedPermissions'
+  | 'capabilityGaps'
 
 export type CustomExtensionViewTarget = 'popup' | 'sidePanel' | 'options'
 

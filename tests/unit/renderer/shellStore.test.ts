@@ -62,6 +62,7 @@ function makeTarouStatus(overrides: Partial<TarouHostStatus> = {}): TarouHostSta
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+    capabilityGaps: [],
     ...overrides,
   }
 }

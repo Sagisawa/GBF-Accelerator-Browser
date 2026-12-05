@@ -36,6 +36,7 @@ describe('TopToolbar.vue', () => {
       sidePanelUrl: null,
       badgeText: '',
       error: null,
+      capabilityGaps: [],
     })
     store.appSettings = reactive({
       ...DEFAULT_APP_SETTINGS,
@@ -255,6 +256,7 @@ describe('TopToolbar.vue', () => {
             permissions: ['storage'],
             hostPermissions: [],
             unsupportedPermissions: [],
+            capabilityGaps: [],
             hasServiceWorker: true,
             hasContentScripts: false,
             actionPopupPath: 'popup.html',

@@ -307,6 +307,7 @@ export const useShellStore = defineStore('shell', () => {
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+    capabilityGaps: [],
   })
 
   const appMeta = ref<AppMeta>({

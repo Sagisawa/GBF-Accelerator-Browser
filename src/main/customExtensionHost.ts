@@ -11,6 +11,7 @@ import type {
   CustomExtensionWarningCode,
   ImportCustomExtensionResult,
 } from '@shared/customExtensions'
+import { cloneCapabilityGaps } from '@shared/extensionCapability'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
 import {
@@ -72,6 +73,7 @@ function buildEmptyManifestSummary(sourceDir: string): CustomExtensionManifestSu
     permissions: [],
     hostPermissions: [],
     unsupportedPermissions: [],
+    capabilityGaps: [],
     hasServiceWorker: false,
     hasContentScripts: false,
     actionPopupPath: null,
@@ -90,6 +92,7 @@ function summarizeManifest(meta: Mv3ManifestMetadata): CustomExtensionManifestSu
     permissions: [...meta.permissions],
     hostPermissions: [...meta.hostPermissions],
     unsupportedPermissions: [...meta.unsupportedPermissions],
+    capabilityGaps: cloneCapabilityGaps(meta.capabilityGaps),
     hasServiceWorker: Boolean(
       meta.serviceWorker || meta.backgroundScripts.length > 0 || meta.backgroundPage,
     ),
@@ -108,6 +111,9 @@ function computeWarnings(summary: CustomExtensionManifestSummary): CustomExtensi
   }
   if (summary.unsupportedPermissions.length > 0) {
     out.push('unsupportedPermissions')
+  }
+  if (summary.capabilityGaps.length > 0) {
+    out.push('capabilityGaps')
   }
   return out
 }
@@ -148,6 +154,7 @@ function cloneExtensionItem(item: CustomExtensionItem): CustomExtensionItem {
       permissions: [...item.manifest.permissions],
       hostPermissions: [...item.manifest.hostPermissions],
       unsupportedPermissions: [...item.manifest.unsupportedPermissions],
+      capabilityGaps: cloneCapabilityGaps(item.manifest.capabilityGaps),
     },
     warnings: [...item.warnings],
   }

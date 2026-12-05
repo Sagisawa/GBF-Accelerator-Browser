@@ -8,6 +8,7 @@ import {
   type CorruptJsonFileReport,
 } from './atomicFile'
 import { type Session } from 'electron'
+import { cloneCapabilityGaps } from '@shared/extensionCapability'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, TarouHostStatus } from '@shared/types'
 import { resolveExtensionCompatProfile } from './extensionCompatProfile'
@@ -256,6 +257,7 @@ export class TarouExtensionHost {
     sidePanelUrl: null,
     badgeText: '',
     error: null,
+    capabilityGaps: [],
   }
   private onStatusChange?: (status: TarouHostStatus) => void
   private reloadChain: Promise<TarouHostStatus> = Promise.resolve({ ...this.status })
@@ -420,6 +422,7 @@ export class TarouExtensionHost {
       sidePanelUrl: null,
       badgeText: '',
       error: null,
+      capabilityGaps: [],
     }
     this.onStatusChange?.(this.getStatus())
     void initialGameTabId
@@ -496,6 +499,7 @@ export class TarouExtensionHost {
         sidePanelUrl: null,
         badgeText: '',
         error: null,
+        capabilityGaps: [],
       }
       this.onStatusChange?.(this.getStatus())
       return this.getStatus()
@@ -514,6 +518,7 @@ export class TarouExtensionHost {
         sidePanelUrl: null,
         badgeText: '',
         error: this.t('tarou.errAutoDetectFailed'),
+        capabilityGaps: [],
       }
       this.onStatusChange?.(this.getStatus())
       return this.getStatus()
@@ -562,6 +567,7 @@ export class TarouExtensionHost {
         sidePanelUrl: record.sidePanelUrl,
         badgeText: '',
         error: null,
+        capabilityGaps: cloneCapabilityGaps(record.manifest.capabilityGaps),
       }
 
       if (Array.isArray(this.config.contextMenus) && this.config.contextMenus.length > 0) {
@@ -617,6 +623,7 @@ export class TarouExtensionHost {
         badgeText: '',
         error: message,
         loadFailure: failure,
+        capabilityGaps: [],
       }
     }
 

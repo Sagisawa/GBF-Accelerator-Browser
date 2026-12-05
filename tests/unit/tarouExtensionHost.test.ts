@@ -94,6 +94,49 @@ describe('Tarou extension staging & non-destructive junction cleanup', () => {
       version: '4.0.6',
       error: null,
     })
+    expect(validateMv3ExtensionDir(validDir).manifest?.capabilityGaps).toEqual([])
+  })
+
+  it('reports declared permissions the host cannot honour and keeps them across staging reuse', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-gap-'))
+    tempDirs.push(tmp)
+
+    const srcDir = makeSyntheticTarouSource(tmp)
+    const manifestPath = path.join(srcDir, 'manifest.json')
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      permissions: string[]
+    }
+    manifest.permissions = [...manifest.permissions, 'webRequest']
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest))
+
+    const stagedDir = path.join(tmp, 'staged')
+    const stageOptions = {
+      sourceDir: srcDir,
+      stagedDir,
+      bridgePort: 19998,
+      bridgeToken: 'tok-gap',
+      initialGameTabId: 7,
+    }
+
+    const first = stageMv3Extension(stageOptions)
+    expect(first.manifest.capabilityGaps).toEqual([
+      { permission: 'webRequest', apis: ['chrome.webRequest'] },
+    ])
+
+    // A `.stage-meta.json` written before capability gaps existed must be backfilled
+    // instead of forcing a full restage.
+    const metaPath = path.join(stagedDir, '.stage-meta.json')
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
+      manifest: { capabilityGaps?: unknown }
+    }
+    delete meta.manifest.capabilityGaps
+    fs.writeFileSync(metaPath, JSON.stringify(meta))
+
+    const second = stageMv3Extension(stageOptions)
+    expect(second.reused).toBe(true)
+    expect(second.manifest.capabilityGaps).toEqual([
+      { permission: 'webRequest', apis: ['chrome.webRequest'] },
+    ])
   })
 
   it('stages sanitized manifest + shim HTML and never deletes source assets on re-staging', () => {
