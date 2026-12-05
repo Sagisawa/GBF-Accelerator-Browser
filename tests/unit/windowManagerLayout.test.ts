@@ -3219,12 +3219,19 @@ describe('WindowManager persisted startup width restoration', () => {
     panelWc.emit('did-finish-load')
     expect(panelWc.send).toHaveBeenCalledWith('experimental:focusSection', 'immersive')
 
-    // Inline mode dispatches immediately to inline panel WebContents (win32) or main shell WebContents (darwin)
+    // Inline mode dispatches immediately to the inline panel WebContents (win32, where the
+    // inline panel exists) or to the shell WebContents (darwin, where inline mode has no
+    // panel of its own). The shell is hosted in its own WebContentsView, so asserting on
+    // mainWindow.webContents would read a WebContents that never receives these messages.
     wm.setToolPanelAttachmentMode('inline')
+    const shellWc = wm.getShellWebContents() as unknown as {
+      sentMessages: Array<{ channel: string; payload: unknown }>
+    }
     mainWc.sentMessages.length = 0
+    shellWc.sentMessages.length = 0
     wm.openImmersiveSettings()
     expect(wm.getLayoutState().activeTab).toBe('experimental')
-    const inlineTargetWc = (wm.getInlineToolPanelWebContents() ?? mainWc) as unknown as {
+    const inlineTargetWc = (wm.getInlineToolPanelWebContents() ?? wm.getShellWebContents()) as unknown as {
       sentMessages: Array<{ channel: string; payload: unknown }>
     }
     expect(inlineTargetWc.sentMessages).toContainEqual({
