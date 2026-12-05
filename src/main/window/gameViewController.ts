@@ -301,6 +301,11 @@ export class GameViewController {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
+    // Every navigation on every platform lands here. Nothing requested and nothing applied
+    // means there is nothing this call could do: the only way it turns something OFF is when
+    // an override was applied, so returning early can never strand one. Keep that invariant
+    // if the controller ever grows a half-applied state.
+    if (!this.greeTouchEmulationRequested && !this.mobileTouchEmulationCtrl.isApplied()) return
     const wc = this.getAliveGameWebContents()
     const url = targetUrl ?? wc?.getURL() ?? this.currentUrl
     const shouldEnable = this.greeTouchEmulationRequested && isGreeTouchEmulationTargetUrl(url)

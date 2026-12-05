@@ -302,6 +302,11 @@ export class CompanionWindowManager {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
+    // Same short-circuit as the main view: nothing requested and nothing applied means this
+    // call has nothing to do, and the only way it disables anything is when it was applied.
+    if (!this.resolveGreeTouchEmulationRequested() && !entry.mobileTouchEmulationCtrl.isApplied()) {
+      return
+    }
     const wc = entry.gameView.webContents
     if (wc.isDestroyed()) return
     const url = targetUrl ?? entry.currentUrl
