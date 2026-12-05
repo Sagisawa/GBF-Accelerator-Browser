@@ -340,14 +340,20 @@ describe('AppSettingsManager', () => {
     expect(mgr.getSettings().trackpadSwipeEnabled).toBe(platformDefault)
     expect(mgr.getSettings().trackpadSwipeBackDirection).toBe('left')
 
-    // Flip away from the platform default: on Windows the default is already false, and a
-    // no-op setter correctly skips the write and the notification.
+    // Flip away from the platform default. The feature is macOS-only, so off-platform the
+    // setter must pin the value to false instead of persisting an enable it cannot honour
+    // (which also makes it a no-op: unchanged value, no write, no notification).
+    const isMac = process.platform === 'darwin'
     const flippedEnabled = !platformDefault
     const updated = mgr.setTrackpadSwipeEnabled(flippedEnabled)
-    expect(updated.trackpadSwipeEnabled).toBe(flippedEnabled)
-    expect(onSettingsChanged).toHaveBeenCalledWith(
-      expect.objectContaining({ trackpadSwipeEnabled: flippedEnabled }),
-    )
+    expect(updated.trackpadSwipeEnabled).toBe(isMac ? flippedEnabled : false)
+    if (isMac) {
+      expect(onSettingsChanged).toHaveBeenCalledWith(
+        expect.objectContaining({ trackpadSwipeEnabled: flippedEnabled }),
+      )
+    } else {
+      expect(onSettingsChanged).not.toHaveBeenCalled()
+    }
 
     const flipped = mgr.setTrackpadSwipeBackDirection('right')
     expect(flipped.trackpadSwipeBackDirection).toBe('right')
@@ -357,10 +363,41 @@ describe('AppSettingsManager', () => {
       new AppSettingsManager({ userDataDir: dir }).getSettings(),
     ).toEqual(
       expect.objectContaining({
-        trackpadSwipeEnabled: flippedEnabled,
+        trackpadSwipeEnabled: isMac ? flippedEnabled : false,
         trackpadSwipeBackDirection: 'right',
       }),
     )
+  })
+
+  it('pins trackpadSwipeEnabled to false off-platform, including an imported profile', () => {
+    const dir = makeTempDir()
+    const isMac = process.platform === 'darwin'
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+
+    // A profile exported from a Mac carries `trackpadSwipeEnabled: true`; macOS honours it,
+    // every other platform must refuse to store an enable no monitor can ever serve.
+    const imported = mgr.applyImportedSettings({ trackpadSwipeEnabled: true })
+    expect(imported.trackpadSwipeEnabled).toBe(isMac)
+
+    // The pinning has to survive a reload, not just the in-memory write.
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().trackpadSwipeEnabled,
+    ).toBe(isMac)
+  })
+
+  it('restores the platform trackpad default when settings are reset', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+
+    // Turn it off first, so the reset has something to restore on macOS.
+    mgr.setTrackpadSwipeEnabled(false)
+    const reset = mgr.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.trackpadSwipeEnabled).toBe(defaultTrackpadSwipeEnabled())
+
+    // The restored value must be what a fresh install would get, and must be persisted.
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().trackpadSwipeEnabled,
+    ).toBe(defaultTrackpadSwipeEnabled())
   })
 
   it('treats an unknown trackpad direction as left', () => {

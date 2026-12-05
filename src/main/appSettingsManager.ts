@@ -79,6 +79,18 @@ export function defaultTrackpadSwipeEnabled(): boolean {
   return process.platform === 'darwin'
 }
 
+/**
+ * macOS-only feature: the native scroll-swipe monitor is never registered on other
+ * platforms and the settings card is not rendered there, so a profile imported from a
+ * Mac must not be able to leave `trackpadSwipeEnabled: true` behind elsewhere — it would
+ * surface in diagnostics as "enabled" while no monitor exists, and the UI offers no way
+ * to turn it off.
+ */
+export function sanitizeTrackpadSwipeEnabled(raw: unknown): boolean {
+  if (process.platform !== 'darwin') return false
+  return typeof raw === 'boolean' ? raw : defaultTrackpadSwipeEnabled()
+}
+
 export function sanitizeTrackpadSwipeBackDirection(raw: unknown): TrackpadSwipeBackDirection {
   return raw === 'right' ? 'right' : 'left'
 }
@@ -184,10 +196,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.raidIdAutoPasteEnabled === 'boolean'
         ? obj.raidIdAutoPasteEnabled
         : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
-    trackpadSwipeEnabled:
-      typeof obj.trackpadSwipeEnabled === 'boolean'
-        ? obj.trackpadSwipeEnabled
-        : defaultTrackpadSwipeEnabled(),
+    trackpadSwipeEnabled: sanitizeTrackpadSwipeEnabled(obj.trackpadSwipeEnabled),
     trackpadSwipeBackDirection: sanitizeTrackpadSwipeBackDirection(
       obj.trackpadSwipeBackDirection,
     ),
@@ -535,7 +544,9 @@ export class AppSettingsManager {
   }
 
   setTrackpadSwipeEnabled(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
+    // Off-platform the value is pinned to false: no monitor is ever registered there,
+    // so an enable would be a stored lie the settings UI cannot even show.
+    const next = sanitizeTrackpadSwipeEnabled(Boolean(enabled))
     if (this.settings.trackpadSwipeEnabled === next) {
       return this.getSettings()
     }
@@ -735,10 +746,11 @@ export class AppSettingsManager {
         typeof input.raidIdAutoPasteEnabled === 'boolean'
           ? input.raidIdAutoPasteEnabled
           : this.settings.raidIdAutoPasteEnabled,
-      trackpadSwipeEnabled:
+      trackpadSwipeEnabled: sanitizeTrackpadSwipeEnabled(
         typeof input.trackpadSwipeEnabled === 'boolean'
           ? input.trackpadSwipeEnabled
           : this.settings.trackpadSwipeEnabled,
+      ),
       trackpadSwipeBackDirection:
         input.trackpadSwipeBackDirection !== undefined
           ? sanitizeTrackpadSwipeBackDirection(input.trackpadSwipeBackDirection)
@@ -785,6 +797,10 @@ export class AppSettingsManager {
     this.settings = {
       ...DEFAULT_APP_SETTINGS,
       onboardingCompleted,
+      // "Restore defaults" must land on the same value a fresh install would get;
+      // DEFAULT_APP_SETTINGS is the cross-platform baseline (false) and would otherwise
+      // silently disable the macOS gesture.
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,

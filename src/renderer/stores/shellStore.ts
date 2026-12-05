@@ -311,13 +311,15 @@ export const useShellStore = defineStore('shell', () => {
     capabilityGaps: [],
   })
 
+  const initialPlatform = resolveInitialPlatform() ?? 'win32'
+
   const appMeta = ref<AppMeta>({
     name: APP_FULL_NAME,
     shortName: APP_SHORT_NAME,
     version: '1.0.2',
     repoSlug: APP_REPO_SLUG,
     repoUrl: APP_REPO_URL,
-    platform: resolveInitialPlatform() ?? 'win32',
+    platform: initialPlatform,
   })
 
   const appSettings = ref<AppSettings>({
@@ -325,6 +327,9 @@ export const useShellStore = defineStore('shell', () => {
     theme: getStoredTheme(),
     language: getStoredLanguage(),
     bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+    // Mirrors the main process platform default, so the macOS settings card does not
+    // flash an "off" toggle in the window before the real settings arrive over IPC.
+    trackpadSwipeEnabled: initialPlatform === 'darwin',
   })
   const appSettingsLoaded = ref(false)
 
