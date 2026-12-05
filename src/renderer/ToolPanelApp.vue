@@ -187,6 +187,6 @@ onBeforeUnmount(() => {
       <DownloadPill mode="panel" />
     </div>
 
-    <ToolPanelWorkspace class="flex-1 min-h-0" />
+    <ToolPanelWorkspace class="flex-1 min-h-0" :inline-host="isInlineHost" />
   </div>
 </template>

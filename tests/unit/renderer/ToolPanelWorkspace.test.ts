@@ -143,4 +143,190 @@ describe('ToolPanelWorkspace.vue', () => {
       })
     }
   })
+
+  it('supports dragging the main window from inline header blank space across handle, hover, and shortcut modes', async () => {
+    const startWindowDrag = vi.fn()
+    const moveWindowDrag = vi.fn()
+    const endWindowDrag = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setEngineLogStreamActive: vi.fn(),
+        startWindowDrag,
+        moveWindowDrag,
+        endWindowDrag,
+      },
+    })
+
+    const createPointer = (
+      type: string,
+      opts: Partial<PointerEventInit> & { pointerType?: string } = {},
+    ) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        pointerType: 'mouse',
+        ...opts,
+      })
+
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      installLoadedTarouState(store)
+      store.appSettings.immersiveDragAreaHeightPx = 12
+      store.layout.immersiveMode = true
+      store.layout.immersiveToolbarRevealed = false
+      store.layout.isMaximized = false
+
+      const wrapper = mount(ToolPanelWorkspace, {
+        props: { inlineHost: true },
+        global: { plugins: [pinia] },
+      })
+      activeWrapper = wrapper
+
+      const header = wrapper.get('[data-testid="tool-panel-header"]')
+      for (const trigger of ['handle', 'hover', 'shortcut'] as const) {
+        store.appSettings.immersiveToolbarTrigger = trigger
+        await wrapper.vm.$nextTick()
+
+        expect(header.classes()).toContain('cursor-grab')
+        header.element.dispatchEvent(createPointer('pointerdown'))
+        await wrapper.vm.$nextTick()
+        expect(startWindowDrag).toHaveBeenCalledTimes(1)
+        expect(header.classes()).toContain('cursor-grabbing')
+
+        header.element.dispatchEvent(createPointer('pointermove'))
+        expect(moveWindowDrag).toHaveBeenCalledTimes(1)
+
+        header.element.dispatchEvent(createPointer('pointerup', { buttons: 0 }))
+        await wrapper.vm.$nextTick()
+        expect(endWindowDrag).toHaveBeenCalledTimes(1)
+        expect(header.classes()).toContain('cursor-grab')
+
+        vi.clearAllMocks()
+      }
+
+      // Clicking interactive header controls (tabs, Tarou actions, theme toggle) never starts window drag
+      const tabNav = wrapper.get('nav')
+      tabNav.element.dispatchEvent(createPointer('pointerdown'))
+      wrapper.get(`button[title="${translate('zh', 'tabs.tarouSoundOn')}"]`).element.dispatchEvent(createPointer('pointerdown'))
+      wrapper.get('div[data-no-window-drag] button:last-child').element.dispatchEvent(createPointer('pointerdown'))
+      expect(startWindowDrag).not.toHaveBeenCalled()
+
+      // Ends cleanly on pointercancel, lostpointercapture, window blur, and unmount
+      header.element.dispatchEvent(createPointer('pointerdown'))
+      header.element.dispatchEvent(createPointer('pointercancel'))
+      expect(endWindowDrag).toHaveBeenCalledTimes(1)
+
+      header.element.dispatchEvent(createPointer('pointerdown'))
+      header.element.dispatchEvent(createPointer('lostpointercapture'))
+      expect(endWindowDrag).toHaveBeenCalledTimes(2)
+
+      header.element.dispatchEvent(createPointer('pointerdown'))
+      window.dispatchEvent(new Event('blur'))
+      expect(endWindowDrag).toHaveBeenCalledTimes(3)
+
+      header.element.dispatchEvent(createPointer('pointerdown'))
+      wrapper.unmount()
+      activeWrapper = null
+      expect(endWindowDrag).toHaveBeenCalledTimes(4)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
+
+  it('disables header blank-space drag when detached, drag area is off, maximized, non-immersive, or toolbar is revealed', async () => {
+    const startWindowDrag = vi.fn()
+    const endWindowDrag = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setEngineLogStreamActive: vi.fn(),
+        startWindowDrag,
+        moveWindowDrag: vi.fn(),
+        endWindowDrag,
+      },
+    })
+
+    const fireDown = (el: Element) => {
+      el.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          pointerType: 'mouse',
+        }),
+      )
+    }
+
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      installLoadedTarouState(store)
+      store.layout.immersiveMode = true
+      store.layout.immersiveToolbarRevealed = false
+      store.layout.isMaximized = false
+      store.appSettings.immersiveDragAreaHeightPx = 12
+
+      // Detached host (inlineHost: false) does not drag main window
+      const detachedWrapper = mount(ToolPanelWorkspace, {
+        props: { inlineHost: false },
+        global: { plugins: [pinia] },
+      })
+      fireDown(detachedWrapper.get('[data-testid="tool-panel-header"]').element)
+      expect(startWindowDrag).not.toHaveBeenCalled()
+      detachedWrapper.unmount()
+
+      const inlineWrapper = mount(ToolPanelWorkspace, {
+        props: { inlineHost: true },
+        global: { plugins: [pinia] },
+      })
+      activeWrapper = inlineWrapper
+      const header = inlineWrapper.get('[data-testid="tool-panel-header"]')
+
+      store.appSettings.immersiveDragAreaHeightPx = 0
+      await inlineWrapper.vm.$nextTick()
+      fireDown(header.element)
+      expect(startWindowDrag).not.toHaveBeenCalled()
+
+      store.appSettings.immersiveDragAreaHeightPx = 12
+      store.layout.isMaximized = true
+      await inlineWrapper.vm.$nextTick()
+      fireDown(header.element)
+      expect(startWindowDrag).not.toHaveBeenCalled()
+
+      store.layout.isMaximized = false
+      store.layout.immersiveToolbarRevealed = true
+      await inlineWrapper.vm.$nextTick()
+      fireDown(header.element)
+      expect(startWindowDrag).not.toHaveBeenCalled()
+
+      store.layout.immersiveToolbarRevealed = false
+      store.layout.immersiveMode = false
+      await inlineWrapper.vm.$nextTick()
+      fireDown(header.element)
+      expect(startWindowDrag).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

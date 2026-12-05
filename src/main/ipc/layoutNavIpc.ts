@@ -4,6 +4,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
+  DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   DEFAULT_PROFILE_NAME,
   isMobileGameEntry,
   type ActiveRightTab,
@@ -130,6 +131,33 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
     runtime.windowManager.closeMainWindow()
+  })
+
+  const isMainWindowShellSender = (
+    runtime: NonNullable<ReturnType<IpcContext['resolveShellRuntime']>>,
+    sender: Electron.WebContents,
+  ): boolean =>
+    sender === runtime.windowManager.getShellWebContents() ||
+    sender === runtime.windowManager.getInlineToolPanelWebContents()
+
+  ipcMain.on(IPC_CHANNELS.WINDOW_DRAG_START, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || !isMainWindowShellSender(runtime, event.sender)) return
+    const dragAreaHeight =
+      ctx.appSettingsManager?.getSettings?.().immersiveDragAreaHeightPx ??
+      DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX
+    if (dragAreaHeight <= 0) return
+    runtime.windowManager.beginMainWindowDrag?.()
+  })
+  ipcMain.on(IPC_CHANNELS.WINDOW_DRAG_MOVE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || !isMainWindowShellSender(runtime, event.sender)) return
+    runtime.windowManager.updateMainWindowDrag?.()
+  })
+  ipcMain.on(IPC_CHANNELS.WINDOW_DRAG_END, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || !isMainWindowShellSender(runtime, event.sender)) return
+    runtime.windowManager.endMainWindowDrag?.()
   })
 
   ipcMain.on(IPC_CHANNELS.GAME_METRICS_CHANGED, (event, rawMetrics: unknown) => {

@@ -59,7 +59,7 @@ import {
   computeGameViewportLayout,
   LOGIN_FALLBACK_CENTER_WIDTH,
 } from './gameViewport'
-import { MacViewClipper } from './macClipHelper'
+import { MacViewClipper, registerMacMouseDragListener } from './macClipHelper'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createTarouSidePanelView } from './tarouSidePanelView'
 import {
@@ -88,6 +88,7 @@ const IMMERSIVE_HOVER_HOTZONE_MAX_WIDTH = 320
 const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
 const IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX = 8
 const IMMERSIVE_HOVER_TOP_INNER_PX = 4
+const MAIN_WINDOW_DRAG_THRESHOLD_PX = 4
 
 function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
@@ -229,6 +230,13 @@ export class WindowManager {
   private immersiveHoverDelayMs = DEFAULT_IMMERSIVE_HOVER_DELAY_MS
   private immersiveHoverArea: ImmersiveHoverArea = 'center'
   private immersiveHandleDragging = false
+  private activeMainWindowDrag: {
+    startCursor: { x: number; y: number }
+    startBounds: Rectangle
+    canMove: boolean
+    moved: boolean
+  } | null = null
+  private unregisterMacWindowDragListener: (() => void) | null = null
   private isToolbarMenuOpen = false
   private shellHoverActive = false
   private inlineToolPanelHoverActive = false
@@ -1175,6 +1183,7 @@ export class WindowManager {
     if (next) {
       const wasRevealed = this.immersiveToolbarRevealed
       this.immersiveToolbarRevealed = false
+      this.endMainWindowDrag()
       this.onGestureCancel?.()
       if (this.toolPanelAttachment !== 'inline') {
         this.toolPanelDelegate?.hide()
@@ -1297,6 +1306,7 @@ export class WindowManager {
   }
 
   hideForBossKey(muteOnHide = true): void {
+    this.endMainWindowDrag()
     this.wasVisibleBeforeBossKey = Boolean(
       this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible(),
     )
@@ -1425,7 +1435,11 @@ export class WindowManager {
       const bounds = win.getContentBounds()
 
       if (this.immersiveToolbarRevealed) {
-        if (this.isDragging || this.boundsCtrl.isUserResizingOrMoving()) {
+        if (
+          this.isDragging ||
+          this.activeMainWindowDrag !== null ||
+          this.boundsCtrl.isUserResizingOrMoving()
+        ) {
           this.immersiveToolbarLeaveAt = null
           return
         }
@@ -1456,13 +1470,14 @@ export class WindowManager {
       if (
         this.isDragging ||
         this.immersiveHandleDragging ||
+        this.activeMainWindowDrag !== null ||
         this.boundsCtrl.isUserResizingOrMoving()
       ) {
         this.immersiveHoverEnterAt = null
         return
       }
 
-      const hoverBounds = this.getImmersiveTopZoneBounds(bounds)
+      const hoverBounds = bounds
       let inHotzoneX: boolean
       if (this.immersiveHoverArea === 'full') {
         inHotzoneX = pt.x >= hoverBounds.x && pt.x <= hoverBounds.x + hoverBounds.width
@@ -1510,6 +1525,7 @@ export class WindowManager {
 
   dispose(): void {
     this.isDisposed = true
+    this.endMainWindowDrag()
     this.clearPendingLifecycleTasks()
     this.unmountInlineTarouSidePanel(false)
     this.unmountInlineToolPanelView()
@@ -2025,6 +2041,7 @@ export class WindowManager {
       this.syncInlineTarouSidePanel()
       this.updateViewBounds()
     } else {
+      this.endMainWindowDrag()
       this.unmountInlineTarouSidePanel(true)
       this.unmountInlineToolPanelView()
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -2252,9 +2269,104 @@ export class WindowManager {
     this.mainWindow.close()
   }
 
+  beginMainWindowDrag(): void {
+    if (
+      this.isDisposed ||
+      this.isClosing ||
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      typeof screen.getCursorScreenPoint !== 'function'
+    ) {
+      return
+    }
+    if (
+      !this.immersiveMode ||
+      this.immersiveToolbarRevealed ||
+      this.onboardingActive ||
+      this.toolPanelAttachment !== 'inline' ||
+      this.rightCollapsed
+    ) {
+      return
+    }
+
+    this.endMainWindowDrag()
+    const startCursor = screen.getCursorScreenPoint()
+    const startBounds = this.mainWindow.getBounds()
+    const isMaximized =
+      typeof this.mainWindow.isMaximized === 'function' ? this.mainWindow.isMaximized() : false
+    const isFullScreen =
+      typeof this.mainWindow.isFullScreen === 'function' ? this.mainWindow.isFullScreen() : false
+
+    this.activeMainWindowDrag = {
+      startCursor: { x: startCursor.x, y: startCursor.y },
+      startBounds: { ...startBounds },
+      canMove: !isMaximized && !isFullScreen,
+      moved: false,
+    }
+    this.immersiveHoverEnterAt = null
+
+    if (process.platform === 'darwin') {
+      this.unregisterMacWindowDragListener = registerMacMouseDragListener((isMouseUp) => {
+        if (!this.activeMainWindowDrag) {
+          this.stopMacWindowDragTracking()
+          return
+        }
+        if (isMouseUp) {
+          this.endMainWindowDrag()
+        } else {
+          this.updateMainWindowDrag()
+        }
+      })
+    }
+  }
+
+  updateMainWindowDrag(): void {
+    const drag = this.activeMainWindowDrag
+    if (!drag) return
+    const win = this.mainWindow
+    if (!win || win.isDestroyed() || typeof screen.getCursorScreenPoint !== 'function') {
+      this.endMainWindowDrag()
+      return
+    }
+    const pt = screen.getCursorScreenPoint()
+    const dx = pt.x - drag.startCursor.x
+    const dy = pt.y - drag.startCursor.y
+    if (!drag.moved && Math.hypot(dx, dy) < MAIN_WINDOW_DRAG_THRESHOLD_PX) {
+      return
+    }
+    drag.moved = true
+    if (!drag.canMove) return
+
+    const nextX = Math.round(drag.startBounds.x + dx)
+    const nextY = Math.round(drag.startBounds.y + dy)
+    if (typeof win.setBounds === 'function') {
+      win.setBounds({
+        x: nextX,
+        y: nextY,
+        width: drag.startBounds.width,
+        height: drag.startBounds.height,
+      })
+    } else if (typeof win.setPosition === 'function') {
+      win.setPosition(nextX, nextY)
+    }
+  }
+
+  endMainWindowDrag(): void {
+    this.stopMacWindowDragTracking()
+    if (!this.activeMainWindowDrag) return
+    this.activeMainWindowDrag = null
+    this.immersiveHoverEnterAt = null
+  }
+
+  private stopMacWindowDragTracking(): void {
+    this.unregisterMacWindowDragListener?.()
+    this.unregisterMacWindowDragListener = null
+  }
+
   toggleImmersiveMode(): LayoutState {
     this.immersiveMode = !this.immersiveMode
     this.immersiveToolbarRevealed = false
+    this.endMainWindowDrag()
     if (this.immersiveMode) {
       this.clearShellHoverState()
     }
@@ -2294,7 +2406,9 @@ export class WindowManager {
     this.immersiveToolbarRevealed = next
     this.immersiveHoverEnterAt = null
     this.immersiveToolbarLeaveAt = null
-    if (!next) {
+    if (next) {
+      this.endMainWindowDrag()
+    } else {
       this.clearShellHoverState()
     }
     this.diagnosticsSink?.({
@@ -2386,6 +2500,9 @@ export class WindowManager {
 
   toggleRightCollapse(): LayoutState {
     this.rightCollapsed = !this.rightCollapsed
+    if (this.rightCollapsed) {
+      this.endMainWindowDrag()
+    }
     if (this.toolPanelAttachment === 'inline') {
       const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
       this.savePersistedLayout()

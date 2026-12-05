@@ -68,6 +68,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const beginImmersiveHandleDrag = vi.fn()
     const updateImmersiveHandleDrag = vi.fn()
     const endImmersiveHandleDrag = vi.fn()
+    const beginMainWindowDrag = vi.fn()
+    const updateMainWindowDrag = vi.fn()
+    const endMainWindowDrag = vi.fn()
+    let appSettings: Record<string, unknown> = { language: 'zh' }
 
     const runtime = {
       profileId: 'default',
@@ -88,6 +92,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           mobageBarVisible: false,
           gbfSubmenuVisible: false,
         }),
+        beginMainWindowDrag,
+        updateMainWindowDrag,
+        endMainWindowDrag,
         popupToolbarMenu: vi.fn(),
       },
       companionWindows: {
@@ -151,7 +158,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         syncIfNeeded: vi.fn(async () => ({ state: { followSystemProxy: true } })),
       } as never,
       appSettingsManager: {
-        getSettings: () => ({ language: 'zh' }),
+        getSettings: () => appSettings,
       } as never,
       profileManager: {
         listProfiles: vi.fn(() => []),
@@ -208,6 +215,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       companionEvent: { sender: companionGameWc },
       handleOverlayEvent: { sender: handleOverlayWc },
       unknownEvent: { sender: unknownWc },
+      setAppSettings: (next: Record<string, unknown>) => {
+        appSettings = next
+      },
+      beginMainWindowDrag,
+      updateMainWindowDrag,
+      endMainWindowDrag,
       updateGameMetrics,
       handleCompanionMetrics,
       setImmersiveToolbarRevealed,
@@ -565,6 +578,63 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     await expect(
       ipcHandlers.get(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY)!(inlineToolPanelEvent, true),
     ).resolves.toMatchObject({ followSystemProxy: false })
+
+    bridge.dispose()
+  })
+
+  it('authorizes window drag IPC only for main shell and inline tool panel and respects dragAreaHeight > 0', () => {
+    const detachedPanelWc = { id: 33, isDestroyed: () => false }
+    const {
+      bridge,
+      shellEvent,
+      inlineToolPanelEvent,
+      gameEvent,
+      handleOverlayEvent,
+      unknownEvent,
+      setAppSettings,
+      beginMainWindowDrag,
+      updateMainWindowDrag,
+      endMainWindowDrag,
+    } = setupBridge()
+
+    const dragStart = ipcOnListeners.get(IPC_CHANNELS.WINDOW_DRAG_START)!
+    const dragMove = ipcOnListeners.get(IPC_CHANNELS.WINDOW_DRAG_MOVE)!
+    const dragEnd = ipcOnListeners.get(IPC_CHANNELS.WINDOW_DRAG_END)!
+    expect(dragStart).toBeTypeOf('function')
+    expect(dragMove).toBeTypeOf('function')
+    expect(dragEnd).toBeTypeOf('function')
+
+    for (const badEvent of [
+      gameEvent,
+      handleOverlayEvent,
+      unknownEvent,
+      { sender: detachedPanelWc },
+    ]) {
+      dragStart(badEvent)
+      dragMove(badEvent)
+      dragEnd(badEvent)
+    }
+    expect(beginMainWindowDrag).not.toHaveBeenCalled()
+    expect(updateMainWindowDrag).not.toHaveBeenCalled()
+    expect(endMainWindowDrag).not.toHaveBeenCalled()
+
+    dragStart(shellEvent)
+    dragMove(shellEvent)
+    dragEnd(shellEvent)
+    expect(beginMainWindowDrag).toHaveBeenCalledTimes(1)
+    expect(updateMainWindowDrag).toHaveBeenCalledTimes(1)
+    expect(endMainWindowDrag).toHaveBeenCalledTimes(1)
+
+    dragStart(inlineToolPanelEvent)
+    dragMove(inlineToolPanelEvent)
+    dragEnd(inlineToolPanelEvent)
+    expect(beginMainWindowDrag).toHaveBeenCalledTimes(2)
+    expect(updateMainWindowDrag).toHaveBeenCalledTimes(2)
+    expect(endMainWindowDrag).toHaveBeenCalledTimes(2)
+
+    setAppSettings({ language: 'zh', immersiveDragAreaHeightPx: 0 })
+    dragStart(inlineToolPanelEvent)
+    expect(beginMainWindowDrag).toHaveBeenCalledTimes(2)
 
     bridge.dispose()
   })

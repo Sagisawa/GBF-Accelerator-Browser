@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
             "
           />
         </div>
-        <ToolPanelWorkspace class="flex-1 min-h-0" />
+        <ToolPanelWorkspace class="flex-1 min-h-0" inline-host />
       </aside>
       <aside
         v-else-if="reservesInlinePanelSpacer"

@@ -2959,7 +2959,7 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
         wm2.setImmersiveHoverArea('center')
         wm2.setImmersiveHoverDelayMs(200)
 
-        // When inline tool panel is expanded, anchor bounds and hover hotzone exclude the right panel header
+        // When inline tool panel is expanded, overlay anchor excludes the right panel header while hover hotzone covers the full window top edge
         wm2.setToolPanelAttachmentMode('inline')
         if (wm2.getLayoutState().rightCollapsed) {
           wm2.toggleRightCollapse()
@@ -2973,14 +2973,49 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
 
         wm2.setImmersiveHoverArea('full')
         wm2.setImmersiveHoverDelayMs(0)
-        // Hovering over the inline panel tab header on the right does NOT trigger toolbar reveal
+        // Hovering over the top edge of the inline panel triggers toolbar reveal
         cursorMock.mockReturnValue({
           x: inlineFullBounds.x + inlineAnchor!.width + 40,
           y: inlineFullBounds.y + 2,
         })
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({
+          x: inlineFullBounds.x + inlineAnchor!.width + 40,
+          y: inlineFullBounds.y + 120,
+        })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Hovering lower inside the inline panel tab buttons does NOT trigger toolbar reveal
+        cursorMock.mockReturnValue({
+          x: inlineFullBounds.x + inlineAnchor!.width + 40,
+          y: inlineFullBounds.y + 16,
+        })
         vi.advanceTimersByTime(200)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
-        // Hovering over the left game slot DOES trigger toolbar reveal
+
+        // With hoverArea='center', the hotzone is centered on the full main window width
+        wm2.setImmersiveHoverArea('center')
+        const fullCenterX = inlineFullBounds.x + Math.floor(inlineFullBounds.width / 2)
+        cursorMock.mockReturnValue({ x: inlineFullBounds.x + 8, y: inlineFullBounds.y + 2 })
+        vi.advanceTimersByTime(200)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        cursorMock.mockReturnValue({
+          x: inlineFullBounds.x + inlineFullBounds.width - 8,
+          y: inlineFullBounds.y + 2,
+        })
+        vi.advanceTimersByTime(200)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        cursorMock.mockReturnValue({ x: fullCenterX, y: inlineFullBounds.y + 2 })
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: fullCenterX, y: inlineFullBounds.y + 120 })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+        // Hovering over the left game slot top edge also continues to trigger toolbar reveal
+        wm2.setImmersiveHoverArea('full')
         cursorMock.mockReturnValue({ x: inlineFullBounds.x + 40, y: inlineFullBounds.y + 2 })
         vi.advanceTimersByTime(110)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
@@ -3199,4 +3234,125 @@ describe('WindowManager persisted startup width restoration', () => {
 
     wm.dispose()
   })
+
+  it.each(['win32', 'darwin'] as const)(
+    'supports main-window drag from inline header across all immersive triggers on %s with threshold and guard checks',
+    (targetPlatform) => {
+      vi.useFakeTimers()
+      const originalPlatform = process.platform
+      Object.defineProperty(process, 'platform', { value: targetPlatform, configurable: true })
+      const cursorMock = vi.mocked(screen.getCursorScreenPoint)
+      cursorMock.mockReturnValue({ x: 600, y: 120 })
+      const dir = makeTempDir(`inline-main-drag-${targetPlatform}-`)
+      try {
+        const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        const { mainWindow } = wm.createWindows()
+        const winMock = mainWindow as unknown as {
+          bounds: { x: number; y: number; width: number; height: number }
+          maximized: boolean
+          setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+        }
+        wm.setToolPanelAttachmentMode('inline')
+        if (wm.getLayoutState().rightCollapsed) {
+          wm.toggleRightCollapse()
+        }
+        wm.toggleImmersiveMode()
+        expect(wm.getLayoutState().immersiveMode).toBe(true)
+
+        for (const trigger of ['handle', 'hover', 'shortcut'] as const) {
+          wm.setImmersiveToolbarTrigger(trigger)
+          if (trigger === 'hover') {
+            wm.setImmersiveHoverDelayMs(0)
+            wm.setImmersiveHoverArea('full')
+          }
+
+          const startBounds = { ...winMock.bounds }
+          winMock.setBoundsCalls.length = 0
+          cursorMock.mockReturnValue({ x: startBounds.x + 500, y: startBounds.y + 20 })
+          wm.beginMainWindowDrag()
+
+          // Movement below 4px threshold does not move the window
+          cursorMock.mockReturnValue({ x: startBounds.x + 502, y: startBounds.y + 21 })
+          wm.updateMainWindowDrag()
+          expect(winMock.setBoundsCalls).toHaveLength(0)
+
+          // Movement >= 4px translates the window relative to startBounds
+          cursorMock.mockReturnValue({ x: startBounds.x + 540, y: startBounds.y + 50 })
+          wm.updateMainWindowDrag()
+          expect(winMock.setBoundsCalls).toHaveLength(1)
+          expect(winMock.setBoundsCalls[0]).toEqual({
+            x: startBounds.x + 40,
+            y: startBounds.y + 30,
+            width: startBounds.width,
+            height: startBounds.height,
+          })
+
+          // While dragging, hover watch must not reveal the toolbar even if cursor is on top edge
+          if (trigger === 'hover') {
+            cursorMock.mockReturnValue({ x: startBounds.x + 120, y: startBounds.y + 2 })
+            vi.advanceTimersByTime(150)
+            expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(false)
+          }
+
+          wm.endMainWindowDrag()
+          winMock.setBoundsCalls.length = 0
+          cursorMock.mockReturnValue({ x: startBounds.x + 600, y: startBounds.y + 120 })
+          wm.updateMainWindowDrag()
+          expect(winMock.setBoundsCalls).toHaveLength(0)
+        }
+
+        // Guard: no-op when maximized
+        winMock.maximized = true
+        winMock.setBoundsCalls.length = 0
+        cursorMock.mockReturnValue({ x: 700, y: 120 })
+        wm.beginMainWindowDrag()
+        cursorMock.mockReturnValue({ x: 750, y: 160 })
+        wm.updateMainWindowDrag()
+        expect(winMock.setBoundsCalls).toHaveLength(0)
+        winMock.maximized = false
+        wm.endMainWindowDrag()
+
+        // Guard: active drag cancels cleanly when toolbar is revealed
+        cursorMock.mockReturnValue({ x: 700, y: 120 })
+        wm.beginMainWindowDrag()
+        wm.setImmersiveToolbarRevealed(true)
+        winMock.setBoundsCalls.length = 0
+        cursorMock.mockReturnValue({ x: 760, y: 180 })
+        wm.updateMainWindowDrag()
+        expect(winMock.setBoundsCalls).toHaveLength(0)
+        wm.setImmersiveToolbarRevealed(false)
+
+        // Guard: no-op when detached or right panel is collapsed
+        wm.setToolPanelAttachmentMode('detached')
+        wm.beginMainWindowDrag()
+        cursorMock.mockReturnValue({ x: 800, y: 200 })
+        wm.updateMainWindowDrag()
+        expect(winMock.setBoundsCalls).toHaveLength(0)
+
+        wm.setToolPanelAttachmentMode('inline')
+        wm.toggleRightCollapse()
+        expect(wm.getLayoutState().rightCollapsed).toBe(true)
+        wm.beginMainWindowDrag()
+        cursorMock.mockReturnValue({ x: 840, y: 240 })
+        wm.updateMainWindowDrag()
+        expect(winMock.setBoundsCalls).toHaveLength(0)
+
+        wm.toggleRightCollapse()
+        cursorMock.mockReturnValue({ x: 700, y: 120 })
+        wm.beginMainWindowDrag()
+        wm.toggleImmersiveMode()
+        expect(wm.getLayoutState().immersiveMode).toBe(false)
+        winMock.setBoundsCalls.length = 0
+        cursorMock.mockReturnValue({ x: 760, y: 180 })
+        wm.updateMainWindowDrag()
+        expect(winMock.setBoundsCalls).toHaveLength(0)
+
+        wm.dispose()
+      } finally {
+        cursorMock.mockReturnValue({ x: 500, y: 500 })
+        Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+        vi.useRealTimers()
+      }
+    },
+  )
 })

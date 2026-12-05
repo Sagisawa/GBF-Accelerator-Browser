@@ -101,6 +101,9 @@ export interface GbfShellApi {
   minimizeWindow(): void
   toggleMaximizeWindow(): void
   closeWindow(): void
+  startWindowDrag(): void
+  moveWindowDrag(): void
+  endWindowDrag(): void
   onGameStateChanged(cb: (state: LayoutState) => void): () => void
 
   openCompanionUrl(input?: OpenCompanionInput): Promise<void>
@@ -307,6 +310,9 @@ const api: GbfShellApi = {
   minimizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MINIMIZE),
   toggleMaximizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
   closeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE),
+  startWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_START),
+  moveWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_MOVE),
+  endWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_END),
   onGameStateChanged: (cb) => subscribe(IPC_CHANNELS.GAME_STATE_CHANGED, cb),
 
   openCompanionUrl: (input) => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_OPEN_URL, input),

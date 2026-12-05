@@ -4,6 +4,7 @@ import {
   defineAsyncComponent,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   ref,
   watch,
   type Component,
@@ -38,8 +39,111 @@ const FloatingBallSettingsPanel = defineAsyncComponent(
 )
 const SettingsTab = defineAsyncComponent(() => import('./SettingsTab.vue'))
 
+const props = withDefaults(
+  defineProps<{
+    inlineHost?: boolean
+  }>(),
+  {
+    inlineHost: false,
+  },
+)
+
 const store = useShellStore()
 const { t } = useI18n()
+
+const HEADER_NO_DRAG_SELECTOR =
+  'button, a, input, select, textarea, nav, [role="button"], [data-no-window-drag]'
+const isDarwin = computed(() => store.appMeta.platform === 'darwin')
+const canDragMainWindowFromHeader = computed(
+  () =>
+    props.inlineHost &&
+    Boolean(store.layout.immersiveMode) &&
+    !store.layout.immersiveToolbarRevealed &&
+    !store.layout.isMaximized &&
+    store.appSettings.immersiveDragAreaHeightPx > 0,
+)
+const isDraggingMainWindow = ref(false)
+let activeWindowDragPointerId: number | null = null
+let activeWindowDragTarget: HTMLElement | null = null
+
+function isInteractiveHeaderTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(HEADER_NO_DRAG_SELECTOR) !== null
+}
+
+function finishMainWindowDrag(): void {
+  if (!isDraggingMainWindow.value) return
+  const captureTarget = activeWindowDragTarget
+  const pointerId = activeWindowDragPointerId
+  activeWindowDragTarget = null
+  activeWindowDragPointerId = null
+  isDraggingMainWindow.value = false
+  if (captureTarget && pointerId !== null) {
+    try {
+      if (captureTarget.hasPointerCapture?.(pointerId)) {
+        captureTarget.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // Ignore pointer capture release failures
+    }
+  }
+  window.gbfShell?.endWindowDrag?.()
+}
+
+function onHeaderPointerDown(event: PointerEvent): void {
+  if (
+    event.button !== 0 ||
+    !canDragMainWindowFromHeader.value ||
+    isInteractiveHeaderTarget(event.target)
+  ) {
+    return
+  }
+  event.preventDefault()
+  activeWindowDragPointerId = event.pointerId
+  activeWindowDragTarget = event.currentTarget as HTMLElement | null
+  isDraggingMainWindow.value = true
+  if (!isDarwin.value) {
+    try {
+      activeWindowDragTarget?.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore pointer capture failures
+    }
+  }
+  window.gbfShell?.startWindowDrag?.()
+}
+
+function onHeaderPointerMove(event: PointerEvent): void {
+  if (!isDraggingMainWindow.value) return
+  if (activeWindowDragPointerId !== null && event.pointerId !== activeWindowDragPointerId) {
+    return
+  }
+  if (!isDarwin.value && event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+    finishMainWindowDrag()
+    return
+  }
+  window.gbfShell?.moveWindowDrag?.()
+}
+
+function onHeaderPointerEnd(event: PointerEvent): void {
+  if (!isDraggingMainWindow.value) return
+  if (activeWindowDragPointerId !== null && event.pointerId !== activeWindowDragPointerId) {
+    return
+  }
+  finishMainWindowDrag()
+}
+
+function onWindowBlur(): void {
+  finishMainWindowDrag()
+}
+
+watch(canDragMainWindowFromHeader, (enabled) => {
+  if (!enabled) {
+    finishMainWindowDrag()
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('blur', onWindowBlur)
+})
 
 const rootRef = ref<HTMLElement | null>(null)
 const panelWidth = ref(400)
@@ -309,6 +413,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('blur', onWindowBlur)
+  finishMainWindowDrag()
   if (tabOverflowTimer) {
     clearTimeout(tabOverflowTimer)
     tabOverflowTimer = null
@@ -325,10 +431,25 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootRef" class="w-full h-full flex flex-col overflow-hidden">
     <!-- 44px Tab Header (synchronized with TOOL_PANEL_TAB_BAR_HEIGHT & RIGHT_HEADER_HEIGHT) -->
-    <header class="shrink-0 h-[44px] px-3 pt-1 flex items-center justify-between gap-2">
+    <header
+      data-testid="tool-panel-header"
+      class="shrink-0 h-[44px] px-3 pt-1 flex items-center justify-between gap-2"
+      :class="
+        isDraggingMainWindow
+          ? 'cursor-grabbing select-none touch-none'
+          : canDragMainWindowFromHeader
+            ? 'cursor-grab select-none touch-none'
+            : ''
+      "
+      @pointerdown="onHeaderPointerDown"
+      @pointermove="onHeaderPointerMove"
+      @pointerup="onHeaderPointerEnd"
+      @pointercancel="onHeaderPointerEnd"
+      @lostpointercapture="onHeaderPointerEnd"
+    >
       <nav
         ref="tabNavRef"
-        class="relative bg-white/75 dark:bg-slate-900/55 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.05)] rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden"
+        class="relative bg-white/75 dark:bg-slate-900/55 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.05)] rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden cursor-default"
       >
         <div
           v-if="tabIndicator.ready"
@@ -392,7 +513,11 @@ onBeforeUnmount(() => {
         </button>
       </nav>
 
-      <div ref="actionGroupRef" class="flex items-center gap-1.5 shrink-0">
+      <div
+        ref="actionGroupRef"
+        data-no-window-drag
+        class="flex items-center gap-1.5 shrink-0 cursor-default"
+      >
         <span
           v-if="store.layout.activeTab === 'tarou' && store.tarouStatus.loaded"
           data-testid="tarou-header-divider"
