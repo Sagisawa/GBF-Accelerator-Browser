@@ -14,6 +14,35 @@ vi.mock('@renderer/i18n', () => ({
 }))
 
 describe('ExperimentalTab.vue', () => {
+
+  it('shows the GREE touch emulation card only for the GREE entry', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    const stubs = {
+      UpdateCard: true,
+      WindowBehaviorCard: true,
+      UserscriptsCard: true,
+      CustomExtensionsCard: true,
+      DataBackupCard: true,
+    }
+
+    store.layout.gameEntry = 'web'
+    const webWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    expect(webWrapper.text()).not.toContain('GREE 触摸仿真')
+    webWrapper.unmount()
+
+    store.layout.gameEntry = 'steam'
+    const steamWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    expect(steamWrapper.text()).not.toContain('GREE 触摸仿真')
+    steamWrapper.unmount()
+
+    store.layout.gameEntry = 'gree'
+    const greeWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    expect(greeWrapper.text()).toContain('GREE 触摸仿真')
+    greeWrapper.unmount()
+  })
+
   beforeEach(() => {
     setActivePinia(createPinia())
   })

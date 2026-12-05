@@ -285,6 +285,7 @@ export const useShellStore = defineStore('shell', () => {
     currentUrl: getGameEntryUrl(DEFAULT_GAME_ENTRY),
     tarouManageOpen: false,
     skipRaidAnimCss: false,
+    greeTouchEmulation: true,
     gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
     alwaysOnTop: false,
     isFullScreen: false,
@@ -1203,6 +1204,10 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.setSkipRaidAnimCss(Boolean(enabled))
   }
 
+  async function setGreeTouchEmulation(enabled: boolean): Promise<void> {
+    layout.value = await window.gbfShell.setGreeTouchEmulation(Boolean(enabled))
+  }
+
   async function setGameZoom(zoomFactor: number): Promise<void> {
     layout.value = await window.gbfShell.setGameZoom(clampGameZoomFactor(zoomFactor))
   }
@@ -2022,6 +2027,7 @@ export const useShellStore = defineStore('shell', () => {
     setTarouManageOpen,
     toggleTarouManage,
     setSkipRaidAnimCss,
+    setGreeTouchEmulation,
     setGameZoom,
     toggleAlwaysOnTop,
     toggleImmersiveMode,

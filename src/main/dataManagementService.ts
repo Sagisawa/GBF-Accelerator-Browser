@@ -73,6 +73,7 @@ export interface DataManagementRuntimeLike {
       mobageBarVisible: boolean
       gbfSubmenuVisible: boolean
       skipRaidAnimCss: boolean
+      greeTouchEmulation: boolean
       gameZoomFactor: number
       alwaysOnTop: boolean
       immersiveMode?: boolean
@@ -207,6 +208,8 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     mobageBarVisible: typeof obj.mobageBarVisible === 'boolean' ? obj.mobageBarVisible : false,
     gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
+    greeTouchEmulation:
+      typeof obj.greeTouchEmulation === 'boolean' ? obj.greeTouchEmulation : true,
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
     immersiveMode: typeof obj.immersiveMode === 'boolean' ? obj.immersiveMode : false,
@@ -236,6 +239,9 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   }
   if (typeof raw.skipRaidAnimCss === 'boolean') {
     out.skipRaidAnimCss = raw.skipRaidAnimCss
+  }
+  if (typeof raw.greeTouchEmulation === 'boolean') {
+    out.greeTouchEmulation = raw.greeTouchEmulation
   }
   if (typeof raw.gameZoomFactor === 'number' && Number.isFinite(raw.gameZoomFactor)) {
     out.gameZoomFactor = clampGameZoomFactor(raw.gameZoomFactor)
@@ -357,6 +363,7 @@ export class DataManagementService {
         mobageBarVisible: s.mobageBarVisible,
         gbfSubmenuVisible: s.gbfSubmenuVisible,
         skipRaidAnimCss: s.skipRaidAnimCss,
+        greeTouchEmulation: s.greeTouchEmulation,
         gameZoomFactor: s.gameZoomFactor,
         alwaysOnTop: s.alwaysOnTop,
         immersiveMode: Boolean(s.immersiveMode),

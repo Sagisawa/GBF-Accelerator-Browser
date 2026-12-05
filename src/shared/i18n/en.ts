@@ -327,6 +327,14 @@ export const en: TranslationSchema = {
       confirmEnable: 'Enable',
       enabledNote: 'Skip Command Transitions is active (user CSS layer only; can be turned off anytime).',
     },
+    greeTouch: {
+      title: 'GREE touch emulation',
+      badge: 'GREE only',
+      ariaLabel: 'Enable touch emulation for GREE accounts',
+      description: 'On by default, and only on the gacha result page of GREE (mobile SP) accounts. That page renders its animation on a createjs canvas which accepts touch events only, so desktop mouse clicks are dropped and the animation cannot be skipped. When enabled the host translates mouse input into touch events on that page alone — no DOM changes, no synthetic clicks — and drops the override as soon as you leave it. Other pages and platforms are untouched.',
+      enabledNote: 'Enabled: mouse clicks on the GREE gacha result page also emit touch events, so the animation can be clicked through (other pages are unaffected).',
+      disabledNote: 'Disabled: the GREE gacha animation can no longer be clicked through (everything else is unaffected).',
+    },
     userscripts: {
       title: 'Local Userscripts (.user.js)',
       badge: 'High-Risk Exp.',

@@ -325,6 +325,14 @@ export const zh = {
       confirmEnable: '确认开启',
       enabledNote: '当前已开启模仿旧版 Chrome 关闭展开动画（仅影响指令栏展开过渡样式，风险极低；可随时关闭恢复）。',
     },
+    greeTouch: {
+      title: 'GREE 触摸仿真',
+      badge: '仅 GREE',
+      ariaLabel: '为 GREE 账号开启触摸仿真',
+      description: '默认开启，仅对 GREE（移动 SP）账号的抽卡结果页生效。该页把抽卡演出渲染在 createjs canvas 上，而该 canvas 只接收触摸事件，桌面鼠标点击会被丢弃，导致演出无法跳过。开启后宿主仅在这一页把鼠标输入额外翻译为触摸事件（不改页面 DOM、不注入合成点击），离开该页立即撤销，其他页面与平台完全不受影响。',
+      enabledNote: '当前已开启：GREE 抽卡结果页的鼠标点击会同时产生触摸事件，演出可正常点击跳过（其他页面不受影响）。',
+      disabledNote: '当前已关闭：GREE 抽卡演出将无法用鼠标点击跳过（其他功能不受影响）。',
+    },
     userscripts: {
       title: '本地用户脚本 (.user.js)',
       badge: '高风险实验',

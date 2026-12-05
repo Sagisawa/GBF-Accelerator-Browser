@@ -37,6 +37,7 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_GBF_SUBMENU: 'layout:toggleGbfSubmenu',
   LAYOUT_SET_TAROU_MANAGE: 'layout:setTarouManage',
   LAYOUT_SET_SKIP_RAID_ANIM_CSS: 'layout:setSkipRaidAnimCss',
+  LAYOUT_SET_GREE_TOUCH_EMULATION: 'layout:setGreeTouchEmulation',
   LAYOUT_SET_GAME_ZOOM: 'layout:setGameZoom',
   LAYOUT_TOGGLE_ALWAYS_ON_TOP: 'layout:toggleAlwaysOnTop',
   LAYOUT_TOGGLE_IMMERSIVE: 'layout:toggleImmersive',

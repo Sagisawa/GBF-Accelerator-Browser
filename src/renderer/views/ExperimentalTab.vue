@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { FlaskConical, Github, Palette, Sparkles } from 'lucide-vue-next'
+import { FlaskConical, Github, MousePointerClick, Palette, Sparkles } from 'lucide-vue-next'
 import {
   getGameEntryUrl,
   type AppLanguage,
@@ -67,6 +67,13 @@ const toolPanelAttachmentOptions = computed<
 ])
 
 const pendingAnimRiskConfirm = ref(false)
+
+/** The GREE touch emulation only exists for the mobile SP entry, so hide it elsewhere. */
+const isGreeEntry = computed(() => store.layout.gameEntry === 'gree')
+
+function onGreeTouchSwitch(nextChecked: boolean): void {
+  void store.setGreeTouchEmulation(Boolean(nextChecked))
+}
 
 function onSkipRaidAnimSwitch(nextChecked: boolean): void {
   if (nextChecked) {
@@ -292,6 +299,38 @@ watch(
       <p class="text-[12px] text-label-tertiary leading-relaxed">
         {{ t('settings.onboarding.description') }}
       </p>
+    </UiCard>
+
+    <!-- GREE Touch Emulation Card -->
+    <UiCard v-if="isGreeEntry">
+      <UiCardHeader :title="t('settings.greeTouch.title')">
+        <template #icon><MousePointerClick class="w-4 h-4 text-sys-blue" /></template>
+        <template #badge><UiBadge variant="blue">{{ t('settings.greeTouch.badge') }}</UiBadge></template>
+        <template #actions>
+          <UiToggleSwitch
+            :model-value="store.layout.greeTouchEmulation"
+            :aria-label="t('settings.greeTouch.ariaLabel')"
+            @update:model-value="onGreeTouchSwitch"
+          />
+        </template>
+      </UiCardHeader>
+
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
+        {{ t('settings.greeTouch.description') }}
+      </p>
+
+      <UiInsetPanel
+        :tone="store.layout.greeTouchEmulation ? 'emerald' : 'amber'"
+        class="text-[12px]"
+      >
+        {{
+          t(
+            store.layout.greeTouchEmulation
+              ? 'settings.greeTouch.enabledNote'
+              : 'settings.greeTouch.disabledNote',
+          )
+        }}
+      </UiInsetPanel>
     </UiCard>
 
     <!-- Experimental Raid Animation CSS Card -->

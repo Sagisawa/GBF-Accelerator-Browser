@@ -95,6 +95,7 @@ export interface GbfShellApi {
   toggleGbfSubmenu(): Promise<LayoutState>
   setTarouManageOpen(open: boolean): Promise<LayoutState>
   setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState>
+  setGreeTouchEmulation(enabled: boolean): Promise<LayoutState>
   setGameZoom(zoomFactor: number): Promise<LayoutState>
   toggleAlwaysOnTop(): Promise<LayoutState>
   toggleImmersiveMode(): Promise<LayoutState>
@@ -305,6 +306,8 @@ const api: GbfShellApi = {
   setTarouManageOpen: (open) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, open),
   setSkipRaidAnimCss: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, enabled),
+  setGreeTouchEmulation: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, enabled),
   setGameZoom: (zoomFactor) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, zoomFactor),
   toggleAlwaysOnTop: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP),
   toggleImmersiveMode: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE),

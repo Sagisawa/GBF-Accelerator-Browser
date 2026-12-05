@@ -69,6 +69,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.windowManager.setSkipRaidAnimCss(Boolean(enabled))
   })
+  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, (event, enabled: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.windowManager.setGreeTouchEmulation(Boolean(enabled))
+  })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')

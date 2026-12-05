@@ -35,6 +35,10 @@ import { MacViewClipper, registerMacScrollSwipeListener } from '../macClipHelper
 import { handleTrackpadSwipeGesture, resolveActiveSwipeMode } from '../macTrackpadSwipeBack'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
+import {
+  isGreeTouchEmulationTargetUrl,
+  MobileTouchEmulationController,
+} from '../mobileTouchEmulation'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
 import {
   canNavigateHistoryBack,
@@ -99,6 +103,9 @@ export class GameViewController {
   private readonly callbacks: GameViewCallbacks
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
   private readonly mobileScrollbarCssCtrl: MobileScrollbarCssController
+  private readonly mobileTouchEmulationCtrl: MobileTouchEmulationController
+  /** Entry-level preference; the URL gate decides whether it is actually applied. */
+  private greeTouchEmulationRequested = false
   private readonly greeAuthReadiness: GreeAuthReadinessTracker
   private readonly macClipper = new MacViewClipper('main-game')
   private readonly reloadMetricsGuard: ReloadMetricsGuard
@@ -139,6 +146,11 @@ export class GameViewController {
     this.callbacks = options.callbacks
     this.mobileScrollbarCssCtrl = new MobileScrollbarCssController(
       Boolean(options.callbacks.getMobileViewportMode?.()),
+    )
+    this.greeTouchEmulationRequested = Boolean(options.callbacks.getMobileViewportMode?.())
+    this.mobileTouchEmulationCtrl = new MobileTouchEmulationController(
+      false,
+      options.diagnosticsSink,
     )
     this.greeAuthReadiness = new GreeAuthReadinessTracker({
       onEnterAuthPage: () => {
@@ -258,6 +270,41 @@ export class GameViewController {
 
   async setMobileScrollbarHidden(enabled: boolean): Promise<void> {
     await this.mobileScrollbarCssCtrl.setEnabled(enabled, this.getAliveGameWebContents())
+  }
+
+  /**
+   * Mirrors `setMobileScrollbarHidden` for the GREE SP touch emulation. A live entry switch
+   * (web / gree) reaches this without recreating the view, so it must be able to turn the
+   * override off again.
+   */
+  async setMobileTouchEmulationEnabled(enabled: boolean): Promise<void> {
+    this.greeTouchEmulationRequested = Boolean(enabled)
+    await this.applyMobileTouchEmulation()
+  }
+
+  /** Whether the override is currently in effect on the live document. */
+  isMobileTouchEmulationApplied(): boolean {
+    return this.mobileTouchEmulationCtrl.isApplied()
+  }
+
+  /**
+   * Applies the emulation only while the view is on the gacha result document. `targetUrl`
+   * lets a navigation handler pass the URL it is about to commit, since `getURL()` still
+   * reports the outgoing document at that point.
+   *
+   * `allowDisable` must stay false for in-document (hash) navigations: a document that
+   * loaded with emulation on has already bound touch listeners, and taking them away
+   * mid-document would leave its DOM unclickable.
+   */
+  private async applyMobileTouchEmulation(
+    targetUrl?: string,
+    options?: { allowDisable?: boolean },
+  ): Promise<void> {
+    const wc = this.getAliveGameWebContents()
+    const url = targetUrl ?? wc?.getURL() ?? this.currentUrl
+    const shouldEnable = this.greeTouchEmulationRequested && isGreeTouchEmulationTargetUrl(url)
+    if (!shouldEnable && options?.allowDisable === false) return
+    await this.mobileTouchEmulationCtrl.setEnabled(shouldEnable, wc)
   }
 
   isMutedState(): boolean {
@@ -559,7 +606,7 @@ export class GameViewController {
       }
     })
 
-    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       this.reloadMetricsGuard.onNavigationStart(this.gameMetrics)
       if (this.gameLoadError) {
@@ -569,6 +616,8 @@ export class GameViewController {
       }
       this.raidNoAnimCtrl.onMainFrameNavigationStart()
       this.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
+      // The outgoing document still owns getURL(), so pass the URL being committed.
+      void this.applyMobileTouchEmulation(url, { allowDisable: true })
       this.callbacks.onGestureCancel?.()
       this.callbacks.onGameInputFocusReset?.()
       this.callbacks.onOverlayBoundsChanged?.()
@@ -588,6 +637,7 @@ export class GameViewController {
       if (!wc.isDestroyed()) {
         void this.mobileScrollbarCssCtrl.sync(wc)
       }
+      void this.applyMobileTouchEmulation(url, { allowDisable: true })
       this.greeAuthReadiness.onMainFrameUrl(
         url,
         Boolean(this.callbacks.getMobileViewportMode?.()),
@@ -595,6 +645,8 @@ export class GameViewController {
     })
     wc.on('did-navigate-in-page', (_e, url) => {
       this.currentUrl = url
+      // Hash navigation keeps the same document: enabling is safe, disabling is not.
+      void this.applyMobileTouchEmulation(url, { allowDisable: false })
       this.callbacks.onStateChanged()
       this.greeAuthReadiness.onMainFrameUrl(
         url,
@@ -613,6 +665,9 @@ export class GameViewController {
         wc.setZoomFactor(this.gameZoomFactor)
         void this.raidNoAnimCtrl.sync(wc)
         void this.mobileScrollbarCssCtrl.sync(wc)
+        // Enable-only: by DOMContentLoaded the document has already bound its input model,
+        // so dropping the override here could leave it with listeners it can never feed.
+        void this.applyMobileTouchEmulation(undefined, { allowDisable: false })
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -643,7 +698,15 @@ export class GameViewController {
       handleMainFrameLoadDone(true)
     })
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3) return
+      if (!isMainFrame) return
+      // A failed or aborted navigation leaves the previous document on screen, but
+      // `did-start-navigation` already dropped the override for the URL it was about to
+      // commit. Re-derive the state from what is actually committed. Handled before the -3
+      // early return because ERR_ABORTED is precisely the case that needs it, and never from
+      // `did-stop-loading`, which also fires for in-document (hash) navigation where dropping
+      // the override would break the live document.
+      void this.applyMobileTouchEmulation(undefined, { allowDisable: true })
+      if (errorCode === -3) return
       this.reloadMetricsGuard.onLoadFailed()
       this.greeAuthReadiness.reset()
       this.gameLoadError = {
@@ -675,6 +738,7 @@ export class GameViewController {
       // Detach before the early return below: closing a window takes that path, and the
       // listener must not outlive the view it serves.
       this.releaseTrackpadSwipe()
+      void this.mobileTouchEmulationCtrl.release(wc)
       const currentMain = this.callbacks.getMainWindow()
       if (this.callbacks.isClosingOrDisposed() || !currentMain || currentMain.isDestroyed()) {
         return

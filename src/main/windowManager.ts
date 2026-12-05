@@ -102,6 +102,7 @@ interface PersistedLayout {
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
+  greeTouchEmulation?: boolean
   windowBounds?: PersistedWindowBounds
   gameZoomFactor?: number
   alwaysOnTop?: boolean
@@ -203,6 +204,8 @@ export class WindowManager {
   private detachedPanelMigrated = false
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
+  /** GREE SP only: whether mouse input is translated into touch events (see MobileTouchEmulationController). */
+  private greeTouchEmulation = true
   private isClosing = false
   private isDisposed = false
   private isDragging = false
@@ -600,6 +603,10 @@ export class WindowManager {
       if (typeof data.skipRaidAnimCss === 'boolean') {
         void this.gameViewCtrl.setSkipRaidAnimCss(data.skipRaidAnimCss)
       }
+      if (typeof data.greeTouchEmulation === 'boolean') {
+        this.greeTouchEmulation = data.greeTouchEmulation
+      }
+      this.applyGreeTouchEmulation()
       const restoredBounds = sanitizePersistedWindowBounds(data.windowBounds)
       const needsDetachedPanelMigration = data.detachedPanelMigrated !== true
       if (
@@ -640,6 +647,7 @@ export class WindowManager {
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
+        greeTouchEmulation: this.greeTouchEmulation,
         gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
         alwaysOnTop: this.alwaysOnTop,
         immersiveMode: this.immersiveMode,
@@ -1049,6 +1057,7 @@ export class WindowManager {
       currentUrl: this.gameViewCtrl.getCurrentUrl(),
       tarouManageOpen: this.tarouManageOpen,
       skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
+      greeTouchEmulation: this.greeTouchEmulation,
       gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
       alwaysOnTop: this.alwaysOnTop,
       isFullScreen: this.isFullScreen,
@@ -1265,6 +1274,7 @@ export class WindowManager {
       if (mobileChanged) {
         this.gameViewCtrl.resetStableViewportWidth()
         void this.gameViewCtrl.setMobileScrollbarHidden(isMobileGameEntry(next))
+        this.applyGreeTouchEmulation()
         this.updateViewBounds()
       }
       this.emitLayoutState()
@@ -2539,6 +2549,34 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  /**
+   * GREE-only switch for mouse-to-touch translation. Off restores the stock behaviour, which
+   * means the createjs gacha animation stops accepting clicks again.
+   */
+  async setGreeTouchEmulation(enabled: boolean): Promise<LayoutState> {
+    const next = Boolean(enabled)
+    this.greeTouchEmulation = next
+    const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
+    await this.gameViewCtrl.setMobileTouchEmulationEnabled(
+      next && isMobileGameEntry(this.gameEntry),
+    )
+    // Turning the override ON mid-document is harmless; turning it OFF is not, because the
+    // document may have bound touch listeners at load. Only that direction needs a reload.
+    if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
+      this.reload()
+    }
+    this.savePersistedLayout()
+    this.emitLayoutState()
+    return this.getLayoutState()
+  }
+
+  /** Applies the persisted preference, combined with the current entry. */
+  private applyGreeTouchEmulation(): void {
+    void this.gameViewCtrl.setMobileTouchEmulationEnabled(
+      this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
+    )
+  }
+
   async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {
     await this.gameViewCtrl.setSkipRaidAnimCss(enabled)
     this.savePersistedLayout()
@@ -2553,6 +2591,7 @@ export class WindowManager {
     mobageBarVisible?: boolean
     gbfSubmenuVisible?: boolean
     skipRaidAnimCss?: boolean
+    greeTouchEmulation?: boolean
     gameZoomFactor?: number
     alwaysOnTop?: boolean
     immersiveMode?: boolean
@@ -2582,6 +2621,19 @@ export class WindowManager {
     }
     if (typeof prefs.skipRaidAnimCss === 'boolean') {
       await this.gameViewCtrl.setSkipRaidAnimCss(prefs.skipRaidAnimCss)
+    }
+    if (
+      typeof prefs.greeTouchEmulation === 'boolean' &&
+      this.greeTouchEmulation !== prefs.greeTouchEmulation
+    ) {
+      this.greeTouchEmulation = prefs.greeTouchEmulation
+      const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
+      await this.gameViewCtrl.setMobileTouchEmulationEnabled(
+        this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
+      )
+      if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
+        this.reload()
+      }
     }
     if (prefs.gameZoomFactor !== undefined) {
       this.gameViewCtrl.setGameZoomFactorValue(prefs.gameZoomFactor)
@@ -2641,6 +2693,7 @@ export class WindowManager {
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
+      greeTouchEmulation: true,
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,
       immersiveMode: false,
