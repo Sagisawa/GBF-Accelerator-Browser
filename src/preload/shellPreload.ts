@@ -31,6 +31,7 @@ import type {
   TarouMenuActionId,
   TarouViewTarget,
   ToolPanelAttachmentMode,
+  TrackpadSwipeBackDirection,
   UpdateStatusState,
   WindowDockSide,
 } from '@shared/types'
@@ -119,6 +120,8 @@ export interface GbfShellApi {
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
+  setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings>
+  setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): Promise<AppSettings>
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
   setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): Promise<AppSettings>
   setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings>
@@ -332,6 +335,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
   setRaidIdAutoPasteEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
+  setTrackpadSwipeEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED, Boolean(enabled)),
+  setTrackpadSwipeBackDirection: (direction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION, direction),
   setToolPanelAttachment: (mode) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
   setImmersiveToolbarTrigger: (mode) =>

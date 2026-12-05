@@ -208,6 +208,7 @@ export class WindowManager {
   private isDragging = false
   private onboardingActive = false
   private theme: AppTheme = 'light'
+  private readonly appSettingsManager?: AppSettingsManager
   private language: AppLanguage = 'zh'
   private tarouSoundEnabled = false
   private gameEntry: GameEntryId = DEFAULT_GAME_ENTRY
@@ -325,6 +326,7 @@ export class WindowManager {
     this.onboardingActive = options.appSettingsManager
       ? !options.appSettingsManager.getSettings().onboardingCompleted
       : false
+    this.appSettingsManager = options.appSettingsManager
     this.theme = options.appSettingsManager?.getSettings().theme ?? 'light'
     this.language = options.appSettingsManager?.getSettings().language ?? 'zh'
     this.keepRunningInBackground =
@@ -360,6 +362,11 @@ export class WindowManager {
         isClosingOrDisposed: () => this.isClosing || this.isDisposed,
         getTheme: () => this.theme,
         getLanguage: () => this.language,
+        getTrackpadSwipeConfig: () =>
+          this.appSettingsManager?.getTrackpadSwipeConfig() ?? {
+            enabled: false,
+            backDirection: 'left',
+          },
         getAlwaysOnTop: () => this.alwaysOnTop,
         getKeepRunningInBackground: () => this.keepRunningInBackground,
         getTarouAudioMuted: () => this.gameViewCtrl.isMutedState() || !this.tarouSoundEnabled,

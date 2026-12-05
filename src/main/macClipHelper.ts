@@ -31,7 +31,23 @@ interface MacClipNativeModule {
   stopMouseMoveMonitor?: () => boolean
   startMouseDragMonitor?: (callback: (isMouseUp: boolean) => void) => boolean
   stopMouseDragMonitor?: () => boolean
+  startScrollSwipeMonitor?: (callback: (gesture: MacScrollSwipeGesture) => void) => boolean
+  stopScrollSwipeMonitor?: () => boolean
   isPrimaryMouseButtonPressed?: () => boolean
+}
+
+/**
+ * One completed trackpad scroll gesture, as summarised by the native monitor.
+ * `sumX`/`sumY` are accumulated `scrollingDeltaX/Y` in points over the finger-driven
+ * phase only; momentum (inertia) samples are never included.
+ */
+export interface MacScrollSwipeGesture {
+  sumX: number
+  sumY: number
+  samples: number
+  durationMs: number
+  closedByMomentum: boolean
+  cancelled: boolean
 }
 
 let cachedAddon: MacClipNativeModule | null | undefined
@@ -249,6 +265,49 @@ export function registerMacMouseDragListener(
     if (mouseDragListeners.size === 0 && mouseDragMonitorActive) {
       mouseDragMonitorActive = false
       addon?.stopMouseDragMonitor?.()
+    }
+  }
+}
+
+const scrollSwipeListeners = new Set<(gesture: MacScrollSwipeGesture) => void>()
+let scrollSwipeMonitorActive = false
+
+/**
+ * Subscribes to native trackpad scroll-gesture summaries (macOS only).
+ * The monitor is observation-only: it never consumes the event, so page scrolling
+ * behaves exactly as before. Returns an unsubscribe function.
+ */
+export function registerMacScrollSwipeListener(
+  listener: (gesture: MacScrollSwipeGesture) => void,
+): () => void {
+  if (process.platform !== 'darwin') {
+    return () => {}
+  }
+  scrollSwipeListeners.add(listener)
+  const addon = loadMacClipAddon()
+  if (!scrollSwipeMonitorActive) {
+    if (!addon?.startScrollSwipeMonitor) {
+      console.warn('[mac-clip] scroll-swipe monitor unavailable (addon or export missing)')
+    } else {
+      scrollSwipeMonitorActive = addon.startScrollSwipeMonitor((gesture) => {
+        for (const cb of Array.from(scrollSwipeListeners)) {
+          try {
+            cb(gesture)
+          } catch {
+            // Ignore listener failure
+          }
+        }
+      })
+      console.log(
+        `[mac-clip] scroll-swipe monitor ${scrollSwipeMonitorActive ? 'active' : 'failed to start'}`,
+      )
+    }
+  }
+  return () => {
+    scrollSwipeListeners.delete(listener)
+    if (scrollSwipeListeners.size === 0 && scrollSwipeMonitorActive) {
+      scrollSwipeMonitorActive = false
+      addon?.stopScrollSwipeMonitor?.()
     }
   }
 }

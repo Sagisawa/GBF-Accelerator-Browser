@@ -25,6 +25,7 @@ import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
+import TrackpadSwipeCard from './settings/TrackpadSwipeCard.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -273,6 +274,8 @@ watch(
 
     <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
       <WindowBehaviorCard />
+      <!-- macOS-only: the gesture source is a native NSEvent monitor. -->
+      <TrackpadSwipeCard v-if="store.appMeta.platform === 'darwin'" />
     </div>
 
     <!-- Onboarding Card -->

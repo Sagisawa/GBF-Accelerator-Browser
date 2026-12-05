@@ -582,6 +582,8 @@ export class DataManagementService {
         customExtensionsToolbarButtonEnabled: settings.customExtensionsToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
+        trackpadSwipeEnabled: settings.trackpadSwipeEnabled,
+        trackpadSwipeBackDirection: settings.trackpadSwipeBackDirection,
         toolPanelAttachment: settings.toolPanelAttachment,
         immersiveToolbarTrigger: settings.immersiveToolbarTrigger,
         immersiveHoverDelayMs: settings.immersiveHoverDelayMs,
@@ -681,6 +683,12 @@ export class DataManagementService {
           : {}),
         ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
           ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }
+          : {}),
+        ...(typeof s.trackpadSwipeEnabled === 'boolean'
+          ? { trackpadSwipeEnabled: s.trackpadSwipeEnabled }
+          : {}),
+        ...(s.trackpadSwipeBackDirection === 'left' || s.trackpadSwipeBackDirection === 'right'
+          ? { trackpadSwipeBackDirection: s.trackpadSwipeBackDirection }
           : {}),
         ...(s.toolPanelAttachment !== undefined
           ? { toolPanelAttachment: sanitizeToolPanelAttachment(s.toolPanelAttachment) }

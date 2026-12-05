@@ -87,6 +87,8 @@ export interface BrowserConfigBundle {
     customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
+    trackpadSwipeEnabled?: boolean
+    trackpadSwipeBackDirection?: 'left' | 'right'
     toolPanelAttachment?: ToolPanelAttachmentMode
     immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
     immersiveHoverDelayMs?: number

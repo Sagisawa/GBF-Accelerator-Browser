@@ -175,6 +175,15 @@ export const en: TranslationSchema = {
       raidAutoPaste: 'Raid ID Auto-Paste',
       raidAutoPasteHint: 'Pastes an 8-character raid ID from the clipboard when you click the input on the raid ID page. Turn off to use native paste only.',
     },
+    trackpadSwipe: {
+      title: 'Trackpad Gestures',
+      enable: 'Two-finger swipe back / forward',
+      enableHint: 'Swipe left or right on the game view to go back or forward without pressing. macOS trackpads only, and "Swipe between pages" must be on in System Settings.',
+      direction: 'Swipe direction',
+      directionHint: 'The direction used to go back; the opposite direction goes forward.',
+      leftBack: 'Swipe left',
+      rightBack: 'Swipe right',
+    },
     bossKey: {
       title: 'Boss Key',
       ariaLabel: 'Enable Boss Key',

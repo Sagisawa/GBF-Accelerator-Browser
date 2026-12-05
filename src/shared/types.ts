@@ -455,6 +455,17 @@ export interface AppSettings {
   overlayPersistentWhenUnfocused: boolean
   /** Paste a validated raid ID when clicking the empty input on the raid ID page. */
   raidIdAutoPasteEnabled: boolean
+  /**
+   * macOS only: two-finger trackpad swipe navigates history (back / forward).
+   * Off by default — the gesture is recognised by a native NSEvent monitor.
+   */
+  trackpadSwipeEnabled: boolean
+  /**
+   * macOS only: which way the fingers move to go back.
+   * `left` = swipe left goes back (matches a non-natural scroll direction setup);
+   * `right` = the opposite. The other direction always goes forward.
+   */
+  trackpadSwipeBackDirection: TrackpadSwipeBackDirection
   /** Where the functional tool panel lives: separate dockable window or inline right pane. */
   toolPanelAttachment: ToolPanelAttachmentMode
   /** How the top toolbar is revealed while immersive mode is active. */
@@ -475,6 +486,8 @@ export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
   muteOnHide: true,
 }
 
+export type TrackpadSwipeBackDirection = 'left' | 'right'
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   gameEntry: DEFAULT_GAME_ENTRY,
@@ -493,6 +506,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   customExtensionsToolbarButtonEnabled: true,
   overlayPersistentWhenUnfocused: true,
   raidIdAutoPasteEnabled: true,
+  trackpadSwipeEnabled: false,
+  trackpadSwipeBackDirection: 'left',
   toolPanelAttachment: 'detached',
   immersiveToolbarTrigger: 'handle',
   immersiveHoverDelayMs: DEFAULT_IMMERSIVE_HOVER_DELAY_MS,

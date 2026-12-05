@@ -20,6 +20,7 @@ import {
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
+  type TrackpadSwipeBackDirection,
   type UpdateDialogAction,
   type UpdateDialogActionPayload,
 } from '@shared/types'
@@ -85,6 +86,15 @@ export function registerSystemIpc(ctx: IpcContext): void {
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED,
     (_event, enabled: boolean) => ctx.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED,
+    (_event, enabled: boolean) => ctx.appSettingsManager.setTrackpadSwipeEnabled(Boolean(enabled)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION,
+    (_event, direction: TrackpadSwipeBackDirection) =>
+      ctx.appSettingsManager.setTrackpadSwipeBackDirection(direction),
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT,

@@ -175,6 +175,15 @@ export const ja: TranslationSchema = {
       raidAutoPaste: '参戦ID 自動貼り付け',
       raidAutoPasteHint: '参戦ID入力ページで入力欄をクリックすると、クリップボードの8文字の参戦IDを自動で貼り付けます。オフにすると通常の貼り付けのみになります。',
     },
+    trackpadSwipe: {
+      title: 'トラックパッド操作',
+      enable: '2本指スワイプで戻る／進む',
+      enableHint: 'ゲーム画面を2本指で左右にスワイプすると、押し込まずに戻る／進むができます。macOS のトラックパッド専用で、システム設定の「ページ間をスワイプ」を有効にする必要があります。',
+      direction: 'スワイプ方向',
+      directionHint: '戻る操作に使う方向を指定します。逆方向は進むになります。',
+      leftBack: '左へスワイプ',
+      rightBack: '右へスワイプ',
+    },
     bossKey: {
       title: 'ボスキー',
       ariaLabel: 'ボスキーを有効化',

@@ -173,6 +173,15 @@ export const zh = {
       raidAutoPaste: '参战ID 自动粘贴',
       raidAutoPasteHint: '在参战ID输入页点击输入框时，自动粘贴剪贴板中的 8 位参战ID；关闭后只使用系统原生粘贴。',
     },
+    trackpadSwipe: {
+      title: '触控板手势',
+      enable: '双指轻扫后退 / 前进',
+      enableHint: '在游戏画面上双指左右轻扫即可后退或前进，无需按压。仅限 macOS 触控板，且需系统开启「在页面之间轻扫」。',
+      direction: '轻扫方向',
+      directionHint: '指定后退所用的方向，反方向用于前进。',
+      leftBack: '向左轻扫',
+      rightBack: '向右轻扫',
+    },
     bossKey: {
       title: '老板键',
       ariaLabel: '启用老板键',

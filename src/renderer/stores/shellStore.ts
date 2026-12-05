@@ -37,6 +37,7 @@ import {
   type ProfileActionResult,
   type ProfileInfo,
   type ToolPanelAttachmentMode,
+  type TrackpadSwipeBackDirection,
   type RenameProfileInput,
   type SetProfileDockModeInput,
   type SetProfileGameEntryInput,
@@ -1328,6 +1329,20 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setTrackpadSwipeEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
+  async function setTrackpadSwipeBackDirection(
+    direction: TrackpadSwipeBackDirection,
+  ): Promise<AppSettings> {
+    const next = await window.gbfShell.setTrackpadSwipeBackDirection(direction)
+    appSettings.value = next
+    return next
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -2026,6 +2041,8 @@ export const useShellStore = defineStore('shell', () => {
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
     setRaidIdAutoPasteEnabled,
+    setTrackpadSwipeEnabled,
+    setTrackpadSwipeBackDirection,
     openEngineConsole,
     openAppRepo,
     updateBossKey,

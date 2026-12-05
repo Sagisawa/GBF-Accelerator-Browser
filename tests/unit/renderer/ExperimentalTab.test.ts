@@ -119,4 +119,37 @@ describe('ExperimentalTab.vue', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows the trackpad swipe card only on macOS', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    const title = translate('zh', 'settings.trackpadSwipe.title')
+
+    const mountTab = () =>
+      mount(ExperimentalTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            WindowBehaviorCard: true,
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+            DataBackupCard: true,
+          },
+        },
+      })
+
+    store.appMeta = { ...store.appMeta, platform: 'win32' }
+    const windowsTab = mountTab()
+    await nextTick()
+    expect(windowsTab.text()).not.toContain(title)
+    windowsTab.unmount()
+
+    store.appMeta = { ...store.appMeta, platform: 'darwin' }
+    const macTab = mountTab()
+    await nextTick()
+    expect(macTab.text()).toContain(title)
+    macTab.unmount()
+  })
 })

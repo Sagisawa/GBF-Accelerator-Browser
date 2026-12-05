@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import {
   AppSettingsManager,
+  defaultTrackpadSwipeEnabled,
   sanitizeAppSettings,
   sanitizeBossKeyConfig,
   type GlobalShortcutAdapter,
@@ -42,7 +43,11 @@ describe('AppSettingsManager', () => {
     const dir = makeTempDir()
     const mgr = new AppSettingsManager({ userDataDir: dir })
 
-    expect(mgr.getSettings()).toEqual(DEFAULT_APP_SETTINGS)
+    expect(mgr.getSettings()).toEqual({
+      ...DEFAULT_APP_SETTINGS,
+      // Platform-derived on purpose: macOS ships the trackpad gesture on.
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
+    })
     expect(fs.existsSync(path.join(dir, 'app-settings.json'))).toBe(false)
   })
 
@@ -191,6 +196,8 @@ describe('AppSettingsManager', () => {
       customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
+      trackpadSwipeBackDirection: 'left',
       toolPanelAttachment: 'detached',
       immersiveToolbarTrigger: 'handle',
       immersiveHoverDelayMs: 200,
@@ -234,6 +241,8 @@ describe('AppSettingsManager', () => {
       customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
       raidIdAutoPasteEnabled: true,
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
+      trackpadSwipeBackDirection: 'left',
       toolPanelAttachment: 'detached',
       immersiveToolbarTrigger: 'handle',
       immersiveHoverDelayMs: 200,
@@ -321,6 +330,41 @@ describe('AppSettingsManager', () => {
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().overlayPersistentWhenUnfocused,
     ).toBe(true)
+  })
+
+  it('defaults trackpad swipe per platform, remembers direction and opt-out', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().trackpadSwipeEnabled).toBe(defaultTrackpadSwipeEnabled())
+    expect(mgr.getSettings().trackpadSwipeBackDirection).toBe('left')
+
+    const disabled = mgr.setTrackpadSwipeEnabled(false)
+    expect(disabled.trackpadSwipeEnabled).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ trackpadSwipeEnabled: false }),
+    )
+
+    const flipped = mgr.setTrackpadSwipeBackDirection('right')
+    expect(flipped.trackpadSwipeBackDirection).toBe('right')
+
+    // An explicit choice must survive a reload on the same platform.
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings(),
+    ).toEqual(
+      expect.objectContaining({
+        trackpadSwipeEnabled: false,
+        trackpadSwipeBackDirection: 'right',
+      }),
+    )
+  })
+
+  it('treats an unknown trackpad direction as left', () => {
+    expect(
+      new AppSettingsManager({ userDataDir: makeTempDir() }).applyImportedSettings({
+        trackpadSwipeBackDirection: 'sideways' as never,
+      }).trackpadSwipeBackDirection,
+    ).toBe('left')
   })
 
   it('defaults raidIdAutoPasteEnabled to true and persists opt-out changes', () => {

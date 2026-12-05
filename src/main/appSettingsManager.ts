@@ -18,6 +18,7 @@ import {
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
+  type TrackpadSwipeBackDirection,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
 import {
@@ -55,6 +56,8 @@ interface PersistedAppSettings {
   customExtensionsToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
   raidIdAutoPasteEnabled?: boolean
+  trackpadSwipeEnabled?: boolean
+  trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
   toolPanelAttachment?: ToolPanelAttachmentMode
   immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
   immersiveHoverDelayMs?: number
@@ -65,6 +68,19 @@ interface PersistedAppSettings {
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
   return raw === 'inline' ? 'inline' : 'detached'
+}
+
+/**
+ * macOS ships the gesture enabled: it is the platform the feature exists for, and a
+ * default-off toggle means nobody discovers it. Other platforms have no NSEvent monitor,
+ * so they stay off and the UI is not even rendered.
+ */
+export function defaultTrackpadSwipeEnabled(): boolean {
+  return process.platform === 'darwin'
+}
+
+export function sanitizeTrackpadSwipeBackDirection(raw: unknown): TrackpadSwipeBackDirection {
+  return raw === 'right' ? 'right' : 'left'
 }
 
 export function sanitizeImmersiveToolbarTrigger(raw: unknown): ImmersiveToolbarTriggerMode {
@@ -168,6 +184,13 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.raidIdAutoPasteEnabled === 'boolean'
         ? obj.raidIdAutoPasteEnabled
         : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
+    trackpadSwipeEnabled:
+      typeof obj.trackpadSwipeEnabled === 'boolean'
+        ? obj.trackpadSwipeEnabled
+        : defaultTrackpadSwipeEnabled(),
+    trackpadSwipeBackDirection: sanitizeTrackpadSwipeBackDirection(
+      obj.trackpadSwipeBackDirection,
+    ),
     toolPanelAttachment: sanitizeToolPanelAttachment(obj.toolPanelAttachment),
     immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(obj.immersiveToolbarTrigger),
     immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(obj.immersiveHoverDelayMs),
@@ -230,6 +253,8 @@ export class AppSettingsManager {
     const migrated: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
+      // Fresh installs never pass through sanitize, so apply the platform default here too.
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
       gameEntry: DEFAULT_APP_SETTINGS.gameEntry,
       theme: DEFAULT_APP_SETTINGS.theme,
       language: DEFAULT_APP_SETTINGS.language,
@@ -260,6 +285,8 @@ export class AppSettingsManager {
       customExtensionsToolbarButtonEnabled: target.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
+      trackpadSwipeEnabled: target.trackpadSwipeEnabled,
+      trackpadSwipeBackDirection: target.trackpadSwipeBackDirection,
       toolPanelAttachment: target.toolPanelAttachment,
       immersiveToolbarTrigger: target.immersiveToolbarTrigger,
       immersiveHoverDelayMs: target.immersiveHoverDelayMs,
@@ -292,6 +319,8 @@ export class AppSettingsManager {
       customExtensionsToolbarButtonEnabled: this.settings.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
+      trackpadSwipeEnabled: this.settings.trackpadSwipeEnabled,
+      trackpadSwipeBackDirection: this.settings.trackpadSwipeBackDirection,
       toolPanelAttachment: this.settings.toolPanelAttachment,
       immersiveToolbarTrigger: this.settings.immersiveToolbarTrigger,
       immersiveHoverDelayMs: this.settings.immersiveHoverDelayMs,
@@ -497,6 +526,42 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  /** Narrow read for the per-gesture hot path: no full settings clone. */
+  getTrackpadSwipeConfig(): { enabled: boolean; backDirection: TrackpadSwipeBackDirection } {
+    return {
+      enabled: this.settings.trackpadSwipeEnabled,
+      backDirection: this.settings.trackpadSwipeBackDirection,
+    }
+  }
+
+  setTrackpadSwipeEnabled(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.trackpadSwipeEnabled === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      trackpadSwipeEnabled: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): AppSettings {
+    const next = sanitizeTrackpadSwipeBackDirection(direction)
+    if (this.settings.trackpadSwipeBackDirection === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      trackpadSwipeBackDirection: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): AppSettings {
     const next = sanitizeToolPanelAttachment(mode)
     if (this.settings.toolPanelAttachment === next) {
@@ -622,6 +687,8 @@ export class AppSettingsManager {
     customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
     raidIdAutoPasteEnabled?: boolean
+    trackpadSwipeEnabled?: boolean
+    trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
     toolPanelAttachment?: ToolPanelAttachmentMode
     immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
     immersiveHoverDelayMs?: number
@@ -668,6 +735,14 @@ export class AppSettingsManager {
         typeof input.raidIdAutoPasteEnabled === 'boolean'
           ? input.raidIdAutoPasteEnabled
           : this.settings.raidIdAutoPasteEnabled,
+      trackpadSwipeEnabled:
+        typeof input.trackpadSwipeEnabled === 'boolean'
+          ? input.trackpadSwipeEnabled
+          : this.settings.trackpadSwipeEnabled,
+      trackpadSwipeBackDirection:
+        input.trackpadSwipeBackDirection !== undefined
+          ? sanitizeTrackpadSwipeBackDirection(input.trackpadSwipeBackDirection)
+          : this.settings.trackpadSwipeBackDirection,
       toolPanelAttachment:
         input.toolPanelAttachment !== undefined
           ? sanitizeToolPanelAttachment(input.toolPanelAttachment)

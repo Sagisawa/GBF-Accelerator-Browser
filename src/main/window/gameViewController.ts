@@ -31,7 +31,8 @@ import {
   sanitizeGamePageMetrics,
 } from '../gameViewport'
 import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
-import { MacViewClipper } from '../macClipHelper'
+import { MacViewClipper, registerMacScrollSwipeListener } from '../macClipHelper'
+import { handleTrackpadSwipeGesture } from '../macTrackpadSwipeBack'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
@@ -47,6 +48,8 @@ export interface GameViewCallbacks {
   getDefaultEntryUrl(): string
   isClosingOrDisposed(): boolean
   getTheme(): AppTheme
+  /** macOS trackpad swipe config; absent on unsupported platforms. */
+  getTrackpadSwipeConfig?(): { enabled: boolean; backDirection: 'left' | 'right' }
   getLanguage(): AppLanguage
   getAlwaysOnTop(): boolean
   getKeepRunningInBackground(): boolean
@@ -116,6 +119,7 @@ export class GameViewController {
   private gameNavigationCommitted = false
   private startupPending = false
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
+  private disposeTrackpadSwipe: (() => void) | null = null
   private extensionContextMenuGroups = new Map<
     string,
     { extensionId?: string; title: string; items: TarouContextMenuItem[] }
@@ -154,6 +158,34 @@ export class GameViewController {
         this.callbacks.onReloadMetricsSettled?.(committedMetrics)
       },
     })
+
+    // Trackpad swipe navigation. The gesture source is AppKit's NSEvent monitor, so it
+    // only exists on macOS; registering unconditionally there keeps the settings toggle
+    // live without a restart (the policy reads the setting per gesture). The monitor is
+    // observation-only — it never consumes the event and only accumulates two doubles.
+    if (process.platform === 'darwin') {
+      this.disposeTrackpadSwipe = registerMacScrollSwipeListener((gesture) => {
+        if (this.callbacks.isClosingOrDisposed()) {
+          this.releaseTrackpadSwipe()
+          return
+        }
+        handleTrackpadSwipeGesture(gesture, {
+          getWebContents: () => this.getAliveGameWebContents(),
+          getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
+        })
+      })
+    } else if (this.callbacks.getTrackpadSwipeConfig?.().enabled) {
+      console.warn(
+        `[swipe-back] trackpad swipe is macOS-only; setting ignored on ${process.platform}`,
+      )
+    }
+  }
+
+  /** Detaches the trackpad swipe listener (macOS). Safe to call more than once. */
+  private releaseTrackpadSwipe(): void {
+    const dispose = this.disposeTrackpadSwipe
+    this.disposeTrackpadSwipe = null
+    dispose?.()
   }
 
   getGameView(): WebContentsView | null {
@@ -612,6 +644,9 @@ export class GameViewController {
     this.attachContextMenu(wc)
 
     wc.on('destroyed', () => {
+      // Detach before the early return below: closing a window takes that path, and the
+      // listener must not outlive the view it serves.
+      this.releaseTrackpadSwipe()
       const currentMain = this.callbacks.getMainWindow()
       if (this.callbacks.isClosingOrDisposed() || !currentMain || currentMain.isDestroyed()) {
         return
