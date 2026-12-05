@@ -31,6 +31,7 @@ import { isWindowsF5ReloadShortcut } from '@shared/platform'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
+import type { DiagnosticsSink } from './diagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import {
@@ -46,6 +47,10 @@ import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } fro
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
+import {
+  isGreeTouchEmulationTargetUrl,
+  MobileTouchEmulationController,
+} from './mobileTouchEmulation'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
 import {
   canNavigateHistoryBack,
@@ -80,12 +85,14 @@ export interface CompanionWindowManagerOptions {
   getDefaultAlwaysOnTop?: () => boolean
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
+  getDefaultGreeTouchEmulation?: () => boolean
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
   onOpenFloatingBallSettings?: () => void
   onOpenTarouWindowPanel?: () => void
+  diagnosticsSink?: DiagnosticsSink
 }
 
 export interface OpenCompanionWindowOptions {
@@ -119,6 +126,7 @@ interface CompanionWindowEntry {
   gestureOverlay: GestureOverlay
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
+  mobileTouchEmulationCtrl: MobileTouchEmulationController
   metrics: GamePageMetrics
   stableGbfGameWidth: number
   lastClipBounds: Rectangle | null
@@ -198,7 +206,9 @@ export class CompanionWindowManager {
   private readonly getDefaultAlwaysOnTop?: () => boolean
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
+  private readonly getDefaultGreeTouchEmulation?: () => boolean
   private readonly getKeepRunningInBackground?: () => boolean
+  private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
@@ -224,12 +234,14 @@ export class CompanionWindowManager {
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
+    this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.overlayPersistentWhenUnfocused =
       options.getOverlayPersistentWhenUnfocused?.() ?? true
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
+    this.diagnosticsSink = options.diagnosticsSink
     this.onOpenTarouWindowPanel = options.onOpenTarouWindowPanel
   }
 
@@ -270,6 +282,52 @@ export class CompanionWindowManager {
         wc.reload()
       } else if (action.kind === 'navigate') {
         void wc.loadURL(action.url)
+      }
+    }
+  }
+
+  /**
+   * Companion-window counterpart of `GameViewController.setMobileTouchEmulationEnabled`:
+   * GREE only, and only while the view sits on a document whose interaction is drawn on a
+   * createjs canvas (gacha result, battle result, uncap, Vyrn's stroll, login bonus). Those
+   * pages park their timeline on a canvas click and the canvas accepts touch events only, so
+   * a mouse can never advance them.
+   *
+   * The preference and the entry are read live, so both a settings toggle and an entry switch
+   * land here. `allowDisable` must stay false for in-document (hash) navigation: the document
+   * may have bound touch listeners at load, and taking them away leaves it unclickable.
+   */
+  private async applyEntryTouchEmulation(
+    entry: CompanionWindowEntry,
+    targetUrl?: string,
+    options?: { allowDisable?: boolean },
+  ): Promise<void> {
+    const wc = entry.gameView.webContents
+    if (wc.isDestroyed()) return
+    const url = targetUrl ?? entry.currentUrl
+    const shouldEnable =
+      this.resolveGreeTouchEmulationRequested() && isGreeTouchEmulationTargetUrl(url)
+    if (!shouldEnable && options?.allowDisable === false) return
+    await entry.mobileTouchEmulationCtrl.setEnabled(shouldEnable, wc)
+  }
+
+  private resolveGreeTouchEmulationRequested(): boolean {
+    const requested = this.getDefaultGreeTouchEmulation?.() ?? true
+    return requested && isMobileGameEntry(this.getDefaultGameEntry())
+  }
+
+  /**
+   * Re-derives the override for every companion window after the preference or the entry
+   * changed. Dropping it mid-document needs a reload for the same reason the main window
+   * reloads: the document bound its touch listeners at load and would otherwise lose them.
+   */
+  async syncGreeTouchEmulation(): Promise<void> {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      const wasApplied = entry.mobileTouchEmulationCtrl.isApplied()
+      await this.applyEntryTouchEmulation(entry, undefined, { allowDisable: true })
+      if (wasApplied && !entry.mobileTouchEmulationCtrl.isApplied()) {
+        this.reloadEntry(entry)
       }
     }
   }
@@ -448,6 +506,7 @@ export class CompanionWindowManager {
       mobileScrollbarCssCtrl: new MobileScrollbarCssController(
         isMobileGameEntry(this.getDefaultGameEntry()),
       ),
+      mobileTouchEmulationCtrl: new MobileTouchEmulationController(false, this.diagnosticsSink),
       metrics: { ...DEFAULT_GAME_METRICS },
       stableGbfGameWidth: 0,
       lastClipBounds: null,
@@ -518,6 +577,7 @@ export class CompanionWindowManager {
     win.on('closed', () => {
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
+      void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -794,10 +854,12 @@ export class CompanionWindowManager {
   private attachWebContentsListeners(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
 
-    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+    wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       entry.reloadGuard.onNavigationStart(entry.metrics)
       entry.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
+      // The outgoing document still owns the view, so pass the URL being committed.
+      void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -820,14 +882,19 @@ export class CompanionWindowManager {
       if (!wc.isDestroyed()) {
         void entry.mobileScrollbarCssCtrl.sync(wc)
       }
+      void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
     })
     wc.on('did-navigate-in-page', (_e, url) => {
       entry.currentUrl = url
+      // Hash navigation keeps the same document: enabling is safe, disabling is not.
+      void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })
     })
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) {
         wc.setZoomFactor(entry.zoomFactor)
         void entry.mobileScrollbarCssCtrl.sync(wc)
+        // Enable-only: the document has already bound its input model by DOMContentLoaded.
+        void this.applyEntryTouchEmulation(entry, undefined, { allowDisable: false })
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -852,7 +919,13 @@ export class CompanionWindowManager {
       handleMainFrameLoadDone(true)
     })
     wc.on('did-fail-load', (_e, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3) return
+      if (!isMainFrame) return
+      // A failed or aborted navigation leaves the previous document on screen, but
+      // `did-start-navigation` already dropped the override for the URL it was about to
+      // commit. Re-derive it from what is actually committed, before the -3 early return
+      // because ERR_ABORTED is precisely the case that needs it.
+      void this.applyEntryTouchEmulation(entry, undefined, { allowDisable: true })
+      if (errorCode === -3) return
       entry.reloadGuard.onLoadFailed()
     })
 

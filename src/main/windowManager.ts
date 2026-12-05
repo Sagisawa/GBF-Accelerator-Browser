@@ -206,6 +206,8 @@ export class WindowManager {
   private gbfSubmenuVisible = false
   /** GREE SP only: whether mouse input is translated into touch events (see MobileTouchEmulationController). */
   private greeTouchEmulation = true
+  /** Companion windows own their own controllers; they are told to re-derive on every change. */
+  private companionTouchEmulationSync: (() => void) | null = null
   private isClosing = false
   private isDisposed = false
   private isDragging = false
@@ -2551,7 +2553,7 @@ export class WindowManager {
 
   /**
    * GREE-only switch for mouse-to-touch translation. Off restores the stock behaviour, which
-   * means the createjs gacha animation stops accepting clicks again.
+   * means the createjs productions stop accepting clicks again.
    */
   async setGreeTouchEmulation(enabled: boolean): Promise<LayoutState> {
     const next = Boolean(enabled)
@@ -2565,6 +2567,7 @@ export class WindowManager {
     if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
       this.reload()
     }
+    this.companionTouchEmulationSync?.()
     this.savePersistedLayout()
     this.emitLayoutState()
     return this.getLayoutState()
@@ -2575,6 +2578,16 @@ export class WindowManager {
     void this.gameViewCtrl.setMobileTouchEmulationEnabled(
       this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
     )
+    this.companionTouchEmulationSync?.()
+  }
+
+  /**
+   * Registered by the profile runtime once companion windows exist: they keep their own
+   * `MobileTouchEmulationController` per window, so a preference or entry change has to be
+   * pushed to them instead of being read at apply time.
+   */
+  setCompanionTouchEmulationSync(sync: (() => void) | null): void {
+    this.companionTouchEmulationSync = sync
   }
 
   async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {
@@ -2634,6 +2647,7 @@ export class WindowManager {
       if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
         this.reload()
       }
+      this.companionTouchEmulationSync?.()
     }
     if (prefs.gameZoomFactor !== undefined) {
       this.gameViewCtrl.setGameZoomFactorValue(prefs.gameZoomFactor)

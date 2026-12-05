@@ -5,15 +5,37 @@ import type { DiagnosticsSink } from './diagnostics'
 export const MOBILE_TOUCH_MAX_POINTS = 5
 
 /**
- * Routes whose rendering is canvas-only and therefore unreachable with a mouse:
- * `#gacha/normal/result/:type/:id(/:ticketId)` and `#gacha/result/:type/:id(/:ticketId)`
- * both render the result animation through createjs.
+ * Documents whose interaction is drawn on a createjs canvas that only accepts touch events.
+ *
+ * GBF ships two rendering paths for these "productions": the DOM does the clicking on most
+ * pages, but these put their buttons inside the canvas, and the canvas stops the timeline and
+ * waits for a click before continuing. On a real phone that works; under Electron there are no
+ * touch events to feed it, so the production freezes.
+ *
+ * Each entry traces back to a cjs script that calls `createjs.Touch.enable()` *and* parks the
+ * timeline on an `addEventListener("click")`:
+ *   - `cjs/gacha_new_2025_scene1|2`     → gacha result
+ *   - `cjs/lb_classup_result`           → battle result (level-cap breakthrough)
+ *   - `cjs/transcendence_*`             → evolution / uncap
+ *   - `cjs/vyrn_sampo_result_*`         → Vyrn's stroll result
+ *   - `cjs/loginbonus_usual_*`          → login bonus (skip button only)
  */
-const GACHA_RESULT_HASH = /#gacha\/(?:normal\/)?result(?:\/|$)/i
+const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
+  // #gacha/normal/result/:type/:id(/:ticketId) and #gacha/result/:type/:id(/:ticketId)
+  /#gacha\/(?:normal\/)?result(?:\/|$)/i,
+  // #result/:raid_id plus the result_* variants (multi, quest, dungeon, ...)
+  /#result(?:_[a-z]+)?(?:\/|$)/i,
+  // #evolution/:from/:kind/:id — character and weapon uncap
+  /#evolution(?:\/|$)/i,
+  // #vyrnsampo/... — Vyrn's stroll
+  /#vyrnsampo(?:\/|$)/i,
+  // #loginbonus/:cjsname and its limited / roulette / limited-quantity variants
+  /#(?:loginbonus|limitedloginbonus|rouletteloginbonus|limited_quantity_login_bonus)(?:\/|$)/i,
+]
 
 /**
- * True only for the GBF gacha result document, the single page in the SP build whose
- * interaction lives inside a createjs canvas. Everything else keeps the stock input model.
+ * True only for the GBF documents whose interaction lives inside a createjs canvas.
+ * Everything else keeps the stock input model.
  */
 export function isGreeTouchEmulationTargetUrl(rawUrl: string): boolean {
   if (!rawUrl) return false
@@ -21,7 +43,7 @@ export function isGreeTouchEmulationTargetUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl)
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
     if (!isGBFGameApiHost(parsed.hostname)) return false
-    return GACHA_RESULT_HASH.test(parsed.hash)
+    return TOUCH_ONLY_SURFACES.some((pattern) => pattern.test(parsed.hash))
   } catch {
     return false
   }
@@ -61,11 +83,11 @@ export interface TouchEmulatableWebContents {
  * Electron renderer never exposes the TouchEvent API — so the animation's "skip / tap to
  * continue" frame can never be dismissed with a mouse.
  *
- * Emulation restores the missing half of that contract, and only for the gacha result
- * document (`isGreeTouchEmulationTargetUrl`). Because the emission mode is additive,
- * switching it ON mid-document is harmless; switching it OFF mid-document is not, since the
- * document may have bound touch listeners at load and would then lose them. A full
- * navigation may flip either way, because the next document reads the state at load.
+ * Emulation restores the missing half of that contract, and only for the documents whose
+ * interaction lives on such a canvas (`isGreeTouchEmulationTargetUrl`). Because the emission
+ * mode is additive, switching it ON mid-document is harmless; switching it OFF mid-document is
+ * not, since the document may have bound touch listeners at load and would then lose them. A
+ * full navigation may flip either way, because the next document reads the state at load.
  *
  * `web`/`steam` partitions never reach this controller.
  */
@@ -162,16 +184,32 @@ export class MobileTouchEmulationController {
       })
     } catch (error) {
       this.applied = false
+      // The first command may already have landed, and `release()` has nothing to undo (it
+      // saw `applied === false`), so a half-applied override has to be cleared here.
+      await this.clearOverrides(dbg)
       this.report('mobile-touch-emulation-apply-failed', error)
       return
     }
 
     if (!this.enabled || gen !== this.generation) {
-      // Disabled while the commands were in flight; leave teardown to release().
+      // Disabled while the commands were in flight. `release()` already ran and saw nothing
+      // applied, so leaving teardown to it would strand the override on a page that is no
+      // longer gated by the switch.
+      await this.clearOverrides(dbg)
       return
     }
     this.applied = true
     this.report('mobile-touch-emulation-applied')
+  }
+
+  /** Best-effort undo; a detached or closing session is not actionable. */
+  private async clearOverrides(dbg: TouchEmulationDebugger): Promise<void> {
+    try {
+      await dbg.sendCommand('Emulation.setEmitTouchEventsForMouse', { enabled: false })
+      await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+    } catch {
+      // Transient navigation / teardown failures are not actionable.
+    }
   }
 
   /**
@@ -191,11 +229,10 @@ export class MobileTouchEmulationController {
     const dbg = target.debugger
     try {
       if (!dbg.isAttached()) return
-      await dbg.sendCommand('Emulation.setEmitTouchEventsForMouse', { enabled: false })
-      await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
     } catch {
-      // Transient navigation / teardown failures are not actionable.
+      return
     }
+    await this.clearOverrides(dbg)
   }
 
   private report(event: string, error?: unknown): void {

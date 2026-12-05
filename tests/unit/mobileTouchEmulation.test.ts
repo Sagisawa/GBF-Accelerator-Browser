@@ -128,6 +128,61 @@ describe('MobileTouchEmulationController', () => {
     expect(ctrl.isApplied()).toBe(false)
   })
 
+  it('undoes an in-flight application that was disabled mid-command', async () => {
+    const { wc, sendCommandMock } = createMockWebContents()
+    const ctrl = new MobileTouchEmulationController(true)
+
+    let releaseSecond!: () => void
+    let signalSecond!: () => void
+    const secondStarted = new Promise<void>((resolve) => {
+      signalSecond = resolve
+    })
+    sendCommandMock.mockImplementation((method: string) => {
+      if (method !== 'Emulation.setEmitTouchEventsForMouse') return Promise.resolve()
+      signalSecond()
+      return new Promise<void>((resolve) => {
+        releaseSecond = resolve
+      })
+    })
+
+    const applying = ctrl.sync(wc)
+    await secondStarted
+    // Disabled while the second command is still parked in flight: release() has already
+    // run and saw nothing applied, so apply() itself has to undo the overrides.
+    await ctrl.setEnabled(false, wc)
+    sendCommandMock.mockClear()
+    sendCommandMock.mockResolvedValue(undefined)
+    releaseSecond()
+    await applying
+
+    expect(ctrl.isApplied()).toBe(false)
+    expect(sendCommandMock).toHaveBeenCalledWith('Emulation.setEmitTouchEventsForMouse', {
+      enabled: false,
+    })
+    expect(sendCommandMock).toHaveBeenCalledWith('Emulation.setTouchEmulationEnabled', {
+      enabled: false,
+    })
+  })
+
+  it('undoes a partially applied override when the second command fails', async () => {
+    const { wc, sendCommandMock } = createMockWebContents()
+    sendCommandMock
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Session closed'))
+      .mockResolvedValue(undefined)
+    const ctrl = new MobileTouchEmulationController(true)
+
+    await ctrl.sync(wc)
+
+    expect(ctrl.isApplied()).toBe(false)
+    expect(sendCommandMock).toHaveBeenCalledWith('Emulation.setEmitTouchEventsForMouse', {
+      enabled: false,
+    })
+    expect(sendCommandMock).toHaveBeenCalledWith('Emulation.setTouchEmulationEnabled', {
+      enabled: false,
+    })
+  })
+
   it('releases by clearing the overrides only, so the extension bridge keeps its session', async () => {
     const { wc, detachMock, sendCommandMock, isAttached } = createMockWebContents()
     const ctrl = new MobileTouchEmulationController(true)
@@ -159,7 +214,7 @@ describe('MobileTouchEmulationController', () => {
 })
 
 describe('isGreeTouchEmulationTargetUrl', () => {
-  it('matches only the gacha result routes on GBF game hosts', () => {
+  it('matches the gacha result routes', () => {
     expect(
       isGreeTouchEmulationTargetUrl(
         'https://game.granbluefantasy.jp/#gacha/normal/result/ticketonly/14131',
@@ -171,11 +226,47 @@ describe('isGreeTouchEmulationTargetUrl', () => {
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/result')).toBe(true)
   })
 
-  it('leaves every other page on the stock input model', () => {
+  it('matches the other productions that park their timeline on a canvas click', () => {
+    // battle result, including the result_* variants
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345')).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_multi/12345/2'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_dungeon/12345'),
+    ).toBe(true)
+    // character / weapon uncap
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#evolution/123/1/456')).toBe(
+      true,
+    )
+    // Vyrn's stroll result
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#vyrnsampo/area')).toBe(
+      true,
+    )
+    // login bonus and its three limited variants
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#loginbonus/usual_010'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limitedloginbonus/x'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#rouletteloginbonus/x'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limited_quantity_login_bonus/x'),
+    ).toBe(true)
+  })
+
+  it('leaves ordinary pages on the stock input model', () => {
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage')).toBe(false)
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha')).toBe(false)
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/assist_entry_id'),
+    ).toBe(false)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#raid/12345')).toBe(false)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#coopraid/room/12345'),
     ).toBe(false)
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/normal/result_set'),

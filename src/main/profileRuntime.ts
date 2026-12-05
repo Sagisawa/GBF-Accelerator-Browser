@@ -268,6 +268,7 @@ export class ProfileRuntime {
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
+      getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
@@ -283,6 +284,10 @@ export class ProfileRuntime {
           this.extensionBridge.openExtensionPopup(viewPath)
         }
       },
+      diagnosticsSink: options.diagnosticsSink,
+    })
+    this.windowManager.setCompanionTouchEmulationSync(() => {
+      void this.companionWindows.syncGreeTouchEmulation()
     })
 
     this.extensionBridge = new ExtensionHostBridge({

@@ -288,9 +288,10 @@ export class GameViewController {
   }
 
   /**
-   * Applies the emulation only while the view is on the gacha result document. `targetUrl`
-   * lets a navigation handler pass the URL it is about to commit, since `getURL()` still
-   * reports the outgoing document at that point.
+   * Applies the emulation only while the view is on a document whose interaction lives inside a
+   * createjs canvas (`isGreeTouchEmulationTargetUrl`). `targetUrl` lets a navigation handler pass
+   * the URL it is about to commit, since `getURL()` still reports the outgoing document at that
+   * point.
    *
    * `allowDisable` must stay false for in-document (hash) navigations: a document that
    * loaded with emulation on has already bound touch listeners, and taking them away
