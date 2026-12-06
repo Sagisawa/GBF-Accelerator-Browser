@@ -183,6 +183,139 @@ describe('MobileTouchEmulationController', () => {
     })
   })
 
+  it('serializes ON → OFF → ON so the cancelled generation cannot wipe the new one', async () => {
+    const { wc, sendCommandMock } = createMockWebContents()
+    const ctrl = new MobileTouchEmulationController(true)
+
+    let releaseParked!: () => void
+    let signalParked!: () => void
+    const parked = new Promise<void>((resolve) => {
+      signalParked = resolve
+    })
+    let shouldPark = true
+    sendCommandMock.mockImplementation((method: string) => {
+      if (shouldPark && method === 'Emulation.setEmitTouchEventsForMouse') {
+        shouldPark = false
+        signalParked()
+        return new Promise<void>((resolve) => {
+          releaseParked = resolve
+        })
+      }
+      return Promise.resolve({})
+    })
+
+    const first = ctrl.sync(wc)
+    await parked
+    // OFF must resolve without waiting for the parked command: the in-flight apply is the one
+    // that has to undo itself when it resumes.
+    await ctrl.setEnabled(false, wc)
+    const second = ctrl.setEnabled(true, wc)
+
+    sendCommandMock.mockClear()
+    releaseParked()
+    await first
+    await second
+
+    // The cancelled generation tears its own pair down before the new generation runs, so the
+    // document ends up with the override ON rather than silently cleared behind `applied`.
+    expect(sendCommandMock.mock.calls.map(([method]) => method)).toEqual([
+      'Emulation.setEmitTouchEventsForMouse',
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setEmitTouchEventsForMouse',
+    ])
+    expect(ctrl.isApplied()).toBe(true)
+  })
+
+  it('queues a re-enable behind an in-flight teardown instead of interleaving CDP commands', async () => {
+    const { wc, sendCommandMock } = createMockWebContents({ attached: true })
+    const ctrl = new MobileTouchEmulationController(true)
+    await ctrl.sync(wc)
+    expect(ctrl.isApplied()).toBe(true)
+
+    let releaseParked!: () => void
+    let signalParked!: () => void
+    const parked = new Promise<void>((resolve) => {
+      signalParked = resolve
+    })
+    let shouldPark = true
+    sendCommandMock.mockImplementation((method: string) => {
+      if (shouldPark && method === 'Emulation.setEmitTouchEventsForMouse') {
+        shouldPark = false
+        signalParked()
+        return new Promise<void>((resolve) => {
+          releaseParked = resolve
+        })
+      }
+      return Promise.resolve({})
+    })
+
+    const off = ctrl.setEnabled(false, wc)
+    await parked
+    const on = ctrl.setEnabled(true, wc)
+
+    releaseParked()
+    await off
+    await on
+
+    expect(sendCommandMock.mock.calls.map(([method]) => method)).toEqual([
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setEmitTouchEventsForMouse',
+      'Emulation.setEmitTouchEventsForMouse',
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setEmitTouchEventsForMouse',
+    ])
+    expect(ctrl.isApplied()).toBe(true)
+  })
+
+  it('re-attaches and re-sends the overrides after the shared debugger is detached externally', async () => {
+    const { wc, attachMock, sendCommandMock, detachMock, isAttached } = createMockWebContents({
+      attached: true,
+    })
+    const ctrl = new MobileTouchEmulationController(true)
+    await ctrl.sync(wc)
+    expect(ctrl.isApplied()).toBe(true)
+
+    // DevTools opening, an extension unregistering or `chrome.debugger.detach` all tear the
+    // shared session down; Chromium drops every `Emulation.*` override with it.
+    detachMock()
+    expect(isAttached()).toBe(false)
+    attachMock.mockClear()
+    sendCommandMock.mockClear()
+
+    await ctrl.sync(wc)
+
+    expect(attachMock).toHaveBeenCalledTimes(1)
+    expect(attachMock).toHaveBeenCalledWith('1.3')
+    expect(sendCommandMock).toHaveBeenCalledTimes(2)
+    expect(ctrl.isApplied()).toBe(true)
+  })
+
+  it('clears applied when re-attaching fails after an external detach, and recovers on next sync', async () => {
+    const { wc, attachMock, sendCommandMock, detachMock } = createMockWebContents({
+      attached: true,
+    })
+    const ctrl = new MobileTouchEmulationController(true)
+    await ctrl.sync(wc)
+    expect(ctrl.isApplied()).toBe(true)
+
+    detachMock()
+    attachMock.mockImplementationOnce(() => {
+      throw new Error('Another debugger is already attached')
+    })
+    sendCommandMock.mockClear()
+
+    await ctrl.sync(wc)
+    expect(ctrl.isApplied()).toBe(false)
+    expect(sendCommandMock).not.toHaveBeenCalled()
+
+    await ctrl.sync(wc)
+    expect(attachMock).toHaveBeenCalledTimes(2)
+    expect(sendCommandMock).toHaveBeenCalledTimes(2)
+    expect(ctrl.isApplied()).toBe(true)
+  })
+
   it('releases by clearing the overrides only, so the extension bridge keeps its session', async () => {
     const { wc, detachMock, sendCommandMock, isAttached } = createMockWebContents()
     const ctrl = new MobileTouchEmulationController(true)
@@ -255,6 +388,30 @@ describe('isGreeTouchEmulationTargetUrl', () => {
     ).toBe(true)
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limited_quantity_login_bonus/x'),
+    ).toBe(true)
+  })
+
+  it('anchors the route at the start of the hash and tolerates longer result_* names', () => {
+    // A nested fragment must not be mistaken for a route of its own.
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#other#result/12345'),
+    ).toBe(false)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#myresult/12345'),
+    ).toBe(false)
+    // Multi-segment and numeric suffixes are still the same production family.
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_foo_bar/12345'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_solo_2/12345'),
+    ).toBe(true)
+    // Hash queries terminate the route token just like a slash does.
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345?foo=1'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#loginbonus?foo=1'),
     ).toBe(true)
   })
 

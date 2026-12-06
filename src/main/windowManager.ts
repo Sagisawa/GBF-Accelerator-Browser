@@ -207,7 +207,9 @@ export class WindowManager {
   /** GREE SP only: whether mouse input is translated into touch events (see MobileTouchEmulationController). */
   private greeTouchEmulation = true
   /** Companion windows own their own controllers; they are told to re-derive on every change. */
-  private companionTouchEmulationSync: (() => void) | null = null
+  private companionTouchEmulationSync:
+    | ((options?: { reloadOnDisable?: boolean }) => void)
+    | null = null
   private isClosing = false
   private isDisposed = false
   private isDragging = false
@@ -1280,7 +1282,7 @@ export class WindowManager {
       if (mobileChanged) {
         this.gameViewCtrl.resetStableViewportWidth()
         void this.gameViewCtrl.setMobileScrollbarHidden(isMobileGameEntry(next))
-        this.applyGreeTouchEmulation()
+        this.applyGreeTouchEmulation({ entrySwitch: true })
         this.updateViewBounds()
       }
       this.emitLayoutState()
@@ -2561,29 +2563,46 @@ export class WindowManager {
    * means the createjs productions stop accepting clicks again.
    */
   async setGreeTouchEmulation(enabled: boolean): Promise<LayoutState> {
-    const next = Boolean(enabled)
-    this.greeTouchEmulation = next
-    const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
-    await this.gameViewCtrl.setMobileTouchEmulationEnabled(
-      next && isMobileGameEntry(this.gameEntry),
-    )
-    // Turning the override ON mid-document is harmless; turning it OFF is not, because the
-    // document may have bound touch listeners at load. Only that direction needs a reload.
-    if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
-      this.reload()
-    }
-    this.companionTouchEmulationSync?.()
+    await this.applyGreeTouchEmulationPreference(Boolean(enabled))
     this.savePersistedLayout()
     this.emitLayoutState()
     return this.getLayoutState()
   }
 
-  /** Applies the persisted preference, combined with the current entry. */
-  private applyGreeTouchEmulation(): void {
+  /**
+   * Writes the preference through to the live view and every companion window.
+   *
+   * Turning the override ON mid-document is harmless; turning it OFF is not, because the
+   * document may have bound touch listeners at load. Only that direction needs a reload, and
+   * only for the window that actually had the override applied.
+   */
+  private async applyGreeTouchEmulationPreference(enabled: boolean): Promise<void> {
+    this.greeTouchEmulation = enabled
+    const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
+    await this.gameViewCtrl.setMobileTouchEmulationEnabled(
+      enabled && isMobileGameEntry(this.gameEntry),
+    )
+    if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
+      this.reload()
+    }
+    this.companionTouchEmulationSync?.()
+  }
+
+  /**
+   * Applies the persisted preference, combined with the current entry.
+   *
+   * `entrySwitch` marks the call that follows a `setGameEntry`: that path already navigates
+   * every companion window through `syncUserAgent` (reload for same-origin, `loadURL` across
+   * origins), so the touch sync must not reload them again — that would abort the in-flight
+   * navigation and bounce the window back to the entry it was just leaving.
+   */
+  private applyGreeTouchEmulation(options?: { entrySwitch?: boolean }): void {
     void this.gameViewCtrl.setMobileTouchEmulationEnabled(
       this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
     )
-    this.companionTouchEmulationSync?.()
+    this.companionTouchEmulationSync?.(
+      options?.entrySwitch ? { reloadOnDisable: false } : undefined,
+    )
   }
 
   /**
@@ -2591,7 +2610,9 @@ export class WindowManager {
    * `MobileTouchEmulationController` per window, so a preference or entry change has to be
    * pushed to them instead of being read at apply time.
    */
-  setCompanionTouchEmulationSync(sync: (() => void) | null): void {
+  setCompanionTouchEmulationSync(
+    sync: ((options?: { reloadOnDisable?: boolean }) => void) | null,
+  ): void {
     this.companionTouchEmulationSync = sync
   }
 
@@ -2644,15 +2665,7 @@ export class WindowManager {
       typeof prefs.greeTouchEmulation === 'boolean' &&
       this.greeTouchEmulation !== prefs.greeTouchEmulation
     ) {
-      this.greeTouchEmulation = prefs.greeTouchEmulation
-      const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
-      await this.gameViewCtrl.setMobileTouchEmulationEnabled(
-        this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
-      )
-      if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
-        this.reload()
-      }
-      this.companionTouchEmulationSync?.()
+      await this.applyGreeTouchEmulationPreference(prefs.greeTouchEmulation)
     }
     if (prefs.gameZoomFactor !== undefined) {
       this.gameViewCtrl.setGameZoomFactorValue(prefs.gameZoomFactor)

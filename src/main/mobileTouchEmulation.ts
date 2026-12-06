@@ -22,15 +22,15 @@ export const MOBILE_TOUCH_MAX_POINTS = 5
  */
 const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
   // #gacha/normal/result/:type/:id(/:ticketId) and #gacha/result/:type/:id(/:ticketId)
-  /#gacha\/(?:normal\/)?result(?:\/|$)/i,
-  // #result/:raid_id plus the result_* variants (multi, quest, dungeon, ...)
-  /#result(?:_[a-z]+)?(?:\/|$)/i,
+  /^#gacha\/(?:normal\/)?result(?:[/?]|$)/i,
+  // #result/:raid_id plus the result_* variants (multi, quest, dungeon, result_foo_bar, ...)
+  /^#result(?:_[a-z0-9_]+)?(?:[/?]|$)/i,
   // #evolution/:from/:kind/:id — character and weapon uncap
-  /#evolution(?:\/|$)/i,
+  /^#evolution(?:[/?]|$)/i,
   // #vyrnsampo/... — Vyrn's stroll
-  /#vyrnsampo(?:\/|$)/i,
+  /^#vyrnsampo(?:[/?]|$)/i,
   // #loginbonus/:cjsname and its limited / roulette / limited-quantity variants
-  /#(?:loginbonus|limitedloginbonus|rouletteloginbonus|limited_quantity_login_bonus)(?:\/|$)/i,
+  /^#(?:loginbonus|limitedloginbonus|rouletteloginbonus|limited_quantity_login_bonus)(?:[/?]|$)/i,
 ]
 
 /**
@@ -76,12 +76,13 @@ export interface TouchEmulatableWebContents {
 /**
  * Enables Chromium touch emulation on the GREE mobile-SP game view only.
  *
- * GBF's SP gacha animation renders into a createjs canvas and calls
+ * Every production in `TOUCH_ONLY_SURFACES` (gacha result, battle result, uncap, Vyrn's
+ * stroll, login bonus) renders into a createjs canvas and calls
  * `createjs.Touch.enable(stage)` unconditionally (the bundled createjs hard-codes
  * `Touch.isSupported()` to `true`). Once enabled, `Stage.handleEvent` only accepts
  * `touchstart`/`touchmove`/`touchend` and silently drops every mouse event, while the
- * Electron renderer never exposes the TouchEvent API — so the animation's "skip / tap to
- * continue" frame can never be dismissed with a mouse.
+ * Electron renderer never exposes the TouchEvent API — so the "skip / tap to continue"
+ * frame can never be dismissed with a mouse.
  *
  * Emulation restores the missing half of that contract, and only for the documents whose
  * interaction lives on such a canvas (`isGreeTouchEmulationTargetUrl`). Because the emission
@@ -95,7 +96,15 @@ export class MobileTouchEmulationController {
   private enabled: boolean
   private target: TouchEmulatableWebContents | null = null
   private applied = false
-  private inFlight: Promise<void> | null = null
+  /**
+   * Tail of the serialized CDP chain.
+   *
+   * `apply()` and the teardown `release()` schedules must never overlap: two interleaved
+   * command pairs can leave Chromium on the wrong final state (a late
+   * `setTouchEmulationEnabled(true)` landing after the `false` that was meant to undo it),
+   * and a cancelled generation would clear the overrides a newer one just installed.
+   */
+  private tail: Promise<void> = Promise.resolve()
   private generation = 0
   private readonly diagnostics?: DiagnosticsSink
 
@@ -110,6 +119,19 @@ export class MobileTouchEmulationController {
 
   isApplied(): boolean {
     return this.applied
+  }
+
+  /**
+   * True while an override is in effect *or* still being installed.
+   *
+   * Callers that decide whether a sync is worth doing must use this instead of
+   * `isApplied()`: `apply()` parks on its CDP commands with `enabled === true` and
+   * `applied === false`, and a guard that only looks at `applied` would skip the very call
+   * that has to cancel it — leaving the overrides on a page (or partition) that is no longer
+   * gated by the switch.
+   */
+  hasActiveOrPendingOverride(): boolean {
+    return this.enabled || this.applied
   }
 
   async setEnabled(enabled: boolean, wc: TouchEmulatableWebContents | null): Promise<void> {
@@ -140,28 +162,51 @@ export class MobileTouchEmulationController {
     if (this.target !== wc) {
       this.target = wc
       this.applied = false
+      // Any apply still queued for the previous document must not install the override on it
+      // (nor claim `applied` for the document that is now on screen).
+      this.generation++
     }
-    if (this.applied) return
+    // `applied` alone is not proof that the override is live: an external detach (DevTools,
+    // an extension unregistering) makes Chromium drop every `Emulation.*` override while the
+    // flag stays set. Re-attaching is the only way back.
+    if (this.applied && this.isSessionLive(wc)) return
 
     const gen = this.generation
-    const previous = this.inFlight ?? Promise.resolve()
-    const next = previous.then(
-      () => this.apply(wc, gen),
-      () => this.apply(wc, gen),
+    await this.enqueue(() => this.apply(wc, gen))
+  }
+
+  /**
+   * Appends a CDP pass to the single serialized chain. Every pass re-reads `enabled` /
+   * `generation` when its turn comes, so a queued pass that is already obsolete becomes a
+   * no-op instead of racing the one before it.
+   */
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const run = this.tail.then(task, task)
+    // Keep the chain usable even if a pass ever throws; each pass already reports its own
+    // failures, this is only belt and braces.
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
     )
-    this.inFlight = next
+    return run
+  }
+
+  private isSessionLive(wc: TouchEmulatableWebContents): boolean {
+    if (wc.isDestroyed()) return false
     try {
-      await next
-    } finally {
-      if (this.inFlight === next) {
-        this.inFlight = null
-      }
+      return wc.debugger.isAttached()
+    } catch {
+      return false
     }
   }
 
   private async apply(wc: TouchEmulatableWebContents, gen: number): Promise<void> {
-    if (!this.enabled || gen !== this.generation || this.applied) return
+    if (!this.enabled || gen !== this.generation) return
     if (wc.isDestroyed()) return
+    if (this.applied && this.isSessionLive(wc)) return
+    // The prior session is gone (or never applied); clear `applied` before attaching so a failed
+    // re-attach does not leave `isApplied()` falsely reporting true.
+    this.applied = false
 
     const dbg = wc.debugger
     try {
@@ -185,16 +230,18 @@ export class MobileTouchEmulationController {
     } catch (error) {
       this.applied = false
       // The first command may already have landed, and `release()` has nothing to undo (it
-      // saw `applied === false`), so a half-applied override has to be cleared here.
+      // saw `applied === false`), so a half-applied override has to be cleared here. The
+      // chain is serialized, so this cannot wipe a newer generation: that one is still
+      // queued behind us and re-applies when its turn comes.
       await this.clearOverrides(dbg)
       this.report('mobile-touch-emulation-apply-failed', error)
       return
     }
 
     if (!this.enabled || gen !== this.generation) {
-      // Disabled while the commands were in flight. `release()` already ran and saw nothing
-      // applied, so leaving teardown to it would strand the override on a page that is no
-      // longer gated by the switch.
+      // Disabled (or retargeted) while the commands were in flight. `release()` already ran
+      // and saw nothing applied, so leaving teardown to it would strand the override on a
+      // page that is no longer gated by the switch.
       await this.clearOverrides(dbg)
       return
     }
@@ -205,6 +252,7 @@ export class MobileTouchEmulationController {
   /** Best-effort undo; a detached or closing session is not actionable. */
   private async clearOverrides(dbg: TouchEmulationDebugger): Promise<void> {
     try {
+      if (!dbg.isAttached()) return
       await dbg.sendCommand('Emulation.setEmitTouchEventsForMouse', { enabled: false })
       await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
     } catch {
@@ -223,16 +271,16 @@ export class MobileTouchEmulationController {
     const wasApplied = this.applied
     this.applied = false
     this.target = null
-    this.inFlight = null
-    if (!target || target.isDestroyed() || !wasApplied) return
-
-    const dbg = target.debugger
-    try {
-      if (!dbg.isAttached()) return
-    } catch {
+    // A pass that is still parked on its CDP commands must not resurrect the override once
+    // it resumes; the generation check in `apply()` is what tells it to undo itself instead.
+    this.generation++
+    if (!target || target.isDestroyed() || !wasApplied) {
+      // Nothing was applied, so there is nothing to clear. If an `apply()` is still in
+      // flight it will see the new generation (or `enabled === false`) and undo its own
+      // commands; queueing a second teardown here would race that cleanup.
       return
     }
-    await this.clearOverrides(dbg)
+    await this.enqueue(() => this.clearOverrides(target.debugger))
   }
 
   private report(event: string, error?: unknown): void {

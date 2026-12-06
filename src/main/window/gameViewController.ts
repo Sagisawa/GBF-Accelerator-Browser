@@ -301,11 +301,18 @@ export class GameViewController {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
-    // Every navigation on every platform lands here. Nothing requested and nothing applied
-    // means there is nothing this call could do: the only way it turns something OFF is when
-    // an override was applied, so returning early can never strand one. Keep that invariant
-    // if the controller ever grows a half-applied state.
-    if (!this.greeTouchEmulationRequested && !this.mobileTouchEmulationCtrl.isApplied()) return
+    // Every navigation on every platform lands here. Nothing requested and no override in
+    // effect *or in flight* means there is nothing this call could do: the only way it turns
+    // something OFF is when the controller still owns the switch or an override. Checking
+    // `isApplied()` alone would skip the cancel while `apply()` is parked on its CDP
+    // commands, and the parked apply would then install the override after the switch (or the
+    // entry) already moved away from GREE.
+    if (
+      !this.greeTouchEmulationRequested &&
+      !this.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
+    ) {
+      return
+    }
     const wc = this.getAliveGameWebContents()
     const url = targetUrl ?? wc?.getURL() ?? this.currentUrl
     const shouldEnable = this.greeTouchEmulationRequested && isGreeTouchEmulationTargetUrl(url)
@@ -649,7 +656,9 @@ export class GameViewController {
         Boolean(this.callbacks.getMobileViewportMode?.()),
       )
     })
-    wc.on('did-navigate-in-page', (_e, url) => {
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      // A subframe hash change never changes what the main document is showing.
+      if (!isMainFrame) return
       this.currentUrl = url
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyMobileTouchEmulation(url, { allowDisable: false })

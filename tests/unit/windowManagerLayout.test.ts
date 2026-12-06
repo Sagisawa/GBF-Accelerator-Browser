@@ -36,6 +36,23 @@ const {
     reloadCalls = 0
     focusCalls = 0
     sentInputEvents: Array<Record<string, unknown>> = []
+    /** Overrides the fixed GBF URL so navigation-dependent paths can be exercised. */
+    urlOverride: string | null = null
+    debuggerAttached = false
+    debuggerCommands: Array<{ method: string; params?: Record<string, unknown> }> = []
+    readonly debugger = {
+      isAttached: () => this.debuggerAttached,
+      attach: () => {
+        this.debuggerAttached = true
+      },
+      detach: () => {
+        this.debuggerAttached = false
+      },
+      sendCommand: async (method: string, params?: Record<string, unknown>) => {
+        this.debuggerCommands.push({ method, params })
+        return {}
+      },
+    }
 
     isDestroyed(): boolean {
       return this.destroyed
@@ -61,7 +78,7 @@ const {
       return ''
     }
     getURL(): string {
-      return 'https://game.granbluefantasy.jp/'
+      return this.urlOverride ?? 'https://game.granbluefantasy.jp/'
     }
     getTitle(): string {
       return 'Granblue Fantasy'
@@ -348,7 +365,13 @@ import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
-import { DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
+import {
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_PROFILE_PARTITION,
+  type GameEntryId,
+} from '../../src/shared/types'
 
 const tempDirs: string[] = []
 
@@ -654,6 +677,111 @@ describe('CompanionWindowManager sidebar inheritance', () => {
     expect(gameView.backgroundColor).toBe('#eef2f7')
 
     companionMgr.closeAll()
+  })
+})
+
+describe('CompanionWindowManager GREE touch emulation', () => {
+  const profile = {
+    id: DEFAULT_PROFILE_ID,
+    name: DEFAULT_PROFILE_NAME,
+    partition: DEFAULT_PROFILE_PARTITION,
+    color: DEFAULT_PROFILE_COLOR,
+    isDefault: true,
+    isRunning: true,
+    createdAt: 0,
+  }
+
+  function createManager(options: {
+    entry: () => GameEntryId
+    emulation: () => boolean
+  }): CompanionWindowManager {
+    const dir = makeTempDir('companion-touch-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    return new CompanionWindowManager({
+      profile,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultGameEntry: options.entry,
+      getDefaultGreeTouchEmulation: options.emulation,
+    })
+  }
+
+  const flush = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  it('does not reload a companion window when an entry switch already navigates it', async () => {
+    let entry: GameEntryId = 'gree'
+    const mgr = createManager({ entry: () => entry, emulation: () => true })
+    const url = 'https://game.granbluefantasy.jp/#result/123'
+    mgr.open({ url })
+    const view = createdWebContentsViews.at(-1)
+    expect(view).toBeDefined()
+    const wc = view!.webContents
+    wc.urlOverride = url
+    wc.emit('dom-ready')
+    await flush()
+
+    expect(wc.debuggerAttached).toBe(true)
+    expect(wc.debuggerCommands).toHaveLength(2)
+
+    // gree -> steam: the UA sync already starts a cross-origin `loadURL` for the companion.
+    entry = 'steam'
+    mgr.syncUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/156.0.0.0 Safari/537.36')
+    expect(wc.loadUrlCalls.at(-1)).toBe('https://steam.granbluefantasy.com/#result/123')
+    const reloadsAfterUaSync = wc.reloadCalls
+
+    await mgr.syncGreeTouchEmulation({ reloadOnDisable: false })
+
+    // A reload here would abort the pending navigation and bounce the window back to GREE.
+    expect(wc.reloadCalls).toBe(reloadsAfterUaSync)
+    expect(wc.loadUrlCalls.at(-1)).toBe('https://steam.granbluefantasy.com/#result/123')
+    expect(wc.debuggerCommands.at(-2)).toEqual({
+      method: 'Emulation.setEmitTouchEventsForMouse',
+      params: { enabled: false },
+    })
+    expect(wc.debuggerCommands.at(-1)).toEqual({
+      method: 'Emulation.setTouchEmulationEnabled',
+      params: { enabled: false },
+    })
+
+    mgr.closeAll()
+  })
+
+  it('still reloads when the switch is turned off from settings', async () => {
+    let emulation = true
+    const mgr = createManager({ entry: () => 'gree', emulation: () => emulation })
+    const url = 'https://game.granbluefantasy.jp/#result/123'
+    mgr.open({ url })
+    const view = createdWebContentsViews.at(-1)
+    expect(view).toBeDefined()
+    const wc = view!.webContents
+    wc.urlOverride = url
+    wc.emit('dom-ready')
+    await flush()
+    expect(wc.debuggerCommands).toHaveLength(2)
+
+    emulation = false
+    await mgr.syncGreeTouchEmulation()
+
+    expect(wc.reloadCalls).toBe(1)
+    mgr.closeAll()
+  })
+
+  it('does not attach touch emulation when initial loadURL fails while wc.getURL() is empty', async () => {
+    const mgr = createManager({ entry: () => 'gree', emulation: () => true })
+    mgr.open({ url: 'https://game.granbluefantasy.jp/#result/123' })
+    const view = createdWebContentsViews.at(-1)
+    expect(view).toBeDefined()
+    const wc = view!.webContents
+    wc.urlOverride = ''
+
+    wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://game.granbluefantasy.jp/#result/123', true)
+    await flush()
+
+    expect(wc.debuggerAttached).toBe(false)
+    expect(wc.debuggerCommands).toEqual([])
+    mgr.closeAll()
   })
 })
 
@@ -3362,4 +3490,26 @@ describe('WindowManager persisted startup width restoration', () => {
       }
     },
   )
+})
+
+describe('WindowManager GREE touch emulation sync wiring', () => {
+  it('skips the companion reload on entry switches but allows it for the settings switch', async () => {
+    const dir = makeTempDir('gree-sync-wiring-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const calls: Array<{ reloadOnDisable?: boolean } | undefined> = []
+    wm.setCompanionTouchEmulationSync((options) => {
+      calls.push(options)
+    })
+
+    // web -> gree: the UA sync already navigates the companion windows.
+    wm.setGameEntry('gree', { navigateIfChanged: false })
+    expect(calls.at(-1)).toEqual({ reloadOnDisable: false })
+
+    // Turning the switch off from settings keeps the reload, so a document that already bound
+    // its touch listeners is re-created with the stock input model.
+    await wm.setGreeTouchEmulation(false)
+    expect(calls.at(-1)).toBeUndefined()
+
+    wm.dispose()
+  })
 })

@@ -307,14 +307,22 @@ export class CompanionWindowManager {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
-    // Same short-circuit as the main view: nothing requested and nothing applied means this
-    // call has nothing to do, and the only way it disables anything is when it was applied.
-    if (!this.resolveGreeTouchEmulationRequested() && !entry.mobileTouchEmulationCtrl.isApplied()) {
+    // Same short-circuit as the main view: nothing requested and no override in effect *or
+    // in flight* means this call has nothing to do. `isApplied()` alone would skip the cancel
+    // while `apply()` is parked on its CDP commands, and the parked apply would then install
+    // the override after the switch (or the entry) already moved away from GREE.
+    if (
+      !this.resolveGreeTouchEmulationRequested() &&
+      !entry.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
+    ) {
       return
     }
     const wc = entry.gameView.webContents
     if (wc.isDestroyed()) return
-    const url = targetUrl ?? entry.currentUrl
+    // `entry.currentUrl` is the last *requested* URL, which may never have committed (a
+    // failed `loadURL` leaves the previous document on screen); the live `wc.getURL()` is the
+    // only trustworthy source when the caller has no target of its own.
+    const url = targetUrl ?? wc.getURL()
     const shouldEnable =
       this.resolveGreeTouchEmulationRequested() && isGreeTouchEmulationTargetUrl(url)
     if (!shouldEnable && options?.allowDisable === false) return
@@ -330,13 +338,19 @@ export class CompanionWindowManager {
    * Re-derives the override for every companion window after the preference or the entry
    * changed. Dropping it mid-document needs a reload for the same reason the main window
    * reloads: the document bound its touch listeners at load and would otherwise lose them.
+   *
+   * `reloadOnDisable` must be false when the caller already navigates the windows itself
+   * (an entry switch goes through `syncUserAgent`, which reloads same-origin windows and
+   * `loadURL`s cross-origin ones). Reloading here as well would abort that in-flight
+   * navigation and send the window back to the entry it was just leaving.
    */
-  async syncGreeTouchEmulation(): Promise<void> {
+  async syncGreeTouchEmulation(options?: { reloadOnDisable?: boolean }): Promise<void> {
+    const reloadOnDisable = options?.reloadOnDisable ?? true
     for (const entry of this.windows.values()) {
       if (entry.win.isDestroyed()) continue
       const wasApplied = entry.mobileTouchEmulationCtrl.isApplied()
       await this.applyEntryTouchEmulation(entry, undefined, { allowDisable: true })
-      if (wasApplied && !entry.mobileTouchEmulationCtrl.isApplied()) {
+      if (reloadOnDisable && wasApplied && !entry.mobileTouchEmulationCtrl.isApplied()) {
         this.reloadEntry(entry)
       }
     }
@@ -899,7 +913,9 @@ export class CompanionWindowManager {
       }
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
     })
-    wc.on('did-navigate-in-page', (_e, url) => {
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      // A subframe hash change never changes what the main document is showing.
+      if (!isMainFrame) return
       entry.currentUrl = url
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })

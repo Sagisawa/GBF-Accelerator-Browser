@@ -45,8 +45,8 @@
 
 - **模块与入口限制**：实现于 `src/main/mobileTouchEmulation.ts`，默认开启，仅 `gree` 入口在设置页「实验」可见；`web` / `steam` 分区严禁下发任何 `Emulation.*`。
 - **触发路由**：仅当 `isMobileGameEntry(entry) === true` 且主框架整文档导航的目标 URL 命中 GBF 游戏域中「交互画在 createjs canvas 上并停帧等待点击」的演出路由（`#gacha/.../result`、`#result` / `#result_*`、`#evolution`、`#vyrnsampo`、`#loginbonus` 及其 `limited` / `roulette` / `limited_quantity` 变体）时生效。
-- **CDP 行为与生命周期**：允许 attach 调试器并仅下发 `Emulation.setTouchEmulationEnabled`（`maxTouchPoints: 5`）与 `Emulation.setEmitTouchEventsForMouse`（`configuration: 'desktop'`，保留原生鼠标事件不替换），使 createjs 抽卡演出 canvas 恢复接收点击。离开该路由立即撤销 overrides，且同文档 hash 导航只允许开启、不允许关闭（该文档可能已按触摸绑定监听，中途撤销会导致整页不可点）。
-- **调试器共享与双视图协同**：严禁 detach 会话（`ExtensionHostBridge` 共用同一调试器做 `Network.enable`，detach 会静默中断扩展流量）；该行为只改变鼠标输入的派发形态、不注入合成输入，仍严禁 `Input.dispatch*` / `sendInputEvent` / 脚本点击。主视图与每个副号窗口各自持有一个控制器（`gameViewController` / `companionWindow`），同一开关同时约束两者；副号窗口在设置变更或入口切换时统一重算，关闭方向需重载该窗口。
+- **CDP 行为与生命周期**：允许 attach 调试器并仅下发 `Emulation.setTouchEmulationEnabled`（`maxTouchPoints: 5`）与 `Emulation.setEmitTouchEventsForMouse`（`configuration: 'desktop'`，保留原生鼠标事件不替换），使上述 5 类演出页的 createjs canvas 恢复接收点击。整页跳转或刷新离开该路由后撤销 overrides，且同文档 hash 导航只允许开启、不允许关闭（该文档可能已按触摸绑定监听，中途撤销会导致整页不可点），因此 GBF 这类 hash SPA 在页内跳回 `#mypage` 时仿真会保持到下一次整文档导航。
+- **调试器共享与双视图协同**：严禁 detach 会话（`ExtensionHostBridge` 共用同一调试器做 `Network.enable`，detach 会静默中断扩展流量）；该行为只改变鼠标输入的派发形态、不注入合成输入，仍严禁 `Input.dispatch*` / `sendInputEvent` / 脚本点击。主视图与每个副号窗口各自持有一个控制器（`gameViewController` / `companionWindow`），同一开关同时约束两者；副号窗口在设置变更或入口切换时统一重算，关闭方向仅在设置开关 / 导入布局时重载该窗口（入口切换已由 UA 同步负责导航，避免二次重载打断在途跳转）。控制器内部对 `apply` / `release` 的 CDP 命令做单链串行，并在每次 `sync` 时校验调试器仍处于 attach 状态，被外部 detach 后自动重挂。
 
 ---
 

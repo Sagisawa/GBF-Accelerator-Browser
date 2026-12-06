@@ -296,8 +296,8 @@ export class ProfileRuntime {
       },
       diagnosticsSink: options.diagnosticsSink,
     })
-    this.windowManager.setCompanionTouchEmulationSync(() => {
-      void this.companionWindows.syncGreeTouchEmulation()
+    this.windowManager.setCompanionTouchEmulationSync((syncOptions) => {
+      void this.companionWindows.syncGreeTouchEmulation(syncOptions)
     })
 
     this.extensionBridge = new ExtensionHostBridge({

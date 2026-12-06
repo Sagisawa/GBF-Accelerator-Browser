@@ -13,38 +13,69 @@ vi.mock('@renderer/i18n', () => ({
   }),
 }))
 
+const cardStubs = {
+  UpdateCard: true,
+  WindowBehaviorCard: true,
+  UserscriptsCard: true,
+  CustomExtensionsCard: true,
+  DataBackupCard: true,
+}
+
 describe('ExperimentalTab.vue', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
 
   it('shows the GREE touch emulation card only for the GREE entry', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
-    const stubs = {
-      UpdateCard: true,
-      WindowBehaviorCard: true,
-      UserscriptsCard: true,
-      CustomExtensionsCard: true,
-      DataBackupCard: true,
-    }
 
     store.layout.gameEntry = 'web'
-    const webWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    const webWrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
     expect(webWrapper.text()).not.toContain('GREE 触摸仿真')
     webWrapper.unmount()
 
     store.layout.gameEntry = 'steam'
-    const steamWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    const steamWrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
     expect(steamWrapper.text()).not.toContain('GREE 触摸仿真')
     steamWrapper.unmount()
 
     store.layout.gameEntry = 'gree'
-    const greeWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    const greeWrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
     expect(greeWrapper.text()).toContain('GREE 触摸仿真')
     greeWrapper.unmount()
   })
 
-  beforeEach(() => {
-    setActivePinia(createPinia())
+  it('writes the GREE touch emulation switch through to the store when clicked', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.layout.gameEntry = 'gree'
+    expect(store.layout.greeTouchEmulation).toBe(true)
+
+    const setter = vi.spyOn(store, 'setGreeTouchEmulation').mockResolvedValue()
+
+    const wrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
+    await nextTick()
+
+    const ariaLabel = translate('zh', 'settings.greeTouch.ariaLabel')
+    const toggle = wrapper.find(`[role="switch"][aria-label="${ariaLabel}"]`)
+    expect(toggle.exists()).toBe(true)
+
+    await toggle.trigger('click')
+
+    expect(setter).toHaveBeenCalledTimes(1)
+    expect(setter).toHaveBeenCalledWith(false)
+    wrapper.unmount()
   })
 
   it('scrolls to UserscriptsCard on mount and when pendingExperimentalSection updates to userscripts', async () => {

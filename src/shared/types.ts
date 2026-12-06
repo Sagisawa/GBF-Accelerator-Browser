@@ -379,8 +379,9 @@ export interface LayoutState {
   tarouManageOpen: boolean
   skipRaidAnimCss: boolean
   /**
-   * GREE (mobile SP) only: emit touch events for mouse input so the createjs gacha
-   * animation canvas accepts clicks. Ignored for `web`/`steam` entries.
+   * GREE (mobile SP) only: emit touch events for mouse input on the productions whose
+   * interaction lives inside a createjs canvas (gacha result, battle result, uncap, Vyrn's
+   * stroll, login bonus). Ignored for `web`/`steam` entries.
    */
   greeTouchEmulation: boolean
   gameZoomFactor: number

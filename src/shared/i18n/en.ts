@@ -341,7 +341,7 @@ export const en: TranslationSchema = {
       title: 'GREE touch emulation',
       badge: 'GREE only',
       ariaLabel: 'Enable touch emulation for GREE accounts',
-      description: 'On by default, and only on the GREE (mobile SP) pages whose production is drawn on a canvas and waits for a click: gacha result, battle result, uncap (transcendence), Vyrn\'s stroll result and login bonus. Those pages put their buttons inside the canvas, which accepts touch events only, so desktop mouse clicks are dropped and the production freezes on the frame that awaits a click. When enabled the host translates mouse input into touch events on those pages alone — no DOM changes, no synthetic clicks — and drops the override as soon as you leave them.',
+      description: 'On by default, and only on the GREE (mobile SP) pages whose production is drawn on a canvas and waits for a click: gacha result, battle result, uncap (transcendence), Vyrn\'s stroll result and login bonus. Those pages put their buttons inside the canvas, which accepts touch events only, so desktop mouse clicks are dropped and the production freezes on the frame that awaits a click. When enabled the host translates mouse input into touch events on those pages alone — no DOM changes, no synthetic clicks — and drops the override once a full page load or a refresh takes you away from them.',
       enabledNote: 'Enabled: mouse clicks on those production pages also emit touch events, so they can be clicked through (other pages are unaffected).',
       disabledNote: 'Disabled: those production pages can no longer be clicked through with the mouse (everything else is unaffected).',
     },
