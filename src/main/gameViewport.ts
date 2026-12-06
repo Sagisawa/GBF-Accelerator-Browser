@@ -17,6 +17,23 @@ export const DEFAULT_GAME_METRICS: GamePageMetrics = {
 export const STABLE_GBF_VIEW_MIN_WIDTH = 1280
 export const STABLE_MOBILE_GBF_VIEW_WIDTH = 320
 export const LOGIN_FALLBACK_CENTER_WIDTH = 760
+export const WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH = 1920
+export const WIN11_SNAP_SLOT_GUTTER_PX = 4
+export const WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX = 28
+
+/**
+ * Returns true when running on Windows 11 (NT 10.0 build >= 22000 or major > 10),
+ * leaving Windows 10 and non-Windows platforms unaffected.
+ */
+export function isWindows11Release(platform: NodeJS.Platform, osRelease: string): boolean {
+  if (platform !== 'win32') return false
+  const parts = osRelease.split('.')
+  const major = Number(parts[0])
+  const build = Number(parts[2])
+  if (!Number.isFinite(major)) return false
+  if (major > 10) return true
+  return major === 10 && Number.isFinite(build) && build >= 22000
+}
 /**
  * Windows can only land the window on a handful of outer widths: DWM frame insets and fractional
  * display scaling round differently at every size, so asking for a 480px content width can come
@@ -302,6 +319,37 @@ function boundsDiffer(a: WindowBounds, b: WindowBounds, tolerancePx = 4): boolea
   )
 }
 
+export type WindowVerticalSnapBand = 'full' | 'top-half' | 'bottom-half'
+
+/**
+ * Classifies whether a window's visible vertical span is tightly snapped to the
+ * active workArea's full height or top/bottom half (within 0–3px Snap edge slack).
+ */
+export function getWindowVerticalSnapBand(
+  visible: WindowBounds,
+  workArea: WindowBounds,
+): WindowVerticalSnapBand | null {
+  if (workArea.width <= 0 || workArea.height <= 0) {
+    return null
+  }
+  const workBottom = workArea.y + workArea.height
+  const visibleBottom = visible.y + visible.height
+  const touchesTopTight = Math.abs(visible.y - workArea.y) <= 3
+  const touchesBottomTight = Math.abs(visibleBottom - workBottom) <= 3
+  const isHalfHeight = Math.abs(visible.height - workArea.height / 2) <= 16
+
+  if (touchesTopTight && touchesBottomTight) {
+    return 'full'
+  }
+  if (touchesTopTight && isHalfHeight) {
+    return 'top-half'
+  }
+  if (touchesBottomTight && isHalfHeight) {
+    return 'bottom-half'
+  }
+  return null
+}
+
 /**
  * Detects whether a non-maximized BrowserWindow is currently arranged via OS Snap
  * (Windows Aero Snap / Snap Assist / Snap Layouts) so auto-shrink never fights OS snapping
@@ -323,8 +371,6 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
   const visibleRight = visible.x + visible.width
   const visibleBottom = visible.y + visible.height
 
-  const touchesTopTight = Math.abs(visible.y - workArea.y) <= 3
-  const touchesBottomTight = Math.abs(visibleBottom - workBottom) <= 3
   const touchesTopLoose = Math.abs(visible.y - workArea.y) <= 8
   const touchesBottomLoose = Math.abs(visibleBottom - workBottom) <= 8
   const touchesLeft = Math.abs(visible.x - workArea.x) <= 8
@@ -338,10 +384,8 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
   // arbitrary-width Snap Group dividers, while MacBook workAreas often clamp default heights
   // to full workArea height (e.g. 804px on 805px); keep darwin on strict column alignment.
   if (input.platform !== 'darwin') {
-    if (touchesTopTight && touchesBottomTight && (touchesLeft || touchesRight)) {
-      return true
-    }
-    if ((touchesTopTight || touchesBottomTight) && isHalfHeight && (touchesLeft || touchesRight)) {
+    const tightBand = getWindowVerticalSnapBand(visible, workArea)
+    if (tightBand !== null && (touchesLeft || touchesRight)) {
       return true
     }
   }
@@ -601,6 +645,66 @@ export function computeWindowFitPlan(input: WindowFitInput): WindowFitPlan {
     maxRightPanelWidth,
     effectiveRightWidth,
   }
+}
+
+export interface OsMinWindowWidthInput {
+  workAreaWidth: number
+  frameExtraW: number
+  planMinContentWidth: number
+  leftSidebarWidth: number
+  mobageBarVisible: boolean
+  webZoomFactor?: number
+  mobileViewportMode?: boolean
+  onboardingActive?: boolean
+  win11SnapDividerCompensation?: boolean
+  metrics: GamePageMetrics
+}
+
+/**
+ * Computes the OS-enforced minimum outer window width so Snap Group divider drags preserve
+ * the core game column (excluding inline side panels and collapsible `#submenu`) without
+ * exceeding the active display's narrowest Win11 Snap Layout column.
+ */
+export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): number {
+  const safeFrameExtraW = Math.max(
+    0,
+    Math.round(Number.isFinite(input.frameExtraW) ? input.frameExtraW : 0),
+  )
+  const safePlanMinContent = Math.max(
+    1,
+    Math.round(Number.isFinite(input.planMinContentWidth) ? input.planMinContentWidth : 1),
+  )
+  const safeLeftSidebar = Math.max(
+    0,
+    Math.round(Number.isFinite(input.leftSidebarWidth) ? input.leftSidebarWidth : 0),
+  )
+  let coreContentWidth = safePlanMinContent
+  if (!input.onboardingActive && input.metrics.hasGameColumn && !input.metrics.hasModalOverlay) {
+    const coreClipWidth = computeDesiredClipWidth(
+      input.mobageBarVisible,
+      false,
+      input.metrics,
+      input.webZoomFactor ?? 1,
+      Boolean(input.mobileViewportMode),
+    )
+    coreContentWidth = Math.min(safePlanMinContent, Math.max(1, safeLeftSidebar + coreClipWidth))
+  }
+  const snapDividerOverhead = input.win11SnapDividerCompensation
+    ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
+    : 0
+  const desiredOuterWidth = Math.max(
+    1,
+    coreContentWidth + safeFrameExtraW - snapDividerOverhead,
+  )
+  if (!Number.isFinite(input.workAreaWidth) || input.workAreaWidth <= 0) {
+    return desiredOuterWidth
+  }
+  const slotDivisor = input.workAreaWidth >= WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH ? 4 : 2
+  const snapSlotCapOuterWidth = Math.max(
+    1,
+    Math.floor(input.workAreaWidth / slotDivisor) - WIN11_SNAP_SLOT_GUTTER_PX,
+  )
+  return Math.max(1, Math.min(desiredOuterWidth, snapSlotCapOuterWidth))
 }
 
 export function computeGameViewportLayout(input: GameViewportInput): GameViewportLayout {

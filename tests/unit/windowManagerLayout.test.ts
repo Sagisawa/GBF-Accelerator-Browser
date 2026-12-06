@@ -389,6 +389,10 @@ import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import {
+  isWindows11Release,
+  WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
+} from '../../src/main/gameViewport'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import {
   isMacPrimaryMouseButtonPressed,
@@ -3654,16 +3658,71 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     return { wm, win, gv }
   }
 
-  it('caps OS minWidth at 320 + frameExtraW and uses minHeight=400 even with inline panel & zoom', () => {
+  it('preserves core game width for OS minWidth within Win11 Snap slot caps and uses minHeight=400', () => {
+    const originalPlatform = process.platform
+    const win11Overhead = isWindows11Release(originalPlatform, os.release())
+      ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
+      : 0
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     const { wm, win } = setupInlineWindow('min-size-cap-')
+    const displayMock = vi.mocked(screen.getDisplayMatching)
     try {
       expect((win as unknown as { ctorOpts: Record<string, unknown> }).ctorOpts.minHeight).toBe(400)
       win.contentExtraW = 14
       win.bounds = { x: 100, y: 100, width: 894, height: 820 }
+
+      // 1920x1080 workArea: 1/4 Snap slot caps outer minWidth at 476 (480 - 4px gutter) even with inline panel & 1.5x zoom
       wm.setGameZoomFactor(1.5)
-      const lastMin = win.setMinimumSizeCalls.at(-1)
-      expect(lastMin).toEqual({ width: 320 + 14, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 476, height: 400 })
+
+      // 2560x1392 workArea: preserves full 480px core game column (+ 14px frame, minus Win11 divider overhead) and ignores #submenu
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 2560, height: 1392 },
+      } as unknown as Electron.Display)
+      wm.setGameZoomFactor(1)
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        hasSubmenu: true,
+        submenuOpen: true,
+        submenuWidthPx: 384,
+      })
+      wm.toggleGbfSubmenu()
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
+        width: 480 + 14 - win11Overhead,
+        height: 400,
+      })
+
+      // 2.0x on 480px (960px) is capped at 1/4 slot - 4px gutter (636px) on 2560x1392
+      wm.setGameZoomFactor(2)
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 636, height: 400 })
+
+      // Moving without resizing from 2560x1392 to 1920x1080 refreshes minWidth on WM_EXITSIZEMOVE without setBounds
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      } as unknown as Electron.Display)
+      win.setBoundsCalls.length = 0
+      const hooks = (win as unknown as { windowMessageHooks: Map<number, () => void> })
+        .windowMessageHooks
+      hooks.get(0x0232)?.()
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 476, height: 400 })
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      // 1.0x (320px) allows shrinking down to 320 + frameExtraW (minus Win11 divider overhead)
+      wm.setGameZoomFactor(1)
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
+        width: 320 + 14 - win11Overhead,
+        height: 400,
+      })
     } finally {
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
       wm.dispose()
     }
   })
@@ -3704,6 +3763,57 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       expect(win.setBoundsCalls).toHaveLength(0)
       expect(win.bounds).toEqual({ x: 1280, y: 0, width: 640, height: 1080 })
     } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps middle 3-column Win11 Snap Group window snapped across arbitrary divider drags until dragged floating', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    displayMock.mockReturnValue({
+      workArea: { x: 0, y: 0, width: 2560, height: 1392 },
+    } as unknown as Electron.Display)
+    const { wm, win } = setupInlineWindow('snap-3col-middle-')
+    try {
+      wm.toggleRightCollapse()
+
+      // 1. Snapped into 25%|50%|25% center column on 2560x1392
+      win.bounds = { x: 642, y: 0, width: 1277, height: 1391 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      // 2. Drag left divider
+      win.bounds = { x: 1293, y: 0, width: 626, height: 1391 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      // 3. Drag both dividers to arbitrary middle coordinates (neither edge aligned)
+      win.bounds = { x: 840, y: 0, width: 1000, height: 1391 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 840, y: 0, width: 1000, height: 1391 })
+
+      // 4. Drag window out to floating -> clears latch and auto-shrinks back to 480px
+      win.bounds = { x: 900, y: 120, width: 1000, height: 745 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(480)
+    } finally {
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
       wm.dispose()
       vi.useRealTimers()

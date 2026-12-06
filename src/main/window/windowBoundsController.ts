@@ -1,12 +1,19 @@
+import os from 'node:os'
 import { screen, type BaseWindow, type Rectangle } from 'electron'
 import type { GamePageMetrics, PersistedWindowBounds } from '@shared/types'
 import type { DiagnosticsSink } from '../diagnostics'
 import {
   computeGameViewportLayout,
+  computeOsMinWindowOuterWidth,
   computeWindowFitPlan,
+  getWindowVerticalSnapBand,
+  isWindows11Release,
   isWindowSnappedToWorkArea,
+  type WindowVerticalSnapBand,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from '../gameViewport'
+
+const IS_WINDOWS_11 = isWindows11Release(process.platform, os.release())
 
 const RESTORE_TRANSITION_MS = 800
 const RESTORE_TRANSITION_GRACE_MS = 300
@@ -25,11 +32,11 @@ const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
 const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
 export const MIN_WINDOW_HEIGHT = 400
-const MAX_OS_MIN_WINDOW_CONTENT_WIDTH = 320
 const INLINE_RESTORE_DRIFT_TOLERANCE_PX = 4
 
 export interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
+  osMinOuterWidth: number
   contentW: number
   contentH: number
   frameExtraW: number
@@ -94,6 +101,12 @@ export class WindowBoundsController {
     expandedBounds: Rectangle
     wasSnappedBeforeExpand: boolean
   } | null = null
+  private latchedSnapBand: {
+    band: WindowVerticalSnapBand
+    workAreaX: number
+    workAreaY: number
+    workAreaHeight: number
+  } | null = null
 
   constructor(options: {
     persistedWindowBounds?: PersistedWindowBounds
@@ -129,6 +142,7 @@ export class WindowBoundsController {
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
+    this.latchedSnapBand = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -158,6 +172,7 @@ export class WindowBoundsController {
       }
       this.autoFitSuppressedUntil = 0
       this.inlineExpandRestoreSnapshot = null
+      this.latchedSnapBand = null
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
@@ -179,6 +194,7 @@ export class WindowBoundsController {
       mainWindow.hookWindowMessage(WM_EXITSIZEMOVE, () => {
         this.isNativeSizeMoveActive = false
         this.lastUserGeometryAt = Date.now()
+        this.refreshMinimumWindowSize(mainWindow, host)
         if (this.pendingSettleAfterSizeMove) {
           this.pendingSettleAfterSizeMove = false
           this.scheduleResizeSettle(host)
@@ -250,35 +266,114 @@ export class WindowBoundsController {
     }, 250)
   }
 
-  isWindowSnapped(mainWindow: BaseWindow | null): boolean {
-    if (!mainWindow || mainWindow.isDestroyed()) return false
-    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
-      return false
-    }
-    const bounds = mainWindow.getBounds()
-    if (this.programmaticNonSnappedBounds) {
-      const p = this.programmaticNonSnappedBounds
-      const matchesProgrammatic =
-        Math.abs(bounds.x - p.x) <= 4 &&
-        Math.abs(bounds.y - p.y) <= 4 &&
-        Math.abs(bounds.width - p.width) <= 4 &&
-        Math.abs(bounds.height - p.height) <= 4
-      if (matchesProgrammatic) {
-        return false
-      }
+  private matchesProgrammaticNonSnappedBounds(bounds: Rectangle): boolean {
+    if (!this.programmaticNonSnappedBounds) return false
+    const p = this.programmaticNonSnappedBounds
+    const matches =
+      Math.abs(bounds.x - p.x) <= 4 &&
+      Math.abs(bounds.y - p.y) <= 4 &&
+      Math.abs(bounds.width - p.width) <= 4 &&
+      Math.abs(bounds.height - p.height) <= 4
+    if (!matches) {
       this.programmaticNonSnappedBounds = null
     }
+    return matches
+  }
+
+  private matchesLatchedSnapBand(visible: Rectangle, workArea: Rectangle): boolean {
+    if (process.platform === 'darwin' || !this.latchedSnapBand) return false
+    const band = getWindowVerticalSnapBand(visible, workArea)
+    return (
+      band !== null &&
+      band === this.latchedSnapBand.band &&
+      Math.abs(workArea.x - this.latchedSnapBand.workAreaX) <= 3 &&
+      Math.abs(workArea.y - this.latchedSnapBand.workAreaY) <= 3 &&
+      Math.abs(workArea.height - this.latchedSnapBand.workAreaHeight) <= 3 &&
+      visible.x >= workArea.x - 16 &&
+      visible.x + visible.width <= workArea.x + workArea.width + 16
+    )
+  }
+
+  private updateLatchedSnapState(mainWindow: BaseWindow): void {
+    if (process.platform === 'darwin' || mainWindow.isDestroyed()) return
+    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
+      this.latchedSnapBand = null
+      return
+    }
+    const bounds = mainWindow.getBounds()
+    if (this.matchesProgrammaticNonSnappedBounds(bounds)) {
+      this.latchedSnapBand = null
+      return
+    }
     const contentBounds = mainWindow.getContentBounds()
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    if (this.matchesLatchedSnapBand(contentBounds, workArea)) {
+      return
+    }
     const normalBounds =
       typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
-    const workArea = screen.getDisplayMatching(bounds).workArea
-    return isWindowSnappedToWorkArea({
+    const snapped = isWindowSnappedToWorkArea({
       bounds,
       normalBounds,
       contentBounds,
       workArea,
       platform: process.platform,
     })
+    if (!snapped) {
+      this.latchedSnapBand = null
+      return
+    }
+    const band = getWindowVerticalSnapBand(contentBounds, workArea)
+    this.latchedSnapBand = band
+      ? {
+          band,
+          workAreaX: workArea.x,
+          workAreaY: workArea.y,
+          workAreaHeight: workArea.height,
+        }
+      : null
+  }
+
+  isWindowSnapped(mainWindow: BaseWindow | null): boolean {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
+      return false
+    }
+    const bounds = mainWindow.getBounds()
+    if (this.matchesProgrammaticNonSnappedBounds(bounds)) {
+      this.latchedSnapBand = null
+      return false
+    }
+    const contentBounds = mainWindow.getContentBounds()
+    const normalBounds =
+      typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    const geometricSnapped = isWindowSnappedToWorkArea({
+      bounds,
+      normalBounds,
+      contentBounds,
+      workArea,
+      platform: process.platform,
+    })
+    if (geometricSnapped) {
+      if (process.platform !== 'darwin') {
+        const band = getWindowVerticalSnapBand(contentBounds, workArea)
+        this.latchedSnapBand = band
+          ? {
+              band,
+              workAreaX: workArea.x,
+              workAreaY: workArea.y,
+              workAreaHeight: workArea.height,
+            }
+          : null
+      }
+      return true
+    }
+    if (this.matchesLatchedSnapBand(contentBounds, workArea)) {
+      return true
+    }
+    this.latchedSnapBand = null
+    return false
   }
 
   private clearResizeTimers(): void {
@@ -300,6 +395,7 @@ export class WindowBoundsController {
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
+    this.latchedSnapBand = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -615,6 +711,7 @@ export class WindowBoundsController {
   private trackUserGeometryChange(mainWindow: BaseWindow): void {
     if (this.isProgrammaticResize || this.isMatchingProgrammaticResizeEcho(mainWindow)) return
     this.lastUserGeometryAt = Date.now()
+    this.updateLatchedSnapState(mainWindow)
     if (
       this.inlineExpandRestoreSnapshot &&
       !mainWindow.isDestroyed() &&
@@ -723,7 +820,20 @@ export class WindowBoundsController {
       metrics: inputs.metrics,
     })
 
-    return { plan, contentW, contentH, frameExtraW, currentBounds, workArea }
+    const osMinOuterWidth = computeOsMinWindowOuterWidth({
+      workAreaWidth: workArea.width,
+      frameExtraW,
+      planMinContentWidth: plan.minContentWidth,
+      leftSidebarWidth: inputs.leftSidebarWidth,
+      mobageBarVisible: inputs.mobageBarVisible,
+      webZoomFactor: inputs.gameZoomFactor,
+      mobileViewportMode: inputs.mobileViewportMode,
+      onboardingActive: inputs.onboardingActive,
+      win11SnapDividerCompensation: IS_WINDOWS_11,
+      metrics: inputs.metrics,
+    })
+
+    return { plan, osMinOuterWidth, contentW, contentH, frameExtraW, currentBounds, workArea }
   }
 
   private clampRestoreBoundsWithFrameInsets(
@@ -849,10 +959,7 @@ export class WindowBoundsController {
           ctx?.frameExtraW ?? Math.max(0, currentBounds.width - mainWindow.getContentSize()[0])
         const currentContentH = ctx?.contentH ?? mainWindow.getContentSize()[1]
         if (ctx) {
-          this.applyMinimumWindowSize(
-            mainWindow,
-            Math.min(ctx.plan.minContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH) + frameExtraW,
-          )
+          this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
         }
         const targetWorkArea = screen.getDisplayMatching(snapshot.preExpandBounds).workArea
         const restoredTarget = this.clampRestoreBoundsWithFrameInsets(
@@ -903,10 +1010,7 @@ export class WindowBoundsController {
       const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
       if (ctx) {
         const { plan, frameExtraW, currentBounds, workArea } = ctx
-        this.applyMinimumWindowSize(
-          mainWindow,
-          Math.min(plan.minContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH) + frameExtraW,
-        )
+        this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
 
         const allowGrow = options?.allowGrow ?? true
         const shouldResizeWidth =
@@ -982,9 +1086,24 @@ export class WindowBoundsController {
     host.updateViewBounds()
   }
 
-  private applyMinimumWindowSize(mainWindow: BaseWindow, contentWidth: number): void {
+  private refreshMinimumWindowSize(mainWindow: BaseWindow, host: BoundsControllerHost): void {
+    if (
+      mainWindow.isDestroyed() ||
+      mainWindow.isMaximized() ||
+      mainWindow.isFullScreen() ||
+      mainWindow.isMinimized()
+    ) {
+      return
+    }
+    const ctx = this.buildWindowFitPlan(mainWindow, host, false)
+    if (ctx) {
+      this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
+    }
+  }
+
+  private applyMinimumWindowSize(mainWindow: BaseWindow, outerWidth: number): void {
     if (mainWindow.isDestroyed()) return
-    const width = Math.max(1, Math.round(contentWidth))
+    const width = Math.max(1, Math.round(outerWidth))
     const height = MIN_WINDOW_HEIGHT
     if (
       this.lastAppliedMinimumSize &&

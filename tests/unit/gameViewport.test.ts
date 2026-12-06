@@ -6,14 +6,18 @@ import {
   computeDefaultWindowHeight,
   computeGameViewportLayout,
   computeGameViewportScale,
+  computeOsMinWindowOuterWidth,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  getWindowVerticalSnapBand,
+  isWindows11Release,
   isWindowSnappedToWorkArea,
   POST_LOAD_SHRINK_SETTLE_MS,
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
   STABLE_MOBILE_GBF_VIEW_WIDTH,
+  WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
 } from '../../src/main/gameViewport'
 import type { GamePageMetrics } from '../../src/shared/types'
 
@@ -637,6 +641,25 @@ describe('gameViewport', () => {
     ).toBe(false)
   })
 
+  it('classifies vertical Snap bands tightly without matching offset floating windows', () => {
+    const workArea = { x: 0, y: 0, width: 2560, height: 1392 }
+    expect(getWindowVerticalSnapBand({ x: 840, y: 0, width: 1000, height: 1391 }, workArea)).toBe(
+      'full',
+    )
+    expect(getWindowVerticalSnapBand({ x: 840, y: 0, width: 1000, height: 696 }, workArea)).toBe(
+      'top-half',
+    )
+    expect(getWindowVerticalSnapBand({ x: 840, y: 696, width: 1000, height: 696 }, workArea)).toBe(
+      'bottom-half',
+    )
+    expect(getWindowVerticalSnapBand({ x: 840, y: 5, width: 1000, height: 1387 }, workArea)).toBe(
+      null,
+    )
+    expect(getWindowVerticalSnapBand({ x: 840, y: 120, width: 1000, height: 745 }, workArea)).toBe(
+      null,
+    )
+  })
+
   it('resets game metrics only for committed non-GBF navigations (e.g. Steam/DMM/Yahoo OAuth)', () => {
     expect(shouldResetGameMetricsForUrl('https://game.granbluefantasy.jp/#mypage')).toBe(false)
     expect(shouldResetGameMetricsForUrl('https://steam.granbluefantasy.com/#authentication')).toBe(
@@ -1125,5 +1148,277 @@ describe('ReloadMetricsGuard', () => {
     })
     expect(modal.clipBounds.width).toBe(904)
     expect(modal.gameBounds.width).toBe(904)
+  })
+})
+
+describe('computeOsMinWindowOuterWidth', () => {
+  const metrics320: GamePageMetrics = {
+    ...DEFAULT_GAME_METRICS,
+    hasGameColumn: true,
+    gameWidthPx: 320,
+    zoom: 1,
+  }
+
+  const metrics480WithSubmenu: GamePageMetrics = {
+    ...DEFAULT_GAME_METRICS,
+    hasGameColumn: true,
+    gameWidthPx: 480,
+    hasSubmenu: true,
+    submenuOpen: true,
+    submenuWidthPx: 384,
+    zoom: 1.5,
+  }
+
+  it('preserves the core game column on 2560x1440 while ignoring inline panel and #submenu', () => {
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 626,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        metrics: metrics320,
+      }),
+    ).toBe(334)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 1170,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(494)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 946,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        metrics: metrics320,
+      }),
+    ).toBe(636)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 1266,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(636)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 546,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 0.75,
+        metrics: metrics320,
+      }),
+    ).toBe(254)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 786,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1.5,
+        mobileViewportMode: true,
+        metrics: metrics320,
+      }),
+    ).toBe(494)
+  })
+
+  it('caps outer minWidth at 1/4 slot on 1920x1080 and 1/2 slot on narrower high-DPI workAreas', () => {
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1920,
+        frameExtraW: 14,
+        planMinContentWidth: 786,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(476)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1920,
+        frameExtraW: 14,
+        planMinContentWidth: 1026,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1.5,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(476)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1280,
+        frameExtraW: 14,
+        planMinContentWidth: 786,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(494)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1280,
+        frameExtraW: 14,
+        planMinContentWidth: 946,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        metrics: metrics320,
+      }),
+    ).toBe(636)
+  })
+
+  it('uses planMinContentWidth + frameExtraW capped by snap slot for non-game, modal, and onboarding states', () => {
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 420,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        metrics: DEFAULT_GAME_METRICS,
+      }),
+    ).toBe(434)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 420,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        metrics: { ...metrics480WithSubmenu, hasModalOverlay: true },
+      }),
+    ).toBe(434)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1280,
+        frameExtraW: 14,
+        planMinContentWidth: 420,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        onboardingActive: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(434)
+  })
+
+  it('detects Windows 11 builds (>= 22000) without affecting Win10 or non-Windows platforms', () => {
+    expect(isWindows11Release('win32', '10.0.22000')).toBe(true)
+    expect(isWindows11Release('win32', '10.0.26200')).toBe(true)
+    expect(isWindows11Release('win32', '11.0.1000')).toBe(true)
+    expect(isWindows11Release('win32', '10.0.19045')).toBe(false)
+    expect(isWindows11Release('win32', '10.0.20348')).toBe(false)
+    expect(isWindows11Release('darwin', '23.6.0')).toBe(false)
+    expect(isWindows11Release('linux', '6.8.0')).toBe(false)
+  })
+
+  it('compensates Win11 Snap divider overhead while still capping at Snap slot gutters', () => {
+    expect(WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX).toBe(28)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 0,
+        planMinContentWidth: 626,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(292)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 0,
+        planMinContentWidth: 1170,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(452)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 0,
+        planMinContentWidth: 946,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(612)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 0,
+        planMinContentWidth: 1266,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        win11SnapDividerCompensation: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(636)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1920,
+        frameExtraW: 0,
+        planMinContentWidth: 786,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(452)
+
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 1920,
+        frameExtraW: 0,
+        planMinContentWidth: 1026,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1.5,
+        win11SnapDividerCompensation: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(476)
   })
 })
