@@ -49,6 +49,7 @@ export interface RegisteredDockWindowOptions {
   windowKey: string
   kind: DockWindowKind
   win: BaseWindow
+  initialSize?: { width: number; height: number }
   defaultDockSide?: WindowDockSide
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked?: boolean
@@ -61,11 +62,14 @@ interface ManagedDockWindow {
   kind: DockWindowKind
   win: BaseWindow
   dockSide: WindowDockSide
+  desiredSize: { width: number; height: number }
   lastSyncedBounds: WindowBounds | null
+  lastObservedBoundsAfterSync: WindowBounds | null
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked: boolean
   autoFlipSideWhenBlocked: boolean
   shouldAutoShowWithAnchor?: () => boolean
+  clearPendingSettle?: () => void
   cleanup: () => void
 }
 
@@ -451,11 +455,80 @@ export class WindowDockManager {
       if (entry.windowKey === excludeWindowKey) continue
       if (entry.dockSide !== dockSide) continue
       if (entry.win.isDestroyed() || entry.win.isMinimized() || !entry.win.isVisible()) continue
-      const b = entry.win.getBounds()
       const insets = getWindowFrameInsets(entry.win)
-      offset += Math.max(0, b.width - insets.left - insets.right)
+      offset += Math.max(0, entry.desiredSize.width - insets.left - insets.right)
     }
     return offset
+  }
+
+  private sanitizeDesiredSize(size: { width: number; height: number }): {
+    width: number
+    height: number
+  } {
+    return {
+      width: Number.isFinite(size.width) ? Math.max(120, Math.round(size.width)) : 400,
+      height: Number.isFinite(size.height) ? Math.max(120, Math.round(size.height)) : 600,
+    }
+  }
+
+  private snapshotLogicalBounds(entry: ManagedDockWindow): WindowBounds {
+    const b = entry.win.getBounds()
+    return {
+      x: b.x,
+      y: b.y,
+      width: entry.desiredSize.width,
+      height:
+        entry.dockSide !== 'none' && entry.matchAnchorHeightWhenDocked
+          ? (this.getAnchorBounds()?.height ?? entry.desiredSize.height)
+          : entry.desiredSize.height,
+    }
+  }
+
+  isSyncingBounds(): boolean {
+    return this.isSyncing
+  }
+
+  getWindowDesiredSize(windowKey: string): { width: number; height: number } | null {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry) return null
+    return { ...entry.desiredSize }
+  }
+
+  isMatchingSyncedSize(windowKey: string): boolean {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry || entry.win.isDestroyed() || !entry.lastObservedBoundsAfterSync) {
+      return false
+    }
+    const b = entry.win.getBounds()
+    return (
+      b.width === entry.lastObservedBoundsAfterSync.width &&
+      b.height === entry.lastObservedBoundsAfterSync.height
+    )
+  }
+
+  syncWindowSize(windowKey: string, size: { width?: number; height?: number }): void {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry) return
+    entry.clearPendingSettle?.()
+    let changed = false
+    if (typeof size.width === 'number' && Number.isFinite(size.width)) {
+      const nextW = Math.max(120, Math.round(size.width))
+      if (nextW !== entry.desiredSize.width) {
+        entry.desiredSize.width = nextW
+        changed = true
+      }
+    }
+    if (typeof size.height === 'number' && Number.isFinite(size.height)) {
+      const nextH = Math.max(120, Math.round(size.height))
+      if (nextH !== entry.desiredSize.height) {
+        entry.desiredSize.height = nextH
+        changed = true
+      }
+    }
+    if (changed) {
+      entry.lastSyncedBounds = null
+      entry.lastObservedBoundsAfterSync = null
+    }
   }
 
   resolveInitialBounds(options: {
@@ -579,6 +652,7 @@ export class WindowDockManager {
         for (const entry of this.managedWindows.values()) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
           entry.lastSyncedBounds = null
+          entry.lastObservedBoundsAfterSync = null
           if (entry.win.isMinimized()) {
             entry.win.restore()
           }
@@ -665,18 +739,33 @@ export class WindowDockManager {
     const saved = this.state.placements[options.windowKey]
     const dockSide: WindowDockSide =
       options.defaultDockSide ?? saved?.dockSide ?? this.getDefaultModeForKind(options.kind)
+    const initialDesiredSize = this.sanitizeDesiredSize(
+      options.initialSize ?? options.win.getBounds(),
+    )
 
     let settleTimer: NodeJS.Timeout | null = null
+    const clearPendingSettle = (): void => {
+      if (settleTimer) {
+        clearTimeout(settleTimer)
+        settleTimer = null
+      }
+    }
     const persistPlacement = (): void => {
       if (options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
       if (!current) return
       const bounds = options.win.getBounds()
+      const persistedBounds =
+        current.lastObservedBoundsAfterSync &&
+        current.lastSyncedBounds &&
+        boundsEqual(current.lastObservedBoundsAfterSync, bounds)
+          ? { ...current.lastSyncedBounds }
+          : this.snapshotLogicalBounds(current)
       this.state.placements[options.windowKey] = {
         windowKey: options.windowKey,
         kind: options.kind,
         dockSide: current.dockSide,
-        bounds,
+        bounds: persistedBounds,
         updatedAt: Date.now(),
       }
       this.scheduleSave()
@@ -711,7 +800,7 @@ export class WindowDockManager {
             windowKey: options.windowKey,
             kind: options.kind,
             dockSide: detected,
-            bounds: childBounds,
+            bounds: this.snapshotLogicalBounds(current),
             updatedAt: Date.now(),
           }
           if (detected !== 'none') {
@@ -734,7 +823,14 @@ export class WindowDockManager {
       if (this.isSyncing || options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
+        if (
+          current.lastObservedBoundsAfterSync &&
+          boundsEqual(current.lastObservedBoundsAfterSync, options.win.getBounds())
+        ) {
+          return
+        }
         current.lastSyncedBounds = null
+        current.lastObservedBoundsAfterSync = null
       }
       if (settleTimer) clearTimeout(settleTimer)
       settleTimer = setTimeout(() => {
@@ -747,7 +843,17 @@ export class WindowDockManager {
       if (this.isSyncing || options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
+        const b = options.win.getBounds()
+        if (
+          current.lastObservedBoundsAfterSync &&
+          b.width === current.lastObservedBoundsAfterSync.width &&
+          b.height === current.lastObservedBoundsAfterSync.height
+        ) {
+          return
+        }
+        current.desiredSize = this.sanitizeDesiredSize({ width: b.width, height: b.height })
         current.lastSyncedBounds = null
+        current.lastObservedBoundsAfterSync = null
       }
       if (settleTimer) clearTimeout(settleTimer)
       settleTimer = setTimeout(() => {
@@ -785,16 +891,16 @@ export class WindowDockManager {
       kind: options.kind,
       win: options.win,
       dockSide,
+      desiredSize: initialDesiredSize,
       lastSyncedBounds: null,
+      lastObservedBoundsAfterSync: null,
       onDockSideChanged: options.onDockSideChanged,
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
+      clearPendingSettle,
       cleanup: () => {
-        if (settleTimer) {
-          clearTimeout(settleTimer)
-          settleTimer = null
-        }
+        clearPendingSettle()
         if (!options.win.isDestroyed()) {
           options.win.removeListener('move', onMove)
           options.win.removeListener('resize', onResize)
@@ -847,13 +953,14 @@ export class WindowDockManager {
     if (managed) {
       managed.dockSide = dockSide
       managed.lastSyncedBounds = null
+      managed.lastObservedBoundsAfterSync = null
       managed.onDockSideChanged?.(dockSide)
       if (!managed.win.isDestroyed()) {
         this.state.placements[windowKey] = {
           windowKey,
           kind: managed.kind,
           dockSide,
-          bounds: managed.win.getBounds(),
+          bounds: this.snapshotLogicalBounds(managed),
           updatedAt: Date.now(),
         }
       }
@@ -879,13 +986,14 @@ export class WindowDockManager {
       if (entry.kind === 'toolPanel') {
         entry.dockSide = dockSide
         entry.lastSyncedBounds = null
+        entry.lastObservedBoundsAfterSync = null
         entry.onDockSideChanged?.(dockSide)
         if (!entry.win.isDestroyed()) {
           this.state.placements[entry.windowKey] = {
             windowKey: entry.windowKey,
             kind: entry.kind,
             dockSide,
-            bounds: entry.win.getBounds(),
+            bounds: this.snapshotLogicalBounds(entry),
             updatedAt: Date.now(),
           }
         }
@@ -903,13 +1011,14 @@ export class WindowDockManager {
       if (entry.kind === 'tarouPopup') {
         entry.dockSide = dockSide
         entry.lastSyncedBounds = null
+        entry.lastObservedBoundsAfterSync = null
         entry.onDockSideChanged?.(dockSide)
         if (!entry.win.isDestroyed()) {
           this.state.placements[entry.windowKey] = {
             windowKey: entry.windowKey,
             kind: entry.kind,
             dockSide,
-            bounds: entry.win.getBounds(),
+            bounds: this.snapshotLogicalBounds(entry),
             updatedAt: Date.now(),
           }
         }
@@ -927,13 +1036,14 @@ export class WindowDockManager {
       if (entry.kind === 'companion') {
         entry.dockSide = dockSide
         entry.lastSyncedBounds = null
+        entry.lastObservedBoundsAfterSync = null
         entry.onDockSideChanged?.(dockSide)
         if (!entry.win.isDestroyed()) {
           this.state.placements[entry.windowKey] = {
             windowKey: entry.windowKey,
             kind: entry.kind,
             dockSide,
-            bounds: entry.win.getBounds(),
+            bounds: this.snapshotLogicalBounds(entry),
             updatedAt: Date.now(),
           }
         }
@@ -956,13 +1066,14 @@ export class WindowDockManager {
       matchedOpenWindow = true
       entry.dockSide = dockSide
       entry.lastSyncedBounds = null
+      entry.lastObservedBoundsAfterSync = null
       entry.onDockSideChanged?.(dockSide)
       if (!entry.win.isDestroyed()) {
         this.state.placements[entry.windowKey] = {
           windowKey: entry.windowKey,
           kind: entry.kind,
           dockSide,
-          bounds: entry.win.getBounds(),
+          bounds: this.snapshotLogicalBounds(entry),
           updatedAt: Date.now(),
         }
       }
@@ -1022,6 +1133,7 @@ export class WindowDockManager {
     if (nextSide === entry.dockSide) return false
     entry.dockSide = nextSide
     entry.lastSyncedBounds = null
+    entry.lastObservedBoundsAfterSync = null
     if (entry.kind === 'toolPanel') {
       this.state.toolPanelMode = nextSide
     }
@@ -1051,7 +1163,7 @@ export class WindowDockManager {
       if (entry.autoFlipSideWhenBlocked) {
         const resolvedSide = resolveEdgeSafeDockSide({
           anchorBounds,
-          childWidth: currentBounds.width,
+          childWidth: entry.desiredSize.width,
           dockSide: side,
           workArea,
           anchorInsets,
@@ -1072,8 +1184,8 @@ export class WindowDockManager {
       const target = computeDockedWindowBounds({
         anchorBounds,
         childSize: {
-          width: currentBounds.width,
-          height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : currentBounds.height,
+          width: entry.desiredSize.width,
+          height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : entry.desiredSize.height,
         },
         dockSide: side,
         stackOffsetPx,
@@ -1082,15 +1194,19 @@ export class WindowDockManager {
         workAreaInset: childInsets,
       })
 
-      if (!boundsEqual(currentBounds, target)) {
+      if (
+        !boundsEqual(currentBounds, target) &&
+        !boundsEqual(entry.lastSyncedBounds, target)
+      ) {
         entry.win.setBounds(target)
       }
       entry.lastSyncedBounds = { ...target }
+      entry.lastObservedBoundsAfterSync = entry.win.getBounds()
       this.state.placements[entry.windowKey] = {
         windowKey: entry.windowKey,
         kind: entry.kind,
         dockSide: side,
-        bounds: target,
+        bounds: { ...target },
         updatedAt: Date.now(),
       }
     })
@@ -1125,7 +1241,7 @@ export class WindowDockManager {
         if (entry.autoFlipSideWhenBlocked) {
           const resolvedSide = resolveEdgeSafeDockSide({
             anchorBounds,
-            childWidth: currentBounds.width,
+            childWidth: entry.desiredSize.width,
             dockSide: side,
             workArea,
             anchorInsets,
@@ -1147,8 +1263,8 @@ export class WindowDockManager {
         const target = computeDockedWindowBounds({
           anchorBounds,
           childSize: {
-            width: currentBounds.width,
-            height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : currentBounds.height,
+            width: entry.desiredSize.width,
+            height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : entry.desiredSize.height,
           },
           dockSide: side,
           stackOffsetPx: stackOffsets[side],
@@ -1165,11 +1281,12 @@ export class WindowDockManager {
           entry.win.setBounds(target)
         }
         entry.lastSyncedBounds = { ...target }
+        entry.lastObservedBoundsAfterSync = entry.win.getBounds()
         this.state.placements[entry.windowKey] = {
           windowKey: entry.windowKey,
           kind: entry.kind,
           dockSide: side,
-          bounds: target,
+          bounds: { ...target },
           updatedAt: Date.now(),
         }
       }

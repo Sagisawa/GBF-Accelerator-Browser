@@ -163,7 +163,11 @@ vi.mock('../../src/main/tarouPanelStyle', () => ({
   attachTarouSidePanelNormalization: vi.fn(),
 }))
 
-import { TOOL_PANEL_TAROU_TOP_OFFSET, ToolPanelWindow } from '../../src/main/toolPanelWindow'
+import {
+  TOOL_PANEL_MAX_WIDTH,
+  TOOL_PANEL_TAROU_TOP_OFFSET,
+  ToolPanelWindow,
+} from '../../src/main/toolPanelWindow'
 import {
   createTarouCompatProfile,
   GENERIC_EXTENSION_COMPAT_PROFILE,
@@ -485,5 +489,87 @@ describe('ToolPanelWindow', () => {
 
     panel.dispose()
     dockManager.dispose()
+  })
+
+  it('ignores resize commits while dockManager is syncing and clamps inflated persisted widths', () => {
+    vi.useFakeTimers()
+    const { dir, dockManager, anchor, panel, onPanelWidthCommitted } = createHarness()
+
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    const origSetBounds = win.setBounds
+    win.setBounds = vi.fn((next: { x: number; y: number; width: number; height: number }) => {
+      origSetBounds({ ...next, width: next.width + 2 })
+    })
+
+    // Moving the anchor triggers syncAllDockedWindows -> win.setBounds(+2 DPI) -> win.emit('resize')
+    // while dockManager.isSyncingBounds() is true; width must NOT be committed back to layout.json.
+    anchor.bounds.x += 20
+    anchor.emit('move')
+    vi.advanceTimersByTime(200)
+    expect(win.getBounds().width).toBe(422)
+    expect(onPanelWidthCommitted).not.toHaveBeenCalled()
+
+    // Async OS resize echo matching lastObservedBoundsAfterSync is also ignored
+    win.emit('resize')
+    vi.advanceTimersByTime(200)
+    expect(onPanelWidthCommitted).not.toHaveBeenCalled()
+
+    panel.dispose()
+    dockManager.dispose()
+
+    // Seed dock-state.json with an inflated width (2400px) and verify ToolPanelWindow self-heals it
+    fs.writeFileSync(
+      path.join(dir, 'dock-state.json'),
+      JSON.stringify({
+        toolPanelMode: 'right',
+        tarouPopupMode: 'none',
+        profileWindowMode: 'none',
+        companionMode: 'none',
+        placements: {
+          'toolPanel:main': {
+            windowKey: 'toolPanel:main',
+            kind: 'toolPanel',
+            dockSide: 'right',
+            bounds: { x: 720, y: 80, width: 2400, height: 860 },
+          },
+        },
+      }),
+      'utf8',
+    )
+
+    const reloadedDock = new WindowDockManager({ profileDataDir: dir })
+    const anchor2 = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
+    anchor2.visible = true
+    reloadedDock.setAnchorWindow(anchor2 as unknown as Electron.BaseWindow)
+
+    const healedPanel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager: reloadedDock,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    const healedWin = healedPanel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    expect(healedWin.getBounds().width).toBeLessThanOrEqual(TOOL_PANEL_MAX_WIDTH + 32)
+
+    healedPanel.dispose()
+    reloadedDock.dispose()
   })
 })

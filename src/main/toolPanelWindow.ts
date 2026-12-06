@@ -315,6 +315,7 @@ export class ToolPanelWindow {
         width: targetOuterWidth,
         height: currentBounds.height || Math.max(TOOL_PANEL_MIN_HEIGHT, ch),
       })
+      this.dockManager.syncWindowSize(TOOL_PANEL_WINDOW_KEY, { width: targetOuterWidth })
       this.dockManager.syncAllDockedWindows()
     } finally {
       this.suppressingWidthCommit = false
@@ -333,12 +334,16 @@ export class ToolPanelWindow {
       matchAnchorHeightWhenDocked: true,
       autoFlipSideWhenBlocked: true,
     })
+    const initialWidth = Math.max(
+      TOOL_PANEL_MIN_WIDTH,
+      Math.min(TOOL_PANEL_MAX_WIDTH + 32, Math.round(initialDock.bounds.width)),
+    )
 
     const iconPath = resolveAppIconPath(this.theme)
     const win = new BrowserWindow({
       x: initialDock.bounds.x,
       y: initialDock.bounds.y,
-      width: initialDock.bounds.width,
+      width: initialWidth,
       height: initialDock.bounds.height,
       minWidth: TOOL_PANEL_MIN_WIDTH,
       minHeight: TOOL_PANEL_MIN_HEIGHT,
@@ -410,7 +415,15 @@ export class ToolPanelWindow {
     })
     win.on('resize', () => {
       this.updateSidePanelBounds()
-      if (this.suppressingWidthCommit || win.isDestroyed() || win.isMinimized()) return
+      if (
+        this.suppressingWidthCommit ||
+        this.dockManager.isSyncingBounds() ||
+        this.dockManager.isMatchingSyncedSize(TOOL_PANEL_WINDOW_KEY) ||
+        win.isDestroyed() ||
+        win.isMinimized()
+      ) {
+        return
+      }
       if (this.widthCommitTimer) {
         clearTimeout(this.widthCommitTimer)
       }
@@ -447,6 +460,7 @@ export class ToolPanelWindow {
       windowKey: TOOL_PANEL_WINDOW_KEY,
       kind: 'toolPanel',
       win,
+      initialSize: { width: initialWidth, height: initialDock.bounds.height },
       defaultDockSide: initialDock.dockSide,
       matchAnchorHeightWhenDocked: true,
       autoFlipSideWhenBlocked: true,

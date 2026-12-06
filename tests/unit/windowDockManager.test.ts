@@ -94,6 +94,82 @@ class MockBrowserWindow extends EventEmitter {
   }
 }
 
+class DpiInflatingBrowserWindow extends EventEmitter {
+  private bounds: WindowBounds
+  private readonly frameInsets: { left: number; right: number }
+  private readonly deltaW: number
+  private readonly deltaH: number
+  private destroyed = false
+  private minimized = false
+  private visible = true
+  private onTop = false
+
+  constructor(
+    initialBounds: WindowBounds,
+    opts: { deltaW?: number; deltaH?: number; frameInsets?: { left: number; right: number } } = {},
+  ) {
+    super()
+    this.bounds = { ...initialBounds }
+    this.deltaW = opts.deltaW ?? 1
+    this.deltaH = opts.deltaH ?? 1
+    this.frameInsets = opts.frameInsets ?? { left: 0, right: 0 }
+  }
+
+  isDestroyed = (): boolean => this.destroyed
+  isMinimized = (): boolean => this.minimized
+  isVisible = (): boolean => this.visible
+  isAlwaysOnTop = (): boolean => this.onTop
+
+  getBounds = vi.fn((): WindowBounds => ({ ...this.bounds }))
+
+  getContentBounds = vi.fn((): WindowBounds => ({
+    x: this.bounds.x + this.frameInsets.left,
+    y: this.bounds.y,
+    width: Math.max(0, this.bounds.width - this.frameInsets.left - this.frameInsets.right),
+    height: this.bounds.height,
+  }))
+
+  setBounds = vi.fn((next: WindowBounds) => {
+    this.bounds = {
+      x: next.x,
+      y: next.y,
+      width: next.width + this.deltaW,
+      height: next.height + this.deltaH,
+    }
+    this.emit('move')
+    this.emit('resize')
+  })
+
+  simulateUserResize(nextSize: { width: number; height: number }): void {
+    this.bounds = { ...this.bounds, width: nextSize.width, height: nextSize.height }
+    this.emit('resize')
+  }
+
+  setAlwaysOnTop = vi.fn((flag: boolean) => {
+    this.onTop = flag
+  })
+  minimize = vi.fn(() => {
+    this.minimized = true
+    this.emit('minimize')
+  })
+  restore = vi.fn(() => {
+    this.minimized = false
+    this.emit('restore')
+  })
+  showInactive = vi.fn(() => {
+    this.visible = true
+    this.emit('show')
+  })
+  hide = vi.fn(() => {
+    this.visible = false
+    this.emit('hide')
+  })
+  closeMock(): void {
+    this.destroyed = true
+    this.emit('closed')
+  }
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
@@ -596,6 +672,131 @@ describe('WindowDockManager anchor sync and persistence', () => {
     expect(panelWin.getBounds()).toEqual({ x: 520, y: 100, width: 400, height: 780 })
     expect(mgr.getState().toolPanelMode).toBe('right')
 
+    mgr.dispose()
+  })
+
+  it('prevents fractional-DPI width/height runaway on toolPanel across repeated syncs and anchor drags', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 420, y: 100, width: 560, height: 780 })
+    const panelWin = new DpiInflatingBrowserWindow(
+      { x: 0, y: 0, width: 400, height: 780 },
+      { deltaW: 2, deltaH: 1 },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 400, height: 780 },
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+    })
+
+    // Repeated syncs (e.g. clicking navbar tab icons) skip redundant setBounds after initial dock
+    const callsAfterRegister = panelWin.setBounds.mock.calls.length
+    for (let i = 0; i < 10; i++) {
+      mgr.syncAllDockedWindows()
+    }
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(callsAfterRegister)
+    expect(panelWin.getBounds().width).toBeLessThanOrEqual(402)
+
+    // 50 consecutive anchor moves on both right and left sides never accumulate DPI inflation
+    for (let i = 1; i <= 50; i++) {
+      anchorWin.setBounds({ x: 420 + (i % 10) * 5, y: 100, width: 560, height: 780 })
+    }
+    expect(panelWin.getBounds().width).toBeLessThanOrEqual(402)
+    expect(panelWin.getBounds().height).toBeLessThanOrEqual(781)
+
+    mgr.setToolPanelMode('left')
+    for (let i = 1; i <= 50; i++) {
+      anchorWin.setBounds({ x: 450 + (i % 10) * 5, y: 100, width: 560, height: 780 })
+    }
+    expect(panelWin.getBounds().width).toBeLessThanOrEqual(402)
+    expect(panelWin.getBounds().height).toBeLessThanOrEqual(781)
+
+    mgr.dispose()
+    const reloaded = new WindowDockManager({ profileDataDir: dir })
+    expect(reloaded.getPlacement('toolPanel:main')?.bounds?.width).toBe(400)
+    expect(reloaded.getPlacement('toolPanel:main')?.bounds?.height).toBe(780)
+    reloaded.dispose()
+  })
+
+  it('prevents fractional-DPI width and height runaway on tarouPopup and preserves logical size on disk', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 400, y: 100, width: 560, height: 780 })
+    const popupWin = new DpiInflatingBrowserWindow(
+      { x: 0, y: 0, width: 380, height: 620 },
+      { deltaW: 1, deltaH: 2 },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'tarouPopup:WindowPanel',
+      kind: 'tarouPopup',
+      win: popupWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 380, height: 620 },
+      defaultDockSide: 'right',
+    })
+
+    for (let i = 0; i < 10; i++) {
+      mgr.syncAllDockedWindows()
+    }
+    for (let i = 1; i <= 50; i++) {
+      anchorWin.setBounds({ x: 400 + (i % 8) * 6, y: 100 + (i % 4) * 3, width: 560, height: 780 })
+    }
+
+    expect(popupWin.getBounds().width).toBeLessThanOrEqual(381)
+    expect(popupWin.getBounds().height).toBeLessThanOrEqual(622)
+
+    mgr.dispose()
+    const reloaded = new WindowDockManager({ profileDataDir: dir })
+    expect(reloaded.getPlacement('tarouPopup:WindowPanel')?.bounds).toMatchObject({
+      width: 380,
+      height: 620,
+    })
+    reloaded.dispose()
+  })
+
+  it('updates desiredSize on real user resize and syncWindowSize without reverting', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 400, y: 100, width: 560, height: 780 })
+    const popupWin = new DpiInflatingBrowserWindow(
+      { x: 0, y: 0, width: 360, height: 600 },
+      { deltaW: 1, deltaH: 1 },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'tarouPopup:Battle',
+      kind: 'tarouPopup',
+      win: popupWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 360, height: 600 },
+      defaultDockSide: 'right',
+    })
+
+    // User manually resizes docked popup
+    popupWin.simulateUserResize({ width: 440, height: 660 })
+    vi.advanceTimersByTime(150)
+
+    // Subsequent anchor moves keep the new 440x660 logical size (bounded by single +1 DPI rounding)
+    for (let i = 1; i <= 10; i++) {
+      anchorWin.setBounds({ x: 400 + i * 4, y: 100, width: 560, height: 780 })
+    }
+    expect(popupWin.getBounds().width).toBeLessThanOrEqual(441)
+    expect(popupWin.getBounds().height).toBeLessThanOrEqual(661)
+
+    // Programmatic syncWindowSize updates desiredSize immediately
+    mgr.syncWindowSize('tarouPopup:Battle', { width: 480, height: 700 })
+    mgr.syncAllDockedWindows()
+    expect(popupWin.getBounds().width).toBeLessThanOrEqual(481)
+    expect(popupWin.getBounds().height).toBeLessThanOrEqual(701)
+
+    vi.useRealTimers()
     mgr.dispose()
   })
 })

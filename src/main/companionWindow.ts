@@ -605,6 +605,7 @@ export class CompanionWindowManager {
       windowKey,
       kind: 'companion',
       win,
+      initialSize: { width: initial.bounds.width, height: initial.bounds.height },
       defaultDockSide: initial.dockSide,
       onDockSideChanged: (side) => {
         entry.dockSide = side
@@ -1287,6 +1288,7 @@ export class CompanionWindowManager {
           ? Math.max(workArea.x, workRight - targetOuterWidth)
           : currentBounds.x
         entry.isProgrammaticResize = true
+        let appliedHeight = currentBounds.height
         try {
           entry.win.setBounds({
             x: targetX,
@@ -1302,6 +1304,7 @@ export class CompanionWindowManager {
               currentBounds.height - heightDrift,
             )
             if (compensatedHeight < currentBounds.height) {
+              appliedHeight = compensatedHeight
               entry.win.setBounds({
                 x: targetX,
                 y: currentBounds.y,
@@ -1313,6 +1316,10 @@ export class CompanionWindowManager {
         } finally {
           entry.isProgrammaticResize = false
         }
+        this.dockManager.syncWindowSize(entry.windowKey, {
+          width: targetOuterWidth,
+          height: appliedHeight,
+        })
         if (entry.dockSide !== 'none') {
           this.dockManager.syncAllDockedWindows()
         }

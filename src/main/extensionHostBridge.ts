@@ -2654,13 +2654,32 @@ export class ExtensionHostBridge {
         }
         const entry = this.popupWindows.get(winId)
         if (entry && !entry.win.isDestroyed() && this.canAccessPopupEntry(entry, extState)) {
-          const cur = entry.win.getBounds()
-          entry.win.setBounds({
-            x: typeof info.left === 'number' ? Math.round(info.left) : cur.x,
-            y: typeof info.top === 'number' ? Math.round(info.top) : cur.y,
-            width: typeof info.width === 'number' ? Math.max(260, Math.round(info.width)) : cur.width,
-            height: typeof info.height === 'number' ? Math.max(220, Math.round(info.height)) : cur.height,
-          })
+          const hasWidth = typeof info.width === 'number' && Number.isFinite(info.width)
+          const hasHeight = typeof info.height === 'number' && Number.isFinite(info.height)
+          const hasGeometryUpdate =
+            (typeof info.left === 'number' && Number.isFinite(info.left)) ||
+            (typeof info.top === 'number' && Number.isFinite(info.top)) ||
+            hasWidth ||
+            hasHeight
+          if (hasGeometryUpdate) {
+            const cur = entry.win.getBounds()
+            const dockManager = this.resolveDockManager()
+            const desired = !hasWidth || !hasHeight ? dockManager?.getWindowDesiredSize(entry.dockKey) : null
+            const nextWidth = hasWidth ? Math.max(260, Math.round(info.width!)) : (desired?.width ?? cur.width)
+            const nextHeight = hasHeight ? Math.max(220, Math.round(info.height!)) : (desired?.height ?? cur.height)
+            entry.win.setBounds({
+              x: typeof info.left === 'number' && Number.isFinite(info.left) ? Math.round(info.left) : cur.x,
+              y: typeof info.top === 'number' && Number.isFinite(info.top) ? Math.round(info.top) : cur.y,
+              width: nextWidth,
+              height: nextHeight,
+            })
+            if (hasWidth || hasHeight) {
+              dockManager?.syncWindowSize(entry.dockKey, {
+                ...(hasWidth ? { width: nextWidth } : {}),
+                ...(hasHeight ? { height: nextHeight } : {}),
+              })
+            }
+          }
           if (info.focused) entry.win.focus()
           const next = entry.win.getBounds()
           return { id: winId, left: next.x, top: next.y, width: next.width, height: next.height, type: 'popup' }
@@ -3188,6 +3207,7 @@ export class ExtensionHostBridge {
       windowKey: dockKey,
       kind: 'tarouPopup',
       win,
+      initialSize: { width: initialBounds.width, height: initialBounds.height },
       defaultDockSide: resolved?.dockSide,
     })
 

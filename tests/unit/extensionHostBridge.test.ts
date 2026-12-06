@@ -757,6 +757,121 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     })
     expect(desktopPayloads[0].id.startsWith('ext-')).toBe(true)
   })
+
+  it('skips setBounds on focus-only windows.update and syncs dock size when width/height change', async () => {
+    const popupBounds = { x: 900, y: 120, width: 380, height: 600 }
+    const popupWin = {
+      id: 95,
+      isDestroyed: () => false,
+      isAlwaysOnTop: () => false,
+      isFocused: () => false,
+      setAlwaysOnTop: vi.fn(),
+      focus: vi.fn(),
+      getBounds: vi.fn(() => ({ ...popupBounds })),
+      setBounds: vi.fn((next: { x: number; y: number; width: number; height: number }) => {
+        Object.assign(popupBounds, next)
+      }),
+      on: vi.fn(),
+      once: vi.fn(),
+      close: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      webContents: {
+        id: 950,
+        isDestroyed: () => false,
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setZoomFactor: vi.fn(),
+        insertCSS: vi.fn(async () => ''),
+        getURL: () => 'chrome-extension://ext95/popup.html',
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+      },
+    }
+    vi.mocked(BrowserWindow).mockImplementationOnce((() => popupWin) as never)
+
+    const syncWindowSize = vi.fn()
+    const dockManager = {
+      resolveInitialBounds: () => ({
+        bounds: { ...popupBounds },
+        dockSide: 'right' as const,
+      }),
+      getPlacement: () => null,
+      registerWindow: vi.fn(),
+      getWindowDesiredSize: () => ({ width: 380, height: 600 }),
+      syncWindowSize,
+      syncAllDockedWindows: vi.fn(),
+    }
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      getDockManager: () => dockManager as never,
+    })
+    bridge.setExtensionMeta('chrome-extension://ext95/', { extensionName: 'Popup Ext' })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'windows.create',
+        args: [{ url: 'popup.html', type: 'popup', width: 380, height: 600 }],
+      }),
+    })
+
+    // Focus-only update must NOT trigger setBounds (which inflates size on fractional DPI)
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'windows.update',
+        args: [95, { focused: true }],
+      }),
+    })
+    expect(popupWin.focus).toHaveBeenCalledTimes(1)
+    expect(popupWin.setBounds).not.toHaveBeenCalled()
+    expect(syncWindowSize).not.toHaveBeenCalled()
+
+    // Move-only update uses canonical dock desiredSize (380x600) instead of DPI-inflated getBounds()
+    popupBounds.width = 382
+    popupBounds.height = 602
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'windows.update',
+        args: [95, { left: 120, top: 140 }],
+      }),
+    })
+    expect(popupWin.setBounds).toHaveBeenCalledWith({ x: 120, y: 140, width: 380, height: 600 })
+    expect(syncWindowSize).not.toHaveBeenCalled()
+
+    // Explicit geometry update applies setBounds and syncs dock desiredSize
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'windows.update',
+        args: [95, { width: 500, height: 680 }],
+      }),
+    })
+    expect(popupWin.setBounds).toHaveBeenCalledTimes(2)
+    expect(syncWindowSize).toHaveBeenCalledWith(expect.any(String), { width: 500, height: 680 })
+  })
 })
 
 describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
