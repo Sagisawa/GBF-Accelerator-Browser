@@ -103,8 +103,43 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
   }
   if (!text) return null
   const plain = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/<pre(?=\s|>)[^>]*>\s*<code(?=\s|>)[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi, '\n$1\n')
+    .replace(/<code(?=\s|>)[^>]*>([\s\S]*?)<\/code>/gi, (_, inner: string) => {
+      const cleaned = inner.replace(/<[^>]+>/g, '').trim()
+      if (!cleaned) return ''
+      if (!cleaned.includes('\n') && !cleaned.includes('`')) {
+        return `\`${cleaned}\``
+      }
+      return cleaned
+    })
+    .replace(/<(strong|b)(?=\s|>)[^>]*>([\s\S]*?)<\/\1>/gi, (_, _tag: string, inner: string) => {
+      const stripped = inner.replace(/<[^>]+>/g, '')
+      const edgeMatch = /^(\s*)([\s\S]*?)(\s*)$/.exec(stripped)
+      const lead = edgeMatch?.[1] ?? ''
+      const content = (edgeMatch?.[2] ?? '').replace(/\n+/g, ' ')
+      const trail = edgeMatch?.[3] ?? ''
+      if (!content) return `${lead}${trail}`
+      if (!content.includes('**')) {
+        return `${lead}**${content}**${trail}`
+      }
+      return `${lead}${content}${trail}`
+    })
+    .replace(/<h([1-6])(?=\s|>)[^>]*>([\s\S]*?)<\/h\1>/gi, (_, levelRaw: string, inner: string) => {
+      const level = Math.min(3, Math.max(1, Number.parseInt(levelRaw, 10) || 1))
+      const headingText = inner
+        .replace(/<[^>]+>/g, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim()
+      return headingText ? `\n\n${'#'.repeat(level)} ${headingText}\n\n` : '\n'
+    })
+    .replace(/\s*(?:<\/p>\s*)?<\/li>\s*<li(?=\s|>)[^>]*>(?:\s*<p(?=\s|>)[^>]*>)?\s*/gi, '\n- ')
+    .replace(/<li(?=\s|>)[^>]*>(?:\s*<p(?=\s|>)[^>]*>)?\s*/gi, '\n- ')
+    .replace(/\s*(?:<\/p>\s*)?<\/li>/gi, '\n')
+    .replace(/<\/?(?:ul|ol)(?=\s|>)[^>]*>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|li|div|h[1-6])>/gi, '\n')
+    .replace(/<\/(p|div)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
@@ -124,7 +159,8 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
         : ''
     })
     .replace(/&amp;/gi, '&')
-    .replace(/\r?\n{3,}/g, '\n\n')
+    .replace(/^[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
   if (!plain) return null
   return plain.length > 4000 ? `${plain.slice(0, 3997)}...` : plain

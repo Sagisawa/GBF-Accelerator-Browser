@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { parseReleaseNotesBlocks } from '../../src/shared/releaseNotes'
 import {
   compareSemver,
   detectCanAutoInstall,
@@ -85,8 +86,75 @@ describe('UpdaterManager helpers', () => {
         { version: '1.0.0', note: 'First note' },
         { version: '1.0.1', note: '<b>Second</b> note' },
       ]),
-    ).toBe('First note\nSecond note')
+    ).toBe('First note\n**Second** note')
     expect(normalizeReleaseNotes('')).toBeNull()
+  })
+
+  it('preserves GitHub Atom HTML headings, bold, inline code, and lists as markdown', () => {
+    const html = [
+      '<h1>Main Title</h1>',
+      '<h2>更新内容</h2>',
+      '<h3>Sub Section</h3>',
+      '<h4>Deep Heading</h4>',
+      '<ul>',
+      '  <li><strong>沉浸模式顶栏可自定义</strong>：支持顶部拉手，详情见<br/>文档</li>',
+      '  <li><b>macOS 双指轻扫导航</b>：无需按压</li>',
+      '  <li>扩展建议：支持 <code>chrome.webRequest</code> 与 <code>&lt;script&gt;</code></li>',
+      '</ul>',
+      '<ol>',
+      '  <li><p>Loose item one</p></li>',
+      '  <li><p>Loose item two</p></li>',
+      '</ol>',
+      '<pre><code>line 1\nline 2</code></pre>',
+    ].join('\n')
+
+    const normalized = normalizeReleaseNotes(html)
+    expect(normalized).toBe(
+      [
+        '# Main Title',
+        '',
+        '## 更新内容',
+        '',
+        '### Sub Section',
+        '',
+        '### Deep Heading',
+        '',
+        '- **沉浸模式顶栏可自定义**：支持顶部拉手，详情见\n文档',
+        '- **macOS 双指轻扫导航**：无需按压',
+        '- 扩展建议：支持 `chrome.webRequest` 与 `<script>`',
+        '',
+        '- Loose item one',
+        '- Loose item two',
+        '',
+        'line 1\nline 2',
+      ].join('\n'),
+    )
+
+    const blocks = parseReleaseNotesBlocks(
+      normalizeReleaseNotes(
+        [
+          '<h2>更新内容</h2>',
+          '<ul>',
+          '  <li><strong>扩展能力缺口提示</strong>：扩展声明了 <code>chrome.webRequest</code> 时提示升级</li>',
+          '</ul>',
+        ].join('\n'),
+      ),
+    )
+
+    expect(blocks).toEqual([
+      { type: 'heading', level: 2, text: '更新内容' },
+      {
+        type: 'list',
+        items: [
+          [
+            { type: 'bold', text: '扩展能力缺口提示' },
+            { type: 'text', text: '：扩展声明了 ' },
+            { type: 'code', text: 'chrome.webRequest' },
+            { type: 'text', text: ' 时提示升级' },
+          ],
+        ],
+      },
+    ])
   })
 
   it('detects auto-install capability only for NSIS or explicit feed URLs', () => {

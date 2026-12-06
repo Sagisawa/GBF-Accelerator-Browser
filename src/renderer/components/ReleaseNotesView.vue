@@ -19,10 +19,14 @@ const blocks = computed(() => parseReleaseNotesBlocks(props.notes))
     <template v-for="(block, idx) in blocks" :key="idx">
       <h3
         v-if="block.type === 'heading'"
-        class="font-semibold text-label-primary tracking-tight"
+        class="m-0 text-label-primary tracking-tight leading-snug"
         :class="[
-          idx > 0 ? 'pt-1' : '',
-          block.level === 1 ? 'text-[13px]' : 'text-[12px]',
+          idx > 0 ? 'pt-1.5' : '',
+          block.level === 1
+            ? 'text-[15px] font-bold'
+            : block.level === 2
+              ? 'text-[14px] font-bold'
+              : 'text-[13px] font-semibold',
         ]"
       >
         {{ block.text }}
