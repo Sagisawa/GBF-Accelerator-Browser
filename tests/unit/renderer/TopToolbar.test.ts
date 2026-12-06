@@ -375,10 +375,23 @@ describe('TopToolbar.vue', () => {
     await wrapper.vm.$nextTick()
     expect(moreBtn.find('span.bg-sky-500').exists()).toBe(false)
 
-    // alwaysOnTop still shows indicator dot in GREE mode
+    // alwaysOnTop shows Pin button at >=320px and keeps indicator dot as <320px fallback
+    const toggleAlwaysOnTopSpy = vi.spyOn(store, 'toggleAlwaysOnTop').mockResolvedValue()
     store.layout.alwaysOnTop = true
     await wrapper.vm.$nextTick()
-    expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
+    const pinBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.alwaysOnTopTip')}"]`)
+    expect(pinBtn.exists()).toBe(true)
+    expect(pinBtn.classes()).toContain('min-[320px]:flex')
+    expect(pinBtn.classes()).not.toContain('min-[420px]:flex')
+    await pinBtn.trigger('click')
+    expect(toggleAlwaysOnTopSpy).toHaveBeenCalledTimes(1)
+    const alwaysOnTopDot = moreBtn.find('span.bg-sky-500')
+    expect(alwaysOnTopDot.exists()).toBe(true)
+    expect(alwaysOnTopDot.classes()).toContain('min-[320px]:hidden')
+
+    const header = wrapper.find('header')
+    expect(header.classes()).toContain('min-[291px]:gap-0.5')
+    expect(header.classes()).toContain('min-[420px]:gap-1')
 
     // Switching back to steam restores indicator dot even without alwaysOnTop
     store.layout.alwaysOnTop = false
@@ -446,6 +459,11 @@ describe('TopToolbar.vue', () => {
       const dot = moreBtn.find('span.bg-sky-500')
       expect(dot.exists()).toBe(true)
       expect(dot.classes()).toContain('min-[381px]:hidden')
+
+      // Even when alwaysOnTop is also active, hidden download pill keeps the <381px dot breakpoint
+      store.layout.alwaysOnTop = true
+      await toolbarWrapper.vm.$nextTick()
+      expect(moreBtn.find('span.bg-sky-500').classes()).toContain('min-[381px]:hidden')
 
       // Detached ToolPanelApp renders DownloadPill visibly without max-[380px]:hidden
       const panelWrapper = mount(ToolPanelApp, {

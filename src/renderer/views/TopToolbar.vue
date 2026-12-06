@@ -171,7 +171,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
 <template>
   <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows custom caption buttons) -->
   <header
-    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden select-none"
+    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden select-none"
     :class="
       isMac
         ? isMacWindowed
@@ -181,7 +181,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     "
   >
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
-    <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
+    <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
     <nav class="flex items-center gap-0.5 shrink-0">
       <button
@@ -268,7 +268,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
     <!--
       窄窗策略：本组可收缩且右对齐，宽度不足时子项只会被 overflow-hidden 裁掉，绝不向左压到左簇上（硬兜底）。
-      <380px 时再主动收起下载胶囊、更新徽标、滚动异常提示与静音指示，只保留「更多」和「面板」两个必备入口，
+      <380px 时再主动收起下载胶囊、更新徽标、滚动异常提示与静音指示，保留置顶指示（>=320px）以及「更多」和「面板」入口，
       避免出现被切掉一半的图标；静音状态仍可在「更多」菜单里看到勾选。
     -->
     <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden">
@@ -358,11 +358,11 @@ const TOOLBAR_BTN_SURFACE_CLASS =
         <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
-      <!-- Shown on wide windows when Always-on-top is active so user never forgets -->
+      <!-- Shown when Always-on-top is active (>= 320px) so user never forgets -->
       <button
         v-if="store.layout.alwaysOnTop"
         type="button"
-        class="titlebar-no-drag hidden min-[420px]:flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag hidden min-[320px]:flex w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
         :title="t('toolbar.alwaysOnTopTip')"
         @click="toggleAlwaysOnTop"
       >
@@ -383,9 +383,9 @@ const TOOLBAR_BTN_SURFACE_CLASS =
           :class="
             hasDesktopPageBarActive
               ? ''
-              : store.layout.alwaysOnTop
-                ? 'min-[420px]:hidden'
-                : 'min-[381px]:hidden'
+              : store.downloads.length > 0
+                ? 'min-[381px]:hidden'
+                : 'min-[320px]:hidden'
           "
         />
       </button>
