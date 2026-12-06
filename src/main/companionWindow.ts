@@ -13,6 +13,7 @@ import {
 } from 'electron'
 import {
   clampGameZoomFactor,
+  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_NAME,
@@ -20,6 +21,7 @@ import {
   getGameEntryUrl,
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
+  type AddressBarSearchEngine,
   type AppLanguage,
   type AppTheme,
   type CompanionStartPageConfig,
@@ -32,7 +34,11 @@ import {
 } from '@shared/types'
 import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import { isWindowsF5ReloadShortcut } from '@shared/platform'
+import {
+  getAddressBarShortcutLabel,
+  isFocusAddressBarShortcut,
+  isWindowsF5ReloadShortcut,
+} from '@shared/platform'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -40,15 +46,25 @@ import type { DiagnosticsSink } from './diagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import {
+  clampWindowBoundsToWorkArea,
+  computeDefaultWindowHeight,
   computeDesiredClipWidth,
   computeGameViewportLayout,
   computeGameViewportScale,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
+  isWindowSnappedToWorkArea,
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
+  WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
-import { isAllowedPopupUrl, isGBFGameApiHost, shouldResetGameMetricsForUrl } from './gbfDomains'
+import {
+  isAllowedPopupUrl,
+  isExternalBrowsingUrl,
+  isGBFGameApiHost,
+  shouldResetGameMetricsForUrl,
+} from './gbfDomains'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
@@ -71,7 +87,7 @@ import {
   navigateHistoryBack,
   navigateHistoryForward,
 } from './window/historyNavigation'
-import type { WindowDockManager } from './windowDockManager'
+import { getWindowFrameInsets, type WindowDockManager } from './windowDockManager'
 
 export const COMPANION_TITLE_BAR_HEIGHT = 34
 const DEFAULT_COMPANION_HASH = '#quest/assist'
@@ -101,6 +117,8 @@ export interface CompanionWindowManagerOptions {
   getDefaultGbfSubmenuVisible?: () => boolean
   getDefaultGreeTouchEmulation?: () => boolean
   getCompanionStartPage?: () => CompanionStartPageConfig
+  getAddressBarVisible?: () => boolean
+  getAddressBarSearchEngine?: () => AddressBarSearchEngine
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
@@ -159,6 +177,10 @@ interface CompanionWindowEntry {
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
+  externalExpandRestoreSnapshot: {
+    preExpandBounds: Rectangle
+    expandedBounds: Rectangle
+  } | null
 }
 
 function normalizeCompanionUrl(
@@ -202,6 +224,47 @@ function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
+function boundsDiffer(a: Rectangle, b: Rectangle, tolerancePx = 4): boolean {
+  return (
+    Math.abs(a.x - b.x) > tolerancePx ||
+    Math.abs(a.y - b.y) > tolerancePx ||
+    Math.abs(a.width - b.width) > tolerancePx ||
+    Math.abs(a.height - b.height) > tolerancePx
+  )
+}
+
+function sizeDiffers(a: Rectangle, b: Rectangle, tolerancePx = 4): boolean {
+  return Math.abs(a.width - b.width) > tolerancePx || Math.abs(a.height - b.height) > tolerancePx
+}
+
+function clampCompanionRestoreBounds(
+  target: Rectangle,
+  workArea: Rectangle,
+  frameExtraW: number,
+): { x: number; y: number; width: number } {
+  const insetX = Math.ceil(Math.max(0, frameExtraW) / 2)
+  const maxOuterWidth = workArea.width + frameExtraW
+  const minOuterWidth = Math.min(maxOuterWidth, MIN_COMPANION_WIDTH)
+  const width = Math.min(maxOuterWidth, Math.max(minOuterWidth, Math.round(target.width)))
+
+  const rawX = Math.round(target.x)
+  const minVisibleX = Math.min(80, width)
+  const horizontallyReachable =
+    rawX + width >= workArea.x + minVisibleX && rawX <= workArea.x + workArea.width - minVisibleX
+  const minX = workArea.x - insetX
+  const maxX = workArea.x + Math.max(-insetX, workArea.width - width + insetX)
+  const x = horizontallyReachable ? rawX : Math.min(maxX, Math.max(minX, rawX))
+
+  const rawY = Math.round(target.y)
+  const minVisibleTop = Math.min(40, Math.max(1, workArea.height))
+  const verticallyReachable =
+    rawY >= workArea.y - 8 && rawY <= workArea.y + workArea.height - minVisibleTop
+  const clampedHeight = Math.min(workArea.height, Math.max(1, Math.round(target.height)))
+  const maxY = workArea.y + Math.max(0, workArea.height - clampedHeight)
+  const y = verticallyReachable ? rawY : Math.min(maxY, Math.max(workArea.y, rawY))
+  return { x, y, width }
+}
+
 function getCompanionBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
 }
@@ -226,6 +289,8 @@ export class CompanionWindowManager {
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getDefaultGreeTouchEmulation?: () => boolean
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
+  private readonly getAddressBarVisible?: () => boolean
+  private readonly getAddressBarSearchEngine?: () => AddressBarSearchEngine
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -257,6 +322,8 @@ export class CompanionWindowManager {
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
     this.getCompanionStartPage = options.getCompanionStartPage
+    this.getAddressBarVisible = options.getAddressBarVisible
+    this.getAddressBarSearchEngine = options.getAddressBarSearchEngine
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
@@ -390,6 +457,12 @@ export class CompanionWindowManager {
     }
   }
 
+  syncAddressBarSettings(): void {
+    for (const entry of this.windows.values()) {
+      this.pushEntryTitlebarState(entry)
+    }
+  }
+
   syncTheme(theme: AppTheme = this.getTheme()): void {
     const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
     if (this.lastSyncedTheme === normalized) return
@@ -437,18 +510,69 @@ export class CompanionWindowManager {
     const targetUrl = normalizeCompanionUrl(options?.url, this.getDefaultGameEntry())
     const windowKey = this.allocateWindowKey()
     const runtimeKey = `${this.profile.id}::${windowKey}`
-    const initial = this.dockManager.resolveInitialBounds({
-      windowKey,
-      kind: 'companion',
-      defaultSize: {
-        width: DEFAULT_COMPANION_WIDTH,
-        height: DEFAULT_COMPANION_HEIGHT,
-      },
-      preferredDockSide: options?.dockSide,
-    })
+    const anchorWin = this.getAnchorWindow?.()
+    const isExternalInitialUrl = isExternalBrowsingUrl(targetUrl)
+    const anchorInsets = getWindowFrameInsets(anchorWin ?? null)
+    const estFrameExtraW = anchorInsets.left + anchorInsets.right
+    let initial: { bounds: Rectangle; dockSide: WindowDockSide }
+    if (isExternalInitialUrl && !options?.dockSide) {
+      const activeWorkArea =
+        anchorWin && !anchorWin.isDestroyed()
+          ? screen.getDisplayMatching(anchorWin.getBounds()).workArea
+          : screen.getPrimaryDisplay().workArea
+      const width = Math.max(
+        MIN_COMPANION_WIDTH,
+        Math.min(activeWorkArea.width, EXTERNAL_PAGE_MIN_CONTENT_WIDTH + estFrameExtraW),
+      )
+      const height = computeDefaultWindowHeight(
+        activeWorkArea.height,
+        MIN_COMPANION_HEIGHT,
+        DEFAULT_COMPANION_HEIGHT,
+      )
+      const bounds = clampWindowBoundsToWorkArea(
+        {
+          x: activeWorkArea.x + Math.round((activeWorkArea.width - width) / 2),
+          y: activeWorkArea.y + Math.round((activeWorkArea.height - height) / 2),
+          width,
+          height,
+        },
+        activeWorkArea,
+        { width: MIN_COMPANION_WIDTH, height: MIN_COMPANION_HEIGHT },
+      )
+      initial = { bounds, dockSide: 'none' }
+    } else {
+      initial = this.dockManager.resolveInitialBounds({
+        windowKey,
+        kind: 'companion',
+        defaultSize: {
+          width: isExternalInitialUrl
+            ? EXTERNAL_PAGE_MIN_CONTENT_WIDTH + estFrameExtraW
+            : DEFAULT_COMPANION_WIDTH,
+          height: DEFAULT_COMPANION_HEIGHT,
+        },
+        preferredDockSide: options?.dockSide,
+      })
+      if (isExternalInitialUrl) {
+        const workArea = screen.getDisplayMatching(initial.bounds).workArea
+        const targetWidth = Math.max(
+          MIN_COMPANION_WIDTH,
+          Math.min(workArea.width, EXTERNAL_PAGE_MIN_CONTENT_WIDTH + estFrameExtraW),
+        )
+        if (initial.bounds.width < targetWidth) {
+          initial.bounds = clampWindowBoundsToWorkArea(
+            { ...initial.bounds, width: targetWidth },
+            workArea,
+            { width: MIN_COMPANION_WIDTH, height: MIN_COMPANION_HEIGHT },
+          )
+        }
+      }
+    }
 
     const initialZoom = clampGameZoomFactor(
-      options?.zoomFactor ?? this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR,
+      options?.zoomFactor ??
+        (isExternalInitialUrl
+          ? DEFAULT_GAME_ZOOM_FACTOR
+          : (this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR)),
     )
 
     const theme = this.getTheme()
@@ -475,7 +599,6 @@ export class CompanionWindowManager {
       },
     })
 
-    const anchorWin = this.getAnchorWindow?.()
     const alwaysOnTop =
       this.getDefaultAlwaysOnTop?.() ??
       Boolean(anchorWin && !anchorWin.isDestroyed() && anchorWin.isAlwaysOnTop())
@@ -581,6 +704,7 @@ export class CompanionWindowManager {
       childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
+      externalExpandRestoreSnapshot: null,
     }
 
     this.windows.set(windowKey, entry)
@@ -603,6 +727,11 @@ export class CompanionWindowManager {
         event.preventDefault()
       })
       winWc.on('before-input-event', (event, input) => {
+        if (isFocusAddressBarShortcut(input, process.platform)) {
+          event.preventDefault()
+          this.focusEntryAddressBar(entry)
+          return
+        }
         if (
           isWindowsF5ReloadShortcut(input, process.platform) &&
           !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
@@ -643,8 +772,19 @@ export class CompanionWindowManager {
     this.attachWebContentsListeners(entry)
     this.applyWindowMenu(entry)
 
-    win.on('resize', () => this.updateEntryViewBounds(entry))
+    win.on('resize', () => {
+      if (
+        !entry.isProgrammaticResize &&
+        !this.dockManager.isSyncingBounds() &&
+        entry.externalExpandRestoreSnapshot &&
+        sizeDiffers(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+      ) {
+        entry.externalExpandRestoreSnapshot = null
+      }
+      this.updateEntryViewBounds(entry)
+    })
     win.on('maximize', () => {
+      entry.externalExpandRestoreSnapshot = null
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
@@ -653,6 +793,7 @@ export class CompanionWindowManager {
       this.pushEntryTitlebarState(entry)
     })
     win.on('enter-full-screen', () => {
+      entry.externalExpandRestoreSnapshot = null
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
@@ -661,6 +802,15 @@ export class CompanionWindowManager {
       this.pushEntryTitlebarState(entry)
     })
     win.on('move', () => {
+      if (
+        !entry.isProgrammaticResize &&
+        !this.dockManager.isSyncingBounds() &&
+        entry.dockSide === 'none' &&
+        entry.externalExpandRestoreSnapshot &&
+        boundsDiffer(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+      ) {
+        entry.externalExpandRestoreSnapshot = null
+      }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
@@ -700,6 +850,13 @@ export class CompanionWindowManager {
     win.on('close', () => {
       this.releaseEntryTrackpadSwipe(entry)
       entry.winSnapCtrl.detach(entry.win)
+      try {
+        if (!entry.gameView.webContents.isDestroyed()) {
+          entry.gameView.webContents.setAudioMuted(true)
+        }
+      } catch {
+        // Ignore mute errors during teardown
+      }
     })
     win.on('closed', () => {
       this.releaseEntryTrackpadSwipe(entry)
@@ -707,6 +864,7 @@ export class CompanionWindowManager {
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
       void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
+      this.destroyEntryGameView(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -734,6 +892,10 @@ export class CompanionWindowManager {
       win,
       initialSize: { width: initial.bounds.width, height: initial.bounds.height },
       defaultDockSide: initial.dockSide,
+      shouldPersistPlacement: () =>
+        !entry.externalExpandRestoreSnapshot &&
+        !isExternalBrowsingUrl(entry.currentUrl) &&
+        !isExternalBrowsingUrl(this.getEntryCurrentUrl(entry)),
       onDockSideChanged: (side) => {
         entry.dockSide = side
         this.applyWindowMenu(entry)
@@ -1020,10 +1182,17 @@ export class CompanionWindowManager {
       if (resetMetrics) {
         entry.metrics = { ...DEFAULT_GAME_METRICS }
         entry.stableGbfGameWidth = 0
-        this.updateEntryViewBounds(entry)
+        if (isExternalBrowsingUrl(url)) {
+          this.expandEntryForExternalBrowsing(entry)
+        } else {
+          this.updateEntryViewBounds(entry)
+        }
+      } else {
+        this.restoreEntryFromExternalBrowsing(entry)
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      this.pushEntryTitlebarState(entry)
       if (!wc.isDestroyed()) {
         void entry.mobileScrollbarCssCtrl.sync(wc)
       }
@@ -1036,6 +1205,7 @@ export class CompanionWindowManager {
       // A subframe hash change never changes what the main document is showing.
       if (!isMainFrame) return
       entry.currentUrl = url
+      this.pushEntryTitlebarState(entry)
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })
       if (entry.disposeTrackpadSwipe) {
@@ -1086,6 +1256,11 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-input-event', (event, input) => {
+      if (isFocusAddressBarShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.focusEntryAddressBar(entry)
+        return
+      }
       if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
         event.preventDefault()
         return
@@ -1379,6 +1554,10 @@ export class CompanionWindowManager {
       isFullScreen: !entry.win.isDestroyed() && entry.win.isFullScreen(),
       hasDesktopPageBarActive:
         !mobileViewportMode && (entry.mobageBarVisible || entry.gbfSubmenuVisible),
+      currentUrl: this.getEntryCurrentUrl(entry),
+      gameEntry: this.getDefaultGameEntry(),
+      addressBarVisible: Boolean(this.getAddressBarVisible?.()),
+      addressBarSearchEngine: this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
     }
   }
 
@@ -1411,6 +1590,21 @@ export class CompanionWindowManager {
     return entry ? this.buildEntryTitlebarState(entry) : null
   }
 
+  private focusEntryAddressBar(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.win.webContents
+    if (!wc || wc.isDestroyed()) return
+    wc.focus()
+    wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_FOCUS_ADDRESS_BAR)
+  }
+
+  private focusEntryGameView(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (!wc.isDestroyed()) {
+      wc.focus()
+    }
+  }
+
   handleTitlebarAction(sender: WebContents, payload: CompanionTitlebarActionPayload): void {
     const entry = this.resolveEntryByWindowWebContents(sender)
     if (!entry || !payload || typeof payload.action !== 'string') return
@@ -1422,6 +1616,12 @@ export class CompanionWindowManager {
       this.toggleEntryMute(entry)
     } else if (payload.action === 'popupMenu') {
       this.popupEntryToolbarMenu(entry, payload.anchorX)
+    } else if (payload.action === 'navigate') {
+      if (typeof payload.url === 'string') {
+        this.navigateEntry(entry, payload.url)
+      }
+    } else if (payload.action === 'focusGame') {
+      this.focusEntryGameView(entry)
     } else if (payload.action === 'minimize') {
       if (!entry.win.isDestroyed()) {
         entry.win.minimize()
@@ -1499,6 +1699,12 @@ export class CompanionWindowManager {
           ]
         : []),
       {
+        label: this.t('menus.toolbar.goToUrl', {
+          shortcut: getAddressBarShortcutLabel(process.platform),
+        }),
+        click: () => this.focusEntryAddressBar(entry),
+      },
+      {
         label: this.t('menus.companionWindow.copyCurrentUrl'),
         click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
       },
@@ -1514,6 +1720,7 @@ export class CompanionWindowManager {
   }
 
   private toggleEntryMobageBar(entry: CompanionWindowEntry): void {
+    entry.externalExpandRestoreSnapshot = null
     entry.mobageBarVisible = !entry.mobageBarVisible
     this.syncWindowFitWidth(entry)
     this.applyWindowMenu(entry)
@@ -1521,6 +1728,7 @@ export class CompanionWindowManager {
   }
 
   private toggleEntryGbfSubmenu(entry: CompanionWindowEntry): void {
+    entry.externalExpandRestoreSnapshot = null
     entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
     this.syncWindowFitWidth(entry)
     this.applyWindowMenu(entry)
@@ -1540,6 +1748,7 @@ export class CompanionWindowManager {
   }
 
   private setEntryZoomFactor(entry: CompanionWindowEntry, rawZoom: number): void {
+    entry.externalExpandRestoreSnapshot = null
     const nextZoom = clampGameZoomFactor(rawZoom)
     entry.zoomFactor = nextZoom
     const wc = entry.gameView.webContents
@@ -1548,6 +1757,158 @@ export class CompanionWindowManager {
     }
     this.syncWindowFitWidth(entry)
     this.applyWindowMenu(entry)
+  }
+
+  private isEntrySnapped(entry: CompanionWindowEntry): boolean {
+    if (
+      entry.win.isDestroyed() ||
+      entry.win.isMaximized() ||
+      entry.win.isFullScreen() ||
+      entry.win.isMinimized()
+    ) {
+      return false
+    }
+    const bounds = entry.win.getBounds()
+    const contentBounds =
+      typeof entry.win.getContentBounds === 'function' ? entry.win.getContentBounds() : bounds
+    const normalBounds =
+      typeof entry.win.getNormalBounds === 'function' ? entry.win.getNormalBounds() : null
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    return isWindowSnappedToWorkArea({
+      bounds,
+      normalBounds,
+      contentBounds,
+      workArea,
+      platform: process.platform,
+    })
+  }
+
+  private applyEntryProgrammaticBounds(
+    entry: CompanionWindowEntry,
+    target: { x: number; y: number; width: number },
+    currentBounds: Rectangle,
+    currentContentHeight: number,
+  ): Rectangle {
+    entry.isProgrammaticResize = true
+    let appliedHeight = currentBounds.height
+    try {
+      entry.win.setBounds({
+        x: target.x,
+        y: target.y,
+        width: target.width,
+        height: currentBounds.height,
+      })
+      const [, afterCH] = entry.win.getContentSize()
+      const heightDrift = afterCH - currentContentHeight
+      if (heightDrift > 0) {
+        const compensatedHeight = Math.max(
+          MIN_COMPANION_HEIGHT,
+          currentBounds.height - heightDrift,
+        )
+        if (compensatedHeight < currentBounds.height) {
+          appliedHeight = compensatedHeight
+          entry.win.setBounds({
+            x: target.x,
+            y: target.y,
+            width: target.width,
+            height: compensatedHeight,
+          })
+        }
+      }
+    } finally {
+      entry.isProgrammaticResize = false
+    }
+    this.dockManager.syncWindowSize(entry.windowKey, {
+      width: target.width,
+      height: appliedHeight,
+    })
+    if (entry.dockSide !== 'none') {
+      this.dockManager.syncAllDockedWindows()
+    }
+    return entry.win.getBounds()
+  }
+
+  private expandEntryForExternalBrowsing(entry: CompanionWindowEntry): void {
+    if (
+      entry.win.isDestroyed() ||
+      entry.win.isMaximized() ||
+      entry.win.isFullScreen() ||
+      entry.win.isMinimized() ||
+      (entry.dockSide === 'none' && this.isEntrySnapped(entry))
+    ) {
+      this.updateEntryViewBounds(entry)
+      return
+    }
+    const [outerW] = entry.win.getSize()
+    const [contentW, contentH] = entry.win.getContentSize()
+    const frameExtraW = Math.max(0, outerW - contentW)
+    const currentBounds = entry.win.getBounds()
+    const workArea = screen.getDisplayMatching(currentBounds).workArea
+    const maxContentWidth = Math.max(MIN_COMPANION_WIDTH - frameExtraW, workArea.width - frameExtraW)
+    const targetContentWidth = Math.min(maxContentWidth, EXTERNAL_PAGE_MIN_CONTENT_WIDTH)
+    if (contentW >= targetContentWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX) {
+      this.updateEntryViewBounds(entry)
+      return
+    }
+
+    const targetOuterWidth = Math.max(
+      MIN_COMPANION_WIDTH,
+      Math.min(workArea.width, targetContentWidth + frameExtraW),
+    )
+    const workRight = workArea.x + workArea.width
+    const overflowBefore = currentBounds.x + currentBounds.width - workRight
+    const clampedX =
+      currentBounds.x + targetOuterWidth > workRight &&
+      overflowBefore <= WORK_AREA_OVERFLOW_TOLERANCE_PX
+    const targetX = clampedX ? Math.max(workArea.x, workRight - targetOuterWidth) : currentBounds.x
+    const preExpandBounds = entry.externalExpandRestoreSnapshot?.preExpandBounds ?? {
+      ...currentBounds,
+    }
+
+    const boundsAfter = this.applyEntryProgrammaticBounds(
+      entry,
+      { x: targetX, y: currentBounds.y, width: targetOuterWidth },
+      currentBounds,
+      contentH,
+    )
+    entry.externalExpandRestoreSnapshot = {
+      preExpandBounds,
+      expandedBounds: { ...boundsAfter },
+    }
+    this.updateEntryViewBounds(entry)
+  }
+
+  private restoreEntryFromExternalBrowsing(entry: CompanionWindowEntry): void {
+    const snapshot = entry.externalExpandRestoreSnapshot
+    entry.externalExpandRestoreSnapshot = null
+    if (
+      !snapshot ||
+      entry.win.isDestroyed() ||
+      entry.win.isMaximized() ||
+      entry.win.isFullScreen() ||
+      entry.win.isMinimized()
+    ) {
+      return
+    }
+    const currentBounds = entry.win.getBounds()
+    if (
+      sizeDiffers(currentBounds, snapshot.expandedBounds, 4) ||
+      (entry.dockSide === 'none' && boundsDiffer(currentBounds, snapshot.expandedBounds, 4))
+    ) {
+      return
+    }
+    const [outerW] = entry.win.getSize()
+    const [contentW, contentH] = entry.win.getContentSize()
+    const frameExtraW = Math.max(0, outerW - contentW)
+    const targetWorkArea = screen.getDisplayMatching(snapshot.preExpandBounds).workArea
+    const restored = clampCompanionRestoreBounds(snapshot.preExpandBounds, targetWorkArea, frameExtraW)
+    this.applyEntryProgrammaticBounds(
+      entry,
+      restored,
+      currentBounds,
+      contentH,
+    )
+    this.updateEntryViewBounds(entry)
   }
 
   private syncWindowFitWidth(
@@ -1595,42 +1956,12 @@ export class CompanionWindowManager {
         const targetX = clampedX
           ? Math.max(workArea.x, workRight - targetOuterWidth)
           : currentBounds.x
-        entry.isProgrammaticResize = true
-        let appliedHeight = currentBounds.height
-        try {
-          entry.win.setBounds({
-            x: targetX,
-            y: currentBounds.y,
-            width: targetOuterWidth,
-            height: currentBounds.height,
-          })
-          const [, afterCH] = entry.win.getContentSize()
-          const heightDrift = afterCH - contentH
-          if (heightDrift > 0) {
-            const compensatedHeight = Math.max(
-              MIN_COMPANION_HEIGHT,
-              currentBounds.height - heightDrift,
-            )
-            if (compensatedHeight < currentBounds.height) {
-              appliedHeight = compensatedHeight
-              entry.win.setBounds({
-                x: targetX,
-                y: currentBounds.y,
-                width: targetOuterWidth,
-                height: compensatedHeight,
-              })
-            }
-          }
-        } finally {
-          entry.isProgrammaticResize = false
-        }
-        this.dockManager.syncWindowSize(entry.windowKey, {
-          width: targetOuterWidth,
-          height: appliedHeight,
-        })
-        if (entry.dockSide !== 'none') {
-          this.dockManager.syncAllDockedWindows()
-        }
+        this.applyEntryProgrammaticBounds(
+          entry,
+          { x: targetX, y: currentBounds.y, width: targetOuterWidth },
+          currentBounds,
+          contentH,
+        )
       }
     }
 
@@ -1815,7 +2146,15 @@ export class CompanionWindowManager {
 
   handleFocusedWindowCommand(
     win: BrowserWindow,
-    cmd: 'back' | 'forward' | 'reload' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleDevTools',
+    cmd:
+      | 'back'
+      | 'forward'
+      | 'reload'
+      | 'focusAddressBar'
+      | 'zoomIn'
+      | 'zoomOut'
+      | 'zoomReset'
+      | 'toggleDevTools',
   ): boolean {
     for (const entry of this.windows.values()) {
       if (entry.win.isDestroyed() || entry.win !== win) continue
@@ -1823,6 +2162,7 @@ export class CompanionWindowManager {
       if (cmd === 'back') this.goBackEntry(entry)
       else if (cmd === 'forward') this.goForwardEntry(entry)
       else if (cmd === 'reload') this.reloadEntry(entry)
+      else if (cmd === 'focusAddressBar') this.focusEntryAddressBar(entry)
       else if (cmd === 'zoomIn') this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
       else if (cmd === 'zoomOut') this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
       else if (cmd === 'zoomReset') this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
@@ -1978,6 +2318,8 @@ export class CompanionWindowManager {
       this.releaseEntryTrackpadSwipe(entry)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
+      void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
+      this.destroyEntryGameView(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -1992,6 +2334,26 @@ export class CompanionWindowManager {
     this.windows.clear()
     this.wcToKey.clear()
     this.winWcToKey.clear()
+  }
+
+  private destroyEntryGameView(entry: CompanionWindowEntry): void {
+    try {
+      entry.gameClipView.removeChildView(entry.gameView)
+    } catch {
+      // Ignore if already detached
+    }
+    const wc = entry.gameView.webContents
+    if (!wc || wc.isDestroyed()) return
+    try {
+      wc.setAudioMuted(true)
+    } catch {
+      // Ignore mute errors during teardown
+    }
+    try {
+      wc.close()
+    } catch {
+      // Ignore close errors during teardown
+    }
   }
 
   /** Re-evaluates macOS trackpad swipe registration for all open companion windows. */

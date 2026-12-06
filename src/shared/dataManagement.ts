@@ -3,6 +3,7 @@ import type { FloatingBallState } from './floatingBall'
 import type { GestureConfig } from './gestures'
 import type {
   ActiveRightTab,
+  AddressBarSearchEngine,
   AppLanguage,
   AppTheme,
   BossKeyConfig,
@@ -100,6 +101,8 @@ export interface BrowserConfigBundle {
     immersiveHandleOpacity?: number
     extensionInGameToastEnabled?: boolean
     extensionDesktopNotificationEnabled?: boolean
+    addressBarVisible?: boolean
+    addressBarSearchEngine?: AddressBarSearchEngine
     companionStartPage?: CompanionStartPageConfig
   }
   bookmarks: BookmarkExportPayload

@@ -21,6 +21,7 @@ import {
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
 import {
@@ -448,7 +449,12 @@ export class BookmarkManager {
       }
     }
 
-    if (source !== 'game' || !this.state.config.keymapEnabled || ctx.gameInputFocused) {
+    if (
+      source !== 'game' ||
+      !this.state.config.keymapEnabled ||
+      ctx.gameInputFocused ||
+      isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())
+    ) {
       return false
     }
 
@@ -511,7 +517,11 @@ export class BookmarkManager {
       return this.bindHoveredKeymap(cleaned, ctx.hoveredBookmarkIndex, runtimeId)
     }
 
-    if (source !== 'game' || !this.state.config.keymapEnabled) {
+    if (
+      source !== 'game' ||
+      !this.state.config.keymapEnabled ||
+      isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())
+    ) {
       return false
     }
 
@@ -617,7 +627,10 @@ export class BookmarkManager {
       return true
     }
 
-    if (!this.state.config.keymapEnabled) {
+    if (
+      !this.state.config.keymapEnabled ||
+      isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())
+    ) {
       return false
     }
 

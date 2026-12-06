@@ -799,4 +799,55 @@ describe('WindowDockManager anchor sync and persistence', () => {
     vi.useRealTimers()
     mgr.dispose()
   })
+
+  it('skips persisting dock placement changes when shouldPersistPlacement returns false', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir })
+    const anchorWin = new MockBrowserWindow({ x: 200, y: 100, width: 560, height: 780 })
+    const companionWin = new MockBrowserWindow({ x: 800, y: 100, width: 960, height: 780 })
+    let allowPersist = false
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:1',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 960, height: 780 },
+      defaultDockSide: 'none',
+      shouldPersistPlacement: () => allowPersist,
+    })
+
+    // Initial register + user drag while external URL is open must not touch dock-state.json
+    companionWin.setBounds({ x: 840, y: 140, width: 960, height: 780 })
+    vi.advanceTimersByTime(200)
+    expect(mgr.getState().placements['companion:1']).toBeUndefined()
+
+    // Once back on GBF (allowPersist = true), placement persists at narrow GBF size
+    allowPersist = true
+    companionWin.setBounds({ x: 760, y: 100, width: 380, height: 780 })
+    companionWin.emit('resize')
+    vi.advanceTimersByTime(200)
+    expect(mgr.getState().placements['companion:1']?.bounds).toEqual({
+      x: 760,
+      y: 100,
+      width: 380,
+      height: 780,
+    })
+
+    // Subsequent temporary expansion to external site must not overwrite the saved GBF bounds
+    allowPersist = false
+    companionWin.setBounds({ x: 400, y: 100, width: 960, height: 780 })
+    companionWin.emit('resize')
+    vi.advanceTimersByTime(200)
+    expect(mgr.getState().placements['companion:1']?.bounds).toEqual({
+      x: 760,
+      y: 100,
+      width: 380,
+      height: 780,
+    })
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
 })

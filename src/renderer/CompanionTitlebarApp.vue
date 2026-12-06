@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, Ellipsis, RefreshCw, VolumeX } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ArrowLeft, Ellipsis, Globe, RefreshCw, VolumeX } from 'lucide-vue-next'
 import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared/i18n'
-import type {
-  AppTheme,
-  CompanionTitlebarAction,
-  CompanionTitlebarMaxButtonState,
-  CompanionTitlebarState,
+import { getAddressBarShortcutLabel } from '@shared/platform'
+import {
+  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  type AppTheme,
+  type CompanionTitlebarAction,
+  type CompanionTitlebarMaxButtonState,
+  type CompanionTitlebarState,
 } from '@shared/types'
+import ToolbarAddressBar from './components/ui/ToolbarAddressBar.vue'
 import WindowCaptionButtons from './components/ui/WindowCaptionButtons.vue'
 
 const TOOLBAR_BTN_SURFACE_CLASS =
@@ -32,13 +35,21 @@ const state = ref<CompanionTitlebarState>({
   isMaximized: false,
   isFullScreen: false,
   hasDesktopPageBarActive: false,
+  currentUrl: '',
+  gameEntry: 'web',
+  addressBarVisible: false,
+  addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
 })
 
 const nativeMaxBtnHovered = ref(false)
 const nativeMaxBtnActive = ref(false)
+const addressBarExpanded = ref(false)
+const inlineAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
+const overlayAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
 
 const isMac = computed(() => state.value.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
+const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.value.platform))
 
 function t(key: string, params?: Record<string, string | number>): string {
   return translate(state.value.language, key, params)
@@ -46,7 +57,13 @@ function t(key: string, params?: Record<string, string | number>): string {
 
 function applyState(next: CompanionTitlebarState | null | undefined): void {
   if (!next) return
-  state.value = next
+  state.value = {
+    ...next,
+    currentUrl: next.currentUrl ?? '',
+    gameEntry: next.gameEntry ?? 'web',
+    addressBarVisible: Boolean(next.addressBarVisible),
+    addressBarSearchEngine: next.addressBarSearchEngine ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
     document.documentElement.lang = getHtmlLangForLanguage(next.language)
@@ -55,10 +72,42 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
   }
 }
 
-function sendAction(action: CompanionTitlebarAction, anchorX?: number): void {
-  window.companionTitlebar?.sendAction(
-    typeof anchorX === 'number' ? { action, anchorX } : { action },
-  )
+function sendAction(action: CompanionTitlebarAction, anchorX?: number, url?: string): void {
+  window.companionTitlebar?.sendAction({
+    action,
+    ...(typeof anchorX === 'number' ? { anchorX } : {}),
+    ...(typeof url === 'string' ? { url } : {}),
+  })
+}
+
+function openAddressBar(options?: { forceOverlay?: boolean }): void {
+  const narrowWindow =
+    typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 380
+  if (!state.value.addressBarVisible || options?.forceOverlay || narrowWindow) {
+    addressBarExpanded.value = true
+    void nextTick(() => {
+      overlayAddressBarRef.value?.focusAndSelect()
+    })
+    return
+  }
+  inlineAddressBarRef.value?.focusAndSelect()
+}
+
+function handleAddressNavigate(url: string): void {
+  addressBarExpanded.value = false
+  sendAction('navigate', undefined, url)
+  sendAction('focusGame')
+}
+
+function handleAddressCancel(): void {
+  addressBarExpanded.value = false
+  sendAction('focusGame')
+}
+
+function handleAddressFocusChange(focused: boolean): void {
+  if (!focused && addressBarExpanded.value) {
+    addressBarExpanded.value = false
+  }
 }
 
 function openMoreMenu(event: MouseEvent): void {
@@ -69,6 +118,7 @@ function openMoreMenu(event: MouseEvent): void {
 
 let unsubscribeState: (() => void) | null = null
 let unsubscribeMaxBtn: (() => void) | null = null
+let unsubscribeFocusAddressBar: (() => void) | null = null
 
 onMounted(() => {
   unsubscribeState = window.companionTitlebar?.onState?.(applyState) ?? null
@@ -76,6 +126,10 @@ onMounted(() => {
     window.companionTitlebar?.onMaxButtonState?.((btnState: CompanionTitlebarMaxButtonState) => {
       nativeMaxBtnHovered.value = Boolean(btnState?.hovered)
       nativeMaxBtnActive.value = Boolean(btnState?.active)
+    }) ?? null
+  unsubscribeFocusAddressBar =
+    window.companionTitlebar?.onFocusAddressBar?.(() => {
+      openAddressBar()
     }) ?? null
   void window.companionTitlebar
     ?.getState?.()
@@ -88,6 +142,8 @@ onBeforeUnmount(() => {
   unsubscribeState = null
   unsubscribeMaxBtn?.()
   unsubscribeMaxBtn = null
+  unsubscribeFocusAddressBar?.()
+  unsubscribeFocusAddressBar = null
 })
 </script>
 
@@ -96,8 +152,11 @@ onBeforeUnmount(() => {
     class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
     :class="isMac ? (isMacWindowed ? 'pl-[76px] pr-2' : 'pl-2 pr-2') : 'pl-1 pr-0'"
   >
-    <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 overflow-hidden">
-      <div class="flex items-center gap-0.5 min-w-0">
+    <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-1 overflow-hidden">
+      <div
+        class="flex items-center gap-0.5 min-w-0 flex-1"
+        :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+      >
         <button
           type="button"
           class="titlebar-no-drag w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
@@ -120,12 +179,40 @@ onBeforeUnmount(() => {
           <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
 
-        <div class="min-w-0 flex items-center gap-1.5 ml-0.5">
+        <div class="min-w-0 flex items-center gap-1.5 ml-0.5 flex-1">
           <span
             class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
             :style="{ backgroundColor: state.profileColor || '#38bdf8' }"
           />
+          <template v-if="state.addressBarVisible && !addressBarExpanded">
+            <div class="hidden min-[380px]:flex flex-1 min-w-0 items-center">
+              <ToolbarAddressBar
+                ref="inlineAddressBarRef"
+                mode="inline"
+                :current-url="state.currentUrl"
+                :game-entry="state.gameEntry"
+                :search-engine="state.addressBarSearchEngine"
+                :language="state.language"
+                :platform="state.platform"
+                @navigate="handleAddressNavigate"
+                @cancel="handleAddressCancel"
+                @focus-change="handleAddressFocusChange"
+              />
+            </div>
+            <button
+              type="button"
+              data-testid="companion-address-trigger"
+              class="titlebar-no-drag flex min-[380px]:hidden w-7 h-7 rounded-lg items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+              :class="TOOLBAR_BTN_SURFACE_CLASS"
+              :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+              :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+              @click="openAddressBar({ forceOverlay: true })"
+            >
+              <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
+            </button>
+          </template>
           <span
+            v-else
             class="truncate text-[12px] font-medium text-label-secondary"
             :title="state.title"
           >
@@ -134,7 +221,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="flex items-center justify-end gap-0.5 shrink-0">
+      <div
+        class="flex items-center justify-end gap-0.5 shrink-0"
+        :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+      >
         <button
           v-if="state.isMuted"
           type="button"
@@ -161,6 +251,19 @@ onBeforeUnmount(() => {
           />
         </button>
       </div>
+      <ToolbarAddressBar
+        v-if="addressBarExpanded"
+        ref="overlayAddressBarRef"
+        mode="overlay"
+        :current-url="state.currentUrl"
+        :game-entry="state.gameEntry"
+        :search-engine="state.addressBarSearchEngine"
+        :language="state.language"
+        :platform="state.platform"
+        @navigate="handleAddressNavigate"
+        @cancel="handleAddressCancel"
+        @focus-change="handleAddressFocusChange"
+      />
     </div>
 
     <div

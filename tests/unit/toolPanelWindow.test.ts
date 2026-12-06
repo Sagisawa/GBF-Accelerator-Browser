@@ -606,4 +606,66 @@ describe('ToolPanelWindow', () => {
     panel.dispose()
     dockManager.dispose()
   })
+
+  it('closes mounted tarouSidePanelView WebContents if window emits closed externally bypassing dispose()', () => {
+    const { dockManager, panel } = createHarness()
+
+    panel.mountTarouSidePanel('chrome-extension://tarou/sidepanel.html', {} as never)
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    const mountedView = createdViews[0]!
+    expect(mountedView.webContents.isDestroyed()).toBe(false)
+    expect(win.contentView.children).toContain(mountedView)
+
+    win.emit('closed')
+    expect(mountedView.webContents.close).toHaveBeenCalledTimes(1)
+    expect(mountedView.webContents.isDestroyed()).toBe(true)
+    expect(win.contentView.children).not.toContain(mountedView)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('forwards Alt+D / Command+D address bar shortcut from detached tool panel', () => {
+    const dir = makeTempDir('toolpanel-address-shortcut-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const onFocusAddressBar = vi.fn()
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+      onFocusAddressBar,
+    })
+
+    const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    const preventDefault = vi.fn()
+    const input =
+      process.platform === 'darwin'
+        ? { type: 'keyDown', key: 'd', code: 'KeyD', meta: true, control: false, alt: false, shift: false }
+        : { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, control: false, meta: false, shift: false }
+
+    win.webContents.emit('before-input-event', { preventDefault }, input)
+
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(onFocusAddressBar).toHaveBeenCalledTimes(1)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
 })

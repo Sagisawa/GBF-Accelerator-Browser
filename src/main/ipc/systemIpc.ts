@@ -11,6 +11,7 @@ import {
   APP_REPO_SLUG,
   APP_REPO_URL,
   APP_SHORT_NAME,
+  type AddressBarSearchEngine,
   type AppLanguage,
   type AppMeta,
   type AppTheme,
@@ -136,6 +137,14 @@ export function registerSystemIpc(ctx: IpcContext): void {
     IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
     (_event, enabled: boolean) =>
       ctx.appSettingsManager.setExtensionDesktopNotificationEnabled(Boolean(enabled)),
+  )
+  ipcMain.handle(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, (_event, enabled: boolean) =>
+    ctx.appSettingsManager.setAddressBarVisible(Boolean(enabled)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE,
+    (_event, engine: AddressBarSearchEngine) =>
+      ctx.appSettingsManager.setAddressBarSearchEngine(engine),
   )
   ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
     ctx.appSettingsManager.updateBossKey(patch),

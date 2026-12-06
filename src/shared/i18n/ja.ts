@@ -87,6 +87,12 @@ export const ja: TranslationSchema = {
     customExtensionsMenuLabel: 'カスタム拡張メニュー',
     customExtensionsMenuTip: 'カスタム展開済み拡張機能（開く・管理）',
     customExtensionsMenuActiveTip: 'カスタム展開済み拡張機能（{count} 件読み込み済み）',
+    addressBarPlaceholder: 'URL、#hash、または検索キーワード...',
+    addressBarPlaceholderUrlOnly: 'URL または #hash を入力（例: gbf.wiki / #mypage）',
+    addressBarTriggerTip: 'URL へ移動・検索 ({shortcut})',
+    addressBarOpenCompanionTip: 'コンパニオン窓で開く ({shortcut})',
+    addressBarInvalidUrl: '有効な URL を入力してください（例: gbf.wiki / https://... / #mypage）',
+    addressBarBlockedProtocol: 'http://、https://、#hash のみ対応しています',
   },
   gameError: {
     title: 'ゲームページの読み込みに失敗しました',
@@ -186,6 +192,12 @@ export const ja: TranslationSchema = {
       gameEntryShortSteam: 'Steam版',
       gameEntryShortGree: 'GREE版',
       gameEntryHint: '切り替えると選択したプラットフォームへ移動します（アカウントごとに個別設定も可能）。',
+      addressBarVisibleLabel: 'ツールバーにアドレスバーを表示 ({shortcut})',
+      addressBarVisibleHint: 'ツールバー中央にコンパクトなアドレスバーを表示します（狭いウィンドウではアイコンに縮小）。オフでも {shortcut} または「その他」メニューからいつでも移動できます。',
+      addressBarSearchLabel: 'キーワード検索エンジン',
+      addressBarSearchGoogle: 'Google',
+      addressBarSearchBing: 'Bing',
+      addressBarSearchNone: 'URL のみ',
     },
     interaction: {
       title: '操作・ショートカット',
@@ -980,6 +992,7 @@ export const ja: TranslationSchema = {
     jsonFilterName: 'JSON 設定ファイル',
     toolbar: {
       currentAccount: '現在のアカウント：{name}',
+      goToUrl: 'URL へ移動... ({shortcut})',
       copyUrl: '現在の URL をコピー',
       mute: 'ミュート',
       alwaysOnTop: 'ウィンドウを常に手前に表示',

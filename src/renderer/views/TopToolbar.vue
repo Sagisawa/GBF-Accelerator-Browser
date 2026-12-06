@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,18 +8,22 @@ import {
   Download,
   Ellipsis,
   FileCode2,
+  Globe,
   Home,
   Pin,
   Puzzle,
   RefreshCw,
   VolumeX,
 } from 'lucide-vue-next'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { getAddressBarShortcutLabel } from '@shared/platform'
 import { DEFAULT_PROFILE_NAME, getGameEntryUrl, isMobileGameEntry } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import DownloadPill from '../components/ui/DownloadPill.vue'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
+import ToolbarAddressBar from '../components/ui/ToolbarAddressBar.vue'
 import WindowCaptionButtons from '../components/ui/WindowCaptionButtons.vue'
 
 const store = useShellStore()
@@ -89,7 +93,61 @@ function closeWindow(): void {
 
 const nativeMaxBtnHovered = ref(false)
 const nativeMaxBtnActive = ref(false)
+const addressBarExpanded = ref(false)
+const inlineAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
+const overlayAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
 let unsubscribeMaxBtnState: (() => void) | null = null
+let unsubscribeFocusAddressBar: (() => void) | null = null
+
+const addressBarShortcutLabel = computed(() =>
+  getAddressBarShortcutLabel(store.appMeta.platform),
+)
+
+function openAddressBar(options?: { forceOverlay?: boolean }): void {
+  const narrowWindow =
+    typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 560
+  if (!store.appSettings.addressBarVisible || options?.forceOverlay || narrowWindow) {
+    addressBarExpanded.value = true
+    void nextTick(() => {
+      overlayAddressBarRef.value?.focusAndSelect()
+    })
+    return
+  }
+  inlineAddressBarRef.value?.focusAndSelect()
+}
+
+function handleAddressNavigate(url: string): void {
+  addressBarExpanded.value = false
+  window.gbfShell?.setAddressBarFocused?.(false)
+  if (isExternalBrowsingUrl(url)) {
+    void store.openCompanionUrl({ url })
+    return
+  }
+  window.gbfShell?.navigate?.(url)
+  window.gbfShell?.focusGameView?.()
+}
+
+function handleAddressOpenInCompanion(url: string): void {
+  addressBarExpanded.value = false
+  window.gbfShell?.setAddressBarFocused?.(false)
+  void store.openCompanionUrl({ url })
+  if (!isExternalBrowsingUrl(url)) {
+    window.gbfShell?.focusGameView?.()
+  }
+}
+
+function handleAddressCancel(): void {
+  addressBarExpanded.value = false
+  window.gbfShell?.setAddressBarFocused?.(false)
+  window.gbfShell?.focusGameView?.()
+}
+
+function handleAddressFocusChange(focused: boolean): void {
+  window.gbfShell?.setAddressBarFocused?.(focused)
+  if (!focused && addressBarExpanded.value) {
+    addressBarExpanded.value = false
+  }
+}
 
 onMounted(() => {
   unsubscribeMaxBtnState =
@@ -97,11 +155,18 @@ onMounted(() => {
       nativeMaxBtnHovered.value = Boolean(state?.hovered)
       nativeMaxBtnActive.value = Boolean(state?.active)
     }) ?? null
+  unsubscribeFocusAddressBar =
+    window.gbfShell?.onFocusAddressBar?.(() => {
+      openAddressBar()
+    }) ?? null
 })
 
 onBeforeUnmount(() => {
   unsubscribeMaxBtnState?.()
   unsubscribeMaxBtnState = null
+  unsubscribeFocusAddressBar?.()
+  unsubscribeFocusAddressBar = null
+  window.gbfShell?.setAddressBarFocused?.(false)
 })
 
 function openProfileMenu(event: MouseEvent): void {
@@ -181,9 +246,12 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     "
   >
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
-    <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden">
+    <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav class="flex items-center gap-0.5 shrink-0">
+    <nav
+      class="flex items-center gap-0.5 shrink-0"
+      :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+    >
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
@@ -262,8 +330,39 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       </button>
     </nav>
 
-    <!-- Center: Clean Draggable Spacer -->
-    <div class="flex-1 min-w-0 h-full" />
+    <!-- Center: Optional Address Bar (with draggable gutters) or Clean Draggable Spacer -->
+    <template v-if="store.appSettings.addressBarVisible && !addressBarExpanded">
+      <div class="flex-1 min-w-0 h-full" />
+      <div class="hidden min-[560px]:flex flex-[2] min-w-0 max-w-[360px] items-center">
+        <ToolbarAddressBar
+          ref="inlineAddressBarRef"
+          mode="inline"
+          :current-url="store.layout.currentUrl"
+          :game-entry="store.layout.gameEntry"
+          :search-engine="store.appSettings.addressBarSearchEngine"
+          :language="store.appSettings.language"
+          :platform="store.appMeta.platform"
+          allow-open-in-companion
+          @navigate="handleAddressNavigate"
+          @open-in-companion="handleAddressOpenInCompanion"
+          @cancel="handleAddressCancel"
+          @focus-change="handleAddressFocusChange"
+        />
+      </div>
+      <button
+        type="button"
+        data-testid="toolbar-address-trigger"
+        class="titlebar-no-drag flex min-[560px]:hidden rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
+        :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+        :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+        @click="openAddressBar({ forceOverlay: true })"
+      >
+        <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
+      </button>
+      <div class="flex-1 min-w-0 h-full" />
+    </template>
+    <div v-else class="flex-1 min-w-0 h-full" />
 
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
     <!--
@@ -271,7 +370,10 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       <380px 时再主动收起下载胶囊、更新徽标、滚动异常提示与静音指示，保留置顶指示（>=320px）以及「更多」和「面板」入口，
       避免出现被切掉一半的图标；静音状态仍可在「更多」菜单里看到勾选。
     -->
-    <div class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden">
+    <div
+      class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden"
+      :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+    >
       <DownloadPill mode="toolbar" />
 
       <button
@@ -408,6 +510,21 @@ const TOOLBAR_BTN_SURFACE_CLASS =
         }}</span>
       </button>
     </div>
+    <ToolbarAddressBar
+      v-if="addressBarExpanded"
+      ref="overlayAddressBarRef"
+      mode="overlay"
+      :current-url="store.layout.currentUrl"
+      :game-entry="store.layout.gameEntry"
+      :search-engine="store.appSettings.addressBarSearchEngine"
+      :language="store.appSettings.language"
+      :platform="store.appMeta.platform"
+      allow-open-in-companion
+      @navigate="handleAddressNavigate"
+      @open-in-companion="handleAddressOpenInCompanion"
+      @cancel="handleAddressCancel"
+      @focus-change="handleAddressFocusChange"
+    />
     </div>
 
     <div

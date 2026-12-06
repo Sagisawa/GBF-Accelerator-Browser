@@ -20,11 +20,12 @@ import {
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
   sanitizeCompanionStartPageUrl,
+  type AddressBarSearchEngine,
   type CompanionStartPageMode,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
 } from '@shared/types'
-import { getImmersiveModeShortcutLabel } from '@shared/platform'
+import { getAddressBarShortcutLabel, getImmersiveModeShortcutLabel } from '@shared/platform'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
 import UiBadge from '../../components/ui/UiBadge.vue'
@@ -58,6 +59,14 @@ const showImmersiveDetails = computed(
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
+const addressBarShortcut = computed(() => getAddressBarShortcutLabel(store.appMeta.platform))
+const addressBarSearchOptions = computed<
+  ReadonlyArray<{ value: AddressBarSearchEngine; label: string }>
+>(() => [
+  { value: 'google', label: t('settings.window.addressBarSearchGoogle') },
+  { value: 'bing', label: t('settings.window.addressBarSearchBing') },
+  { value: 'none', label: t('settings.window.addressBarSearchNone') },
+])
 const immersiveModeShortcut = computed(() => getImmersiveModeShortcutLabel(store.appMeta.platform))
 const immersiveTriggerOptions = computed<
   ReadonlyArray<{ value: ImmersiveToolbarTriggerMode; label: string }>
@@ -361,6 +370,29 @@ function applyBossKeyPreset(acc: string): void {
           :model-value="store.appSettings.overlayPersistentWhenUnfocused"
           @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
         />
+
+        <UiSettingRow
+          data-testid="address-bar-visible-row"
+          :label="t('settings.window.addressBarVisibleLabel', { shortcut: addressBarShortcut })"
+          :description="t('settings.window.addressBarVisibleHint', { shortcut: addressBarShortcut })"
+          :model-value="store.appSettings.addressBarVisible"
+          @update:model-value="store.setAddressBarVisible($event)"
+        >
+          <div class="rounded-xl inset-panel p-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[12px]">
+            <span class="text-label-secondary font-medium shrink-0">{{
+              t('settings.window.addressBarSearchLabel')
+            }}</span>
+            <UiSegmentedControl
+              class="max-w-full ml-auto"
+              size="xs"
+              :model-value="store.appSettings.addressBarSearchEngine"
+              :options="addressBarSearchOptions"
+              @update:model-value="
+                store.setAddressBarSearchEngine($event as AddressBarSearchEngine)
+              "
+            />
+          </div>
+        </UiSettingRow>
 
         <div
           data-settings-section="immersive"

@@ -27,6 +27,7 @@ import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import {
   getImmersiveModeShortcutLabel,
+  isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
@@ -261,6 +262,7 @@ export class WindowManager {
   private unregisterMacWindowDragListener: (() => void) | null = null
   private macNativeWindowDragWatchTimer: NodeJS.Timeout | null = null
   private isToolbarMenuOpen = false
+  private addressBarFocused = false
   private shellHoverActive = false
   private inlineToolPanelHoverActive = false
   private lastMacTrafficLightsVisible: boolean | null = null
@@ -410,6 +412,9 @@ export class WindowManager {
           return false
         },
         onBeforeMouseEvent: (mouse, source) => {
+          if (source === 'game' && mouse.type === 'mouseDown') {
+            this.addressBarFocused = false
+          }
           if (
             source === 'game' &&
             (this.shellHoverActive || this.inlineToolPanelHoverActive) &&
@@ -426,7 +431,12 @@ export class WindowManager {
         onGestureCancel: () => this.onGestureCancel?.(),
         onGameInputFocusReset: () => this.onGameInputFocusReset?.(),
         onOverlayBoundsChanged: () => this.onOverlayBoundsChanged?.(),
-        onGameWebContentsCreated: (wc) => this.onGameWebContentsCreated?.(wc),
+        onGameWebContentsCreated: (wc) => {
+          wc.on('focus', () => {
+            this.addressBarFocused = false
+          })
+          this.onGameWebContentsCreated?.(wc)
+        },
         onContextMenuAction: (id, extra, extensionId) =>
           this.onContextMenuAction?.(id, extra, extensionId),
         onCompanionOpenRequested: (url) => this.onCompanionOpenRequested?.(url),
@@ -1086,6 +1096,10 @@ export class WindowManager {
       this.toggleImmersiveMode()
       return true
     }
+    if (!this.onboardingActive && isFocusAddressBarShortcut(input, process.platform)) {
+      this.focusAddressBar()
+      return true
+    }
     return false
   }
 
@@ -1522,6 +1536,7 @@ export class WindowManager {
         if (
           this.isDragging ||
           this.activeMainWindowDrag !== null ||
+          this.addressBarFocused ||
           this.boundsCtrl.isUserResizingOrMoving()
         ) {
           this.immersiveToolbarLeaveAt = null
@@ -1618,9 +1633,23 @@ export class WindowManager {
     this.sidePanelSession = null
     this.draggingPreviewRightWidth = null
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
+    this.gameViewCtrl.dispose()
     this.macShellHoleClipper.reset(this.mainWindow)
     this.winSnapCtrl.detach(this.mainWindow)
+    const shellView = this.shellView
     this.shellView = null
+    if (shellView) {
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          this.mainWindow.contentView.removeChildView(shellView)
+        }
+        if (!shellView.webContents.isDestroyed()) {
+          shellView.webContents.close()
+        }
+      } catch {
+        // Ignore teardown errors
+      }
+    }
     this.shellHoverActive = false
     this.inlineToolPanelHoverActive = false
     this.isMaximized = false
@@ -1829,6 +1858,7 @@ export class WindowManager {
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
+      this.addressBarFocused = false
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
@@ -2542,6 +2572,7 @@ export class WindowManager {
     if (next) {
       this.endMainWindowDrag()
     } else {
+      this.addressBarFocused = false
       this.clearShellHoverState()
     }
     this.diagnosticsSink?.({
@@ -2854,6 +2885,45 @@ export class WindowManager {
 
   navigateToEntryHome(): void {
     this.navigate(this.getDefaultEntryUrl())
+  }
+
+  setAddressBarFocused(focused: boolean): void {
+    const next = Boolean(focused)
+    this.addressBarFocused = next
+    if (next) {
+      this.immersiveToolbarLeaveAt = null
+    }
+  }
+
+  focusGameView(): void {
+    this.addressBarFocused = false
+    const wc = this.gameViewCtrl.getAliveGameWebContents()
+    if (wc && !wc.isDestroyed()) {
+      wc.focus()
+    }
+  }
+
+  focusAddressBar(): void {
+    if (this.onboardingActive || this.isClosing || this.isDisposed) return
+    if (this.immersiveMode && !this.immersiveToolbarRevealed) {
+      this.setImmersiveToolbarRevealed(true)
+    }
+    const win = this.mainWindow
+    if (win && !win.isDestroyed()) {
+      if (typeof win.isMinimized === 'function' && win.isMinimized()) {
+        win.restore?.()
+      }
+      if (typeof win.isVisible === 'function' && !win.isVisible()) {
+        win.show?.()
+      }
+      if (typeof win.isFocused === 'function' && !win.isFocused()) {
+        win.focus?.()
+      }
+    }
+    const shellWc = this.getShellWebContents()
+    if (!shellWc || shellWc.isDestroyed()) return
+    shellWc.focus()
+    shellWc.send(IPC_CHANNELS.NAV_FOCUS_ADDRESS_BAR)
   }
 
   navigate(url: string): void {

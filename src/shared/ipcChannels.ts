@@ -19,6 +19,9 @@ export const IPC_CHANNELS = {
   NAV_TOGGLE_MUTE: 'nav:toggleMute',
   NAV_TOGGLE_DEVTOOLS: 'nav:toggleDevTools',
   NAV_COPY_CURRENT_URL: 'nav:copyCurrentUrl',
+  NAV_FOCUS_ADDRESS_BAR: 'nav:focusAddressBar',
+  NAV_FOCUS_GAME_VIEW: 'nav:focusGameView',
+  NAV_SET_ADDRESS_BAR_FOCUSED: 'nav:setAddressBarFocused',
   TOOLBAR_POPUP_MORE_MENU: 'toolbar:popupMoreMenu',
   TOOLBAR_POPUP_PROFILE_MENU: 'toolbar:popupProfileMenu',
   TOOLBAR_POPUP_USERSCRIPTS_MENU: 'toolbar:popupUserscriptsMenu',
@@ -60,6 +63,7 @@ export const IPC_CHANNELS = {
   COMPANION_TITLEBAR_GET_STATE: 'companionTitlebar:getState',
   COMPANION_TITLEBAR_STATE: 'companionTitlebar:state',
   COMPANION_TITLEBAR_MAX_BUTTON_STATE: 'companionTitlebar:maxButtonState',
+  COMPANION_TITLEBAR_FOCUS_ADDRESS_BAR: 'companionTitlebar:focusAddressBar',
   COMPANION_TITLEBAR_ACTION: 'companionTitlebar:action',
 
   // App Settings, Onboarding & Global Boss Key
@@ -92,6 +96,8 @@ export const IPC_CHANNELS = {
   APP_SET_IMMERSIVE_HANDLE_OPACITY: 'app:setImmersiveHandleOpacity',
   APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED: 'app:setExtensionInGameToastEnabled',
   APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED: 'app:setExtensionDesktopNotificationEnabled',
+  APP_SET_ADDRESS_BAR_VISIBLE: 'app:setAddressBarVisible',
+  APP_SET_ADDRESS_BAR_SEARCH_ENGINE: 'app:setAddressBarSearchEngine',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

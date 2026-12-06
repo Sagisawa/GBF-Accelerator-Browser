@@ -4089,3 +4089,362 @@ describe('CompanionWindowManager self-drawn titlebar chrome', () => {
     }
   })
 })
+
+describe('External browsing companion window sizing and GBF restore', () => {
+  function createCompanionMgr(
+    dir: string,
+    dockManager: WindowDockManager,
+    anchorWindow?: InstanceType<typeof MockBrowserWindow>,
+  ) {
+    return new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      ...(anchorWindow ? { getAnchorWindow: () => anchorWindow as unknown as Electron.BaseWindow } : {}),
+    })
+  }
+
+  it('opens external URL companion windows floating at 960px without polluting dock-state.json', () => {
+    const dir = makeTempDir('ext-companion-no-dock-pollution-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 800, y: 100, width: 480, height: 780 })
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+    const companionMgr = createCompanionMgr(dir, dockManager, anchor)
+
+    try {
+      // Establish a narrow docked placement for companion:1 first, then close it
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'right' })
+      const firstWin = createdCompanionWindows.at(-1)!
+      expect(firstWin.win.bounds.width).toBe(360)
+      firstWin.win.close()
+
+      const savedBeforeExternal = dockManager.getState().placements['companion:1']
+      expect(savedBeforeExternal).toMatchObject({
+        dockSide: 'right',
+        bounds: expect.objectContaining({ width: 360 }),
+      })
+
+      // Opening an external URL opens floating at 960px and leaves saved GBF placement untouched
+      const extSummary = companionMgr.open({ url: 'https://bbs.nga.cn/thread.php' })
+      const extWin = createdCompanionWindows.at(-1)!
+      expect(extSummary?.dockSide).toBe('none')
+      expect(extWin.win.bounds.width).toBe(960)
+      expect(dockManager.getState().placements['companion:1']).toEqual(savedBeforeExternal)
+
+      extWin.win.close()
+
+      // Subsequent GBF companion open still restores the saved 360px right-docked placement
+      const gbfSummary = companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const nextGbfWin = createdCompanionWindows.at(-1)!
+      expect(gbfSummary?.dockSide).toBe('right')
+      expect(nextGbfWin.win.bounds.width).toBe(360)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('expands edge-aligned docked companion windows at full workArea height and restores GBF width', () => {
+    const dir = makeTempDir('ext-companion-docked-edge-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 360, y: 0, width: 480, height: 1080 })
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+    const companionMgr = createCompanionMgr(dir, dockManager, anchor)
+
+    try {
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'left' })
+      const winRecord = createdCompanionWindows.at(-1)!
+      const gameView = createdWebContentsViews.at(-1)!
+      expect(winRecord.win.bounds).toEqual({ x: 0, y: 0, width: 360, height: 780 })
+
+      // Make window full workArea height flush against left edge; docked window must still expand
+      winRecord.win.bounds = { x: 0, y: 0, width: 360, height: 1080 }
+      gameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
+      expect(winRecord.win.bounds.width).toBe(960)
+      expect(dockManager.getWindowDesiredSize('companion:1')?.width).toBe(960)
+
+      gameView.webContents.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest/assist')
+      expect(winRecord.win.bounds.width).toBe(360)
+      expect(dockManager.getWindowDesiredSize('companion:1')?.width).toBe(360)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('preserves Windows DWM negative left inset when restoring floating companion windows', () => {
+    const dir = makeTempDir('ext-companion-dwm-inset-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = createCompanionMgr(dir, dockManager)
+
+    try {
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
+      const winRecord = createdCompanionWindows.at(-1)!
+      const gameView = createdWebContentsViews.at(-1)!
+      winRecord.win.contentExtraW = 14
+      winRecord.win.bounds = { x: -7, y: 100, width: 374, height: 780 }
+
+      gameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
+      expect(winRecord.win.bounds).toEqual({ x: -7, y: 100, width: 974, height: 780 })
+
+      gameView.webContents.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest/assist')
+      expect(winRecord.win.bounds).toEqual({ x: -7, y: 100, width: 374, height: 780 })
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('invalidates restore on manual resize and leaves auth, maximized, and floating snapped companions unchanged', () => {
+    const dir = makeTempDir('ext-companion-guards-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = createCompanionMgr(dir, dockManager)
+
+    try {
+      // Narrow GBF companion -> auth URL does not expand, external expands, manual resize cancels restore
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
+      const c1 = createdCompanionWindows.at(-1)!
+      const c1GameView = createdWebContentsViews.at(-1)!
+      const baseCalls = c1.setBoundsCalls.length
+      c1GameView.webContents.emit('did-navigate', {}, 'https://connect.mobage.jp/login')
+      c1GameView.webContents.emit('did-navigate', {}, 'https://id.gree.net/login')
+      expect(c1.setBoundsCalls.length).toBe(baseCalls)
+      expect(c1.win.bounds.width).toBe(360)
+
+      c1GameView.webContents.emit('did-navigate', {}, 'https://gbf.wiki/Main_Page')
+      expect(c1.win.bounds.width).toBe(960)
+      c1.win.bounds = { ...c1.win.bounds, width: 1080 }
+      c1.win.emit('resize')
+      c1GameView.webContents.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#mypage')
+      expect(c1.win.bounds.width).toBe(1080)
+
+      // Maximized companion is skipped
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
+      const c2 = createdCompanionWindows.at(-1)!
+      const c2GameView = createdWebContentsViews.at(-1)!
+      c2.win.maximized = true
+      const c2Calls = c2.setBoundsCalls.length
+      c2GameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
+      expect(c2.setBoundsCalls.length).toBe(c2Calls)
+
+      // Floating OS-snapped companion is skipped
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
+      const c3 = createdCompanionWindows.at(-1)!
+      const c3GameView = createdWebContentsViews.at(-1)!
+      c3.win.bounds = { x: 0, y: 0, width: 640, height: 1080 }
+      const c3Calls = c3.setBoundsCalls.length
+      c3GameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
+      expect(c3.setBoundsCalls.length).toBe(c3Calls)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('uses 1.0 standard zoom for external URLs instead of inheriting high GBF zoom', () => {
+    const dir = makeTempDir('ext-companion-zoom-isolation-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultZoomFactor: () => 1.75,
+    })
+
+    try {
+      const extSummary = companionMgr.open({ url: 'https://bbs.nga.cn/thread.php' })
+      const extView = createdWebContentsViews.at(-1)!
+      expect(extSummary?.zoomFactor).toBe(1)
+      expect(extView.webContents.getZoomFactor()).toBe(1)
+
+      const gbfSummary = companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const gbfView = createdWebContentsViews.at(-1)!
+      expect(gbfSummary?.zoomFactor).toBe(1.75)
+      expect(gbfView.webContents.getZoomFactor()).toBe(1.75)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('centers external companion windows on the active anchor monitor and adapts height for small laptop and portrait screens', () => {
+    const dir = makeTempDir('ext-companion-multimonitor-dpi-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 400, y: 100, width: 480, height: 780 })
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+    const companionMgr = createCompanionMgr(dir, dockManager, anchor)
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+
+    try {
+      // Save historical GBF companion:1 placement on Monitor 1 (0..1920)
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
+      const m1GbfWin = createdCompanionWindows.at(-1)!
+      m1GbfWin.win.bounds = { x: 120, y: 120, width: 360, height: 780 }
+      m1GbfWin.win.emit('move')
+      m1GbfWin.win.close()
+
+      // Move anchor to Monitor 2 (1920..4480) -> external URL must center on Monitor 2 without touching Monitor 1 saved placement
+      anchor.bounds = { x: 2000, y: 80, width: 480, height: 820 }
+      displayMock.mockImplementation((b) =>
+        b && b.x >= 1920
+          ? ({ workArea: { x: 1920, y: 0, width: 2560, height: 1400 } } as unknown as Electron.Display)
+          : ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } } as unknown as Electron.Display),
+      )
+
+      const savedBeforeM2 = { ...dockManager.getState().placements['companion:1'] }
+      companionMgr.open({ url: 'https://bbs.nga.cn/thread.php' })
+      const m2ExtWin = createdCompanionWindows.at(-1)!
+      expect(m2ExtWin.win.bounds).toEqual({
+        x: 1920 + (2560 - 960) / 2,
+        y: (1400 - 780) / 2,
+        width: 960,
+        height: 780,
+      })
+      expect(dockManager.getState().placements['companion:1']).toEqual(savedBeforeM2)
+      m2ExtWin.win.close()
+
+      // Small laptop display (e.g. 1080p @ 150% = 1280x680 DIP) uses 85% height (578px) with vertical breathing room
+      displayMock.mockImplementation(
+        () => ({ workArea: { x: 0, y: 0, width: 1280, height: 680 } }) as unknown as Electron.Display,
+      )
+      companionMgr.open({ url: 'https://bbs.nga.cn/thread.php' })
+      const laptopWin = createdCompanionWindows.at(-1)!
+      expect(laptopWin.win.bounds).toEqual({
+        x: (1280 - 960) / 2,
+        y: (680 - 578) / 2,
+        width: 960,
+        height: 578,
+      })
+      laptopWin.win.close()
+
+      // Portrait display (864x1504 DIP) clamps width to workArea.width and caps height at 780
+      displayMock.mockImplementation(
+        () => ({ workArea: { x: 0, y: 0, width: 864, height: 1504 } }) as unknown as Electron.Display,
+      )
+      companionMgr.open({ url: 'https://bbs.nga.cn/thread.php' })
+      const portraitWin = createdCompanionWindows.at(-1)!
+      expect(portraitWin.win.bounds).toEqual({
+        x: 0,
+        y: (1504 - 780) / 2,
+        width: 864,
+        height: 780,
+      })
+    } finally {
+      displayMock.mockImplementation(
+        () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) as unknown as Electron.Display,
+      )
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('mutes, detaches, and destroys child gameView WebContents when closing companion window or calling closeAll', () => {
+    const dir = makeTempDir('ext-companion-close-destroy-wc-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = createCompanionMgr(dir, dockManager)
+
+    try {
+      companionMgr.open({ url: 'https://www.bilibili.com/video/BV1XaCgzVEDy/' })
+      const w1 = createdCompanionWindows.at(-1)!
+      const v1 = createdWebContentsViews.at(-1)!
+      const clipView1 = w1.win.contentView.children[0]!
+      expect(clipView1.children).toContain(v1)
+      expect(v1.webContents.isDestroyed()).toBe(false)
+      expect(v1.webContents.isAudioMuted()).toBe(false)
+
+      // Mutes as soon as close starts, then detaches & destroys WebContents on closed
+      w1.win.emit('close')
+      expect(v1.webContents.isAudioMuted()).toBe(true)
+
+      w1.win.close()
+      expect(v1.webContents.isDestroyed()).toBe(true)
+      expect(clipView1.children).not.toContain(v1)
+
+      // closeAll() also mutes and destroys all open companion WebContents
+      companionMgr.open({ url: 'https://www.bilibili.com/video/BV1XaCgzVEDy/?p=2' })
+      const w2 = createdCompanionWindows.at(-1)!
+      const v2 = createdWebContentsViews.at(-1)!
+      const clipView2 = w2.win.contentView.children[0]!
+      expect(v2.webContents.isDestroyed()).toBe(false)
+
+      companionMgr.closeAll()
+      expect(v2.webContents.isAudioMuted()).toBe(true)
+      expect(v2.webContents.isDestroyed()).toBe(true)
+      expect(clipView2.children).not.toContain(v2)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('mutes, detaches, and destroys main gameView and macOS shellView WebContents when WindowManager disposes or closes', () => {
+    // 1. win32 mainWindow.close() -> closed -> dispose() destroys gameView.webContents
+    const dirWin = makeTempDir('ext-main-close-destroy-wc-')
+    const wmWin = new WindowManager({ profileDataDir: dirWin, preloadDir: dirWin, rendererDir: dirWin })
+    try {
+      const { mainWindow, gameView } = wmWin.createWindows()
+      const gvWc = gameView.webContents as unknown as {
+        isDestroyed: () => boolean
+        isAudioMuted: () => boolean
+      }
+      expect(gvWc.isDestroyed()).toBe(false)
+      expect(gvWc.isAudioMuted()).toBe(false)
+
+      mainWindow.close()
+      expect(gvWc.isAudioMuted()).toBe(true)
+      expect(gvWc.isDestroyed()).toBe(true)
+      expect(wmWin.getGameView()).toBeNull()
+    } finally {
+      wmWin.dispose()
+    }
+
+    // 2. darwin wm.dispose() also detaches and destroys macOS shellView.webContents
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const dirMac = makeTempDir('ext-mac-dispose-destroy-wc-')
+    const wmMac = new WindowManager({ profileDataDir: dirMac, preloadDir: dirMac, rendererDir: dirMac })
+    try {
+      const { mainWindow, gameView } = wmMac.createWindows()
+      const macWin = mainWindow as unknown as { contentView: { children: unknown[] } }
+      const shellWc = wmMac.getShellWebContents() as unknown as {
+        isDestroyed: () => boolean
+      } | null
+      const gvWc = gameView.webContents as unknown as {
+        isDestroyed: () => boolean
+        isAudioMuted: () => boolean
+      }
+      expect(shellWc).not.toBeNull()
+      expect(shellWc!.isDestroyed()).toBe(false)
+      expect(gvWc.isDestroyed()).toBe(false)
+
+      wmMac.dispose()
+      expect(gvWc.isAudioMuted()).toBe(true)
+      expect(gvWc.isDestroyed()).toBe(true)
+      expect(shellWc!.isDestroyed()).toBe(true)
+      expect(macWin.contentView.children).toHaveLength(0)
+    } finally {
+      wmMac.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+})

@@ -212,6 +212,8 @@ describe('AppSettingsManager', () => {
       immersiveHandleOpacity: 0.5,
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
     })
 
     expect(
@@ -260,7 +262,33 @@ describe('AppSettingsManager', () => {
       immersiveHandleOpacity: 0.5,
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
     })
+  })
+
+  it('persists, sanitizes, imports, and resets addressBarVisible and addressBarSearchEngine', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().addressBarVisible).toBe(false)
+    expect(mgr.getSettings().addressBarSearchEngine).toBe('google')
+
+    mgr.setAddressBarVisible(true)
+    mgr.setAddressBarSearchEngine('bing')
+    expect(onSettingsChanged).toHaveBeenCalledTimes(2)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().addressBarVisible).toBe(true)
+    expect(reloaded.getSettings().addressBarSearchEngine).toBe('bing')
+
+    reloaded.applyImportedSettings({ addressBarVisible: false, addressBarSearchEngine: 'none' })
+    expect(reloaded.getSettings().addressBarVisible).toBe(false)
+    expect(reloaded.getSettings().addressBarSearchEngine).toBe('none')
+
+    const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.addressBarVisible).toBe(false)
+    expect(reset.addressBarSearchEngine).toBe('google')
   })
 
   it('defaults tarouToolbarButtonEnabled to false and persists opt-in changes', () => {

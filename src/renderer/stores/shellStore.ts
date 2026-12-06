@@ -16,6 +16,7 @@ import {
   DEFAULT_PROFILE_NAME,
   getGameEntryUrl,
   type ActiveRightTab,
+  type AddressBarSearchEngine,
   type AppLanguage,
   type AppMeta,
   type AppSettings,
@@ -1450,6 +1451,18 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setAddressBarVisible(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setAddressBarVisible(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
+  async function setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings> {
+    const next = await window.gbfShell.setAddressBarSearchEngine(engine)
+    appSettings.value = next
+    return next
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -2104,6 +2117,8 @@ export const useShellStore = defineStore('shell', () => {
     setTarouToolbarButtonEnabled,
     setUserscriptsToolbarButtonEnabled,
     setCustomExtensionsToolbarButtonEnabled,
+    setAddressBarVisible,
+    setAddressBarSearchEngine,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,

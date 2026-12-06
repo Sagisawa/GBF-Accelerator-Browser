@@ -87,6 +87,12 @@ export const en: TranslationSchema = {
     customExtensionsMenuLabel: 'Custom Extensions Menu',
     customExtensionsMenuTip: 'Custom Unpacked Extensions (click to open or manage)',
     customExtensionsMenuActiveTip: 'Custom Unpacked Extensions ({count} loaded)',
+    addressBarPlaceholder: 'Enter URL, #hash, or search...',
+    addressBarPlaceholderUrlOnly: 'Enter URL or #hash (e.g. gbf.wiki / #mypage)',
+    addressBarTriggerTip: 'Go to URL or search ({shortcut})',
+    addressBarOpenCompanionTip: 'Open in Companion Window ({shortcut})',
+    addressBarInvalidUrl: 'Enter a valid URL (e.g. gbf.wiki, https://..., or #mypage)',
+    addressBarBlockedProtocol: 'Only http://, https://, and #hash navigation are supported',
   },
   gameError: {
     title: 'Failed to Load Game Page',
@@ -186,6 +192,12 @@ export const en: TranslationSchema = {
       gameEntryShortSteam: 'Steam',
       gameEntryShortGree: 'GREE',
       gameEntryHint: 'Switching navigates to the selected entry origin (per-account overrides available in Accounts).',
+      addressBarVisibleLabel: 'Show Address Bar in Toolbar ({shortcut})',
+      addressBarVisibleHint: 'Shows a compact address bar in the toolbar (collapses to an icon on narrow windows). Even when off, press {shortcut} or use the More menu anytime to jump.',
+      addressBarSearchLabel: 'Address Bar Search',
+      addressBarSearchGoogle: 'Google',
+      addressBarSearchBing: 'Bing',
+      addressBarSearchNone: 'URL Only',
     },
     interaction: {
       title: 'Interaction & Shortcuts',
@@ -980,6 +992,7 @@ export const en: TranslationSchema = {
     jsonFilterName: 'JSON Config Files',
     toolbar: {
       currentAccount: 'Account: {name}',
+      goToUrl: 'Go to URL... ({shortcut})',
       copyUrl: 'Copy Current URL',
       mute: 'Mute',
       alwaysOnTop: 'Always on Top',

@@ -1,7 +1,7 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import { getImmersiveModeShortcutLabel } from '@shared/platform'
+import { getAddressBarShortcutLabel, getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ENTRY,
@@ -238,6 +238,16 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, (event) => {
     return ctx.resolveRuntime(event.sender)?.windowManager.copyCurrentUrl() ?? ''
   })
+  ipcMain.on(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+    runtime.windowManager.focusGameView()
+  })
+  ipcMain.on(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED, (event, focused: boolean) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+    runtime.windowManager.setAddressBarFocused(Boolean(focused))
+  })
 
   ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX?: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
@@ -283,6 +293,14 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       )
     }
     template.push(
+      {
+        label: ctx.t('menus.toolbar.goToUrl', {
+          shortcut: getAddressBarShortcutLabel(process.platform),
+        }),
+        click: () => {
+          runtime.windowManager.focusAddressBar()
+        },
+      },
       {
         label: ctx.t('menus.toolbar.copyUrl'),
         click: () => {

@@ -901,4 +901,68 @@ describe('bookmarks', () => {
 
     manager.dispose()
   })
+
+  it('suppresses bookmark keyboard, mouse, and side-button shortcuts on external non-GBF URLs and restores on GBF', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-external-guard-'))
+    tempDirs.push(userDataDir)
+
+    let currentUrl = 'https://www.bilibili.com/video/BV1XaCgzVEDy/'
+    const navigated: string[] = []
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => currentUrl,
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    const raidIdx = manager.getState().list.findIndex((item) => item.url === '#quest/assist')
+    const coopIdx = manager.getState().list.findIndex((item) => item.url === '#coopraid/offer/null/0/1')
+    const trialIdx = manager.getState().list.findIndex((item) => item.url === '#trial_battle')
+    expect(raidIdx).toBeGreaterThanOrEqual(0)
+    expect(coopIdx).toBeGreaterThanOrEqual(0)
+    expect(trialIdx).toBeGreaterThanOrEqual(0)
+    expect(manager.bindHoveredKeymap('F', raidIdx)).toBe(true)
+    expect(manager.bindHoveredKeymap('鼠标中键', coopIdx)).toBe(true)
+    expect(manager.bindHoveredKeymap('鼠标侧键1', trialIdx)).toBe(true)
+
+    // External URL: keyboard, mouse keymap, and app-command side button must all pass through untouched
+    expect(
+      manager.handleBeforeInputEvent(
+        { type: 'keyDown', key: 'f', code: 'KeyF', isAutoRepeat: false } as never,
+        'game',
+      ),
+    ).toBe(false)
+    expect(manager.handleMouseKeymap('鼠标中键', 'game')).toBe(false)
+    expect(manager.handleAppCommand('鼠标侧键1')).toBe(false)
+    expect(navigated).toEqual([])
+
+    // Back on GBF: the same keyboard, mouse, and side-button shortcuts work normally
+    currentUrl = 'https://game.granbluefantasy.jp/#mypage'
+    expect(
+      manager.handleBeforeInputEvent(
+        { type: 'keyDown', key: 'f', code: 'KeyF', isAutoRepeat: false } as never,
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#quest/assist'])
+
+    expect(manager.handleMouseKeymap('鼠标中键', 'game')).toBe(true)
+    expect(navigated).toEqual([
+      'https://game.granbluefantasy.jp/#quest/assist',
+      'https://game.granbluefantasy.jp/#coopraid/offer/null/0/1',
+    ])
+    expect(manager.handleAppCommand('鼠标侧键1')).toBe(true)
+
+    manager.dispose()
+  })
 })

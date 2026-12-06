@@ -29,6 +29,7 @@ import {
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeOptionalGameEntry,
+  sanitizeAddressBarSearchEngine,
   type ActiveRightTab,
   type AppLanguage,
   type AppTheme,
@@ -600,6 +601,8 @@ export class DataManagementService {
         immersiveHandleOpacity: settings.immersiveHandleOpacity,
         extensionInGameToastEnabled: settings.extensionInGameToastEnabled,
         extensionDesktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
+        addressBarVisible: settings.addressBarVisible,
+        addressBarSearchEngine: settings.addressBarSearchEngine,
         companionStartPage: { ...settings.companionStartPage },
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
@@ -730,6 +733,12 @@ export class DataManagementService {
           : {}),
         ...(typeof s.extensionDesktopNotificationEnabled === 'boolean'
           ? { extensionDesktopNotificationEnabled: s.extensionDesktopNotificationEnabled }
+          : {}),
+        ...(typeof s.addressBarVisible === 'boolean'
+          ? { addressBarVisible: s.addressBarVisible }
+          : {}),
+        ...(s.addressBarSearchEngine !== undefined
+          ? { addressBarSearchEngine: sanitizeAddressBarSearchEngine(s.addressBarSearchEngine) }
           : {}),
         ...(s.companionStartPage !== undefined
           ? {

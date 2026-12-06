@@ -238,6 +238,9 @@ export class ProfileRuntime {
       onToggleImmersiveMode: () => {
         this.windowManager.toggleImmersiveMode()
       },
+      onFocusAddressBar: () => {
+        this.windowManager.focusAddressBar()
+      },
       onBeforeInputEvent: (input, source) =>
         this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
       trackPopupWindow: (popup, opts) => {
@@ -279,6 +282,9 @@ export class ProfileRuntime {
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
       getCompanionStartPage: () => this.appSettingsManager.getSettings().companionStartPage,
+      getAddressBarVisible: () => this.appSettingsManager.getSettings().addressBarVisible,
+      getAddressBarSearchEngine: () =>
+        this.appSettingsManager.getSettings().addressBarSearchEngine,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,

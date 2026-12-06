@@ -1,3 +1,4 @@
+import { isExternalBrowsingUrl, TRUSTED_GBF_AUTH_DOMAIN_SUFFIXES } from '@shared/addressBar'
 import {
   DEFAULT_GAME_ENTRY,
   resolveGBFGameOrigin,
@@ -153,6 +154,12 @@ export function shouldResetGameMetricsForUrl(rawUrl: string): boolean {
 }
 
 /**
+ * Returns true when navigating to an external web page (http/https) outside
+ * both GBF game hosts and trusted auth/OAuth origins.
+ */
+export { isExternalBrowsingUrl }
+
+/**
  * Allows OAuth / Mobage popups (HTTP/HTTPS or initial about:blank) while
  * rejecting non-web schemes such as javascript:, file:, or data:.
  */
@@ -194,17 +201,7 @@ export function isTrustedAuthOrigin(originOrUrl: string): boolean {
       return false
     }
     const h = normalizeHost(parsed.hostname)
-    return (
-      isDomainOrSubdomain(h, 'granbluefantasy.jp') ||
-      isDomainOrSubdomain(h, 'granbluefantasy.com') ||
-      isDomainOrSubdomain(h, 'mobage.jp') ||
-      isDomainOrSubdomain(h, 'mbga.jp') ||
-      isDomainOrSubdomain(h, 'gree.net') ||
-      isDomainOrSubdomain(h, 'gree.jp') ||
-      isDomainOrSubdomain(h, 'dmm.com') ||
-      isDomainOrSubdomain(h, 'dmm.co.jp') ||
-      isDomainOrSubdomain(h, 'yahoo.co.jp')
-    )
+    return TRUSTED_GBF_AUTH_DOMAIN_SUFFIXES.some((domain) => isDomainOrSubdomain(h, domain))
   } catch {
     return false
   }

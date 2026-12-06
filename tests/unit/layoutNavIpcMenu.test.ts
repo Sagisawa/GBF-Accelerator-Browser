@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
+import { getAddressBarShortcutLabel } from '@shared/platform'
 import type { GameEntryId } from '@shared/types'
 
 const ipcHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
@@ -45,6 +46,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let minimizeMainWindow: ReturnType<typeof vi.fn>
   let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
   let closeMainWindow: ReturnType<typeof vi.fn>
+  let focusAddressBar: ReturnType<typeof vi.fn>
+  let focusGameView: ReturnType<typeof vi.fn>
+  let setAddressBarFocused: ReturnType<typeof vi.fn>
   let toolPanelMinimize: ReturnType<typeof vi.fn>
   let companionGetTitlebarState: ReturnType<typeof vi.fn>
   let companionHandleTitlebarAction: ReturnType<typeof vi.fn>
@@ -72,6 +76,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     minimizeMainWindow = vi.fn()
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
+    focusAddressBar = vi.fn()
+    focusGameView = vi.fn()
+    setAddressBarFocused = vi.fn()
     toolPanelMinimize = vi.fn()
     companionGetTitlebarState = vi.fn(() => ({ title: 'GBF 伴随窗 · 主账号' }))
     companionHandleTitlebarAction = vi.fn()
@@ -125,6 +132,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
           popupTargetWinArg = targetWin
         },
         copyCurrentUrl: vi.fn(),
+        focusAddressBar,
+        focusGameView,
+        setAddressBarFocused,
         toggleMute: vi.fn(),
         toggleAlwaysOnTop: vi.fn(),
         toggleImmersiveMode: vi.fn(),
@@ -521,5 +531,30 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
 
     onCompanionAction!({ sender: companionSender }, { action: 'reload' })
     expect(companionHandleTitlebarAction).toHaveBeenCalledWith(companionSender, { action: 'reload' })
+  })
+
+  it('includes Go to URL item in more menu and wires focusGameView/setAddressBarFocused IPCs', () => {
+    const moreHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    moreHandler({ sender: mainShellSender }, 100)
+
+    const goToUrlLabel = translate('zh', 'menus.toolbar.goToUrl', {
+      shortcut: getAddressBarShortcutLabel(process.platform),
+    })
+    const goToUrlItem = capturedTemplate.find((item) => item.label === goToUrlLabel)
+    expect(goToUrlItem).toBeDefined()
+    goToUrlItem!.click?.({} as never, undefined, {} as never)
+    expect(focusAddressBar).toHaveBeenCalledTimes(1)
+
+    const onFocusGameView = ipcOnListeners.get(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW)!
+    const onSetAddressBarFocused = ipcOnListeners.get(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED)!
+    onFocusGameView({ sender: toolPanelSender })
+    onSetAddressBarFocused({ sender: toolPanelSender }, true)
+    expect(focusGameView).not.toHaveBeenCalled()
+    expect(setAddressBarFocused).not.toHaveBeenCalled()
+
+    onFocusGameView({ sender: mainShellSender })
+    onSetAddressBarFocused({ sender: mainShellSender }, true)
+    expect(focusGameView).toHaveBeenCalledTimes(1)
+    expect(setAddressBarFocused).toHaveBeenCalledWith(true)
   })
 })

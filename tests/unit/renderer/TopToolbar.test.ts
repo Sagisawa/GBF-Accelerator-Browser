@@ -710,4 +710,257 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('supports optional persistent address bar, temporary Alt+D expansion, Alt+Enter companion open, and Escape cancel', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      currentUrl: 'https://game.granbluefantasy.jp/#mypage',
+    })
+
+    let focusAddressBarListener: (() => void) | null = null
+    const navigate = vi.fn()
+    const focusGameView = vi.fn()
+    const setAddressBarFocused = vi.fn()
+    const openCompanionUrlSpy = vi.spyOn(store, 'openCompanionUrl').mockResolvedValue()
+    const onFocusAddressBar = vi.fn((cb: () => void) => {
+      focusAddressBarListener = cb
+      return () => {
+        focusAddressBarListener = null
+      }
+    })
+
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      // Default off: address bar not rendered until toggled or triggered
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      expect(focusAddressBarListener).not.toBeNull()
+
+      // Temporary expand via Alt+D / menu signal hides underlying nav/right controls
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('nav').classes()).toContain('invisible')
+      expect(wrapper.get('[data-testid="toolbar-address-open-companion"]').attributes('title')).toBe(
+        translate('zh', 'toolbar.addressBarOpenCompanionTip', { shortcut: 'Alt+Enter' }),
+      )
+      store.appMeta.platform = 'darwin'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="toolbar-address-open-companion"]').attributes('title')).toBe(
+        translate('zh', 'toolbar.addressBarOpenCompanionTip', { shortcut: 'Option+Enter' }),
+      )
+      store.appMeta.platform = 'win32'
+      await wrapper.vm.$nextTick()
+      const overlayInput = wrapper.get('[data-testid="toolbar-address-input"]')
+      expect((overlayInput.element as HTMLInputElement).value).toBe(
+        'https://game.granbluefantasy.jp/#mypage',
+      )
+
+      // Blocked protocol shows error and does not navigate
+      await overlayInput.setValue('javascript:alert(1)')
+      await overlayInput.trigger('keydown', { key: 'Enter' })
+      expect(navigate).not.toHaveBeenCalled()
+      expect(overlayInput.attributes('aria-invalid')).toBe('true')
+
+      // Escape cancels and refocuses game view
+      await overlayInput.trigger('keydown', { key: 'Escape' })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      expect(wrapper.get('nav').classes()).not.toContain('invisible')
+      expect(focusGameView).toHaveBeenCalledTimes(1)
+
+      // Alt+Enter opens resolved URL in companion window
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
+      const overlayInput2 = wrapper.get('[data-testid="toolbar-address-input"]')
+      await overlayInput2.setValue('gbf.wiki/Main_Page')
+      await overlayInput2.trigger('keydown', { key: 'Enter', altKey: true })
+      await wrapper.vm.$nextTick()
+      expect(openCompanionUrlSpy).toHaveBeenCalledWith({ url: 'https://gbf.wiki/Main_Page' })
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+
+      // Persistent inline mode renders compact display, blurs & resets on Alt+Enter, and navigates on Enter
+      store.appSettings.addressBarVisible = true
+      await wrapper.vm.$nextTick()
+      const inlineInput = wrapper.get('[data-testid="toolbar-address-input"]')
+      expect((inlineInput.element as HTMLInputElement).value).toBe('game.granbluefantasy.jp/#mypage')
+
+      await inlineInput.trigger('focus')
+      await inlineInput.setValue('gbf.wiki/Main_Page')
+      setAddressBarFocused.mockClear()
+      await inlineInput.trigger('keydown', { key: 'Enter', altKey: true })
+      await wrapper.vm.$nextTick()
+      expect(openCompanionUrlSpy).toHaveBeenLastCalledWith({ url: 'https://gbf.wiki/Main_Page' })
+      expect(setAddressBarFocused).toHaveBeenCalledWith(false)
+      expect((inlineInput.element as HTMLInputElement).value).toBe('game.granbluefantasy.jp/#mypage')
+
+      await inlineInput.trigger('focus')
+      await inlineInput.setValue('#quest/assist')
+      await inlineInput.trigger('keydown', { key: 'Enter' })
+      expect(navigate).toHaveBeenCalledWith('https://game.granbluefantasy.jp/#quest/assist')
+      expect(focusGameView).toHaveBeenCalled()
+
+      // Plain Enter on a GBF host URL also navigates the main window without opening companion
+      openCompanionUrlSpy.mockClear()
+      navigate.mockClear()
+      focusGameView.mockClear()
+      await inlineInput.trigger('focus')
+      await inlineInput.setValue('https://game.granbluefantasy.jp/#mypage')
+      await inlineInput.trigger('keydown', { key: 'Enter' })
+      expect(navigate).toHaveBeenCalledWith('https://game.granbluefantasy.jp/#mypage')
+      expect(focusGameView).toHaveBeenCalledTimes(1)
+      expect(openCompanionUrlSpy).not.toHaveBeenCalled()
+
+      // Plain Enter on external URLs or search queries routes directly to a companion window without disturbing main view
+      openCompanionUrlSpy.mockClear()
+      navigate.mockClear()
+      focusGameView.mockClear()
+      await inlineInput.trigger('focus')
+      await inlineInput.setValue('bbs.nga.cn/thread.php')
+      await inlineInput.trigger('keydown', { key: 'Enter' })
+      expect(openCompanionUrlSpy).toHaveBeenCalledWith({ url: 'https://bbs.nga.cn/thread.php' })
+      expect(navigate).not.toHaveBeenCalled()
+      expect(focusGameView).not.toHaveBeenCalled()
+
+      openCompanionUrlSpy.mockClear()
+      await inlineInput.trigger('focus')
+      await inlineInput.setValue('暗方阵')
+      await inlineInput.trigger('keydown', { key: 'Enter' })
+      expect(openCompanionUrlSpy).toHaveBeenCalledWith({
+        url: 'https://www.google.com/search?q=%E6%9A%97%E6%96%B9%E9%98%B5',
+      })
+      expect(navigate).not.toHaveBeenCalled()
+      expect(focusGameView).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
+
+  it('ignores Enter/Escape during IME composition and preserves caret placement after keyboard focus', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      currentUrl: 'https://game.granbluefantasy.jp/#mypage',
+    })
+
+    let focusAddressBarListener: (() => void) | null = null
+    const navigate = vi.fn()
+    const focusGameView = vi.fn()
+    const setAddressBarFocused = vi.fn()
+    const openCompanionUrlSpy = vi.spyOn(store, 'openCompanionUrl').mockResolvedValue()
+    const onFocusAddressBar = vi.fn((cb: () => void) => {
+      focusAddressBarListener = cb
+      return () => {
+        focusAddressBarListener = null
+      }
+    })
+
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar },
+    })
+
+    const selectSpy = vi.spyOn(HTMLInputElement.prototype, 'select').mockImplementation(() => {})
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      // IME composition Enter/Escape must not submit or dismiss overlay
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
+      const overlayInput = wrapper.get('[data-testid="toolbar-address-input"]')
+      await overlayInput.setValue('暗方阵')
+      await overlayInput.trigger('keydown', { key: 'Enter', isComposing: true })
+      await overlayInput.trigger('keydown', { key: 'Enter', keyCode: 229 })
+      await overlayInput.trigger('keydown', { key: 'Escape', isComposing: true })
+      expect(openCompanionUrlSpy).not.toHaveBeenCalled()
+      expect(navigate).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
+
+      await overlayInput.trigger('keydown', { key: 'Enter' })
+      expect(openCompanionUrlSpy).toHaveBeenCalledWith({
+        url: 'https://www.google.com/search?q=%E6%9A%97%E6%96%B9%E9%98%B5',
+      })
+
+      // Keyboard focus should not re-trigger select-all on subsequent single click
+      store.appSettings.addressBarVisible = true
+      await wrapper.vm.$nextTick()
+      const inlineInput = wrapper.get('[data-testid="toolbar-address-input"]')
+      selectSpy.mockClear()
+
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
+      expect(selectSpy).toHaveBeenCalledTimes(1)
+
+      selectSpy.mockClear()
+      await inlineInput.trigger('mousedown')
+      await inlineInput.trigger('mouseup')
+      expect(selectSpy).not.toHaveBeenCalled()
+
+      // Clicking unfocused input with the mouse still selects all on mouseup
+      await inlineInput.trigger('blur')
+      selectSpy.mockClear()
+      await inlineInput.trigger('mousedown')
+      await inlineInput.trigger('focus')
+      await wrapper.vm.$nextTick()
+      await inlineInput.trigger('mouseup')
+      expect(selectSpy).toHaveBeenCalledTimes(2)
+
+      wrapper.unmount()
+    } finally {
+      selectSpy.mockRestore()
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

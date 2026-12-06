@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  getAddressBarShortcutLabel,
   getImmersiveModeShortcutLabel,
   isDarwinStandardAppCacheDir,
+  isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
   isWindowsF5ReloadShortcut,
   resolveInitialPlatform,
@@ -196,6 +198,99 @@ describe('isWindowsF5ReloadShortcut', () => {
     expect(
       isWindowsF5ReloadShortcut(
         { type: 'keyDown', key: 'F5', code: 'F5', meta: true },
+        'win32',
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('address bar shortcut helpers', () => {
+  it('formats platform-specific address bar shortcut labels', () => {
+    expect(getAddressBarShortcutLabel('darwin')).toBe('Command+D')
+    expect(getAddressBarShortcutLabel('darwin', { compact: true })).toBe('⌘D')
+    expect(getAddressBarShortcutLabel('win32')).toBe('Alt+D')
+    expect(getAddressBarShortcutLabel('linux')).toBe('Alt+D')
+  })
+
+  it('matches Command+D on macOS and Alt+D on Windows/Linux without legacy Ctrl+L/Command+L', () => {
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyD', meta: true, control: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, meta: false, control: false, shift: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', control: true, meta: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'l', code: 'KeyL', meta: true, control: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, control: false, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, control: false, meta: false, shift: false },
+        'linux',
+      ),
+    ).toBe(true)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, control: true, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', alt: true, control: false, meta: false, shift: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'd', code: 'KeyD', control: true, meta: false, shift: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyDown', key: 'l', code: 'KeyL', control: true, meta: false, shift: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        { type: 'keyUp', key: 'd', code: 'KeyD', alt: true, control: false, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isFocusAddressBarShortcut(
+        {
+          type: 'keyDown',
+          key: 'd',
+          code: 'KeyD',
+          alt: true,
+          control: false,
+          meta: false,
+          shift: false,
+          isAutoRepeat: true,
+        },
         'win32',
       ),
     ).toBe(false)

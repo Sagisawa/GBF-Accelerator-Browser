@@ -373,4 +373,48 @@ describe('WindowBehaviorCard.vue', () => {
     ).toBe('https://game.granbluefantasy.jp/#quest/assist')
     expect(wrapper.text()).not.toContain(translate('zh', 'settings.window.companionStartInvalidUrl'))
   })
+
+  it('toggles toolbar address bar visibility and updates address bar search engine', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+
+    const setVisibleSpy = vi
+      .spyOn(store, 'setAddressBarVisible')
+      .mockImplementation(async (enabled) => {
+        store.appSettings.addressBarVisible = enabled
+        return { ...store.appSettings }
+      })
+    const setSearchSpy = vi
+      .spyOn(store, 'setAddressBarSearchEngine')
+      .mockImplementation(async (engine) => {
+        store.appSettings.addressBarSearchEngine = engine
+        return { ...store.appSettings }
+      })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const row = wrapper.get('[data-testid="address-bar-visible-row"]')
+    expect(row.text()).toContain('Alt+D')
+
+    const toggle = row.get('button[role="switch"]')
+    await toggle.trigger('click')
+    expect(setVisibleSpy).toHaveBeenCalledWith(true)
+
+    const bingBtn = row.findAll('button').find((btn) => btn.text().trim() === 'Bing')
+    expect(bingBtn).toBeDefined()
+    await bingBtn!.trigger('click')
+    expect(setSearchSpy).toHaveBeenCalledWith('bing')
+  })
 })

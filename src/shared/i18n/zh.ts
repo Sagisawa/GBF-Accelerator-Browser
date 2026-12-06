@@ -85,6 +85,12 @@ export const zh = {
     customExtensionsMenuLabel: '自定义扩展菜单',
     customExtensionsMenuTip: '自定义已解压扩展（点击打开或管理）',
     customExtensionsMenuActiveTip: '自定义已解压扩展（已加载 {count} 个）',
+    addressBarPlaceholder: '输入网址、#hash 或搜索关键词...',
+    addressBarPlaceholderUrlOnly: '输入网址或 #hash（如 gbf.wiki / #mypage）',
+    addressBarTriggerTip: '跳转到网址或搜索 ({shortcut})',
+    addressBarOpenCompanionTip: '在伴随窗中打开此地址 ({shortcut})',
+    addressBarInvalidUrl: '请输入有效网址（如 gbf.wiki / https://... / #mypage）',
+    addressBarBlockedProtocol: '仅支持 http://、https:// 或 #hash 跳转',
   },
   gameError: {
     title: '游戏页面加载失败',
@@ -184,6 +190,12 @@ export const zh = {
       gameEntryShortSteam: 'Steam',
       gameEntryShortGree: 'GREE',
       gameEntryHint: '切换后将自动跳转到对应入口首页（可在账号页为单个账号单独覆盖）。',
+      addressBarVisibleLabel: '顶栏显示地址栏 ({shortcut})',
+      addressBarVisibleHint: '在顶栏居中显示紧凑网址输入框（窄窗下自动收起为图标）；即使关闭也可随时按 {shortcut} 或从「更多」菜单临时唤出跳转。',
+      addressBarSearchLabel: '关键词默认搜索',
+      addressBarSearchGoogle: 'Google',
+      addressBarSearchBing: 'Bing',
+      addressBarSearchNone: '仅网址',
     },
     interaction: {
       title: '交互与快捷键',
@@ -977,6 +989,7 @@ export const zh = {
     jsonFilterName: 'JSON 配置文件',
     toolbar: {
       currentAccount: '当前账号：{name}',
+      goToUrl: '跳转到网址... ({shortcut})',
       copyUrl: '复制当前网址',
       mute: '静音',
       alwaysOnTop: '窗口始终置顶',

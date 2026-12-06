@@ -60,6 +60,7 @@ describe('buildMacApplicationMenuTemplate', () => {
 
   it('wires view navigation and zoom commands to provided callbacks', () => {
     const onReloadGame = vi.fn()
+    const onFocusAddressBar = vi.fn()
     const onZoomIn = vi.fn()
     const template = buildMacApplicationMenuTemplate({
       appName: 'GBF Accelerator Browser',
@@ -67,6 +68,7 @@ describe('buildMacApplicationMenuTemplate', () => {
       onNavigateBack: vi.fn(),
       onNavigateForward: vi.fn(),
       onReloadGame,
+      onFocusAddressBar,
       onZoomIn,
       onZoomOut: vi.fn(),
       onZoomReset: vi.fn(),
@@ -75,11 +77,14 @@ describe('buildMacApplicationMenuTemplate', () => {
 
     const viewMenu = template[2].submenu as Electron.MenuItemConstructorOptions[]
     const reloadItem = viewMenu.find((item) => item.accelerator === 'Cmd+R')
+    const goToUrlItem = viewMenu.find((item) => item.accelerator === 'Cmd+D')
     const zoomInItem = viewMenu.find((item) => item.accelerator === 'Cmd+Plus')
     reloadItem?.click?.({} as never, undefined, {} as never)
+    goToUrlItem?.click?.({} as never, undefined, {} as never)
     zoomInItem?.click?.({} as never, undefined, {} as never)
 
     expect(onReloadGame).toHaveBeenCalledTimes(1)
+    expect(onFocusAddressBar).toHaveBeenCalledTimes(1)
     expect(onZoomIn).toHaveBeenCalledTimes(1)
   })
 })

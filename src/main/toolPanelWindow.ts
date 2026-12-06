@@ -16,7 +16,7 @@ import {
   type ProfileInfo,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
-import { isImmersiveModeShortcut } from '@shared/platform'
+import { isFocusAddressBarShortcut, isImmersiveModeShortcut } from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
@@ -70,6 +70,7 @@ export interface ToolPanelWindowOptions {
   onPanelWidthCommitted: (width: number) => void
   onBeforeSidePanelExpand?: () => void
   onToggleImmersiveMode?: () => void
+  onFocusAddressBar?: () => void
   onBeforeInputEvent?: (input: Electron.Input, source: 'shell') => boolean
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
   playAudioFallback?: (audioUrl: string, volume: number) => void
@@ -363,6 +364,11 @@ export class ToolPanelWindow {
         event.preventDefault()
         return
       }
+      if (isFocusAddressBarShortcut(input, process.platform)) {
+        this.options.onFocusAddressBar?.()
+        event.preventDefault()
+        return
+      }
       if (this.options.onBeforeInputEvent?.(input, 'shell')) {
         event.preventDefault()
       }
@@ -432,8 +438,7 @@ export class ToolPanelWindow {
         clearTimeout(this.widthCommitTimer)
         this.widthCommitTimer = null
       }
-      this.tarouSidePanelView = null
-      this.lastSidePanelBounds = null
+      this.unmountTarouSidePanel(false)
       if (this.win === win) {
         this.win = null
       }

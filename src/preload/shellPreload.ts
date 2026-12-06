@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ActiveRightTab,
+  AddressBarSearchEngine,
   AppLanguage,
   AppMeta,
   AppSettings,
@@ -135,6 +136,8 @@ export interface GbfShellApi {
   setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
   setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings>
   setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings>
+  setAddressBarVisible(enabled: boolean): Promise<AppSettings>
+  setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -186,6 +189,9 @@ export interface GbfShellApi {
   navigate(url: string): void
   goBack(): void
   reload(): void
+  focusGameView(): void
+  setAddressBarFocused(focused: boolean): void
+  onFocusAddressBar(cb: () => void): () => void
   toggleMute(): Promise<LayoutState>
   toggleDevTools(): Promise<LayoutState>
   copyCurrentUrl(): Promise<string>
@@ -373,6 +379,10 @@ const api: GbfShellApi = {
       IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
       Boolean(enabled),
     ),
+  setAddressBarVisible: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, Boolean(enabled)),
+  setAddressBarSearchEngine: (engine) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE, engine),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
@@ -435,6 +445,10 @@ const api: GbfShellApi = {
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
   goBack: () => ipcRenderer.send(IPC_CHANNELS.NAV_BACK),
   reload: () => ipcRenderer.send(IPC_CHANNELS.NAV_RELOAD),
+  focusGameView: () => ipcRenderer.send(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW),
+  setAddressBarFocused: (focused) =>
+    ipcRenderer.send(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED, Boolean(focused)),
+  onFocusAddressBar: (cb) => subscribe(IPC_CHANNELS.NAV_FOCUS_ADDRESS_BAR, cb),
   toggleMute: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_MUTE),
   toggleDevTools: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS),
   copyCurrentUrl: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_COPY_CURRENT_URL),

@@ -992,6 +992,45 @@ export class GameViewController {
     }
   }
 
+  dispose(): void {
+    this.clearPendingTasks()
+    this.releaseTrackpadSwipe()
+    const view = this.gameView
+    const clip = this.gameClipView
+    this.gameView = null
+    this.gameClipView = null
+    this.lastClipBounds = null
+    this.lastGameBounds = null
+    if (!view) return
+
+    void this.mobileTouchEmulationCtrl.release(view.webContents)
+    try {
+      clip?.removeChildView(view)
+    } catch {
+      // Ignore if already detached
+    }
+    try {
+      const mainWin = this.callbacks.getMainWindow()
+      if (clip && mainWin && !mainWin.isDestroyed()) {
+        mainWin.contentView.removeChildView(clip)
+      }
+    } catch {
+      // Ignore if already detached
+    }
+    const wc = view.webContents
+    if (!wc || wc.isDestroyed()) return
+    try {
+      wc.setAudioMuted(true)
+    } catch {
+      // Ignore mute errors during teardown
+    }
+    try {
+      wc.close()
+    } catch {
+      // Ignore close errors during teardown
+    }
+  }
+
   private t(key: string, params?: Record<string, string | number>): string {
     return translate(this.callbacks.getLanguage(), key, params)
   }

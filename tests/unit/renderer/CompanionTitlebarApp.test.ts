@@ -9,8 +9,10 @@ describe('CompanionTitlebarApp.vue', () => {
   it('renders companion title, syncs theme/mute/pagebar indicators, dispatches actions, and applies native maximize hover/active classes', async () => {
     let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
     let onMaxListener: ((state: CompanionTitlebarMaxButtonState) => void) | null = null
+    let onFocusAddressListener: (() => void) | null = null
     const unsubState = vi.fn()
     const unsubMax = vi.fn()
+    const unsubFocusAddress = vi.fn()
     const sendAction = vi.fn()
     const initialState: CompanionTitlebarState = {
       platform: 'win32',
@@ -22,6 +24,10 @@ describe('CompanionTitlebarApp.vue', () => {
       isMaximized: false,
       isFullScreen: false,
       hasDesktopPageBarActive: true,
+      currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
     }
 
     const previousApi = window.companionTitlebar
@@ -39,6 +45,10 @@ describe('CompanionTitlebarApp.vue', () => {
           onMaxListener = cb
           return unsubMax
         }),
+        onFocusAddressBar: vi.fn((cb: () => void) => {
+          onFocusAddressListener = cb
+          return unsubFocusAddress
+        }),
         sendAction,
       },
     })
@@ -48,6 +58,7 @@ describe('CompanionTitlebarApp.vue', () => {
       await Promise.resolve()
       await wrapper.vm.$nextTick()
 
+      expect(onFocusAddressListener).not.toBeNull()
       expect(wrapper.text()).toContain('GBF 伴随窗 · 测试账号')
       expect(document.documentElement.classList.contains('dark')).toBe(true)
 
@@ -104,6 +115,82 @@ describe('CompanionTitlebarApp.vue', () => {
       wrapper.unmount()
       expect(unsubState).toHaveBeenCalledTimes(1)
       expect(unsubMax).toHaveBeenCalledTimes(1)
+      expect(unsubFocusAddress).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
+
+  it('supports inline address bar and onFocusAddressBar overlay navigation in companion titlebar', async () => {
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+    let onFocusAddressListener: (() => void) | null = null
+    const sendAction = vi.fn()
+    const initialState: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'light',
+      language: 'zh',
+      title: '伴随窗 · 主账号',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+    }
+
+    const previousApi = window.companionTitlebar
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(async () => initialState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return vi.fn()
+        }),
+        onMaxButtonState: vi.fn(() => vi.fn()),
+        onFocusAddressBar: vi.fn((cb: () => void) => {
+          onFocusAddressListener = cb
+          return vi.fn()
+        }),
+        sendAction,
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await Promise.resolve()
+      await wrapper.vm.$nextTick()
+
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      onFocusAddressListener!()
+      await wrapper.vm.$nextTick()
+
+      const input = wrapper.get('[data-testid="toolbar-address-input"]')
+      await input.setValue('gbf.wiki')
+      await input.trigger('keydown', { key: 'Enter' })
+      await wrapper.vm.$nextTick()
+      expect(sendAction).toHaveBeenCalledWith({ action: 'navigate', url: 'https://gbf.wiki/' })
+      expect(sendAction).toHaveBeenCalledWith({ action: 'focusGame' })
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+
+      onStateListener!({ ...initialState, addressBarVisible: true })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
+      expect(
+        (wrapper.get('[data-testid="toolbar-address-input"]').element as HTMLInputElement).value,
+      ).toBe('game.granbluefantasy.jp/#quest/assist')
+
+      wrapper.unmount()
     } finally {
       Object.defineProperty(window, 'companionTitlebar', {
         configurable: true,

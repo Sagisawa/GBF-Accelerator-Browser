@@ -668,7 +668,15 @@ function resolveFocusedOrPrimaryRuntime(): ProfileRuntime | null {
 
 function syncMacApplicationMenu(language: AppLanguage): void {
   const dispatchMenuCommand = (
-    cmd: 'back' | 'forward' | 'reload' | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'toggleDevTools',
+    cmd:
+      | 'back'
+      | 'forward'
+      | 'reload'
+      | 'focusAddressBar'
+      | 'zoomIn'
+      | 'zoomOut'
+      | 'zoomReset'
+      | 'toggleDevTools',
   ): void => {
     const focusedWin = BaseWindow.getFocusedWindow()
     if (focusedWin && !focusedWin.isDestroyed() && focusedWin instanceof BrowserWindow) {
@@ -683,6 +691,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     if (cmd === 'back') rt.windowManager.goBack()
     else if (cmd === 'forward') rt.windowManager.goForward()
     else if (cmd === 'reload') rt.windowManager.reload()
+    else if (cmd === 'focusAddressBar') rt.windowManager.focusAddressBar()
     else if (cmd === 'zoomIn') {
       rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor + 0.1)
     } else if (cmd === 'zoomOut') {
@@ -700,6 +709,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     onNavigateBack: () => dispatchMenuCommand('back'),
     onNavigateForward: () => dispatchMenuCommand('forward'),
     onReloadGame: () => dispatchMenuCommand('reload'),
+    onFocusAddressBar: () => dispatchMenuCommand('focusAddressBar'),
     onZoomIn: () => dispatchMenuCommand('zoomIn'),
     onZoomOut: () => dispatchMenuCommand('zoomOut'),
     onZoomReset: () => dispatchMenuCommand('zoomReset'),
@@ -772,6 +782,7 @@ async function bootstrap(): Promise<void> {
         runtime.syncGameEntry({ navigateIfChanged: true })
         runtime.companionWindows.syncLanguage()
         runtime.companionWindows.syncTheme(settings.theme)
+        runtime.companionWindows.syncAddressBarSettings()
       }
       applyMacDockIcon(settings.theme)
       syncNativeTheme(settings.theme)

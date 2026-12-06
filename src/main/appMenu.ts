@@ -7,6 +7,7 @@ export interface MacAppMenuActions {
   onNavigateBack: () => void
   onNavigateForward: () => void
   onReloadGame: () => void
+  onFocusAddressBar?: () => void
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomReset: () => void
@@ -30,6 +31,7 @@ interface MenuLabels {
   back: string
   forward: string
   reload: string
+  focusAddressBar: string
   zoomIn: string
   zoomOut: string
   zoomReset: string
@@ -61,6 +63,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       back: '戻る',
       forward: '進む',
       reload: 'ゲームを再読み込み',
+      focusAddressBar: 'URL へ移動...',
       zoomIn: '拡大',
       zoomOut: '縮小',
       zoomReset: '実際のサイズ',
@@ -91,6 +94,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       back: 'Back',
       forward: 'Forward',
       reload: 'Reload Game',
+      focusAddressBar: 'Go to URL...',
       zoomIn: 'Zoom In',
       zoomOut: 'Zoom Out',
       zoomReset: 'Actual Size',
@@ -120,6 +124,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
     back: '后退',
     forward: '前进',
     reload: '刷新游戏页',
+    focusAddressBar: '跳转到网址...',
     zoomIn: '放大',
     zoomOut: '缩小',
     zoomReset: '重置缩放',
@@ -186,6 +191,11 @@ export function buildMacApplicationMenuTemplate(
           label: L.reload,
           accelerator: 'Cmd+R',
           click: () => actions.onReloadGame(),
+        },
+        {
+          label: L.focusAddressBar,
+          accelerator: 'Cmd+D',
+          click: () => actions.onFocusAddressBar?.(),
         },
         { type: 'separator' },
         {

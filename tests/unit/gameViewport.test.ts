@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
+import { isExternalBrowsingUrl, shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
@@ -9,6 +9,7 @@ import {
   computeOsMinWindowOuterWidth,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
+  EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
   getWindowVerticalSnapBand,
   isWindows11Release,
   isWindowSnappedToWorkArea,
@@ -1420,5 +1421,27 @@ describe('computeOsMinWindowOuterWidth', () => {
         metrics: metrics480WithSubmenu,
       }),
     ).toBe(476)
+  })
+
+  it('classifies external browsing URLs while excluding GBF, auth, and non-web schemes', () => {
+    expect(EXTERNAL_PAGE_MIN_CONTENT_WIDTH).toBe(960)
+    expect(isExternalBrowsingUrl('https://bbs.nga.cn/thread.php')).toBe(true)
+    expect(isExternalBrowsingUrl('https://gbf.wiki/Main_Page')).toBe(true)
+    expect(isExternalBrowsingUrl('http://localhost:3000/')).toBe(true)
+
+    expect(isExternalBrowsingUrl('https://game.granbluefantasy.jp/#mypage')).toBe(false)
+    expect(isExternalBrowsingUrl('https://gbf.game.mbga.jp/')).toBe(false)
+    expect(isExternalBrowsingUrl('https://steam.granbluefantasy.com/')).toBe(false)
+
+    expect(isExternalBrowsingUrl('https://connect.mobage.jp/login')).toBe(false)
+    expect(isExternalBrowsingUrl('https://sp.mbga.jp/_gbf')).toBe(false)
+    expect(isExternalBrowsingUrl('https://id.gree.net/login')).toBe(false)
+    expect(isExternalBrowsingUrl('https://accounts.dmm.com/service/login')).toBe(false)
+    expect(isExternalBrowsingUrl('https://login.yahoo.co.jp/config/login')).toBe(false)
+
+    expect(isExternalBrowsingUrl('about:blank')).toBe(false)
+    expect(isExternalBrowsingUrl('javascript:alert(1)')).toBe(false)
+    expect(isExternalBrowsingUrl('file:///C:/Windows/win.ini')).toBe(false)
+    expect(isExternalBrowsingUrl('not a url')).toBe(false)
   })
 })

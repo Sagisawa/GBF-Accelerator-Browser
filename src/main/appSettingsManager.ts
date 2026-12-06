@@ -12,6 +12,8 @@ import {
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeHomePage,
+  sanitizeAddressBarSearchEngine,
+  type AddressBarSearchEngine,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
@@ -71,6 +73,8 @@ interface PersistedAppSettings {
   immersiveHandleOpacity?: number
   extensionInGameToastEnabled?: boolean
   extensionDesktopNotificationEnabled?: boolean
+  addressBarVisible?: boolean
+  addressBarSearchEngine?: AddressBarSearchEngine
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
@@ -225,6 +229,11 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.extensionDesktopNotificationEnabled === 'boolean'
         ? obj.extensionDesktopNotificationEnabled
         : DEFAULT_APP_SETTINGS.extensionDesktopNotificationEnabled,
+    addressBarVisible:
+      typeof obj.addressBarVisible === 'boolean'
+        ? obj.addressBarVisible
+        : DEFAULT_APP_SETTINGS.addressBarVisible,
+    addressBarSearchEngine: sanitizeAddressBarSearchEngine(obj.addressBarSearchEngine),
   }
 }
 
@@ -326,6 +335,8 @@ export class AppSettingsManager {
       immersiveHandleOpacity: target.immersiveHandleOpacity,
       extensionInGameToastEnabled: target.extensionInGameToastEnabled,
       extensionDesktopNotificationEnabled: target.extensionDesktopNotificationEnabled,
+      addressBarVisible: target.addressBarVisible,
+      addressBarSearchEngine: target.addressBarSearchEngine,
     }))
   }
 
@@ -363,6 +374,8 @@ export class AppSettingsManager {
       immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
       extensionInGameToastEnabled: this.settings.extensionInGameToastEnabled,
       extensionDesktopNotificationEnabled: this.settings.extensionDesktopNotificationEnabled,
+      addressBarVisible: this.settings.addressBarVisible,
+      addressBarSearchEngine: this.settings.addressBarSearchEngine,
     }
   }
 
@@ -566,7 +579,10 @@ export class AppSettingsManager {
   }
 
   private setBooleanFlag(
-    key: 'extensionInGameToastEnabled' | 'extensionDesktopNotificationEnabled',
+    key:
+      | 'extensionInGameToastEnabled'
+      | 'extensionDesktopNotificationEnabled'
+      | 'addressBarVisible',
     enabled: boolean,
   ): AppSettings {
     const next = Boolean(enabled)
@@ -588,6 +604,24 @@ export class AppSettingsManager {
 
   setExtensionDesktopNotificationEnabled(enabled: boolean): AppSettings {
     return this.setBooleanFlag('extensionDesktopNotificationEnabled', enabled)
+  }
+
+  setAddressBarVisible(enabled: boolean): AppSettings {
+    return this.setBooleanFlag('addressBarVisible', enabled)
+  }
+
+  setAddressBarSearchEngine(engine: AddressBarSearchEngine): AppSettings {
+    const next = sanitizeAddressBarSearchEngine(engine)
+    if (this.settings.addressBarSearchEngine === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      addressBarSearchEngine: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
   }
 
   setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
@@ -777,6 +811,8 @@ export class AppSettingsManager {
     immersiveHandleOpacity?: number
     extensionInGameToastEnabled?: boolean
     extensionDesktopNotificationEnabled?: boolean
+    addressBarVisible?: boolean
+    addressBarSearchEngine?: AddressBarSearchEngine
     companionStartPage?: CompanionStartPageConfig
   }): AppSettings {
     const nextOnboarding =
@@ -859,6 +895,14 @@ export class AppSettingsManager {
         typeof input.extensionDesktopNotificationEnabled === 'boolean'
           ? input.extensionDesktopNotificationEnabled
           : this.settings.extensionDesktopNotificationEnabled,
+      addressBarVisible:
+        typeof input.addressBarVisible === 'boolean'
+          ? input.addressBarVisible
+          : this.settings.addressBarVisible,
+      addressBarSearchEngine:
+        input.addressBarSearchEngine !== undefined
+          ? sanitizeAddressBarSearchEngine(input.addressBarSearchEngine)
+          : this.settings.addressBarSearchEngine,
       companionStartPage:
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)

@@ -146,3 +146,34 @@ export function isWindowsF5ReloadShortcut(
   if (input.control || input.alt || input.shift || input.meta) return false
   return input.code === 'F5' || input.key?.toUpperCase() === 'F5'
 }
+
+/**
+ * Returns the platform-appropriate display label for focusing the address bar
+ * (`Command+D` / `⌘D` on macOS, `Alt+D` elsewhere).
+ */
+export function getAddressBarShortcutLabel(
+  platform: NodeJS.Platform | undefined,
+  options?: { compact?: boolean },
+): string {
+  if (platform === 'darwin') {
+    return options?.compact ? '⌘D' : 'Command+D'
+  }
+  return 'Alt+D'
+}
+
+/**
+ * Matches `Command+D` (macOS) / `Alt+D` (Windows/Linux) against an Electron
+ * `before-input-event` payload using physical `code === 'KeyD'` first.
+ */
+export function isFocusAddressBarShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return false
+  const isMac = platform === 'darwin'
+  const expectedModifiers = isMac
+    ? Boolean(input.meta) && !input.control && !input.alt
+    : Boolean(input.alt) && !input.control && !input.meta
+  if (!expectedModifiers || input.shift) return false
+  return input.code === 'KeyD' || input.key?.toLowerCase() === 'd'
+}

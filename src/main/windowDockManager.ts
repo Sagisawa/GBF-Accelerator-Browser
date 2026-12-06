@@ -55,6 +55,7 @@ export interface RegisteredDockWindowOptions {
   matchAnchorHeightWhenDocked?: boolean
   autoFlipSideWhenBlocked?: boolean
   shouldAutoShowWithAnchor?: () => boolean
+  shouldPersistPlacement?: () => boolean
 }
 
 interface ManagedDockWindow {
@@ -69,6 +70,7 @@ interface ManagedDockWindow {
   matchAnchorHeightWhenDocked: boolean
   autoFlipSideWhenBlocked: boolean
   shouldAutoShowWithAnchor?: () => boolean
+  shouldPersistPlacement?: () => boolean
   clearPendingSettle?: () => void
   cleanup: () => void
 }
@@ -754,6 +756,9 @@ export class WindowDockManager {
       if (options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
       if (!current) return
+      if (current.shouldPersistPlacement && !current.shouldPersistPlacement()) {
+        return
+      }
       const bounds = options.win.getBounds()
       const persistedBounds =
         current.lastObservedBoundsAfterSync &&
@@ -796,16 +801,19 @@ export class WindowDockManager {
         if (detected !== current.dockSide) {
           current.dockSide = detected
           current.onDockSideChanged?.(detected)
-          this.state.placements[options.windowKey] = {
-            windowKey: options.windowKey,
-            kind: options.kind,
-            dockSide: detected,
-            bounds: this.snapshotLogicalBounds(current),
-            updatedAt: Date.now(),
+          const allowPersist = !current.shouldPersistPlacement || current.shouldPersistPlacement()
+          if (allowPersist) {
+            this.state.placements[options.windowKey] = {
+              windowKey: options.windowKey,
+              kind: options.kind,
+              dockSide: detected,
+              bounds: this.snapshotLogicalBounds(current),
+              updatedAt: Date.now(),
+            }
           }
           if (detected !== 'none') {
             this.syncAllDockedWindows()
-          } else {
+          } else if (allowPersist) {
             this.scheduleSave()
           }
           this.emitChanged()
@@ -898,6 +906,7 @@ export class WindowDockManager {
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
+      shouldPersistPlacement: options.shouldPersistPlacement,
       clearPendingSettle,
       cleanup: () => {
         clearPendingSettle()
@@ -950,12 +959,14 @@ export class WindowDockManager {
 
   setWindowDockSide(windowKey: string, dockSide: WindowDockSide): DockState {
     const managed = this.managedWindows.get(windowKey)
+    let shouldPersist = true
     if (managed) {
       managed.dockSide = dockSide
       managed.lastSyncedBounds = null
       managed.lastObservedBoundsAfterSync = null
       managed.onDockSideChanged?.(dockSide)
-      if (!managed.win.isDestroyed()) {
+      shouldPersist = !managed.shouldPersistPlacement || managed.shouldPersistPlacement()
+      if (shouldPersist && !managed.win.isDestroyed()) {
         this.state.placements[windowKey] = {
           windowKey,
           kind: managed.kind,
@@ -975,7 +986,9 @@ export class WindowDockManager {
     if (dockSide !== 'none') {
       this.syncAllDockedWindows()
     }
-    this.saveStateNow()
+    if (shouldPersist) {
+      this.saveStateNow()
+    }
     this.emitChanged()
     return this.getState()
   }

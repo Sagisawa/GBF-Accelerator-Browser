@@ -1,5 +1,16 @@
+import {
+  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  sanitizeAddressBarSearchEngine,
+  type AddressBarSearchEngine,
+} from './addressBar'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
+
+export {
+  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  sanitizeAddressBarSearchEngine,
+  type AddressBarSearchEngine,
+}
 
 export type EngineMode = 'attached' | 'spawned' | 'unavailable'
 
@@ -571,6 +582,10 @@ export interface AppSettings {
   extensionInGameToastEnabled: boolean
   /** Show a bottom-right desktop popup card when an extension calls chrome.notifications.create/update. */
   extensionDesktopNotificationEnabled: boolean
+  /** Show a persistent compact address bar in the top toolbar (opt-in, default off). */
+  addressBarVisible: boolean
+  /** Search engine used for non-URL queries in the address bar. */
+  addressBarSearchEngine: AddressBarSearchEngine
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -610,6 +625,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
   extensionInGameToastEnabled: true,
   extensionDesktopNotificationEnabled: true,
+  addressBarVisible: false,
+  addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
 }
 
 export type UpdatePhase =
@@ -739,6 +756,8 @@ export type CompanionTitlebarAction =
   | 'reload'
   | 'toggleMute'
   | 'popupMenu'
+  | 'navigate'
+  | 'focusGame'
   | 'minimize'
   | 'toggleMaximize'
   | 'close'
@@ -746,6 +765,7 @@ export type CompanionTitlebarAction =
 export interface CompanionTitlebarActionPayload {
   action: CompanionTitlebarAction
   anchorX?: number
+  url?: string
 }
 
 export interface CompanionTitlebarState {
@@ -758,6 +778,10 @@ export interface CompanionTitlebarState {
   isMaximized: boolean
   isFullScreen: boolean
   hasDesktopPageBarActive: boolean
+  currentUrl: string
+  gameEntry: GameEntryId
+  addressBarVisible: boolean
+  addressBarSearchEngine: AddressBarSearchEngine
 }
 
 export interface CompanionTitlebarMaxButtonState {
@@ -770,6 +794,7 @@ export interface CompanionTitlebarApi {
   getState(): Promise<CompanionTitlebarState | null>
   onState(cb: (state: CompanionTitlebarState) => void): () => void
   onMaxButtonState(cb: (state: CompanionTitlebarMaxButtonState) => void): () => void
+  onFocusAddressBar(cb: () => void): () => void
   sendAction(payload: CompanionTitlebarActionPayload): void
 }
 
