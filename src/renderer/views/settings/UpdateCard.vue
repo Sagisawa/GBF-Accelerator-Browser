@@ -14,9 +14,15 @@ import {
 import { formatByteSize } from '@shared/releaseNotes'
 import {
   canDownloadInApp,
+  getInstallPrimaryLabelKey,
+  getUpdateProgressPercent,
+  getUpdateTone,
   getVisibleIgnoredUpdateVersion,
+  isActionableUpdatePhase,
   isDownloadCancellable,
+  isUpdateBusy,
   resolveAvailableHintKey,
+  resolveUpdateStatusMessage,
 } from '../../utils/updateUi'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -31,11 +37,13 @@ import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
-const updateBusy = computed(
-  () => store.updateState.phase === 'checking' || store.updateState.phase === 'downloading',
-)
-const updateProgressPercent = computed(() =>
-  Math.max(0, Math.min(100, Math.round(store.updateState.progress?.percent ?? 0))),
+const updateBusy = computed(() => isUpdateBusy(store.updateState))
+const updateProgressPercent = computed(() => getUpdateProgressPercent(store.updateState))
+const updateTone = computed(() => getUpdateTone(store.updateState.phase))
+const showOpenDialogBtn = computed(() => isActionableUpdatePhase(store.updateState.phase))
+const updateStatusMessage = computed(() => resolveUpdateStatusMessage(store.updateState, t))
+const installPrimaryLabel = computed(() =>
+  t(getInstallPrimaryLabelKey(store.updateState.installMode)),
 )
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const copiedUpdateUrl = ref(false)
@@ -96,12 +104,7 @@ onBeforeUnmount(() => {
       <template #actions>
         <div class="flex items-center gap-1.5">
           <UiButton
-            v-if="
-              store.updateState.phase === 'available' ||
-              store.updateState.phase === 'downloading' ||
-              store.updateState.phase === 'downloaded' ||
-              store.updateState.phase === 'error'
-            "
+            v-if="showOpenDialogBtn"
             size="xs"
             variant="ghost"
             @click="store.openUpdateDialog()"
@@ -152,66 +155,11 @@ onBeforeUnmount(() => {
 
       <UiInsetPanel
         v-if="store.updateState.phase !== 'idle'"
-        :tone="
-          store.updateState.phase === 'error'
-            ? 'rose'
-            : store.updateState.phase === 'downloaded'
-              ? 'emerald'
-              : store.updateState.phase === 'available' ||
-                  store.updateState.phase === 'downloading'
-                ? 'sky'
-                : 'neutral'
-        "
+        :tone="updateTone"
         class="flex flex-col gap-2 text-[12px]"
       >
-        <div class="font-medium leading-snug">
-          <template v-if="store.updateState.phase === 'checking'">
-            {{ t('settings.update.statusChecking') }}
-          </template>
-          <template v-else-if="store.updateState.phase === 'not-available'">
-            {{ t('settings.update.statusUpToDate') }}
-          </template>
-          <template v-else-if="store.updateState.phase === 'available'">
-            {{
-              t('settings.update.statusAvailable', {
-                version: store.updateState.availableVersion ?? '',
-              })
-            }}
-          </template>
-          <template v-else-if="store.updateState.phase === 'downloading'">
-            {{
-              store.updateState.stageNote === 'extracting'
-                ? t('settings.update.statusExtracting', {
-                    version: store.updateState.availableVersion ?? '',
-                  })
-                : t('settings.update.statusDownloading', {
-                    version: store.updateState.availableVersion ?? '',
-                    percent: updateProgressPercent,
-                  })
-            }}
-          </template>
-          <template v-else-if="store.updateState.phase === 'downloaded'">
-            {{
-              store.updateState.installMode === 'portable'
-                ? t('settings.update.statusDownloadedPortable', {
-                    version: store.updateState.availableVersion ?? '',
-                  })
-                : store.updateState.installMode === 'download-only'
-                  ? t('settings.update.statusDownloadedPackage', {
-                      version: store.updateState.availableVersion ?? '',
-                    })
-                  : t('settings.update.statusDownloaded', {
-                      version: store.updateState.availableVersion ?? '',
-                    })
-            }}
-          </template>
-          <template v-else-if="store.updateState.phase === 'error'">
-            {{
-              t('settings.update.statusError', {
-                error: store.updateState.error || t('common.unknownError'),
-              })
-            }}
-          </template>
+        <div class="font-medium leading-snug break-words">
+          {{ updateStatusMessage }}
         </div>
 
         <div
@@ -369,11 +317,7 @@ onBeforeUnmount(() => {
             </UiButton>
             <UiButton size="xs" variant="primary" @click="store.installUpdate()">
               <template #icon><RotateCcw class="w-3 h-3" /></template>
-              {{
-                store.updateState.installMode === 'portable'
-                  ? t('settings.update.restartAndUpdateBtn')
-                  : t('settings.update.installNowBtn')
-              }}
+              {{ installPrimaryLabel }}
             </UiButton>
           </template>
         </div>

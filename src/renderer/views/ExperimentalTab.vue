@@ -2,16 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Database,
-  Download,
-  ExternalLink,
   FlaskConical,
   Github,
   LayoutGrid,
   MousePointerClick,
-  PackageOpen,
   Palette,
   RefreshCw,
-  RotateCcw,
   Sparkles,
 } from 'lucide-vue-next'
 import {
@@ -25,7 +21,7 @@ import {
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
-import { canDownloadInApp } from '../utils/updateUi'
+import { isUpdateBusy } from '../utils/updateUi'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -37,6 +33,7 @@ import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 import DataBackupCard from './settings/DataBackupCard.vue'
 import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
+import HeroUpdateBanner from './settings/HeroUpdateBanner.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
@@ -65,27 +62,13 @@ const hasActiveExperimentalFeatures = computed(
     store.layout.skipRaidAnimCss,
 )
 
-const updateBusy = computed(
-  () => store.updateState.phase === 'checking' || store.updateState.phase === 'downloading',
-)
-const updateProgressPercent = computed(() =>
-  Math.max(0, Math.min(100, Math.round(store.updateState.progress?.percent ?? 0))),
-)
-const canDownloadUpdateInApp = computed(() => canDownloadInApp(store.updateState))
+const updateBusy = computed(() => isUpdateBusy(store.updateState))
 const updateSubTabDot = computed<'green' | 'blue' | undefined>(() => {
   const phase = store.updateState.phase
   if (phase === 'downloaded') return 'green'
   if (phase === 'available' || phase === 'downloading') return 'blue'
   return undefined
 })
-const showHeroUpdateBanner = computed(
-  () =>
-    activeSubTab.value !== 'maintenance' &&
-    (store.updateState.phase === 'available' ||
-      store.updateState.phase === 'downloading' ||
-      store.updateState.phase === 'downloaded' ||
-      store.updateState.phase === 'error'),
-)
 
 const subTabOptions = computed<
   ReadonlyArray<{
@@ -408,126 +391,7 @@ watch(
         </div>
       </div>
 
-      <UiInsetPanel
-        v-if="showHeroUpdateBanner"
-        data-testid="hero-update-banner"
-        :tone="
-          store.updateState.phase === 'error'
-            ? 'rose'
-            : store.updateState.phase === 'downloaded'
-              ? 'emerald'
-              : 'sky'
-        "
-        class="shrink-0 flex flex-col gap-2 text-[12px] animate-fade-soft"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="font-medium leading-snug min-w-0 flex-1">
-            <template v-if="store.updateState.phase === 'available'">
-              {{
-                t('settings.update.statusAvailable', {
-                  version: store.updateState.availableVersion ?? '',
-                })
-              }}
-            </template>
-            <template v-else-if="store.updateState.phase === 'downloading'">
-              {{
-                store.updateState.stageNote === 'extracting'
-                  ? t('settings.update.statusExtracting', {
-                      version: store.updateState.availableVersion ?? '',
-                    })
-                  : t('settings.update.statusDownloading', {
-                      version: store.updateState.availableVersion ?? '',
-                      percent: updateProgressPercent,
-                    })
-              }}
-            </template>
-            <template v-else-if="store.updateState.phase === 'downloaded'">
-              {{
-                store.updateState.installMode === 'portable'
-                  ? t('settings.update.statusDownloadedPortable', {
-                      version: store.updateState.availableVersion ?? '',
-                    })
-                  : store.updateState.installMode === 'download-only'
-                    ? t('settings.update.statusDownloadedPackage', {
-                        version: store.updateState.availableVersion ?? '',
-                      })
-                    : t('settings.update.statusDownloaded', {
-                        version: store.updateState.availableVersion ?? '',
-                      })
-              }}
-            </template>
-            <template v-else-if="store.updateState.phase === 'error'">
-              {{
-                t('settings.update.statusError', {
-                  error: store.updateState.error || t('common.unknownError'),
-                })
-              }}
-            </template>
-          </div>
-
-          <div class="flex items-center gap-1.5 shrink-0">
-            <UiButton size="xs" variant="ghost" @click="store.openUpdateDialog()">
-              <template #icon><ExternalLink class="w-3 h-3" /></template>
-              {{ t('settings.update.openDialogBtn') }}
-            </UiButton>
-            <template v-if="store.updateState.phase === 'available'">
-              <UiButton
-                v-if="canDownloadUpdateInApp"
-                size="xs"
-                variant="primary"
-                @click="store.downloadUpdate()"
-              >
-                <template #icon><Download class="w-3 h-3" /></template>
-                {{ t('settings.update.downloadBtn') }}
-              </UiButton>
-              <UiButton
-                v-else
-                size="xs"
-                variant="primary"
-                @click="store.openUpdateDownloadPage()"
-              >
-                <template #icon><ExternalLink class="w-3 h-3" /></template>
-                {{ t('settings.update.openDownloadPageBtn') }}
-              </UiButton>
-            </template>
-            <template v-else-if="store.updateState.phase === 'downloaded'">
-              <UiButton
-                v-if="store.updateState.installMode === 'download-only'"
-                size="xs"
-                variant="primary"
-                @click="store.openDownloadedUpdate()"
-              >
-                <template #icon><PackageOpen class="w-3 h-3" /></template>
-                {{ t('settings.update.openPackageBtn') }}
-              </UiButton>
-              <UiButton
-                v-else
-                size="xs"
-                variant="primary"
-                @click="store.installUpdate()"
-              >
-                <template #icon><RotateCcw class="w-3 h-3" /></template>
-                {{
-                  store.updateState.installMode === 'portable'
-                    ? t('settings.update.restartAndUpdateBtn')
-                    : t('settings.update.installNowBtn')
-                }}
-              </UiButton>
-            </template>
-          </div>
-        </div>
-
-        <div
-          v-if="store.updateState.phase === 'downloading'"
-          class="w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden"
-        >
-          <div
-            class="h-full bg-sky-500 transition-[width] duration-200"
-            :class="store.updateState.stageNote === 'extracting' ? 'animate-pulse' : ''"
-            :style="{ width: `${updateProgressPercent}%` }"
-          />
-        </div>
-      </UiInsetPanel>
+      <HeroUpdateBanner v-if="activeSubTab !== 'maintenance'" />
 
       <!-- Settings Section Tab Bar (matches workspace top nav-glass bar) -->
       <nav

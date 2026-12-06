@@ -40,6 +40,80 @@ export function resolveAvailableHintKey(state: UpdateStatusState): string {
   return state.isPackaged ? 'settings.update.promptDetailPortable' : 'settings.update.devModeHint'
 }
 
+export type UpdateStatusTranslator = (
+  key: string,
+  params?: Record<string, string | number>,
+) => string
+
+export function isUpdateBusy(state: UpdateStatusState): boolean {
+  return state.phase === 'checking' || state.phase === 'downloading'
+}
+
+export function isActionableUpdatePhase(phase: UpdateStatusState['phase']): boolean {
+  return (
+    phase === 'available' ||
+    phase === 'downloading' ||
+    phase === 'downloaded' ||
+    phase === 'error'
+  )
+}
+
+export function getUpdateProgressPercent(state: UpdateStatusState): number {
+  return Math.max(0, Math.min(100, Math.round(state.progress?.percent ?? 0)))
+}
+
+export function getUpdateTone(
+  phase: UpdateStatusState['phase'],
+): 'neutral' | 'sky' | 'rose' | 'emerald' {
+  if (phase === 'error') return 'rose'
+  if (phase === 'downloaded') return 'emerald'
+  if (phase === 'available' || phase === 'downloading') return 'sky'
+  return 'neutral'
+}
+
+export function getInstallPrimaryLabelKey(installMode: UpdateStatusState['installMode']): string {
+  return installMode === 'portable'
+    ? 'settings.update.restartAndUpdateBtn'
+    : 'settings.update.installNowBtn'
+}
+
+export function resolveUpdateStatusMessage(
+  state: UpdateStatusState,
+  t: UpdateStatusTranslator,
+): string {
+  const version = state.availableVersion ?? ''
+  switch (state.phase) {
+    case 'checking':
+      return t('settings.update.statusChecking')
+    case 'not-available':
+      return t('settings.update.statusUpToDate')
+    case 'available':
+      return t('settings.update.statusAvailable', { version })
+    case 'downloading':
+      if (state.stageNote === 'extracting') {
+        return t('settings.update.statusExtracting', { version })
+      }
+      return t('settings.update.statusDownloading', {
+        version,
+        percent: getUpdateProgressPercent(state),
+      })
+    case 'downloaded':
+      if (state.installMode === 'portable') {
+        return t('settings.update.statusDownloadedPortable', { version })
+      }
+      if (state.installMode === 'download-only') {
+        return t('settings.update.statusDownloadedPackage', { version })
+      }
+      return t('settings.update.statusDownloaded', { version })
+    case 'error':
+      return t('settings.update.statusError', {
+        error: state.error || t('common.unknownError'),
+      })
+    default:
+      return ''
+  }
+}
+
 /**
  * Returns the skipped version only when it is strictly newer than currentVersion.
  */

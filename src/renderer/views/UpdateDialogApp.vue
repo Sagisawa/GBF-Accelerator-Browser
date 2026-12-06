@@ -31,6 +31,7 @@ import {
 import {
   canDownloadInApp,
   formatAssetKindBadge,
+  getUpdateProgressPercent,
   isDownloadCancellable,
   resolveAvailableHintKey,
 } from '../utils/updateUi'
@@ -105,9 +106,7 @@ const formattedDate = computed(() =>
 const isMac = computed(() => state.value.platform === 'darwin')
 const hasDirectAssets = computed(() => state.value.availableAssets.length > 0)
 
-const progressPercent = computed(() =>
-  Math.max(0, Math.min(100, Math.round(state.value.progress?.percent ?? 0))),
-)
+const progressPercent = computed(() => getUpdateProgressPercent(state.value))
 const transferredLabel = computed(() =>
   formatByteSize(state.value.progress?.transferred ?? 0),
 )
