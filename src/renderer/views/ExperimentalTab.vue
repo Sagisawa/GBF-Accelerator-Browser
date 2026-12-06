@@ -7,7 +7,6 @@ import {
   LayoutGrid,
   MousePointerClick,
   Palette,
-  RefreshCw,
   Sparkles,
 } from 'lucide-vue-next'
 import {
@@ -21,7 +20,6 @@ import {
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
-import { isUpdateBusy } from '../utils/updateUi'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -62,7 +60,6 @@ const hasActiveExperimentalFeatures = computed(
     store.layout.skipRaidAnimCss,
 )
 
-const updateBusy = computed(() => isUpdateBusy(store.updateState))
 const updateSubTabDot = computed<'green' | 'blue' | undefined>(() => {
   const phase = store.updateState.phase
   if (phase === 'downloaded') return 'green'
@@ -361,28 +358,6 @@ watch(
             >
               <Github class="w-3 h-3 shrink-0" />
               <span>{{ t('settings.about.openRepo') }}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="hero-check-update"
-              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border border-hairline bg-surface-active text-label-secondary hover:text-label-primary hover:bg-slate-500/12 active:scale-95 transition-all cursor-pointer shrink-0 select-none disabled:opacity-50 disabled:pointer-events-none"
-              :disabled="updateBusy"
-              :title="t('settings.update.checkBtn')"
-              @click="store.checkForUpdates()"
-            >
-              <RefreshCw
-                class="w-3 h-3 text-sys-blue shrink-0"
-                :class="store.updateState.phase === 'checking' ? 'animate-spin' : ''"
-              />
-              <span>
-                {{
-                  store.updateState.phase === 'checking'
-                    ? t('settings.update.checkingBtn')
-                    : store.updateState.phase === 'not-available'
-                      ? t('settings.update.badgeUpToDate')
-                      : t('settings.update.checkBtn')
-                }}
-              </span>
             </button>
           </div>
           <p class="text-[12px] text-label-tertiary mt-0.5 truncate" :title="t('settings.about.tagline')">

@@ -35,12 +35,11 @@ describe('ExperimentalTab.vue', () => {
     setActivePinia(createPinia())
   })
 
-  it('keeps Brand Hero with compact check-update button on first screen and moves full UpdateCard to maintenance', async () => {
+  it('keeps Brand Hero on first screen and moves UpdateCard to maintenance', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.appMeta = { ...store.appMeta, shortName: 'GBF Accel Browser', version: '1.2.3', platform: 'darwin' }
-    const checkSpy = vi.spyOn(store, 'checkForUpdates').mockResolvedValue(store.updateState)
 
     const wrapper = mount(ExperimentalTab, {
       global: {
@@ -57,11 +56,11 @@ describe('ExperimentalTab.vue', () => {
       },
     })
 
-    // Default: Brand Hero + compact check-update button at top; full UpdateCard is inside maintenance
+    // Default: Brand Hero at top; full UpdateCard is inside maintenance
     expect(wrapper.get('[data-testid="settings-subtabs"]').classes()).toContain('shrink-0')
     expect(wrapper.text()).toContain('GBF Accel Browser')
     expect(wrapper.text()).toContain('v1.2.3')
-    expect(wrapper.find('[data-testid="hero-check-update"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="hero-check-update"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="hero-update-banner"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(false)
     expect(wrapper.text()).toContain(translate('zh', 'settings.appearance.title'))
@@ -71,10 +70,6 @@ describe('ExperimentalTab.vue', () => {
     expect(wrapper.find('[data-testid="stub-data-backup"]').exists()).toBe(false)
     // TrackpadSwipeCard is no longer rendered inside ExperimentalTab (moved to SettingsTab)
     expect(wrapper.text()).not.toContain(translate('zh', 'settings.trackpadSwipe.title'))
-
-    // Clicking hero check-update triggers checkForUpdates
-    await wrapper.get('[data-testid="hero-check-update"]').trigger('click')
-    expect(checkSpy).toHaveBeenCalledTimes(1)
 
     // When an update becomes available, compact hero banner appears on non-maintenance tabs
     store.updateState = {
