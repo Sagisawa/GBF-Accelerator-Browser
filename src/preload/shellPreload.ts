@@ -91,6 +91,7 @@ export interface GbfShellApi {
   setRightWidth(width: number, options?: { dragging?: boolean }): Promise<LayoutState>
   setActiveTab(tab: ActiveRightTab): Promise<LayoutState>
   toggleRightCollapse(): Promise<LayoutState>
+  minimizeToolPanel(): void
   closeToolPanel(): Promise<LayoutState>
   toggleMobageBar(): Promise<LayoutState>
   toggleGbfSubmenu(): Promise<LayoutState>
@@ -304,6 +305,7 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, width, options),
   setActiveTab: (tab) => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, tab),
   toggleRightCollapse: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE),
+  minimizeToolPanel: () => ipcRenderer.send(IPC_CHANNELS.TOOL_PANEL_MINIMIZE),
   closeToolPanel: () => ipcRenderer.invoke(IPC_CHANNELS.TOOL_PANEL_CLOSE),
   toggleMobageBar: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR),
   toggleGbfSubmenu: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU),

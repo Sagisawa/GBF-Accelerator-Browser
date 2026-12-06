@@ -15,6 +15,7 @@ const PRELOAD_ENTRY_NAMES = [
   'tabOverflowMenuPreload',
   'updateDialogPreload',
   'immersiveHandleOverlayPreload',
+  'companionTitlebarPreload',
 ] as const
 
 const EXPECTED_PRELOAD_FILES = new Set(PRELOAD_ENTRY_NAMES.map((name) => `${name}.js`))
@@ -107,6 +108,7 @@ export default defineConfig({
           tabOverflowMenu: resolve(__dirname, 'src/renderer/tabOverflowMenu.html'),
           updateDialog: resolve(__dirname, 'src/renderer/updateDialog.html'),
           immersiveHandleOverlay: resolve(__dirname, 'src/renderer/immersiveHandleOverlay.html'),
+          companionTitlebar: resolve(__dirname, 'src/renderer/companionTitlebar.html'),
         },
       },
     },

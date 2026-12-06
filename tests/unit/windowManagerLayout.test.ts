@@ -113,8 +113,13 @@ const {
     bounds = { x: 0, y: 0, width: 0, height: 0 }
     visible = true
     backgroundColor = ''
-    addChildView(): void {}
-    removeChildView(): void {}
+    children: MockView[] = []
+    addChildView(child: MockView): void {
+      this.children.push(child)
+    }
+    removeChildView(child: MockView): void {
+      this.children = this.children.filter((c) => c !== child)
+    }
     setBackgroundColor(color: string): void {
       this.backgroundColor = color
     }
@@ -3814,6 +3819,83 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
       }) as unknown as Electron.Display)
       wm.dispose()
+    }
+  })
+})
+
+describe('CompanionWindowManager self-drawn titlebar chrome', () => {
+  it('uses hidden titleBarStyle, offsets gameClipView by 34px, and dispatches titlebar actions cleanly', async () => {
+    const dir = makeTempDir('companion-titlebar-chrome-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const { COMPANION_TITLE_BAR_HEIGHT } = await import('../../src/main/companionWindow')
+
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: '#ec4899',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'dark',
+    })
+
+    try {
+      companionMgr.open()
+      const winRecord = createdCompanionWindows.at(-1)!
+      const gameView = createdWebContentsViews.at(-1)!
+      const clipView = winRecord.win.contentView.children[0]!
+
+      expect(winRecord.win.ctorOpts.title).toBe('GBF 伴随窗 · 主账号')
+      expect(winRecord.win.ctorOpts.titleBarStyle).toBe('hidden')
+      expect('titleBarOverlay' in winRecord.win.ctorOpts).toBe(false)
+      expect(clipView.bounds.y).toBe(COMPANION_TITLE_BAR_HEIGHT)
+
+      const titlebarWc = winRecord.win.webContents as unknown as Electron.WebContents
+      const gameWc = gameView.webContents as unknown as Electron.WebContents
+      expect(companionMgr.ownsWebContents(titlebarWc)).toBe(true)
+      expect(companionMgr.isAliveGameWebContents(titlebarWc)).toBe(false)
+      expect(companionMgr.isAliveGameWebContents(gameWc)).toBe(true)
+
+      const initialState = companionMgr.getTitlebarStateBySender(titlebarWc)
+      expect(initialState).toMatchObject({
+        theme: 'dark',
+        language: 'zh',
+        title: '伴随窗 · 主账号',
+        profileColor: '#ec4899',
+        isMuted: false,
+        isMaximized: false,
+      })
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'reload' })
+      expect(gameView.webContents.reloadCalls).toBe(1)
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'toggleMute' })
+      expect(companionMgr.getTitlebarStateBySender(titlebarWc)?.isMuted).toBe(true)
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'toggleMaximize' })
+      expect(winRecord.win.maximizeCalls).toBe(1)
+      expect(companionMgr.getTitlebarStateBySender(titlebarWc)?.isMaximized).toBe(true)
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'toggleMaximize' })
+      expect(winRecord.win.unmaximizeCalls).toBe(1)
+      expect(companionMgr.getTitlebarStateBySender(titlebarWc)?.isMaximized).toBe(false)
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'minimize' })
+      expect(winRecord.win.minimizeCalls).toBe(1)
+
+      companionMgr.handleTitlebarAction(titlebarWc, { action: 'close' })
+      expect(winRecord.win.closeCalls).toBe(1)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
     }
   })
 })

@@ -728,6 +728,45 @@ export interface OpenCompanionInput {
   dockSide?: WindowDockSide
 }
 
+export type CompanionTitlebarAction =
+  | 'back'
+  | 'reload'
+  | 'toggleMute'
+  | 'popupMenu'
+  | 'minimize'
+  | 'toggleMaximize'
+  | 'close'
+
+export interface CompanionTitlebarActionPayload {
+  action: CompanionTitlebarAction
+  anchorX?: number
+}
+
+export interface CompanionTitlebarState {
+  platform: NodeJS.Platform
+  theme: AppTheme
+  language: AppLanguage
+  title: string
+  profileColor: string
+  isMuted: boolean
+  isMaximized: boolean
+  isFullScreen: boolean
+  hasDesktopPageBarActive: boolean
+}
+
+export interface CompanionTitlebarMaxButtonState {
+  hovered: boolean
+  active: boolean
+}
+
+export interface CompanionTitlebarApi {
+  platform: NodeJS.Platform
+  getState(): Promise<CompanionTitlebarState | null>
+  onState(cb: (state: CompanionTitlebarState) => void): () => void
+  onMaxButtonState(cb: (state: CompanionTitlebarMaxButtonState) => void): () => void
+  sendAction(payload: CompanionTitlebarActionPayload): void
+}
+
 export type DownloadItemState = 'progressing' | 'completed' | 'cancelled' | 'interrupted'
 
 export interface DownloadItemInfo {

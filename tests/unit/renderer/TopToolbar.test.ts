@@ -634,4 +634,60 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders Minimize and Close caption buttons on detached ToolPanelApp on win32 and invokes IPCs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+
+    const minimizeToolPanel = vi.fn()
+    const closeToolPanel = vi.fn(async () => store.layout)
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { minimizeToolPanel, closeToolPanel },
+    })
+
+    try {
+      const wrapper = mount(ToolPanelApp, {
+        global: {
+          plugins: [pinia],
+          stubs: { ToolPanelWorkspace: true },
+        },
+      })
+
+      const controls = wrapper.find('[data-testid="window-controls"]')
+      expect(controls.exists()).toBe(true)
+
+      const minBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowMinimize')}"]`)
+      const maxBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowMaximize')}"]`)
+      const closeBtn = controls.find(`button[title="${translate('zh', 'toolbar.windowClose')}"]`)
+      expect(minBtn.exists()).toBe(true)
+      expect(maxBtn.exists()).toBe(false)
+      expect(closeBtn.exists()).toBe(true)
+
+      await minBtn.trigger('click')
+      await closeBtn.trigger('click')
+      expect(minimizeToolPanel).toHaveBeenCalledTimes(1)
+      expect(closeToolPanel).toHaveBeenCalledTimes(1)
+
+      store.appMeta.platform = 'darwin'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

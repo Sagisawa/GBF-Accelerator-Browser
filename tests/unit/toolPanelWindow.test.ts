@@ -572,4 +572,38 @@ describe('ToolPanelWindow', () => {
     healedPanel.dispose()
     reloadedDock.dispose()
   })
+
+  it('uses hidden titleBarStyle without Windows titleBarOverlay on detached tool panel', () => {
+    const dir = makeTempDir('toolpanel-titlebar-hidden-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    expect(win.setTitleBarOverlay).not.toHaveBeenCalled()
+    panel.setTheme('dark')
+    expect(win.setTitleBarOverlay).not.toHaveBeenCalled()
+
+    panel.dispose()
+    dockManager.dispose()
+  })
 })

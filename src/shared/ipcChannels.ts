@@ -50,12 +50,17 @@ export const IPC_CHANNELS = {
   WINDOW_DRAG_START: 'window:dragStart',
   WINDOW_DRAG_MOVE: 'window:dragMove',
   WINDOW_DRAG_END: 'window:dragEnd',
+  TOOL_PANEL_MINIMIZE: 'toolPanel:minimize',
   TOOL_PANEL_CLOSE: 'toolPanel:close',
   GAME_METRICS_CHANGED: 'game:metricsChanged',
 
   // Companion Window
   COMPANION_OPEN_URL: 'companion:openUrl',
   COMPANION_CLOSE_ALL: 'companion:closeAll',
+  COMPANION_TITLEBAR_GET_STATE: 'companionTitlebar:getState',
+  COMPANION_TITLEBAR_STATE: 'companionTitlebar:state',
+  COMPANION_TITLEBAR_MAX_BUTTON_STATE: 'companionTitlebar:maxButtonState',
+  COMPANION_TITLEBAR_ACTION: 'companionTitlebar:action',
 
   // App Settings, Onboarding & Global Boss Key
   APP_GET_META: 'app:getMeta',

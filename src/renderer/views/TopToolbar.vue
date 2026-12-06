@@ -20,6 +20,7 @@ import { useShellStore } from '../stores/shellStore'
 import DownloadPill from '../components/ui/DownloadPill.vue'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
+import WindowCaptionButtons from '../components/ui/WindowCaptionButtons.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -443,64 +444,18 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     />
 
     <!-- Custom Windows / Linux caption buttons so immersive mode hides them together with TopToolbar -->
-    <div
+    <WindowCaptionButtons
       v-if="!isMac"
-      class="titlebar-no-drag flex items-center h-full shrink-0"
-      data-testid="window-controls"
-    >
-      <button
-        type="button"
-        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none transition-all duration-150 cursor-pointer"
-        :title="t('toolbar.windowMinimize')"
-        :aria-label="t('toolbar.windowMinimize')"
-        @click="minimizeWindow"
-      >
-        <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
-        </svg>
-      </button>
-
-      <button
-        type="button"
-        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none transition-all duration-150 cursor-pointer"
-        :class="
-          nativeMaxBtnActive
-            ? 'text-label-primary bg-black/[0.11] dark:bg-white/[0.15]'
-            : nativeMaxBtnHovered
-              ? 'text-label-primary bg-black/[0.06] dark:bg-white/[0.10] shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.28)]'
-              : 'text-label-secondary'
-        "
-        :title="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
-        :aria-label="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
-        @click="toggleMaximizeWindow"
-      >
-        <svg
-          v-if="store.layout.isMaximized"
-          class="w-3 h-3"
-          viewBox="0 0 12 12"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path d="M3.5 3V2.25A.75.75 0 0 1 4.25 1.5H9.75A.75.75 0 0 1 10.5 2.25V7.75A.75.75 0 0 1 9.75 8.5H9" stroke="currentColor" stroke-width="1.1" />
-          <rect x="1.5" y="3.5" width="7" height="7" rx="1.25" stroke="currentColor" stroke-width="1.1" />
-        </svg>
-        <svg v-else class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" />
-        </svg>
-      </button>
-
-      <button
-        type="button"
-        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center text-label-secondary hover:bg-[#e81123] hover:text-white hover:shadow-[0_1px_3px_rgba(232,17,35,0.32)] active:bg-[#c50f1f] active:text-white active:shadow-none transition-all duration-150 cursor-pointer"
-        :title="t('toolbar.windowClose')"
-        :aria-label="t('toolbar.windowClose')"
-        @click="closeWindow"
-      >
-        <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
-          <line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
-        </svg>
-      </button>
-    </div>
+      :is-maximized="store.layout.isMaximized"
+      :native-max-hovered="nativeMaxBtnHovered"
+      :native-max-active="nativeMaxBtnActive"
+      :minimize-title="t('toolbar.windowMinimize')"
+      :maximize-title="t('toolbar.windowMaximize')"
+      :restore-title="t('toolbar.windowRestore')"
+      :close-title="t('toolbar.windowClose')"
+      @minimize="minimizeWindow"
+      @toggle-maximize="toggleMaximizeWindow"
+      @close="closeWindow"
+    />
   </header>
 </template>

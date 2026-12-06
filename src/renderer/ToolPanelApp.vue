@@ -6,6 +6,7 @@ import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
 import { handleShellF5ReloadKeyDown } from './utils/shellKeyboard'
 import DownloadPill from './components/ui/DownloadPill.vue'
+import WindowCaptionButtons from './components/ui/WindowCaptionButtons.vue'
 import ToolPanelWorkspace from './views/ToolPanelWorkspace.vue'
 
 const store = useShellStore()
@@ -106,6 +107,14 @@ function openProfileMenu(event: MouseEvent): void {
   void window.gbfShell.popupToolbarProfileMenu(anchorX)
 }
 
+function minimizeToolPanel(): void {
+  window.gbfShell?.minimizeToolPanel?.()
+}
+
+function closeToolPanel(): void {
+  void window.gbfShell?.closeToolPanel?.()
+}
+
 const displayProfileName = computed(() => {
   const raw = store.layout.profileName
   if (!raw || (store.layout.profileId === 'default' && raw === DEFAULT_PROFILE_NAME)) {
@@ -167,24 +176,41 @@ onBeforeUnmount(() => {
     <!-- 34px Draggable Panel Titlebar (height aligned 1:1 with main TopToolbar & TOOL_PANEL_TOP_BAR_HEIGHT) -->
     <div
       v-if="!isInlineHost"
-      class="shrink-0 h-[34px] titlebar-drag flex items-center justify-between gap-2 select-none"
-      :class="isMac ? 'pl-[76px] pr-3' : 'pl-3 pr-[138px]'"
+      class="shrink-0 h-[34px] top-chrome-bar titlebar-drag flex items-center justify-between gap-1 select-none"
+      :class="isMac ? 'pl-[76px] pr-3' : 'pl-2.5 pr-0'"
     >
-      <button
-        type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[140px] shrink"
-        :title="t('toolbar.profileTitle', { name: displayProfileName })"
-        @click="openProfileMenu"
-      >
-        <span
-          class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
-          :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
-        />
-        <span class="truncate font-medium">{{ displayProfileName }}</span>
-        <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
-      </button>
+      <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-2 overflow-hidden">
+        <button
+          type="button"
+          class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[140px] shrink"
+          :title="t('toolbar.profileTitle', { name: displayProfileName })"
+          @click="openProfileMenu"
+        >
+          <span
+            class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
+            :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
+          />
+          <span class="truncate font-medium">{{ displayProfileName }}</span>
+          <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
+        </button>
 
-      <DownloadPill mode="panel" />
+        <DownloadPill mode="panel" />
+      </div>
+
+      <div
+        v-if="!isMac && store.downloads.length > 0"
+        class="w-px h-3.5 shrink-0 bg-black/[0.10] dark:bg-white/[0.14]"
+        aria-hidden="true"
+      />
+
+      <WindowCaptionButtons
+        v-if="!isMac"
+        :show-maximize="false"
+        :minimize-title="t('toolbar.windowMinimize')"
+        :close-title="t('toolbar.windowClose')"
+        @minimize="minimizeToolPanel"
+        @close="closeToolPanel"
+      />
     </div>
 
     <ToolPanelWorkspace class="flex-1 min-h-0" :inline-host="isInlineHost" />

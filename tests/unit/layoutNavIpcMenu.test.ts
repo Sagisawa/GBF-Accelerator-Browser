@@ -45,6 +45,10 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let minimizeMainWindow: ReturnType<typeof vi.fn>
   let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
   let closeMainWindow: ReturnType<typeof vi.fn>
+  let toolPanelMinimize: ReturnType<typeof vi.fn>
+  let companionGetTitlebarState: ReturnType<typeof vi.fn>
+  let companionHandleTitlebarAction: ReturnType<typeof vi.fn>
+  const detachedPanelWin = { id: 43, isDestroyed: () => false, minimize: () => toolPanelMinimize() }
   let openImmersiveSettings: ReturnType<typeof vi.fn>
   let openCompanionSettings: ReturnType<typeof vi.fn>
   let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
@@ -68,6 +72,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     minimizeMainWindow = vi.fn()
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
+    toolPanelMinimize = vi.fn()
+    companionGetTitlebarState = vi.fn(() => ({ title: 'GBF 伴随窗 · 主账号' }))
+    companionHandleTitlebarAction = vi.fn()
     openImmersiveSettings = vi.fn()
     openCompanionSettings = vi.fn()
     setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
@@ -86,6 +93,12 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         open: companionOpen,
         closeAll: companionCloseAll,
         listOpenWindows: () => openCompanionWindowsList,
+        getTitlebarStateBySender: companionGetTitlebarState,
+        handleTitlebarAction: companionHandleTitlebarAction,
+      },
+      toolPanelWindow: {
+        getWebContents: () => toolPanelSender,
+        getWindow: () => detachedPanelWin,
       },
       downloadManager: {
         getDownloads: () => currentDownloads,
@@ -485,5 +498,28 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       item.label?.includes('#quest/a&&b'),
     )
     expect(escapedCustomItem).toBeDefined()
+  })
+
+  it('scopes TOOL_PANEL_MINIMIZE to toolPanelWindow WebContents and routes companion titlebar IPCs', () => {
+    const onToolPanelMin = ipcOnListeners.get(IPC_CHANNELS.TOOL_PANEL_MINIMIZE)
+    const getCompanionState = ipcHandlers.get(IPC_CHANNELS.COMPANION_TITLEBAR_GET_STATE)
+    const onCompanionAction = ipcOnListeners.get(IPC_CHANNELS.COMPANION_TITLEBAR_ACTION)
+    expect(onToolPanelMin).toBeTypeOf('function')
+    expect(getCompanionState).toBeTypeOf('function')
+    expect(onCompanionAction).toBeTypeOf('function')
+
+    onToolPanelMin!({ sender: mainShellSender })
+    expect(toolPanelMinimize).not.toHaveBeenCalled()
+
+    onToolPanelMin!({ sender: toolPanelSender })
+    expect(toolPanelMinimize).toHaveBeenCalledTimes(1)
+
+    const companionSender = { id: 301 }
+    const state = getCompanionState!({ sender: companionSender })
+    expect(companionGetTitlebarState).toHaveBeenCalledWith(companionSender)
+    expect(state).toEqual({ title: 'GBF 伴随窗 · 主账号' })
+
+    onCompanionAction!({ sender: companionSender }, { action: 'reload' })
+    expect(companionHandleTitlebarAction).toHaveBeenCalledWith(companionSender, { action: 'reload' })
   })
 })

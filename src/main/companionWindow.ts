@@ -23,12 +23,15 @@ import {
   type AppLanguage,
   type AppTheme,
   type CompanionStartPageConfig,
+  type CompanionTitlebarActionPayload,
+  type CompanionTitlebarState,
   type GameEntryId,
   type GamePageMetrics,
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { isWindowsF5ReloadShortcut } from '@shared/platform'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
@@ -54,6 +57,7 @@ import {
   MobileTouchEmulationController,
 } from './mobileTouchEmulation'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
+import { WinSnapMaximizeController, type WinMaxButtonState } from './winSnapHelper'
 import {
   canNavigateHistoryBack,
   canNavigateHistoryForward,
@@ -62,6 +66,7 @@ import {
 } from './window/historyNavigation'
 import type { WindowDockManager } from './windowDockManager'
 
+export const COMPANION_TITLE_BAR_HEIGHT = 34
 const DEFAULT_COMPANION_HASH = '#quest/assist'
 const DEFAULT_COMPANION_WIDTH = 360
 const DEFAULT_COMPANION_HEIGHT = 780
@@ -127,6 +132,7 @@ interface CompanionWindowEntry {
   bookmarkOverlay: BookmarkOverlay
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
+  winSnapCtrl: WinSnapMaximizeController
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
   mobileTouchEmulationCtrl: MobileTouchEmulationController
@@ -220,6 +226,7 @@ export class CompanionWindowManager {
   private readonly onOpenTarouWindowPanel?: () => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
+  private readonly winWcToKey = new Map<number, string>()
 
   constructor(options: CompanionWindowManagerOptions) {
     this.profile = options.profile
@@ -262,6 +269,10 @@ export class CompanionWindowManager {
     return this.t('menus.companionWindow.title', { name: profileLabel })
   }
 
+  private buildTitlebarTitle(): string {
+    return this.buildWindowTitle().replace(/^GBF\s+/i, '')
+  }
+
   setProfile(profile: ProfileInfo): void {
     this.profile = profile
     this.syncLanguage()
@@ -276,6 +287,7 @@ export class CompanionWindowManager {
       if (wc.isDestroyed()) continue
       void entry.mobileScrollbarCssCtrl.setEnabled(mobileViewportMode, wc)
       this.applyWindowMenu(entry)
+      this.pushEntryTitlebarState(entry)
       const prevUa = typeof wc.getUserAgent === 'function' ? wc.getUserAgent() : ''
       if (prevUa === ua) continue
       wc.setUserAgent(ua)
@@ -362,6 +374,7 @@ export class CompanionWindowManager {
       if (!entry.win.isDestroyed()) {
         entry.win.setTitle(title)
         this.applyWindowMenu(entry)
+        this.pushEntryTitlebarState(entry)
       }
     }
   }
@@ -377,6 +390,7 @@ export class CompanionWindowManager {
           entry.win.setBackgroundColor(bg)
         }
         applyWindowIconForTheme(entry.win, normalized)
+        this.pushEntryTitlebarState(entry)
       }
       if (
         !entry.gameView.webContents.isDestroyed() &&
@@ -437,8 +451,10 @@ export class CompanionWindowManager {
       autoHideMenuBar: true,
       backgroundColor: bg,
       title: this.buildWindowTitle(),
+      titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 10, y: 8 } } : {}),
       webPreferences: {
-        partition: this.partition,
+        preload: path.join(this.preloadDir, 'companionTitlebarPreload.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -517,6 +533,7 @@ export class CompanionWindowManager {
       bookmarkOverlay,
       floatingBallOverlay,
       gestureOverlay,
+      winSnapCtrl: new WinSnapMaximizeController(),
       reloadGuard: new ReloadMetricsGuard({
         onSettled: (committedMetrics) => {
           if (entry.win.isDestroyed() || entry.gameView.webContents.isDestroyed()) return
@@ -553,6 +570,52 @@ export class CompanionWindowManager {
 
     this.windows.set(windowKey, entry)
     this.wcToKey.set(wcId, windowKey)
+    const winWc = win.webContents
+    if (typeof winWc?.id === 'number') {
+      this.winWcToKey.set(winWc.id, windowKey)
+    }
+
+    if (process.platform !== 'darwin') {
+      entry.winSnapCtrl.attach(win, {
+        onHoverActiveChanged: (state) => this.emitWinMaxButtonState(entry, state),
+        onClick: () => this.toggleMaximizeEntry(entry),
+      })
+    }
+
+    if (winWc) {
+      winWc.on('page-title-updated', (event) => {
+        event.preventDefault()
+      })
+      winWc.on('before-input-event', (event, input) => {
+        if (
+          isWindowsF5ReloadShortcut(input, process.platform) &&
+          !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+        ) {
+          event.preventDefault()
+          this.reloadEntry(entry)
+        }
+      })
+      winWc.on('did-finish-load', () => {
+        this.pushEntryTitlebarState(entry)
+      })
+    }
+
+    const initialTheme: AppTheme = theme === 'dark' ? 'dark' : 'light'
+    const initialLang: AppLanguage = this.getLanguage()
+    const rendererUrl = process.env.ELECTRON_RENDERER_URL
+    if (rendererUrl) {
+      const titlebarUrl = new URL(
+        'companionTitlebar.html',
+        rendererUrl.endsWith('/') ? rendererUrl : `${rendererUrl}/`,
+      )
+      titlebarUrl.searchParams.set('theme', initialTheme)
+      titlebarUrl.searchParams.set('lang', initialLang)
+      void win.loadURL(titlebarUrl.toString())
+    } else {
+      void win.loadFile(path.join(this.rendererDir, 'companionTitlebar.html'), {
+        query: { theme: initialTheme, lang: initialLang },
+      })
+    }
 
     gestureOverlay.init(win)
     bookmarkOverlay.init(win)
@@ -565,8 +628,22 @@ export class CompanionWindowManager {
     this.applyWindowMenu(entry)
 
     win.on('resize', () => this.updateEntryViewBounds(entry))
-    win.on('maximize', () => this.updateEntryViewBounds(entry))
-    win.on('unmaximize', () => this.syncWindowFitWidth(entry, { allowShrink: false }))
+    win.on('maximize', () => {
+      this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+    })
+    win.on('unmaximize', () => {
+      this.syncWindowFitWidth(entry, { allowShrink: false })
+      this.pushEntryTitlebarState(entry)
+    })
+    win.on('enter-full-screen', () => {
+      this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+    })
+    win.on('leave-full-screen', () => {
+      this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+    })
     win.on('move', () => {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -598,7 +675,11 @@ export class CompanionWindowManager {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
+    win.on('close', () => {
+      entry.winSnapCtrl.detach(entry.win)
+    })
     win.on('closed', () => {
+      entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
       void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
@@ -609,6 +690,9 @@ export class CompanionWindowManager {
       entry.bookmarkOverlay.dispose()
       entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
+      if (typeof winWc?.id === 'number') {
+        this.winWcToKey.delete(winWc.id)
+      }
       this.wcToKey.delete(wcId)
       this.windows.delete(windowKey)
     })
@@ -1038,50 +1122,11 @@ export class CompanionWindowManager {
             label: this.t('menus.companionWindow.zoomLabel', {
               percent: Math.round(entry.zoomFactor * 100),
             }),
-            submenu: [
-              {
-                label: this.t('menus.companionWindow.zoomIn'),
-                click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
-              },
-              {
-                label: this.t('menus.companionWindow.zoomOut'),
-                click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
-              },
-              {
-                label: this.t('menus.companionWindow.resetZoom'),
-                click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
-              },
-              { type: 'separator' },
-              ...ZOOM_PRESETS.map((preset) => ({
-                label: `${Math.round(preset * 100)}%`,
-                type: 'radio' as const,
-                checked: Math.abs(entry.zoomFactor - preset) < 0.01,
-                click: () => this.setEntryZoomFactor(entry, preset),
-              })),
-            ],
+            submenu: this.buildZoomMenuItems(entry),
           },
           {
             label: this.t('menus.companionWindow.dock'),
-            submenu: [
-              {
-                label: this.t('menus.companionWindow.dockLeft'),
-                type: 'radio',
-                checked: entry.dockSide === 'left',
-                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
-              },
-              {
-                label: this.t('menus.companionWindow.dockRight'),
-                type: 'radio',
-                checked: entry.dockSide === 'right',
-                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
-              },
-              {
-                label: this.t('menus.companionWindow.dockFree'),
-                type: 'radio',
-                checked: entry.dockSide === 'none',
-                click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
-              },
-            ],
+            submenu: this.buildDockMenuItems(entry),
           },
           ...(!isMobileGameEntry(this.getDefaultGameEntry())
             ? [
@@ -1216,6 +1261,53 @@ export class CompanionWindowManager {
     entry.win.setMenuBarVisibility(false)
   }
 
+  private buildZoomMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
+    return [
+      {
+        label: this.t('menus.companionWindow.zoomIn'),
+        click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
+      },
+      {
+        label: this.t('menus.companionWindow.zoomOut'),
+        click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
+      },
+      {
+        label: this.t('menus.companionWindow.resetZoom'),
+        click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
+      },
+      { type: 'separator' },
+      ...ZOOM_PRESETS.map((preset) => ({
+        label: `${Math.round(preset * 100)}%`,
+        type: 'radio' as const,
+        checked: Math.abs(entry.zoomFactor - preset) < 0.01,
+        click: () => this.setEntryZoomFactor(entry, preset),
+      })),
+    ]
+  }
+
+  private buildDockMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
+    return [
+      {
+        label: this.t('menus.companionWindow.dockLeft'),
+        type: 'radio',
+        checked: entry.dockSide === 'left',
+        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
+      },
+      {
+        label: this.t('menus.companionWindow.dockRight'),
+        type: 'radio',
+        checked: entry.dockSide === 'right',
+        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
+      },
+      {
+        label: this.t('menus.companionWindow.dockFree'),
+        type: 'radio',
+        checked: entry.dockSide === 'none',
+        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
+      },
+    ]
+  }
+
   private buildPageBarsMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
     return [
       {
@@ -1233,16 +1325,165 @@ export class CompanionWindowManager {
     ]
   }
 
+  private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
+    const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
+    return {
+      platform: process.platform,
+      theme: this.getTheme() === 'dark' ? 'dark' : 'light',
+      language: this.getLanguage(),
+      title: this.buildTitlebarTitle(),
+      profileColor: this.profile.color || '#38bdf8',
+      isMuted: entry.isMuted,
+      isMaximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
+      isFullScreen: !entry.win.isDestroyed() && entry.win.isFullScreen(),
+      hasDesktopPageBarActive:
+        !mobileViewportMode && (entry.mobageBarVisible || entry.gbfSubmenuVisible),
+    }
+  }
+
+  private pushEntryTitlebarState(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.win.webContents
+    if (!wc || wc.isDestroyed()) return
+    wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_STATE, this.buildEntryTitlebarState(entry))
+  }
+
+  private emitWinMaxButtonState(entry: CompanionWindowEntry, state: WinMaxButtonState): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.win.webContents
+    if (!wc || wc.isDestroyed()) return
+    wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_MAX_BUTTON_STATE, state)
+  }
+
+  private resolveEntryByWindowWebContents(sender: WebContents): CompanionWindowEntry | null {
+    const key = this.winWcToKey.get(sender.id)
+    if (!key) return null
+    const entry = this.windows.get(key)
+    if (!entry || entry.win.isDestroyed() || entry.win.webContents !== sender) {
+      return null
+    }
+    return entry
+  }
+
+  getTitlebarStateBySender(sender: WebContents): CompanionTitlebarState | null {
+    const entry = this.resolveEntryByWindowWebContents(sender)
+    return entry ? this.buildEntryTitlebarState(entry) : null
+  }
+
+  handleTitlebarAction(sender: WebContents, payload: CompanionTitlebarActionPayload): void {
+    const entry = this.resolveEntryByWindowWebContents(sender)
+    if (!entry || !payload || typeof payload.action !== 'string') return
+    if (payload.action === 'back') {
+      this.goBackEntry(entry)
+    } else if (payload.action === 'reload') {
+      this.reloadEntry(entry)
+    } else if (payload.action === 'toggleMute') {
+      this.toggleEntryMute(entry)
+    } else if (payload.action === 'popupMenu') {
+      this.popupEntryToolbarMenu(entry, payload.anchorX)
+    } else if (payload.action === 'minimize') {
+      if (!entry.win.isDestroyed()) {
+        entry.win.minimize()
+      }
+    } else if (payload.action === 'toggleMaximize') {
+      this.toggleMaximizeEntry(entry)
+    } else if (payload.action === 'close') {
+      if (!entry.win.isDestroyed()) {
+        entry.win.close()
+      }
+    }
+  }
+
+  private toggleMaximizeEntry(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    if (entry.win.isMaximized()) {
+      entry.win.unmaximize()
+    } else {
+      entry.win.maximize()
+    }
+  }
+
+  private popupEntryToolbarMenu(entry: CompanionWindowEntry, anchorX?: number): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.gameView.webContents
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: this.t('menus.companionWindow.back'),
+        enabled: !wc.isDestroyed() && canNavigateHistoryBack(wc),
+        click: () => this.goBackEntry(entry),
+      },
+      {
+        label: this.t('menus.companionWindow.forward'),
+        enabled: !wc.isDestroyed() && canNavigateHistoryForward(wc),
+        click: () => this.goForwardEntry(entry),
+      },
+      { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
+      {
+        label: entry.isMuted
+          ? this.t('menus.companionWindow.unmute')
+          : this.t('menus.companionWindow.mute'),
+        type: 'checkbox',
+        checked: entry.isMuted,
+        click: () => this.toggleEntryMute(entry),
+      },
+      { type: 'separator' },
+      {
+        label: this.t('menus.companionWindow.zoomLabel', {
+          percent: Math.round(entry.zoomFactor * 100),
+        }),
+        submenu: this.buildZoomMenuItems(entry),
+      },
+      {
+        label: this.t('menus.companionWindow.dock'),
+        submenu: this.buildDockMenuItems(entry),
+      },
+      ...(!isMobileGameEntry(this.getDefaultGameEntry())
+        ? [
+            {
+              label: this.t('menus.companionWindow.pageBars'),
+              submenu: this.buildPageBarsMenuItems(entry),
+            },
+          ]
+        : []),
+      { type: 'separator' },
+      ...(this.onNavigateMainWindow
+        ? [
+            {
+              label: this.t('menus.companionWindow.openCurrentInMain'),
+              click: () => {
+                const url = this.getEntryCurrentUrl(entry)
+                if (url) this.onNavigateMainWindow?.(url)
+              },
+            } satisfies MenuItemConstructorOptions,
+          ]
+        : []),
+      {
+        label: this.t('menus.companionWindow.copyCurrentUrl'),
+        click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
+      },
+    ]
+
+    const [contentWidth] = entry.win.getContentSize()
+    const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
+    if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
+      popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
+      popupOptions.y = COMPANION_TITLE_BAR_HEIGHT
+    }
+    Menu.buildFromTemplate(template).popup(popupOptions)
+  }
+
   private toggleEntryMobageBar(entry: CompanionWindowEntry): void {
     entry.mobageBarVisible = !entry.mobageBarVisible
     this.syncWindowFitWidth(entry)
     this.applyWindowMenu(entry)
+    this.pushEntryTitlebarState(entry)
   }
 
   private toggleEntryGbfSubmenu(entry: CompanionWindowEntry): void {
     entry.gbfSubmenuVisible = !entry.gbfSubmenuVisible
     this.syncWindowFitWidth(entry)
     this.applyWindowMenu(entry)
+    this.pushEntryTitlebarState(entry)
   }
 
   private toggleEntryMute(entry: CompanionWindowEntry): void {
@@ -1254,6 +1495,7 @@ export class CompanionWindowManager {
       entry.isMuted = !entry.isMuted
     }
     this.applyWindowMenu(entry)
+    this.pushEntryTitlebarState(entry)
   }
 
   private setEntryZoomFactor(entry: CompanionWindowEntry, rawZoom: number): void {
@@ -1364,7 +1606,7 @@ export class CompanionWindowManager {
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
-      topBarHeight: 0,
+      topBarHeight: COMPANION_TITLE_BAR_HEIGHT,
       leftSidebarWidth: 0,
       rightWidth: 0,
       rightCollapsed: true,
@@ -1405,7 +1647,12 @@ export class CompanionWindowManager {
       const lw = Math.max(0, layout.clipBounds.x)
       entry.leftMaskView.setVisible(lw > 0)
       if (lw > 0) {
-        entry.leftMaskView.setBounds({ x: 0, y: 0, width: lw, height: contentHeight })
+        entry.leftMaskView.setBounds({
+          x: 0,
+          y: layout.clipBounds.y,
+          width: lw,
+          height: layout.clipBounds.height,
+        })
       }
     }
     if (entry.rightMaskView) {
@@ -1413,9 +1660,19 @@ export class CompanionWindowManager {
       const rw = Math.max(0, contentWidth - rx)
       entry.rightMaskView.setVisible(rw > 0)
       if (rw > 0) {
-        entry.rightMaskView.setBounds({ x: rx, y: 0, width: rw, height: contentHeight })
+        entry.rightMaskView.setBounds({
+          x: rx,
+          y: layout.clipBounds.y,
+          width: rw,
+          height: layout.clipBounds.height,
+        })
       }
     }
+    entry.winSnapCtrl.syncRect(entry.win, {
+      contentWidth,
+      topBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+      isFullScreen: entry.win.isFullScreen(),
+    })
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
     this.floatingBallManager?.syncOverlay(entry.runtimeKey)
   }
@@ -1486,6 +1743,7 @@ export class CompanionWindowManager {
 
   ownsWebContents(wc: WebContents): boolean {
     if (this.isAliveGameWebContents(wc)) return true
+    if (this.resolveEntryByWindowWebContents(wc) !== null) return true
     for (const entry of this.windows.values()) {
       if (
         !entry.win.isDestroyed() &&
@@ -1625,6 +1883,7 @@ export class CompanionWindowManager {
       if (muteOnHide && !wc.isDestroyed()) {
         wc.setAudioMuted(true)
         entry.isMuted = true
+        this.pushEntryTitlebarState(entry)
       }
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.hide()
@@ -1640,6 +1899,7 @@ export class CompanionWindowManager {
         wc.setAudioMuted(entry.wasMutedBeforeBossKey)
       }
       entry.isMuted = entry.wasMutedBeforeBossKey
+      this.pushEntryTitlebarState(entry)
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.showInactive()
         this.syncEntryChildAlwaysOnTop(entry, entry.win.isAlwaysOnTop())
@@ -1671,6 +1931,7 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
+      entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
@@ -1685,6 +1946,7 @@ export class CompanionWindowManager {
     }
     this.windows.clear()
     this.wcToKey.clear()
+    this.winWcToKey.clear()
   }
 
   dispose(): void {

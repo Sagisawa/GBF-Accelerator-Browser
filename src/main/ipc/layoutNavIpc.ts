@@ -13,6 +13,7 @@ import {
   sanitizeCompanionStartPage,
   type ActiveRightTab,
   type CompanionStartPageMode,
+  type CompanionTitlebarActionPayload,
   type ImmersiveHandleDragSource,
   type OpenCompanionInput,
   type SetProfileDockModeInput,
@@ -142,6 +143,25 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
     runtime.windowManager.closeMainWindow()
   })
+  ipcMain.on(IPC_CHANNELS.TOOL_PANEL_MINIMIZE, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime || event.sender !== runtime.toolPanelWindow?.getWebContents?.()) return
+    const win = runtime.toolPanelWindow.getWindow?.()
+    if (win && !win.isDestroyed()) {
+      win.minimize()
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.COMPANION_TITLEBAR_GET_STATE, (event) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    return runtime?.companionWindows.getTitlebarStateBySender(event.sender) ?? null
+  })
+  ipcMain.on(
+    IPC_CHANNELS.COMPANION_TITLEBAR_ACTION,
+    (event, payload: CompanionTitlebarActionPayload) => {
+      const runtime = ctx.resolveRuntime(event.sender)
+      runtime?.companionWindows.handleTitlebarAction(event.sender, payload)
+    },
+  )
 
   const isMainWindowShellSender = (
     runtime: NonNullable<ReturnType<IpcContext['resolveShellRuntime']>>,

@@ -41,14 +41,6 @@ function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
 }
 
-function getPanelTitleBarOverlay(theme: AppTheme): Electron.TitleBarOverlayOptions {
-  return {
-    color: '#00000000',
-    symbolColor: theme === 'light' ? '#334155' : '#cbd5e1',
-    height: TOOL_PANEL_TOP_BAR_HEIGHT - 1,
-  }
-}
-
 function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -212,13 +204,6 @@ export class ToolPanelWindow {
     const win = this.getWindow()
     if (!win) return
     win.setBackgroundColor(getWindowBgForTheme(theme))
-    if (process.platform !== 'darwin' && 'setTitleBarOverlay' in win) {
-      try {
-        win.setTitleBarOverlay(getPanelTitleBarOverlay(theme))
-      } catch {
-        // Ignore if unsupported
-      }
-    }
     applyWindowIconForTheme(win, theme)
   }
 
@@ -353,9 +338,7 @@ export class ToolPanelWindow {
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildTitle(),
       titleBarStyle: 'hidden',
-      ...(process.platform === 'darwin'
-        ? { trafficLightPosition: { x: 10, y: 8 } }
-        : { titleBarOverlay: getPanelTitleBarOverlay(this.theme) }),
+      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 10, y: 8 } } : {}),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(this.preloadDir, 'shellPreload.js'),
