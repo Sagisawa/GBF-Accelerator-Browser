@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
+  app: { isPackaged: false },
   BaseWindow: class {},
   BrowserWindow: class {},
   Menu: { buildFromTemplate: vi.fn() },
@@ -8,6 +9,7 @@ vi.mock('electron', () => ({
   WebContentsView: class {},
   clipboard: { writeText: vi.fn() },
   screen: { getDisplayMatching: vi.fn() },
+  systemPreferences: { isSwipeTrackingFromScrollEventsEnabled: vi.fn(() => false) },
 }))
 
 import { GameViewController } from '../../src/main/window/gameViewController'
