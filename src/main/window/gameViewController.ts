@@ -36,6 +36,7 @@ import {
   registerTrackpadSwipeTarget,
   resolveActiveSwipeMode,
   syncTrackpadSwipeMonitor,
+  syncTrackpadSwipeTargetOverlay,
 } from '../macTrackpadSwipeBack'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
@@ -228,8 +229,15 @@ export class GameViewController {
       getGameBounds: () => this.gameClipView?.getBounds?.() ?? this.lastClipBounds,
       isGameVisible: () => this.isGameVisible,
       getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
+      getTheme: () => this.callbacks.getTheme(),
       getDiagnostics: () => this.diagnosticsSink ?? null,
     })
+  }
+
+  /** Pushes updated bounds/visibility/history/theme to the native swipe indicator. */
+  syncTrackpadSwipeOverlay(): void {
+    if (process.platform !== 'darwin' || !this.disposeTrackpadSwipe) return
+    syncTrackpadSwipeTargetOverlay(this.swipeTargetId)
   }
 
   /** Detaches the trackpad swipe listener (macOS). Safe to call more than once. */
@@ -466,13 +474,18 @@ export class GameViewController {
   }
 
   syncVisibility(hideCenter: boolean): void {
-    this.isGameVisible = !hideCenter
+    const nextVisible = !hideCenter
+    const changed = this.isGameVisible !== nextVisible
+    this.isGameVisible = nextVisible
     this.macClipper.sync(this.callbacks.getMainWindow(), this.lastClipBounds, !hideCenter)
     if (this.gameClipView) {
       this.gameClipView.setVisible(!hideCenter)
     }
     if (this.gameView && this.getAliveGameWebContents()) {
       this.gameView.setVisible(!hideCenter)
+    }
+    if (changed) {
+      this.syncTrackpadSwipeOverlay()
     }
   }
 
@@ -483,7 +496,9 @@ export class GameViewController {
     hideCenter: boolean,
     options?: { mobileViewportMode?: boolean },
   ): void {
-    this.isGameVisible = !hideCenter
+    const nextVisible = !hideCenter
+    const visibilityChanged = this.isGameVisible !== nextVisible
+    this.isGameVisible = nextVisible
     if (
       !options?.mobileViewportMode &&
       this.gameMetrics.hasGameColumn &&
@@ -513,6 +528,9 @@ export class GameViewController {
     this.lastClipBounds = { ...clipBounds }
     this.lastGameBounds = { ...gameBounds }
     this.macClipper.sync(mainWindow, clipBounds, !hideCenter)
+    if (clipChanged || visibilityChanged) {
+      this.syncTrackpadSwipeOverlay()
+    }
   }
 
   updateGameMetrics(
@@ -668,6 +686,7 @@ export class GameViewController {
         url,
         Boolean(this.callbacks.getMobileViewportMode?.()),
       )
+      this.syncTrackpadSwipeOverlay()
     })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       // A subframe hash change never changes what the main document is showing.
@@ -680,6 +699,7 @@ export class GameViewController {
         url,
         Boolean(this.callbacks.getMobileViewportMode?.()),
       )
+      this.syncTrackpadSwipeOverlay()
     })
     wc.on('did-frame-navigate', (_e, url, _httpResponseCode, _httpStatusText, isMainFrame) => {
       if (isMainFrame) return
@@ -721,6 +741,7 @@ export class GameViewController {
         this.callbacks.onOverlayBoundsChanged?.()
         this.callbacks.onStateChanged()
       }
+      this.syncTrackpadSwipeOverlay()
     })
     wc.on('did-stop-loading', () => {
       handleMainFrameLoadDone(true)
@@ -758,6 +779,12 @@ export class GameViewController {
     wc.on('devtools-closed', () => {
       this.isDevToolsOpen = false
       this.callbacks.onStateChanged()
+    })
+    wc.on('focus', () => {
+      this.syncTrackpadSwipeOverlay()
+    })
+    wc.on('blur', () => {
+      this.syncTrackpadSwipeOverlay()
     })
 
     this.attachContextMenu(wc)

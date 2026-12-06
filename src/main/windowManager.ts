@@ -1298,6 +1298,7 @@ export class WindowManager {
     }
     this.overlayCoord.setTheme(next)
     this.toolPanelDelegate?.setTheme(next)
+    this.gameViewCtrl.syncTrackpadSwipeOverlay()
   }
 
   setLanguage(language: AppLanguage): void {

@@ -4,9 +4,11 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <atomic>
+#include <cmath>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <unordered_map>
 
 extern "C" {
 typedef struct napi_env__* napi_env;
@@ -726,6 +728,236 @@ struct GBFSwipeGestureEnd {
   double locationY;
 };
 
+struct GBFSwipeOverlayConfig {
+  bool enabled;
+  double x;
+  double y;
+  double width;
+  double height;
+  bool canGoBack;
+  bool canGoForward;
+  int32_t backDirectionSign;
+  bool isDark;
+};
+
+static std::unordered_map<int64_t, GBFSwipeOverlayConfig> gSwipeOverlayConfigs;
+
+@interface GBFSwipeIndicatorView : NSView
+@property(nonatomic, strong) CALayer* discLayer;
+@property(nonatomic, strong) CAShapeLayer* arrowLayer;
+@property(nonatomic, assign) BOOL currentIsLeft;
+@property(nonatomic, assign) BOOL hasArrowPath;
+@property(nonatomic, assign) uint64_t dismissGeneration;
+- (void)updateForSide:(BOOL)isLeftSide progress:(double)progress armed:(BOOL)armed isDark:(BOOL)isDark;
+- (void)dismissTriggered:(BOOL)triggered;
+- (void)hideImmediately;
+@end
+
+@implementation GBFSwipeIndicatorView
+- (instancetype)initWithFrame:(NSRect)frameRect {
+  self = [super initWithFrame:frameRect];
+  if (self) {
+    [self setWantsLayer:YES];
+    [self setClipsToBounds:YES];
+    if ([self layer]) {
+      [[self layer] setMasksToBounds:YES];
+    }
+    [self setHidden:YES];
+
+    CALayer* disc = [CALayer layer];
+    [disc setBounds:CGRectMake(0, 0, 124, 124)];
+    [disc setCornerRadius:62.0];
+    [disc setBorderWidth:1.0];
+    [disc setShadowOpacity:0.0f];
+    [disc setOpacity:0.0f];
+
+    CAShapeLayer* arrow = [CAShapeLayer layer];
+    [arrow setBounds:CGRectMake(0, 0, 32, 32)];
+    [arrow setPosition:CGPointMake(96.0, 62.0)];
+    [arrow setFillColor:nil];
+    [arrow setStrokeColor:[[NSColor whiteColor] CGColor]];
+    [arrow setLineWidth:2.4];
+    [arrow setLineCap:kCALineCapRound];
+    [arrow setLineJoin:kCALineJoinRound];
+
+    [disc addSublayer:arrow];
+    [[self layer] addSublayer:disc];
+    _discLayer = disc;
+    _arrowLayer = arrow;
+    _currentIsLeft = YES;
+    _hasArrowPath = NO;
+    _dismissGeneration = 0;
+  }
+  return self;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  (void)point;
+  return nil;
+}
+
+- (void)applyArrowPathForLeft:(BOOL)isLeft {
+  CGMutablePathRef path = CGPathCreateMutable();
+  if (isLeft) {
+    CGPathMoveToPoint(path, nullptr, 25.0, 16.0);
+    CGPathAddLineToPoint(path, nullptr, 7.0, 16.0);
+    CGPathMoveToPoint(path, nullptr, 14.0, 23.0);
+    CGPathAddLineToPoint(path, nullptr, 7.0, 16.0);
+    CGPathAddLineToPoint(path, nullptr, 14.0, 9.0);
+  } else {
+    CGPathMoveToPoint(path, nullptr, 7.0, 16.0);
+    CGPathAddLineToPoint(path, nullptr, 25.0, 16.0);
+    CGPathMoveToPoint(path, nullptr, 18.0, 23.0);
+    CGPathAddLineToPoint(path, nullptr, 25.0, 16.0);
+    CGPathAddLineToPoint(path, nullptr, 18.0, 9.0);
+  }
+  [self.arrowLayer setPath:path];
+  CGPathRelease(path);
+}
+
+- (void)updateForSide:(BOOL)isLeftSide progress:(double)progress armed:(BOOL)armed isDark:(BOOL)isDark {
+  self.dismissGeneration += 1;
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+
+  [self.discLayer removeAllAnimations];
+  [self.arrowLayer removeAllAnimations];
+
+  CGFloat scale = [self window] ? [[self window] backingScaleFactor] : 2.0;
+  if (scale > 0.0) {
+    [self.discLayer setContentsScale:scale];
+    [self.arrowLayer setContentsScale:scale];
+  }
+
+  if (!self.hasArrowPath || self.currentIsLeft != isLeftSide) {
+    [self applyArrowPathForLeft:isLeftSide];
+    [self.arrowLayer setPosition:CGPointMake(isLeftSide ? 96.0 : 28.0, 62.0)];
+    self.currentIsLeft = isLeftSide;
+    self.hasArrowPath = YES;
+  }
+
+  NSRect b = [self bounds];
+  double p = progress > 0.0 ? progress : 0.0;
+  double pClamped = p > 1.0 ? 1.0 : p;
+  double protrusion = (p <= 1.0)
+                          ? (p * 56.0)
+                          : (56.0 + 12.0 * (1.0 - std::exp(-(p - 1.0) * 1.2)));
+  CGFloat posX = isLeftSide
+                     ? (CGFloat)(-62.0 + protrusion)
+                     : (CGFloat)(b.size.width + 62.0 - protrusion);
+  CGFloat posY = b.size.height * 0.5;
+  [self.discLayer setPosition:CGPointMake(posX, posY)];
+  [self.discLayer setTransform:CATransform3DIdentity];
+  [self.discLayer setOpacity:1.0f];
+
+  NSColor* fillColor = nil;
+  NSColor* borderColor = nil;
+  if (armed) {
+    fillColor = isDark
+                    ? [NSColor colorWithSRGBRed:0.165 green:0.184 blue:0.220 alpha:0.80]
+                    : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.62];
+  } else {
+    CGFloat alpha = isDark ? (CGFloat)(0.28 + 0.34 * pClamped) : (CGFloat)(0.18 + 0.28 * pClamped);
+    fillColor = isDark
+                    ? [NSColor colorWithSRGBRed:0.149 green:0.165 blue:0.196 alpha:alpha]
+                    : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:alpha];
+  }
+  borderColor = isDark
+                    ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.14]
+                    : [NSColor clearColor];
+
+  [self.discLayer setBackgroundColor:[fillColor CGColor]];
+  [self.discLayer setBorderColor:[borderColor CGColor]];
+  [self.arrowLayer setStrokeColor:[[NSColor whiteColor] CGColor]];
+  [self.arrowLayer setOpacity:(armed ? 1.0f : (float)(0.45 + 0.40 * pClamped))];
+
+  [self setHidden:NO];
+  [CATransaction commit];
+}
+
+- (void)dismissTriggered:(BOOL)triggered {
+  if ([self isHidden]) return;
+  self.dismissGeneration += 1;
+  uint64_t gen = self.dismissGeneration;
+  __weak GBFSwipeIndicatorView* weakSelf = self;
+
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:(triggered ? 0.22 : 0.18)];
+  [CATransaction setAnimationTimingFunction:
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+  [CATransaction setCompletionBlock:^{
+    GBFSwipeIndicatorView* strongSelf = weakSelf;
+    if (strongSelf && strongSelf.dismissGeneration == gen) {
+      [strongSelf setHidden:YES];
+    }
+  }];
+
+  [self.discLayer setOpacity:0.0f];
+  if (!triggered) {
+    NSRect b = [self bounds];
+    CGFloat offX = self.currentIsLeft ? -62.0 : (b.size.width + 62.0);
+    CGPoint p = [self.discLayer position];
+    [self.discLayer setPosition:CGPointMake(offX, p.y)];
+  }
+  [CATransaction commit];
+}
+
+- (void)hideImmediately {
+  self.dismissGeneration += 1;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self.discLayer removeAllAnimations];
+  [self.arrowLayer removeAllAnimations];
+  [self setHidden:YES];
+  [CATransaction commit];
+}
+@end
+
+static GBFSwipeIndicatorView* findSwipeIndicatorView(NSView* contentView) {
+  if (!contentView) return nil;
+  for (NSView* sub in [contentView subviews]) {
+    if ([sub isKindOfClass:[GBFSwipeIndicatorView class]]) {
+      return (GBFSwipeIndicatorView*)sub;
+    }
+  }
+  return nil;
+}
+
+static void removeSwipeIndicatorView(NSView* contentView) {
+  if (!contentView) return;
+  for (NSView* sub in [[contentView subviews] copy]) {
+    if ([sub isKindOfClass:[GBFSwipeIndicatorView class]]) {
+      [(GBFSwipeIndicatorView*)sub hideImmediately];
+      [sub removeFromSuperview];
+    }
+  }
+}
+
+static GBFSwipeIndicatorView* ensureSwipeIndicatorView(
+    NSView* contentView, const GBFSwipeOverlayConfig& cfg) {
+  if (!contentView || cfg.width <= 0.0 || cfg.height <= 0.0) return nil;
+  NSRect topBounds = [contentView bounds];
+  CGFloat safeW = (CGFloat)cfg.width;
+  CGFloat safeH = (CGFloat)cfg.height;
+  CGFloat appkitY = topBounds.size.height - (CGFloat)cfg.y - safeH;
+  NSRect rect = NSMakeRect((CGFloat)cfg.x, appkitY, safeW, safeH);
+
+  GBFSwipeIndicatorView* view = findSwipeIndicatorView(contentView);
+  if (!view) {
+    view = [[GBFSwipeIndicatorView alloc] initWithFrame:rect];
+    [contentView addSubview:view positioned:NSWindowAbove relativeTo:nil];
+  } else {
+    if (!NSEqualRects([view frame], rect)) {
+      [view setFrame:rect];
+    }
+    if ([[contentView subviews] lastObject] != view) {
+      [contentView addSubview:view positioned:NSWindowAbove relativeTo:nil];
+    }
+  }
+  return view;
+}
+
 static id gSwipeMonitor = nil;
 static napi_threadsafe_function gSwipeTsfn = nullptr;
 
@@ -741,6 +973,32 @@ static int64_t gSwipeWindowNumber = 0;
 static bool gSwipeHasLocation = false;
 static double gSwipeLocX = 0.0;
 static double gSwipeLocY = 0.0;
+
+// Live indicator tracking (AppKit main thread only).
+static bool gSwipeIndicatorActive = false;
+static bool gSwipeIndicatorArmed = false;
+static int64_t gSwipeIndicatorWinNum = 0;
+static std::unordered_map<int64_t, double> gLastSwipeTriggerTsByWin;
+
+static void dismissActiveSwipeIndicator(NSWindow* eventWindow, bool triggered, double endTs) {
+  if (!gSwipeIndicatorActive) return;
+  bool shouldRecordCooldown = triggered && gSwipeIndicatorArmed;
+  if (shouldRecordCooldown && gSwipeIndicatorWinNum > 0) {
+    gLastSwipeTriggerTsByWin[gSwipeIndicatorWinNum] = endTs;
+  }
+  NSWindow* targetWin = eventWindow;
+  if (!targetWin && gSwipeIndicatorWinNum > 0 && NSApp) {
+    targetWin = [NSApp windowWithWindowNumber:gSwipeIndicatorWinNum];
+  }
+  GBFSwipeIndicatorView* indicator =
+      targetWin ? findSwipeIndicatorView([targetWin contentView]) : nil;
+  if (indicator) {
+    [indicator dismissTriggered:triggered];
+  }
+  gSwipeIndicatorActive = false;
+  gSwipeIndicatorArmed = false;
+  gSwipeIndicatorWinNum = 0;
+}
 
 static void resetSwipeAccumulator() {
   gSwipeActive = false;
@@ -802,15 +1060,19 @@ static void scrollSwipeCallJs(napi_env env, napi_value js_cb, void* /*context*/,
   delete payload;
 }
 
-static void emitSwipeGestureEnd(bool closedByMomentum, bool cancelled, double endTs) {
+static void emitSwipeGestureEnd(NSWindow* eventWindow, bool closedByMomentum, bool cancelled, double endTs) {
+  double effectiveEnd = (endTs >= gSwipeLastTs) ? endTs : gSwipeLastTs;
+  double durationMs =
+      (effectiveEnd > gSwipeStartTs) ? (effectiveEnd - gSwipeStartTs) * 1000.0 : 0.0;
+  bool triggered = !cancelled && gSwipeIndicatorArmed && (durationMs <= 500.0);
+  dismissActiveSwipeIndicator(eventWindow, triggered, effectiveEnd);
+
   if (gSwipeTsfn && gSwipeSamples > 0) {
-    double effectiveEnd = (endTs >= gSwipeLastTs) ? endTs : gSwipeLastTs;
     GBFSwipeGestureEnd* payload = new GBFSwipeGestureEnd();
     payload->sumX = gSwipeSumX;
     payload->sumY = gSwipeSumY;
     payload->samples = gSwipeSamples;
-    payload->durationMs =
-        (effectiveEnd > gSwipeStartTs) ? (effectiveEnd - gSwipeStartTs) * 1000.0 : 0.0;
+    payload->durationMs = durationMs;
     payload->closedByMomentum = closedByMomentum;
     payload->cancelled = cancelled;
     payload->windowNumber = gSwipeWindowNumber;
@@ -833,7 +1095,79 @@ static void stopScrollSwipeMonitorInternal() {
     napi_release_threadsafe_function(gSwipeTsfn, napi_tsfn_abort);
     gSwipeTsfn = nullptr;
   }
+  gSwipeOverlayConfigs.clear();
+  gSwipeIndicatorActive = false;
+  gSwipeIndicatorArmed = false;
+  gSwipeIndicatorWinNum = 0;
+  gLastSwipeTriggerTsByWin.clear();
+  if (NSApp) {
+    for (NSWindow* win in [NSApp windows]) {
+      removeSwipeIndicatorView([win contentView]);
+    }
+  }
   resetSwipeAccumulator();
+}
+
+static void updateSwipeIndicatorFromCurrentState(NSWindow* eventWindow, double nowTs) {
+  if (gSwipeWindowNumber <= 0 || !eventWindow) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+  auto it = gSwipeOverlayConfigs.find(gSwipeWindowNumber);
+  if (it == gSwipeOverlayConfigs.end() || !it->second.enabled) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+  const GBFSwipeOverlayConfig& cfg = it->second;
+  if (![NSEvent isSwipeTrackingFromScrollEventsEnabled] || ![eventWindow isKeyWindow]) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+  if (!gSwipeHasLocation ||
+      gSwipeLocX < cfg.x || gSwipeLocX >= cfg.x + cfg.width ||
+      gSwipeLocY < cfg.y || gSwipeLocY >= cfg.y + cfg.height) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+  auto trigIt = gLastSwipeTriggerTsByWin.find(gSwipeWindowNumber);
+  if (trigIt != gLastSwipeTriggerTsByWin.end() && nowTs >= trigIt->second &&
+      (nowTs - trigIt->second) < 0.6) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+
+  double absX = std::fabs(gSwipeSumX);
+  double absY = std::fabs(gSwipeSumY);
+  double durationMs = (nowTs > gSwipeStartTs) ? (nowTs - gSwipeStartTs) * 1000.0 : 0.0;
+  if (durationMs > 500.0) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+
+  bool horizontallyLocked = (gSwipeSamples >= 2 && absX >= 6.0 && absX >= absY * 1.6);
+  if (!horizontallyLocked) {
+    if (gSwipeIndicatorActive && (absX < 6.0 || absX < absY * 1.3)) {
+      dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    }
+    return;
+  }
+
+  bool wantsBack = (gSwipeSumX * static_cast<double>(cfg.backDirectionSign)) > 0.0;
+  bool canStep = wantsBack ? cfg.canGoBack : cfg.canGoForward;
+  if (!canStep) {
+    if (gSwipeIndicatorActive) dismissActiveSwipeIndicator(eventWindow, false, nowTs);
+    return;
+  }
+
+  double progress = (absX - 6.0) / 44.0;
+  bool armed = (absX >= 50.0 && gSwipeSamples >= 3);
+  GBFSwipeIndicatorView* indicator = ensureSwipeIndicatorView([eventWindow contentView], cfg);
+  if (!indicator) return;
+
+  [indicator updateForSide:(wantsBack ? YES : NO) progress:progress armed:(armed ? YES : NO) isDark:(cfg.isDark ? YES : NO)];
+  gSwipeIndicatorActive = true;
+  gSwipeIndicatorArmed = armed;
+  gSwipeIndicatorWinNum = gSwipeWindowNumber;
 }
 
 static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info) {
@@ -872,8 +1206,9 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
       if (momentum == NSEventPhaseBegan && gSwipeActive) {
         double nowTs = [event timestamp];
         if (gSwipeStartTs > 0.0 && nowTs >= gSwipeStartTs && (nowTs - gSwipeStartTs) <= 2.0) {
-          emitSwipeGestureEnd(true, false, nowTs);
+          emitSwipeGestureEnd([event window], true, false, nowTs);
         } else {
+          dismissActiveSwipeIndicator([event window], false, nowTs);
           resetSwipeAccumulator();
         }
       }
@@ -884,8 +1219,12 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
     NSEventPhase phase = [event phase];
     if (phase == NSEventPhaseBegan) {
       if (hasModifier) {
+        dismissActiveSwipeIndicator([event window], false, [event timestamp]);
         resetSwipeAccumulator();
         return event;
+      }
+      if (gSwipeIndicatorActive) {
+        dismissActiveSwipeIndicator([event window], false, [event timestamp]);
       }
       gSwipeActive = true;
       gSwipeStartTs = [event timestamp];
@@ -919,6 +1258,7 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
     }
     if (!gSwipeActive) return event;
     if (hasModifier) {
+      dismissActiveSwipeIndicator([event window], false, [event timestamp]);
       resetSwipeAccumulator();
       return event;
     }
@@ -928,14 +1268,18 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
       gSwipeSumY += [event scrollingDeltaY];
       gSwipeSamples += 1;
       gSwipeLastTs = [event timestamp];
+      updateSwipeIndicatorFromCurrentState([event window], gSwipeLastTs);
       return event;
     }
     if (phase == NSEventPhaseStationary) {
       gSwipeLastTs = [event timestamp];
+      if (gSwipeIndicatorActive) {
+        updateSwipeIndicatorFromCurrentState([event window], gSwipeLastTs);
+      }
       return event;
     }
     if (phase == NSEventPhaseEnded || phase == NSEventPhaseCancelled) {
-      emitSwipeGestureEnd(false, phase == NSEventPhaseCancelled, [event timestamp]);
+      emitSwipeGestureEnd([event window], false, phase == NSEventPhaseCancelled, [event timestamp]);
       return event;
     }
     return event;
@@ -968,6 +1312,114 @@ static napi_value GetWindowNumber(napi_env env, napi_callback_info info) {
   return ret;
 }
 
+static napi_value SyncSwipeOverlayState(napi_env env, napi_callback_info info) {
+  size_t argc = 10;
+  napi_value args[10];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 10) return retFalse;
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  if (!win) return retFalse;
+  int64_t winNum = static_cast<int64_t>([win windowNumber]);
+  if (winNum <= 0) return retFalse;
+
+  bool enabled = false;
+  double x = 0, y = 0, width = 0, height = 0;
+  bool canGoBack = false, canGoForward = false, isDark = true;
+  double dirSign = 1.0;
+
+  napi_get_value_bool(env, args[1], &enabled);
+  napi_get_value_double(env, args[2], &x);
+  napi_get_value_double(env, args[3], &y);
+  napi_get_value_double(env, args[4], &width);
+  napi_get_value_double(env, args[5], &height);
+  napi_get_value_bool(env, args[6], &canGoBack);
+  napi_get_value_bool(env, args[7], &canGoForward);
+  napi_get_value_double(env, args[8], &dirSign);
+  napi_get_value_bool(env, args[9], &isDark);
+
+  if (!enabled || width <= 0.0 || height <= 0.0) {
+    gSwipeOverlayConfigs.erase(winNum);
+    gLastSwipeTriggerTsByWin.erase(winNum);
+    if (gSwipeIndicatorWinNum == winNum) {
+      gSwipeIndicatorActive = false;
+      gSwipeIndicatorArmed = false;
+      gSwipeIndicatorWinNum = 0;
+    }
+    removeSwipeIndicatorView([win contentView]);
+  } else {
+    GBFSwipeOverlayConfig cfg;
+    cfg.enabled = true;
+    cfg.x = x;
+    cfg.y = y;
+    cfg.width = width;
+    cfg.height = height;
+    cfg.canGoBack = canGoBack;
+    cfg.canGoForward = canGoForward;
+    cfg.backDirectionSign = (dirSign < 0.0) ? -1 : 1;
+    cfg.isDark = isDark;
+    gSwipeOverlayConfigs[winNum] = cfg;
+
+    GBFSwipeIndicatorView* existing = findSwipeIndicatorView([win contentView]);
+    if (existing) {
+      NSView* cv = [win contentView];
+      NSRect topBounds = [cv bounds];
+      CGFloat appkitY = topBounds.size.height - (CGFloat)cfg.y - (CGFloat)cfg.height;
+      NSRect nextFrame = NSMakeRect((CGFloat)cfg.x, appkitY, (CGFloat)cfg.width, (CGFloat)cfg.height);
+      if (!NSEqualRects([existing frame], nextFrame)) {
+        [existing setFrame:nextFrame];
+      }
+    }
+  }
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value RemoveSwipeOverlay(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 1) return retFalse;
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  int64_t winNum = win ? static_cast<int64_t>([win windowNumber]) : 0;
+  if (winNum <= 0 && argc >= 2) {
+    double fallbackNum = 0.0;
+    if (napi_get_value_double(env, args[1], &fallbackNum) == 0 && fallbackNum > 0.0) {
+      winNum = static_cast<int64_t>(fallbackNum);
+    }
+  }
+  if (winNum <= 0 && !win) return retFalse;
+
+  if (winNum > 0) {
+    gSwipeOverlayConfigs.erase(winNum);
+    gLastSwipeTriggerTsByWin.erase(winNum);
+    if (gSwipeIndicatorWinNum == winNum) {
+      gSwipeIndicatorActive = false;
+      gSwipeIndicatorArmed = false;
+      gSwipeIndicatorWinNum = 0;
+    }
+    if (!win && NSApp) {
+      win = [NSApp windowWithWindowNumber:winNum];
+    }
+  }
+  if (win) {
+    removeSwipeIndicatorView([win contentView]);
+  }
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
 static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /*info*/) {
   bool pressed = ([NSEvent pressedMouseButtons] & 1) != 0;
   napi_value ret;
@@ -982,7 +1434,8 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
-      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnStartSwipe, fnStopSwipe, fnGetWinNum;
+      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnStartSwipe, fnStopSwipe, fnGetWinNum,
+      fnSyncSwipeOverlay, fnRemoveSwipeOverlay;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -997,6 +1450,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "startScrollSwipeMonitor", NAPI_AUTO_LENGTH, StartScrollSwipeMonitor, nullptr, &fnStartSwipe);
   napi_create_function(env, "stopScrollSwipeMonitor", NAPI_AUTO_LENGTH, StopScrollSwipeMonitor, nullptr, &fnStopSwipe);
   napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
+  napi_create_function(env, "syncSwipeOverlayState", NAPI_AUTO_LENGTH, SyncSwipeOverlayState, nullptr, &fnSyncSwipeOverlay);
+  napi_create_function(env, "removeSwipeOverlay", NAPI_AUTO_LENGTH, RemoveSwipeOverlay, nullptr, &fnRemoveSwipeOverlay);
   napi_set_named_property(env, exports, "listSubviewPointers", fnList);
   napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
@@ -1011,6 +1466,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "startScrollSwipeMonitor", fnStartSwipe);
   napi_set_named_property(env, exports, "stopScrollSwipeMonitor", fnStopSwipe);
   napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);
+  napi_set_named_property(env, exports, "syncSwipeOverlayState", fnSyncSwipeOverlay);
+  napi_set_named_property(env, exports, "removeSwipeOverlay", fnRemoveSwipeOverlay);
   napi_add_env_cleanup_hook(env, onEnvCleanup, nullptr);
   return exports;
 }

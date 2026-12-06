@@ -34,7 +34,32 @@ interface MacClipNativeModule {
   startScrollSwipeMonitor?: (callback: (gesture: MacScrollSwipeGesture) => void) => boolean
   stopScrollSwipeMonitor?: () => boolean
   getWindowNumber?: (windowHandle: Buffer) => number
+  syncSwipeOverlayState?: (
+    windowHandle: Buffer,
+    enabled: boolean,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    canGoBack: boolean,
+    canGoForward: boolean,
+    backDirectionSign: number,
+    isDark: boolean,
+  ) => boolean
+  removeSwipeOverlay?: (windowHandle: Buffer | null, fallbackWindowNumber?: number) => boolean
   isPrimaryMouseButtonPressed?: () => boolean
+}
+
+export interface MacSwipeOverlayState {
+  enabled: boolean
+  x: number
+  y: number
+  width: number
+  height: number
+  canGoBack: boolean
+  canGoForward: boolean
+  backDirectionSign: 1 | -1
+  isDark: boolean
 }
 
 /**
@@ -218,6 +243,49 @@ export function getMacWindowNumber(win: BaseWindow | null): number | null {
     }
   })
   return num
+}
+
+/** Pushes non-interactive swipe-indicator bounds/history state to the native AppKit layer. */
+export function syncMacSwipeOverlayState(
+  win: BaseWindow | null,
+  state: MacSwipeOverlayState,
+): void {
+  withMacWindowHandle(win, (addon, handle) => {
+    addon.syncSwipeOverlayState?.(
+      handle,
+      state.enabled,
+      state.x,
+      state.y,
+      state.width,
+      state.height,
+      state.canGoBack,
+      state.canGoForward,
+      state.backDirectionSign,
+      state.isDark,
+    )
+  })
+}
+
+/** Removes any native swipe-indicator overlay attached to `win` (or `fallbackWindowNumber`). */
+export function removeMacSwipeOverlay(
+  win: BaseWindow | null,
+  fallbackWindowNumber?: number,
+): void {
+  if (process.platform !== 'darwin') return
+  const addon = loadMacClipAddon()
+  if (!addon?.removeSwipeOverlay) return
+  const handle =
+    win && !win.isDestroyed() && typeof win.getNativeWindowHandle === 'function'
+      ? win.getNativeWindowHandle()
+      : null
+  const validFallback =
+    typeof fallbackWindowNumber === 'number' &&
+    Number.isFinite(fallbackWindowNumber) &&
+    fallbackWindowNumber > 0
+      ? fallbackWindowNumber
+      : undefined
+  if (!handle && validFallback === undefined) return
+  addon.removeSwipeOverlay(handle, validFallback)
 }
 
 export function registerMacMouseMoveListener(listener: () => void): () => void {

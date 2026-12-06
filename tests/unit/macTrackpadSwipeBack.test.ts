@@ -6,6 +6,8 @@ const state = vi.hoisted(() => ({
   activeListener: null as ((gesture: import('../../src/main/macClipHelper').MacScrollSwipeGesture) => void) | null,
   monitorDisposedCount: 0,
   monitorStartCount: 0,
+  overlayStates: new WeakMap<object, import('../../src/main/macClipHelper').MacSwipeOverlayState>(),
+  removedOverlayCalls: [] as Array<{ win: object | null; fallbackWinNum?: number }>,
   windowNumbers: new WeakMap<object, number>(),
   createdWebContents: [] as Array<Record<string, unknown>>,
 }))
@@ -98,6 +100,19 @@ vi.mock('../../src/main/macClipHelper', () => ({
   getMacWindowNumber: vi.fn((win: object | null) =>
     win ? (state.windowNumbers.get(win) ?? null) : null,
   ),
+  syncMacSwipeOverlayState: vi.fn(
+    (win: object | null, overlayState: import('../../src/main/macClipHelper').MacSwipeOverlayState) => {
+      if (win) {
+        state.overlayStates.set(win, overlayState)
+      }
+    },
+  ),
+  removeMacSwipeOverlay: vi.fn((win: object | null, fallbackWinNum?: number) => {
+    if (win) {
+      state.overlayStates.delete(win)
+    }
+    state.removedOverlayCalls.push({ win, fallbackWinNum })
+  }),
 }))
 
 import type { BaseWindow, WebContents } from 'electron'
@@ -107,6 +122,7 @@ import {
   isSystemSwipeBetweenPagesEnabled,
   registerTrackpadSwipeTarget,
   resetTrackpadSwipeRouterForTests,
+  syncTrackpadSwipeTargetOverlay,
 } from '../../src/main/macTrackpadSwipeBack'
 import { GameViewController } from '../../src/main/window/gameViewController'
 
@@ -162,6 +178,7 @@ describe('macTrackpadSwipeBack wiring & target router', () => {
     state.activeListener = null
     state.monitorDisposedCount = 0
     state.monitorStartCount = 0
+    state.removedOverlayCalls.length = 0
     state.createdWebContents.length = 0
     resetTrackpadSwipeRouterForTests()
   })
@@ -235,8 +252,8 @@ describe('macTrackpadSwipeBack wiring & target router', () => {
   })
 
   it('routes gestures strictly to the matching windowNumber and enforces game bounds', () => {
-    const winMain = {} as BaseWindow
-    const winCompanion = {} as BaseWindow
+    const winMain = { isDestroyed: () => false } as unknown as BaseWindow
+    const winCompanion = { isDestroyed: () => false } as unknown as BaseWindow
     state.windowNumbers.set(winMain, 101)
     state.windowNumbers.set(winCompanion, 202)
 
@@ -364,5 +381,85 @@ describe('macTrackpadSwipeBack wiring & target router', () => {
     closing = true
     ctrl.releaseTrackpadSwipe()
     expect(state.activeListener).toBeNull()
+  })
+
+  it('syncs native CALayer overlay bounds, focus, history capability, direction, theme, and cleanup', () => {
+    let winAlive = true
+    const win = { isDestroyed: () => !winAlive } as unknown as BaseWindow
+    state.windowNumbers.set(win, 404)
+
+    let canBack = true
+    let canForward = false
+    let focused = true
+    const fake = makeFakeWebContents({ canBack, canForward })
+    // Make dynamic getters reflect updated flags
+    ;(fake.wc.navigationHistory as unknown as Record<string, unknown>).canGoToOffset = (
+      offset: number,
+    ) => (offset === -1 ? canBack : canForward)
+    ;(fake.wc.navigationHistory as unknown as Record<string, unknown>).canGoBack = () => canBack
+    ;(fake.wc.navigationHistory as unknown as Record<string, unknown>).canGoForward = () =>
+      canForward
+    ;(fake.wc as unknown as Record<string, unknown>).isFocused = () => focused
+
+    let visible = true
+    let bounds = { x: 10, y: 38, width: 785, height: 700 }
+    let direction: 'left' | 'right' = 'left'
+    let theme: 'light' | 'dark' = 'light'
+
+    const dispose = registerTrackpadSwipeTarget({
+      id: 'overlay-test',
+      getWindow: () => (winAlive ? win : null),
+      getWebContents: () => fake.wc,
+      getGameBounds: () => bounds,
+      isGameVisible: () => visible,
+      getConfig: () => ({ enabled: true, backDirection: direction }),
+      getTheme: () => theme,
+    })
+
+    expect(state.overlayStates.get(win)).toEqual({
+      enabled: true,
+      x: 10,
+      y: 38,
+      width: 785,
+      height: 700,
+      canGoBack: true,
+      canGoForward: false,
+      backDirectionSign: 1,
+      isDark: false,
+    })
+
+    canBack = false
+    canForward = true
+    direction = 'right'
+    theme = 'dark'
+    bounds = { x: 0, y: 38, width: 900, height: 740 }
+    syncTrackpadSwipeTargetOverlay('overlay-test')
+
+    expect(state.overlayStates.get(win)).toEqual({
+      enabled: true,
+      x: 0,
+      y: 38,
+      width: 900,
+      height: 740,
+      canGoBack: false,
+      canGoForward: true,
+      backDirectionSign: -1,
+      isDark: true,
+    })
+
+    // Blurring gameView disables the indicator immediately so it never fires without navigation.
+    focused = false
+    syncTrackpadSwipeTargetOverlay('overlay-test')
+    expect(state.overlayStates.get(win)?.enabled).toBe(false)
+
+    focused = true
+    visible = false
+    syncTrackpadSwipeTargetOverlay('overlay-test')
+    expect(state.overlayStates.get(win)?.enabled).toBe(false)
+
+    // Disposing after window destruction still forwards the cached windowNumber for native cleanup.
+    winAlive = false
+    dispose()
+    expect(state.removedOverlayCalls).toContainEqual({ win: null, fallbackWinNum: 404 })
   })
 })

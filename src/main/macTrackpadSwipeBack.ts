@@ -23,6 +23,8 @@ import type { DiagnosticsSink } from './diagnostics'
 import {
   getMacWindowNumber,
   registerMacScrollSwipeListener,
+  removeMacSwipeOverlay,
+  syncMacSwipeOverlayState,
   type MacScrollSwipeGesture,
 } from './macClipHelper'
 import {
@@ -56,10 +58,12 @@ export interface TrackpadSwipeTarget {
   getGameBounds: () => Rectangle | null
   isGameVisible: () => boolean
   getConfig: () => TrackpadSwipeConfig | null
+  getTheme?: () => 'light' | 'dark'
   getDiagnostics?: () => DiagnosticsSink | null
 }
 
 const lastTriggerByTarget = new Map<string, number>()
+const lastWindowNumberByTarget = new Map<string, number>()
 const registeredTargets = new Map<string, TrackpadSwipeTarget>()
 let disposeNativeMonitor: (() => void) | null = null
 
@@ -247,6 +251,7 @@ export function handleTrackpadSwipeGesture(
     verdict.action === 'back' ? navigateHistoryBack(wc) : navigateHistoryForward(wc)
   if (navigated) {
     lastTriggerByTarget.set(targetKey, Date.now())
+    syncTrackpadSwipeTargetOverlay(targetKey)
     log(`${summary} => ${verdict.action}`)
   } else {
     log(`${summary} => ${verdict.action}-failed`)
@@ -300,6 +305,77 @@ function dispatchTrackpadSwipeGesture(gesture: MacScrollSwipeGesture): void {
 }
 
 /**
+ * Pushes the latest clip bounds, history capability, direction, and theme for a single
+ * registered target to the native AppKit edge-swipe indicator layer.
+ */
+export function syncTrackpadSwipeTargetOverlay(targetId: string): void {
+  if (process.platform !== 'darwin') return
+  const target = registeredTargets.get(targetId)
+  if (!target) return
+  const win = target.getWindow()
+  if (!win || win.isDestroyed?.()) return
+
+  const winNum = getMacWindowNumber(win)
+  if (winNum !== null) {
+    lastWindowNumberByTarget.set(targetId, winNum)
+  }
+
+  const config = target.getConfig()
+  const mode = resolveActiveSwipeMode(config)
+  const wc = target.getWebContents()
+  const bounds = target.getGameBounds()
+  const visible = target.isGameVisible()
+
+  if (
+    mode === 'off' ||
+    !visible ||
+    !wc ||
+    wc.isDestroyed() ||
+    !wc.isFocused() ||
+    !bounds ||
+    bounds.width <= 0 ||
+    bounds.height <= 0
+  ) {
+    syncMacSwipeOverlayState(win, {
+      enabled: false,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      canGoBack: false,
+      canGoForward: false,
+      backDirectionSign: 1,
+      isDark: true,
+    })
+    return
+  }
+
+  const thresholds = resolveSwipeThresholds(
+    backDirectionSign(config?.backDirection ?? 'left'),
+    isDevOverridesAllowed(),
+  )
+  syncMacSwipeOverlayState(win, {
+    enabled: true,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    canGoBack: canNavigateHistoryBack(wc),
+    canGoForward: canNavigateHistoryForward(wc),
+    backDirectionSign: thresholds.backDirection,
+    isDark: (target.getTheme?.() ?? 'dark') === 'dark',
+  })
+}
+
+/** Syncs native edge-swipe indicator state for every registered target. */
+export function syncAllTrackpadSwipeOverlays(): void {
+  if (process.platform !== 'darwin') return
+  for (const id of registeredTargets.keys()) {
+    syncTrackpadSwipeTargetOverlay(id)
+  }
+}
+
+/**
  * Ensures the single native AppKit scroll-swipe monitor is attached iff at least one
  * registered target has swipe navigation active.
  */
@@ -328,6 +404,8 @@ export function syncTrackpadSwipeMonitor(): void {
     disposeNativeMonitor = null
     dispose()
   }
+
+  syncAllTrackpadSwipeOverlays()
 }
 
 /**
@@ -342,6 +420,9 @@ export function registerTrackpadSwipeTarget(target: TrackpadSwipeTarget): () => 
     if (registeredTargets.get(target.id) === target) {
       registeredTargets.delete(target.id)
       lastTriggerByTarget.delete(target.id)
+      const fallbackWinNum = lastWindowNumberByTarget.get(target.id)
+      lastWindowNumberByTarget.delete(target.id)
+      removeMacSwipeOverlay(target.getWindow(), fallbackWinNum)
       syncTrackpadSwipeMonitor()
     }
   }
@@ -351,6 +432,7 @@ export function registerTrackpadSwipeTarget(target: TrackpadSwipeTarget): () => 
 export function resetTrackpadSwipeRouterForTests(): void {
   registeredTargets.clear()
   lastTriggerByTarget.clear()
+  lastWindowNumberByTarget.clear()
   systemSwipeCache = null
   if (disposeNativeMonitor) {
     const dispose = disposeNativeMonitor

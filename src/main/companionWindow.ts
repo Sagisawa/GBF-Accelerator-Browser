@@ -56,6 +56,7 @@ import {
   registerTrackpadSwipeTarget,
   resolveActiveSwipeMode,
   syncTrackpadSwipeMonitor,
+  syncTrackpadSwipeTargetOverlay,
   type TrackpadSwipeConfig,
 } from './macTrackpadSwipeBack'
 import {
@@ -410,6 +411,9 @@ export class CompanionWindowManager {
       }
       entry.leftMaskView?.setBackgroundColor(bg)
       entry.rightMaskView?.setBackgroundColor(bg)
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
       for (const popup of entry.childPopups.keys()) {
         if (!popup.isDestroyed()) {
           if (typeof popup.setBackgroundColor === 'function') {
@@ -667,6 +671,9 @@ export class CompanionWindowManager {
     win.on('show', () => {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
     win.on('focus', () => {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -681,6 +688,9 @@ export class CompanionWindowManager {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
     win.on('blur', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
@@ -688,6 +698,7 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('close', () => {
+      this.releaseEntryTrackpadSwipe(entry)
       entry.winSnapCtrl.detach(entry.win)
     })
     win.on('closed', () => {
@@ -990,6 +1001,14 @@ export class CompanionWindowManager {
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
+    })
+    wc.on('focus', () => {
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
 
     wc.on('did-navigate', (_e, url) => {
@@ -1009,6 +1028,9 @@ export class CompanionWindowManager {
         void entry.mobileScrollbarCssCtrl.sync(wc)
       }
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       // A subframe hash change never changes what the main document is showing.
@@ -1016,6 +1038,9 @@ export class CompanionWindowManager {
       entry.currentUrl = url
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
     wc.on('dom-ready', () => {
       if (!wc.isDestroyed()) {
@@ -1042,6 +1067,9 @@ export class CompanionWindowManager {
         wc.setZoomFactor(entry.zoomFactor)
       }
       handleMainFrameLoadDone(false)
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
     })
     wc.on('did-stop-loading', () => {
       handleMainFrameLoadDone(true)
@@ -1656,6 +1684,9 @@ export class CompanionWindowManager {
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
     entry.macClipper.sync(entry.win, layout.clipBounds, true)
+    if (clipChanged && entry.disposeTrackpadSwipe) {
+      syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+    }
     if (entry.leftMaskView) {
       const lw = Math.max(0, layout.clipBounds.x)
       entry.leftMaskView.setVisible(lw > 0)
@@ -1988,6 +2019,7 @@ export class CompanionWindowManager {
           getGameBounds: () => entry.gameClipView.getBounds?.() ?? entry.lastClipBounds,
           isGameVisible: () => !entry.win.isDestroyed() && (entry.win.isVisible?.() ?? true),
           getConfig: () => this.getTrackpadSwipeConfig?.() ?? null,
+          getTheme: () => this.getTheme(),
           getDiagnostics: () => this.diagnosticsSink ?? null,
         })
       } else {
