@@ -1,16 +1,23 @@
-import {
-  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
-  sanitizeAddressBarSearchEngine,
-  type AddressBarSearchEngine,
-} from './addressBar'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
 
-export {
-  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
-  sanitizeAddressBarSearchEngine,
-  type AddressBarSearchEngine,
+export type AddressBarSearchEngine = 'google' | 'bing' | 'none'
+
+export const DEFAULT_ADDRESS_BAR_SEARCH_ENGINE: AddressBarSearchEngine = 'google'
+
+export interface QuickSiteItem {
+  id: string
+  title: string
+  url: string
 }
+
+export const MAX_ADDRESS_BAR_QUICK_SITES = 30
+
+export {
+  GBF_QUICK_SITE_PRESETS,
+  sanitizeAddressBarQuickSites,
+  sanitizeAddressBarSearchEngine,
+} from './addressBar'
 
 export type EngineMode = 'attached' | 'spawned' | 'unavailable'
 
@@ -64,7 +71,12 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
-export type ExperimentalSectionId = 'userscripts' | 'extensions' | 'immersive' | 'companion'
+export type ExperimentalSectionId =
+  | 'userscripts'
+  | 'extensions'
+  | 'immersive'
+  | 'companion'
+  | 'quickSites'
 
 export interface TopToastOverlayState {
   visible: boolean
@@ -586,6 +598,8 @@ export interface AppSettings {
   addressBarVisible: boolean
   /** Search engine used for non-URL queries in the address bar. */
   addressBarSearchEngine: AddressBarSearchEngine
+  /** User-saved quick-access sites shown in the native quick sites menu. */
+  addressBarQuickSites: QuickSiteItem[]
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -627,6 +641,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   extensionDesktopNotificationEnabled: true,
   addressBarVisible: false,
   addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  addressBarQuickSites: [],
 }
 
 export type UpdatePhase =
@@ -756,6 +771,8 @@ export type CompanionTitlebarAction =
   | 'reload'
   | 'toggleMute'
   | 'popupMenu'
+  | 'popupQuickSites'
+  | 'toggleQuickSite'
   | 'navigate'
   | 'focusGame'
   | 'minimize'
@@ -782,6 +799,7 @@ export interface CompanionTitlebarState {
   gameEntry: GameEntryId
   addressBarVisible: boolean
   addressBarSearchEngine: AddressBarSearchEngine
+  isCurrentUrlQuickSite: boolean
 }
 
 export interface CompanionTitlebarMaxButtonState {

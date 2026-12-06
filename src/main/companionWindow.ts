@@ -11,6 +11,7 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
+import { findQuickSiteByUrl } from '@shared/addressBar'
 import {
   clampGameZoomFactor,
   DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
@@ -30,6 +31,7 @@ import {
   type GameEntryId,
   type GamePageMetrics,
   type ProfileInfo,
+  type QuickSiteItem,
   type WindowDockSide,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
@@ -68,6 +70,7 @@ import {
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
+import { buildQuickSitesMenuItems } from './quickSitesMenu'
 import {
   registerTrackpadSwipeTarget,
   resolveActiveSwipeMode,
@@ -119,6 +122,10 @@ export interface CompanionWindowManagerOptions {
   getCompanionStartPage?: () => CompanionStartPageConfig
   getAddressBarVisible?: () => boolean
   getAddressBarSearchEngine?: () => AddressBarSearchEngine
+  getAddressBarQuickSites?: () => QuickSiteItem[]
+  toggleAddressBarQuickSite?: (input: { url: string; title?: string }) => { added: boolean }
+  applyAddressBarQuickSitePresets?: () => void
+  onOpenQuickSitesSettings?: () => void
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
@@ -291,6 +298,13 @@ export class CompanionWindowManager {
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
   private readonly getAddressBarVisible?: () => boolean
   private readonly getAddressBarSearchEngine?: () => AddressBarSearchEngine
+  private readonly getAddressBarQuickSites?: () => QuickSiteItem[]
+  private readonly toggleAddressBarQuickSite?: (input: {
+    url: string
+    title?: string
+  }) => { added: boolean }
+  private readonly applyAddressBarQuickSitePresets?: () => void
+  private readonly onOpenQuickSitesSettings?: () => void
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -324,6 +338,10 @@ export class CompanionWindowManager {
     this.getCompanionStartPage = options.getCompanionStartPage
     this.getAddressBarVisible = options.getAddressBarVisible
     this.getAddressBarSearchEngine = options.getAddressBarSearchEngine
+    this.getAddressBarQuickSites = options.getAddressBarQuickSites
+    this.toggleAddressBarQuickSite = options.toggleAddressBarQuickSite
+    this.applyAddressBarQuickSitePresets = options.applyAddressBarQuickSitePresets
+    this.onOpenQuickSitesSettings = options.onOpenQuickSitesSettings
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
@@ -1543,6 +1561,8 @@ export class CompanionWindowManager {
 
   private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
     const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    const quickSites = this.getAddressBarQuickSites?.() ?? []
     return {
       platform: process.platform,
       theme: this.getTheme() === 'dark' ? 'dark' : 'light',
@@ -1554,10 +1574,11 @@ export class CompanionWindowManager {
       isFullScreen: !entry.win.isDestroyed() && entry.win.isFullScreen(),
       hasDesktopPageBarActive:
         !mobileViewportMode && (entry.mobageBarVisible || entry.gbfSubmenuVisible),
-      currentUrl: this.getEntryCurrentUrl(entry),
+      currentUrl,
       gameEntry: this.getDefaultGameEntry(),
       addressBarVisible: Boolean(this.getAddressBarVisible?.()),
       addressBarSearchEngine: this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+      isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, currentUrl)),
     }
   }
 
@@ -1616,6 +1637,10 @@ export class CompanionWindowManager {
       this.toggleEntryMute(entry)
     } else if (payload.action === 'popupMenu') {
       this.popupEntryToolbarMenu(entry, payload.anchorX)
+    } else if (payload.action === 'popupQuickSites') {
+      this.popupEntryQuickSitesMenu(entry, payload.anchorX)
+    } else if (payload.action === 'toggleQuickSite') {
+      this.toggleEntryQuickSite(entry)
     } else if (payload.action === 'navigate') {
       if (typeof payload.url === 'string') {
         this.navigateEntry(entry, payload.url)
@@ -1705,11 +1730,70 @@ export class CompanionWindowManager {
         click: () => this.focusEntryAddressBar(entry),
       },
       {
+        label: this.t('menus.quickSites.menuLabel'),
+        submenu: this.buildEntryQuickSitesMenuItems(entry),
+      },
+      {
         label: this.t('menus.companionWindow.copyCurrentUrl'),
         click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
       },
     ]
 
+    const [contentWidth] = entry.win.getContentSize()
+    const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
+    if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
+      popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
+      popupOptions.y = COMPANION_TITLE_BAR_HEIGHT
+    }
+    Menu.buildFromTemplate(template).popup(popupOptions)
+  }
+
+  private toggleEntryQuickSite(entry: CompanionWindowEntry): void {
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    if (!isExternalBrowsingUrl(currentUrl) || !this.toggleAddressBarQuickSite) return
+    const wc = entry.gameView.webContents
+    const title = !wc.isDestroyed() ? wc.getTitle() : ''
+    this.toggleAddressBarQuickSite({ url: currentUrl, title })
+    this.syncAddressBarSettings()
+  }
+
+  private buildEntryQuickSitesMenuItems(
+    entry: CompanionWindowEntry,
+  ): MenuItemConstructorOptions[] {
+    const sites = this.getAddressBarQuickSites?.() ?? []
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    const canSave = isExternalBrowsingUrl(currentUrl) && Boolean(this.toggleAddressBarQuickSite)
+    return buildQuickSitesMenuItems({
+      sites,
+      language: this.getLanguage(),
+      currentPageToggle: canSave
+        ? {
+            canSave: true,
+            isSaved: Boolean(findQuickSiteByUrl(sites, currentUrl)),
+            onToggle: () => this.toggleEntryQuickSite(entry),
+          }
+        : undefined,
+      onOpenSite: (url) => {
+        this.navigateEntry(entry, url)
+        this.focusEntryGameView(entry)
+      },
+      onApplyPresets: this.applyAddressBarQuickSitePresets
+        ? () => {
+            this.applyAddressBarQuickSitePresets?.()
+            this.syncAddressBarSettings()
+          }
+        : undefined,
+      onManageQuickSites: this.onOpenQuickSitesSettings
+        ? () => {
+            this.onOpenQuickSitesSettings?.()
+          }
+        : undefined,
+    })
+  }
+
+  private popupEntryQuickSitesMenu(entry: CompanionWindowEntry, anchorX?: number): void {
+    if (entry.win.isDestroyed()) return
+    const template = this.buildEntryQuickSitesMenuItems(entry)
     const [contentWidth] = entry.win.getContentSize()
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
     if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {

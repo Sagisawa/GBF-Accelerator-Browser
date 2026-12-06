@@ -309,6 +309,14 @@ describe('useShellStore (happy-dom)', () => {
     const hibRes = await store.hibernateProfile('alt1')
     expect(hibRes.ok).toBe(true)
 
+    emit('focusExperimentalSection', 'companion')
+    expect(store.pendingExperimentalSection).toBe('companion')
+    expect(store.consumePendingExperimentalSection()).toBe('companion')
+
+    emit('focusExperimentalSection', 'quickSites')
+    expect(store.pendingExperimentalSection).toBe('quickSites')
+    expect(store.consumePendingExperimentalSection()).toBe('quickSites')
+
     store.dispose()
   })
 })

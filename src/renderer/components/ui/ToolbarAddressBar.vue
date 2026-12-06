@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Columns2, Globe, Search } from 'lucide-vue-next'
+import { ChevronDown, Columns2, Globe, Search, Star } from 'lucide-vue-next'
 import {
   formatCompactAddressDisplay,
   resolveAddressBarInput,
@@ -18,18 +18,26 @@ const props = withDefaults(
     platform?: string
     mode?: 'inline' | 'overlay'
     allowOpenInCompanion?: boolean
+    showQuickSitesTrigger?: boolean
+    showQuickSiteStar?: boolean
+    isQuickSite?: boolean
   }>(),
   {
     language: 'zh',
     platform: 'win32',
     mode: 'inline',
     allowOpenInCompanion: false,
+    showQuickSitesTrigger: false,
+    showQuickSiteStar: false,
+    isQuickSite: false,
   },
 )
 
 const emit = defineEmits<{
   navigate: [url: string]
   openInCompanion: [url: string]
+  openQuickSites: [anchorX: number]
+  toggleQuickSite: []
   cancel: []
   focusChange: [focused: boolean]
 }>()
@@ -216,6 +224,12 @@ function handleKeyDown(event: KeyboardEvent): void {
   }
 }
 
+function emitOpenQuickSites(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : 0
+  emit('openQuickSites', anchorX)
+}
+
 defineExpose({ focusAndSelect })
 </script>
 
@@ -231,8 +245,22 @@ defineExpose({ focusAndSelect })
     ]"
     :title="errorMessage || undefined"
   >
+    <button
+      v-if="showQuickSitesTrigger"
+      type="button"
+      data-testid="toolbar-address-quick-sites"
+      class="px-1 h-4 -ml-1 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
+      :class="errorReason ? 'text-sys-red' : 'text-label-tertiary hover:text-label-primary'"
+      :title="tr('toolbar.addressBarQuickSitesTip')"
+      :aria-label="tr('toolbar.addressBarQuickSitesTip')"
+      @mousedown.prevent
+      @click="emitOpenQuickSites"
+    >
+      <Globe class="w-3 h-3" :stroke-width="1.75" />
+      <ChevronDown class="w-2.5 h-2.5 -ml-0.5 opacity-75" :stroke-width="2" />
+    </button>
     <Search
-      v-if="searchEngine !== 'none' && focused"
+      v-else-if="searchEngine !== 'none' && focused"
       class="w-3 h-3 text-label-tertiary shrink-0"
       :stroke-width="1.75"
     />
@@ -262,6 +290,29 @@ defineExpose({ focusAndSelect })
       @input="handleInput"
       @keydown="handleKeyDown"
     />
+
+    <button
+      v-if="showQuickSiteStar"
+      type="button"
+      data-testid="toolbar-address-star"
+      class="w-4 h-4 rounded flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+      :class="isQuickSite ? 'text-amber-500' : 'text-label-tertiary hover:text-amber-500'"
+      :title="
+        isQuickSite ? tr('toolbar.addressBarStarRemoveTip') : tr('toolbar.addressBarStarSaveTip')
+      "
+      :aria-label="
+        isQuickSite ? tr('toolbar.addressBarStarRemoveTip') : tr('toolbar.addressBarStarSaveTip')
+      "
+      :aria-pressed="isQuickSite"
+      @mousedown.prevent
+      @click="emit('toggleQuickSite')"
+    >
+      <Star
+        class="w-3 h-3"
+        :stroke-width="1.75"
+        :fill="isQuickSite ? 'currentColor' : 'none'"
+      />
+    </button>
 
     <button
       v-if="allowOpenInCompanion && (focused || mode === 'overlay')"

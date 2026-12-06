@@ -1,8 +1,15 @@
-import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type GameEntryId } from './types'
+import {
+  DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  DEFAULT_GAME_ENTRY,
+  MAX_ADDRESS_BAR_QUICK_SITES,
+  resolveGBFGameOrigin,
+  type AddressBarSearchEngine,
+  type GameEntryId,
+  type QuickSiteItem,
+} from './types'
 
-export type AddressBarSearchEngine = 'google' | 'bing' | 'none'
-
-export const DEFAULT_ADDRESS_BAR_SEARCH_ENGINE: AddressBarSearchEngine = 'google'
+export type { AddressBarSearchEngine, QuickSiteItem }
+export { DEFAULT_ADDRESS_BAR_SEARCH_ENGINE, MAX_ADDRESS_BAR_QUICK_SITES }
 
 export function sanitizeAddressBarSearchEngine(raw: unknown): AddressBarSearchEngine {
   if (raw === 'bing') return 'bing'
@@ -242,4 +249,173 @@ export function isExternalBrowsingUrl(rawUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+export const MAX_QUICK_SITE_TITLE_LEN = 64
+export const MAX_QUICK_SITE_URL_LEN = 2048
+export const MAX_QUICK_SITE_ID_LEN = 64
+
+export const GBF_QUICK_SITE_PRESETS: ReadonlyArray<{ title: string; url: string }> = [
+  { title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+  { title: 'NGA 碧蓝幻想', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+  { title: 'GameWith GBF', url: 'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/' },
+  { title: 'Kamigame GBF', url: 'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/' },
+]
+
+function sanitizeQuickSiteTitleText(rawTitle: string | undefined): string {
+  if (typeof rawTitle !== 'string') return ''
+  let out = ''
+  let prevSpace = false
+  for (let i = 0; i < rawTitle.length; i += 1) {
+    const ch = rawTitle[i]!
+    const code = ch.charCodeAt(0)
+    const isWhitespaceOrControl = code < 0x20 || code === 0x7f || /\s/.test(ch)
+    if (isWhitespaceOrControl) {
+      if (out.length > 0 && !prevSpace) {
+        out += ' '
+        prevSpace = true
+      }
+      continue
+    }
+    out += ch
+    prevSpace = false
+  }
+  return out.trim().slice(0, MAX_QUICK_SITE_TITLE_LEN).trim()
+}
+
+export function normalizeQuickSiteUrl(rawUrl: string): string | null {
+  const result = resolveAddressBarInput(rawUrl, { searchEngine: 'none' })
+  if (!result.ok || result.kind !== 'url') {
+    return null
+  }
+  if (result.url.length > MAX_QUICK_SITE_URL_LEN) {
+    return null
+  }
+  return result.url
+}
+
+export function buildDefaultQuickSiteTitle(url: string, rawTitle?: string): string {
+  const cleanTitle = sanitizeQuickSiteTitleText(rawTitle)
+  if (cleanTitle) {
+    return cleanTitle
+  }
+  try {
+    const parsed = new URL(url)
+    const cleanHost = parsed.hostname.replace(/^www\./i, '').trim()
+    if (cleanHost) {
+      return cleanHost.slice(0, MAX_QUICK_SITE_TITLE_LEN)
+    }
+  } catch {
+    // Fallback below
+  }
+  return 'Site'
+}
+
+function allocateUniqueQuickSiteId(usedIds: Set<string>, preferredId?: string): string {
+  const trimmed =
+    typeof preferredId === 'string'
+      ? sanitizeQuickSiteTitleText(preferredId).slice(0, MAX_QUICK_SITE_ID_LEN)
+      : ''
+  if (trimmed && !usedIds.has(trimmed)) {
+    usedIds.add(trimmed)
+    return trimmed
+  }
+  let seq = 1
+  while (usedIds.has(`site-${seq}`)) {
+    seq += 1
+  }
+  const nextId = `site-${seq}`
+  usedIds.add(nextId)
+  return nextId
+}
+
+export function sanitizeAddressBarQuickSites(raw: unknown): QuickSiteItem[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const seenUrls = new Set<string>()
+  const usedIds = new Set<string>()
+  const result: QuickSiteItem[] = []
+  for (const item of raw) {
+    if (result.length >= MAX_ADDRESS_BAR_QUICK_SITES) break
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const rawUrl = typeof obj.url === 'string' ? obj.url : ''
+    const url = normalizeQuickSiteUrl(rawUrl)
+    if (!url || seenUrls.has(url)) continue
+    seenUrls.add(url)
+    const id = allocateUniqueQuickSiteId(
+      usedIds,
+      typeof obj.id === 'string' ? obj.id : undefined,
+    )
+    const title = buildDefaultQuickSiteTitle(
+      url,
+      typeof obj.title === 'string' ? obj.title : undefined,
+    )
+    result.push({ id, title, url })
+  }
+  return result
+}
+
+export function findQuickSiteByUrl(
+  sites: ReadonlyArray<QuickSiteItem>,
+  rawUrl: string,
+): QuickSiteItem | null {
+  const normalized = normalizeQuickSiteUrl(rawUrl)
+  if (!normalized) return null
+  for (const site of sites) {
+    const siteNormalized = normalizeQuickSiteUrl(site.url)
+    if (siteNormalized === normalized) {
+      return site
+    }
+  }
+  return null
+}
+
+export function toggleQuickSiteInList(
+  sites: ReadonlyArray<QuickSiteItem>,
+  input: { url: string; title?: string },
+): { sites: QuickSiteItem[]; added: boolean } {
+  const normalized = normalizeQuickSiteUrl(input.url)
+  if (!normalized) {
+    return { sites: sites.map((s) => ({ ...s })), added: false }
+  }
+  const existing = findQuickSiteByUrl(sites, normalized)
+  if (existing) {
+    return {
+      sites: sites.filter((site) => site.id !== existing.id).map((s) => ({ ...s })),
+      added: false,
+    }
+  }
+  if (sites.length >= MAX_ADDRESS_BAR_QUICK_SITES) {
+    return { sites: sites.map((s) => ({ ...s })), added: false }
+  }
+  const usedIds = new Set(sites.map((s) => s.id))
+  const id = allocateUniqueQuickSiteId(usedIds)
+  const title = buildDefaultQuickSiteTitle(normalized, input.title)
+  return {
+    sites: [...sites.map((s) => ({ ...s })), { id, title, url: normalized }],
+    added: true,
+  }
+}
+
+export function mergeQuickSitePresets(
+  sites: ReadonlyArray<QuickSiteItem>,
+  presets: ReadonlyArray<{ title: string; url: string }> = GBF_QUICK_SITE_PRESETS,
+): QuickSiteItem[] {
+  const next = sanitizeAddressBarQuickSites(sites)
+  const seenUrls = new Set(next.map((s) => s.url))
+  const usedIds = new Set(next.map((s) => s.id))
+  for (const preset of presets) {
+    if (next.length >= MAX_ADDRESS_BAR_QUICK_SITES) break
+    const normalized = normalizeQuickSiteUrl(preset.url)
+    if (!normalized || seenUrls.has(normalized)) continue
+    seenUrls.add(normalized)
+    next.push({
+      id: allocateUniqueQuickSiteId(usedIds),
+      title: buildDefaultQuickSiteTitle(normalized, preset.title),
+      url: normalized,
+    })
+  }
+  return next
 }

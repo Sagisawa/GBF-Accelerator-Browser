@@ -1003,6 +1003,10 @@ export class WindowManager {
     this.openExperimentalSection('companion')
   }
 
+  openQuickSitesSettings(): void {
+    this.openExperimentalSection('quickSites')
+  }
+
   openExperimentalSection(section: ExperimentalSectionId): void {
     this.setActiveTab('experimental')
     this.focusToolPanelWindow()

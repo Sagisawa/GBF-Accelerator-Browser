@@ -4447,4 +4447,73 @@ describe('External browsing companion window sizing and GBF restore', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('toggles current external site in quick sites list and syncs companion titlebar star state', () => {
+    const dir = makeTempDir('ext-companion-quick-site-toggle-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const quickSites: Array<{ id: string; title: string; url: string }> = []
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getAddressBarVisible: () => true,
+      getAddressBarQuickSites: () => quickSites,
+      toggleAddressBarQuickSite: ({ url, title }) => {
+        const idx = quickSites.findIndex((s) => s.url === url)
+        if (idx !== -1) {
+          quickSites.splice(idx, 1)
+          return { added: false }
+        }
+        quickSites.push({ id: `site-${quickSites.length + 1}`, title: title || url, url })
+        return { added: true }
+      },
+    })
+
+    try {
+      companionMgr.open({ url: 'https://gbf.wiki/Main_Page' })
+      const extWin = createdCompanionWindows.at(-1)!
+      const extGameView = createdWebContentsViews.at(-1)!
+      extGameView.webContents.urlOverride = 'https://gbf.wiki/Main_Page'
+      extGameView.webContents.emit('did-navigate', {}, 'https://gbf.wiki/Main_Page')
+      const winWc = extWin.win.webContents as unknown as {
+        sentMessages: Array<{ channel: string; payload: unknown }>
+      }
+      const sender = extWin.win.webContents as unknown as Electron.WebContents
+
+      expect(companionMgr.getTitlebarStateBySender(sender)).toMatchObject({
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        isCurrentUrlQuickSite: false,
+      })
+
+      companionMgr.handleTitlebarAction(sender, { action: 'toggleQuickSite' })
+      expect(quickSites).toHaveLength(1)
+      expect(companionMgr.getTitlebarStateBySender(sender)).toMatchObject({
+        isCurrentUrlQuickSite: true,
+      })
+      expect(
+        winWc.sentMessages.some(
+          (m) =>
+            m.channel === 'companionTitlebar:state' &&
+            (m.payload as { isCurrentUrlQuickSite?: boolean }).isCurrentUrlQuickSite === true,
+        ),
+      ).toBe(true)
+
+      companionMgr.handleTitlebarAction(sender, { action: 'toggleQuickSite' })
+      expect(quickSites).toHaveLength(0)
+      expect(companionMgr.getTitlebarStateBySender(sender)?.isCurrentUrlQuickSite).toBe(false)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
 })

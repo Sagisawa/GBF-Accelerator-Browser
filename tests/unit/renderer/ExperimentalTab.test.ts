@@ -305,4 +305,53 @@ describe('ExperimentalTab.vue', () => {
       vi.useRealTimers()
     }
   })
+
+  it('scrolls to and highlights the quickSites block when pendingExperimentalSection is quickSites', async () => {
+    vi.useFakeTimers()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(ExperimentalTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            ExtensionNotificationsCard: true,
+            WindowBehaviorCard: {
+              props: ['expandQuickSitesTrigger'],
+              template:
+                '<div><div data-settings-section="quickSites" :data-expand="String(expandQuickSitesTrigger ?? 0)" class="quick-sites-probe" /></div>',
+            },
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+            DataBackupCard: true,
+          },
+        },
+      })
+      await nextTick()
+
+      store.pendingExperimentalSection = 'quickSites'
+      await nextTick()
+      await nextTick()
+
+      const target = wrapper.find('.quick-sites-probe')
+      expect(target.attributes('data-expand')).toBe('1')
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      expect(scrollSpy.mock.contexts[0]).toBe(target.element)
+      expect(target.classes()).toContain('section-focus-flash')
+      expect(store.pendingExperimentalSection).toBeNull()
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+      vi.useRealTimers()
+    }
+  })
 })

@@ -26,6 +26,7 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_ID,
+  sanitizeAddressBarQuickSites,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeOptionalGameEntry,
@@ -603,6 +604,7 @@ export class DataManagementService {
         extensionDesktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
         addressBarVisible: settings.addressBarVisible,
         addressBarSearchEngine: settings.addressBarSearchEngine,
+        addressBarQuickSites: settings.addressBarQuickSites.map((item) => ({ ...item })),
         companionStartPage: { ...settings.companionStartPage },
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
@@ -739,6 +741,9 @@ export class DataManagementService {
           : {}),
         ...(s.addressBarSearchEngine !== undefined
           ? { addressBarSearchEngine: sanitizeAddressBarSearchEngine(s.addressBarSearchEngine) }
+          : {}),
+        ...(Array.isArray(s.addressBarQuickSites)
+          ? { addressBarQuickSites: sanitizeAddressBarQuickSites(s.addressBarQuickSites) }
           : {}),
         ...(s.companionStartPage !== undefined
           ? {

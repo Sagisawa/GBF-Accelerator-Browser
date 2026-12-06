@@ -417,4 +417,92 @@ describe('WindowBehaviorCard.vue', () => {
     await bingBtn!.trigger('click')
     expect(setSearchSpy).toHaveBeenCalledWith('bing')
   })
+
+  it('manages Quick Sites list: fills presets, adds, edits, reorders, deletes, and opens in companion', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, addressBarQuickSites: [] })
+
+    const setQuickSitesSpy = vi
+      .spyOn(store, 'setAddressBarQuickSites')
+      .mockImplementation(async (sites) => {
+        store.appSettings.addressBarQuickSites = sites.map((s) => ({ ...s }))
+        return { ...store.appSettings }
+      })
+    const openCompanionSpy = vi.spyOn(store, 'openCompanionUrl').mockResolvedValue()
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.find('[data-testid="quick-sites-panel"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="quick-sites-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="quick-sites-panel"]').exists()).toBe(true)
+
+    // Invalid URL shows error without persisting
+    await wrapper.get('[data-testid="quick-site-url-input"]').setValue('javascript:alert(1)')
+    await wrapper.get('[data-testid="quick-site-submit"]').trigger('click')
+    expect(setQuickSitesSpy).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain(translate('zh', 'settings.window.quickSitesInvalidUrl'))
+
+    // IME composition Enter on title input does not submit or clear draft
+    await wrapper.get('[data-testid="quick-site-title-input"]').setValue('测试输入法')
+    await wrapper.get('[data-testid="quick-site-url-input"]').setValue('')
+    setQuickSitesSpy.mockClear()
+    await wrapper
+      .get('[data-testid="quick-site-title-input"]')
+      .trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(setQuickSitesSpy).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain(translate('zh', 'settings.window.quickSitesInvalidUrl'))
+
+    // Add a valid site
+    await wrapper.get('[data-testid="quick-site-title-input"]').setValue('Bilibili')
+    await wrapper.get('[data-testid="quick-site-url-input"]').setValue('bilibili.com')
+    await wrapper.get('[data-testid="quick-site-submit"]').trigger('click')
+    expect(setQuickSitesSpy).toHaveBeenLastCalledWith([
+      { id: 'site-1', title: 'Bilibili', url: 'https://bilibili.com/' },
+    ])
+
+    // Fill GBF guide presets
+    await wrapper.get('[data-testid="quick-sites-fill-presets"]').trigger('click')
+    expect(store.appSettings.addressBarQuickSites.length).toBeGreaterThanOrEqual(5)
+    expect(wrapper.find('[data-testid="quick-sites-fill-presets"]').exists()).toBe(false)
+
+    // Move second item up to index 0
+    await wrapper.findAll('[data-testid="quick-site-move-up"]')[1]!.trigger('click')
+    expect(store.appSettings.addressBarQuickSites[0]!.url).toBe('https://gbf.wiki/')
+
+    // Edit first item title
+    await wrapper.findAll('[data-testid="quick-site-edit"]')[0]!.trigger('click')
+    await wrapper.get('[data-testid="quick-site-title-input"]').setValue('GBF Wiki EN')
+    await wrapper.get('[data-testid="quick-site-submit"]').trigger('click')
+    expect(store.appSettings.addressBarQuickSites[0]!.title).toBe('GBF Wiki EN')
+
+    // Editing item #2 to match item #1's URL deduplicates and preserves the edited title
+    const countBeforeMerge = store.appSettings.addressBarQuickSites.length
+    await wrapper.findAll('[data-testid="quick-site-edit"]')[1]!.trigger('click')
+    await wrapper.get('[data-testid="quick-site-title-input"]').setValue('Wiki Merged Title')
+    await wrapper.get('[data-testid="quick-site-url-input"]').setValue('https://gbf.wiki/')
+    await wrapper.get('[data-testid="quick-site-submit"]').trigger('click')
+    expect(store.appSettings.addressBarQuickSites).toHaveLength(countBeforeMerge - 1)
+    expect(store.appSettings.addressBarQuickSites[0]!.title).toBe('Wiki Merged Title')
+
+    // Click row to open in companion window
+    await wrapper.findAll('[data-testid="quick-site-open"]')[0]!.trigger('click')
+    expect(openCompanionSpy).toHaveBeenCalledWith({ url: 'https://gbf.wiki/' })
+
+    // Delete first item
+    const beforeCount = store.appSettings.addressBarQuickSites.length
+    await wrapper.findAll('[data-testid="quick-site-delete"]')[0]!.trigger('click')
+    expect(store.appSettings.addressBarQuickSites).toHaveLength(beforeCount - 1)
+  })
 })

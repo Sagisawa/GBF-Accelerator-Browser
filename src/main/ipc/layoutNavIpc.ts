@@ -1,4 +1,5 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { getAddressBarShortcutLabel, getImmersiveModeShortcutLabel } from '@shared/platform'
@@ -19,6 +20,8 @@ import {
   type SetProfileDockModeInput,
   type WindowDockSide,
 } from '@shared/types'
+import { buildQuickSitesMenuItems } from '../quickSitesMenu'
+import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
 
 const VALID_RIGHT_TABS = new Set<string>([
@@ -30,6 +33,27 @@ const VALID_RIGHT_TABS = new Set<string>([
   'settings',
   'experimental',
 ])
+
+function buildMainQuickSitesMenuItems(
+  ctx: IpcContext,
+  runtime: ProfileRuntime,
+): MenuItemConstructorOptions[] {
+  const settings = ctx.appSettingsManager?.getSettings?.()
+  return buildQuickSitesMenuItems({
+    sites: settings?.addressBarQuickSites ?? [],
+    language: settings?.language ?? 'zh',
+    onOpenSite: (url) => {
+      if (isExternalBrowsingUrl(url)) {
+        runtime.companionWindows?.open?.({ url })
+      } else {
+        runtime.windowManager.navigate(url)
+        runtime.windowManager.focusGameView?.()
+      }
+    },
+    onApplyPresets: () => ctx.appSettingsManager?.applyAddressBarQuickSitePresets?.(),
+    onManageQuickSites: () => runtime.windowManager.openQuickSitesSettings?.(),
+  })
+}
 
 export function registerLayoutNavIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, (event) => {
@@ -302,6 +326,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
       },
       {
+        label: ctx.t('menus.quickSites.menuLabel'),
+        submenu: buildMainQuickSitesMenuItems(ctx, runtime),
+      },
+      {
         label: ctx.t('menus.toolbar.copyUrl'),
         click: () => {
           runtime.windowManager.copyCurrentUrl()
@@ -564,6 +592,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       })
     }
 
+    template.push({
+      label: ctx.t('menus.quickSites.menuLabel'),
+      submenu: buildMainQuickSitesMenuItems(ctx, runtime),
+    })
+
     const modeItems: Array<{ mode: CompanionStartPageMode; labelKey: string }> = [
       { mode: 'current', labelKey: 'settings.window.companionStartCurrent' },
       { mode: 'mypage', labelKey: 'settings.window.companionStartMypage' },
@@ -610,6 +643,14 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       )
     }
 
+    runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, (event, anchorX?: number) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) return
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
+    const template = buildMainQuickSitesMenuItems(ctx, runtime)
     runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
   })
 

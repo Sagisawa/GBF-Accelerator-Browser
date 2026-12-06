@@ -38,6 +38,7 @@ import {
   type OpenCompanionInput,
   type ProfileActionResult,
   type ProfileInfo,
+  type QuickSiteItem,
   type ToolPanelAttachmentMode,
   type TrackpadSwipeBackDirection,
   type RenameProfileInput,
@@ -656,7 +657,13 @@ export const useShellStore = defineStore('shell', () => {
         }
       }),
       api.onFocusExperimentalSection((section) => {
-        if (section === 'userscripts' || section === 'extensions' || section === 'immersive') {
+        if (
+          section === 'userscripts' ||
+          section === 'extensions' ||
+          section === 'immersive' ||
+          section === 'companion' ||
+          section === 'quickSites'
+        ) {
           pendingExperimentalSection.value = section
         }
       }),
@@ -1463,6 +1470,21 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings> {
+    const plainSites = sites.map((item) => ({
+      id: String(item.id),
+      title: String(item.title),
+      url: String(item.url),
+    }))
+    const next = await window.gbfShell.setAddressBarQuickSites(plainSites)
+    appSettings.value = next
+    return next
+  }
+
+  async function popupQuickSitesMenu(anchorX?: number): Promise<void> {
+    await window.gbfShell.popupQuickSitesMenu?.(anchorX)
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -2119,6 +2141,8 @@ export const useShellStore = defineStore('shell', () => {
     setCustomExtensionsToolbarButtonEnabled,
     setAddressBarVisible,
     setAddressBarSearchEngine,
+    setAddressBarQuickSites,
+    popupQuickSitesMenu,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,

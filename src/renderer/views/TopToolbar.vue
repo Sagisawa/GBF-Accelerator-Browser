@@ -149,6 +149,18 @@ function handleAddressFocusChange(focused: boolean): void {
   }
 }
 
+function openQuickSitesFromEvent(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void store.popupQuickSitesMenu(anchorX)
+}
+
+function handleOverlayOpenQuickSites(anchorX: number): void {
+  addressBarExpanded.value = false
+  window.gbfShell?.setAddressBarFocused?.(false)
+  void store.popupQuickSitesMenu(anchorX)
+}
+
 onMounted(() => {
   unsubscribeMaxBtnState =
     window.gbfShell?.onWindowMaxButtonState?.((state) => {
@@ -343,8 +355,10 @@ const TOOLBAR_BTN_SURFACE_CLASS =
           :language="store.appSettings.language"
           :platform="store.appMeta.platform"
           allow-open-in-companion
+          show-quick-sites-trigger
           @navigate="handleAddressNavigate"
           @open-in-companion="handleAddressOpenInCompanion"
+          @open-quick-sites="store.popupQuickSitesMenu($event)"
           @cancel="handleAddressCancel"
           @focus-change="handleAddressFocusChange"
         />
@@ -357,6 +371,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
         :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
         :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
         @click="openAddressBar({ forceOverlay: true })"
+        @contextmenu.prevent="openQuickSitesFromEvent"
       >
         <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
@@ -520,8 +535,10 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       :language="store.appSettings.language"
       :platform="store.appMeta.platform"
       allow-open-in-companion
+      show-quick-sites-trigger
       @navigate="handleAddressNavigate"
       @open-in-companion="handleAddressOpenInCompanion"
+      @open-quick-sites="handleOverlayOpenQuickSites"
       @cancel="handleAddressCancel"
       @focus-change="handleAddressFocusChange"
     />

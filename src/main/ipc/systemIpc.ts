@@ -19,6 +19,7 @@ import {
   type CompanionStartPageConfig,
   type GameEntryId,
   type HomePageConfig,
+  type QuickSiteItem,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
@@ -145,6 +146,11 @@ export function registerSystemIpc(ctx: IpcContext): void {
     IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE,
     (_event, engine: AddressBarSearchEngine) =>
       ctx.appSettingsManager.setAddressBarSearchEngine(engine),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES,
+    (_event, sites: QuickSiteItem[]) =>
+      ctx.appSettingsManager.setAddressBarQuickSites(sites),
   )
   ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
     ctx.appSettingsManager.updateBossKey(patch),

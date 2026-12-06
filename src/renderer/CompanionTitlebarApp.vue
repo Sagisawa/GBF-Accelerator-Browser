@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowLeft, Ellipsis, Globe, RefreshCw, VolumeX } from 'lucide-vue-next'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared/i18n'
 import { getAddressBarShortcutLabel } from '@shared/platform'
 import {
@@ -39,6 +40,7 @@ const state = ref<CompanionTitlebarState>({
   gameEntry: 'web',
   addressBarVisible: false,
   addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  isCurrentUrlQuickSite: false,
 })
 
 const nativeMaxBtnHovered = ref(false)
@@ -50,6 +52,7 @@ const overlayAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(
 const isMac = computed(() => state.value.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
 const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.value.platform))
+const isExternalCurrentUrl = computed(() => isExternalBrowsingUrl(state.value.currentUrl))
 
 function t(key: string, params?: Record<string, string | number>): string {
   return translate(state.value.language, key, params)
@@ -63,6 +66,7 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
     gameEntry: next.gameEntry ?? 'web',
     addressBarVisible: Boolean(next.addressBarVisible),
     addressBarSearchEngine: next.addressBarSearchEngine ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+    isCurrentUrlQuickSite: Boolean(next.isCurrentUrlQuickSite),
   }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
@@ -114,6 +118,17 @@ function openMoreMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
   sendAction('popupMenu', anchorX)
+}
+
+function openQuickSitesFromEvent(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  sendAction('popupQuickSites', anchorX)
+}
+
+function handleOverlayOpenQuickSites(anchorX: number): void {
+  addressBarExpanded.value = false
+  sendAction('popupQuickSites', anchorX)
 }
 
 let unsubscribeState: (() => void) | null = null
@@ -194,7 +209,12 @@ onBeforeUnmount(() => {
                 :search-engine="state.addressBarSearchEngine"
                 :language="state.language"
                 :platform="state.platform"
+                show-quick-sites-trigger
+                :show-quick-site-star="isExternalCurrentUrl"
+                :is-quick-site="state.isCurrentUrlQuickSite"
                 @navigate="handleAddressNavigate"
+                @open-quick-sites="(x) => sendAction('popupQuickSites', x)"
+                @toggle-quick-site="sendAction('toggleQuickSite')"
                 @cancel="handleAddressCancel"
                 @focus-change="handleAddressFocusChange"
               />
@@ -207,6 +227,7 @@ onBeforeUnmount(() => {
               :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
               :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
               @click="openAddressBar({ forceOverlay: true })"
+              @contextmenu.prevent="openQuickSitesFromEvent"
             >
               <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
             </button>
@@ -260,7 +281,12 @@ onBeforeUnmount(() => {
         :search-engine="state.addressBarSearchEngine"
         :language="state.language"
         :platform="state.platform"
+        show-quick-sites-trigger
+        :show-quick-site-star="isExternalCurrentUrl"
+        :is-quick-site="state.isCurrentUrlQuickSite"
         @navigate="handleAddressNavigate"
+        @open-quick-sites="handleOverlayOpenQuickSites"
+        @toggle-quick-site="sendAction('toggleQuickSite')"
         @cancel="handleAddressCancel"
         @focus-change="handleAddressFocusChange"
       />

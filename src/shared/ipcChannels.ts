@@ -27,6 +27,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_USERSCRIPTS_MENU: 'toolbar:popupUserscriptsMenu',
   TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU: 'toolbar:popupCustomExtensionsMenu',
   TOOLBAR_POPUP_COMPANION_MENU: 'toolbar:popupCompanionMenu',
+  TOOLBAR_POPUP_QUICK_SITES_MENU: 'toolbar:popupQuickSitesMenu',
   TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
   TAB_OVERFLOW_SELECT: 'tabOverflow:select',
   TAB_OVERFLOW_CLOSE: 'tabOverflow:close',
@@ -98,6 +99,7 @@ export const IPC_CHANNELS = {
   APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED: 'app:setExtensionDesktopNotificationEnabled',
   APP_SET_ADDRESS_BAR_VISIBLE: 'app:setAddressBarVisible',
   APP_SET_ADDRESS_BAR_SEARCH_ENGINE: 'app:setAddressBarSearchEngine',
+  APP_SET_ADDRESS_BAR_QUICK_SITES: 'app:setAddressBarQuickSites',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

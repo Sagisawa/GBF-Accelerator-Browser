@@ -11,6 +11,7 @@ import type {
   GameEntryId,
   ImmersiveHoverArea,
   ImmersiveToolbarTriggerMode,
+  QuickSiteItem,
   ToolPanelAttachmentMode,
   WindowDockSide,
 } from './types'
@@ -103,6 +104,7 @@ export interface BrowserConfigBundle {
     extensionDesktopNotificationEnabled?: boolean
     addressBarVisible?: boolean
     addressBarSearchEngine?: AddressBarSearchEngine
+    addressBarQuickSites?: QuickSiteItem[]
     companionStartPage?: CompanionStartPageConfig
   }
   bookmarks: BookmarkExportPayload

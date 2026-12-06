@@ -285,6 +285,14 @@ export class ProfileRuntime {
       getAddressBarVisible: () => this.appSettingsManager.getSettings().addressBarVisible,
       getAddressBarSearchEngine: () =>
         this.appSettingsManager.getSettings().addressBarSearchEngine,
+      getAddressBarQuickSites: () =>
+        this.appSettingsManager.getSettings().addressBarQuickSites,
+      toggleAddressBarQuickSite: (input) =>
+        this.appSettingsManager.toggleAddressBarQuickSite(input),
+      applyAddressBarQuickSitePresets: () => {
+        this.appSettingsManager.applyAddressBarQuickSitePresets()
+      },
+      onOpenQuickSitesSettings: () => this.windowManager.openQuickSitesSettings(),
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,

@@ -745,10 +745,11 @@ describe('TopToolbar.vue', () => {
     })
 
     const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    const popupQuickSitesMenu = vi.fn(async () => {})
     Object.defineProperty(window, 'gbfShell', {
       configurable: true,
       writable: true,
-      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar },
+      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar, popupQuickSitesMenu },
     })
 
     try {
@@ -760,10 +761,16 @@ describe('TopToolbar.vue', () => {
       expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
       expect(focusAddressBarListener).not.toBeNull()
 
-      // Temporary expand via Alt+D / menu signal hides underlying nav/right controls
+      // Temporary expand via Alt+D / menu signal hides underlying nav/right controls and exposes Quick Sites trigger (clicking it collapses overlay)
       focusAddressBarListener!()
       await wrapper.vm.$nextTick()
       expect(wrapper.get('nav').classes()).toContain('invisible')
+      await wrapper.get('[data-testid="toolbar-address-quick-sites"]').trigger('click')
+      expect(popupQuickSitesMenu).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      popupQuickSitesMenu.mockClear()
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
       expect(wrapper.get('[data-testid="toolbar-address-open-companion"]').attributes('title')).toBe(
         translate('zh', 'toolbar.addressBarOpenCompanionTip', { shortcut: 'Alt+Enter' }),
       )
@@ -805,6 +812,11 @@ describe('TopToolbar.vue', () => {
       // Persistent inline mode renders compact display, blurs & resets on Alt+Enter, and navigates on Enter
       store.appSettings.addressBarVisible = true
       await wrapper.vm.$nextTick()
+      await wrapper.get('[data-testid="toolbar-address-trigger"]').trigger('contextmenu')
+      expect(popupQuickSitesMenu).toHaveBeenCalledTimes(1)
+      popupQuickSitesMenu.mockClear()
+      await wrapper.get('[data-testid="toolbar-address-quick-sites"]').trigger('click')
+      expect(popupQuickSitesMenu).toHaveBeenCalledTimes(1)
       const inlineInput = wrapper.get('[data-testid="toolbar-address-input"]')
       expect((inlineInput.element as HTMLInputElement).value).toBe('game.granbluefantasy.jp/#mypage')
 
@@ -899,10 +911,11 @@ describe('TopToolbar.vue', () => {
     })
 
     const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    const popupQuickSitesMenu = vi.fn(async () => {})
     Object.defineProperty(window, 'gbfShell', {
       configurable: true,
       writable: true,
-      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar },
+      value: { navigate, focusGameView, setAddressBarFocused, onFocusAddressBar, popupQuickSitesMenu },
     })
 
     const selectSpy = vi.spyOn(HTMLInputElement.prototype, 'select').mockImplementation(() => {})

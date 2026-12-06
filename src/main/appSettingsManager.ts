@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { globalShortcut } from 'electron'
+import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar'
 import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
@@ -9,6 +10,7 @@ import {
   DEFAULT_BOSS_KEY_CONFIG,
   DEFAULT_COMPANION_START_PAGE,
   DEFAULT_HOME_PAGE,
+  sanitizeAddressBarQuickSites,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeHomePage,
@@ -23,6 +25,7 @@ import {
   type HomePageConfig,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
+  type QuickSiteItem,
   type ToolPanelAttachmentMode,
   type TrackpadSwipeBackDirection,
 } from '@shared/types'
@@ -75,6 +78,7 @@ interface PersistedAppSettings {
   extensionDesktopNotificationEnabled?: boolean
   addressBarVisible?: boolean
   addressBarSearchEngine?: AddressBarSearchEngine
+  addressBarQuickSites?: QuickSiteItem[]
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
@@ -165,6 +169,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
+      addressBarQuickSites: [],
     }
   }
   const obj = raw as Record<string, unknown>
@@ -234,6 +239,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         ? obj.addressBarVisible
         : DEFAULT_APP_SETTINGS.addressBarVisible,
     addressBarSearchEngine: sanitizeAddressBarSearchEngine(obj.addressBarSearchEngine),
+    addressBarQuickSites: sanitizeAddressBarQuickSites(obj.addressBarQuickSites),
   }
 }
 
@@ -300,6 +306,7 @@ export class AppSettingsManager {
       bossKeyError: null,
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
+      addressBarQuickSites: [],
     }
     if (migrated.onboardingCompleted) {
       this.persist(migrated)
@@ -337,6 +344,7 @@ export class AppSettingsManager {
       extensionDesktopNotificationEnabled: target.extensionDesktopNotificationEnabled,
       addressBarVisible: target.addressBarVisible,
       addressBarSearchEngine: target.addressBarSearchEngine,
+      addressBarQuickSites: target.addressBarQuickSites.map((item) => ({ ...item })),
     }))
   }
 
@@ -376,6 +384,7 @@ export class AppSettingsManager {
       extensionDesktopNotificationEnabled: this.settings.extensionDesktopNotificationEnabled,
       addressBarVisible: this.settings.addressBarVisible,
       addressBarSearchEngine: this.settings.addressBarSearchEngine,
+      addressBarQuickSites: this.settings.addressBarQuickSites.map((item) => ({ ...item })),
     }
   }
 
@@ -624,6 +633,66 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  private areQuickSiteListsEqual(
+    a: ReadonlyArray<QuickSiteItem>,
+    b: ReadonlyArray<QuickSiteItem>,
+  ): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i]!.id !== b[i]!.id || a[i]!.title !== b[i]!.title || a[i]!.url !== b[i]!.url) {
+        return false
+      }
+    }
+    return true
+  }
+
+  setAddressBarQuickSites(sites: QuickSiteItem[]): AppSettings {
+    const next = sanitizeAddressBarQuickSites(sites)
+    if (this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, next)) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      addressBarQuickSites: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  toggleAddressBarQuickSite(input: { url: string; title?: string }): {
+    settings: AppSettings
+    added: boolean
+  } {
+    const result = toggleQuickSiteInList(this.settings.addressBarQuickSites, input)
+    if (!this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, result.sites)) {
+      this.settings = {
+        ...this.settings,
+        addressBarQuickSites: result.sites,
+      }
+      this.persist()
+      this.emitChanged()
+    }
+    return {
+      settings: this.getSettings(),
+      added: result.added,
+    }
+  }
+
+  applyAddressBarQuickSitePresets(): AppSettings {
+    const next = mergeQuickSitePresets(this.settings.addressBarQuickSites)
+    if (this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, next)) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      addressBarQuickSites: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.raidIdAutoPasteEnabled === next) {
@@ -813,6 +882,7 @@ export class AppSettingsManager {
     extensionDesktopNotificationEnabled?: boolean
     addressBarVisible?: boolean
     addressBarSearchEngine?: AddressBarSearchEngine
+    addressBarQuickSites?: QuickSiteItem[]
     companionStartPage?: CompanionStartPageConfig
   }): AppSettings {
     const nextOnboarding =
@@ -903,6 +973,10 @@ export class AppSettingsManager {
         input.addressBarSearchEngine !== undefined
           ? sanitizeAddressBarSearchEngine(input.addressBarSearchEngine)
           : this.settings.addressBarSearchEngine,
+      addressBarQuickSites:
+        input.addressBarQuickSites !== undefined
+          ? sanitizeAddressBarQuickSites(input.addressBarQuickSites)
+          : this.settings.addressBarQuickSites,
       companionStartPage:
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)
@@ -934,6 +1008,7 @@ export class AppSettingsManager {
       bossKeyError: null,
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
+      addressBarQuickSites: [],
     }
     return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true)
   }

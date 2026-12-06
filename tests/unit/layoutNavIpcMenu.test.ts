@@ -27,6 +27,7 @@ import type {
   CompanionStartPageConfig,
   DownloadItemInfo,
   ImmersiveToolbarTriggerMode,
+  QuickSiteItem,
 } from '@shared/types'
 
 describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
@@ -35,6 +36,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentTriggerMode: ImmersiveToolbarTriggerMode
   let currentGameUrl: string
   let currentCompanionStartPage: CompanionStartPageConfig
+  let currentQuickSites: QuickSiteItem[]
   let openCompanionWindowsList: Array<{ id: number }>
   let capturedTemplate: MenuItemConstructorOptions[]
   let currentDownloads: DownloadItemInfo[]
@@ -55,6 +57,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   const detachedPanelWin = { id: 43, isDestroyed: () => false, minimize: () => toolPanelMinimize() }
   let openImmersiveSettings: ReturnType<typeof vi.fn>
   let openCompanionSettings: ReturnType<typeof vi.fn>
+  let openQuickSitesSettings: ReturnType<typeof vi.fn>
+  let navigateMainWindow: ReturnType<typeof vi.fn>
+  let applyAddressBarQuickSitePresets: ReturnType<typeof vi.fn>
   let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
   let setCompanionStartPage: ReturnType<typeof vi.fn>
   let companionOpen: ReturnType<typeof vi.fn>
@@ -68,6 +73,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     currentTriggerMode = 'handle'
     currentGameUrl = 'https://game.granbluefantasy.jp/#raid/12345'
     currentCompanionStartPage = { mode: 'current', customUrl: '' }
+    currentQuickSites = []
     openCompanionWindowsList = []
     capturedTemplate = []
     currentDownloads = []
@@ -84,6 +90,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     companionHandleTitlebarAction = vi.fn()
     openImmersiveSettings = vi.fn()
     openCompanionSettings = vi.fn()
+    openQuickSitesSettings = vi.fn()
+    navigateMainWindow = vi.fn()
+    applyAddressBarQuickSitePresets = vi.fn()
     setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
       currentTriggerMode = mode
     })
@@ -143,6 +152,8 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         toggleGbfSubmenu: vi.fn(),
         openImmersiveSettings,
         openCompanionSettings,
+        openQuickSitesSettings,
+        navigate: navigateMainWindow,
         getGameTabInfo: () => ({ id: 1, url: currentGameUrl }),
         getShellWebContents: () => mainShellSender,
         minimizeMainWindow,
@@ -177,11 +188,14 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       },
       appSettingsManager: {
         getSettings: () => ({
+          language: 'zh',
           immersiveToolbarTrigger: currentTriggerMode,
           companionStartPage: currentCompanionStartPage,
+          addressBarQuickSites: currentQuickSites,
         }),
         setImmersiveToolbarTrigger,
         setCompanionStartPage,
+        applyAddressBarQuickSitePresets,
       },
       t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
       buildProfileMenuTemplate: () => [],
@@ -556,5 +570,58 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     onSetAddressBarFocused({ sender: mainShellSender }, true)
     expect(focusGameView).toHaveBeenCalledTimes(1)
     expect(setAddressBarFocused).toHaveBeenCalledWith(true)
+  })
+
+  it('builds Quick Sites submenu in more menu and TOOLBAR_POPUP_QUICK_SITES_MENU routing external URLs to companion and GBF URLs to main view', () => {
+    const moreHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    moreHandler({ sender: mainShellSender }, 100)
+
+    const quickSitesMenuItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.quickSites.menuLabel'),
+    )
+    expect(quickSitesMenuItem).toBeDefined()
+    const emptySubmenu = quickSitesMenuItem!.submenu as MenuItemConstructorOptions[]
+    const fillItem = emptySubmenu.find(
+      (item) => item.label === translate('zh', 'menus.quickSites.fillPresets'),
+    )
+    const manageItem = emptySubmenu.find(
+      (item) => item.label === translate('zh', 'menus.quickSites.manage'),
+    )
+    fillItem!.click?.({} as never, undefined, {} as never)
+    manageItem!.click?.({} as never, undefined, {} as never)
+    expect(applyAddressBarQuickSitePresets).toHaveBeenCalledTimes(1)
+    expect(openQuickSitesSettings).toHaveBeenCalledTimes(1)
+
+    currentQuickSites = [
+      { id: 'site-1', title: 'Wiki & Guide', url: 'https://gbf.wiki/' },
+      { id: 'site-2', title: 'GBF Top', url: 'https://game.granbluefantasy.jp/#mypage' },
+    ]
+    const quickSitesHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU)!
+    quickSitesHandler({ sender: mainShellSender }, 180)
+    expect(popupTargetWinArg).toBe(senderWin)
+
+    const externalItem = capturedTemplate.find((item) => item.label === 'Wiki && Guide')
+    const gbfItem = capturedTemplate.find((item) => item.label === 'GBF Top')
+    expect(externalItem).toBeDefined()
+    expect(gbfItem).toBeDefined()
+
+    externalItem!.click?.({} as never, undefined, {} as never)
+    expect(companionOpen).toHaveBeenCalledWith({ url: 'https://gbf.wiki/' })
+    expect(navigateMainWindow).not.toHaveBeenCalled()
+
+    gbfItem!.click?.({} as never, undefined, {} as never)
+    expect(navigateMainWindow).toHaveBeenCalledWith('https://game.granbluefantasy.jp/#mypage')
+    expect(focusGameView).toHaveBeenCalled()
+
+    const companionMenuHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU)!
+    companionMenuHandler({ sender: mainShellSender }, 90)
+    const companionQuickSites = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.quickSites.menuLabel'),
+    )
+    expect(companionQuickSites).toBeDefined()
+    const companionSub = companionQuickSites!.submenu as MenuItemConstructorOptions[]
+    const companionExternal = companionSub.find((item) => item.label === 'Wiki && Guide')
+    companionExternal!.click?.({} as never, undefined, {} as never)
+    expect(companionOpen).toHaveBeenCalledTimes(2)
   })
 })

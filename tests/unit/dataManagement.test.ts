@@ -345,6 +345,9 @@ describe('DataManagementService', () => {
     h.appSettingsManager.setExtensionDesktopNotificationEnabled(false)
     h.appSettingsManager.setAddressBarVisible(true)
     h.appSettingsManager.setAddressBarSearchEngine('bing')
+    h.appSettingsManager.setAddressBarQuickSites([
+      { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
     h.appSettingsManager.setImmersiveToolbarTrigger('shortcut')
     h.appSettingsManager.setImmersiveHoverDelayMs(500)
     h.appSettingsManager.setImmersiveHoverArea('full')
@@ -371,6 +374,9 @@ describe('DataManagementService', () => {
     expect(exported.appSettings.extensionDesktopNotificationEnabled).toBe(false)
     expect(exported.appSettings.addressBarVisible).toBe(true)
     expect(exported.appSettings.addressBarSearchEngine).toBe('bing')
+    expect(exported.appSettings.addressBarQuickSites).toEqual([
+      { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
     expect(exported.appSettings.immersiveToolbarTrigger).toBe('shortcut')
     expect(exported.appSettings.immersiveHoverDelayMs).toBe(500)
     expect(exported.appSettings.immersiveHoverArea).toBe('full')
@@ -397,6 +403,7 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().extensionDesktopNotificationEnabled).toBe(true)
     expect(h.appSettingsManager.getSettings().addressBarVisible).toBe(false)
     expect(h.appSettingsManager.getSettings().addressBarSearchEngine).toBe('google')
+    expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([])
     expect(h.appSettingsManager.getSettings().immersiveToolbarTrigger).toBe('handle')
     expect(h.appSettingsManager.getSettings().immersiveHoverDelayMs).toBe(200)
     expect(h.appSettingsManager.getSettings().immersiveHoverArea).toBe('center')
@@ -420,6 +427,9 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().extensionDesktopNotificationEnabled).toBe(false)
     expect(h.appSettingsManager.getSettings().addressBarVisible).toBe(true)
     expect(h.appSettingsManager.getSettings().addressBarSearchEngine).toBe('bing')
+    expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([
+      { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
     expect(h.appSettingsManager.getSettings().immersiveToolbarTrigger).toBe('shortcut')
     expect(h.appSettingsManager.getSettings().immersiveHoverDelayMs).toBe(500)
     expect(h.appSettingsManager.getSettings().immersiveHoverArea).toBe('full')

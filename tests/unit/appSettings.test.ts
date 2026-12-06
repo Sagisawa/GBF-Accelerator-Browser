@@ -214,6 +214,7 @@ describe('AppSettingsManager', () => {
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
+      addressBarQuickSites: [],
     })
 
     expect(
@@ -264,6 +265,7 @@ describe('AppSettingsManager', () => {
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
+      addressBarQuickSites: [],
     })
   })
 
@@ -289,6 +291,45 @@ describe('AppSettingsManager', () => {
     const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
     expect(reset.addressBarVisible).toBe(false)
     expect(reset.addressBarSearchEngine).toBe('google')
+  })
+
+  it('persists, toggles, merges presets, imports, and resets addressBarQuickSites', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().addressBarQuickSites).toEqual([])
+
+    const toggledOn = mgr.toggleAddressBarQuickSite({
+      url: 'https://gbf.wiki/',
+      title: 'GBF Wiki',
+    })
+    expect(toggledOn.added).toBe(true)
+    expect(toggledOn.settings.addressBarQuickSites).toEqual([
+      { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
+
+    const withPresets = mgr.applyAddressBarQuickSitePresets()
+    expect(withPresets.addressBarQuickSites.length).toBeGreaterThanOrEqual(4)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().addressBarQuickSites).toEqual(withPresets.addressBarQuickSites)
+
+    const toggledOff = reloaded.toggleAddressBarQuickSite({ url: 'https://gbf.wiki/' })
+    expect(toggledOff.added).toBe(false)
+    expect(toggledOff.settings.addressBarQuickSites.some((s) => s.url === 'https://gbf.wiki/')).toBe(false)
+
+    const imported = reloaded.applyImportedSettings({
+      addressBarQuickSites: [
+        { id: 'custom-1', title: 'Custom', url: 'bbs.nga.cn/thread.php?fid=560' },
+        { id: 'bad', title: 'Bad', url: 'javascript:alert(1)' },
+      ],
+    })
+    expect(imported.addressBarQuickSites).toEqual([
+      { id: 'custom-1', title: 'Custom', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+    ])
+
+    const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.addressBarQuickSites).toEqual([])
   })
 
   it('defaults tarouToolbarButtonEnabled to false and persists opt-in changes', () => {

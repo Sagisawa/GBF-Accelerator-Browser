@@ -26,6 +26,7 @@ import type {
   OpenCompanionInput,
   ProfileActionResult,
   ProfileInfo,
+  QuickSiteItem,
   RenameProfileInput,
   SetProfileDockModeInput,
   SetProfileGameEntryInput,
@@ -138,6 +139,7 @@ export interface GbfShellApi {
   setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings>
   setAddressBarVisible(enabled: boolean): Promise<AppSettings>
   setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings>
+  setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -200,6 +202,7 @@ export interface GbfShellApi {
   popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
   popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
   popupToolbarCompanionMenu(anchorX?: number): Promise<void>
+  popupQuickSitesMenu(anchorX?: number): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -383,6 +386,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, Boolean(enabled)),
   setAddressBarSearchEngine: (engine) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE, engine),
+  setAddressBarQuickSites: (sites) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES, sites),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
@@ -462,6 +467,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU, anchorX),
   popupToolbarCompanionMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU, anchorX),
+  popupQuickSitesMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, anchorX),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>

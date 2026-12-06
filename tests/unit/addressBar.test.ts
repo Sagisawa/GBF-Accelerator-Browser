@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildDefaultQuickSiteTitle,
+  findQuickSiteByUrl,
   formatCompactAddressDisplay,
+  GBF_QUICK_SITE_PRESETS,
   isExternalBrowsingUrl,
+  MAX_ADDRESS_BAR_QUICK_SITES,
+  mergeQuickSitePresets,
+  normalizeQuickSiteUrl,
   resolveAddressBarInput,
+  sanitizeAddressBarQuickSites,
   sanitizeAddressBarSearchEngine,
+  toggleQuickSiteInList,
 } from '@shared/addressBar'
 
 describe('sanitizeAddressBarSearchEngine', () => {
@@ -186,5 +194,60 @@ describe('isExternalBrowsingUrl', () => {
     expect(isExternalBrowsingUrl('javascript:alert(1)')).toBe(false)
     expect(isExternalBrowsingUrl('about:blank')).toBe(false)
     expect(isExternalBrowsingUrl('not a url')).toBe(false)
+  })
+})
+
+describe('quick site helpers', () => {
+  it('normalizes valid http/https URLs and rejects hash or blocked schemes', () => {
+    expect(normalizeQuickSiteUrl('gbf.wiki')).toBe('https://gbf.wiki/')
+    expect(normalizeQuickSiteUrl(' https://bbs.nga.cn/thread.php?fid=560 ')).toBe(
+      'https://bbs.nga.cn/thread.php?fid=560',
+    )
+    expect(normalizeQuickSiteUrl('#mypage')).toBeNull()
+    expect(normalizeQuickSiteUrl('javascript:alert(1)')).toBeNull()
+    expect(normalizeQuickSiteUrl('file:///etc/passwd')).toBeNull()
+    expect(normalizeQuickSiteUrl('')).toBeNull()
+  })
+
+  it('builds default titles from custom text or stripped hostname', () => {
+    expect(buildDefaultQuickSiteTitle('https://www.gbf.wiki/', '  GBF\n Wiki  ')).toBe('GBF Wiki')
+    expect(buildDefaultQuickSiteTitle('https://www.gbf.wiki/', '')).toBe('gbf.wiki')
+  })
+
+  it('sanitizes, deduplicates, and caps quick sites list', () => {
+    const raw = [
+      { id: 'a', title: 'Wiki', url: 'gbf.wiki' },
+      { id: 'a-dup', title: 'Duplicate Wiki', url: 'https://gbf.wiki/' },
+      { id: '', title: '', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+      { id: 'bad1', title: 'Hash', url: '#mypage' },
+      { id: 'bad2', title: 'JS', url: 'javascript:alert(1)' },
+    ]
+    expect(sanitizeAddressBarQuickSites(raw)).toEqual([
+      { id: 'a', title: 'Wiki', url: 'https://gbf.wiki/' },
+      { id: 'site-1', title: 'bbs.nga.cn', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+    ])
+
+    const oversized = Array.from({ length: MAX_ADDRESS_BAR_QUICK_SITES + 5 }, (_, idx) => ({
+      id: `item-${idx}`,
+      title: `Site ${idx}`,
+      url: `https://site${idx}.example.com/`,
+    }))
+    expect(sanitizeAddressBarQuickSites(oversized)).toHaveLength(MAX_ADDRESS_BAR_QUICK_SITES)
+  })
+
+  it('toggles quick sites by normalized URL and merges presets idempotently', () => {
+    const firstAdd = toggleQuickSiteInList([], { url: 'gbf.wiki', title: 'GBF Wiki' })
+    expect(firstAdd.added).toBe(true)
+    expect(firstAdd.sites).toEqual([{ id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' }])
+    expect(findQuickSiteByUrl(firstAdd.sites, 'https://gbf.wiki')).toEqual(firstAdd.sites[0])
+
+    const merged = mergeQuickSitePresets(firstAdd.sites)
+    expect(merged).toHaveLength(GBF_QUICK_SITE_PRESETS.length)
+    expect(merged.filter((s) => s.url === 'https://gbf.wiki/')).toHaveLength(1)
+
+    const removed = toggleQuickSiteInList(merged, { url: 'https://gbf.wiki' })
+    expect(removed.added).toBe(false)
+    expect(removed.sites).toHaveLength(GBF_QUICK_SITE_PRESETS.length - 1)
+    expect(findQuickSiteByUrl(removed.sites, 'https://gbf.wiki/')).toBeNull()
   })
 })

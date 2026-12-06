@@ -28,6 +28,7 @@ describe('CompanionTitlebarApp.vue', () => {
       gameEntry: 'web',
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
     }
 
     const previousApi = window.companionTitlebar
@@ -144,6 +145,7 @@ describe('CompanionTitlebarApp.vue', () => {
       gameEntry: 'web',
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
     }
 
     const previousApi = window.companionTitlebar
@@ -174,6 +176,11 @@ describe('CompanionTitlebarApp.vue', () => {
       expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
       onFocusAddressListener!()
       await wrapper.vm.$nextTick()
+      await wrapper.get('[data-testid="toolbar-address-quick-sites"]').trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'popupQuickSites', anchorX: 0 })
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      onFocusAddressListener!()
+      await wrapper.vm.$nextTick()
 
       const input = wrapper.get('[data-testid="toolbar-address-input"]')
       await input.setValue('gbf.wiki')
@@ -189,6 +196,50 @@ describe('CompanionTitlebarApp.vue', () => {
       expect(
         (wrapper.get('[data-testid="toolbar-address-input"]').element as HTMLInputElement).value,
       ).toBe('game.granbluefantasy.jp/#quest/assist')
+      expect(wrapper.find('[data-testid="toolbar-address-star"]').exists()).toBe(false)
+
+      sendAction.mockClear()
+      await wrapper.get('[data-testid="companion-address-trigger"]').trigger('contextmenu')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'popupQuickSites', anchorX: 0 })
+      await wrapper.get('[data-testid="toolbar-address-quick-sites"]').trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'popupQuickSites', anchorX: 0 })
+
+      onStateListener!({
+        ...initialState,
+        addressBarVisible: false,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        isCurrentUrlQuickSite: false,
+      })
+      await wrapper.vm.$nextTick()
+      onFocusAddressListener!()
+      await wrapper.vm.$nextTick()
+      const overlayStarBtn = wrapper.get('[data-testid="toolbar-address-star"]')
+      expect(overlayStarBtn.attributes('aria-pressed')).toBe('false')
+      await overlayStarBtn.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'toggleQuickSite' })
+      await wrapper.get('[data-testid="toolbar-address-input"]').trigger('keydown', { key: 'Escape' })
+      await wrapper.vm.$nextTick()
+
+      onStateListener!({
+        ...initialState,
+        addressBarVisible: true,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        isCurrentUrlQuickSite: false,
+      })
+      await wrapper.vm.$nextTick()
+      const starBtn = wrapper.get('[data-testid="toolbar-address-star"]')
+      expect(starBtn.attributes('aria-pressed')).toBe('false')
+      await starBtn.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'toggleQuickSite' })
+
+      onStateListener!({
+        ...initialState,
+        addressBarVisible: true,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        isCurrentUrlQuickSite: true,
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="toolbar-address-star"]').attributes('aria-pressed')).toBe('true')
 
       wrapper.unmount()
     } finally {
