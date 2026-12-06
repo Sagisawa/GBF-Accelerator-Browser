@@ -1,0 +1,57 @@
+# P0 安全与零侵入显式授权例外细则
+
+本文档承载 `AGENTS.md` 中 P0「主世界 DOM/CSS/全局零篡改」与「标准 Chrome 会话」各项显式授权例外的完整技术约束与门禁边界。修改下列任一能力前必先通读对应章节，严禁突破门禁范围。
+
+---
+
+## ① 关闭展开动画 & GREE 隐藏根经典滚动条
+
+- **关闭展开动画（模拟旧版 Chrome）**：功能面板「设置」页开关默认关闭；仅当用户主动开启时，允许通过 `webContents.insertCSS(..., { cssOrigin: 'user' })` 对 GBF 游戏域注入纯 CSS 过渡缩时规则。
+- **GREE 移动 SP 入口根经典滚动条隐藏**：仅当账号显式启用 `gree` 移动 SP 入口时，允许对该 `gree` 视图的 GBF 游戏域通过 `webContents.insertCSS(..., { cssOrigin: 'user' })` 隐藏根经典滚动条（`html, body { scrollbar-width: none }`），避免 ~15px 经典滚动条占用 `clientWidth` 导致 SP 页面横向溢出出现双滚动条。
+- **红线**：以上均严禁注入 DOM `<style>` 节点或任何 JS；GREE 滚动条样式绝不影响 `web` / `steam` 分区。
+
+---
+
+## ② 实验性本地用户脚本（`.user.js`）与游戏域剪贴板权限
+
+- **主开关**：功能面板「设置」页开关默认关闭；仅当用户二次确认风险后启用。
+- **加载方式与作用域**：由宿主从用户自选本地 `.user.js` 或用户确认填入的 HTTPS 脚本直链动态生成只读 MV3 扩展，并通过 `session.extensions.loadExtension` 挂载；作用域严格限定为 GBF 游戏域并排除认证/支付域名，不内置任何第三方脚本源码（UI 仅提供可选的社区示例直链一键填入，不承诺适配或维护），且不改动 `gamePreload.ts`。
+- **剪贴板子开关（`clipboardReadEnabled`）**：默认关闭；仅当用户主动开启、本地用户脚本已启用且当前主框架为已启用脚本命中的 GBF `https` 游戏域时，`gameSession.ts` 才放行 `clipboard-read` 与 `clipboard-sanitized-write`（其余权限及认证/嵌入子框继续默认拒绝）。
+
+---
+
+## ③ 内置点击救援码输入框自动粘贴（`raidIdAutoPasteEnabled`）
+
+- **路由与触发条件**：默认开启且可在设置页关闭；严格限定为 GBF 3 个游戏域上的 `#quest/assist_entry_id` 路由。仅在真实硬件左键点击/聚焦空文本输入框时，由只读隔离世界向主进程上报无载荷信号。
+- **主进程复核与原生粘贴**：主进程复核页面 URL 并实时校验剪贴板为单个 8 位字母数字救援码后，仅执行 Chromium 原生编辑命令 `webContents.paste()`（若为含首尾空白的纯文本救援码则先 `trim` 写回再执行原生 `paste()`；若剪贴板含富文本/图片等非纯文本格式则回退 `insertText`）。
+- **红线**：全程零 DOM 修改、零 `sendInputEvent` / CDP 合成输入，严禁自动点击「参戦」按钮。
+
+---
+
+## ④ 实验性自定义已解压扩展与宿主 `chrome.scripting` 门禁
+
+- **主开关与 Fail-Closed 门禁**：功能面板「设置」页开关默认关闭；仅当用户二次确认风险后启用。开启开关必须由渲染层显式携带风险确认（`riskAcknowledged`），主进程写入 `custom-extensions-host.json` 的 `riskAcknowledgedAt` 后才生效；落盘配置为 `masterEnabled: true` 但缺少该时间戳时一律 fail closed（按未开启处理）。关闭总开关后立即卸载全部自定义扩展。
+- **只读暂存与隔离**：由宿主以只读方式将用户自选本地已解压 Chrome 扩展暂存到 `<profileDataDir>/custom-extensions-staged/<id>`，并通过 `session.extensions.loadExtension` 按账号分区挂载，不修改用户源扩展目录（移除/重置/删号前必经 `cleanStagedDirectorySafely` 解绑 Junction），不改动 `gamePreload.ts`，与 Tarou 共享 `ExtensionRegistry` / `ExtensionHostBridge` 且彼此隔离。
+- **宿主 `chrome.scripting` 通用执行器**：`chrome.scripting.executeScript` / `insertCSS` / `removeCSS` 统一由宿主通用执行器落地（`extensionHostBridge.executeScriptingInjection` / `executeScriptingInsertCss` / `executeScriptingRemoveCss`，三者共用 `resolveGatedScriptingTarget`；垫片 `electron_shim.js` 只负责把 `func` 序列化为源码），扩展自身永不直接获得注入通道：
+  - 仅当扩展 manifest 声明了匹配目标页的 `host_permissions` / `<all_urls>`，或声明 `activeTab` 且用户本次主动调用（点击图标 / 打开弹窗，跨文档 `did-navigate` 即失效）时才允许执行；
+  - `world` 支持 `ISOLATED`（按扩展分配 `1–998` 稳定世界 ID）与 `MAIN`；`allFrames` / 非 `0` `frameIds` 一律显式拒绝；
+  - `files` 注入限定在暂存目录内并做路径穿越校验；
+  - `insertCSS` 按文本记录 Electron 返回的 key 供 `removeCSS` 精确撤销（每扩展上限 `64` 条）；
+  - Tarou 兼容配置固定 `allowGenericScriptingApi: false`，保持既有「仅播提示音、不执行」行为。
+
+---
+
+## ⑤ 内置 GREE 触摸仿真（`LayoutState.greeTouchEmulation`）
+
+- **模块与入口限制**：实现于 `src/main/mobileTouchEmulation.ts`，默认开启，仅 `gree` 入口在设置页「实验」可见；`web` / `steam` 分区严禁下发任何 `Emulation.*`。
+- **触发路由**：仅当 `isMobileGameEntry(entry) === true` 且主框架整文档导航的目标 URL 命中 GBF 游戏域中「交互画在 createjs canvas 上并停帧等待点击」的演出路由（`#gacha/.../result`、`#result` / `#result_*`、`#evolution`、`#vyrnsampo`、`#loginbonus` 及其 `limited` / `roulette` / `limited_quantity` 变体）时生效。
+- **CDP 行为与生命周期**：允许 attach 调试器并仅下发 `Emulation.setTouchEmulationEnabled`（`maxTouchPoints: 5`）与 `Emulation.setEmitTouchEventsForMouse`（`configuration: 'desktop'`，保留原生鼠标事件不替换），使 createjs 抽卡演出 canvas 恢复接收点击。离开该路由立即撤销 overrides，且同文档 hash 导航只允许开启、不允许关闭（该文档可能已按触摸绑定监听，中途撤销会导致整页不可点）。
+- **调试器共享与双视图协同**：严禁 detach 会话（`ExtensionHostBridge` 共用同一调试器做 `Network.enable`，detach 会静默中断扩展流量）；该行为只改变鼠标输入的派发形态、不注入合成输入，仍严禁 `Input.dispatch*` / `sendInputEvent` / 脚本点击。主视图与每个副号窗口各自持有一个控制器（`gameViewController` / `companionWindow`），同一开关同时约束两者；副号窗口在设置变更或入口切换时统一重算，关闭方向需重载该窗口。
+
+---
+
+## ⑥ GREE 移动 SP 入口 User-Agent 例外
+
+- 仅当全局或单账号入口显式设为 `gree` 时，对该账号独立分区在构造/会话层应用保留真实 Electron 内置 Chromium 版本号的标准 Android Mobile Chrome UA（`buildMobileChromeUserAgent`）。
+- 在 `gree` 移动模式下，仅对 `https://*.gree.net/*` / `https://*.gree.jp/*` 通过 `onBeforeSendHeaders` 对齐 `User-Agent`，并在 `did-create-window` 向弹窗继承父视图 UA，规避 Electron `window.open` 首跳请求回落桌面 UA 的问题。
+- 严禁跨代伪造、随机轮换、JS 指纹 Hook 或影响 `web` / `steam` 分区。

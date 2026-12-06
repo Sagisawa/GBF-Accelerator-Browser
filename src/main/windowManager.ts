@@ -2371,6 +2371,7 @@ export class WindowManager {
         height: drag.startBounds.height,
       })
     } else if (typeof win.setPosition === 'function') {
+      // eslint-disable-next-line no-restricted-syntax -- fallback only when setBounds is unavailable
       win.setPosition(nextX, nextY)
     }
   }

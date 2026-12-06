@@ -63,6 +63,19 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/main/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.property.name='setPosition']",
+          message:
+            'Avoid win.setPosition() in main process: on Windows fractional DPI scaling it triggers getBounds()->setBounds() size inflation. Use win.setBounds() with tracked logical width/height instead.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/renderer/**/*.{ts,vue}'],
     rules: {
       'vue/multi-word-component-names': 'off',
