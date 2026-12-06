@@ -1,4 +1,4 @@
-export {}
+import 'virtual:platform-fonts'
 
 declare global {
   interface Window {

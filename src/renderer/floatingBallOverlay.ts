@@ -1,3 +1,4 @@
+import 'virtual:platform-fonts'
 import {
   FLOATING_BALL_DRAG_THRESHOLD_PX,
   FLOATING_BALL_LONG_PRESS_MS,

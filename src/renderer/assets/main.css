@@ -11,7 +11,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-opsz-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
 }
 
@@ -20,7 +20,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
-  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
@@ -211,6 +211,37 @@
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Inter Variable", sans-serif;
   }
 
+  html.platform-win {
+    --font-sans: "Inter Variable", "HarmonyOS Sans", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    font-optical-sizing: auto;
+  }
+
+  html.platform-win:not(.dark) {
+    /* Solid opaque surfaces allow Chromium on Windows to keep ClearType LCD
+       subpixel anti-aliasing active inside scrolling card containers. */
+    --card-bg: #fcfdff;
+    --inset-bg: #f1f5f9;
+    --control-bg: #ffffff;
+    --pill-bg: #ffffff;
+  }
+
+  html.platform-win.dark {
+    --card-bg: #151e31;
+    --inset-bg: #0c1322;
+    --control-bg: #1f2a3f;
+    --control-bg-hover: #2a3752;
+    --pill-bg: #243047;
+  }
+
+  html.platform-win[lang="ja"] {
+    --font-sans: "Inter Variable", "Hiragino Sans", "Noto Sans JP", "Source Han Sans JP", "Yu Gothic UI", "Meiryo UI", "HarmonyOS Sans", "Microsoft YaHei UI", sans-serif;
+  }
+
+  html.platform-win[lang="en"] {
+    --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  }
+
   html,
   body,
   #app {
@@ -223,6 +254,12 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.platform-win,
+  html.platform-win body,
+  html.platform-win #app {
+    -webkit-font-smoothing: auto;
   }
 
   html.mac-overlay,
@@ -800,4 +837,24 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.42);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+@layer utilities {
+  /* Snap fractional .5px font sizes to whole CSS pixels on Windows so glyphs
+     do not straddle device pixel rows at 100%/125%/150% display scaling. */
+  html.platform-win .text-\[10\.5px\] {
+    font-size: 11px;
+  }
+
+  html.platform-win .text-\[11\.5px\] {
+    font-size: 12px;
+  }
+
+  html.platform-win .text-\[12\.5px\] {
+    font-size: 13px;
+  }
+
+  html.platform-win .text-\[14\.5px\] {
+    font-size: 14px;
+  }
 }

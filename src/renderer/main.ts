@@ -5,6 +5,7 @@ import { initDomLanguageSync } from './utils/language'
 import { resolveInitialPlatform } from '@shared/platform'
 import App from './App.vue'
 import './assets/main.css'
+import 'virtual:platform-fonts'
 
 if (typeof document !== 'undefined') {
   const platform = resolveInitialPlatform()

@@ -5,6 +5,7 @@ import { initDomThemeSync } from './utils/theme'
 import { initDomLanguageSync } from './utils/language'
 import ToolPanelApp from './ToolPanelApp.vue'
 import './assets/main.css'
+import 'virtual:platform-fonts'
 
 if (typeof document !== 'undefined') {
   const platform = resolveInitialPlatform()

@@ -1,3 +1,4 @@
+import 'virtual:platform-fonts'
 import {
   computeBookmarkEffectiveScale,
   describeMouseButton,

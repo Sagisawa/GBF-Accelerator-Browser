@@ -345,6 +345,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 ## 致谢与免责声明
 
 - 核心加速引擎：[Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
+- Windows 端内嵌中文字体：华为 [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/)（免费可商用）；西文与等宽字体：Inter、JetBrains Mono
 - 本工具仅提供本地静态资源缓存、标准桌面浏览器视图容器及扩展宿主兼容层，不修改游戏数据、前端脚本或内存，亦不提供任何自动化操作功能。请遵守 Cygames 最终用户许可协议，使用第三方扩展、用户脚本与辅助工具请自行评估风险。
 
 ---

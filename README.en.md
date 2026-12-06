@@ -344,6 +344,7 @@ The repository includes **68 Vitest test files (576 tests, including 10 Vue rend
 ## Credits & Disclaimer
 
 - Core acceleration engine: [Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
+- Bundled Windows CJK font: Huawei [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/) (free for commercial use); Latin & monospace fonts: Inter, JetBrains Mono
 - This software provides only local static asset caching, a clean browser viewport container, and a non-destructive extension host compatibility layer. It does not modify game data, scripts, or memory, nor does it automate gameplay. Please comply with the Cygames End User License Agreement and use third-party extensions, userscripts, and auxiliary tools at your own discretion.
 
 ---

@@ -41,6 +41,31 @@ function assertSingleFilePreloadsPlugin() {
   }
 }
 
+const VIRTUAL_PLATFORM_FONTS_ID = 'virtual:platform-fonts'
+const RESOLVED_VIRTUAL_PLATFORM_FONTS_ID = `\0${VIRTUAL_PLATFORM_FONTS_ID}`
+
+function shouldBundleWindowsCjkFonts(): boolean {
+  if (process.env.GBF_BUNDLE_WIN_FONTS === '1') return true
+  if (process.env.GBF_BUNDLE_WIN_FONTS === '0') return false
+  return process.platform === 'win32'
+}
+
+function platformFontsPlugin() {
+  const includeWinFonts = shouldBundleWindowsCjkFonts()
+  return {
+    name: 'platform-fonts',
+    resolveId(id: string) {
+      if (id === VIRTUAL_PLATFORM_FONTS_ID) return RESOLVED_VIRTUAL_PLATFORM_FONTS_ID
+      return null
+    },
+    load(id: string) {
+      if (id !== RESOLVED_VIRTUAL_PLATFORM_FONTS_ID) return null
+      if (!includeWinFonts) return 'export {}\n'
+      return "import '@luzixu/harmonyos-sans'\n"
+    },
+  }
+}
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -91,6 +116,6 @@ export default defineConfig({
         '@shared': resolve(__dirname, 'src/shared'),
       },
     },
-    plugins: [vue(), tailwindcss()],
+    plugins: [vue(), tailwindcss(), platformFontsPlugin()],
   },
 })

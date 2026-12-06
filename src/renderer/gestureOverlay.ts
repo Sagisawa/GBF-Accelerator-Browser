@@ -1,3 +1,4 @@
+import 'virtual:platform-fonts'
 import type { GestureOverlayFrame, GesturePoint } from '@shared/gestures'
 
 declare global {
