@@ -134,12 +134,10 @@ onBeforeUnmount(() => {
     <div class="flex flex-col gap-2.5 text-[12px]">
       <UiSettingRow
         :label="t('settings.update.autoCheckLabel')"
+        :description="t('settings.update.autoCheckHint')"
         :model-value="store.appSettings.autoCheckUpdates"
         @update:model-value="store.setAutoCheckUpdates($event)"
       />
-      <p class="text-[11px] text-label-tertiary leading-snug">
-        {{ t('settings.update.autoCheckHint') }}
-      </p>
 
       <div
         v-if="visibleIgnoredUpdateVersion"

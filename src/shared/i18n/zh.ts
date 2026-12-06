@@ -108,6 +108,11 @@ export const zh = {
     hint: '窗口已就绪，正在配置网络与证书，完成后会自动进入游戏。',
   },
   settings: {
+    subTabs: {
+      general: '常规',
+      extensions: '实验与扩展',
+      maintenance: '更新与数据',
+    },
     appearance: {
       title: '界面与外观',
       themeLabel: '界面配色',
@@ -172,11 +177,16 @@ export const zh = {
       immersiveDragAreaResetTip: '当前 {px}px（点击恢复默认 {defaultPx}px）',
       immersiveHandleOpacityLabel: '顶部拉手不透明度',
       immersiveHandleOpacityResetTip: '当前 {percent}%（点击恢复默认 {defaultPercent}%）',
+      immersiveDetailsExpand: '展开沉浸模式细节',
+      immersiveDetailsCollapse: '收起沉浸模式细节',
       gameEntry: '默认游戏入口',
       gameEntryShortWeb: '网页端',
       gameEntryShortSteam: 'Steam',
       gameEntryShortGree: 'GREE',
       gameEntryHint: '切换后将自动跳转到对应入口首页（可在账号页为单个账号单独覆盖）。',
+    },
+    interaction: {
+      title: '交互与快捷键',
     },
     gameInput: {
       title: '游戏交互',
@@ -204,6 +214,8 @@ export const zh = {
     bossKey: {
       title: '老板键',
       ariaLabel: '启用老板键',
+      configureBtn: '设置热键',
+      collapseBtn: '收起',
       hintNeedModifier: '请至少搭配 Ctrl / Alt / Shift 等修饰键（或使用 F1-F12）',
       hintNeedModifierMac: '请至少搭配 Control / Option / Command / Shift 等修饰键（或使用 F1-F12）',
       pressCombo: '请按下组合键（Esc 取消）...',

@@ -21,6 +21,7 @@ import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
+import TrackpadSwipeCard from './settings/TrackpadSwipeCard.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -276,6 +277,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+    <!-- macOS-only: the gesture source is a native NSEvent monitor. -->
+    <TrackpadSwipeCard v-if="store.appMeta.platform === 'darwin'" />
+
     <!-- General & Visual Options -->
     <UiCard>
       <UiCardHeader :title="t('gestures.title')">

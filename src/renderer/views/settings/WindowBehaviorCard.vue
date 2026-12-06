@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Keyboard, MapPin, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Keyboard, MapPin, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
 import {
   clampGameZoomFactor,
   clampImmersiveDragAreaHeightPx,
@@ -36,8 +36,25 @@ import UiSegmentedControl from '../../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 
+const props = defineProps<{
+  expandImmersiveTrigger?: number
+}>()
+
 const store = useShellStore()
 const { t } = useI18n()
+
+const immersiveDetailsExpanded = ref(false)
+watch(
+  () => props.expandImmersiveTrigger,
+  (next) => {
+    if (next && next > 0) {
+      immersiveDetailsExpanded.value = true
+    }
+  },
+)
+const showImmersiveDetails = computed(
+  () => Boolean(store.layout.immersiveMode) || immersiveDetailsExpanded.value,
+)
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
@@ -97,6 +114,13 @@ const immersiveTriggerHint = computed(() => {
     })
   }
   return t('settings.window.immersiveTriggerHintHandle')
+})
+const currentImmersiveTriggerLabel = computed(() => {
+  const mode = store.appSettings.immersiveToolbarTrigger
+  return (
+    immersiveTriggerOptions.value.find((opt) => opt.value === mode)?.label ??
+    t('settings.window.immersiveTriggerHandle')
+  )
 })
 
 const companionStartOptions = computed<
@@ -172,6 +196,13 @@ function useCurrentUrlForCompanion(): void {
 
 const recordingBossKey = ref(false)
 const bossKeyHint = ref<string | null>(null)
+const bossKeyDetailsExpanded = ref(false)
+const showBossKeyDetails = computed(
+  () =>
+    store.appSettings.bossKey.enabled ||
+    Boolean(store.appSettings.bossKeyError) ||
+    bossKeyDetailsExpanded.value,
+)
 const BOSS_KEY_PRESETS = computed(() =>
   isMac.value ? ['Option+Q', 'Command+Shift+H', 'F9'] : ['Alt+Q', 'Ctrl+Shift+H', 'F9'],
 )
@@ -277,9 +308,9 @@ function applyBossKeyPreset(acc: string): void {
       <template #icon><Monitor class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-2.5 text-[12px]">
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-        <span class="text-label-secondary font-medium tnum">{{
+    <div class="flex flex-col text-[12px]">
+      <div class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+        <span class="text-[13px] font-medium text-label-primary tnum">{{
           t('settings.window.gameZoom', { percent: zoomPercent })
         }}</span>
         <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
@@ -340,189 +371,222 @@ function applyBossKeyPreset(acc: string): void {
             :title="t('settings.window.immersiveModeHint')"
             :model-value="Boolean(store.layout.immersiveMode)"
             @update:model-value="store.toggleImmersiveMode()"
-          />
-
-          <div class="pt-1.5 flex flex-col gap-1">
-            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <span class="text-label-secondary font-medium shrink-0">{{
-                t('settings.window.immersiveTriggerLabel')
-              }}</span>
-              <UiSegmentedControl
-                class="max-w-full ml-auto"
-                size="xs"
-                :model-value="store.appSettings.immersiveToolbarTrigger"
-                :options="immersiveTriggerOptions"
-                @update:model-value="
-                  store.setImmersiveToolbarTrigger($event as ImmersiveToolbarTriggerMode)
-                "
-              />
-            </div>
-            <p class="text-[11px] text-label-tertiary leading-snug">
-              {{ immersiveTriggerHint }}
-            </p>
-
-            <UiInsetPanel
-              v-if="store.appSettings.immersiveToolbarTrigger === 'handle'"
-              class="mt-1 p-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          >
+            <button
+              v-if="!store.layout.immersiveMode"
+              type="button"
+              data-testid="immersive-details-toggle"
+              :aria-expanded="immersiveDetailsExpanded"
+              class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl inset-panel text-[12px] text-label-secondary hover:text-label-primary transition-colors cursor-pointer"
+              @click="immersiveDetailsExpanded = !immersiveDetailsExpanded"
             >
-              <span class="text-label-secondary font-medium shrink-0">{{
-                t('settings.window.immersiveHandleOpacityLabel')
-              }}</span>
-              <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-                <input
-                  type="range"
-                  data-testid="immersive-handle-opacity-range"
-                  :min="MIN_IMMERSIVE_HANDLE_OPACITY"
-                  :max="MAX_IMMERSIVE_HANDLE_OPACITY"
-                  :step="IMMERSIVE_HANDLE_OPACITY_STEP"
-                  :value="immersiveHandleOpacity"
-                  class="flex-1 accent-sky-500 cursor-pointer"
-                  @input="
-                    store.setImmersiveHandleOpacity(
-                      clampImmersiveHandleOpacity(Number(($event.target as HTMLInputElement).value)),
+              <span class="inline-flex items-center gap-1.5 font-medium">
+                <ChevronUp v-if="immersiveDetailsExpanded" class="w-3.5 h-3.5 shrink-0" />
+                <ChevronDown v-else class="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {{
+                    t(
+                      immersiveDetailsExpanded
+                        ? 'settings.window.immersiveDetailsCollapse'
+                        : 'settings.window.immersiveDetailsExpand',
                     )
-                  "
-                />
-                <button
-                  type="button"
-                  data-testid="immersive-handle-opacity-reset"
-                  class="px-2 h-6 min-w-[46px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
-                  :title="
-                    t('settings.window.immersiveHandleOpacityResetTip', {
-                      percent: immersiveHandleOpacityPercent,
-                      defaultPercent: defaultImmersiveHandleOpacityPercent,
-                    })
-                  "
-                  @click="store.setImmersiveHandleOpacity(DEFAULT_IMMERSIVE_HANDLE_OPACITY)"
-                >
-                  {{ immersiveHandleOpacityPercent }}%
-                </button>
-              </div>
-            </UiInsetPanel>
+                  }}
+                </span>
+              </span>
+              <UiBadge v-if="!immersiveDetailsExpanded" variant="neutral">
+                {{ currentImmersiveTriggerLabel }}
+              </UiBadge>
+            </button>
 
-            <UiInsetPanel
-              v-if="store.appSettings.immersiveToolbarTrigger === 'hover'"
-              class="mt-1 p-2.5 flex flex-col gap-2"
+            <div
+              v-if="showImmersiveDetails"
+              class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-[12px] animate-fade-soft"
             >
-              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-                <span class="text-label-secondary font-medium shrink-0">{{
-                  t('settings.window.immersiveHoverAreaLabel')
-                }}</span>
-                <UiSegmentedControl
-                  class="max-w-full ml-auto"
-                  size="xs"
-                  :model-value="store.appSettings.immersiveHoverArea"
-                  :options="immersiveHoverAreaOptions"
-                  @update:model-value="
-                    store.setImmersiveHoverArea($event as ImmersiveHoverArea)
-                  "
-                />
+              <div class="flex flex-col gap-1">
+                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                  <span class="text-label-secondary font-medium shrink-0">{{
+                    t('settings.window.immersiveTriggerLabel')
+                  }}</span>
+                  <UiSegmentedControl
+                    class="max-w-full ml-auto"
+                    size="xs"
+                    :model-value="store.appSettings.immersiveToolbarTrigger"
+                    :options="immersiveTriggerOptions"
+                    @update:model-value="
+                      store.setImmersiveToolbarTrigger($event as ImmersiveToolbarTriggerMode)
+                    "
+                  />
+                </div>
+                <p class="text-[11px] text-label-tertiary leading-snug">
+                  {{ immersiveTriggerHint }}
+                </p>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+              <div
+                v-if="store.appSettings.immersiveToolbarTrigger === 'handle'"
+                class="hairline-t pt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+              >
                 <span class="text-label-secondary font-medium shrink-0">{{
-                  t('settings.window.immersiveHoverDelayLabel')
+                  t('settings.window.immersiveHandleOpacityLabel')
                 }}</span>
-                <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
-                  <button
-                    type="button"
-                    data-testid="immersive-hover-delay-dec"
-                    class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                    :disabled="immersiveHoverDelayMs <= MIN_IMMERSIVE_HOVER_DELAY_MS"
-                    @click="
-                      store.setImmersiveHoverDelayMs(
-                        clampImmersiveHoverDelayMs(
-                          immersiveHoverDelayMs - IMMERSIVE_HOVER_DELAY_STEP_MS,
-                        ),
+                <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
+                  <input
+                    type="range"
+                    data-testid="immersive-handle-opacity-range"
+                    :min="MIN_IMMERSIVE_HANDLE_OPACITY"
+                    :max="MAX_IMMERSIVE_HANDLE_OPACITY"
+                    :step="IMMERSIVE_HANDLE_OPACITY_STEP"
+                    :value="immersiveHandleOpacity"
+                    class="flex-1 accent-sky-500 cursor-pointer"
+                    @input="
+                      store.setImmersiveHandleOpacity(
+                        clampImmersiveHandleOpacity(Number(($event.target as HTMLInputElement).value)),
                       )
                     "
-                  >
-                    <Minus class="w-3 h-3" />
-                  </button>
+                  />
                   <button
                     type="button"
-                    data-testid="immersive-hover-delay-reset"
-                    class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                    data-testid="immersive-handle-opacity-reset"
+                    class="px-2 h-6 min-w-[46px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
                     :title="
-                      t('settings.window.immersiveHoverDelayResetTip', {
-                        seconds: immersiveHoverDelaySecondsText,
+                      t('settings.window.immersiveHandleOpacityResetTip', {
+                        percent: immersiveHandleOpacityPercent,
+                        defaultPercent: defaultImmersiveHandleOpacityPercent,
                       })
                     "
-                    @click="store.setImmersiveHoverDelayMs(DEFAULT_IMMERSIVE_HOVER_DELAY_MS)"
+                    @click="store.setImmersiveHandleOpacity(DEFAULT_IMMERSIVE_HANDLE_OPACITY)"
                   >
-                    {{ immersiveHoverDelayDisplay }}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="immersive-hover-delay-inc"
-                    class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                    :disabled="immersiveHoverDelayMs >= MAX_IMMERSIVE_HOVER_DELAY_MS"
-                    @click="
-                      store.setImmersiveHoverDelayMs(
-                        clampImmersiveHoverDelayMs(
-                          immersiveHoverDelayMs + IMMERSIVE_HOVER_DELAY_STEP_MS,
-                        ),
-                      )
-                    "
-                  >
-                    <Plus class="w-3 h-3" />
+                    {{ immersiveHandleOpacityPercent }}%
                   </button>
                 </div>
               </div>
-            </UiInsetPanel>
 
-            <div class="pt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <span class="text-label-secondary font-medium shrink-0">{{
-                t('settings.window.immersiveDragAreaLabel')
-              }}</span>
-              <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
-                <button
-                  type="button"
-                  data-testid="immersive-drag-area-dec"
-                  class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="immersiveDragAreaHeightPx <= MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX"
-                  @click="stepImmersiveDragArea(-1)"
-                >
-                  <Minus class="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  data-testid="immersive-drag-area-reset"
-                  class="px-2.5 h-6 min-w-[52px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
-                  :title="
-                    t('settings.window.immersiveDragAreaResetTip', {
-                      px: immersiveDragAreaHeightPx,
-                      defaultPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
-                    })
-                  "
-                  @click="store.setImmersiveDragAreaHeightPx(DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX)"
-                >
-                  {{ immersiveDragAreaDisplay }}
-                </button>
-                <button
-                  type="button"
-                  data-testid="immersive-drag-area-inc"
-                  class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="immersiveDragAreaHeightPx >= MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX"
-                  @click="stepImmersiveDragArea(1)"
-                >
-                  <Plus class="w-3 h-3" />
-                </button>
+              <div
+                v-if="store.appSettings.immersiveToolbarTrigger === 'hover'"
+                class="hairline-t pt-2.5 flex flex-col gap-2"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                  <span class="text-label-secondary font-medium shrink-0">{{
+                    t('settings.window.immersiveHoverAreaLabel')
+                  }}</span>
+                  <UiSegmentedControl
+                    class="max-w-full ml-auto"
+                    size="xs"
+                    :model-value="store.appSettings.immersiveHoverArea"
+                    :options="immersiveHoverAreaOptions"
+                    @update:model-value="
+                      store.setImmersiveHoverArea($event as ImmersiveHoverArea)
+                    "
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                  <span class="text-label-secondary font-medium shrink-0">{{
+                    t('settings.window.immersiveHoverDelayLabel')
+                  }}</span>
+                  <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
+                    <button
+                      type="button"
+                      data-testid="immersive-hover-delay-dec"
+                      class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="immersiveHoverDelayMs <= MIN_IMMERSIVE_HOVER_DELAY_MS"
+                      @click="
+                        store.setImmersiveHoverDelayMs(
+                          clampImmersiveHoverDelayMs(
+                            immersiveHoverDelayMs - IMMERSIVE_HOVER_DELAY_STEP_MS,
+                          ),
+                        )
+                      "
+                    >
+                      <Minus class="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="immersive-hover-delay-reset"
+                      class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                      :title="
+                        t('settings.window.immersiveHoverDelayResetTip', {
+                          seconds: immersiveHoverDelaySecondsText,
+                        })
+                      "
+                      @click="store.setImmersiveHoverDelayMs(DEFAULT_IMMERSIVE_HOVER_DELAY_MS)"
+                    >
+                      {{ immersiveHoverDelayDisplay }}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="immersive-hover-delay-inc"
+                      class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="immersiveHoverDelayMs >= MAX_IMMERSIVE_HOVER_DELAY_MS"
+                      @click="
+                        store.setImmersiveHoverDelayMs(
+                          clampImmersiveHoverDelayMs(
+                            immersiveHoverDelayMs + IMMERSIVE_HOVER_DELAY_STEP_MS,
+                          ),
+                        )
+                      "
+                    >
+                      <Plus class="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="hairline-t pt-2.5 flex flex-col gap-1">
+                <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                  <span class="text-label-secondary font-medium shrink-0">{{
+                    t('settings.window.immersiveDragAreaLabel')
+                  }}</span>
+                  <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
+                    <button
+                      type="button"
+                      data-testid="immersive-drag-area-dec"
+                      class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="immersiveDragAreaHeightPx <= MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX"
+                      @click="stepImmersiveDragArea(-1)"
+                    >
+                      <Minus class="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="immersive-drag-area-reset"
+                      class="px-2.5 h-6 min-w-[52px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                      :title="
+                        t('settings.window.immersiveDragAreaResetTip', {
+                          px: immersiveDragAreaHeightPx,
+                          defaultPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
+                        })
+                      "
+                      @click="store.setImmersiveDragAreaHeightPx(DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX)"
+                    >
+                      {{ immersiveDragAreaDisplay }}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="immersive-drag-area-inc"
+                      class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="immersiveDragAreaHeightPx >= MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX"
+                      @click="stepImmersiveDragArea(1)"
+                    >
+                      <Plus class="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <p class="text-[11px] text-label-tertiary leading-snug">
+                  {{ t('settings.window.immersiveDragAreaHint') }}
+                </p>
               </div>
             </div>
-            <p class="text-[11px] text-label-tertiary leading-snug">
-              {{ t('settings.window.immersiveDragAreaHint') }}
-            </p>
-          </div>
+          </UiSettingRow>
         </div>
       </div>
 
       <div
         data-settings-section="companion"
-        class="hairline-t pt-2.5 -mx-1.5 px-1.5 flex flex-col gap-2 scroll-mt-2"
+        class="hairline-t pt-3 -mx-1.5 px-1.5 flex flex-col gap-2.5 scroll-mt-2"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-label-secondary font-medium shrink-0">{{
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
             t('settings.window.companionWindows')
           }}</span>
           <UiButton
@@ -537,7 +601,7 @@ function applyBossKeyPreset(acc: string): void {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-label-secondary font-medium shrink-0">{{
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
             t('settings.window.companionStartPageLabel')
           }}</span>
           <UiSegmentedControl
@@ -611,87 +675,120 @@ function applyBossKeyPreset(acc: string): void {
   </UiCard>
 
   <UiCard>
-    <UiCardHeader :title="t('settings.gameInput.title')">
+    <UiCardHeader :title="t('settings.interaction.title')">
       <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-3 text-[12px]">
+    <div class="flex flex-col text-[12px]">
       <UiSettingRow
         :label="t('settings.gameInput.raidAutoPaste')"
         :description="t('settings.gameInput.raidAutoPasteHint')"
         :model-value="store.appSettings.raidIdAutoPasteEnabled"
         @update:model-value="store.setRaidIdAutoPasteEnabled($event)"
       />
-    </div>
-  </UiCard>
 
-  <UiCard>
-    <UiCardHeader :title="t('settings.bossKey.title')">
-      <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
-      <template #badge>
-        <UiBadge
-          v-if="!store.appSettings.bossKeyError && store.appSettings.bossKey.enabled && store.appSettings.bossKeyRegistered"
-          variant="green"
-          dot
-          mono
-        >
-          {{ formatBossKeyLabel(store.appSettings.bossKey.accelerator) }}
-        </UiBadge>
-      </template>
-      <template #actions>
-        <UiToggleSwitch
-          :model-value="store.appSettings.bossKey.enabled"
-          :aria-label="t('settings.bossKey.ariaLabel')"
-          @update:model-value="store.updateBossKey({ enabled: $event })"
-        />
-      </template>
-    </UiCardHeader>
+      <div class="pt-2.5 flex flex-col gap-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[13px] font-medium text-label-primary leading-snug">
+              {{ t('settings.bossKey.title') }}
+            </span>
+            <UiBadge
+              v-if="
+                !store.appSettings.bossKeyError &&
+                store.appSettings.bossKey.enabled &&
+                store.appSettings.bossKeyRegistered
+              "
+              variant="green"
+              dot
+              mono
+            >
+              {{ formatBossKeyLabel(store.appSettings.bossKey.accelerator) }}
+            </UiBadge>
+            <UiBadge
+              v-else-if="!store.appSettings.bossKey.enabled && store.appSettings.bossKey.accelerator"
+              variant="neutral"
+              mono
+            >
+              {{ formatBossKeyLabel(store.appSettings.bossKey.accelerator) }}
+            </UiBadge>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+            <UiButton
+              v-if="!store.appSettings.bossKey.enabled && !store.appSettings.bossKeyError"
+              size="xs"
+              variant="ghost"
+              data-testid="boss-key-details-toggle"
+              :aria-expanded="bossKeyDetailsExpanded"
+              @click="bossKeyDetailsExpanded = !bossKeyDetailsExpanded"
+            >
+              {{
+                t(
+                  bossKeyDetailsExpanded
+                    ? 'settings.bossKey.collapseBtn'
+                    : 'settings.bossKey.configureBtn',
+                )
+              }}
+            </UiButton>
+            <UiToggleSwitch
+              :model-value="store.appSettings.bossKey.enabled"
+              :aria-label="t('settings.bossKey.ariaLabel')"
+              @update:model-value="store.updateBossKey({ enabled: $event })"
+            />
+          </div>
+        </div>
 
-    <div class="flex flex-col gap-2.5 text-[12px]">
-      <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          class="flex-1 px-2.5 py-1.5 rounded-lg border font-mono tnum text-left transition-all cursor-pointer"
-          :class="
-            recordingBossKey
-              ? 'bg-sys-blueBg border-sky-500 text-sys-blue'
-              : 'ui-input hover:border-sky-500/40'
-          "
-          @click="recordingBossKey = !recordingBossKey; bossKeyHint = null"
-          @keydown="onBossKeyRecordKeydown"
+        <div
+          v-if="showBossKeyDetails"
+          class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 animate-fade-soft"
         >
-          {{
-            recordingBossKey
-              ? t('settings.bossKey.pressCombo')
-              : store.appSettings.bossKey.accelerator
-                ? formatBossKeyLabel(store.appSettings.bossKey.accelerator)
-                : t('settings.bossKey.unset')
-          }}
-        </button>
-        <UiButton
-          v-for="preset in BOSS_KEY_PRESETS"
-          :key="preset"
-          size="xs"
-          variant="desktop"
-          class="font-mono"
-          @click="applyBossKeyPreset(preset)"
-        >
-          {{ preset }}
-        </UiButton>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="flex-1 px-2.5 py-1.5 rounded-lg border font-mono tnum text-left transition-all cursor-pointer"
+              :class="
+                recordingBossKey
+                  ? 'bg-sys-blueBg border-sky-500 text-sys-blue'
+                  : 'ui-input hover:border-sky-500/40'
+              "
+              @click="recordingBossKey = !recordingBossKey; bossKeyHint = null"
+              @keydown="onBossKeyRecordKeydown"
+            >
+              {{
+                recordingBossKey
+                  ? t('settings.bossKey.pressCombo')
+                  : store.appSettings.bossKey.accelerator
+                    ? formatBossKeyLabel(store.appSettings.bossKey.accelerator)
+                    : t('settings.bossKey.unset')
+              }}
+            </button>
+            <UiButton
+              v-for="preset in BOSS_KEY_PRESETS"
+              :key="preset"
+              size="xs"
+              variant="desktop"
+              class="font-mono"
+              @click="applyBossKeyPreset(preset)"
+            >
+              {{ preset }}
+            </UiButton>
+          </div>
+
+          <div v-if="bossKeyHint" class="text-[11.5px] text-sys-amber">
+            {{ bossKeyHint }}
+          </div>
+          <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[12px]">
+            {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
+          </UiInsetPanel>
+
+          <UiSettingRow
+            class="pb-0.5 pt-1"
+            :label="t('settings.bossKey.muteOnHide')"
+            :model-value="store.appSettings.bossKey.muteOnHide"
+            @update:model-value="store.updateBossKey({ muteOnHide: $event })"
+          />
+        </div>
       </div>
-
-      <div v-if="bossKeyHint" class="text-[11.5px] text-sys-amber">
-        {{ bossKeyHint }}
-      </div>
-      <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[12px]">
-        {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
-      </UiInsetPanel>
-
-      <UiSettingRow
-        :label="t('settings.bossKey.muteOnHide')"
-        :model-value="store.appSettings.bossKey.muteOnHide"
-        @update:model-value="store.updateBossKey({ muteOnHide: $event })"
-      />
     </div>
   </UiCard>
 </template>

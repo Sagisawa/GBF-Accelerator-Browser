@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { translate } from '@shared/i18n'
@@ -22,20 +22,102 @@ const cardStubs = {
   DataBackupCard: true,
 }
 
+async function selectSubTab(wrapper: VueWrapper, label: string): Promise<void> {
+  const nav = wrapper.get('[data-testid="settings-subtabs"]')
+  const btn = nav.findAll('button').find((b) => b.text().trim() === label)
+  expect(btn, `sub-tab button "${label}" should exist`).toBeDefined()
+  await btn!.trigger('click')
+  await nextTick()
+}
+
 describe('ExperimentalTab.vue', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+  })
+
+  it('keeps Brand Hero with compact check-update button on first screen and moves full UpdateCard to maintenance', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = { ...store.appMeta, shortName: 'GBF Accel Browser', version: '1.2.3', platform: 'darwin' }
+    const checkSpy = vi.spyOn(store, 'checkForUpdates').mockResolvedValue(store.updateState)
+
+    const wrapper = mount(ExperimentalTab, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          ...cardStubs,
+          WindowBehaviorCard: { template: '<div data-testid="stub-window-behavior" />' },
+          ExtensionNotificationsCard: { template: '<div data-testid="stub-ext-notify" />' },
+          UserscriptsCard: { template: '<div data-testid="stub-userscripts" />' },
+          CustomExtensionsCard: { template: '<div data-testid="stub-custom-ext" />' },
+          UpdateCard: { template: '<div data-testid="stub-update" />' },
+          DataBackupCard: { template: '<div data-testid="stub-data-backup" />' },
+        },
+      },
+    })
+
+    // Default: Brand Hero + compact check-update button at top; full UpdateCard is inside maintenance
+    expect(wrapper.get('[data-testid="settings-subtabs"]').classes()).toContain('shrink-0')
+    expect(wrapper.text()).toContain('GBF Accel Browser')
+    expect(wrapper.text()).toContain('v1.2.3')
+    expect(wrapper.find('[data-testid="hero-check-update"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="hero-update-banner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(translate('zh', 'settings.appearance.title'))
+    expect(wrapper.find('[data-testid="stub-window-behavior"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stub-ext-notify"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stub-data-backup"]').exists()).toBe(false)
+    // TrackpadSwipeCard is no longer rendered inside ExperimentalTab (moved to SettingsTab)
+    expect(wrapper.text()).not.toContain(translate('zh', 'settings.trackpadSwipe.title'))
+
+    // Clicking hero check-update triggers checkForUpdates
+    await wrapper.get('[data-testid="hero-check-update"]').trigger('click')
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+
+    // When an update becomes available, compact hero banner appears on non-maintenance tabs
+    store.updateState = {
+      ...store.updateState,
+      phase: 'available',
+      availableVersion: '1.5.0',
+    }
+    await nextTick()
+    const banner = wrapper.find('[data-testid="hero-update-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('1.5.0')
+
+    // Switch to extensions sub-tab
+    await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+    expect(wrapper.find('[data-testid="hero-update-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stub-custom-ext"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(translate('zh', 'settings.raidAnim.title'))
+    expect(wrapper.find('[data-testid="stub-window-behavior"]').exists()).toBe(false)
+
+    // Switch to maintenance sub-tab: full UpdateCard renders and duplicate hero banner hides
+    await selectSubTab(wrapper, translate('zh', 'settings.subTabs.maintenance'))
+    expect(wrapper.text()).toContain('GBF Accel Browser')
+    expect(wrapper.find('[data-testid="hero-update-banner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(translate('zh', 'settings.onboarding.reopen'))
+    expect(wrapper.find('[data-testid="stub-data-backup"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(false)
+
+    wrapper.unmount()
   })
 
   it('shows the GREE touch emulation card only for the GREE entry', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
+    const extensionsLabel = translate('zh', 'settings.subTabs.extensions')
 
     store.layout.gameEntry = 'web'
     const webWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
+    await selectSubTab(webWrapper, extensionsLabel)
     expect(webWrapper.text()).not.toContain('GREE 触摸仿真')
     webWrapper.unmount()
 
@@ -43,6 +125,7 @@ describe('ExperimentalTab.vue', () => {
     const steamWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
+    await selectSubTab(steamWrapper, extensionsLabel)
     expect(steamWrapper.text()).not.toContain('GREE 触摸仿真')
     steamWrapper.unmount()
 
@@ -50,6 +133,7 @@ describe('ExperimentalTab.vue', () => {
     const greeWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
+    await selectSubTab(greeWrapper, extensionsLabel)
     expect(greeWrapper.text()).toContain('GREE 触摸仿真')
     greeWrapper.unmount()
   })
@@ -66,6 +150,7 @@ describe('ExperimentalTab.vue', () => {
     const wrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
+    await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
     await nextTick()
 
     const ariaLabel = translate('zh', 'settings.greeTouch.ariaLabel')
@@ -96,7 +181,8 @@ describe('ExperimentalTab.vue', () => {
           stubs: {
             UpdateCard: true,
             WindowBehaviorCard: true,
-            UserscriptsCard: true,
+            ExtensionNotificationsCard: true,
+            UserscriptsCard: { template: '<div data-testid="stub-userscripts" />' },
             CustomExtensionsCard: true,
             DataBackupCard: true,
           },
@@ -106,15 +192,58 @@ describe('ExperimentalTab.vue', () => {
       await nextTick()
       await nextTick()
 
+      expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(true)
       expect(scrollSpy).toHaveBeenCalledTimes(1)
       expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
       expect(store.pendingExperimentalSection).toBeNull()
+
+      // Switch back to general, then trigger deep-link again to verify automatic sub-tab switch
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.general'))
+      expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(false)
 
       store.pendingExperimentalSection = 'userscripts'
       await nextTick()
       await nextTick()
 
+      expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(true)
       expect(scrollSpy).toHaveBeenCalledTimes(2)
+      expect(store.pendingExperimentalSection).toBeNull()
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('switches to extensions sub-tab and scrolls to CustomExtensionsCard when pendingExperimentalSection is extensions', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(ExperimentalTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            ...cardStubs,
+            CustomExtensionsCard: { template: '<div data-testid="stub-custom-ext" />' },
+          },
+        },
+      })
+      await nextTick()
+      expect(wrapper.find('[data-testid="stub-custom-ext"]').exists()).toBe(false)
+
+      store.pendingExperimentalSection = 'extensions'
+      await nextTick()
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="stub-custom-ext"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
       expect(store.pendingExperimentalSection).toBeNull()
 
       wrapper.unmount()
@@ -139,6 +268,7 @@ describe('ExperimentalTab.vue', () => {
           plugins: [pinia],
           stubs: {
             UpdateCard: true,
+            ExtensionNotificationsCard: true,
             WindowBehaviorCard: {
               template: '<div><div data-settings-section="immersive" class="immersive-probe" /></div>',
             },
@@ -179,74 +309,5 @@ describe('ExperimentalTab.vue', () => {
       HTMLElement.prototype.scrollIntoView = origScrollIntoView
       vi.useRealTimers()
     }
-  })
-
-  it('shows the trackpad swipe card only on macOS', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    const store = useShellStore(pinia)
-    const title = translate('zh', 'settings.trackpadSwipe.title')
-
-    const mountTab = () =>
-      mount(ExperimentalTab, {
-        global: {
-          plugins: [pinia],
-          stubs: {
-            UpdateCard: true,
-            WindowBehaviorCard: true,
-            UserscriptsCard: true,
-            CustomExtensionsCard: true,
-            DataBackupCard: true,
-          },
-        },
-      })
-
-    store.appMeta = { ...store.appMeta, platform: 'win32' }
-    const windowsTab = mountTab()
-    await nextTick()
-    expect(windowsTab.text()).not.toContain(title)
-    windowsTab.unmount()
-
-    store.appMeta = { ...store.appMeta, platform: 'darwin' }
-    const macTab = mountTab()
-    await nextTick()
-    expect(macTab.text()).toContain(title)
-    macTab.unmount()
-  })
-
-  it('shows the macOS System Settings warning only when enabled and system swipe is off', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    const store = useShellStore(pinia)
-    store.appMeta = { ...store.appMeta, platform: 'darwin' }
-    store.appSettings = { ...store.appSettings, trackpadSwipeEnabled: true }
-    store.trackpadSwipeSystemEnabled = false
-
-    const wrapper = mount(ExperimentalTab, {
-      global: {
-        plugins: [pinia],
-        stubs: {
-          UpdateCard: true,
-          WindowBehaviorCard: true,
-          UserscriptsCard: true,
-          CustomExtensionsCard: true,
-          DataBackupCard: true,
-        },
-      },
-    })
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(true)
-
-    store.trackpadSwipeSystemEnabled = true
-    await nextTick()
-    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(false)
-
-    store.trackpadSwipeSystemEnabled = false
-    store.appSettings = { ...store.appSettings, trackpadSwipeEnabled: false }
-    await nextTick()
-    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(false)
-
-    wrapper.unmount()
   })
 })

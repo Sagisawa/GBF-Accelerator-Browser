@@ -19,6 +19,62 @@ describe('WindowBehaviorCard.vue', () => {
     setActivePinia(createPinia())
   })
 
+  it('collapses immersive details and boss key controls by default when disabled and expands on toggle or activation', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({ ...store.layout, immersiveMode: false })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    // Merged Interaction & Shortcuts card header is shown
+    expect(wrapper.text()).toContain(translate('zh', 'settings.interaction.title'))
+    expect(wrapper.text()).toContain(translate('zh', 'settings.gameInput.raidAutoPaste'))
+    expect(wrapper.text()).toContain(translate('zh', 'settings.bossKey.title'))
+
+    // Both secondary detail blocks start collapsed
+    expect(wrapper.find('[data-testid="immersive-details-toggle"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('沉浸模式顶栏呼出')
+    expect(wrapper.find('[data-testid="boss-key-details-toggle"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('隐藏时自动静音游戏')
+
+    // Manual expand toggles reveal them
+    await wrapper.get('[data-testid="immersive-details-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="boss-key-details-toggle"]').trigger('click')
+    expect(wrapper.text()).toContain('沉浸模式顶栏呼出')
+    expect(wrapper.text()).toContain('隐藏时自动静音游戏')
+
+    // Collapse back, then verify automatic expansion via immersiveMode / expandImmersiveTrigger / bossKey.enabled
+    await wrapper.get('[data-testid="immersive-details-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="boss-key-details-toggle"]').trigger('click')
+    expect(wrapper.text()).not.toContain('沉浸模式顶栏呼出')
+    expect(wrapper.text()).not.toContain('隐藏时自动静音游戏')
+
+    await wrapper.setProps({ expandImmersiveTrigger: 1 })
+    expect(wrapper.text()).toContain('沉浸模式顶栏呼出')
+
+    store.layout.immersiveMode = true
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="immersive-details-toggle"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('沉浸模式顶栏呼出')
+
+    store.appSettings.bossKey = { ...store.appSettings.bossKey, enabled: true }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="boss-key-details-toggle"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('隐藏时自动静音游戏')
+  })
+
   it('displays Command+Shift+F on macOS and Ctrl+Shift+F on Windows without colliding with Boss Key presets', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -36,6 +92,7 @@ describe('WindowBehaviorCard.vue', () => {
     const wrapper = mount(WindowBehaviorCard, {
       global: { plugins: [pinia] },
     })
+    await wrapper.get('[data-testid="boss-key-details-toggle"]').trigger('click')
 
     expect(wrapper.text()).toContain('极简沉浸模式 (Command+Shift+F)')
     expect(wrapper.text()).toContain('Command+Shift+H')
@@ -84,6 +141,7 @@ describe('WindowBehaviorCard.vue', () => {
     const wrapper = mount(WindowBehaviorCard, {
       global: { plugins: [pinia] },
     })
+    await wrapper.get('[data-testid="immersive-details-toggle"]').trigger('click')
 
     expect(wrapper.text()).toContain('沉浸模式顶栏呼出')
     expect(wrapper.text()).toContain('顶部拉手')
@@ -165,6 +223,7 @@ describe('WindowBehaviorCard.vue', () => {
     const wrapper = mount(WindowBehaviorCard, {
       global: { plugins: [pinia] },
     })
+    await wrapper.get('[data-testid="immersive-details-toggle"]').trigger('click')
 
     expect(wrapper.get('[data-testid="immersive-drag-area-reset"]').text()).toBe('12px')
 
@@ -209,6 +268,7 @@ describe('WindowBehaviorCard.vue', () => {
     const wrapper = mount(WindowBehaviorCard, {
       global: { plugins: [pinia] },
     })
+    await wrapper.get('[data-testid="immersive-details-toggle"]').trigger('click')
 
     const range = wrapper.get('[data-testid="immersive-handle-opacity-range"]')
     await range.setValue('0')

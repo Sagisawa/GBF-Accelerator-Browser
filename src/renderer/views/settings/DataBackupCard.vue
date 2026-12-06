@@ -113,8 +113,8 @@ async function handleConfirmClearAllData(): Promise<void> {
       <template #badge><UiBadge variant="neutral">{{ t('settings.dataManagement.badge') }}</UiBadge></template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-2">
-      <div class="text-[12px] font-semibold text-label-primary">
+    <div class="soft-tile rounded-xl p-3 flex flex-col gap-2.5">
+      <div class="text-[13px] font-semibold text-label-primary">
         {{ t('settings.dataManagement.configSectionTitle') }}
       </div>
       <p class="text-[11.5px] text-label-tertiary leading-relaxed">
@@ -128,7 +128,7 @@ async function handleConfirmClearAllData(): Promise<void> {
         />
         <span>{{ t('settings.dataManagement.includeAccountsOption') }}</span>
       </label>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <UiButton
           size="xs"
           variant="desktop"
@@ -183,8 +183,8 @@ async function handleConfirmClearAllData(): Promise<void> {
       </UiInsetPanel>
     </div>
 
-    <div class="hairline-t pt-3 flex flex-col gap-2">
-      <div class="text-[12px] font-semibold text-sys-red">
+    <div class="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] dark:bg-rose-500/[0.07] p-3 flex flex-col gap-2.5">
+      <div class="text-[13px] font-semibold text-sys-red">
         {{ t('settings.dataManagement.dangerSectionTitle') }}
       </div>
       <p class="text-[11.5px] text-label-tertiary leading-relaxed">
@@ -250,17 +250,21 @@ async function handleConfirmClearAllData(): Promise<void> {
     >
       {{ dataFeedback.text }}
     </UiInsetPanel>
-  </UiCard>
 
-  <UiCard>
-    <UiCardHeader :title="t('settings.debugMode.title')">
-      <template #icon><Bug class="w-4 h-4 text-sys-blue" /></template>
-    </UiCardHeader>
-    <UiSettingRow
-      :label="t('settings.debugMode.label')"
-      :description="t('settings.debugMode.description')"
-      :model-value="store.appSettings.debugMode"
-      @update:model-value="store.setDebugMode($event)"
-    />
+    <div class="hairline-t pt-2.5 flex flex-col">
+      <div class="flex items-center gap-1.5 pt-0.5">
+        <Bug class="w-3.5 h-3.5 text-sys-blue shrink-0" />
+        <span class="text-[12px] font-semibold text-label-secondary">
+          {{ t('settings.debugMode.title') }}
+        </span>
+      </div>
+      <UiSettingRow
+        class="pb-0.5"
+        :label="t('settings.debugMode.label')"
+        :description="t('settings.debugMode.description')"
+        :model-value="store.appSettings.debugMode"
+        @update:model-value="store.setDebugMode($event)"
+      />
+    </div>
   </UiCard>
 </template>

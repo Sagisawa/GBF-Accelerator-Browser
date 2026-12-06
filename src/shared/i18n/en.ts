@@ -110,6 +110,11 @@ export const en: TranslationSchema = {
     hint: 'Window ready. Configuring network and certificates — the game will load automatically.',
   },
   settings: {
+    subTabs: {
+      general: 'General',
+      extensions: 'Labs & Add-ons',
+      maintenance: 'Updates & Data',
+    },
     appearance: {
       title: 'Interface & Appearance',
       themeLabel: 'Color Theme',
@@ -174,11 +179,16 @@ export const en: TranslationSchema = {
       immersiveDragAreaResetTip: 'Current {px}px (click to reset to {defaultPx}px)',
       immersiveHandleOpacityLabel: 'Top Handle Opacity',
       immersiveHandleOpacityResetTip: 'Current {percent}% (click to reset to {defaultPercent}%)',
+      immersiveDetailsExpand: 'Immersive options',
+      immersiveDetailsCollapse: 'Hide options',
       gameEntry: 'Default Game Entry',
       gameEntryShortWeb: 'Web',
       gameEntryShortSteam: 'Steam',
       gameEntryShortGree: 'GREE',
       gameEntryHint: 'Switching navigates to the selected entry origin (per-account overrides available in Accounts).',
+    },
+    interaction: {
+      title: 'Interaction & Shortcuts',
     },
     gameInput: {
       title: 'Game Input',
@@ -206,6 +216,8 @@ export const en: TranslationSchema = {
     bossKey: {
       title: 'Boss Key',
       ariaLabel: 'Enable Boss Key',
+      configureBtn: 'Configure',
+      collapseBtn: 'Hide',
       hintNeedModifier: 'Combine with Ctrl / Alt / Shift, or use F1–F12',
       hintNeedModifierMac: 'Combine with Control / Option / Command / Shift, or use F1–F12',
       pressCombo: 'Press shortcut keys (Esc to cancel)...',

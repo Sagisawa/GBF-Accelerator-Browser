@@ -110,6 +110,11 @@ export const ja: TranslationSchema = {
     hint: 'ウィンドウの準備ができました。ネットワークと証明書を設定後、自動的にゲームを開きます。',
   },
   settings: {
+    subTabs: {
+      general: '一般',
+      extensions: '拡張・実験',
+      maintenance: '更新・データ',
+    },
     appearance: {
       title: '画面と外観',
       themeLabel: 'カラーテーマ',
@@ -174,11 +179,16 @@ export const ja: TranslationSchema = {
       immersiveDragAreaResetTip: '現在 {px}px（クリックで既定の {defaultPx}px に戻す）',
       immersiveHandleOpacityLabel: '上部ハンドルの不透明度',
       immersiveHandleOpacityResetTip: '現在 {percent}%（クリックで既定の {defaultPercent}% に戻す）',
+      immersiveDetailsExpand: '没入モード詳細を開く',
+      immersiveDetailsCollapse: '没入モード詳細を閉じる',
       gameEntry: '既定のプラットフォーム',
       gameEntryShortWeb: 'Web版',
       gameEntryShortSteam: 'Steam版',
       gameEntryShortGree: 'GREE版',
       gameEntryHint: '切り替えると選択したプラットフォームへ移動します（アカウントごとに個別設定も可能）。',
+    },
+    interaction: {
+      title: '操作・ショートカット',
     },
     gameInput: {
       title: 'ゲーム入力',
@@ -206,6 +216,8 @@ export const ja: TranslationSchema = {
     bossKey: {
       title: 'ボスキー',
       ariaLabel: 'ボスキーを有効化',
+      configureBtn: '設定',
+      collapseBtn: '閉じる',
       hintNeedModifier: 'Ctrl / Alt / Shift などの修飾キーと組み合わせるか、F1〜F12 を指定してください',
       hintNeedModifierMac: 'Control / Option / Command / Shift などの修飾キーと組み合わせるか、F1〜F12 を指定してください',
       pressCombo: 'キーの組み合わせを入力（Esc でキャンセル）...',

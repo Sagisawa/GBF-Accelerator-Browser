@@ -414,6 +414,7 @@
      underneath the bar. */
   .panel-scroll {
     padding-top: 52px;
+    scrollbar-gutter: stable;
   }
 
   .panel-scroll > * {
