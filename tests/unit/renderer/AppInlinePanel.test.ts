@@ -292,7 +292,10 @@ describe('App.vue inline vs detached tool panel mode', () => {
     expect(toast.exists()).toBe(true)
     expect(toast.classes()).toContain('top-3')
     expect(toast.classes()).toContain('max-w-[calc(100%-24px)]')
-    expect(toast.classes()).toContain('truncate')
+    expect(toast.classes()).toContain('w-max')
+    expect(toast.classes()).toContain('break-words')
+    expect(toast.classes()).not.toContain('truncate')
+    expect(toast.find('span.line-clamp-3').exists()).toBe(true)
 
     store.layout.immersiveToolbarRevealed = true
     await flushPromises()

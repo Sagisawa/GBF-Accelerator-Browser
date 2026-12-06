@@ -299,10 +299,12 @@ onBeforeUnmount(() => {
 
         <div
           v-if="store.tarouToast"
-          class="pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 max-w-[calc(100%-24px)] truncate px-3.5 py-1.5 rounded-full liquid-glass text-xs text-label-primary animate-fade-soft top-3"
+          class="pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100%-24px)] px-3.5 py-1.5 rounded-[15px] liquid-glass text-xs leading-4 text-center break-words text-label-primary animate-fade-soft top-3"
         >
-          <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
-          <span>{{ store.tarouToast.message }}</span>
+          <span class="line-clamp-3">
+            <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
+            <span>{{ store.tarouToast.message }}</span>
+          </span>
         </div>
       </main>
 
