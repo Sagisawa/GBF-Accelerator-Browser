@@ -161,35 +161,8 @@ const customExtensionsToolbarButtonVisible = computed(
     store.appSettings.customExtensionsToolbarButtonEnabled,
 )
 
-/**
- * 三个可选按钮同时出现时，左簇从 6 格涨到 7 格，会挤掉右侧按钮的空间。
- * 窗口可被程序化收缩到 336px 甚至 320px（远低于手动缩放的 420px 下限），
- * 因此按可用宽度分档压缩，保证左簇与右侧按钮之间始终留出空隙：
- *   ≥420px  28px→24px，间隙 2px→1px（7 格 174px，与只开两项的 178px 持平）
- *   380-419 24px→22px，间隙归零
- *   360-379 24px→20px，间隙归零
- *   <360px  24px→18px，间隙归零
- * 未全开时尺寸与间隙完全不变。
- */
-const navDense = computed(
-  () =>
-    [
-      tarouToolbarButtonVisible.value,
-      userscriptsToolbarButtonVisible.value,
-      customExtensionsToolbarButtonVisible.value,
-    ].filter(Boolean).length >= 3,
-)
-
-const navBtnSizeClass = computed(() =>
-  navDense.value
-    ? 'w-[18px] h-[18px] min-[360px]:w-5 min-[360px]:h-5 min-[380px]:w-[22px] min-[380px]:h-[22px] min-[420px]:w-6 min-[420px]:h-6'
-    : 'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7',
-)
-
-// 图标随按钮同步收一档，避免 18px 按钮里 14px 图形几乎顶满、悬停底色贴边。
-const navIconSizeClass = computed(() =>
-  navDense.value ? 'w-3 h-3 min-[360px]:w-3.5 min-[360px]:h-3.5' : 'w-3.5 h-3.5',
-)
+const NAV_BTN_SIZE_CLASS =
+  'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7'
 
 const TOOLBAR_BTN_SURFACE_CLASS =
   'hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none'
@@ -210,82 +183,82 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
     <div class="flex-1 min-w-0 h-full flex items-center justify-between gap-1 max-[290px]:gap-0 overflow-hidden">
     <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav class="flex items-center shrink-0" :class="navDense ? 'gap-0 min-[420px]:gap-px' : 'gap-0.5'">
+    <nav class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.back')"
         @click="goBack"
       >
-        <ArrowLeft :class="navIconSizeClass" :stroke-width="1.75" />
+        <ArrowLeft class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.reload')"
         @click="reload"
       >
-        <RefreshCw :class="navIconSizeClass" :stroke-width="1.75" />
+        <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.home')"
         @click="goHome"
       >
-        <Home :class="navIconSizeClass" :stroke-width="1.75" />
+        <Home class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
         @contextmenu.prevent="openCompanionMenu"
       >
-        <Columns2 :class="navIconSizeClass" :stroke-width="1.75" />
+        <Columns2 class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="tarouToolbarButtonVisible"
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
       >
-        <TarouDogIcon :class="navIconSizeClass" :stroke-width="1.75" />
+        <TarouDogIcon class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="userscriptsToolbarButtonVisible"
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="userscriptsToolbarTip"
         :aria-label="t('toolbar.userscriptsMenuLabel')"
         @click="openUserscriptsMenu"
       >
-        <FileCode2 :class="navIconSizeClass" :stroke-width="1.75" />
+        <FileCode2 class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="customExtensionsToolbarButtonVisible"
         type="button"
         class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
+        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="customExtensionsToolbarTip"
         :aria-label="t('toolbar.customExtensionsMenuLabel')"
         @click="openCustomExtensionsMenu"
       >
-        <Puzzle :class="navIconSizeClass" :stroke-width="1.75" />
+        <Puzzle class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
     </nav>
 

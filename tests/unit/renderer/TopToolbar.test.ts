@@ -290,7 +290,7 @@ describe('TopToolbar.vue', () => {
     expect(wrapper.find('button[aria-label="自定义扩展菜单"]').exists()).toBe(false)
   })
 
-  it('compacts the left nav only when all three optional buttons are visible', async () => {
+  it('keeps normal left nav sizing and spacing even when all three optional buttons are visible', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -322,6 +322,8 @@ describe('TopToolbar.vue', () => {
 
     expect(nav.classes()).toContain('gap-0.5')
     expect(nav.classes()).not.toContain('gap-0')
+    expect(backBtn.classes()).toContain('w-5')
+    expect(backBtn.classes()).toContain('min-[360px]:w-6')
     expect(backBtn.classes()).toContain('min-[420px]:w-7')
     expect(backBtn.classes()).toContain('min-[420px]:h-7')
     expect(backBtn.find('svg').classes()).toContain('w-3.5')
@@ -329,16 +331,16 @@ describe('TopToolbar.vue', () => {
     store.appSettings.customExtensionsToolbarButtonEnabled = true
     await wrapper.vm.$nextTick()
 
-    expect(nav.classes()).toContain('gap-0')
-    expect(nav.classes()).toContain('min-[420px]:gap-px')
-    expect(nav.classes()).not.toContain('gap-0.5')
-    expect(backBtn.classes()).not.toContain('min-[420px]:w-7')
-    expect(backBtn.classes()).not.toContain('min-[420px]:h-7')
-    expect(backBtn.classes()).toContain('w-[18px]')
-    expect(backBtn.classes()).toContain('min-[380px]:w-[22px]')
-    expect(backBtn.classes()).toContain('min-[420px]:w-6')
-    expect(backBtn.find('svg').classes()).toContain('w-3')
-    expect(backBtn.find('svg').classes()).toContain('min-[360px]:w-3.5')
+    expect(nav.classes()).toContain('gap-0.5')
+    expect(nav.classes()).not.toContain('gap-0')
+    expect(nav.classes()).not.toContain('min-[420px]:gap-px')
+    expect(backBtn.classes()).toContain('w-5')
+    expect(backBtn.classes()).toContain('min-[360px]:w-6')
+    expect(backBtn.classes()).toContain('min-[420px]:w-7')
+    expect(backBtn.classes()).toContain('min-[420px]:h-7')
+    expect(backBtn.classes()).not.toContain('w-[18px]')
+    expect(backBtn.find('svg').classes()).toContain('w-3.5')
+    expect(backBtn.find('svg').classes()).not.toContain('w-3')
   })
 
   it('hides desktop page-bar indicator dot on the more-tools button in GREE mobile mode while preserving it for web/steam and alwaysOnTop', async () => {
