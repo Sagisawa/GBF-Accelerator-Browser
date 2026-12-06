@@ -60,14 +60,15 @@
 
       #pill {
         display: none;
+        box-sizing: border-box;
         max-width: 100%;
         padding: 6px 14px;
-        border-radius: 9999px;
+        border-radius: 15px;
         font-size: 12px;
         line-height: 16px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        white-space: normal;
+        overflow-wrap: break-word;
+        text-align: center;
         color: var(--text-primary);
         background: var(--glass-sheen), var(--glass-bg);
         -webkit-backdrop-filter: blur(22px) saturate(180%);
@@ -78,6 +79,13 @@
           0 0 0 0.5px var(--glass-edge),
           var(--glass-shadow);
         animation: toast-fade 160ms ease-out;
+      }
+
+      #content {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow: hidden;
       }
 
       #title {
@@ -105,7 +113,7 @@
   </head>
   <body>
     <div id="root">
-      <div id="pill"><span id="title"></span><span id="message"></span></div>
+      <div id="pill"><span id="content"><span id="title"></span><span id="message"></span></span></div>
     </div>
     <script type="module" src="/topToastOverlay.ts"></script>
   </body>

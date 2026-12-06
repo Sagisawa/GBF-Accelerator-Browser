@@ -4,7 +4,7 @@ import type { AppTheme, TopToastOverlayState } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 export const TOP_TOAST_DURATION_MS = 3500
-export const TOP_TOAST_STRIP_HEIGHT = 72
+export const TOP_TOAST_STRIP_HEIGHT = 96
 
 export function resolveTopToastStripBounds(anchorBounds: Rectangle | null): Rectangle | null {
   if (!anchorBounds || anchorBounds.width <= 0 || anchorBounds.height <= 0) {

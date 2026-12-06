@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 
@@ -162,5 +164,22 @@ describe('TopToastOverlay', () => {
 
     overlay.dispose()
     expect(win.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows multi-line wrapping with 3-line clamp in topToastOverlay.html and reserves enough strip height', () => {
+    const html = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/topToastOverlay.html'),
+      'utf8',
+    )
+    const pillBlock = html.match(/#pill\s*\{([^}]*)\}/)?.[1] ?? ''
+    const contentBlock = html.match(/#content\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(pillBlock).toContain('box-sizing: border-box;')
+    expect(pillBlock).toContain('white-space: normal;')
+    expect(pillBlock).toContain('overflow-wrap: break-word;')
+    expect(pillBlock).not.toContain('white-space: nowrap;')
+    expect(pillBlock).not.toContain('text-overflow: ellipsis;')
+    expect(contentBlock).toContain('-webkit-line-clamp: 3;')
+    expect(contentBlock).toContain('overflow: hidden;')
+    expect(TOP_TOAST_STRIP_HEIGHT).toBeGreaterThanOrEqual(88)
   })
 })
