@@ -2,11 +2,12 @@ import { screen, type BaseWindow, type Rectangle, type WebContents } from 'elect
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   EXTENSION_NOTIFICATION_DURATION_MS,
+  EXTENSION_NOTIFICATION_ESTIMATED_CARD_HEIGHT,
   EXTENSION_NOTIFICATION_MARGIN_X,
   EXTENSION_NOTIFICATION_MARGIN_Y,
-  EXTENSION_NOTIFICATION_MAX_ITEMS,
   EXTENSION_NOTIFICATION_RESUME_MS,
   EXTENSION_NOTIFICATION_WINDOW_WIDTH,
+  resolveExtensionNotificationMaxItems,
   type ExtensionNotificationItem,
   type ExtensionNotificationOverlaySnapshot,
 } from '@shared/extensionNotification'
@@ -17,8 +18,6 @@ interface ActiveNotificationEntry {
   item: ExtensionNotificationItem
   timer: NodeJS.Timeout | null
 }
-
-const ESTIMATED_CARD_HEIGHT = 136
 
 export class ExtensionNotificationOverlay {
   private readonly getAnchorWindow: () => BaseWindow | null
@@ -125,6 +124,9 @@ export class ExtensionNotificationOverlay {
 
     this.host.init()
 
+    const workArea = this.resolveTargetWorkArea()
+    const maxItems = resolveExtensionNotificationMaxItems(workArea.height)
+
     const existingIdx = this.entries.findIndex((e) => e.item.id === item.id)
     if (existingIdx !== -1) {
       const existing = this.entries[existingIdx]
@@ -136,13 +138,9 @@ export class ExtensionNotificationOverlay {
       if (this.hoveredId !== existing.item.id) {
         this.scheduleDismiss(existing, EXTENSION_NOTIFICATION_DURATION_MS)
       }
+      this.evictOldestBeyond(maxItems, existing)
     } else {
-      while (this.entries.length >= EXTENSION_NOTIFICATION_MAX_ITEMS) {
-        const evicted = this.entries.shift()
-        if (evicted?.timer) {
-          clearTimeout(evicted.timer)
-        }
-      }
+      this.evictOldestBeyond(maxItems - 1)
       const entry: ActiveNotificationEntry = {
         item: { ...item },
         timer: null,
@@ -151,8 +149,23 @@ export class ExtensionNotificationOverlay {
       this.scheduleDismiss(entry, EXTENSION_NOTIFICATION_DURATION_MS)
     }
 
-    this.syncBoundsAndShow()
+    this.syncBoundsAndShow(workArea)
     this.pushSnapshot()
+  }
+
+  private evictOldestBeyond(limit: number, preserve?: ActiveNotificationEntry): void {
+    const safeLimit = Math.max(0, limit)
+    while (this.entries.length > safeLimit) {
+      const idx = preserve ? this.entries.findIndex((e) => e !== preserve) : 0
+      if (idx === -1) break
+      const [evicted] = this.entries.splice(idx, 1)
+      if (evicted?.timer) {
+        clearTimeout(evicted.timer)
+      }
+      if (evicted && this.hoveredId === evicted.item.id) {
+        this.hoveredId = null
+      }
+    }
   }
 
   dismiss(id: string): void {
@@ -230,16 +243,16 @@ export class ExtensionNotificationOverlay {
     return screen.getPrimaryDisplay().workArea
   }
 
-  private syncBoundsAndShow(): void {
+  private syncBoundsAndShow(workArea: Rectangle = this.resolveTargetWorkArea()): void {
     if (!this.host.isAlive() || this.entries.length === 0) {
       return
     }
 
-    const workArea = this.resolveTargetWorkArea()
     const width = Math.min(EXTENSION_NOTIFICATION_WINDOW_WIDTH, Math.max(240, workArea.width))
     const neededHeight = Math.min(
       Math.max(160, workArea.height - EXTENSION_NOTIFICATION_MARGIN_Y),
-      this.entries.length * ESTIMATED_CARD_HEIGHT + EXTENSION_NOTIFICATION_MARGIN_Y * 2,
+      this.entries.length * EXTENSION_NOTIFICATION_ESTIMATED_CARD_HEIGHT +
+        EXTENSION_NOTIFICATION_MARGIN_Y * 2,
     )
     const x = Math.round(workArea.x + workArea.width - width - EXTENSION_NOTIFICATION_MARGIN_X + 12)
     const y = Math.round(workArea.y + workArea.height - neededHeight - EXTENSION_NOTIFICATION_MARGIN_Y + 12)

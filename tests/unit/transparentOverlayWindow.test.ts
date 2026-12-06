@@ -124,6 +124,7 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { screen } from 'electron'
 import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
 import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
 import { GestureOverlay } from '../../src/main/gestureOverlay'
@@ -136,6 +137,7 @@ import {
 } from '../../src/main/transparentOverlayWindow'
 import { ExtensionNotificationOverlay } from '../../src/main/extensionNotificationOverlay'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
+import { resolveExtensionNotificationMaxItems } from '../../src/shared/extensionNotification'
 import { createDefaultFloatingBallState } from '../../src/shared/floatingBall'
 
 afterEach(() => {
@@ -315,6 +317,89 @@ describe('ExtensionNotificationOverlay', () => {
     expect(win.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
 
     overlay.dispose()
+  })
+
+  it('resolveExtensionNotificationMaxItems caps stack count on shorter workAreas and falls back to 4 for invalid heights', () => {
+    expect(resolveExtensionNotificationMaxItems(577)).toBe(2)
+    expect(resolveExtensionNotificationMaxItems(680)).toBe(2)
+    expect(resolveExtensionNotificationMaxItems(699)).toBe(2)
+    expect(resolveExtensionNotificationMaxItems(700)).toBe(3)
+    expect(resolveExtensionNotificationMaxItems(728)).toBe(3)
+    expect(resolveExtensionNotificationMaxItems(824)).toBe(3)
+    expect(resolveExtensionNotificationMaxItems(859)).toBe(3)
+    expect(resolveExtensionNotificationMaxItems(860)).toBe(4)
+    expect(resolveExtensionNotificationMaxItems(1040)).toBe(4)
+    expect(resolveExtensionNotificationMaxItems(1400)).toBe(4)
+    expect(resolveExtensionNotificationMaxItems(0)).toBe(4)
+    expect(resolveExtensionNotificationMaxItems(Number.NaN)).toBe(4)
+  })
+
+  it('caps simultaneous visible cards based on target display workArea height and evicts oldest entries', () => {
+    const getPrimarySpy = vi.mocked(screen.getPrimaryDisplay)
+    try {
+      const pushFour = (overlay: ExtensionNotificationOverlay) => {
+        for (let i = 1; i <= 4; i++) {
+          overlay.push({
+            id: `n-${i}`,
+            sourceName: 'Ext',
+            title: `Title ${i}`,
+            message: `Message ${i}`,
+            createdAt: i * 1000,
+          })
+        }
+      }
+
+      // 1080p @ 150% (680px workArea height) -> max 2
+      getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1280, height: 680 } } as never)
+      const shortOverlay = new ExtensionNotificationOverlay({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        getAnchorWindow: () => null,
+      })
+      pushFour(shortOverlay)
+      expect(shortOverlay.getSnapshot().items.map((item) => item.id)).toEqual(['n-3', 'n-4'])
+      shortOverlay.dispose()
+
+      // 1080p @ 125% (824px workArea height) -> max 3
+      getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1536, height: 824 } } as never)
+      const midOverlay = new ExtensionNotificationOverlay({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        getAnchorWindow: () => null,
+      })
+      pushFour(midOverlay)
+      expect(midOverlay.getSnapshot().items.map((item) => item.id)).toEqual(['n-2', 'n-3', 'n-4'])
+      midOverlay.dispose()
+
+      // 1080p @ 100% (1040px workArea height) -> max 4
+      getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } } as never)
+      const tallOverlay = new ExtensionNotificationOverlay({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        getAnchorWindow: () => null,
+      })
+      pushFour(tallOverlay)
+      expect(tallOverlay.getSnapshot().items.map((item) => item.id)).toEqual([
+        'n-1',
+        'n-2',
+        'n-3',
+        'n-4',
+      ])
+
+      // Moving to a shorter display and updating n-1 trims to max 2 while preserving n-1
+      getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1280, height: 680 } } as never)
+      tallOverlay.push({
+        id: 'n-1',
+        sourceName: 'Ext',
+        title: 'Title 1 (Updated)',
+        message: 'Updated on smaller display',
+        createdAt: 5000,
+      })
+      expect(tallOverlay.getSnapshot().items.map((item) => item.id)).toEqual(['n-1', 'n-4'])
+      tallOverlay.dispose()
+    } finally {
+      getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } } as never)
+    }
   })
 })
 
