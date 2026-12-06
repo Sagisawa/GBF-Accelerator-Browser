@@ -749,6 +749,9 @@ async function bootstrap(): Promise<void> {
         theme: settings.theme,
         language: settings.language,
       })
+      if (!settings.extensionDesktopNotificationEnabled) {
+        extensionNotificationOverlay?.clearAll()
+      }
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
         runtime.setTheme(settings.theme)

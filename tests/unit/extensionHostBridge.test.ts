@@ -6,11 +6,22 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { ipcHandlers, ipcOnListeners, mockAppGetVersion, mockAppGetAppPath } = vi.hoisted(() => ({
+const {
+  ipcHandlers,
+  ipcOnListeners,
+  mockAppGetVersion,
+  mockAppGetAppPath,
+  mockNotificationCtor,
+  mockNotificationShow,
+  notificationState,
+} = vi.hoisted(() => ({
   ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
   ipcOnListeners: new Map<string, (...args: unknown[]) => unknown>(),
   mockAppGetVersion: vi.fn(() => '0.1.0-fallback'),
   mockAppGetAppPath: vi.fn(() => process.cwd()),
+  mockNotificationCtor: vi.fn(),
+  mockNotificationShow: vi.fn(),
+  notificationState: { supported: false },
 }))
 
 vi.mock('electron', () => ({
@@ -37,8 +48,16 @@ vi.mock('electron', () => ({
   Menu: {
     buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
   },
-  Notification: {
-    isSupported: () => false,
+  Notification: class MockNotification {
+    static isSupported(): boolean {
+      return notificationState.supported
+    }
+    constructor(opts: unknown) {
+      mockNotificationCtor(opts)
+    }
+    show(): void {
+      mockNotificationShow()
+    }
   },
 }))
 
@@ -60,6 +79,9 @@ const tempDirs: string[] = []
 afterEach(async () => {
   ipcHandlers.clear()
   ipcOnListeners.clear()
+  notificationState.supported = false
+  mockNotificationCtor.mockClear()
+  mockNotificationShow.mockClear()
   while (activeBridges.length > 0) {
     await activeBridges.pop()!.stop()
   }
@@ -871,6 +893,225 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     })
     expect(popupWin.setBounds).toHaveBeenCalledTimes(2)
     expect(syncWindowSize).toHaveBeenCalledWith(expect.any(String), { width: 500, height: 680 })
+  })
+
+  it('routes notifications.create and notifications.update according to getNotificationPreferences across all 4 combinations', async () => {
+    notificationState.supported = true
+    let prefs = { inGameToastEnabled: true, desktopNotificationEnabled: true }
+    const onNotification = vi.fn()
+    const showDesktopNotification = vi.fn()
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      onNotification,
+      showDesktopNotification,
+      getNotificationPreferences: () => prefs,
+    })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const callRpc = (method: string, args: unknown[]) =>
+      fetch(`http://127.0.0.1:${port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({ method, args }),
+      })
+
+    // 1. Both enabled
+    await callRpc('notifications.create', ['n1', { title: 'Ext', message: 'Both on' }])
+    await vi.waitFor(() => {
+      expect(onNotification).toHaveBeenCalledTimes(1)
+      expect(showDesktopNotification).toHaveBeenCalledTimes(1)
+    })
+
+    // 2. In-game only (desktop disabled -> no desktop popup, no native Electron Notification fallback)
+    prefs = { inGameToastEnabled: true, desktopNotificationEnabled: false }
+    await callRpc('notifications.update', ['n1', { title: 'Ext', message: 'In-game only' }])
+    await vi.waitFor(() => {
+      expect(onNotification).toHaveBeenCalledTimes(2)
+    })
+    expect(showDesktopNotification).toHaveBeenCalledTimes(1)
+    expect(mockNotificationCtor).not.toHaveBeenCalled()
+    expect(mockNotificationShow).not.toHaveBeenCalled()
+
+    // 3. Desktop only (in-game disabled)
+    prefs = { inGameToastEnabled: false, desktopNotificationEnabled: true }
+    await callRpc('notifications.create', ['n2', { title: 'Ext', message: 'Desktop only' }])
+    await vi.waitFor(() => {
+      expect(showDesktopNotification).toHaveBeenCalledTimes(2)
+    })
+    expect(onNotification).toHaveBeenCalledTimes(2)
+
+    // 4. Both disabled
+    prefs = { inGameToastEnabled: false, desktopNotificationEnabled: false }
+    await callRpc('notifications.update', ['n2', { title: 'Ext', message: 'Both off' }])
+    await new Promise((r) => setTimeout(r, 30))
+    expect(onNotification).toHaveBeenCalledTimes(2)
+    expect(showDesktopNotification).toHaveBeenCalledTimes(2)
+    expect(mockNotificationCtor).not.toHaveBeenCalled()
+    expect(mockNotificationShow).not.toHaveBeenCalled()
+  })
+
+  it('does not fall back to native Electron Notification when desktopNotificationEnabled is false and showDesktopNotification is omitted', async () => {
+    notificationState.supported = true
+    const onNotification = vi.fn()
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      onNotification,
+      getNotificationPreferences: () => ({
+        inGameToastEnabled: true,
+        desktopNotificationEnabled: false,
+      }),
+    })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: ['n-native', { title: 'Ext', message: 'In-game only without overlay' }],
+      }),
+    })
+
+    await vi.waitFor(() => {
+      expect(onNotification).toHaveBeenCalledTimes(1)
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(mockNotificationCtor).not.toHaveBeenCalled()
+    expect(mockNotificationShow).not.toHaveBeenCalled()
+  })
+
+  it('skips showDesktopNotification if desktopNotificationEnabled becomes false while fetching remote icon', async () => {
+    let prefs = { inGameToastEnabled: true, desktopNotificationEnabled: true }
+    let resolveFetch!: (resp: Response) => void
+    const sessionFetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        }),
+    )
+    const onNotification = vi.fn()
+    const showDesktopNotification = vi.fn()
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({ fetch: sessionFetch }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      onNotification,
+      showDesktopNotification,
+      getNotificationPreferences: () => prefs,
+    })
+
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      body: JSON.stringify({
+        method: 'notifications.create',
+        args: [
+          'n-race',
+          {
+            title: 'Ext',
+            message: 'Delayed icon',
+            iconUrl: 'https://example.test/icon.png',
+          },
+        ],
+      }),
+    })
+
+    await vi.waitFor(() => {
+      expect(sessionFetch).toHaveBeenCalledTimes(1)
+    })
+    expect(onNotification).toHaveBeenCalledTimes(1)
+
+    prefs = { inGameToastEnabled: true, desktopNotificationEnabled: false }
+    resolveFetch(
+      new Response(Buffer.from([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+    )
+    await new Promise((r) => setTimeout(r, 30))
+    expect(showDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('keeps synchronous context menu feedback visible in-window even when inGameToastEnabled is false, while respecting desktopNotificationEnabled', async () => {
+    notificationState.supported = true
+    const onNotification = vi.fn()
+    const showDesktopNotification = vi.fn()
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://connect.mobage.jp/login',
+        title: 'Mobage',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      getLanguage: () => 'zh',
+      onNotification,
+      showDesktopNotification,
+      getNotificationPreferences: () => ({
+        inGameToastEnabled: false,
+        desktopNotificationEnabled: false,
+      }),
+    })
+
+    bridge.dispatchContextMenuClick('openSidePanel')
+    expect(onNotification).toHaveBeenCalledWith({
+      title: '通知',
+      message: '请在游戏页面进行操作',
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(showDesktopNotification).not.toHaveBeenCalled()
+    expect(mockNotificationCtor).not.toHaveBeenCalled()
   })
 })
 

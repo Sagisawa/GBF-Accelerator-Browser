@@ -1341,6 +1341,18 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setExtensionInGameToastEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
+  async function setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setExtensionDesktopNotificationEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings> {
     const next = await window.gbfShell.setTrackpadSwipeEnabled(Boolean(enabled))
     appSettings.value = next
@@ -2077,6 +2089,8 @@ export const useShellStore = defineStore('shell', () => {
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
     setRaidIdAutoPasteEnabled,
+    setExtensionInGameToastEnabled,
+    setExtensionDesktopNotificationEnabled,
     setTrackpadSwipeEnabled,
     setTrackpadSwipeBackDirection,
     refreshTrackpadSwipeSystemStatus,

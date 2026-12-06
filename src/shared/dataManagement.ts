@@ -98,6 +98,8 @@ export interface BrowserConfigBundle {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    extensionInGameToastEnabled?: boolean
+    extensionDesktopNotificationEnabled?: boolean
     companionStartPage?: CompanionStartPageConfig
   }
   bookmarks: BookmarkExportPayload

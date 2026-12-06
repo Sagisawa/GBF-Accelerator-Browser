@@ -567,6 +567,10 @@ export interface AppSettings {
   immersiveDragAreaHeightPx: number
   /** Resting opacity of the immersive top-center handle pill (0.00..1.00). */
   immersiveHandleOpacity: number
+  /** Show an in-window top toast when an extension calls chrome.notifications.create/update. */
+  extensionInGameToastEnabled: boolean
+  /** Show a bottom-right desktop popup card when an extension calls chrome.notifications.create/update. */
+  extensionDesktopNotificationEnabled: boolean
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -604,6 +608,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   immersiveHoverArea: 'center',
   immersiveDragAreaHeightPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
+  extensionInGameToastEnabled: true,
+  extensionDesktopNotificationEnabled: true,
 }
 
 export type UpdatePhase =

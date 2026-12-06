@@ -127,6 +127,16 @@ export function registerSystemIpc(ctx: IpcContext): void {
     IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY,
     (_event, opacity: number) => ctx.appSettingsManager.setImmersiveHandleOpacity(opacity),
   )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED,
+    (_event, enabled: boolean) =>
+      ctx.appSettingsManager.setExtensionInGameToastEnabled(Boolean(enabled)),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
+    (_event, enabled: boolean) =>
+      ctx.appSettingsManager.setExtensionDesktopNotificationEnabled(Boolean(enabled)),
+  )
   ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
     ctx.appSettingsManager.updateBossKey(patch),
   )

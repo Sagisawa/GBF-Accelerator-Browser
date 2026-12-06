@@ -90,6 +90,8 @@ export const IPC_CHANNELS = {
   APP_SET_IMMERSIVE_HOVER_AREA: 'app:setImmersiveHoverArea',
   APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX: 'app:setImmersiveDragAreaHeightPx',
   APP_SET_IMMERSIVE_HANDLE_OPACITY: 'app:setImmersiveHandleOpacity',
+  APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED: 'app:setExtensionInGameToastEnabled',
+  APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED: 'app:setExtensionDesktopNotificationEnabled',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // App Auto-Updater

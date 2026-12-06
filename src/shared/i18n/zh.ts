@@ -183,6 +183,13 @@ export const zh = {
       raidAutoPaste: '参战ID 自动粘贴',
       raidAutoPasteHint: '在参战ID输入页点击输入框时，自动粘贴剪贴板中的 8 位参战ID；关闭后只使用系统原生粘贴。',
     },
+    notifications: {
+      title: '扩展通知',
+      inGameToast: '游戏窗口内顶部提醒',
+      inGameToastHint: '扩展发出通知时，在游戏窗口顶部显示轻量气泡提示；不影响下载、菜单操作等浏览器自身提示。',
+      desktopPopup: '桌面右下角通知弹窗',
+      desktopPopupHint: '扩展发出通知时，在屏幕右下角弹出桌面卡片（点击可切回对应账号窗口）；关闭后不会弹出桌面提醒，不影响扩展提示音。',
+    },
     trackpadSwipe: {
       title: '触控板手势',
       enable: '双指轻扫后退 / 前进',

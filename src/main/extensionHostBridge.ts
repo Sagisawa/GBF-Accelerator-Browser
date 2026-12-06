@@ -95,6 +95,10 @@ export interface BridgeHostAdapter {
   ): void
   onNotification?(payload: { title: string; message: string }): void
   showDesktopNotification?(payload: Omit<ExtensionNotificationItem, 'profileId'>): void
+  getNotificationPreferences?(): {
+    inGameToastEnabled: boolean
+    desktopNotificationEnabled: boolean
+  }
   /** Fired when an extension registers or replaces its runtime side panel path. */
   onSidePanelOptionsChanged?(extensionId: string): void
 }
@@ -1716,19 +1720,36 @@ export class ExtensionHostBridge {
       message: string
       iconUrl?: string
       silent?: boolean
+      bypassInGamePreference?: boolean
     },
     state: BridgeExtensionState = this.getActiveState(),
   ): Promise<void> {
     const sourceName = this.resolveExtensionDisplayName(state)
     const title = params.title || sourceName
     const silent = params.silent ?? true
-    this.adapter.onNotification?.({ title, message: params.message })
+    const prefs = this.adapter.getNotificationPreferences?.() ?? {
+      inGameToastEnabled: true,
+      desktopNotificationEnabled: true,
+    }
+    const showInGame = params.bypassInGamePreference ? true : prefs.inGameToastEnabled
+    const showDesktop = prefs.desktopNotificationEnabled
+
+    if (showInGame) {
+      this.adapter.onNotification?.({ title, message: params.message })
+    }
+
+    if (!showDesktop) {
+      return
+    }
 
     if (this.adapter.showDesktopNotification) {
       const [iconDataUrl, badgeIconDataUrl] = await Promise.all([
         this.resolveNotificationIconDataUrl(state, params.iconUrl),
         Promise.resolve(this.getExtensionBadgeIconDataUrl(state)),
       ])
+      if (this.adapter.getNotificationPreferences?.().desktopNotificationEnabled === false) {
+        return
+      }
       this.adapter.showDesktopNotification({
         id: params.id || `ext-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sourceName,
@@ -1806,7 +1827,10 @@ export class ExtensionHostBridge {
     const lang = this.getLanguageFn?.() ?? this.adapter.getLanguage?.() ?? 'zh'
 
     const notify = (title: string, message: string): void => {
-      void this.emitNotificationAsync({ title, message, silent: true }, state)
+      void this.emitNotificationAsync(
+        { title, message, silent: true, bypassInGamePreference: true },
+        state,
+      )
     }
 
     if (

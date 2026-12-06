@@ -185,6 +185,13 @@ export const en: TranslationSchema = {
       raidAutoPaste: 'Raid ID Auto-Paste',
       raidAutoPasteHint: 'Automatically pastes an 8-character Raid ID from your clipboard when clicking the input on the Raid ID screen. Turn off to use manual paste only.',
     },
+    notifications: {
+      title: 'Extension Notifications',
+      inGameToast: 'In-Window Top Toast',
+      inGameToastHint: 'Show a lightweight toast at the top of the game window when an extension sends a notification. Does not affect built-in browser notices (downloads, menu actions, etc.).',
+      desktopPopup: 'Bottom-Right Desktop Popup',
+      desktopPopupHint: 'Show a desktop notification card at the bottom-right corner of the screen (click to focus the matching account window). Turning this off hides desktop popups without affecting extension sound alerts.',
+    },
     trackpadSwipe: {
       title: 'Trackpad Gestures',
       enable: 'Two-finger swipe back / forward',

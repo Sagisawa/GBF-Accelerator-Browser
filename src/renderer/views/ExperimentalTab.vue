@@ -22,6 +22,7 @@ import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 import DataBackupCard from './settings/DataBackupCard.vue'
 import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
+import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
@@ -285,6 +286,7 @@ watch(
 
     <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
       <WindowBehaviorCard />
+      <ExtensionNotificationsCard />
       <!-- macOS-only: the gesture source is a native NSEvent monitor. -->
       <TrackpadSwipeCard v-if="store.appMeta.platform === 'darwin'" />
     </div>

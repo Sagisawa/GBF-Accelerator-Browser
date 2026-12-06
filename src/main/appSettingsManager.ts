@@ -69,6 +69,8 @@ interface PersistedAppSettings {
   immersiveHoverArea?: ImmersiveHoverArea
   immersiveDragAreaHeightPx?: number
   immersiveHandleOpacity?: number
+  extensionInGameToastEnabled?: boolean
+  extensionDesktopNotificationEnabled?: boolean
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
@@ -215,6 +217,14 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     immersiveHoverArea: sanitizeImmersiveHoverArea(obj.immersiveHoverArea),
     immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(obj.immersiveDragAreaHeightPx),
     immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(obj.immersiveHandleOpacity),
+    extensionInGameToastEnabled:
+      typeof obj.extensionInGameToastEnabled === 'boolean'
+        ? obj.extensionInGameToastEnabled
+        : DEFAULT_APP_SETTINGS.extensionInGameToastEnabled,
+    extensionDesktopNotificationEnabled:
+      typeof obj.extensionDesktopNotificationEnabled === 'boolean'
+        ? obj.extensionDesktopNotificationEnabled
+        : DEFAULT_APP_SETTINGS.extensionDesktopNotificationEnabled,
   }
 }
 
@@ -314,6 +324,8 @@ export class AppSettingsManager {
       immersiveHoverArea: target.immersiveHoverArea,
       immersiveDragAreaHeightPx: target.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: target.immersiveHandleOpacity,
+      extensionInGameToastEnabled: target.extensionInGameToastEnabled,
+      extensionDesktopNotificationEnabled: target.extensionDesktopNotificationEnabled,
     }))
   }
 
@@ -349,6 +361,8 @@ export class AppSettingsManager {
       immersiveHoverArea: this.settings.immersiveHoverArea,
       immersiveDragAreaHeightPx: this.settings.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
+      extensionInGameToastEnabled: this.settings.extensionInGameToastEnabled,
+      extensionDesktopNotificationEnabled: this.settings.extensionDesktopNotificationEnabled,
     }
   }
 
@@ -551,6 +565,31 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  private setBooleanFlag(
+    key: 'extensionInGameToastEnabled' | 'extensionDesktopNotificationEnabled',
+    enabled: boolean,
+  ): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings[key] === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      [key]: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setExtensionInGameToastEnabled(enabled: boolean): AppSettings {
+    return this.setBooleanFlag('extensionInGameToastEnabled', enabled)
+  }
+
+  setExtensionDesktopNotificationEnabled(enabled: boolean): AppSettings {
+    return this.setBooleanFlag('extensionDesktopNotificationEnabled', enabled)
+  }
+
   setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.raidIdAutoPasteEnabled === next) {
@@ -736,6 +775,8 @@ export class AppSettingsManager {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    extensionInGameToastEnabled?: boolean
+    extensionDesktopNotificationEnabled?: boolean
     companionStartPage?: CompanionStartPageConfig
   }): AppSettings {
     const nextOnboarding =
@@ -810,6 +851,14 @@ export class AppSettingsManager {
         input.immersiveHandleOpacity !== undefined
           ? sanitizeImmersiveHandleOpacity(input.immersiveHandleOpacity)
           : this.settings.immersiveHandleOpacity,
+      extensionInGameToastEnabled:
+        typeof input.extensionInGameToastEnabled === 'boolean'
+          ? input.extensionInGameToastEnabled
+          : this.settings.extensionInGameToastEnabled,
+      extensionDesktopNotificationEnabled:
+        typeof input.extensionDesktopNotificationEnabled === 'boolean'
+          ? input.extensionDesktopNotificationEnabled
+          : this.settings.extensionDesktopNotificationEnabled,
       companionStartPage:
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)

@@ -185,6 +185,13 @@ export const ja: TranslationSchema = {
       raidAutoPaste: '救援ID 自動貼り付け',
       raidAutoPasteHint: '救援ID入力画面で入力欄をクリックすると、クリップボードの 8 桁の救援IDを自動で貼り付けます。オフにすると通常の貼り付けのみになります。',
     },
+    notifications: {
+      title: '拡張機能の通知',
+      inGameToast: 'ゲームウィンドウ内の上部通知',
+      inGameToastHint: '拡張機能が通知を送ったとき、ゲームウィンドウ上部に軽量トーストを表示します。ダウンロードやメニュー操作などブラウザ自体の通知には影響しません。',
+      desktopPopup: 'デスクトップ右下のポップアップ通知',
+      desktopPopupHint: '拡張機能が通知を送ったとき、画面右下にデスクトップカードを表示します（クリックで該当アカウントのウィンドウへ切替）。オフにしても拡張機能の通知音には影響しません。',
+    },
     trackpadSwipe: {
       title: 'トラックパッド操作',
       enable: '2本指スワイプで戻る／進む',

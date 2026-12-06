@@ -210,6 +210,8 @@ describe('AppSettingsManager', () => {
       immersiveHoverArea: 'center',
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
+      extensionInGameToastEnabled: true,
+      extensionDesktopNotificationEnabled: true,
     })
 
     expect(
@@ -256,6 +258,8 @@ describe('AppSettingsManager', () => {
       immersiveHoverArea: 'center',
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
+      extensionInGameToastEnabled: true,
+      extensionDesktopNotificationEnabled: true,
     })
   })
 
@@ -435,6 +439,49 @@ describe('AppSettingsManager', () => {
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().raidIdAutoPasteEnabled,
     ).toBe(true)
+  })
+
+  it('defaults extension notification channels to true, persists toggles, sanitizes invalid values, and resets to defaults', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().extensionInGameToastEnabled).toBe(true)
+    expect(mgr.getSettings().extensionDesktopNotificationEnabled).toBe(true)
+
+    const inGameDisabled = mgr.setExtensionInGameToastEnabled(false)
+    expect(inGameDisabled.extensionInGameToastEnabled).toBe(false)
+    expect(inGameDisabled.extensionDesktopNotificationEnabled).toBe(true)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extensionInGameToastEnabled: false,
+        extensionDesktopNotificationEnabled: true,
+      }),
+    )
+
+    const desktopDisabled = mgr.setExtensionDesktopNotificationEnabled(false)
+    expect(desktopDisabled.extensionInGameToastEnabled).toBe(false)
+    expect(desktopDisabled.extensionDesktopNotificationEnabled).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extensionInGameToastEnabled: false,
+        extensionDesktopNotificationEnabled: false,
+      }),
+    )
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().extensionInGameToastEnabled).toBe(false)
+    expect(reloaded.getSettings().extensionDesktopNotificationEnabled).toBe(false)
+
+    const sanitized = sanitizeAppSettings({
+      extensionInGameToastEnabled: 'invalid',
+      extensionDesktopNotificationEnabled: 0,
+    })
+    expect(sanitized.extensionInGameToastEnabled).toBe(true)
+    expect(sanitized.extensionDesktopNotificationEnabled).toBe(true)
+
+    const reset = reloaded.resetToDefaults()
+    expect(reset.extensionInGameToastEnabled).toBe(true)
+    expect(reset.extensionDesktopNotificationEnabled).toBe(true)
   })
 
   it('defaults debugMode to false and persists toggle changes', () => {

@@ -16,6 +16,7 @@ vi.mock('@renderer/i18n', () => ({
 const cardStubs = {
   UpdateCard: true,
   WindowBehaviorCard: true,
+  ExtensionNotificationsCard: true,
   UserscriptsCard: true,
   CustomExtensionsCard: true,
   DataBackupCard: true,

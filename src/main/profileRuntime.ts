@@ -356,6 +356,13 @@ export class ProfileRuntime {
           profileId: this.profileId,
         })
       },
+      getNotificationPreferences: () => {
+        const settings = this.appSettingsManager.getSettings()
+        return {
+          inGameToastEnabled: settings.extensionInGameToastEnabled,
+          desktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
+        }
+      },
     })
     this.extensionBridge.setDockManager(this.windowDockManager)
 

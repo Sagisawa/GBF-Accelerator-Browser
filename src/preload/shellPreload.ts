@@ -133,6 +133,8 @@ export interface GbfShellApi {
   setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings>
   setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings>
   setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
+  setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings>
+  setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -364,6 +366,13 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, heightPx),
   setImmersiveHandleOpacity: (opacity) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY, opacity),
+  setExtensionInGameToastEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED, Boolean(enabled)),
+  setExtensionDesktopNotificationEnabled: (enabled) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
+      Boolean(enabled),
+    ),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),

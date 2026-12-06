@@ -598,6 +598,8 @@ export class DataManagementService {
         immersiveHoverArea: settings.immersiveHoverArea,
         immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
         immersiveHandleOpacity: settings.immersiveHandleOpacity,
+        extensionInGameToastEnabled: settings.extensionInGameToastEnabled,
+        extensionDesktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
         companionStartPage: { ...settings.companionStartPage },
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
@@ -722,6 +724,12 @@ export class DataManagementService {
           ? {
               immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(s.immersiveHandleOpacity),
             }
+          : {}),
+        ...(typeof s.extensionInGameToastEnabled === 'boolean'
+          ? { extensionInGameToastEnabled: s.extensionInGameToastEnabled }
+          : {}),
+        ...(typeof s.extensionDesktopNotificationEnabled === 'boolean'
+          ? { extensionDesktopNotificationEnabled: s.extensionDesktopNotificationEnabled }
           : {}),
         ...(s.companionStartPage !== undefined
           ? {
