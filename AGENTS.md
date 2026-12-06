@@ -28,6 +28,7 @@
 ## 打包、数据目录与自动更新
 - **Windows 分发与数据目录分流**: `electron-builder.yml` 产出 NSIS `Setup.exe` 与便携 `.zip`。`portableUserData.ts` 仅在 Windows 打包态、程序目录无 `Uninstall*.exe` 且 `<exeDir>\data` 可写时，于 `requestSingleInstanceLock()` 与 `whenReady()` 前将 `userData` / `sessionData` 重定向至 `<exeDir>\data`；Setup、开发态（`!app.isPackaged`）及 macOS 保持默认 `userData`。
 - **依赖分层与 `app.asar` 体积控制**: 仅在 `src/renderer/` 使用的库（`vue`、`pinia`、`lucide-vue-next` 等）必须放入 `devDependencies`（`pnpm add -D`），严禁放入 `dependencies`；`dependencies` 仅保留主进程运行期 `require()` 所需依赖（当前仅 `electron-updater`），增删依赖须同步更新 `pnpm-lock.yaml`。
+- **跨平台壳字体与渲染隔离**: Windows 经 `virtual:platform-fonts` 仅在 win32 构建内嵌 `@luzixu/harmonyos-sans`（macOS 保持原生 SF Pro/苹方且 0 体积增量）；新增独立渲染窗/浮层入口须引入 `virtual:platform-fonts`、挂 `platform-win`/`platform-mac`、CSP 允许 `font-src 'self' data:`，新 UI 优先使用整数字号。
 - **自动更新克制与退出协调**: `updaterManager.ts` 严禁开启 `autoDownload` / `autoInstallOnAppQuit`，提示仅走独立更新窗或外壳栏/设置页（严禁遮挡 `gameView`）。`electron-builder.yml` 各目标须配无空格连字符 `artifactName`；`quitAndInstall` 前须先 `shutdown({ keepUpdaterAlive: true })` 释放引擎文件锁并置位 `isQuitting` / `isInstallingUpdate`。本地测试仅用环境变量 `GBF_UPDATE_FEED_URL`，严禁硬编码测试 URL 或 `GH_TOKEN`。
 
 ## 测试、校验与提交规范
