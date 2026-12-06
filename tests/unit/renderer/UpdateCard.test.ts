@@ -13,6 +13,7 @@ import {
   getVisibleIgnoredUpdateVersion,
   isActionableUpdatePhase,
   isUpdateBusy,
+  resolveAvailableHintKey,
   resolveUpdateStatusMessage,
 } from '@renderer/utils/updateUi'
 import HeroUpdateBanner from '@renderer/views/settings/HeroUpdateBanner.vue'
@@ -200,6 +201,34 @@ describe('updateUi helpers', () => {
     expect(resolveUpdateStatusMessage(makeUpdateState({ phase: 'error', error: null }), t)).toBe(
       t('settings.update.statusError', { error: t('common.unknownError') }),
     )
+  })
+
+  it('uses fallback release-page hint when selectedAsset is unavailable in portable or macOS mode', () => {
+    expect(
+      resolveAvailableHintKey(
+        makeUpdateState({
+          phase: 'available',
+          installMode: 'portable',
+          selectedAsset: null,
+        }),
+      ),
+    ).toBe('settings.update.promptDetailPortable')
+
+    expect(
+      resolveAvailableHintKey(
+        makeUpdateState({
+          phase: 'available',
+          installMode: 'portable',
+          selectedAsset: {
+            name: 'GBF-Accelerator-Browser-1.5.0-win.zip',
+            url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-win.zip',
+            size: 1024,
+            sha256: null,
+            kind: 'win-zip',
+          },
+        }),
+      ),
+    ).toBe('settings.update.portableHint')
   })
 })
 

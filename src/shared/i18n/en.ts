@@ -257,6 +257,8 @@ export const en: TranslationSchema = {
       statusDownloadedPortable: 'Portable update v{version} is verified and staged. Your data folder will be preserved on restart.',
       statusDownloadedPackage: 'Update package v{version} has been downloaded',
       statusError: 'Update check or download failed: {error}',
+      rateLimitError: 'HTTP {status} (GitHub API rate limit reached; switch proxy or retry later)',
+      rateLimitErrorWithReset: 'HTTP {status} (GitHub API rate limit reached, resets around {resetAt}; switch proxy or retry later)',
       badgeAvailable: 'Available',
       badgeDownloading: 'Downloading',
       badgeReady: 'Ready',

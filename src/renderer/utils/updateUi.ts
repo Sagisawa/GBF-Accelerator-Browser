@@ -28,6 +28,9 @@ export function resolveAvailableHintKey(state: UpdateStatusState): string {
   if (state.installMode === 'nsis') {
     return 'settings.update.promptDetailInstaller'
   }
+  if (!canDownloadInApp(state)) {
+    return state.isPackaged ? 'settings.update.promptDetailPortable' : 'settings.update.devModeHint'
+  }
   if (state.installMode === 'portable') {
     return 'settings.update.portableHint'
   }

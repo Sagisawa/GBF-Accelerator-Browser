@@ -829,4 +829,292 @@ describe('UpdaterManager lifecycle & user choices', () => {
     expect(throwingSetter).toHaveBeenLastCalledWith(null)
     mgr.dispose()
   })
+
+  it('falls back to github.com web releases/latest when GitHub API returns 403', async () => {
+    const openedUrls: string[] = []
+    const requestedUrls: string[] = []
+    const cacheModes: Array<RequestCache | undefined> = []
+    const mgr = new UpdaterManager({
+      currentVersion: '1.4.0',
+      isPackaged: true,
+      platform: 'win32',
+      execPath: 'C:\\Portable\\GBF.exe',
+      fsExistsSync: () => false,
+      fsReaddirSync: () => ['GBF.exe'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'update',
+      openExternalFn: async (url) => {
+        openedUrls.push(url)
+      },
+      fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url)
+        requestedUrls.push(u)
+        cacheModes.push(init?.cache)
+        if (u.includes('api.github.com')) {
+          return new Response('API rate limit exceeded', {
+            status: 403,
+            headers: {
+              'x-ratelimit-remaining': '0',
+            },
+          })
+        }
+        return new Response(JSON.stringify({ id: 123, tag_name: 'v1.5.0' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(requestedUrls).toEqual([
+      'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+    ])
+    expect(cacheModes).toEqual(['no-cache', 'no-cache'])
+    expect(state.phase).toBe('available')
+    expect(state.availableVersion).toBe('1.5.0')
+    expect(state.selectedAsset).toBeNull()
+    expect(state.availableAssets).toEqual([])
+    expect(state.error).toBeNull()
+    expect(openedUrls).toEqual([
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/tag/v1.5.0',
+    ])
+    mgr.dispose()
+  })
+
+  it('reports not-available when 403 web fallback resolves to current version and extracts tag from redirected HTML URL', async () => {
+    const mgr = new UpdaterManager({
+      currentVersion: '1.5.0',
+      isPackaged: true,
+      platform: 'darwin',
+      execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'en',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('api.github.com')) {
+          return new Response('rate limited', { status: 403 })
+        }
+        const htmlResp = new Response('<html><body>Redirected</body></html>', { status: 200 })
+        Object.defineProperty(htmlResp, 'url', {
+          value: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/tag/v1.5.0',
+        })
+        return htmlResp
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(state.phase).toBe('not-available')
+    expect(state.error).toBeNull()
+    mgr.dispose()
+  })
+
+  it('surfaces localized rate-limit error when both GitHub API 403 and web fallback fail', async () => {
+    const mgr = new UpdaterManager({
+      currentVersion: '1.4.0',
+      isPackaged: true,
+      platform: 'win32',
+      execPath: 'C:\\Portable\\GBF.exe',
+      fsExistsSync: () => false,
+      fsReaddirSync: () => ['GBF.exe'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('api.github.com')) {
+          return new Response('API rate limit exceeded', {
+            status: 403,
+            headers: {
+              'x-ratelimit-remaining': '0',
+              'x-ratelimit-reset': '1796580000',
+            },
+          })
+        }
+        return new Response('Bad Gateway', { status: 502 })
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(state.phase).toBe('error')
+    expect(state.error).toContain('HTTP 403')
+    expect(state.error).toContain('GitHub API 匿名请求次数已达上限')
+    mgr.dispose()
+  })
+
+  it('falls back to web releases/latest on HTTP 429', async () => {
+    const requestedUrls: string[] = []
+    const mgr = new UpdaterManager({
+      currentVersion: '1.4.0',
+      isPackaged: true,
+      platform: 'win32',
+      execPath: 'C:\\Portable\\GBF.exe',
+      fsExistsSync: () => false,
+      fsReaddirSync: () => ['GBF.exe'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'en',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        requestedUrls.push(u)
+        if (u.includes('api.github.com')) {
+          return new Response('Too Many Requests', { status: 429 })
+        }
+        return new Response(JSON.stringify({ tag_name: 'v1.6.0' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(requestedUrls).toEqual([
+      'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+    ])
+    expect(state.phase).toBe('available')
+    expect(state.availableVersion).toBe('1.6.0')
+    expect(state.error).toBeNull()
+    mgr.dispose()
+  })
+
+  it('rejects redirected HTML release URLs from other repos or untrusted hosts', async () => {
+    const badUrls = [
+      'https://github.com/other/repo/releases/tag/v9.9.9',
+      'https://evil.example.com/Sagisawa/GBF-Accelerator-Browser/releases/tag/v9.9.9',
+    ]
+
+    for (const redirectUrl of badUrls) {
+      const mgr = new UpdaterManager({
+        currentVersion: '1.4.0',
+        isPackaged: true,
+        platform: 'darwin',
+        execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'en',
+        fetchFn: (async (url: string | URL | Request) => {
+          if (String(url).includes('api.github.com')) {
+            return new Response('rate limited', { status: 403 })
+          }
+          const htmlResp = new Response('<html>Redirected</html>', { status: 200 })
+          Object.defineProperty(htmlResp, 'url', { value: redirectUrl })
+          return htmlResp
+        }) as typeof fetch,
+      })
+
+      const state = await mgr.checkForUpdates({ manual: true })
+      expect(state.phase).toBe('error')
+      expect(state.availableVersion).toBeNull()
+      mgr.dispose()
+    }
+  })
+
+  it('keeps plain HTTP 403 error for non-rate-limit 403 and handles invalid reset or retry-after headers', async () => {
+    const runCheckWithHeaders = async (headers: Record<string, string>) => {
+      const mgr = new UpdaterManager({
+        currentVersion: '1.4.0',
+        isPackaged: true,
+        platform: 'win32',
+        execPath: 'C:\\Portable\\GBF.exe',
+        fsExistsSync: () => false,
+        fsReaddirSync: () => ['GBF.exe'],
+        isDirWritableFn: () => true,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'en',
+        fetchFn: (async (url: string | URL | Request) => {
+          if (String(url).includes('api.github.com')) {
+            return new Response('Forbidden', { status: 403, headers })
+          }
+          return new Response('Bad Gateway', { status: 502 })
+        }) as typeof fetch,
+      })
+      try {
+        return await mgr.checkForUpdates({ manual: true })
+      } finally {
+        mgr.dispose()
+      }
+    }
+
+    const plain403 = await runCheckWithHeaders({})
+    expect(plain403.phase).toBe('error')
+    expect(plain403.error).toBe('HTTP 403')
+
+    const missingReset = await runCheckWithHeaders({ 'x-ratelimit-remaining': '0' })
+    expect(missingReset.phase).toBe('error')
+    expect(missingReset.error).toBe(
+      'HTTP 403 (GitHub API rate limit reached; switch proxy or retry later)',
+    )
+
+    const overflowReset = await runCheckWithHeaders({
+      'x-ratelimit-remaining': '0',
+      'x-ratelimit-reset': '99999999999999999',
+    })
+    expect(overflowReset.phase).toBe('error')
+    expect(overflowReset.error).not.toContain('Invalid Date')
+    expect(overflowReset.error).toBe(
+      'HTTP 403 (GitHub API rate limit reached; switch proxy or retry later)',
+    )
+
+    const secondaryRetryAfter = await runCheckWithHeaders({ 'retry-after': '120' })
+    expect(secondaryRetryAfter.phase).toBe('error')
+    expect(secondaryRetryAfter.error).toContain('GitHub API rate limit reached, resets around')
+  })
+
+  it('does not issue web fallback or overwrite state when disposed while initial fetch is in-flight', async () => {
+    let resolveApiFetch!: (resp: Response) => void
+    const requestedUrls: string[] = []
+    const mgr = new UpdaterManager({
+      currentVersion: '1.4.0',
+      isPackaged: true,
+      platform: 'win32',
+      execPath: 'C:\\Portable\\GBF.exe',
+      fsExistsSync: () => false,
+      fsReaddirSync: () => ['GBF.exe'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      fetchFn: ((url: string | URL | Request) => {
+        requestedUrls.push(String(url))
+        return new Promise<Response>((resolve) => {
+          resolveApiFetch = resolve
+        })
+      }) as typeof fetch,
+    })
+
+    const pendingCheck = mgr.checkForUpdates({ manual: true })
+    expect(mgr.getState().phase).toBe('checking')
+
+    mgr.dispose()
+    resolveApiFetch(
+      new Response('API rate limit exceeded', {
+        status: 403,
+        headers: { 'x-ratelimit-remaining': '0' },
+      }),
+    )
+
+    const finalState = await pendingCheck
+    expect(requestedUrls).toEqual([
+      'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+    ])
+    expect(finalState.phase).toBe('checking')
+    expect(finalState.availableVersion).toBeNull()
+    expect(finalState.error).toBeNull()
+  })
 })

@@ -255,6 +255,8 @@ export const zh = {
       statusDownloadedPortable: '便携版更新 v{version} 已校验解压就绪，重启后将保留 data 目录并完成覆盖',
       statusDownloadedPackage: '新版本 v{version} 安装包已下载完成',
       statusError: '检查或下载更新失败：{error}',
+      rateLimitError: 'HTTP {status}（GitHub API 匿名请求次数已达上限，请切换代理节点或稍后再试）',
+      rateLimitErrorWithReset: 'HTTP {status}（GitHub API 匿名请求次数已达上限，预计 {resetAt} 重置；请切换代理节点或稍后再试）',
       badgeAvailable: '有新版本',
       badgeDownloading: '下载中',
       badgeReady: '待重启',

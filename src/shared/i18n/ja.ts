@@ -257,6 +257,8 @@ export const ja: TranslationSchema = {
       statusDownloadedPortable: 'ポータブル版 v{version} の展開が完了しました。再起動時に data フォルダを保持したまま上書き更新します',
       statusDownloadedPackage: 'v{version} のパッケージをダウンロードしました',
       statusError: '更新の確認またはダウンロードに失敗しました：{error}',
+      rateLimitError: 'HTTP {status}（GitHub API の匿名リクエスト上限に達しました。プロキシを切り替えるか時間をおいて再試行してください）',
+      rateLimitErrorWithReset: 'HTTP {status}（GitHub API の匿名リクエスト上限に達しました。{resetAt} 頃にリセット予定；プロキシを切り替えるか再試行してください）',
       badgeAvailable: '更新あり',
       badgeDownloading: 'DL中',
       badgeReady: '準備完了',

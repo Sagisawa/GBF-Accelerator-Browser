@@ -766,6 +766,152 @@ export class UpdaterManager {
     return this.checkGithubReleaseFallback(manual)
   }
 
+  private isAllowedGithubReleaseUrl(candidateUrl: string): boolean {
+    try {
+      const parsedUrl = new URL(candidateUrl)
+      return (
+        parsedUrl.protocol === 'https:' &&
+        (parsedUrl.hostname.toLowerCase() === 'github.com' ||
+          candidateUrl.startsWith(`${this.repoUrl}/`))
+      )
+    } catch {
+      return false
+    }
+  }
+
+  private extractReleaseTagFromUrl(rawUrl: string): string | null {
+    const trimmed = rawUrl.trim()
+    if (!trimmed || !this.isAllowedGithubReleaseUrl(trimmed)) {
+      return null
+    }
+    let parsedUrl: URL
+    let repoParsed: URL
+    try {
+      parsedUrl = new URL(trimmed)
+      repoParsed = new URL(this.repoUrl)
+    } catch {
+      return null
+    }
+    if (parsedUrl.origin.toLowerCase() !== repoParsed.origin.toLowerCase()) {
+      return null
+    }
+    const repoBasePath = repoParsed.pathname.replace(/\/+$/, '').toLowerCase()
+    const tagPrefix = `${repoBasePath}/releases/tag/`
+    if (!parsedUrl.pathname.toLowerCase().startsWith(tagPrefix)) {
+      return null
+    }
+    const segmentMatch = /^([^/?#]+)/.exec(parsedUrl.pathname.slice(tagPrefix.length))
+    if (!segmentMatch?.[1]) return null
+    try {
+      const decoded = decodeURIComponent(segmentMatch[1])
+      return normalizeVersionString(decoded) ? decoded : null
+    } catch {
+      return normalizeVersionString(segmentMatch[1]) ? segmentMatch[1] : null
+    }
+  }
+
+  private formatGithubHttpError(resp: Response): string {
+    const remaining = resp.headers.get('x-ratelimit-remaining')?.trim()
+    const retryAfterRaw = resp.headers.get('retry-after')?.trim() ?? ''
+    const isRateLimited =
+      resp.status === 429 || (resp.status === 403 && (remaining === '0' || Boolean(retryAfterRaw)))
+    if (!isRateLimited) {
+      return `HTTP ${resp.status}`
+    }
+
+    let resetDate: Date | null = null
+    const resetHeader = resp.headers.get('x-ratelimit-reset')?.trim() ?? ''
+    if (/^\d+$/.test(resetHeader)) {
+      const epochSec = Number(resetHeader)
+      if (Number.isSafeInteger(epochSec) && epochSec > 0) {
+        const candidate = new Date(epochSec * 1000)
+        if (Number.isFinite(candidate.getTime())) {
+          resetDate = candidate
+        }
+      }
+    }
+    if (!resetDate && /^\d+$/.test(retryAfterRaw)) {
+      const delaySec = Number(retryAfterRaw)
+      if (Number.isSafeInteger(delaySec) && delaySec > 0) {
+        const candidate = new Date(Date.now() + delaySec * 1000)
+        if (Number.isFinite(candidate.getTime())) {
+          resetDate = candidate
+        }
+      }
+    }
+
+    if (resetDate) {
+      const resetAt = resetDate.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+      return translate(this.getLanguage(), 'settings.update.rateLimitErrorWithReset', {
+        status: resp.status,
+        resetAt,
+      })
+    }
+    return translate(this.getLanguage(), 'settings.update.rateLimitError', {
+      status: resp.status,
+    })
+  }
+
+  private async fetchLatestReleaseFromWebFallback(): Promise<{
+    tag_name?: unknown
+    published_at?: unknown
+    body?: unknown
+    html_url?: unknown
+    assets?: unknown
+  } | null> {
+    if (this.disposed) return null
+    try {
+      const webResp = await this.fetchFn(`${this.repoUrl}/releases/latest`, {
+        cache: 'no-cache',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'gbf-accelerator-browser-updater',
+        },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (this.disposed || !webResp.ok) {
+        return null
+      }
+
+      try {
+        const parsed = (await webResp.json()) as {
+          tag_name?: unknown
+          published_at?: unknown
+          body?: unknown
+          html_url?: unknown
+        }
+        if (this.disposed) return null
+        if (parsed && typeof parsed === 'object' && normalizeVersionString(parsed.tag_name)) {
+          return {
+            tag_name: parsed.tag_name,
+            published_at: parsed.published_at,
+            body: parsed.body,
+            html_url: parsed.html_url,
+            assets: [],
+          }
+        }
+      } catch {
+        // Intermediary proxy may strip Accept header and return HTML; fall back to final URL tag.
+      }
+
+      const tagFromUrl = webResp.url ? this.extractReleaseTagFromUrl(webResp.url) : null
+      if (!tagFromUrl) {
+        return null
+      }
+      return {
+        tag_name: tagFromUrl,
+        html_url: webResp.url,
+        assets: [],
+      }
+    } catch {
+      return null
+    }
+  }
+
   private async checkGithubReleaseFallback(manual: boolean): Promise<UpdateStatusState> {
     this.setState({
       phase: 'checking',
@@ -776,6 +922,7 @@ export class UpdaterManager {
       const resp = await this.fetchFn(
         `https://api.github.com/repos/${this.repoSlug}/releases/latest`,
         {
+          cache: 'no-cache',
           headers: {
             Accept: 'application/vnd.github+json',
             'User-Agent': 'gbf-accelerator-browser-updater',
@@ -783,15 +930,27 @@ export class UpdaterManager {
           signal: AbortSignal.timeout(15_000),
         },
       )
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`)
-      }
-      const data = (await resp.json()) as {
+      if (this.disposed) return this.getState()
+      let data: {
         tag_name?: unknown
         published_at?: unknown
         body?: unknown
         html_url?: unknown
         assets?: unknown
+      }
+      if (resp.ok) {
+        data = (await resp.json()) as typeof data
+        if (this.disposed) return this.getState()
+      } else if (resp.status === 403 || resp.status === 429) {
+        void resp.body?.cancel().catch(() => {})
+        const webData = await this.fetchLatestReleaseFromWebFallback()
+        if (this.disposed) return this.getState()
+        if (!webData) {
+          throw new Error(this.formatGithubHttpError(resp))
+        }
+        data = webData
+      } else {
+        throw new Error(`HTTP ${resp.status}`)
       }
       const latestVersion = normalizeVersionString(data.tag_name)
       if (!latestVersion) {
@@ -800,16 +959,9 @@ export class UpdaterManager {
       const fallbackPageUrl = `${this.repoUrl}/releases/tag/v${latestVersion}`
       if (typeof data.html_url === 'string' && data.html_url.trim()) {
         const candidateUrl = data.html_url.trim()
-        try {
-          const parsedUrl = new URL(candidateUrl)
-          const isAllowedGithubUrl =
-            parsedUrl.protocol === 'https:' &&
-            (parsedUrl.hostname.toLowerCase() === 'github.com' ||
-              candidateUrl.startsWith(`${this.repoUrl}/`))
-          this.releasePageUrl = isAllowedGithubUrl ? parsedUrl.toString() : fallbackPageUrl
-        } catch {
-          this.releasePageUrl = fallbackPageUrl
-        }
+        this.releasePageUrl = this.isAllowedGithubReleaseUrl(candidateUrl)
+          ? new URL(candidateUrl).toString()
+          : fallbackPageUrl
       } else {
         this.releasePageUrl = fallbackPageUrl
       }
@@ -842,6 +994,7 @@ export class UpdaterManager {
         })
       }
     } catch (err) {
+      if (this.disposed) return this.getState()
       this.setState({
         phase: 'error',
         stageNote: null,
