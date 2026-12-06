@@ -4,10 +4,15 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
+  DEFAULT_GAME_ENTRY,
   DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   DEFAULT_PROFILE_NAME,
+  getGameEntryUrl,
   isMobileGameEntry,
+  resolveCompanionStartPageUrl,
+  sanitizeCompanionStartPage,
   type ActiveRightTab,
+  type CompanionStartPageMode,
   type ImmersiveHandleDragSource,
   type OpenCompanionInput,
   type SetProfileDockModeInput,
@@ -464,10 +469,125 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     )
   })
 
+  ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU, (event, anchorX?: number) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    const startPage = sanitizeCompanionStartPage(
+      ctx.appSettingsManager?.getSettings?.().companionStartPage,
+    )
+    const entry =
+      runtime.getEffectiveGameEntry?.() ??
+      runtime.windowManager.getLayoutState().gameEntry ??
+      DEFAULT_GAME_ENTRY
+    const currentUrl = runtime.windowManager.getGameTabInfo?.().url ?? ''
+
+    const formatCustomTarget = (raw: string): string => {
+      let text = raw
+      if (!raw.startsWith('#')) {
+        try {
+          const parsed = new URL(raw)
+          text = `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.hash}`
+        } catch {
+          text = raw
+        }
+      }
+      const truncated = text.length > 28 ? `${text.slice(0, 27)}…` : text
+      return truncated.replace(/&/g, '&&')
+    }
+
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: ctx.t('menus.toolbar.companionOpenCurrent'),
+        click: () => {
+          runtime.companionWindows.open({ url: currentUrl })
+        },
+      },
+      {
+        label: ctx.t('menus.toolbar.companionOpenMypage'),
+        click: () => {
+          runtime.companionWindows.open({ url: getGameEntryUrl(entry, '#mypage') })
+        },
+      },
+    ]
+
+    if (startPage.customUrl) {
+      template.push({
+        label: ctx.t('menus.toolbar.companionOpenCustom', {
+          target: formatCustomTarget(startPage.customUrl),
+        }),
+        click: () => {
+          const customTarget = resolveCompanionStartPageUrl(
+            { mode: 'custom', customUrl: startPage.customUrl },
+            { currentUrl, entry },
+          )
+          runtime.companionWindows.open({ url: customTarget })
+        },
+      })
+    }
+
+    const modeItems: Array<{ mode: CompanionStartPageMode; labelKey: string }> = [
+      { mode: 'current', labelKey: 'settings.window.companionStartCurrent' },
+      { mode: 'mypage', labelKey: 'settings.window.companionStartMypage' },
+      { mode: 'custom', labelKey: 'settings.window.companionStartCustom' },
+    ]
+
+    template.push(
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.toolbar.companionDefaultModeMenu'),
+        submenu: modeItems.map(({ mode, labelKey }) => ({
+          label: ctx.t(labelKey),
+          type: 'radio',
+          checked: startPage.mode === mode,
+          click: () => {
+            ctx.appSettingsManager?.setCompanionStartPage?.({
+              ...startPage,
+              mode,
+            })
+            if (mode === 'custom' && !startPage.customUrl) {
+              runtime.windowManager.openCompanionSettings()
+            }
+          },
+        })),
+      },
+      {
+        label: ctx.t('menus.toolbar.companionOpenSettings'),
+        click: () => {
+          runtime.windowManager.openCompanionSettings()
+        },
+      },
+    )
+
+    const openCount = runtime.companionWindows?.listOpenWindows?.().length ?? 0
+    if (openCount > 0) {
+      template.push(
+        { type: 'separator' },
+        {
+          label: ctx.t('settings.window.closeAllCompanions'),
+          click: () => {
+            runtime.companionWindows.closeAll()
+          },
+        },
+      )
+    }
+
+    runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
+  })
+
   ipcMain.handle(IPC_CHANNELS.COMPANION_OPEN_URL, (event, input?: OpenCompanionInput) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return
-    const targetUrl = input?.url ?? runtime.windowManager.getGameTabInfo().url
+    const explicitUrl = typeof input?.url === 'string' && input.url.trim() ? input.url : undefined
+    const targetUrl =
+      explicitUrl ??
+      resolveCompanionStartPageUrl(ctx.appSettingsManager?.getSettings?.().companionStartPage, {
+        currentUrl: runtime.windowManager.getGameTabInfo().url,
+        entry:
+          runtime.getEffectiveGameEntry?.() ??
+          runtime.windowManager.getLayoutState().gameEntry ??
+          DEFAULT_GAME_ENTRY,
+      })
     runtime.companionWindows.open({
       url: targetUrl,
       dockSide: input?.dockSide,

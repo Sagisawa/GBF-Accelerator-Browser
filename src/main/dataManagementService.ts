@@ -26,6 +26,7 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_ID,
+  sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeOptionalGameEntry,
   type ActiveRightTab,
@@ -597,6 +598,7 @@ export class DataManagementService {
         immersiveHoverArea: settings.immersiveHoverArea,
         immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
         immersiveHandleOpacity: settings.immersiveHandleOpacity,
+        companionStartPage: { ...settings.companionStartPage },
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -719,6 +721,11 @@ export class DataManagementService {
         ...(s.immersiveHandleOpacity !== undefined
           ? {
               immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(s.immersiveHandleOpacity),
+            }
+          : {}),
+        ...(s.companionStartPage !== undefined
+          ? {
+              companionStartPage: sanitizeCompanionStartPage(s.companionStartPage),
             }
           : {}),
         ...(bossKey

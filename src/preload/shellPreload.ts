@@ -7,6 +7,7 @@ import type {
   AppSettings,
   AppTheme,
   BossKeyConfig,
+  CompanionStartPageConfig,
   CreateProfileInput,
   DockState,
   DownloadItemInfo,
@@ -133,6 +134,7 @@ export interface GbfShellApi {
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
   setHomePage(homePage: HomePageConfig): Promise<AppSettings>
+  setCompanionStartPage(config: CompanionStartPageConfig): Promise<AppSettings>
   setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   setCustomExtensionsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
@@ -186,6 +188,7 @@ export interface GbfShellApi {
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
   popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
   popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
+  popupToolbarCompanionMenu(anchorX?: number): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -359,6 +362,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
   setDebugMode: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_DEBUG_MODE, Boolean(enabled)),
   setHomePage: (homePage) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_HOME_PAGE, homePage),
+  setCompanionStartPage: (config) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_COMPANION_START_PAGE, config),
   setTarouToolbarButtonEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
   setUserscriptsToolbarButtonEnabled: (enabled) =>
@@ -425,6 +430,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU, anchorX),
   popupToolbarCustomExtensionsMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU, anchorX),
+  popupToolbarCompanionMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU, anchorX),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>

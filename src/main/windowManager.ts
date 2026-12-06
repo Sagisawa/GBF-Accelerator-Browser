@@ -944,6 +944,10 @@ export class WindowManager {
     this.openExperimentalSection('immersive')
   }
 
+  openCompanionSettings(): void {
+    this.openExperimentalSection('companion')
+  }
+
   openExperimentalSection(section: ExperimentalSectionId): void {
     this.setActiveTab('experimental')
     this.focusToolPanelWindow()

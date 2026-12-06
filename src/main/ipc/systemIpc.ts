@@ -15,6 +15,7 @@ import {
   type AppMeta,
   type AppTheme,
   type BossKeyConfig,
+  type CompanionStartPageConfig,
   type GameEntryId,
   type HomePageConfig,
   type ImmersiveHoverArea,
@@ -133,6 +134,11 @@ export function registerSystemIpc(ctx: IpcContext): void {
   )
   ipcMain.handle(IPC_CHANNELS.APP_SET_HOME_PAGE, (_event, homePage: HomePageConfig) =>
     ctx.appSettingsManager.setHomePage(homePage),
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_COMPANION_START_PAGE,
+    (_event, config: CompanionStartPageConfig) =>
+      ctx.appSettingsManager.setCompanionStartPage(config),
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED,

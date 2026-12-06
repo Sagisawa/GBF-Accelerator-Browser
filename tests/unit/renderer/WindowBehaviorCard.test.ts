@@ -226,4 +226,91 @@ describe('WindowBehaviorCard.vue', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-handle-opacity-reset"]').text()).toBe('50%')
   })
+
+  it('configures companion start page mode, validates custom URL (incl. external guide URL), and fills current page', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({
+      ...store.layout,
+      currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+    })
+
+    const setCompanionSpy = vi
+      .spyOn(store, 'setCompanionStartPage')
+      .mockImplementation(async (cfg) => {
+        store.appSettings.companionStartPage = { ...cfg }
+        return { ...store.appSettings }
+      })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).toContain('伴随窗默认页面')
+    expect(wrapper.find('[data-testid="companion-start-custom-url"]').exists()).toBe(false)
+
+    const mypageBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === 'Mypage')
+    expect(mypageBtn).toBeDefined()
+    await mypageBtn!.trigger('click')
+    expect(setCompanionSpy).toHaveBeenLastCalledWith({ mode: 'mypage', customUrl: '' })
+
+    const customBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '自定义')
+    expect(customBtn).toBeDefined()
+    await customBtn!.trigger('click')
+    expect(setCompanionSpy).toHaveBeenLastCalledWith({ mode: 'custom', customUrl: '' })
+    await wrapper.vm.$nextTick()
+
+    const urlInput = wrapper.get('[data-testid="companion-start-custom-url"]')
+    const fillBtn = wrapper.get('[data-testid="companion-start-use-current"]')
+    const saveBtn = wrapper.get('[data-testid="companion-start-save"]')
+    // Input is standalone and not bundled inside a compound box with the fill button
+    expect(urlInput.element.parentElement).not.toBe(fillBtn.element.parentElement)
+    expect(saveBtn.attributes('disabled')).toBeDefined()
+
+    await urlInput.setValue('javascript:alert(1)')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.window.companionStartInvalidUrl'))
+    expect(saveBtn.attributes('disabled')).toBeDefined()
+    const callsBeforeInvalidBlur = setCompanionSpy.mock.calls.length
+    await urlInput.trigger('blur')
+    expect(setCompanionSpy.mock.calls.length).toBe(callsBeforeInvalidBlur)
+
+    await urlInput.setValue('https://gbf.wiki/Main_Page')
+    expect(saveBtn.attributes('disabled')).toBeUndefined()
+    expect(saveBtn.text()).toBe(translate('zh', 'settings.window.companionStartSave'))
+    await saveBtn.trigger('click')
+    expect(setCompanionSpy).toHaveBeenLastCalledWith({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+    await wrapper.vm.$nextTick()
+    expect(saveBtn.text()).toBe(translate('zh', 'settings.window.companionStartSaved'))
+    expect(saveBtn.attributes('disabled')).toBeDefined()
+
+    await fillBtn.trigger('click')
+    expect(setCompanionSpy).toHaveBeenLastCalledWith({
+      mode: 'custom',
+      customUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+    })
+
+    // Switching away and back resets an unsaved invalid draft to the persisted customUrl
+    await wrapper.get('[data-testid="companion-start-custom-url"]').setValue('invalid-draft')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.window.companionStartInvalidUrl'))
+    await mypageBtn!.trigger('click')
+    await customBtn!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(
+      (wrapper.get('[data-testid="companion-start-custom-url"]').element as HTMLInputElement).value,
+    ).toBe('https://game.granbluefantasy.jp/#quest/assist')
+    expect(wrapper.text()).not.toContain(translate('zh', 'settings.window.companionStartInvalidUrl'))
+  })
 })

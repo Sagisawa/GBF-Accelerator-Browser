@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Keyboard, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Keyboard, MapPin, Minus, Monitor, Pin, Plus } from 'lucide-vue-next'
 import {
   clampGameZoomFactor,
   clampImmersiveDragAreaHeightPx,
@@ -19,6 +19,8 @@ import {
   MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
+  sanitizeCompanionStartPageUrl,
+  type CompanionStartPageMode,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
 } from '@shared/types'
@@ -96,6 +98,77 @@ const immersiveTriggerHint = computed(() => {
   }
   return t('settings.window.immersiveTriggerHintHandle')
 })
+
+const companionStartOptions = computed<
+  ReadonlyArray<{ value: CompanionStartPageMode; label: string }>
+>(() => [
+  { value: 'current', label: t('settings.window.companionStartCurrent') },
+  { value: 'mypage', label: t('settings.window.companionStartMypage') },
+  { value: 'custom', label: t('settings.window.companionStartCustom') },
+])
+const companionCustomUrlDraft = ref('')
+watch(
+  [
+    () => store.appSettings.companionStartPage.mode,
+    () => store.appSettings.companionStartPage.customUrl,
+  ],
+  ([, nextUrl]) => {
+    companionCustomUrlDraft.value = nextUrl ?? ''
+  },
+  { immediate: true },
+)
+const isCompanionCustomUrlInvalid = computed(() => {
+  const trimmed = companionCustomUrlDraft.value.trim()
+  return trimmed.length > 0 && !sanitizeCompanionStartPageUrl(trimmed)
+})
+const isCompanionCustomUrlDirty = computed(() => {
+  const trimmed = companionCustomUrlDraft.value.trim()
+  const saved = store.appSettings.companionStartPage.customUrl
+  if (!trimmed) {
+    return saved !== ''
+  }
+  const cleaned = sanitizeCompanionStartPageUrl(trimmed)
+  return Boolean(cleaned) && cleaned !== saved
+})
+const isCompanionCustomUrlSaved = computed(
+  () =>
+    !isCompanionCustomUrlDirty.value &&
+    !isCompanionCustomUrlInvalid.value &&
+    Boolean(store.appSettings.companionStartPage.customUrl),
+)
+const currentCompanionCandidate = computed(() =>
+  sanitizeCompanionStartPageUrl(store.layout.currentUrl),
+)
+const canUseCurrentUrlForCompanion = computed(() => Boolean(currentCompanionCandidate.value))
+
+function commitCompanionCustomUrl(): void {
+  const trimmed = companionCustomUrlDraft.value.trim()
+  if (!trimmed) {
+    companionCustomUrlDraft.value = ''
+    void store.setCompanionStartPage({
+      mode: store.appSettings.companionStartPage.mode,
+      customUrl: '',
+    })
+    return
+  }
+  const cleaned = sanitizeCompanionStartPageUrl(trimmed)
+  if (!cleaned) return
+  companionCustomUrlDraft.value = cleaned
+  void store.setCompanionStartPage({
+    mode: store.appSettings.companionStartPage.mode,
+    customUrl: cleaned,
+  })
+}
+
+function useCurrentUrlForCompanion(): void {
+  const current = currentCompanionCandidate.value
+  if (!current) return
+  companionCustomUrlDraft.value = current
+  void store.setCompanionStartPage({
+    mode: store.appSettings.companionStartPage.mode,
+    customUrl: current,
+  })
+}
 
 const recordingBossKey = ref(false)
 const bossKeyHint = ref<string | null>(null)
@@ -444,19 +517,95 @@ function applyBossKeyPreset(acc: string): void {
         </div>
       </div>
 
-      <div class="hairline-t pt-2.5 flex items-center justify-between gap-2">
-        <span class="text-label-secondary font-medium shrink-0">{{
-          t('settings.window.companionWindows')
-        }}</span>
-        <UiButton
-          size="xs"
-          variant="desktop"
-          class="ml-auto"
-          :title="t('settings.window.closeAllCompanionsTip')"
-          @click="store.closeAllCompanions()"
+      <div
+        data-settings-section="companion"
+        class="hairline-t pt-2.5 -mx-1.5 px-1.5 flex flex-col gap-2 scroll-mt-2"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary font-medium shrink-0">{{
+            t('settings.window.companionWindows')
+          }}</span>
+          <UiButton
+            size="xs"
+            variant="desktop"
+            class="ml-auto"
+            :title="t('settings.window.closeAllCompanionsTip')"
+            @click="store.closeAllCompanions()"
+          >
+            {{ t('settings.window.closeAllCompanions') }}
+          </UiButton>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-label-secondary font-medium shrink-0">{{
+            t('settings.window.companionStartPageLabel')
+          }}</span>
+          <UiSegmentedControl
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="store.appSettings.companionStartPage.mode"
+            :options="companionStartOptions"
+            @update:model-value="
+              store.setCompanionStartPage({
+                mode: $event as CompanionStartPageMode,
+                customUrl: store.appSettings.companionStartPage.customUrl,
+              })
+            "
+          />
+        </div>
+
+        <UiInsetPanel
+          v-if="store.appSettings.companionStartPage.mode === 'custom'"
+          class="p-2.5 flex flex-col gap-2"
         >
-          {{ t('settings.window.closeAllCompanions') }}
-        </UiButton>
+          <input
+            v-model="companionCustomUrlDraft"
+            type="text"
+            data-testid="companion-start-custom-url"
+            placeholder="#quest/assist / https://gbf.wiki/"
+            class="w-full ui-input px-2.5 py-1.5 font-mono text-[12px]"
+            :class="isCompanionCustomUrlInvalid ? '!border-rose-500/70' : ''"
+            @blur="commitCompanionCustomUrl"
+            @keydown.enter="commitCompanionCustomUrl"
+          />
+          <p v-if="isCompanionCustomUrlInvalid" class="text-[11px] text-sys-red leading-snug">
+            {{ t('settings.window.companionStartInvalidUrl') }}
+          </p>
+          <div class="flex items-center justify-between gap-2">
+            <UiButton
+              size="xs"
+              variant="desktop"
+              data-testid="companion-start-use-current"
+              :disabled="!canUseCurrentUrlForCompanion"
+              :title="
+                t('settings.window.companionStartUseCurrentTip', {
+                  url: store.layout.currentUrl,
+                })
+              "
+              @click="useCurrentUrlForCompanion"
+            >
+              <template #icon><MapPin class="w-3 h-3 text-sys-blue" /></template>
+              {{ t('settings.window.companionStartUseCurrent') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              :variant="isCompanionCustomUrlDirty ? 'primary' : 'desktop'"
+              data-testid="companion-start-save"
+              :disabled="!isCompanionCustomUrlDirty"
+              @mousedown.prevent
+              @click="commitCompanionCustomUrl"
+            >
+              {{
+                isCompanionCustomUrlSaved
+                  ? t('settings.window.companionStartSaved')
+                  : t('settings.window.companionStartSave')
+              }}
+            </UiButton>
+          </div>
+          <p class="text-[11px] text-label-tertiary leading-snug">
+            {{ t('settings.window.companionStartCustomHint') }}
+          </p>
+        </UiInsetPanel>
       </div>
     </div>
   </UiCard>

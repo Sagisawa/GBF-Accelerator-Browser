@@ -1092,11 +1092,10 @@ export class GameViewController {
             { type: 'separator' },
           )
         } else if (this.callbacks.onCompanionOpenRequested) {
-          const pageUrl = params.pageURL || wc.getURL() || this.currentUrl
           template.push(
             {
               label: this.t('menus.gameMenu.openSameAccountCompanion'),
-              click: () => this.callbacks.onCompanionOpenRequested?.(pageUrl),
+              click: () => this.callbacks.onCompanionOpenRequested?.(),
             },
             { type: 'separator' },
           )

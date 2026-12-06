@@ -21,6 +21,7 @@ import {
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
+  type CompanionStartPageConfig,
   type CreateProfileInput,
   type DockState,
   type DownloadItemInfo,
@@ -1394,6 +1395,15 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setCompanionStartPage(config: CompanionStartPageConfig): Promise<AppSettings> {
+    const next = await window.gbfShell.setCompanionStartPage({
+      mode: config.mode,
+      customUrl: config.customUrl,
+    })
+    appSettings.value = next
+    return next
+  }
+
   async function setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings> {
     const next = await window.gbfShell.setTarouToolbarButtonEnabled(Boolean(enabled))
     appSettings.value = next
@@ -2060,6 +2070,7 @@ export const useShellStore = defineStore('shell', () => {
     setAutoCheckUpdates,
     setDebugMode,
     setHomePage,
+    setCompanionStartPage,
     setTarouToolbarButtonEnabled,
     setUserscriptsToolbarButtonEnabled,
     setCustomExtensionsToolbarButtonEnabled,

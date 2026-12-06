@@ -22,12 +22,19 @@ import { registerLayoutNavIpc } from '@main/ipc/layoutNavIpc'
 import { registerExtensionIpc } from '@main/ipc/extensionIpc'
 import { registerToolsIpc } from '@main/ipc/toolsIpc'
 import type { IpcContext } from '@main/ipc/context'
-import type { DownloadItemInfo, ImmersiveToolbarTriggerMode } from '@shared/types'
+import type {
+  CompanionStartPageConfig,
+  DownloadItemInfo,
+  ImmersiveToolbarTriggerMode,
+} from '@shared/types'
 
 describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentEntry: GameEntryId
   let currentImmersiveMode: boolean
   let currentTriggerMode: ImmersiveToolbarTriggerMode
+  let currentGameUrl: string
+  let currentCompanionStartPage: CompanionStartPageConfig
+  let openCompanionWindowsList: Array<{ id: number }>
   let capturedTemplate: MenuItemConstructorOptions[]
   let currentDownloads: DownloadItemInfo[]
   let popupTargetWinArg: unknown
@@ -39,7 +46,11 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
   let closeMainWindow: ReturnType<typeof vi.fn>
   let openImmersiveSettings: ReturnType<typeof vi.fn>
+  let openCompanionSettings: ReturnType<typeof vi.fn>
   let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
+  let setCompanionStartPage: ReturnType<typeof vi.fn>
+  let companionOpen: ReturnType<typeof vi.fn>
+  let companionCloseAll: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     ipcHandlers.clear()
@@ -47,6 +58,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     currentEntry = 'web'
     currentImmersiveMode = false
     currentTriggerMode = 'handle'
+    currentGameUrl = 'https://game.granbluefantasy.jp/#raid/12345'
+    currentCompanionStartPage = { mode: 'current', customUrl: '' }
+    openCompanionWindowsList = []
     capturedTemplate = []
     currentDownloads = []
     popupTargetWinArg = undefined
@@ -55,12 +69,24 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
     openImmersiveSettings = vi.fn()
+    openCompanionSettings = vi.fn()
     setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
       currentTriggerMode = mode
     })
+    setCompanionStartPage = vi.fn((cfg: CompanionStartPageConfig) => {
+      currentCompanionStartPage = cfg
+    })
+    companionOpen = vi.fn()
+    companionCloseAll = vi.fn()
 
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
+      getEffectiveGameEntry: () => currentEntry,
+      companionWindows: {
+        open: companionOpen,
+        closeAll: companionCloseAll,
+        listOpenWindows: () => openCompanionWindowsList,
+      },
       downloadManager: {
         getDownloads: () => currentDownloads,
       },
@@ -93,6 +119,8 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         toggleMobageBar: vi.fn(),
         toggleGbfSubmenu: vi.fn(),
         openImmersiveSettings,
+        openCompanionSettings,
+        getGameTabInfo: () => ({ id: 1, url: currentGameUrl }),
         getShellWebContents: () => mainShellSender,
         minimizeMainWindow,
         toggleMaximizeMainWindow,
@@ -125,8 +153,12 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         getStatus: () => ({ masterEnabled: false, riskAcknowledged: false, scripts: [] }),
       },
       appSettingsManager: {
-        getSettings: () => ({ immersiveToolbarTrigger: currentTriggerMode }),
+        getSettings: () => ({
+          immersiveToolbarTrigger: currentTriggerMode,
+          companionStartPage: currentCompanionStartPage,
+        }),
         setImmersiveToolbarTrigger,
+        setCompanionStartPage,
       },
       t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
       buildProfileMenuTemplate: () => [],
@@ -325,10 +357,133 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         theme: 'dark',
       },
     )
-    expect(tabOverflowOpen).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        anchor: { left: 500, top: 44, right: 528, bottom: 72 },
-      }),
+      expect(tabOverflowOpen).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          anchor: { left: 500, top: 44, right: 528, bottom: 72 },
+        }),
+      )
+  })
+
+  it('resolves COMPANION_OPEN_URL via companionStartPage when url is omitted and preserves explicit url', () => {
+    const openCompanion = ipcHandlers.get(IPC_CHANNELS.COMPANION_OPEN_URL)!
+    expect(openCompanion).toBeTypeOf('function')
+
+    // Default current mode -> uses current game URL
+    openCompanion({ sender: mainShellSender })
+    expect(companionOpen).toHaveBeenLastCalledWith({
+      url: 'https://game.granbluefantasy.jp/#raid/12345',
+      dockSide: undefined,
+    })
+
+    // Mypage mode respects per-account gameEntry (steam)
+    currentEntry = 'steam'
+    currentCompanionStartPage = { mode: 'mypage', customUrl: '' }
+    openCompanion({ sender: mainShellSender }, { dockSide: 'left' })
+    expect(companionOpen).toHaveBeenLastCalledWith({
+      url: 'https://steam.granbluefantasy.com/#mypage',
+      dockSide: 'left',
+    })
+
+    // Custom mode supports #hash shorthand and external guide URLs
+    currentCompanionStartPage = { mode: 'custom', customUrl: '#quest/assist' }
+    openCompanion({ sender: mainShellSender })
+    expect(companionOpen).toHaveBeenLastCalledWith({
+      url: 'https://steam.granbluefantasy.com/#quest/assist',
+      dockSide: undefined,
+    })
+
+    currentCompanionStartPage = { mode: 'custom', customUrl: 'https://gbf.wiki/Main_Page' }
+    openCompanion({ sender: mainShellSender })
+    expect(companionOpen).toHaveBeenLastCalledWith({
+      url: 'https://gbf.wiki/Main_Page',
+      dockSide: undefined,
+    })
+
+    // Explicit URL is never overridden by companionStartPage
+    openCompanion({ sender: mainShellSender }, { url: 'https://game.granbluefantasy.jp/#party/index/0/npc/0' })
+    expect(companionOpen).toHaveBeenLastCalledWith({
+      url: 'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+      dockSide: undefined,
+    })
+  })
+
+  it('builds TOOLBAR_POPUP_COMPANION_MENU with quick actions, default mode radios, settings jump, and conditional close-all', () => {
+    const popupCompanionMenu = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU)!
+    expect(popupCompanionMenu).toBeTypeOf('function')
+
+    currentEntry = 'web'
+    currentCompanionStartPage = { mode: 'mypage', customUrl: 'https://gbf.wiki/Main_Page' }
+    openCompanionWindowsList = [{ id: 1 }]
+
+    popupCompanionMenu({ sender: mainShellSender }, 120)
+    expect(popupTargetWinArg).toBe(senderWin)
+
+    const openCurrentItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.companionOpenCurrent'),
     )
+    const openMypageItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.companionOpenMypage'),
+    )
+    const openCustomItem = capturedTemplate.find((item) =>
+      item.label?.startsWith(translate('zh', 'menus.toolbar.companionOpenCustom', { target: '' }).split('(')[0]),
+    )
+    const defaultModeItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.companionDefaultModeMenu'),
+    )
+    const settingsItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.companionOpenSettings'),
+    )
+    const closeAllItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'settings.window.closeAllCompanions'),
+    )
+
+    expect(openCurrentItem).toBeDefined()
+    expect(openMypageItem).toBeDefined()
+    expect(openCustomItem).toBeDefined()
+    expect(defaultModeItem).toBeDefined()
+    expect(settingsItem).toBeDefined()
+    expect(closeAllItem).toBeDefined()
+
+    openCurrentItem!.click?.({} as never, undefined, {} as never)
+    expect(companionOpen).toHaveBeenLastCalledWith({ url: currentGameUrl })
+
+    openMypageItem!.click?.({} as never, undefined, {} as never)
+    expect(companionOpen).toHaveBeenLastCalledWith({ url: 'https://game.granbluefantasy.jp/#mypage' })
+
+    openCustomItem!.click?.({} as never, undefined, {} as never)
+    expect(companionOpen).toHaveBeenLastCalledWith({ url: 'https://gbf.wiki/Main_Page' })
+
+    const modeSub = defaultModeItem!.submenu as MenuItemConstructorOptions[]
+    expect(modeSub).toHaveLength(3)
+    expect(modeSub[1]).toMatchObject({ type: 'radio', checked: true })
+    modeSub[2].click?.({} as never, undefined, {} as never)
+    expect(setCompanionStartPage).toHaveBeenCalledWith({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+
+    settingsItem!.click?.({} as never, undefined, {} as never)
+    expect(openCompanionSettings).toHaveBeenCalledTimes(1)
+
+    closeAllItem!.click?.({} as never, undefined, {} as never)
+    expect(companionCloseAll).toHaveBeenCalledTimes(1)
+
+    // Escapes '&' as '&&' for Windows menu labels and opens companion settings when switching to empty custom mode
+    openCompanionSettings.mockClear()
+    currentCompanionStartPage = { mode: 'current', customUrl: '' }
+    popupCompanionMenu({ sender: mainShellSender }, 120)
+    const emptyCustomModeItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.companionDefaultModeMenu'),
+    )
+    const emptyModeSub = emptyCustomModeItem!.submenu as MenuItemConstructorOptions[]
+    emptyModeSub[2].click?.({} as never, undefined, {} as never)
+    expect(openCompanionSettings).toHaveBeenCalledTimes(1)
+
+    currentCompanionStartPage = { mode: 'custom', customUrl: '#quest/a&b' }
+    popupCompanionMenu({ sender: mainShellSender }, 120)
+    const escapedCustomItem = capturedTemplate.find((item) =>
+      item.label?.includes('#quest/a&&b'),
+    )
+    expect(escapedCustomItem).toBeDefined()
   })
 })

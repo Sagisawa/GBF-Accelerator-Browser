@@ -6,6 +6,7 @@ import type {
   AppLanguage,
   AppTheme,
   BossKeyConfig,
+  CompanionStartPageConfig,
   GameEntryId,
   ImmersiveHoverArea,
   ImmersiveToolbarTriggerMode,
@@ -97,6 +98,7 @@ export interface BrowserConfigBundle {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    companionStartPage?: CompanionStartPageConfig
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

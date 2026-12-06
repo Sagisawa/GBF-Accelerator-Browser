@@ -4,6 +4,7 @@ import { translate } from '@shared/i18n'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   isMobileGameEntry,
+  resolveCompanionStartPageUrl,
   type AppTheme,
   type DownloadItemInfo,
   type GameEntryId,
@@ -180,7 +181,11 @@ export class ProfileRuntime {
       diagnosticsSink: options.diagnosticsSink,
       getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
       onCompanionOpenRequested: (url) => {
-        this.companionWindows.open({ url })
+        if (url) {
+          this.companionWindows.open({ url })
+          return
+        }
+        this.openDefaultCompanionWindow()
       },
       onAlwaysOnTopChanged: (alwaysOnTop) => {
         this.windowDockManager.syncAlwaysOnTop(alwaysOnTop)
@@ -215,7 +220,11 @@ export class ProfileRuntime {
       navigateGame: (url) => this.windowManager.navigate(url),
       getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
       onCompanionOpenRequested: (url) => {
-        this.companionWindows.open({ url })
+        if (url) {
+          this.companionWindows.open({ url })
+          return
+        }
+        this.openDefaultCompanionWindow()
       },
       onUserHidden: () => {
         this.windowManager.markUserHiddenToolPanel()
@@ -269,6 +278,7 @@ export class ProfileRuntime {
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
+      getCompanionStartPage: () => this.appSettingsManager.getSettings().companionStartPage,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
@@ -624,8 +634,7 @@ export class ProfileRuntime {
         this.extensionBridge.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
       },
       openCompanionWindow: () => {
-        const currentUrl = this.windowManager.getGameTabInfo().url
-        this.companionWindows.open({ url: currentUrl })
+        this.openDefaultCompanionWindow()
       },
       onConfigChanged: (config) => {
         this.sendToShell(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
@@ -740,6 +749,18 @@ export class ProfileRuntime {
 
   getEffectiveGameEntry(): GameEntryId {
     return this.profile.gameEntry ?? this.appSettingsManager.getSettings().gameEntry
+  }
+
+  openDefaultCompanionWindow(fallbackCurrentUrl?: string): void {
+    const currentUrl = fallbackCurrentUrl ?? this.windowManager.getGameTabInfo().url
+    const url = resolveCompanionStartPageUrl(
+      this.appSettingsManager.getSettings().companionStartPage,
+      {
+        currentUrl,
+        entry: this.getEffectiveGameEntry(),
+      },
+    )
+    this.companionWindows.open({ url })
   }
 
   syncGameEntry(options?: { navigateIfChanged?: boolean }): void {

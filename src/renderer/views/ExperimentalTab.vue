@@ -131,15 +131,19 @@ async function scrollToPendingSection(): Promise<void> {
   const immersiveTarget =
     windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="immersive"]') ??
     windowBehaviorSectionRef.value
+  const companionTarget =
+    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="companion"]') ??
+    windowBehaviorSectionRef.value
   const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
     userscripts: userscriptsSectionRef.value,
     extensions: extensionsSectionRef.value,
     immersive: immersiveTarget,
+    companion: companionTarget,
   }
   const target = targetMap[section]
   if (!target) return
   store.consumePendingExperimentalSection()
-  if (section === 'immersive') {
+  if (section === 'immersive' || section === 'companion') {
     target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
     flashSection(target)
     return

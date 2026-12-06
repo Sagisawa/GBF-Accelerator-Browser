@@ -535,4 +535,39 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('opens companion window on left-click and pops companion menu on right-click', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    const openCompanionUrlSpy = vi.spyOn(store, 'openCompanionUrl').mockResolvedValue()
+    const popupToolbarCompanionMenu = vi.fn(async () => {})
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { popupToolbarCompanionMenu },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const companionBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.companion')}"]`)
+      expect(companionBtn.exists()).toBe(true)
+
+      await companionBtn.trigger('click')
+      expect(openCompanionUrlSpy).toHaveBeenCalledTimes(1)
+
+      await companionBtn.trigger('contextmenu')
+      expect(popupToolbarCompanionMenu).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

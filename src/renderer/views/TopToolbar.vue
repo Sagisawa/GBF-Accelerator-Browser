@@ -56,6 +56,12 @@ function openCompanionWindow(): void {
   void store.openCompanionUrl()
 }
 
+function openCompanionMenu(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void window.gbfShell.popupToolbarCompanionMenu(anchorX)
+}
+
 function toggleAlwaysOnTop(): void {
   void store.toggleAlwaysOnTop()
 }
@@ -220,6 +226,7 @@ const navIconSizeClass = computed(() =>
         :class="navBtnSizeClass"
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
+        @contextmenu.prevent="openCompanionMenu"
       >
         <Columns2 :class="navIconSizeClass" />
       </button>

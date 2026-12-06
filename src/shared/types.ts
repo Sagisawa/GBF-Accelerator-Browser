@@ -53,7 +53,7 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
-export type ExperimentalSectionId = 'userscripts' | 'extensions' | 'immersive'
+export type ExperimentalSectionId = 'userscripts' | 'extensions' | 'immersive' | 'companion'
 
 export interface TopToastOverlayState {
   visible: boolean
@@ -256,6 +256,87 @@ export function resolveHomePageUrl(
   return getGameEntryUrl(entry)
 }
 
+export type CompanionStartPageMode = 'current' | 'mypage' | 'custom'
+
+export interface CompanionStartPageConfig {
+  mode: CompanionStartPageMode
+  customUrl: string
+}
+
+export const DEFAULT_COMPANION_START_PAGE: CompanionStartPageConfig = {
+  mode: 'current',
+  customUrl: '',
+}
+
+const MAX_COMPANION_START_URL_LEN = 2048
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+export function sanitizeCompanionStartPageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > MAX_COMPANION_START_URL_LEN || hasControlChar(trimmed)) {
+    return ''
+  }
+  if (trimmed.startsWith('#')) {
+    if (trimmed.length <= 1 || /\s/.test(trimmed)) {
+      return ''
+    }
+    return trimmed
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString()
+    }
+  } catch {
+    // Invalid URL falls back to empty
+  }
+  return ''
+}
+
+export function sanitizeCompanionStartPage(raw: unknown): CompanionStartPageConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_COMPANION_START_PAGE }
+  const obj = raw as Record<string, unknown>
+  const mode: CompanionStartPageMode =
+    obj.mode === 'mypage' || obj.mode === 'custom' ? obj.mode : 'current'
+  return {
+    mode,
+    customUrl: sanitizeCompanionStartPageUrl(obj.customUrl),
+  }
+}
+
+export function resolveCompanionStartPageUrl(
+  config: CompanionStartPageConfig = DEFAULT_COMPANION_START_PAGE,
+  options: { currentUrl?: string; entry?: GameEntryId } = {},
+): string | undefined {
+  const safe = sanitizeCompanionStartPage(config)
+  const entry = sanitizeGameEntry(options.entry)
+  const rawCurrent = typeof options.currentUrl === 'string' ? options.currentUrl.trim() : ''
+  const currentHttpUrl =
+    rawCurrent.startsWith('https://') || rawCurrent.startsWith('http://') ? rawCurrent : undefined
+
+  if (safe.mode === 'mypage') {
+    return getGameEntryUrl(entry, '#mypage')
+  }
+  if (safe.mode === 'custom') {
+    if (safe.customUrl.startsWith('#')) {
+      return getGameEntryUrl(entry, safe.customUrl)
+    }
+    if (safe.customUrl) {
+      return safe.customUrl
+    }
+    return currentHttpUrl
+  }
+  return currentHttpUrl
+}
+
 export function isGBFGamePageHost(rawHost: string): boolean {
   const host = rawHost.trim().toLowerCase()
   if (!host) return false
@@ -446,6 +527,8 @@ export interface AppSettings {
   ignoredUpdateVersion: string | null
   debugMode: boolean
   homePage: HomePageConfig
+  /** Default start page when opening a companion window without an explicit target URL. */
+  companionStartPage: CompanionStartPageConfig
   /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
   tarouToolbarButtonEnabled: boolean
   /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled. */
@@ -506,6 +589,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   ignoredUpdateVersion: null,
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
+  companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
   tarouToolbarButtonEnabled: false,
   userscriptsToolbarButtonEnabled: true,
   customExtensionsToolbarButtonEnabled: true,

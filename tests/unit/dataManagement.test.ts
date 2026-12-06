@@ -615,4 +615,43 @@ describe('DataManagementService', () => {
     expect(updated.ram_limit_mb).toBe(2048)
     expect(updated.enable_prefetch).toBe(false)
   })
+
+  it('exports and imports companionStartPage cleanly and sanitizes invalid imported values', async () => {
+    const dir = makeTempDir('data-mgmt-companion-')
+    const h = createTestHarness(dir)
+    h.appSettingsManager.setCompanionStartPage({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: false })
+    expect(exported.appSettings.companionStartPage).toEqual({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+
+    h.appSettingsManager.setCompanionStartPage({ mode: 'current', customUrl: '' })
+    const importRes = await h.service.importBrowserConfigFromJsonText(JSON.stringify(exported))
+    expect(importRes.ok).toBe(true)
+    expect(h.appSettingsManager.getSettings().companionStartPage).toEqual({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+
+    const sanitizedImport = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        exportedAt: new Date().toISOString(),
+        appSettings: {
+          companionStartPage: { mode: 'mypage', customUrl: 'javascript:alert(1)' },
+        },
+      }),
+    )
+    expect(sanitizedImport.ok).toBe(true)
+    expect(h.appSettingsManager.getSettings().companionStartPage).toEqual({
+      mode: 'mypage',
+      customUrl: '',
+    })
+  })
 })

@@ -7,12 +7,16 @@ import {
   clampImmersiveHoverDelayMs,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
+  DEFAULT_COMPANION_START_PAGE,
+  DEFAULT_HOME_PAGE,
+  sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeHomePage,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
+  type CompanionStartPageConfig,
   type GameEntryId,
   type HomePageConfig,
   type ImmersiveHoverArea,
@@ -51,6 +55,7 @@ interface PersistedAppSettings {
   ignoredUpdateVersion?: string | null
   debugMode?: boolean
   homePage?: HomePageConfig
+  companionStartPage?: CompanionStartPageConfig
   tarouToolbarButtonEnabled?: boolean
   userscriptsToolbarButtonEnabled?: boolean
   customExtensionsToolbarButtonEnabled?: boolean
@@ -151,6 +156,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     return {
       ...DEFAULT_APP_SETTINGS,
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
+      homePage: { ...DEFAULT_HOME_PAGE },
+      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
     }
   }
   const obj = raw as Record<string, unknown>
@@ -176,6 +183,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
     debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
     homePage: sanitizeHomePage(obj.homePage),
+    companionStartPage: sanitizeCompanionStartPage(obj.companionStartPage),
     tarouToolbarButtonEnabled:
       typeof obj.tarouToolbarButtonEnabled === 'boolean'
         ? obj.tarouToolbarButtonEnabled
@@ -270,6 +278,8 @@ export class AppSettingsManager {
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,
+      homePage: { ...DEFAULT_HOME_PAGE },
+      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
     }
     if (migrated.onboardingCompleted) {
       this.persist(migrated)
@@ -289,6 +299,7 @@ export class AppSettingsManager {
       ignoredUpdateVersion: target.ignoredUpdateVersion,
       debugMode: target.debugMode,
       homePage: { ...target.homePage },
+      companionStartPage: { ...target.companionStartPage },
       tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
       userscriptsToolbarButtonEnabled: target.userscriptsToolbarButtonEnabled,
       customExtensionsToolbarButtonEnabled: target.customExtensionsToolbarButtonEnabled,
@@ -323,6 +334,7 @@ export class AppSettingsManager {
       ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
       debugMode: this.settings.debugMode,
       homePage: { ...this.settings.homePage },
+      companionStartPage: { ...this.settings.companionStartPage },
       tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
       userscriptsToolbarButtonEnabled: this.settings.userscriptsToolbarButtonEnabled,
       customExtensionsToolbarButtonEnabled: this.settings.customExtensionsToolbarButtonEnabled,
@@ -459,6 +471,23 @@ export class AppSettingsManager {
     this.settings = {
       ...this.settings,
       homePage: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setCompanionStartPage(companionStartPage: CompanionStartPageConfig): AppSettings {
+    const next = sanitizeCompanionStartPage(companionStartPage)
+    if (
+      this.settings.companionStartPage.mode === next.mode &&
+      this.settings.companionStartPage.customUrl === next.customUrl
+    ) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      companionStartPage: next,
     }
     this.persist()
     this.emitChanged()
@@ -706,6 +735,7 @@ export class AppSettingsManager {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    companionStartPage?: CompanionStartPageConfig
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -779,6 +809,10 @@ export class AppSettingsManager {
         input.immersiveHandleOpacity !== undefined
           ? sanitizeImmersiveHandleOpacity(input.immersiveHandleOpacity)
           : this.settings.immersiveHandleOpacity,
+      companionStartPage:
+        input.companionStartPage !== undefined
+          ? sanitizeCompanionStartPage(input.companionStartPage)
+          : this.settings.companionStartPage,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({
@@ -804,6 +838,8 @@ export class AppSettingsManager {
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,
+      homePage: { ...DEFAULT_HOME_PAGE },
+      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
     }
     return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true)
   }

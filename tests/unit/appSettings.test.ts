@@ -21,7 +21,11 @@ import {
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
+  DEFAULT_COMPANION_START_PAGE,
+  resolveCompanionStartPageUrl,
   resolveHomePageUrl,
+  sanitizeCompanionStartPage,
+  sanitizeCompanionStartPageUrl,
 } from '../../src/shared/types'
 
 const tempDirs: string[] = []
@@ -191,6 +195,7 @@ describe('AppSettingsManager', () => {
       ignoredUpdateVersion: 'v1.2.3',
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
+      companionStartPage: { mode: 'current', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: true,
       customExtensionsToolbarButtonEnabled: true,
@@ -236,6 +241,7 @@ describe('AppSettingsManager', () => {
       ignoredUpdateVersion: null,
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
+      companionStartPage: { mode: 'current', customUrl: '' },
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: true,
       customExtensionsToolbarButtonEnabled: true,
@@ -716,5 +722,98 @@ describe('AppSettingsManager', () => {
     expect(
       reloaded.applyImportedSettings({ immersiveHandleOpacity: 0.8 }).immersiveHandleOpacity,
     ).toBe(0.8)
+  })
+
+  it('sanitizes and resolves companionStartPage for current, mypage, #hash, GBF URL, and external guide URL', () => {
+    expect(sanitizeCompanionStartPage(null)).toEqual(DEFAULT_COMPANION_START_PAGE)
+    expect(sanitizeCompanionStartPage({ mode: 'bogus', customUrl: 'javascript:alert(1)' })).toEqual({
+      mode: 'current',
+      customUrl: '',
+    })
+
+    expect(sanitizeCompanionStartPageUrl('  #quest/assist  ')).toBe('#quest/assist')
+    expect(sanitizeCompanionStartPageUrl('#')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('#bad hash')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('https://gbf.wiki/Main_Page')).toBe(
+      'https://gbf.wiki/Main_Page',
+    )
+    expect(sanitizeCompanionStartPageUrl('HTTPS://gbf.wiki/Main_Page')).toBe(
+      'https://gbf.wiki/Main_Page',
+    )
+    expect(sanitizeCompanionStartPageUrl('https://gbf.wiki/\nMain_Page')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('javascript:alert(1)')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('file:///etc/passwd')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('data:text/html,hi')).toBe('')
+    expect(sanitizeCompanionStartPageUrl('not a url')).toBe('')
+
+    const current = 'https://game.granbluefantasy.jp/#raid/123'
+    expect(
+      resolveCompanionStartPageUrl({ mode: 'current', customUrl: '' }, { currentUrl: current, entry: 'web' }),
+    ).toBe(current)
+    expect(
+      resolveCompanionStartPageUrl({ mode: 'mypage', customUrl: '' }, { currentUrl: current, entry: 'web' }),
+    ).toBe('https://game.granbluefantasy.jp/#mypage')
+    expect(
+      resolveCompanionStartPageUrl({ mode: 'mypage', customUrl: '' }, { currentUrl: current, entry: 'steam' }),
+    ).toBe('https://steam.granbluefantasy.com/#mypage')
+    expect(
+      resolveCompanionStartPageUrl({ mode: 'mypage', customUrl: '' }, { currentUrl: current, entry: 'gree' }),
+    ).toBe('https://game.granbluefantasy.jp/#mypage')
+
+    expect(
+      resolveCompanionStartPageUrl(
+        { mode: 'custom', customUrl: '#quest/assist' },
+        { currentUrl: current, entry: 'steam' },
+      ),
+    ).toBe('https://steam.granbluefantasy.com/#quest/assist')
+    expect(
+      resolveCompanionStartPageUrl(
+        { mode: 'custom', customUrl: 'https://gbf.wiki/Main_Page' },
+        { currentUrl: current, entry: 'web' },
+      ),
+    ).toBe('https://gbf.wiki/Main_Page')
+    expect(
+      resolveCompanionStartPageUrl(
+        { mode: 'custom', customUrl: 'javascript:alert(1)' },
+        { currentUrl: current, entry: 'web' },
+      ),
+    ).toBe(current)
+  })
+
+  it('persists, imports, and resets companionStartPage', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().companionStartPage).toEqual(DEFAULT_COMPANION_START_PAGE)
+
+    const unchanged = mgr.setCompanionStartPage({ mode: 'current', customUrl: '' })
+    expect(unchanged.companionStartPage).toEqual(DEFAULT_COMPANION_START_PAGE)
+    expect(onSettingsChanged).not.toHaveBeenCalled()
+
+    const updated = mgr.setCompanionStartPage({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+    expect(updated.companionStartPage).toEqual({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+    expect(onSettingsChanged).toHaveBeenCalledTimes(1)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().companionStartPage).toEqual({
+      mode: 'custom',
+      customUrl: 'https://gbf.wiki/Main_Page',
+    })
+
+    expect(
+      reloaded.applyImportedSettings({
+        companionStartPage: { mode: 'mypage', customUrl: '#quest/assist' },
+      }).companionStartPage,
+    ).toEqual({ mode: 'mypage', customUrl: '#quest/assist' })
+
+    expect(reloaded.resetToDefaults({ keepOnboardingCompleted: true }).companionStartPage).toEqual(
+      DEFAULT_COMPANION_START_PAGE,
+    )
   })
 })

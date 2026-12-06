@@ -19,8 +19,10 @@ import {
   getGameEntryOrigin,
   getGameEntryUrl,
   isMobileGameEntry,
+  resolveCompanionStartPageUrl,
   type AppLanguage,
   type AppTheme,
+  type CompanionStartPageConfig,
   type GameEntryId,
   type GamePageMetrics,
   type ProfileInfo,
@@ -86,6 +88,7 @@ export interface CompanionWindowManagerOptions {
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
   getDefaultGreeTouchEmulation?: () => boolean
+  getCompanionStartPage?: () => CompanionStartPageConfig
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   onNavigateMainWindow?: (url: string) => void
@@ -207,6 +210,7 @@ export class CompanionWindowManager {
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getDefaultGreeTouchEmulation?: () => boolean
+  private readonly getCompanionStartPage?: () => CompanionStartPageConfig
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
@@ -235,6 +239,7 @@ export class CompanionWindowManager {
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
+    this.getCompanionStartPage = options.getCompanionStartPage
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.overlayPersistentWhenUnfocused =
       options.getOverlayPersistentWhenUnfocused?.() ?? true
@@ -804,7 +809,11 @@ export class CompanionWindowManager {
         this.onOpenTarouWindowPanel?.()
       },
       openCompanionWindow: () => {
-        this.open({ url: this.getEntryCurrentUrl(entry) })
+        const targetUrl = resolveCompanionStartPageUrl(this.getCompanionStartPage?.(), {
+          currentUrl: this.getEntryCurrentUrl(entry),
+          entry: this.getDefaultGameEntry(),
+        })
+        this.open({ url: targetUrl })
       },
     })
   }
