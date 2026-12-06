@@ -743,6 +743,7 @@ async function bootstrap(): Promise<void> {
       // Attach/detach the native swipe monitor so an off switch costs nothing.
       for (const runtime of runtimes.values()) {
         runtime.windowManager.setTrackpadSwipeEnabled()
+        runtime.companionWindows.setTrackpadSwipeEnabled()
       }
       extensionNotificationOverlay?.setAppearance({
         theme: settings.theme,

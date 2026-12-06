@@ -33,6 +33,7 @@ interface MacClipNativeModule {
   stopMouseDragMonitor?: () => boolean
   startScrollSwipeMonitor?: (callback: (gesture: MacScrollSwipeGesture) => void) => boolean
   stopScrollSwipeMonitor?: () => boolean
+  getWindowNumber?: (windowHandle: Buffer) => number
   isPrimaryMouseButtonPressed?: () => boolean
 }
 
@@ -48,6 +49,9 @@ export interface MacScrollSwipeGesture {
   durationMs: number
   closedByMomentum: boolean
   cancelled: boolean
+  windowNumber?: number
+  locationX?: number
+  locationY?: number
 }
 
 let cachedAddon: MacClipNativeModule | null | undefined
@@ -202,6 +206,18 @@ export function setMacWindowExcludedFromWindowsMenu(
   withMacWindowHandle(win, (addon, handle) => {
     addon.setWindowExcludedFromWindowsMenu?.(handle, excluded)
   })
+}
+
+/** Returns the AppKit `windowNumber` for a BaseWindow/BrowserWindow, or `null` when unavailable. */
+export function getMacWindowNumber(win: BaseWindow | null): number | null {
+  let num: number | null = null
+  withMacWindowHandle(win, (addon, handle) => {
+    const raw = addon.getWindowNumber?.(handle)
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      num = raw
+    }
+  })
+  return num
 }
 
 export function registerMacMouseMoveListener(listener: () => void): () => void {

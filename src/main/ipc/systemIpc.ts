@@ -26,6 +26,7 @@ import {
   type UpdateDialogActionPayload,
 } from '@shared/types'
 import type { IpcContext } from './context'
+import { isSystemSwipeBetweenPagesEnabled } from '../macTrackpadSwipeBack'
 
 export function registerSystemIpc(ctx: IpcContext): void {
   ipcMain.handle(
@@ -97,6 +98,9 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (_event, direction: TrackpadSwipeBackDirection) =>
       ctx.appSettingsManager.setTrackpadSwipeBackDirection(direction),
   )
+  ipcMain.handle(IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS, () => ({
+    systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(true),
+  }))
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT,
     (_event, mode: ToolPanelAttachmentMode) =>

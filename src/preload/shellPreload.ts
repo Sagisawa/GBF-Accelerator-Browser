@@ -126,6 +126,7 @@ export interface GbfShellApi {
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
   setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings>
   setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): Promise<AppSettings>
+  getTrackpadSwipeSystemStatus(): Promise<{ systemSwipeBetweenPages: boolean }>
   setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
   setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): Promise<AppSettings>
   setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings>
@@ -349,6 +350,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED, Boolean(enabled)),
   setTrackpadSwipeBackDirection: (direction) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION, direction),
+  getTrackpadSwipeSystemStatus: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS),
   setToolPanelAttachment: (mode) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
   setImmersiveToolbarTrigger: (mode) =>

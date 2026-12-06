@@ -186,11 +186,13 @@ export const zh = {
     trackpadSwipe: {
       title: '触控板手势',
       enable: '双指轻扫后退 / 前进',
-      enableHint: '在游戏画面上双指左右轻扫即可后退或前进，无需按压。仅限 macOS 触控板，且需系统开启「在页面之间轻扫」。',
+      enableHint: '在游戏画面或副窗口上双指左右轻扫即可后退或前进，无需按压。仅限 macOS 触控板，且需在「系统设置 → 触控板」将「在页面之间轻扫」设为双指左右滚动。',
       direction: '轻扫方向',
-      directionHint: '指定后退所用的方向，反方向用于前进。',
-      leftBack: '向左轻扫',
-      rightBack: '向右轻扫',
+      directionHint: '默认与 Safari / Chrome 一致并跟随系统「自然滚动」设置；也可反转为相反方向。',
+      leftBack: '跟随系统（默认）',
+      rightBack: '反转方向',
+      systemDisabledTitle: '系统「在页面之间轻扫」当前未启用',
+      systemDisabledBody: '请前往 macOS「系统设置 → 触控板 → 更多手势」，将「在页面之间轻扫」设为「双指左右滚动」（仅三指轻扫或关闭时此功能不会生效）。',
     },
     bossKey: {
       title: '老板键',

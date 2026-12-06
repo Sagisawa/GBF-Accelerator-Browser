@@ -334,6 +334,7 @@ export const useShellStore = defineStore('shell', () => {
     trackpadSwipeEnabled: initialPlatform === 'darwin',
   })
   const appSettingsLoaded = ref(false)
+  const trackpadSwipeSystemEnabled = ref<boolean | null>(null)
 
   const updateState = ref<UpdateStatusState>({
     phase: 'idle',
@@ -1354,6 +1355,19 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function refreshTrackpadSwipeSystemStatus(): Promise<boolean | null> {
+    const api = window.gbfShell
+    if (!api?.getTrackpadSwipeSystemStatus) return null
+    try {
+      const res = await api.getTrackpadSwipeSystemStatus()
+      const enabled = Boolean(res?.systemSwipeBetweenPages)
+      trackpadSwipeSystemEnabled.value = enabled
+      return enabled
+    } catch {
+      return null
+    }
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -1993,6 +2007,7 @@ export const useShellStore = defineStore('shell', () => {
     appMeta,
     appSettings,
     appSettingsLoaded,
+    trackpadSwipeSystemEnabled,
     updateState,
     profiles,
     dockState,
@@ -2064,6 +2079,7 @@ export const useShellStore = defineStore('shell', () => {
     setRaidIdAutoPasteEnabled,
     setTrackpadSwipeEnabled,
     setTrackpadSwipeBackDirection,
+    refreshTrackpadSwipeSystemStatus,
     openEngineConsole,
     openAppRepo,
     updateBossKey,

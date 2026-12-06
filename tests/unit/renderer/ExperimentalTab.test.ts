@@ -212,4 +212,40 @@ describe('ExperimentalTab.vue', () => {
     expect(macTab.text()).toContain(title)
     macTab.unmount()
   })
+
+  it('shows the macOS System Settings warning only when enabled and system swipe is off', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = { ...store.appMeta, platform: 'darwin' }
+    store.appSettings = { ...store.appSettings, trackpadSwipeEnabled: true }
+    store.trackpadSwipeSystemEnabled = false
+
+    const wrapper = mount(ExperimentalTab, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          UpdateCard: true,
+          WindowBehaviorCard: true,
+          UserscriptsCard: true,
+          CustomExtensionsCard: true,
+          DataBackupCard: true,
+        },
+      },
+    })
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(true)
+
+    store.trackpadSwipeSystemEnabled = true
+    await nextTick()
+    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(false)
+
+    store.trackpadSwipeSystemEnabled = false
+    store.appSettings = { ...store.appSettings, trackpadSwipeEnabled: false }
+    await nextTick()
+    expect(wrapper.find('[data-testid="trackpad-system-warning"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })

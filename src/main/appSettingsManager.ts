@@ -155,6 +155,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
   if (!raw || typeof raw !== 'object') {
     return {
       ...DEFAULT_APP_SETTINGS,
+      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },

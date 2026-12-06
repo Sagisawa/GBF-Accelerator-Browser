@@ -188,11 +188,13 @@ export const en: TranslationSchema = {
     trackpadSwipe: {
       title: 'Trackpad Gestures',
       enable: 'Two-finger swipe back / forward',
-      enableHint: 'Swipe left or right on the game view to go back or forward without pressing. macOS trackpads only, and "Swipe between pages" must be on in System Settings.',
+      enableHint: 'Swipe left or right with two fingers on the game view or companion windows to go back or forward without pressing. macOS trackpads only, and System Settings → Trackpad → "Swipe between pages" must use two-finger scrolling.',
       direction: 'Swipe direction',
-      directionHint: 'The direction used to go back; the opposite direction goes forward.',
-      leftBack: 'Swipe left',
-      rightBack: 'Swipe right',
+      directionHint: 'Default matches Safari / Chrome and follows your macOS "Natural scrolling" setting; choose Reversed to swap back and forward.',
+      leftBack: 'System default',
+      rightBack: 'Reversed',
+      systemDisabledTitle: 'System "Swipe between pages" is disabled',
+      systemDisabledBody: 'Open macOS System Settings → Trackpad → More Gestures and set "Swipe between pages" to "Scroll Left or Right with Two Fingers" (off or three-finger-only disables this feature).',
     },
     bossKey: {
       title: 'Boss Key',

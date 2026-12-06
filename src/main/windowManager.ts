@@ -1602,6 +1602,7 @@ export class WindowManager {
     this.isDisposed = true
     this.endMainWindowDrag()
     this.clearPendingLifecycleTasks()
+    this.gameViewCtrl.releaseTrackpadSwipe()
     this.unmountInlineTarouSidePanel(false)
     this.unmountInlineToolPanelView()
     this.tarouSidePanelUrl = null

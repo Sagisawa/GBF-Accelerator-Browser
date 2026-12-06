@@ -83,6 +83,7 @@ export const IPC_CHANNELS = {
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SET_TRACKPAD_SWIPE_ENABLED: 'app:setTrackpadSwipeEnabled',
   APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION: 'app:setTrackpadSwipeBackDirection',
+  APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS: 'app:getTrackpadSwipeSystemStatus',
   APP_SET_TOOL_PANEL_ATTACHMENT: 'app:setToolPanelAttachment',
   APP_SET_IMMERSIVE_TOOLBAR_TRIGGER: 'app:setImmersiveToolbarTrigger',
   APP_SET_IMMERSIVE_HOVER_DELAY_MS: 'app:setImmersiveHoverDelayMs',

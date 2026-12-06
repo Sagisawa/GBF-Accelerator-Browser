@@ -31,8 +31,13 @@ export function resolveEffectiveSwipeMode(
 
 /**
  * Sign of `sumX` produced by the direction the user picked as "back".
- * Measured: fingers moving left report positive `scrollingDeltaX` on this setup, so
- * "left" maps to +1 and "right" to -1.
+ *
+ * macOS `scrollingDeltaX` already incorporates the system "Natural scrolling" setting:
+ * - Natural scrolling ON (default): swiping right produces `sumX > 0` (matches Safari/Chrome).
+ * - Natural scrolling OFF: swiping left produces `sumX > 0` (matches Safari/Chrome).
+ *
+ * So keeping `'left'` mapped to `+1` preserves the system-default Safari/Chrome swipe
+ * direction for all existing users, while `'right'` (`-1`) reverses the direction.
  */
 export function backDirectionSign(direction: 'left' | 'right'): 1 | -1 {
   return direction === 'right' ? -1 : 1
@@ -52,12 +57,9 @@ export interface SwipeThresholds {
   /**
    * Sign of `sumX` that means "back". Forward is always the opposite sign.
    *
-   * Measured on hardware, not assumed: with the owner's setup a leftward swipe (the
-   * direction they expect to go back) reports sumX ≈ +164/+204/+293, while a rightward
-   * swipe reports ≈ -143/-194/-320. macOS reports deltas in the scroll-content
-   * direction and the sign also depends on the system "Scroll direction: natural"
-   * preference, so this is configuration rather than physics — override with
-   * `GBF_SWIPE_BACK_DIR=1|-1`.
+   * `scrollingDeltaX` on macOS already follows the system "Natural scrolling" setting, so
+   * `+1` matches Safari/Chrome's default back direction in both Natural and Non-Natural
+   * scrolling modes; `-1` reverses it. Can be overridden in dev with `GBF_SWIPE_BACK_DIR=1|-1`.
    */
   backDirection: 1 | -1
 }
@@ -80,6 +82,7 @@ export const DEFAULT_SWIPE_THRESHOLDS: SwipeThresholds = {
 export type SwipeIgnoreReason =
   | 'cancelled'
   | 'not-focused'
+  | 'outside-game-view'
   | 'system-pref-off'
   | 'too-slow'
   | 'too-few-samples'
@@ -97,6 +100,8 @@ export interface SwipeContext extends GestureContext {
 /** Everything the gesture itself can decide, before history is consulted. */
 export interface GestureContext {
   focused: boolean
+  /** Whether the gesture started inside the visible game clip view (`true` when unknown). */
+  inGameView?: boolean
   systemSwipeEnabled: boolean
   /** Time since the previous trigger; `Infinity` when there was none. */
   msSinceLastTrigger: number
@@ -165,6 +170,7 @@ export function classifyTrackpadGesture(
 
   if (gesture.cancelled) return ignore('cancelled')
   if (!context.focused) return ignore('not-focused')
+  if (context.inGameView === false) return ignore('outside-game-view')
   if (!context.systemSwipeEnabled) return ignore('system-pref-off')
   if (gesture.durationMs > thresholds.maxDurationMs) return ignore('too-slow')
   if (gesture.samples < thresholds.minSamples) return ignore('too-few-samples')
@@ -207,6 +213,26 @@ export function decideTrackpadSwipe(
   const canStep = verdict.action === 'back' ? context.canGoBack : context.canGoForward
   const blocker = historyBlocker(verdict.action, canStep)
   return blocker ? { ...verdict, action: 'ignore', reason: blocker } : verdict
+}
+
+/**
+ * Pure hit-test helper checking whether `(x, y)` lies inside `bounds` (in content-view
+ * top-left coordinates). Empty or missing bounds always return `false`.
+ */
+export function isPointInsideBounds(
+  x: number | undefined,
+  y: number | undefined,
+  bounds: { x: number; y: number; width: number; height: number } | null,
+): boolean {
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return false
+  if (typeof x !== 'number' || typeof y !== 'number') return false
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+  return (
+    x >= bounds.x &&
+    x < bounds.x + bounds.width &&
+    y >= bounds.y &&
+    y < bounds.y + bounds.height
+  )
 }
 
 /**

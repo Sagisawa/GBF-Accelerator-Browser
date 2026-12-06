@@ -720,6 +720,10 @@ struct GBFSwipeGestureEnd {
   double durationMs;
   bool closedByMomentum;
   bool cancelled;
+  int64_t windowNumber;
+  bool hasLocation;
+  double locationX;
+  double locationY;
 };
 
 static id gSwipeMonitor = nil;
@@ -733,6 +737,23 @@ static double gSwipeSumY = 0.0;
 static int32_t gSwipeSamples = 0;
 static double gSwipeStartTs = 0.0;
 static double gSwipeLastTs = 0.0;
+static int64_t gSwipeWindowNumber = 0;
+static bool gSwipeHasLocation = false;
+static double gSwipeLocX = 0.0;
+static double gSwipeLocY = 0.0;
+
+static void resetSwipeAccumulator() {
+  gSwipeActive = false;
+  gSwipeSumX = 0.0;
+  gSwipeSumY = 0.0;
+  gSwipeSamples = 0;
+  gSwipeStartTs = 0.0;
+  gSwipeLastTs = 0.0;
+  gSwipeWindowNumber = 0;
+  gSwipeHasLocation = false;
+  gSwipeLocX = 0.0;
+  gSwipeLocY = 0.0;
+}
 
 static void scrollSwipeCallJs(napi_env env, napi_value js_cb, void* /*context*/, void* data) {
   GBFSwipeGestureEnd* payload = static_cast<GBFSwipeGestureEnd*>(data);
@@ -764,29 +785,43 @@ static void scrollSwipeCallJs(napi_env env, napi_value js_cb, void* /*context*/,
   if (napi_get_boolean(env, payload->cancelled, &value) == 0) {
     napi_set_named_property(env, obj, "cancelled", value);
   }
+  if (payload->windowNumber > 0 &&
+      napi_create_double(env, static_cast<double>(payload->windowNumber), &value) == 0) {
+    napi_set_named_property(env, obj, "windowNumber", value);
+  }
+  if (payload->hasLocation) {
+    if (napi_create_double(env, payload->locationX, &value) == 0) {
+      napi_set_named_property(env, obj, "locationX", value);
+    }
+    if (napi_create_double(env, payload->locationY, &value) == 0) {
+      napi_set_named_property(env, obj, "locationY", value);
+    }
+  }
   napi_get_undefined(env, &undef);
   napi_call_function(env, undef, js_cb, 1, &obj, nullptr);
   delete payload;
 }
 
-static void emitSwipeGestureEnd(bool closedByMomentum, bool cancelled) {
+static void emitSwipeGestureEnd(bool closedByMomentum, bool cancelled, double endTs) {
   if (gSwipeTsfn && gSwipeSamples > 0) {
+    double effectiveEnd = (endTs >= gSwipeLastTs) ? endTs : gSwipeLastTs;
     GBFSwipeGestureEnd* payload = new GBFSwipeGestureEnd();
     payload->sumX = gSwipeSumX;
     payload->sumY = gSwipeSumY;
     payload->samples = gSwipeSamples;
     payload->durationMs =
-        (gSwipeLastTs > gSwipeStartTs) ? (gSwipeLastTs - gSwipeStartTs) * 1000.0 : 0.0;
+        (effectiveEnd > gSwipeStartTs) ? (effectiveEnd - gSwipeStartTs) * 1000.0 : 0.0;
     payload->closedByMomentum = closedByMomentum;
     payload->cancelled = cancelled;
+    payload->windowNumber = gSwipeWindowNumber;
+    payload->hasLocation = gSwipeHasLocation;
+    payload->locationX = gSwipeLocX;
+    payload->locationY = gSwipeLocY;
     if (napi_call_threadsafe_function(gSwipeTsfn, payload, napi_tsfn_nonblocking) != 0) {
       delete payload;
     }
   }
-  gSwipeActive = false;
-  gSwipeSumX = 0.0;
-  gSwipeSumY = 0.0;
-  gSwipeSamples = 0;
+  resetSwipeAccumulator();
 }
 
 static void stopScrollSwipeMonitorInternal() {
@@ -798,10 +833,7 @@ static void stopScrollSwipeMonitorInternal() {
     napi_release_threadsafe_function(gSwipeTsfn, napi_tsfn_abort);
     gSwipeTsfn = nullptr;
   }
-  gSwipeActive = false;
-  gSwipeSumX = 0.0;
-  gSwipeSumY = 0.0;
-  gSwipeSamples = 0;
+  resetSwipeAccumulator();
 }
 
 static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info) {
@@ -825,6 +857,10 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
   }
   napi_unref_threadsafe_function(env, gSwipeTsfn);
 
+  const NSEventModifierFlags kDisallowedModifiers =
+      NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption |
+      NSEventModifierFlagShift;
+
   gSwipeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
                                                        handler:^NSEvent*(NSEvent* event) {
     if (!gSwipeTsfn) return event;
@@ -834,32 +870,72 @@ static napi_value StartScrollSwipeMonitor(napi_env env, napi_callback_info info)
     NSEventPhase momentum = [event momentumPhase];
     if (momentum != NSEventPhaseNone) {
       if (momentum == NSEventPhaseBegan && gSwipeActive) {
-        emitSwipeGestureEnd(true, false);
+        double nowTs = [event timestamp];
+        if (gSwipeStartTs > 0.0 && nowTs >= gSwipeStartTs && (nowTs - gSwipeStartTs) <= 2.0) {
+          emitSwipeGestureEnd(true, false, nowTs);
+        } else {
+          resetSwipeAccumulator();
+        }
       }
       return event;
     }
 
+    bool hasModifier = ([event modifierFlags] & kDisallowedModifiers) != 0;
     NSEventPhase phase = [event phase];
     if (phase == NSEventPhaseBegan) {
+      if (hasModifier) {
+        resetSwipeAccumulator();
+        return event;
+      }
       gSwipeActive = true;
-      gSwipeSumX = 0.0;
-      gSwipeSumY = 0.0;
-      gSwipeSamples = 0;
       gSwipeStartTs = [event timestamp];
       gSwipeLastTs = gSwipeStartTs;
+      NSWindow* evWin = [event window];
+      gSwipeWindowNumber = evWin ? (int64_t)[evWin windowNumber] : (int64_t)[event windowNumber];
+      NSView* cv = evWin ? [evWin contentView] : nil;
+      if (cv) {
+        NSPoint cvPt = [cv convertPoint:[event locationInWindow] fromView:nil];
+        NSRect cvBounds = [cv bounds];
+        gSwipeLocX = (double)cvPt.x;
+        gSwipeLocY = [cv isFlipped] ? (double)cvPt.y : (double)(cvBounds.size.height - cvPt.y);
+        gSwipeHasLocation = true;
+      } else {
+        gSwipeHasLocation = false;
+        gSwipeLocX = 0.0;
+        gSwipeLocY = 0.0;
+      }
+      double dx = [event scrollingDeltaX];
+      double dy = [event scrollingDeltaY];
+      if (dx != 0.0 || dy != 0.0) {
+        gSwipeSumX = dx;
+        gSwipeSumY = dy;
+        gSwipeSamples = 1;
+      } else {
+        gSwipeSumX = 0.0;
+        gSwipeSumY = 0.0;
+        gSwipeSamples = 0;
+      }
       return event;
     }
     if (!gSwipeActive) return event;
+    if (hasModifier) {
+      resetSwipeAccumulator();
+      return event;
+    }
 
-    if (phase == NSEventPhaseChanged || phase == NSEventPhaseStationary) {
+    if (phase == NSEventPhaseChanged) {
       gSwipeSumX += [event scrollingDeltaX];
       gSwipeSumY += [event scrollingDeltaY];
       gSwipeSamples += 1;
       gSwipeLastTs = [event timestamp];
       return event;
     }
+    if (phase == NSEventPhaseStationary) {
+      gSwipeLastTs = [event timestamp];
+      return event;
+    }
     if (phase == NSEventPhaseEnded || phase == NSEventPhaseCancelled) {
-      emitSwipeGestureEnd(false, phase == NSEventPhaseCancelled);
+      emitSwipeGestureEnd(false, phase == NSEventPhaseCancelled, [event timestamp]);
       return event;
     }
     return event;
@@ -881,6 +957,17 @@ static napi_value StopScrollSwipeMonitor(napi_env env, napi_callback_info /*info
   return retTrue;
 }
 
+static napi_value GetWindowNumber(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  NSWindow* win = argc >= 1 ? resolveWindowFromBufferArg(env, args[0]) : nil;
+  double num = win ? static_cast<double>([win windowNumber]) : 0.0;
+  napi_value ret;
+  napi_create_double(env, num, &ret);
+  return ret;
+}
+
 static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /*info*/) {
   bool pressed = ([NSEvent pressedMouseButtons] & 1) != 0;
   napi_value ret;
@@ -895,7 +982,7 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
-      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnStartSwipe, fnStopSwipe;
+      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnStartSwipe, fnStopSwipe, fnGetWinNum;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -909,6 +996,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "isPrimaryMouseButtonPressed", NAPI_AUTO_LENGTH, IsPrimaryMouseButtonPressed, nullptr, &fnIsPrimaryPressed);
   napi_create_function(env, "startScrollSwipeMonitor", NAPI_AUTO_LENGTH, StartScrollSwipeMonitor, nullptr, &fnStartSwipe);
   napi_create_function(env, "stopScrollSwipeMonitor", NAPI_AUTO_LENGTH, StopScrollSwipeMonitor, nullptr, &fnStopSwipe);
+  napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
   napi_set_named_property(env, exports, "listSubviewPointers", fnList);
   napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
@@ -922,6 +1010,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "isPrimaryMouseButtonPressed", fnIsPrimaryPressed);
   napi_set_named_property(env, exports, "startScrollSwipeMonitor", fnStartSwipe);
   napi_set_named_property(env, exports, "stopScrollSwipeMonitor", fnStopSwipe);
+  napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);
   napi_add_env_cleanup_hook(env, onEnvCleanup, nullptr);
   return exports;
 }

@@ -546,13 +546,13 @@ export interface AppSettings {
   raidIdAutoPasteEnabled: boolean
   /**
    * macOS only: two-finger trackpad swipe navigates history (back / forward).
-   * Off by default — the gesture is recognised by a native NSEvent monitor.
+   * Enabled by default on macOS (false on other platforms); recognised by a native NSEvent monitor.
    */
   trackpadSwipeEnabled: boolean
   /**
-   * macOS only: which way the fingers move to go back.
-   * `left` = swipe left goes back (matches a non-natural scroll direction setup);
-   * `right` = the opposite. The other direction always goes forward.
+   * macOS only: swipe direction mapping for back / forward navigation.
+   * `left` = macOS system default (follows system "Natural scrolling" like Safari / Chrome);
+   * `right` = reversed direction. Stored values remain `'left' | 'right'` for config compatibility.
    */
   trackpadSwipeBackDirection: TrackpadSwipeBackDirection
   /** Where the functional tool panel lives: separate dockable window or inline right pane. */

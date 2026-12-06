@@ -31,8 +31,12 @@ import {
   sanitizeGamePageMetrics,
 } from '../gameViewport'
 import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
-import { MacViewClipper, registerMacScrollSwipeListener } from '../macClipHelper'
-import { handleTrackpadSwipeGesture, resolveActiveSwipeMode } from '../macTrackpadSwipeBack'
+import { MacViewClipper } from '../macClipHelper'
+import {
+  registerTrackpadSwipeTarget,
+  resolveActiveSwipeMode,
+  syncTrackpadSwipeMonitor,
+} from '../macTrackpadSwipeBack'
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import {
@@ -96,6 +100,8 @@ function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
+let nextSwipeTargetSeq = 0
+
 export class GameViewController {
   private readonly partition: string
   private readonly preloadDir: string
@@ -126,6 +132,8 @@ export class GameViewController {
   private gameNavigationCommitted = false
   private startupPending = false
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
+  private isGameVisible = true
+  private readonly swipeTargetId: string
   private disposeTrackpadSwipe: (() => void) | null = null
   private extensionContextMenuGroups = new Map<
     string,
@@ -144,6 +152,7 @@ export class GameViewController {
     this.currentUrl = options.initialUrl
     this.diagnosticsSink = options.diagnosticsSink
     this.callbacks = options.callbacks
+    this.swipeTargetId = `main:${options.partition}:${++nextSwipeTargetSeq}`
     this.mobileScrollbarCssCtrl = new MobileScrollbarCssController(
       Boolean(options.callbacks.getMobileViewportMode?.()),
     )
@@ -194,35 +203,37 @@ export class GameViewController {
    */
   setTrackpadSwipeEnabled(): void {
     if (process.platform !== 'darwin') return
-    // A settings change can reach a controller whose window is already closing; attaching
-    // a listener to it would outlive the view it serves.
-    if (this.callbacks.isClosingOrDisposed()) return
+    // A settings change can reach a controller whose window is already closing; detaching
+    // ensures a listener never outlives the view it serves.
+    if (this.callbacks.isClosingOrDisposed()) {
+      this.releaseTrackpadSwipe()
+      return
+    }
     const config = this.callbacks.getTrackpadSwipeConfig?.() ?? null
     if (resolveActiveSwipeMode(config) !== 'off') {
       this.attachTrackpadSwipe()
+      syncTrackpadSwipeMonitor()
     } else {
       this.releaseTrackpadSwipe()
     }
   }
 
-  /** Installs the gesture monitor once; no-op when it is already attached. */
+  /** Registers this game view as a swipe target; no-op when already registered. */
   private attachTrackpadSwipe(): void {
     if (process.platform !== 'darwin' || this.disposeTrackpadSwipe) return
-    this.disposeTrackpadSwipe = registerMacScrollSwipeListener((gesture) => {
-      if (this.callbacks.isClosingOrDisposed()) {
-        this.releaseTrackpadSwipe()
-        return
-      }
-      handleTrackpadSwipeGesture(gesture, {
-        getWebContents: () => this.getAliveGameWebContents(),
-        getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
-        getDiagnostics: () => this.diagnosticsSink ?? null,
-      })
+    this.disposeTrackpadSwipe = registerTrackpadSwipeTarget({
+      id: this.swipeTargetId,
+      getWindow: () => this.callbacks.getMainWindow(),
+      getWebContents: () => this.getAliveGameWebContents(),
+      getGameBounds: () => this.gameClipView?.getBounds?.() ?? this.lastClipBounds,
+      isGameVisible: () => this.isGameVisible,
+      getConfig: () => this.callbacks.getTrackpadSwipeConfig?.() ?? null,
+      getDiagnostics: () => this.diagnosticsSink ?? null,
     })
   }
 
   /** Detaches the trackpad swipe listener (macOS). Safe to call more than once. */
-  private releaseTrackpadSwipe(): void {
+  releaseTrackpadSwipe(): void {
     const dispose = this.disposeTrackpadSwipe
     this.disposeTrackpadSwipe = null
     dispose?.()
@@ -455,6 +466,7 @@ export class GameViewController {
   }
 
   syncVisibility(hideCenter: boolean): void {
+    this.isGameVisible = !hideCenter
     this.macClipper.sync(this.callbacks.getMainWindow(), this.lastClipBounds, !hideCenter)
     if (this.gameClipView) {
       this.gameClipView.setVisible(!hideCenter)
@@ -471,6 +483,7 @@ export class GameViewController {
     hideCenter: boolean,
     options?: { mobileViewportMode?: boolean },
   ): void {
+    this.isGameVisible = !hideCenter
     if (
       !options?.mobileViewportMode &&
       this.gameMetrics.hasGameColumn &&
@@ -795,6 +808,7 @@ export class GameViewController {
       this.gameNavigationCommitted = true
       void wc.loadURL(initialUrl)
     }
+    this.setTrackpadSwipeEnabled()
     return gameView
   }
 

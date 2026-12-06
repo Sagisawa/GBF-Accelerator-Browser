@@ -53,6 +53,12 @@ import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
 import {
+  registerTrackpadSwipeTarget,
+  resolveActiveSwipeMode,
+  syncTrackpadSwipeMonitor,
+  type TrackpadSwipeConfig,
+} from './macTrackpadSwipeBack'
+import {
   isGreeTouchEmulationTargetUrl,
   MobileTouchEmulationController,
 } from './mobileTouchEmulation'
@@ -96,6 +102,7 @@ export interface CompanionWindowManagerOptions {
   getCompanionStartPage?: () => CompanionStartPageConfig
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
+  getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (editIndex?: number) => void
   onOpenFloatingBallSettings?: () => void
@@ -147,6 +154,7 @@ interface CompanionWindowEntry {
   gbfSubmenuVisible: boolean
   currentUrl: string
   isProgrammaticResize: boolean
+  disposeTrackpadSwipe: (() => void) | null
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
@@ -218,6 +226,7 @@ export class CompanionWindowManager {
   private readonly getDefaultGreeTouchEmulation?: () => boolean
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
   private readonly getKeepRunningInBackground?: () => boolean
+  private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
   private readonly onNavigateMainWindow?: (url: string) => void
@@ -248,6 +257,7 @@ export class CompanionWindowManager {
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
     this.getCompanionStartPage = options.getCompanionStartPage
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
+    this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
       options.getOverlayPersistentWhenUnfocused?.() ?? true
     this.onNavigateMainWindow = options.onNavigateMainWindow
@@ -563,6 +573,7 @@ export class CompanionWindowManager {
       ),
       currentUrl: targetUrl,
       isProgrammaticResize: false,
+      disposeTrackpadSwipe: null,
       childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
@@ -570,6 +581,7 @@ export class CompanionWindowManager {
 
     this.windows.set(windowKey, entry)
     this.wcToKey.set(wcId, windowKey)
+    this.syncEntryTrackpadSwipe(entry)
     const winWc = win.webContents
     if (typeof winWc?.id === 'number') {
       this.winWcToKey.set(winWc.id, windowKey)
@@ -679,6 +691,7 @@ export class CompanionWindowManager {
       entry.winSnapCtrl.detach(entry.win)
     })
     win.on('closed', () => {
+      this.releaseEntryTrackpadSwipe(entry)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
@@ -1931,6 +1944,7 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
+      this.releaseEntryTrackpadSwipe(entry)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       this.closeEntryPopups(entry)
@@ -1947,6 +1961,47 @@ export class CompanionWindowManager {
     this.windows.clear()
     this.wcToKey.clear()
     this.winWcToKey.clear()
+  }
+
+  /** Re-evaluates macOS trackpad swipe registration for all open companion windows. */
+  setTrackpadSwipeEnabled(): void {
+    if (process.platform !== 'darwin') return
+    for (const entry of this.windows.values()) {
+      this.syncEntryTrackpadSwipe(entry)
+    }
+  }
+
+  private syncEntryTrackpadSwipe(entry: CompanionWindowEntry): void {
+    if (process.platform !== 'darwin') return
+    if (entry.win.isDestroyed()) {
+      this.releaseEntryTrackpadSwipe(entry)
+      return
+    }
+    const config = this.getTrackpadSwipeConfig?.() ?? null
+    if (resolveActiveSwipeMode(config) !== 'off') {
+      if (!entry.disposeTrackpadSwipe) {
+        entry.disposeTrackpadSwipe = registerTrackpadSwipeTarget({
+          id: `companion:${entry.runtimeKey}`,
+          getWindow: () => (entry.win.isDestroyed() ? null : entry.win),
+          getWebContents: () =>
+            entry.gameView.webContents.isDestroyed() ? null : entry.gameView.webContents,
+          getGameBounds: () => entry.gameClipView.getBounds?.() ?? entry.lastClipBounds,
+          isGameVisible: () => !entry.win.isDestroyed() && (entry.win.isVisible?.() ?? true),
+          getConfig: () => this.getTrackpadSwipeConfig?.() ?? null,
+          getDiagnostics: () => this.diagnosticsSink ?? null,
+        })
+      } else {
+        syncTrackpadSwipeMonitor()
+      }
+    } else {
+      this.releaseEntryTrackpadSwipe(entry)
+    }
+  }
+
+  private releaseEntryTrackpadSwipe(entry: CompanionWindowEntry): void {
+    const dispose = entry.disposeTrackpadSwipe
+    entry.disposeTrackpadSwipe = null
+    dispose?.()
   }
 
   dispose(): void {

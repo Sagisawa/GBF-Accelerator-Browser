@@ -6,6 +6,7 @@ import {
   classifyTrackpadGesture,
   decideTrackpadSwipe,
   historyBlocker,
+  isPointInsideBounds,
   resolveEffectiveSwipeMode,
   resolveSwipeThresholds,
   resolveTrackpadSwipeMode,
@@ -145,6 +146,12 @@ describe('decideTrackpadSwipe', () => {
     ).toBe('back')
   })
 
+  it('rejects gestures outside the visible game view', () => {
+    expect(decideTrackpadSwipe(gesture(), context({ inGameView: false })).reason).toBe(
+      'outside-game-view',
+    )
+  })
+
   it('ignores non-finite deltas instead of navigating on garbage', () => {
     const verdict = decideTrackpadSwipe(gesture({ sumX: Number.NaN }), context())
     expect(verdict.action).toBe('ignore')
@@ -253,5 +260,29 @@ describe('shouldRecordSwipeGesture', () => {
     const verdict = decideTrackpadSwipe(nearMiss, context())
     expect(verdict.reason).toBe('too-short')
     expect(shouldRecordSwipeGesture(nearMiss, verdict)).toBe(true)
+  })
+})
+
+describe('isPointInsideBounds', () => {
+  const rect = { x: 100, y: 40, width: 640, height: 500 }
+
+  it('accepts points inside [x, x+width) x [y, y+height)', () => {
+    expect(isPointInsideBounds(100, 40, rect)).toBe(true)
+    expect(isPointInsideBounds(400, 300, rect)).toBe(true)
+    expect(isPointInsideBounds(739.9, 539.9, rect)).toBe(true)
+  })
+
+  it('rejects points outside or on exclusive upper edges', () => {
+    expect(isPointInsideBounds(99.9, 100, rect)).toBe(false)
+    expect(isPointInsideBounds(200, 39.9, rect)).toBe(false)
+    expect(isPointInsideBounds(740, 100, rect)).toBe(false)
+    expect(isPointInsideBounds(200, 540, rect)).toBe(false)
+  })
+
+  it('rejects missing/empty bounds and non-finite coordinates', () => {
+    expect(isPointInsideBounds(150, 100, null)).toBe(false)
+    expect(isPointInsideBounds(150, 100, { x: 0, y: 0, width: 0, height: 100 })).toBe(false)
+    expect(isPointInsideBounds(undefined, 100, rect)).toBe(false)
+    expect(isPointInsideBounds(150, Number.NaN, rect)).toBe(false)
   })
 })

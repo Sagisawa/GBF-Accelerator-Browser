@@ -1,5 +1,5 @@
 /**
- * macOS trackpad two-finger swipe navigation (back / forward) — wiring.
+ * macOS trackpad two-finger swipe navigation (back / forward) — wiring & target router.
  *
  * Why this exists: Chromium/Electron do not implement macOS swipe navigation at all.
  * Measured on Electron 45.5.0 (Chromium 156): a two-finger horizontal swipe produced
@@ -9,22 +9,27 @@
  * (HistorySwiper / TabStripModel / BookmarkBarView present in Chrome, absent in Electron).
  *
  * So the gesture is recognised natively in `native/mac_clip.mm` (observation only,
- * never consumes the event) and this module only decides whether to act. The decision
- * itself is a pure function in `macTrackpadSwipePolicy.ts`; nothing here touches the
- * page, injects DOM/CSS, or synthesises input — it calls the project's single
- * back-navigation entry point.
+ * never consumes the event) and routed here to the matching game/companion window target.
+ * The decision itself is a pure function in `macTrackpadSwipePolicy.ts`; nothing here
+ * touches the page, injects DOM/CSS, or synthesises input — it calls the project's
+ * single back/forward navigation entry points.
  *
- * Behaviour is OFF unless `GBF_SWIPE_BACK` is set:
- *   GBF_SWIPE_BACK=dry  observe + log only, never navigates
- *   GBF_SWIPE_BACK=1    observe + log + navigate back when the gesture qualifies
+ * Behaviour follows `appSettings.trackpadSwipeEnabled` (default on for macOS, off
+ * elsewhere) and supports both back and forward. In development (`!app.isPackaged`),
+ * `GBF_SWIPE_BACK=dry|1` and `GBF_SWIPE_BACK_DIR=1|-1` can override the setting for tuning.
  */
-import { app, systemPreferences, type WebContents } from 'electron'
+import { app, systemPreferences, type BaseWindow, type Rectangle, type WebContents } from 'electron'
 import type { DiagnosticsSink } from './diagnostics'
-import type { MacScrollSwipeGesture } from './macClipHelper'
+import {
+  getMacWindowNumber,
+  registerMacScrollSwipeListener,
+  type MacScrollSwipeGesture,
+} from './macClipHelper'
 import {
   backDirectionSign,
   classifyTrackpadGesture,
   historyBlocker,
+  isPointInsideBounds,
   resolveEffectiveSwipeMode,
   resolveSwipeThresholds,
   resolveTrackpadSwipeMode,
@@ -44,7 +49,23 @@ import {
 export { resolveTrackpadSwipeMode }
 export type { TrackpadSwipeConfig, TrackpadSwipeMode }
 
-let lastTriggerAt = 0
+export interface TrackpadSwipeTarget {
+  id: string
+  getWindow: () => BaseWindow | null
+  getWebContents: () => WebContents | null
+  getGameBounds: () => Rectangle | null
+  isGameVisible: () => boolean
+  getConfig: () => TrackpadSwipeConfig | null
+  getDiagnostics?: () => DiagnosticsSink | null
+}
+
+const lastTriggerByTarget = new Map<string, number>()
+const registeredTargets = new Map<string, TrackpadSwipeTarget>()
+let disposeNativeMonitor: (() => void) | null = null
+
+function isDevOverridesAllowed(): boolean {
+  return !(app?.isPackaged ?? false)
+}
 
 /**
  * The mode this process should run in: the setting decides, the developer env vars can
@@ -53,27 +74,26 @@ let lastTriggerAt = 0
  * dry-run session still works while the setting is off.
  */
 export function resolveActiveSwipeMode(config: TrackpadSwipeConfig | null): TrackpadSwipeMode {
-  const devOverrides = !app.isPackaged
+  const devOverrides = isDevOverridesAllowed()
   const envMode = devOverrides ? resolveTrackpadSwipeMode() : 'off'
   return resolveEffectiveSwipeMode(envMode, Boolean(config?.enabled))
 }
 
 /**
- * Reads the system "swipe between pages" preference. Cached briefly: it is a
- * CFPreferences lookup, the value changes only when the user edits System Settings, and
- * a gesture should not pay for a system call every time.
+ * Reads the system "swipe between pages" preference. Cached briefly for gesture hot-path
+ * checks (`fresh = false`); Settings UI status checks pass `fresh = true` to avoid stale reads.
  */
 const SYSTEM_SWIPE_CACHE_MS = 500
 let systemSwipeCache: { value: boolean; at: number } | null = null
 
-export function isSystemSwipeBetweenPagesEnabled(): boolean {
-  return readSystemSwipeEnabled()
+export function isSystemSwipeBetweenPagesEnabled(fresh = false): boolean {
+  return readSystemSwipeEnabled(fresh)
 }
 
-function readSystemSwipeEnabled(): boolean {
+function readSystemSwipeEnabled(fresh = false): boolean {
   if (process.platform !== 'darwin') return false
   const now = Date.now()
-  if (systemSwipeCache && now - systemSwipeCache.at < SYSTEM_SWIPE_CACHE_MS) {
+  if (!fresh && systemSwipeCache && now - systemSwipeCache.at < SYSTEM_SWIPE_CACHE_MS) {
     return systemSwipeCache.value
   }
   let value = false
@@ -101,7 +121,9 @@ function recordSwipeDiagnostics(
   thresholds: SwipeThresholds,
   mode: TrackpadSwipeMode,
   focused: boolean,
+  inGameView: boolean,
   systemSwipeEnabled: boolean,
+  targetId: string,
   sink: DiagnosticsSink | null | undefined,
 ): void {
   if (!sink?.isEnabled()) return
@@ -111,6 +133,7 @@ function recordSwipeDiagnostics(
     event: 'trackpad-swipe',
     message: `${verdict.action}${verdict.reason ? `: ${verdict.reason}` : ''}`,
     data: {
+      targetId,
       action: verdict.action,
       reason: verdict.reason ?? null,
       sumX: Math.round(verdict.sumX),
@@ -120,6 +143,7 @@ function recordSwipeDiagnostics(
       momentum: gesture.closedByMomentum,
       cancelled: gesture.cancelled,
       focused,
+      inGameView,
       mode,
       systemSwipe: systemSwipeEnabled,
     },
@@ -142,17 +166,21 @@ function isVerboseLogging(mode: TrackpadSwipeMode, devOverrides: boolean): boole
 export function handleTrackpadSwipeGesture(
   gesture: MacScrollSwipeGesture,
   deps: {
+    targetId?: string
+    inGameView?: boolean
     getWebContents: () => WebContents | null
     getConfig?: () => TrackpadSwipeConfig | null
     /** Debug diagnostics sink; only written when the user has debug mode on. */
     getDiagnostics?: () => DiagnosticsSink | null
   },
 ): void {
-  const devOverrides = !app.isPackaged
+  const devOverrides = isDevOverridesAllowed()
   const config = deps.getConfig?.() ?? null
   const mode = resolveActiveSwipeMode(config)
   if (mode === 'off') return
 
+  const targetKey = deps.targetId ?? 'default'
+  const inGameView = deps.inGameView ?? true
   const wc = deps.getWebContents()
   const alive = Boolean(wc && !wc.isDestroyed())
   const focused = alive && Boolean(wc?.isFocused())
@@ -162,11 +190,13 @@ export function handleTrackpadSwipeGesture(
     devOverrides,
   )
 
+  const lastTriggerAt = lastTriggerByTarget.get(targetKey) ?? 0
   const systemSwipeEnabled = readSystemSwipeEnabled()
   let verdict = classifyTrackpadGesture(
     gesture,
     {
       focused,
+      inGameView,
       systemSwipeEnabled,
       msSinceLastTrigger: lastTriggerAt === 0 ? Infinity : Date.now() - lastTriggerAt,
     },
@@ -190,16 +220,18 @@ export function handleTrackpadSwipeGesture(
     thresholds,
     mode,
     focused,
+    inGameView,
     systemSwipeEnabled,
+    targetKey,
     deps.getDiagnostics?.(),
   )
 
   const verbose = isVerboseLogging(mode, devOverrides)
   const summary =
-    `sumX=${verdict.sumX.toFixed(1)} sumY=${gesture.sumY.toFixed(1)}` +
+    `target=${targetKey} sumX=${verdict.sumX.toFixed(1)} sumY=${gesture.sumY.toFixed(1)}` +
     ` samples=${gesture.samples} dur=${gesture.durationMs.toFixed(0)}ms` +
     ` momentum=${gesture.closedByMomentum ? 'yes' : 'no'}` +
-    ` focus=${focused ? 'yes' : 'no'}`
+    ` focus=${focused ? 'yes' : 'no'} inGame=${inGameView ? 'yes' : 'no'}`
 
   if (verdict.action === 'ignore') {
     if (verbose) log(`${summary} => ignore(${verdict.reason})`)
@@ -214,9 +246,115 @@ export function handleTrackpadSwipeGesture(
   const navigated =
     verdict.action === 'back' ? navigateHistoryBack(wc) : navigateHistoryForward(wc)
   if (navigated) {
-    lastTriggerAt = Date.now()
+    lastTriggerByTarget.set(targetKey, Date.now())
     log(`${summary} => ${verdict.action}`)
   } else {
     log(`${summary} => ${verdict.action}-failed`)
+  }
+}
+
+function dispatchTrackpadSwipeGesture(gesture: MacScrollSwipeGesture): void {
+  if (registeredTargets.size === 0) return
+
+  let matchedTarget: TrackpadSwipeTarget | null = null
+  let inGameView = true
+
+  if (typeof gesture.windowNumber === 'number' && gesture.windowNumber > 0) {
+    for (const target of registeredTargets.values()) {
+      const winNum = getMacWindowNumber(target.getWindow())
+      if (winNum !== null && winNum === gesture.windowNumber) {
+        matchedTarget = target
+        break
+      }
+    }
+    // Event arrived over a non-game window (e.g. detached tool panel, DevTools, overlay)
+    // or another app window: drop it silently so unrelated profiles never log `not-focused`.
+    if (!matchedTarget) return
+
+    const visible = matchedTarget.isGameVisible()
+    const hasCoords =
+      typeof gesture.locationX === 'number' && typeof gesture.locationY === 'number'
+    inGameView = visible && (!hasCoords || isPointInsideBounds(gesture.locationX, gesture.locationY, matchedTarget.getGameBounds()))
+  } else {
+    for (const target of registeredTargets.values()) {
+      const wc = target.getWebContents()
+      if (wc && !wc.isDestroyed() && wc.isFocused()) {
+        matchedTarget = target
+        break
+      }
+    }
+    if (!matchedTarget) {
+      matchedTarget = registeredTargets.values().next().value ?? null
+    }
+    if (!matchedTarget) return
+    inGameView = matchedTarget.isGameVisible()
+  }
+
+  handleTrackpadSwipeGesture(gesture, {
+    targetId: matchedTarget.id,
+    inGameView,
+    getWebContents: matchedTarget.getWebContents,
+    getConfig: matchedTarget.getConfig,
+    getDiagnostics: matchedTarget.getDiagnostics,
+  })
+}
+
+/**
+ * Ensures the single native AppKit scroll-swipe monitor is attached iff at least one
+ * registered target has swipe navigation active.
+ */
+export function syncTrackpadSwipeMonitor(): void {
+  if (process.platform !== 'darwin') {
+    if (disposeNativeMonitor) {
+      const dispose = disposeNativeMonitor
+      disposeNativeMonitor = null
+      dispose()
+    }
+    return
+  }
+
+  let anyActive = false
+  for (const target of registeredTargets.values()) {
+    if (resolveActiveSwipeMode(target.getConfig()) !== 'off') {
+      anyActive = true
+      break
+    }
+  }
+
+  if (anyActive && !disposeNativeMonitor) {
+    disposeNativeMonitor = registerMacScrollSwipeListener(dispatchTrackpadSwipeGesture)
+  } else if (!anyActive && disposeNativeMonitor) {
+    const dispose = disposeNativeMonitor
+    disposeNativeMonitor = null
+    dispose()
+  }
+}
+
+/**
+ * Registers a main or companion game view target with the swipe router and syncs the
+ * native monitor. Returns an idempotent disposer.
+ */
+export function registerTrackpadSwipeTarget(target: TrackpadSwipeTarget): () => void {
+  registeredTargets.set(target.id, target)
+  syncTrackpadSwipeMonitor()
+
+  return () => {
+    if (registeredTargets.get(target.id) === target) {
+      registeredTargets.delete(target.id)
+      lastTriggerByTarget.delete(target.id)
+      syncTrackpadSwipeMonitor()
+    }
+  }
+}
+
+/** Resets router state, cooldowns, and system-pref cache. Intended for unit tests only. */
+export function resetTrackpadSwipeRouterForTests(): void {
+  registeredTargets.clear()
+  lastTriggerByTarget.clear()
+  systemSwipeCache = null
+  if (disposeNativeMonitor) {
+    const dispose = disposeNativeMonitor
+    disposeNativeMonitor = null
+    dispose()
   }
 }

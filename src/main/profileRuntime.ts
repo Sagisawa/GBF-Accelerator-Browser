@@ -282,6 +282,7 @@ export class ProfileRuntime {
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
+      getTrackpadSwipeConfig: () => this.appSettingsManager.getTrackpadSwipeConfig(),
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),

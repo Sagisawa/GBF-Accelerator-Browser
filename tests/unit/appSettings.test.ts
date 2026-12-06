@@ -158,6 +158,7 @@ describe('AppSettingsManager', () => {
   })
 
   it('sanitizes malformed bossKey and appSettings payloads', () => {
+    expect(sanitizeAppSettings(null).trackpadSwipeEnabled).toBe(defaultTrackpadSwipeEnabled())
     expect(sanitizeBossKeyConfig(null)).toEqual(DEFAULT_BOSS_KEY_CONFIG)
     expect(
       sanitizeBossKeyConfig({
