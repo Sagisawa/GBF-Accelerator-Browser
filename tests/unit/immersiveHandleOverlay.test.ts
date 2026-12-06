@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 
-const { createdWindows, cursorPoint, MockBrowserWindow } = vi.hoisted(() => {
+const { createdWindows, cursorPoint, macHelperState, MockBrowserWindow } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
   const cursor = { x: 0, y: 0 }
+  const macState = {
+    primaryPressed: false,
+    performDragResult: false,
+    enableMonitor: vi.fn(() => true),
+    performDrag: vi.fn((_win?: unknown) => macState.performDragResult),
+  }
 
   class MockWC extends EE {
     private destroyed = false
@@ -66,7 +72,12 @@ const { createdWindows, cursorPoint, MockBrowserWindow } = vi.hoisted(() => {
     }
   }
 
-  return { createdWindows: windows, cursorPoint: cursor, MockBrowserWindow: MockWindow }
+  return {
+    createdWindows: windows,
+    cursorPoint: cursor,
+    macHelperState: macState,
+    MockBrowserWindow: MockWindow,
+  }
 })
 
 vi.mock('electron', () => ({
@@ -78,7 +89,9 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('@main/macClipHelper', () => ({
-  isMacPrimaryMouseButtonPressed: () => false,
+  enableMacWindowDragMonitor: () => macHelperState.enableMonitor(),
+  isMacPrimaryMouseButtonPressed: () => macHelperState.primaryPressed,
+  performMacWindowDrag: (win: unknown) => macHelperState.performDrag(win),
   registerMacMouseDragListener: () => () => {},
   registerMacMouseMoveListener: () => () => {},
   setMacWindowAcceptsMouseMoved: () => {},
@@ -98,6 +111,10 @@ describe('ImmersiveHandleOverlay', () => {
     createdWindows.length = 0
     cursorPoint.x = 0
     cursorPoint.y = 0
+    macHelperState.primaryPressed = false
+    macHelperState.performDragResult = false
+    macHelperState.enableMonitor.mockClear()
+    macHelperState.performDrag.mockClear()
   })
 
   it('computes top-edge drag/handle bounds with corner margins on wide windows and rejects empty anchors', () => {
@@ -459,6 +476,122 @@ describe('ImmersiveHandleOverlay', () => {
       overlay.endDrag(false)
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
       expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    } finally {
+      overlay.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('hands off immersive strip and handle drags to native macOS WindowServer drag and cleans up without pointerup', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow({})
+    parent.setBounds({ x: 200, y: 150, width: 640, height: 800 })
+    const onRequestReveal = vi.fn()
+    const dragStates: boolean[] = []
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+      onDragStateChanged: (dragging) => dragStates.push(dragging),
+      onRequestReveal,
+    })
+
+    try {
+      overlay.init(parent as unknown as Electron.BaseWindow)
+      expect(macHelperState.enableMonitor).toHaveBeenCalledTimes(1)
+
+      overlay.syncLayout({
+        visible: true,
+        showHandlePill: true,
+        dragAreaHeight: 20,
+        anchorBounds: { x: 200, y: 150, width: 640, height: 800 },
+        theme: 'light',
+        title: 'Handle',
+      })
+      const overlayWin = createdWindows[1]
+      overlayWin.webContents.emit('did-finish-load')
+      overlayWin.webContents.send.mockClear()
+      parent.setBounds.mockClear()
+
+      // 1. Strip drag on darwin hands off immediately to performMacWindowDrag(parent)
+      macHelperState.primaryPressed = true
+      macHelperState.performDragResult = true
+      cursorPoint.x = 300
+      cursorPoint.y = 155
+      overlay.beginDrag('strip')
+      expect(macHelperState.performDrag).toHaveBeenCalledTimes(1)
+      expect(macHelperState.performDrag).toHaveBeenCalledWith(parent)
+      expect(overlay.isDragging()).toBe(true)
+
+      cursorPoint.x = 380
+      cursorPoint.y = 210
+      overlay.updateDrag()
+      expect(parent.setBounds).not.toHaveBeenCalled()
+
+      // Even if WindowServer swallows pointerup, native watch ends drag once primary button is released
+      macHelperState.primaryPressed = false
+      vi.advanceTimersByTime(50)
+      expect(overlay.isDragging()).toBe(false)
+      expect(overlayWin.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_ENDED,
+        undefined,
+      )
+      expect(onRequestReveal).not.toHaveBeenCalled()
+
+      // 2. Short click (<4px) on handle pill does NOT trigger native drag and still reveals toolbar
+      macHelperState.performDrag.mockClear()
+      overlayWin.webContents.send.mockClear()
+      macHelperState.primaryPressed = true
+      cursorPoint.x = 520
+      cursorPoint.y = 156
+      overlay.beginDrag('handle')
+      expect(macHelperState.performDrag).not.toHaveBeenCalled()
+      cursorPoint.x = 521
+      cursorPoint.y = 157
+      overlay.updateDrag()
+      expect(macHelperState.performDrag).not.toHaveBeenCalled()
+      overlay.endDrag(false)
+      expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+      // 3. Handle drag >=4px hands off to native drag without setBounds or reveal
+      macHelperState.performDrag.mockClear()
+      parent.setBounds.mockClear()
+      cursorPoint.x = 520
+      cursorPoint.y = 156
+      overlay.beginDrag('handle')
+      expect(macHelperState.performDrag).not.toHaveBeenCalled()
+      cursorPoint.x = 532
+      cursorPoint.y = 170
+      overlay.updateDrag()
+      expect(macHelperState.performDrag).toHaveBeenCalledTimes(1)
+      expect(macHelperState.performDrag).toHaveBeenCalledWith(parent)
+      expect(parent.setBounds).not.toHaveBeenCalled()
+      macHelperState.primaryPressed = false
+      vi.advanceTimersByTime(50)
+      expect(overlay.isDragging()).toBe(false)
+      expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+      // 4. Fallback to setBounds when performMacWindowDrag returns false
+      macHelperState.performDrag.mockClear()
+      macHelperState.performDragResult = false
+      parent.setBounds.mockClear()
+      cursorPoint.x = 300
+      cursorPoint.y = 155
+      overlay.beginDrag('strip')
+      expect(macHelperState.performDrag).toHaveBeenCalledTimes(1)
+      cursorPoint.x = 340
+      cursorPoint.y = 195
+      overlay.updateDrag()
+      expect(parent.setBounds).toHaveBeenLastCalledWith({
+        x: 240,
+        y: 190,
+        width: 640,
+        height: 800,
+      })
+      overlay.endDrag(false)
+      expect(dragStates).toEqual([true, false, true, false, true, false, true, false])
     } finally {
       overlay.dispose()
       vi.useRealTimers()

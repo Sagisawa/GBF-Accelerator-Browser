@@ -7,7 +7,12 @@ import {
   type ImmersiveHandleDragSource,
   type ImmersiveHandleOverlayState,
 } from '@shared/types'
-import { registerMacMouseDragListener } from './macClipHelper'
+import {
+  enableMacWindowDragMonitor,
+  isMacPrimaryMouseButtonPressed,
+  performMacWindowDrag,
+  registerMacMouseDragListener,
+} from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 export const IMMERSIVE_HANDLE_MIN_WIDTH = 48
@@ -47,6 +52,8 @@ interface ActiveDragSession {
   startBounds: Rectangle
   canMove: boolean
   moved: boolean
+  nativeDrag: boolean
+  nativeDragAttempted: boolean
 }
 
 /**
@@ -73,6 +80,7 @@ export class ImmersiveHandleOverlay {
   } | null = null
   private activeDrag: ActiveDragSession | null = null
   private unregisterMacDragListener: (() => void) | null = null
+  private macNativeDragWatchTimer: NodeJS.Timeout | null = null
 
   constructor(options: {
     preloadDir: string
@@ -116,6 +124,9 @@ export class ImmersiveHandleOverlay {
 
   init(parent: BaseWindow): void {
     this.parentWindow = parent
+    if (process.platform === 'darwin') {
+      enableMacWindowDragMonitor()
+    }
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -173,18 +184,30 @@ export class ImmersiveHandleOverlay {
       startBounds: { ...startBounds },
       canMove: !isMaximized && !isFullScreen,
       moved: false,
+      nativeDrag: false,
+      nativeDragAttempted: false,
     }
     this.host.setInteractionActive(true)
     this.onDragStateChanged?.(true)
 
     if (process.platform === 'darwin') {
+      if (safeSource === 'strip' && this.activeDrag.canMove) {
+        this.activeDrag.nativeDragAttempted = true
+        if (performMacWindowDrag(win)) {
+          this.activeDrag.nativeDrag = true
+          this.activeDrag.moved = true
+          this.startMacDragTracking()
+          this.startMacNativeDragWatch()
+          return
+        }
+      }
       this.startMacDragTracking()
     }
   }
 
   updateDrag(): void {
     const drag = this.activeDrag
-    if (!drag) return
+    if (!drag || drag.nativeDrag) return
     const win = this.parentWindow
     if (!win || win.isDestroyed() || typeof screen.getCursorScreenPoint !== 'function') {
       this.endDrag(true)
@@ -198,6 +221,15 @@ export class ImmersiveHandleOverlay {
     }
     drag.moved = true
     if (!drag.canMove) return
+
+    if (process.platform === 'darwin' && !drag.nativeDragAttempted) {
+      drag.nativeDragAttempted = true
+      if (performMacWindowDrag(win)) {
+        drag.nativeDrag = true
+        this.startMacNativeDragWatch()
+        return
+      }
+    }
 
     const nextX = Math.round(drag.startBounds.x + dx)
     const nextY = Math.round(drag.startBounds.y + dy)
@@ -217,10 +249,21 @@ export class ImmersiveHandleOverlay {
   endDrag(canceled = false): void {
     const drag = this.activeDrag
     if (!drag) return
+    const hadNativeDrag = drag.nativeDrag
     this.stopMacDragTracking()
     this.activeDrag = null
     this.host.setInteractionActive(false)
     this.onDragStateChanged?.(false)
+
+    if (hadNativeDrag || process.platform === 'darwin') {
+      this.host.send(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_ENDED, undefined)
+    }
+    if (hadNativeDrag && this.lastLayoutParams?.visible) {
+      const nextBounds = resolveImmersiveHandleBounds(this.lastLayoutParams.anchorBounds)
+      if (nextBounds) {
+        this.host.setBoundsIfChanged(nextBounds)
+      }
+    }
 
     if (!canceled && !drag.moved && drag.source === 'handle') {
       this.onRequestReveal?.()
@@ -281,7 +324,18 @@ export class ImmersiveHandleOverlay {
       title: nextState.title,
     }
     this.visibleState = nextState
-    this.host.setBoundsIfChanged(handleBounds)
+    if (this.activeDrag?.nativeDrag) {
+      const curBounds = this.host.getBounds()
+      if (
+        !curBounds ||
+        curBounds.width !== handleBounds.width ||
+        curBounds.height !== handleBounds.height
+      ) {
+        this.host.setBoundsIfChanged(handleBounds)
+      }
+    } else {
+      this.host.setBoundsIfChanged(handleBounds)
+    }
     this.host.showInactive()
     if (stateChanged) {
       this.sendState(nextState)
@@ -321,10 +375,14 @@ export class ImmersiveHandleOverlay {
   private cancelActiveDrag(notify: boolean): void {
     this.stopMacDragTracking()
     if (!this.activeDrag) return
+    const hadNativeDrag = this.activeDrag.nativeDrag
     this.activeDrag = null
     this.host.setInteractionActive(false)
     if (notify) {
       this.onDragStateChanged?.(false)
+    }
+    if (hadNativeDrag || process.platform === 'darwin') {
+      this.host.send(IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_ENDED, undefined)
     }
   }
 
@@ -337,13 +395,35 @@ export class ImmersiveHandleOverlay {
       }
       if (isMouseUp) {
         this.endDrag(false)
-      } else {
+      } else if (!this.activeDrag.nativeDrag) {
         this.updateDrag()
       }
     })
   }
 
+  private startMacNativeDragWatch(): void {
+    if (this.macNativeDragWatchTimer) return
+    this.macNativeDragWatchTimer = setInterval(() => {
+      if (!this.activeDrag?.nativeDrag) {
+        this.stopMacNativeDragWatch()
+        return
+      }
+      if (!isMacPrimaryMouseButtonPressed()) {
+        this.endDrag(false)
+      }
+    }, 40)
+    this.macNativeDragWatchTimer.unref?.()
+  }
+
+  private stopMacNativeDragWatch(): void {
+    if (this.macNativeDragWatchTimer) {
+      clearInterval(this.macNativeDragWatchTimer)
+      this.macNativeDragWatchTimer = null
+    }
+  }
+
   private stopMacDragTracking(): void {
+    this.stopMacNativeDragWatch()
     this.unregisterMacDragListener?.()
     this.unregisterMacDragListener = null
   }

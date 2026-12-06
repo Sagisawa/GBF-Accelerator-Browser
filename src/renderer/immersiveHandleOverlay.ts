@@ -10,6 +10,7 @@ declare global {
       startDrag(source: ImmersiveHandleDragSource): void
       moveDrag(): void
       endDrag(canceled?: boolean): void
+      onDragEnded?(cb: () => void): () => void
     }
   }
 }
@@ -58,8 +59,7 @@ function isPointInsideInteractive(clientX: number, clientY: number): boolean {
   )
 }
 
-function finishDrag(canceled: boolean, clientX?: number, clientY?: number): void {
-  if (activeDragSource === null) return
+function clearLocalDragState(): void {
   const captureEl = activeCaptureEl
   const pointerId = activePointerId
   activeDragSource = null
@@ -76,6 +76,11 @@ function finishDrag(canceled: boolean, clientX?: number, clientY?: number): void
       // Ignore pointer capture release errors
     }
   }
+}
+
+function finishDrag(canceled: boolean, clientX?: number, clientY?: number): void {
+  if (activeDragSource === null) return
+  clearLocalDragState()
 
   window.immersiveHandleOverlay?.endDrag(canceled)
   if (typeof clientX === 'number' && typeof clientY === 'number') {
@@ -93,6 +98,10 @@ function startPointerDrag(
   if (event.button !== 0 || !currentVisible) return
   event.preventDefault()
   event.stopPropagation()
+
+  if (activeDragSource !== null) {
+    clearLocalDragState()
+  }
 
   activeDragSource = source
   activePointerId = event.pointerId
@@ -203,6 +212,10 @@ window.addEventListener('lostpointercapture', (event) => {
 
 document.addEventListener('mousemove', (event) => {
   if (activeDragSource !== null) {
+    if (isDarwin && (event.buttons & 1) === 0) {
+      clearLocalDragState()
+      return
+    }
     setInteractiveSafe(true)
     return
   }
@@ -227,3 +240,6 @@ window.addEventListener('blur', () => {
 })
 
 window.immersiveHandleOverlay?.onState(renderState)
+window.immersiveHandleOverlay?.onDragEnded?.(() => {
+  clearLocalDragState()
+})

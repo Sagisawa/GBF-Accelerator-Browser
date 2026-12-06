@@ -8,6 +8,7 @@ const IMMERSIVE_HANDLE_SET_INTERACTIVE_CHANNEL = 'immersiveHandle:setInteractive
 const IMMERSIVE_HANDLE_DRAG_START_CHANNEL = 'immersiveHandle:dragStart'
 const IMMERSIVE_HANDLE_DRAG_MOVE_CHANNEL = 'immersiveHandle:dragMove'
 const IMMERSIVE_HANDLE_DRAG_END_CHANNEL = 'immersiveHandle:dragEnd'
+const IMMERSIVE_HANDLE_DRAG_ENDED_CHANNEL = 'immersiveHandle:dragEnded'
 
 export interface ImmersiveHandleOverlayApi {
   platform: NodeJS.Platform
@@ -17,6 +18,7 @@ export interface ImmersiveHandleOverlayApi {
   startDrag(source: ImmersiveHandleDragSource): void
   moveDrag(): void
   endDrag(canceled?: boolean): void
+  onDragEnded(cb: () => void): () => void
 }
 
 const api: ImmersiveHandleOverlayApi = {
@@ -41,6 +43,11 @@ const api: ImmersiveHandleOverlayApi = {
   },
   endDrag: (canceled = false) => {
     ipcRenderer.send(IMMERSIVE_HANDLE_DRAG_END_CHANNEL, Boolean(canceled))
+  },
+  onDragEnded: (cb) => {
+    const listener = () => cb()
+    ipcRenderer.on(IMMERSIVE_HANDLE_DRAG_ENDED_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(IMMERSIVE_HANDLE_DRAG_ENDED_CHANNEL, listener)
   },
 }
 

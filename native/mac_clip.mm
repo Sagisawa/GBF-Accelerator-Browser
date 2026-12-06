@@ -524,6 +524,32 @@ static NSWindow* resolveWindowFromBufferArg(napi_env env, napi_value arg) {
   return root ? [root window] : nil;
 }
 
+static id gLeftMouseDownMonitor = nil;
+static NSEvent* gLastLeftMouseDownEvent = nil;
+
+static void ensureLeftMouseDownMonitor() {
+  if (gLeftMouseDownMonitor) return;
+  NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp;
+  gLeftMouseDownMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                                handler:^NSEvent*(NSEvent* event) {
+    NSEventType type = [event type];
+    if (type == NSEventTypeLeftMouseDown) {
+      gLastLeftMouseDownEvent = event;
+    } else if (type == NSEventTypeLeftMouseUp) {
+      gLastLeftMouseDownEvent = nil;
+    }
+    return event;
+  }];
+}
+
+static void stopLeftMouseDownMonitorInternal() {
+  if (gLeftMouseDownMonitor) {
+    [NSEvent removeMonitor:gLeftMouseDownMonitor];
+    gLeftMouseDownMonitor = nil;
+  }
+  gLastLeftMouseDownEvent = nil;
+}
+
 static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2];
@@ -540,6 +566,7 @@ static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info in
   napi_get_value_bool(env, args[1], &accepts);
   [win setAcceptsMouseMovedEvents:(accepts ? YES : NO)];
   ensureAlwaysActiveMouseTracking(win, accepts);
+  ensureLeftMouseDownMonitor();
 
   napi_value retTrue;
   napi_get_boolean(env, true, &retTrue);
@@ -587,6 +614,8 @@ static napi_value StartMouseMoveMonitor(napi_env env, napi_callback_info info) {
     return retFalse;
   }
   napi_unref_threadsafe_function(env, gMouseTsfn);
+
+  ensureLeftMouseDownMonitor();
 
   NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskMouseExited;
   gMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
@@ -645,6 +674,7 @@ static void onEnvCleanup(void* /*arg*/) {
   stopMouseMonitorInternal();
   stopMouseDragMonitorInternal();
   stopScrollSwipeMonitorInternal();
+  stopLeftMouseDownMonitorInternal();
 }
 
 static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/) {
@@ -674,6 +704,8 @@ static napi_value StartMouseDragMonitor(napi_env env, napi_callback_info info) {
     return retFalse;
   }
   napi_unref_threadsafe_function(env, gDragTsfn);
+
+  ensureLeftMouseDownMonitor();
 
   NSEventMask mask = NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
   gDragMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
@@ -1427,6 +1459,70 @@ static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /
   return ret;
 }
 
+static napi_value EnableWindowDragMonitor(napi_env env, napi_callback_info /*info*/) {
+  ensureLeftMouseDownMonitor();
+  napi_value ret;
+  napi_get_boolean(env, gLeftMouseDownMonitor != nil, &ret);
+  return ret;
+}
+
+static napi_value PerformWindowDrag(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 1 || ![NSThread isMainThread]) return retFalse;
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  if (!win || ![win isVisible] || [win isMiniaturized] || ![win isMovable]) {
+    return retFalse;
+  }
+  if (([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+    return retFalse;
+  }
+  if (([NSEvent pressedMouseButtons] & 1) == 0) {
+    return retFalse;
+  }
+
+  NSEvent* dragEvent = nil;
+  if (gLastLeftMouseDownEvent && [gLastLeftMouseDownEvent type] == NSEventTypeLeftMouseDown) {
+    dragEvent = gLastLeftMouseDownEvent;
+  } else {
+    NSEvent* current = NSApp ? [NSApp currentEvent] : nil;
+    if (current && [current type] == NSEventTypeLeftMouseDown) {
+      dragEvent = current;
+    }
+  }
+  if (!dragEvent) {
+    return retFalse;
+  }
+
+  double age = [[NSProcessInfo processInfo] systemUptime] - [dragEvent timestamp];
+  if (age < -0.5 || age > 30.0) {
+    gLastLeftMouseDownEvent = nil;
+    return retFalse;
+  }
+
+  NSWindow* evWin = [dragEvent window];
+  if (!evWin || (evWin != win && [evWin parentWindow] != win)) {
+    return retFalse;
+  }
+
+  gLastLeftMouseDownEvent = nil;
+  @try {
+    [win performWindowDragWithEvent:dragEvent];
+  } @catch (NSException* ex) {
+    (void)ex;
+    return retFalse;
+  }
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
 extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
   return 8;
 }
@@ -1434,8 +1530,8 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
-      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnStartSwipe, fnStopSwipe, fnGetWinNum,
-      fnSyncSwipeOverlay, fnRemoveSwipeOverlay;
+      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnEnableWinDragMon, fnPerformWinDrag,
+      fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -1447,6 +1543,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "startMouseDragMonitor", NAPI_AUTO_LENGTH, StartMouseDragMonitor, nullptr, &fnStartDrag);
   napi_create_function(env, "stopMouseDragMonitor", NAPI_AUTO_LENGTH, StopMouseDragMonitor, nullptr, &fnStopDrag);
   napi_create_function(env, "isPrimaryMouseButtonPressed", NAPI_AUTO_LENGTH, IsPrimaryMouseButtonPressed, nullptr, &fnIsPrimaryPressed);
+  napi_create_function(env, "enableWindowDragMonitor", NAPI_AUTO_LENGTH, EnableWindowDragMonitor, nullptr, &fnEnableWinDragMon);
+  napi_create_function(env, "performWindowDrag", NAPI_AUTO_LENGTH, PerformWindowDrag, nullptr, &fnPerformWinDrag);
   napi_create_function(env, "startScrollSwipeMonitor", NAPI_AUTO_LENGTH, StartScrollSwipeMonitor, nullptr, &fnStartSwipe);
   napi_create_function(env, "stopScrollSwipeMonitor", NAPI_AUTO_LENGTH, StopScrollSwipeMonitor, nullptr, &fnStopSwipe);
   napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
@@ -1463,6 +1561,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "startMouseDragMonitor", fnStartDrag);
   napi_set_named_property(env, exports, "stopMouseDragMonitor", fnStopDrag);
   napi_set_named_property(env, exports, "isPrimaryMouseButtonPressed", fnIsPrimaryPressed);
+  napi_set_named_property(env, exports, "enableWindowDragMonitor", fnEnableWinDragMon);
+  napi_set_named_property(env, exports, "performWindowDrag", fnPerformWinDrag);
   napi_set_named_property(env, exports, "startScrollSwipeMonitor", fnStartSwipe);
   napi_set_named_property(env, exports, "stopScrollSwipeMonitor", fnStopSwipe);
   napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);

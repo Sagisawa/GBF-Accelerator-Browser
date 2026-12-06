@@ -374,11 +374,26 @@ vi.mock('../../src/main/gestureOverlay', () => ({
   },
 }))
 
+vi.mock('../../src/main/macClipHelper', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/macClipHelper')>()
+  return {
+    ...actual,
+    performMacWindowDrag: vi.fn((win: Parameters<typeof actual.performMacWindowDrag>[0]) =>
+      actual.performMacWindowDrag(win),
+    ),
+    isMacPrimaryMouseButtonPressed: vi.fn(() => actual.isMacPrimaryMouseButtonPressed()),
+  }
+})
+
 import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
+import {
+  isMacPrimaryMouseButtonPressed,
+  performMacWindowDrag,
+} from '../../src/main/macClipHelper'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
@@ -3507,6 +3522,71 @@ describe('WindowManager persisted startup width restoration', () => {
       }
     },
   )
+
+  it('hands off inline-header drag on darwin to native macOS drag and cleans up when primary button releases', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const cursorMock = vi.mocked(screen.getCursorScreenPoint)
+    const performDragMock = vi.mocked(performMacWindowDrag)
+    const primaryPressedMock = vi.mocked(isMacPrimaryMouseButtonPressed)
+    const origPerformImpl = performDragMock.getMockImplementation()
+    const origPressedImpl = primaryPressedMock.getMockImplementation()
+    let primaryPressed = true
+    performDragMock.mockImplementation(() => true)
+    primaryPressedMock.mockImplementation(() => primaryPressed)
+    cursorMock.mockReturnValue({ x: 600, y: 120 })
+    const dir = makeTempDir('inline-main-native-drag-darwin-')
+    try {
+      const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      const { mainWindow } = wm.createWindows()
+      const winMock = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+      }
+      wm.setToolPanelAttachmentMode('inline')
+      if (wm.getLayoutState().rightCollapsed) {
+        wm.toggleRightCollapse()
+      }
+      wm.toggleImmersiveMode()
+      wm.setImmersiveToolbarTrigger('hover')
+      wm.setImmersiveHoverDelayMs(0)
+      wm.setImmersiveHoverArea('full')
+
+      const startBounds = { ...winMock.bounds }
+      winMock.setBoundsCalls.length = 0
+      performDragMock.mockClear()
+
+      cursorMock.mockReturnValue({ x: startBounds.x + 500, y: startBounds.y + 20 })
+      wm.beginMainWindowDrag()
+      expect(performDragMock).toHaveBeenCalledTimes(1)
+      expect(performDragMock).toHaveBeenCalledWith(mainWindow)
+
+      // Native WindowServer drag skips JS setBounds updates
+      cursorMock.mockReturnValue({ x: startBounds.x + 580, y: startBounds.y + 60 })
+      wm.updateMainWindowDrag()
+      expect(winMock.setBoundsCalls).toHaveLength(0)
+
+      // Hover reveal stays suppressed while the native drag is active
+      cursorMock.mockReturnValue({ x: startBounds.x + 120, y: startBounds.y + 2 })
+      vi.advanceTimersByTime(150)
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(false)
+
+      // Releasing primary button ends the native drag watch and re-enables hover reveal
+      primaryPressed = false
+      vi.advanceTimersByTime(50)
+      vi.advanceTimersByTime(150)
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+
+      wm.dispose()
+    } finally {
+      if (origPerformImpl) performDragMock.mockImplementation(origPerformImpl)
+      if (origPressedImpl) primaryPressedMock.mockImplementation(origPressedImpl)
+      cursorMock.mockReturnValue({ x: 500, y: 500 })
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('WindowManager GREE touch emulation sync wiring', () => {

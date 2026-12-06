@@ -116,7 +116,7 @@ function onHeaderPointerMove(event: PointerEvent): void {
   if (activeWindowDragPointerId !== null && event.pointerId !== activeWindowDragPointerId) {
     return
   }
-  if (!isDarwin.value && event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+  if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
     finishMainWindowDrag()
     return
   }

@@ -154,6 +154,7 @@ export const IPC_CHANNELS = {
   IMMERSIVE_HANDLE_DRAG_START: 'immersiveHandle:dragStart',
   IMMERSIVE_HANDLE_DRAG_MOVE: 'immersiveHandle:dragMove',
   IMMERSIVE_HANDLE_DRAG_END: 'immersiveHandle:dragEnd',
+  IMMERSIVE_HANDLE_DRAG_ENDED: 'immersiveHandle:dragEnded',
 
   // Extension Desktop Notification Overlay
   EXTENSION_NOTIFICATION_GET_SNAPSHOT: 'extensionNotification:getSnapshot',

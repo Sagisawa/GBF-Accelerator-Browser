@@ -569,8 +569,8 @@ export class TransparentOverlayWindow {
     }
     const wc = this.overlayWindow.webContents
     if (wc.isDestroyed()) return
-    const bounds = this.lastBounds ?? this.overlayWindow.getBounds()
-    const inside =
+    let bounds = this.lastBounds ?? this.overlayWindow.getBounds()
+    let inside =
       pt.x >= bounds.x &&
       pt.x < bounds.x + bounds.width &&
       pt.y >= bounds.y &&
@@ -617,6 +617,15 @@ export class TransparentOverlayWindow {
       if (this.interactionActive) {
         this.interactionActive = false
         this.onStaleInteractionEnd?.()
+        if (!this.overlayWindow || this.overlayWindow.isDestroyed() || !this.isVisible()) {
+          return
+        }
+        bounds = this.lastBounds ?? this.overlayWindow.getBounds()
+        inside =
+          pt.x >= bounds.x &&
+          pt.x < bounds.x + bounds.width &&
+          pt.y >= bounds.y &&
+          pt.y < bounds.y + bounds.height
       }
     }
 

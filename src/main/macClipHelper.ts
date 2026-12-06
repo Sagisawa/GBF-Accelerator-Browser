@@ -48,6 +48,8 @@ interface MacClipNativeModule {
   ) => boolean
   removeSwipeOverlay?: (windowHandle: Buffer | null, fallbackWindowNumber?: number) => boolean
   isPrimaryMouseButtonPressed?: () => boolean
+  enableWindowDragMonitor?: () => boolean
+  performWindowDrag?: (windowHandle: Buffer) => boolean
 }
 
 export interface MacSwipeOverlayState {
@@ -323,6 +325,32 @@ export function isMacPrimaryMouseButtonPressed(): boolean {
   }
   const addon = loadMacClipAddon()
   return Boolean(addon?.isPrimaryMouseButtonPressed?.())
+}
+
+/** Installs the macOS local mouse-down monitor needed for native window drag handoff. */
+export function enableMacWindowDragMonitor(): boolean {
+  if (process.platform !== 'darwin') {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  return Boolean(addon?.enableWindowDragMonitor?.())
+}
+
+/** Hands off the current mouse-down drag on `win` (or its child overlay) to macOS WindowServer. */
+export function performMacWindowDrag(win: BaseWindow | null): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function'
+  ) {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.performWindowDrag) {
+    return false
+  }
+  return Boolean(addon.performWindowDrag(win.getNativeWindowHandle()))
 }
 
 export function registerMacMouseDragListener(

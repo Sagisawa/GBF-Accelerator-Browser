@@ -60,7 +60,13 @@ import {
   LOGIN_FALLBACK_CENTER_WIDTH,
 } from './gameViewport'
 import { IMMERSIVE_HANDLE_EDGE_MARGIN } from './immersiveHandleOverlay'
-import { MacViewClipper, registerMacMouseDragListener } from './macClipHelper'
+import {
+  enableMacWindowDragMonitor,
+  isMacPrimaryMouseButtonPressed,
+  MacViewClipper,
+  performMacWindowDrag,
+  registerMacMouseDragListener,
+} from './macClipHelper'
 import { WinSnapMaximizeController, type WinMaxButtonState } from './winSnapHelper'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createTarouSidePanelView } from './tarouSidePanelView'
@@ -250,8 +256,10 @@ export class WindowManager {
     startBounds: Rectangle
     canMove: boolean
     moved: boolean
+    nativeDrag: boolean
   } | null = null
   private unregisterMacWindowDragListener: (() => void) | null = null
+  private macNativeWindowDragWatchTimer: NodeJS.Timeout | null = null
   private isToolbarMenuOpen = false
   private shellHoverActive = false
   private inlineToolPanelHoverActive = false
@@ -1742,7 +1750,9 @@ export class WindowManager {
     this.lastEffectiveRightWidth = 0
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
-    if (!isMacOverlayMode) {
+    if (isMacOverlayMode) {
+      enableMacWindowDragMonitor()
+    } else {
       this.winSnapCtrl.attach(mainWindow, {
         onHoverActiveChanged: (state) => this.emitWinMaxButtonState(state),
         onClick: () => this.toggleMaximizeMainWindow(),
@@ -2396,10 +2406,16 @@ export class WindowManager {
       startBounds: { ...startBounds },
       canMove: !isMaximized && !isFullScreen,
       moved: false,
+      nativeDrag: false,
     }
     this.immersiveHoverEnterAt = null
 
     if (process.platform === 'darwin') {
+      if (this.activeMainWindowDrag.canMove && performMacWindowDrag(this.mainWindow)) {
+        this.activeMainWindowDrag.nativeDrag = true
+        this.activeMainWindowDrag.moved = true
+        this.startMacNativeWindowDragWatch()
+      }
       this.unregisterMacWindowDragListener = registerMacMouseDragListener((isMouseUp) => {
         if (!this.activeMainWindowDrag) {
           this.stopMacWindowDragTracking()
@@ -2407,7 +2423,7 @@ export class WindowManager {
         }
         if (isMouseUp) {
           this.endMainWindowDrag()
-        } else {
+        } else if (!this.activeMainWindowDrag.nativeDrag) {
           this.updateMainWindowDrag()
         }
       })
@@ -2416,7 +2432,7 @@ export class WindowManager {
 
   updateMainWindowDrag(): void {
     const drag = this.activeMainWindowDrag
-    if (!drag) return
+    if (!drag || drag.nativeDrag) return
     const win = this.mainWindow
     if (!win || win.isDestroyed() || typeof screen.getCursorScreenPoint !== 'function') {
       this.endMainWindowDrag()
@@ -2453,7 +2469,29 @@ export class WindowManager {
     this.immersiveHoverEnterAt = null
   }
 
+  private startMacNativeWindowDragWatch(): void {
+    if (this.macNativeWindowDragWatchTimer) return
+    this.macNativeWindowDragWatchTimer = setInterval(() => {
+      if (!this.activeMainWindowDrag?.nativeDrag) {
+        this.stopMacNativeWindowDragWatch()
+        return
+      }
+      if (!isMacPrimaryMouseButtonPressed()) {
+        this.endMainWindowDrag()
+      }
+    }, 40)
+    this.macNativeWindowDragWatchTimer.unref?.()
+  }
+
+  private stopMacNativeWindowDragWatch(): void {
+    if (this.macNativeWindowDragWatchTimer) {
+      clearInterval(this.macNativeWindowDragWatchTimer)
+      this.macNativeWindowDragWatchTimer = null
+    }
+  }
+
   private stopMacWindowDragTracking(): void {
+    this.stopMacNativeWindowDragWatch()
     this.unregisterMacWindowDragListener?.()
     this.unregisterMacWindowDragListener = null
   }
