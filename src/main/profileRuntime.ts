@@ -871,6 +871,7 @@ export class ProfileRuntime {
     if (this.disposed) return
     const anchorBounds = this.windowManager.getImmersiveHandleAnchorBounds()
     if (!anchorBounds) {
+      this.windowManager.syncWinNativeTopDragBand(0)
       this.immersiveHandleOverlay.hideImmediate()
       return
     }
@@ -883,11 +884,13 @@ export class ProfileRuntime {
         !mainWindow.isMaximized() &&
         !mainWindow.isFullScreen(),
     )
+    const desiredDragHeight = canDragWindow ? settings.immersiveDragAreaHeightPx : 0
+    const usesNativeTopDrag = this.windowManager.syncWinNativeTopDragBand(desiredDragHeight)
     const shortcut = getImmersiveModeShortcutLabel(process.platform, { compact: true })
     this.immersiveHandleOverlay.syncLayout({
       visible: true,
       showHandlePill,
-      dragAreaHeight: canDragWindow ? settings.immersiveDragAreaHeightPx : 0,
+      dragAreaHeight: usesNativeTopDrag ? 0 : desiredDragHeight,
       handleOpacity: settings.immersiveHandleOpacity,
       anchorBounds,
       theme: settings.theme,
@@ -899,6 +902,7 @@ export class ProfileRuntime {
 
   hideForBossKey(muteOnHide: boolean): void {
     // Capture docked popup & companion visibility BEFORE mainWindow.hide() triggers dock hide sync
+    this.windowManager.syncWinNativeTopDragBand(0)
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
     this.topToastOverlay?.hideImmediate()

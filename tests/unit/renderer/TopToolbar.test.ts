@@ -570,4 +570,68 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('applies native Windows Maximize hover/active classes from onWindowMaxButtonState and unsubscribes on unmount', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'win32',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+      isMaximized: false,
+    })
+
+    let stateListener: ((state: { hovered: boolean; active: boolean }) => void) | null = null
+    const unsubscribe = vi.fn()
+    const onWindowMaxButtonState = vi.fn((cb: (state: { hovered: boolean; active: boolean }) => void) => {
+      stateListener = cb
+      return unsubscribe
+    })
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { onWindowMaxButtonState },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      expect(onWindowMaxButtonState).toHaveBeenCalledTimes(1)
+      expect(stateListener).not.toBeNull()
+
+      const maxBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.windowMaximize')}"]`)
+      expect(maxBtn.classes()).toContain('text-label-secondary')
+
+      stateListener!({ hovered: true, active: false })
+      await wrapper.vm.$nextTick()
+      expect(maxBtn.classes()).toContain('text-label-primary')
+      expect(maxBtn.classes()).toContain('bg-black/[0.06]')
+
+      stateListener!({ hovered: true, active: true })
+      await wrapper.vm.$nextTick()
+      expect(maxBtn.classes()).toContain('bg-black/[0.11]')
+
+      stateListener!({ hovered: false, active: false })
+      await wrapper.vm.$nextTick()
+      expect(maxBtn.classes()).toContain('text-label-secondary')
+
+      wrapper.unmount()
+      expect(unsubscribe).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

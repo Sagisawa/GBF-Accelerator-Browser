@@ -46,6 +46,7 @@ export const IPC_CHANNELS = {
   WINDOW_MINIMIZE: 'window:minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',
   WINDOW_CLOSE: 'window:close',
+  WINDOW_MAX_BUTTON_STATE: 'window:max-button-state',
   WINDOW_DRAG_START: 'window:dragStart',
   WINDOW_DRAG_MOVE: 'window:dragMove',
   WINDOW_DRAG_END: 'window:dragEnd',

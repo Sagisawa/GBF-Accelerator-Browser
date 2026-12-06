@@ -104,6 +104,7 @@ export interface GbfShellApi {
   minimizeWindow(): void
   toggleMaximizeWindow(): void
   closeWindow(): void
+  onWindowMaxButtonState(cb: (state: { hovered: boolean; active: boolean }) => void): () => void
   startWindowDrag(): void
   moveWindowDrag(): void
   endWindowDrag(): void
@@ -319,6 +320,7 @@ const api: GbfShellApi = {
   minimizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MINIMIZE),
   toggleMaximizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
   closeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE),
+  onWindowMaxButtonState: (cb) => subscribe(IPC_CHANNELS.WINDOW_MAX_BUTTON_STATE, cb),
   startWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_START),
   moveWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_MOVE),
   endWindowDrag: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_DRAG_END),

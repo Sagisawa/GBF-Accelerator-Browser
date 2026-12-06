@@ -59,7 +59,9 @@ import {
   computeGameViewportLayout,
   LOGIN_FALLBACK_CENTER_WIDTH,
 } from './gameViewport'
+import { IMMERSIVE_HANDLE_EDGE_MARGIN } from './immersiveHandleOverlay'
 import { MacViewClipper, registerMacMouseDragListener } from './macClipHelper'
+import { WinSnapMaximizeController, type WinMaxButtonState } from './winSnapHelper'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createTarouSidePanelView } from './tarouSidePanelView'
 import {
@@ -68,7 +70,11 @@ import {
   TOOL_PANEL_MIN_WIDTH,
 } from './toolPanelWindow'
 import { GameViewController } from './window/gameViewController'
-import { WindowBoundsController, type BoundsControllerHost } from './window/windowBoundsController'
+import {
+  MIN_WINDOW_HEIGHT,
+  WindowBoundsController,
+  type BoundsControllerHost,
+} from './window/windowBoundsController'
 import { WindowOverlayCoordinator } from './window/windowOverlayCoordinator'
 
 const LEFT_SIDEBAR_WIDTH = 0
@@ -193,6 +199,7 @@ export class WindowManager {
   private readonly rendererDir: string
   private readonly partition: string
   private readonly macShellHoleClipper = new MacViewClipper('main-shell', { isHole: true })
+  private readonly winSnapCtrl = new WinSnapMaximizeController()
   private readonly overlayCoord = new WindowOverlayCoordinator()
   private readonly boundsCtrl: WindowBoundsController
   private readonly gameViewCtrl: GameViewController
@@ -827,6 +834,34 @@ export class WindowManager {
     return this.getImmersiveTopZoneBounds(this.mainWindow.getContentBounds())
   }
 
+  syncWinNativeTopDragBand(dragAreaHeightPx: number): boolean {
+    if (!this.winSnapCtrl.supportsTopDragBand()) return false
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false
+
+    const [contentWidth] = this.mainWindow.getContentSize()
+    const isMaximized =
+      typeof this.mainWindow.isMaximized === 'function' ? this.mainWindow.isMaximized() : false
+    const active =
+      this.immersiveMode &&
+      !this.immersiveToolbarRevealed &&
+      !this.onboardingActive &&
+      !this.isFullScreen &&
+      !isMaximized &&
+      dragAreaHeightPx > 0
+    const zone = this.getImmersiveTopZoneBounds(this.mainWindow.getContentBounds())
+    const edgeMargin = zone.width >= 160 ? IMMERSIVE_HANDLE_EDGE_MARGIN : 0
+    const reservedRight = Math.max(0, contentWidth - zone.width)
+
+    this.winSnapCtrl.syncTopDragBand(this.mainWindow, {
+      contentWidth,
+      dragAreaHeight: active ? dragAreaHeightPx : 0,
+      leftMargin: active ? edgeMargin : 0,
+      rightMargin: active ? reservedRight + edgeMargin : 0,
+      enabled: active,
+    })
+    return true
+  }
+
   getTopToastAnchorBounds(): Rectangle | null {
     const clipBounds = this.getGameClipScreenBounds()
     if (clipBounds) {
@@ -1196,6 +1231,13 @@ export class WindowManager {
     }
   }
 
+  private emitWinMaxButtonState(state: WinMaxButtonState): void {
+    const shellWc = this.getShellWebContents()
+    if (shellWc) {
+      shellWc.send(IPC_CHANNELS.WINDOW_MAX_BUTTON_STATE, state)
+    }
+  }
+
   syncOverlaysAlwaysOnTop(): void {
     this.overlayCoord.syncAlwaysOnTop(this.mainWindow, this.alwaysOnTop)
     this.toolPanelDelegate?.syncAlwaysOnTop(this.alwaysOnTop)
@@ -1210,6 +1252,7 @@ export class WindowManager {
     if (this.onboardingActive === next) return
     this.onboardingActive = next
     if (next) {
+      this.boundsCtrl.clearInlineExpandSnapshot()
       const wasRevealed = this.immersiveToolbarRevealed
       this.immersiveToolbarRevealed = false
       this.endMainWindowDrag()
@@ -1279,6 +1322,7 @@ export class WindowManager {
     this.gameEntry = next
     this.toolPanelDelegate?.setGameEntry(next)
     if (changed) {
+      this.boundsCtrl.clearInlineExpandSnapshot()
       if (mobileChanged) {
         this.gameViewCtrl.resetStableViewportWidth()
         void this.gameViewCtrl.setMobileScrollbarHidden(isMobileGameEntry(next))
@@ -1314,6 +1358,7 @@ export class WindowManager {
   }
 
   setGameZoomFactor(rawZoom: number): LayoutState {
+    this.boundsCtrl.clearInlineExpandSnapshot()
     const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
     this.gameViewCtrl.setGameZoomFactorValue(rawZoom)
     this.savePersistedLayout()
@@ -1564,6 +1609,7 @@ export class WindowManager {
     this.draggingPreviewRightWidth = null
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
     this.macShellHoleClipper.reset(this.mainWindow)
+    this.winSnapCtrl.detach(this.mainWindow)
     this.shellView = null
     this.shellHoverActive = false
     this.inlineToolPanelHoverActive = false
@@ -1639,7 +1685,7 @@ export class WindowManager {
       ? clampWindowBoundsToWorkArea(
           savedBounds,
           screen.getDisplayMatching(savedBounds).workArea,
-          { width: minStartupWidth, height: 640 },
+          { width: minStartupWidth, height: MIN_WINDOW_HEIGHT },
         )
       : null
 
@@ -1662,7 +1708,7 @@ export class WindowManager {
             useContentSize: true,
           }),
       minWidth: minStartupWidth,
-      minHeight: 640,
+      minHeight: MIN_WINDOW_HEIGHT,
       ...(iconPath ? { icon: iconPath } : {}),
       backgroundColor: getWindowBgForTheme(this.theme),
       title: this.buildWindowTitle(),
@@ -1694,6 +1740,12 @@ export class WindowManager {
     this.lastEffectiveRightWidth = 0
     this.boundsCtrl.resetForNewWindow()
     this.gameViewCtrl.resetForNewWindow()
+    if (!isMacOverlayMode) {
+      this.winSnapCtrl.attach(mainWindow, {
+        onHoverActiveChanged: (state) => this.emitWinMaxButtonState(state),
+        onClick: () => this.toggleMaximizeMainWindow(),
+      })
+    }
 
     if (savedBounds?.isMaximized) {
       mainWindow.maximize()
@@ -1725,6 +1777,7 @@ export class WindowManager {
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('enter-full-screen', () => {
+      this.boundsCtrl.clearInlineExpandSnapshot()
       this.isFullScreen = true
       this.syncMacTrafficLightVisibility()
       this.updateViewBounds()
@@ -1772,6 +1825,7 @@ export class WindowManager {
     })
     mainWindow.on('close', () => {
       this.isClosing = true
+      this.winSnapCtrl.detach(mainWindow)
       this.clearPendingLifecycleTasks()
       this.boundsCtrl.captureCurrentWindowBounds(mainWindow, this.boundsHost, true)
     })
@@ -2059,6 +2113,7 @@ export class WindowManager {
   setToolPanelAttachmentMode(mode: ToolPanelAttachmentMode): void {
     const next: ToolPanelAttachmentMode = mode === 'inline' ? 'inline' : 'detached'
     if (this.toolPanelAttachment === next) return
+    this.boundsCtrl.clearInlineExpandSnapshot()
     this.toolPanelAttachment = next
 
     if (next === 'inline') {
@@ -2123,8 +2178,7 @@ export class WindowManager {
     if (!this.rightCollapsed) {
       this.rightCollapsed = true
       if (this.toolPanelAttachment === 'inline') {
-        const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
-        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+        this.boundsCtrl.syncWindowForInlinePanelToggle(this.boundsHost, 'collapse')
         this.updateViewBounds()
       }
       this.savePersistedLayout()
@@ -2144,6 +2198,7 @@ export class WindowManager {
 
   openSidePanel(): void {
     let changed = false
+    const wasCollapsed = this.rightCollapsed
     if (this.activeTab !== 'tarou') {
       this.activeTab = 'tarou'
       changed = true
@@ -2157,7 +2212,11 @@ export class WindowManager {
       changed = true
     }
     if (this.toolPanelAttachment === 'inline') {
-      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      if (wasCollapsed) {
+        this.boundsCtrl.syncWindowForInlinePanelToggle(this.boundsHost, 'expand')
+      } else {
+        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+      }
       this.syncInlineToolPanelView()
       this.syncInlineTarouSidePanel()
       this.updateViewBounds()
@@ -2240,7 +2299,10 @@ export class WindowManager {
     if (this.toolPanelAttachment === 'inline') {
       const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
       this.savePersistedLayout()
-      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+      this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+        allowShrink,
+        preserveInlineExpandSnapshot: true,
+      })
       this.syncCenterSlotVisibility()
       this.updateViewBounds()
       this.emitLayoutState()
@@ -2465,6 +2527,7 @@ export class WindowManager {
   }
 
   toggleMobageBar(): LayoutState {
+    this.boundsCtrl.clearInlineExpandSnapshot()
     const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
     this.mobageBarVisible = !this.mobageBarVisible
     this.savePersistedLayout()
@@ -2474,6 +2537,7 @@ export class WindowManager {
   }
 
   toggleGbfSubmenu(): LayoutState {
+    this.boundsCtrl.clearInlineExpandSnapshot()
     const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
     this.gbfSubmenuVisible = !this.gbfSubmenuVisible
     this.savePersistedLayout()
@@ -2491,7 +2555,7 @@ export class WindowManager {
     }
     if (this.toolPanelAttachment === 'inline') {
       if (wasCollapsed) {
-        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+        this.boundsCtrl.syncWindowForInlinePanelToggle(this.boundsHost, 'expand')
       }
       this.syncInlineToolPanelView()
       this.syncInlineTarouSidePanel()
@@ -2516,7 +2580,7 @@ export class WindowManager {
     }
     if (this.toolPanelAttachment === 'inline') {
       if (wasCollapsed) {
-        this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
+        this.boundsCtrl.syncWindowForInlinePanelToggle(this.boundsHost, 'expand')
       }
       this.syncInlineToolPanelView()
       this.syncInlineTarouSidePanel()
@@ -2535,9 +2599,11 @@ export class WindowManager {
       this.endMainWindowDrag()
     }
     if (this.toolPanelAttachment === 'inline') {
-      const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
       this.savePersistedLayout()
-      this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
+      this.boundsCtrl.syncWindowForInlinePanelToggle(
+        this.boundsHost,
+        this.rightCollapsed ? 'collapse' : 'expand',
+      )
       if (!this.rightCollapsed) {
         this.syncInlineToolPanelView()
         this.syncInlineTarouSidePanel()
@@ -2635,6 +2701,7 @@ export class WindowManager {
     alwaysOnTop?: boolean
     immersiveMode?: boolean
   }): Promise<LayoutState> {
+    this.boundsCtrl.clearInlineExpandSnapshot()
     if (typeof prefs.rightWidth === 'number' && Number.isFinite(prefs.rightWidth)) {
       this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, prefs.rightWidth)))
     }
@@ -2868,6 +2935,21 @@ export class WindowManager {
         this.inlineTarouSidePanelView.setVisible(false)
         this.lastInlineSidePanelBounds = null
       }
+    }
+
+    this.winSnapCtrl.syncRect(this.mainWindow, {
+      contentWidth,
+      topBarHeight,
+      isFullScreen: this.isFullScreen,
+    })
+    if (topBarHeight > 0 || this.isFullScreen || this.onboardingActive) {
+      this.winSnapCtrl.syncTopDragBand(this.mainWindow, {
+        contentWidth,
+        dragAreaHeight: 0,
+        leftMargin: 0,
+        rightMargin: 0,
+        enabled: false,
+      })
     }
 
     this.syncCenterSlotVisibility()

@@ -146,11 +146,13 @@ const {
     backgroundColor = ''
     readonly ctorOpts: Record<string, unknown>
     setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }> = []
+    setMinimumSizeCalls: Array<{ width: number; height: number }> = []
     setTitleBarOverlayCalls: unknown[] = []
     minimizeCalls = 0
     maximizeCalls = 0
     unmaximizeCalls = 0
     closeCalls = 0
+    contentExtraW = 0
     contentExtraH = 0
     maximized = false
     windowMessageHooks = new Map<number, () => void>()
@@ -231,7 +233,9 @@ const {
       this.backgroundColor = color
     }
     setTitle(): void {}
-    setMinimumSize(): void {}
+    setMinimumSize(width: number, height: number): void {
+      this.setMinimumSizeCalls.push({ width, height })
+    }
     setTitleBarOverlay(opts: unknown): void {
       this.setTitleBarOverlayCalls.push(opts)
     }
@@ -270,13 +274,21 @@ const {
       return { ...this.bounds }
     }
     getContentBounds() {
-      return { ...this.bounds }
+      if (this.contentExtraW === 0 && this.contentExtraH === 0) {
+        return { ...this.bounds }
+      }
+      return {
+        x: this.bounds.x + Math.floor(this.contentExtraW / 2),
+        y: this.bounds.y,
+        width: this.bounds.width - this.contentExtraW,
+        height: this.bounds.height - this.contentExtraH,
+      }
     }
     getSize(): [number, number] {
       return [this.bounds.width, this.bounds.height]
     }
     getContentSize(): [number, number] {
-      return [this.bounds.width, this.bounds.height - this.contentExtraH]
+      return [this.bounds.width - this.contentExtraW, this.bounds.height - this.contentExtraH]
     }
     setBounds(next: { x: number; y: number; width: number; height: number }): void {
       this.setBoundsCalls.push({ ...next })
@@ -3511,5 +3523,297 @@ describe('WindowManager GREE touch emulation sync wiring', () => {
     expect(calls.at(-1)).toBeUndefined()
 
     wm.dispose()
+  })
+})
+
+describe('WindowManager Win11 Snap protection & inline panel auto-restore', () => {
+  const GAME_METRICS_480 = {
+    hasGameColumn: true,
+    hasMobageBar: false,
+    leftOffsetPx: 0,
+    gameWidthPx: 480,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.5,
+  }
+
+  interface SnapTestWindow {
+    bounds: { x: number; y: number; width: number; height: number }
+    contentExtraW: number
+    contentExtraH: number
+    maximized: boolean
+    setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+    setMinimumSizeCalls: Array<{ width: number; height: number }>
+    onSetBounds:
+      | ((next: { x: number; y: number; width: number; height: number }) => {
+          x: number
+          y: number
+          width: number
+          height: number
+        })
+      | null
+    getContentSize: () => [number, number]
+    emit: (event: string) => void
+  }
+
+  function setupInlineWindow(prefix: string) {
+    const dir = makeTempDir(prefix)
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const { mainWindow, gameView } = wm.createWindows()
+    const win = mainWindow as unknown as SnapTestWindow
+    const gv = gameView as unknown as { bounds: { width: number } }
+    wm.setToolPanelAttachmentMode('inline')
+    wm.updateGameMetrics(GAME_METRICS_480)
+    return { wm, win, gv }
+  }
+
+  it('caps OS minWidth at 320 + frameExtraW and uses minHeight=400 even with inline panel & zoom', () => {
+    const { wm, win } = setupInlineWindow('min-size-cap-')
+    try {
+      expect((win as unknown as { ctorOpts: Record<string, unknown> }).ctorOpts.minHeight).toBe(400)
+      win.contentExtraW = 14
+      win.bounds = { x: 100, y: 100, width: 894, height: 820 }
+      wm.setGameZoomFactor(1.5)
+      const lastMin = win.setMinimumSizeCalls.at(-1)
+      expect(lastMin).toEqual({ width: 320 + 14, height: 400 })
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('does not evict or widen a window snapped to a narrow 1/3 slot or 25%|50%|25% center slot on resize settle', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const { wm, win, gv } = setupInlineWindow('snap-protect-')
+    try {
+      const gameWidthBefore = gv.bounds.width
+
+      // 1. Snapped to right 1/3 column (x=1280, w=640, h=1080) while inline target is 880px
+      win.bounds = { x: 1280, y: 0, width: 640, height: 1080 }
+      win.setBoundsCalls.length = 0
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 1280, y: 0, width: 640, height: 1080 })
+      expect(gv.bounds.width).toBe(gameWidthBefore)
+
+      // 2. Snapped to Win11 25%|50%|25% center 50% column (x=480, w=960, h=1080) with collapsed panel
+      wm.toggleRightCollapse()
+      win.bounds = { x: 480, y: 0, width: 960, height: 1080 }
+      win.setBoundsCalls.length = 0
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 480, y: 0, width: 960, height: 1080 })
+      expect(gv.bounds.width).toBe(gameWidthBefore)
+
+      // 3. Unmaximized directly into narrow right 1/3 snapped slot (x=1280, w=640) while inline open
+      wm.toggleRightCollapse()
+      win.bounds = { x: 1280, y: 0, width: 640, height: 1080 }
+      win.setBoundsCalls.length = 0
+      win.emit('unmaximize')
+      vi.advanceTimersByTime(1500)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 1280, y: 0, width: 640, height: 1080 })
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('restores pre-expand floating position and size after inline panel expand & collapse', () => {
+    const { wm, win, gv } = setupInlineWindow('inline-restore-floating-')
+    try {
+      wm.toggleRightCollapse()
+      const gameWidthBefore = gv.bounds.width
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+
+      // Expand inline panel -> widens to 880 and shifts x left to 1040
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+      expect(gv.bounds.width).toBe(gameWidthBefore)
+
+      // Collapse inline panel -> restores exact pre-expand x and width
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1400, y: 80, width: 480, height: 820 })
+      expect(gv.bounds.width).toBe(gameWidthBefore)
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('restores snapped narrow slot and negative DWM left inset after inline expand & collapse', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const { wm, win } = setupInlineWindow('inline-restore-snapped-')
+    try {
+      // 1. Snapped narrow right 1/3 column (x=1280, w=640, h=1080)
+      wm.toggleRightCollapse()
+      win.bounds = { x: 1280, y: 0, width: 640, height: 1080 }
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 0, width: 880, height: 1080 })
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1280, y: 0, width: 640, height: 1080 })
+
+      // 2. DWM negative left frame inset (x=-7, w=654, contentWidth=640, frameExtraW=14)
+      win.contentExtraW = 14
+      win.bounds = { x: -7, y: 0, width: 654, height: 1039 }
+      wm.toggleRightCollapse()
+      expect(win.bounds.width).toBe(880 + 14)
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: -7, y: 0, width: 654, height: 1039 })
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+    }
+  })
+
+  it('invalidates inline restore snapshot when moved manually or when zoom/mobage/mode changes', () => {
+    const { wm, win } = setupInlineWindow('inline-restore-invalidate-')
+    try {
+      // 1. Manual move while expanded invalidates snapshot
+      wm.toggleRightCollapse()
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+
+      win.bounds = { x: 500, y: 120, width: 880, height: 820 }
+      win.emit('move')
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 500, y: 120, width: 480, height: 820 })
+
+      // 2. Zoom change while expanded invalidates snapshot
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+      wm.setGameZoomFactor(1)
+      wm.toggleRightCollapse()
+      expect(win.bounds.x).toBe(1040)
+
+      // 3. Mobage bar toggle while expanded invalidates snapshot
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+      wm.toggleMobageBar()
+      wm.toggleRightCollapse()
+      expect(win.bounds.x).toBe(1040)
+
+      // 4. Switching to detached invalidates snapshot
+      wm.toggleMobageBar()
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+      wm.setToolPanelAttachmentMode('detached')
+      wm.setToolPanelAttachmentMode('inline')
+      wm.toggleRightCollapse()
+      expect(win.bounds.x).toBe(1040)
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('restores pre-expand bounds via setActiveTab/openSidePanel and closeSidePanelForWindowPanel', () => {
+    const { wm, win } = setupInlineWindow('inline-restore-tab-apis-')
+    try {
+      wm.toggleRightCollapse()
+      win.bounds = { x: 1400, y: 80, width: 480, height: 820 }
+
+      wm.setActiveTab('settings')
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+
+      wm.closeSidePanelForWindowPanel()
+      expect(win.bounds).toEqual({ x: 1400, y: 80, width: 480, height: 820 })
+
+      wm.openSidePanel()
+      expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 820 })
+
+      wm.closeSidePanelForWindowPanel()
+      expect(win.bounds).toEqual({ x: 1400, y: 80, width: 480, height: 820 })
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('keeps contentHeight drift at 0 across repeated inline expand/collapse cycles under Win32 fractional DPI', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const { wm, win, gv } = setupInlineWindow('inline-restore-dpi-')
+    try {
+      wm.toggleRightCollapse()
+      win.contentExtraH = 1
+      win.bounds = { x: 1400, y: 80, width: 480, height: 821 }
+      win.onSetBounds = (req) => ({
+        x: req.x,
+        y: req.y,
+        width: req.width,
+        height: req.height + 1,
+      })
+
+      const initialGameWidth = gv.bounds.width
+      for (let i = 0; i < 4; i += 1) {
+        wm.toggleRightCollapse()
+        expect(win.bounds).toEqual({ x: 1040, y: 80, width: 880, height: 821 })
+        expect(win.getContentSize()[1]).toBe(820)
+        expect(gv.bounds.width).toBe(initialGameWidth)
+
+        wm.toggleRightCollapse()
+        expect(win.bounds).toEqual({ x: 1400, y: 80, width: 480, height: 821 })
+        expect(win.getContentSize()[1]).toBe(820)
+        expect(gv.bounds.width).toBe(initialGameWidth)
+      }
+    } finally {
+      win.onSetBounds = null
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+    }
+  })
+
+  it('preserves user-parked y coordinate extending past the bottom edge on inline collapse restore', () => {
+    const { wm, win } = setupInlineWindow('inline-restore-bottom-edge-')
+    try {
+      wm.toggleRightCollapse()
+      win.bounds = { x: 1400, y: 677, width: 480, height: 820 }
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1040, y: 677, width: 880, height: 820 })
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 1400, y: 677, width: 480, height: 820 })
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('clamps restored bounds safely back inside workArea when a secondary monitor disconnects', () => {
+    const { wm, win } = setupInlineWindow('inline-restore-monitor-disconnect-')
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    try {
+      wm.toggleRightCollapse()
+      win.bounds = { x: 3200, y: 2000, width: 480, height: 600 }
+      displayMock.mockReturnValue({
+        workArea: { x: 1920, y: 0, width: 1920, height: 2160 },
+      } as unknown as Electron.Display)
+
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 2960, y: 2000, width: 880, height: 600 })
+
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1280, height: 720 },
+      } as unknown as Electron.Display)
+      wm.toggleRightCollapse()
+      expect(win.bounds).toEqual({ x: 800, y: 120, width: 480, height: 600 })
+    } finally {
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      wm.dispose()
+    }
   })
 })

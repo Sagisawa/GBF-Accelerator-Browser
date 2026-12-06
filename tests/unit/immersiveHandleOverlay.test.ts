@@ -216,6 +216,7 @@ describe('ImmersiveHandleOverlay', () => {
       dragAreaHeight: 0,
       handleOpacity: 0.85,
     })
+    expect(overlay.isPointOverHandle(20, 0)).toBe(false)
     expect(overlay.isPointOverHandle(20, 4)).toBe(false)
     expect(overlay.isPointOverHandle(centerX, 4)).toBe(true)
     expect(overlay.isPointOverHandle(centerX, 13)).toBe(true)

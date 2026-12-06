@@ -358,9 +358,11 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
       ? [workArea.x, workArea.x + workArea.width / 2, workRight]
       : [
           workArea.x,
+          workArea.x + workArea.width / 4,
           workArea.x + workArea.width / 3,
           workArea.x + workArea.width / 2,
           workArea.x + (workArea.width * 2) / 3,
+          workArea.x + (workArea.width * 3) / 4,
           workRight,
         ]
   const leftEdgeIdx = snapEdgesX.findIndex((edge) => Math.abs(visible.x - edge) <= 16)

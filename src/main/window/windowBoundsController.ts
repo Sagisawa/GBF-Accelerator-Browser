@@ -24,7 +24,9 @@ const PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX = 2
 const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
 const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
-const MIN_WINDOW_HEIGHT = 640
+export const MIN_WINDOW_HEIGHT = 400
+const MAX_OS_MIN_WINDOW_CONTENT_WIDTH = 320
+const INLINE_RESTORE_DRIFT_TOLERANCE_PX = 4
 
 export interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
@@ -87,6 +89,11 @@ export class WindowBoundsController {
   private restoreTransition:
     | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
     | null = null
+  private inlineExpandRestoreSnapshot: {
+    preExpandBounds: Rectangle
+    expandedBounds: Rectangle
+    wasSnappedBeforeExpand: boolean
+  } | null = null
 
   constructor(options: {
     persistedWindowBounds?: PersistedWindowBounds
@@ -108,6 +115,10 @@ export class WindowBoundsController {
     this.persistedWindowBounds = bounds
   }
 
+  clearInlineExpandSnapshot(): void {
+    this.inlineExpandRestoreSnapshot = null
+  }
+
   resetForNewWindow(): void {
     this.lastAppliedMinimumSize = null
     this.resizeSyncBurst = 0
@@ -117,6 +128,7 @@ export class WindowBoundsController {
     this.lastUserGeometryAt = 0
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
+    this.inlineExpandRestoreSnapshot = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -145,6 +157,7 @@ export class WindowBoundsController {
         this.unmaximizeFitTimer = null
       }
       this.autoFitSuppressedUntil = 0
+      this.inlineExpandRestoreSnapshot = null
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
@@ -161,6 +174,7 @@ export class WindowBoundsController {
     ) {
       mainWindow.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
         this.isNativeSizeMoveActive = true
+        this.inlineExpandRestoreSnapshot = null
       })
       mainWindow.hookWindowMessage(WM_EXITSIZEMOVE, () => {
         this.isNativeSizeMoveActive = false
@@ -285,6 +299,7 @@ export class WindowBoundsController {
     this.isProgrammaticResize = false
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
+    this.inlineExpandRestoreSnapshot = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -514,8 +529,10 @@ export class WindowBoundsController {
         if (!this.tryConsumeResizeSyncBudget(mainWindow)) {
           return
         }
+        const snapped = this.isWindowSnapped(mainWindow)
         this.syncWindowToLayout(host, {
-          allowShrink: !this.isWindowSnapped(mainWindow),
+          allowShrink: !snapped,
+          allowGrow: !snapped,
           fromResizeSettle: true,
         })
       }
@@ -579,13 +596,41 @@ export class WindowBoundsController {
         )
         return
       }
+      if (this.isWindowSnapped(mainWindow)) {
+        return
+      }
       this.syncWindowToLayout(host, { allowShrink: false })
     }, delayMs)
+  }
+
+  private static boundsDiffer(a: Rectangle, b: Rectangle, tolerancePx: number): boolean {
+    return (
+      Math.abs(a.x - b.x) > tolerancePx ||
+      Math.abs(a.y - b.y) > tolerancePx ||
+      Math.abs(a.width - b.width) > tolerancePx ||
+      Math.abs(a.height - b.height) > tolerancePx
+    )
   }
 
   private trackUserGeometryChange(mainWindow: BaseWindow): void {
     if (this.isProgrammaticResize || this.isMatchingProgrammaticResizeEcho(mainWindow)) return
     this.lastUserGeometryAt = Date.now()
+    if (
+      this.inlineExpandRestoreSnapshot &&
+      !mainWindow.isDestroyed() &&
+      !mainWindow.isMinimized()
+    ) {
+      const current = mainWindow.getBounds()
+      if (
+        WindowBoundsController.boundsDiffer(
+          current,
+          this.inlineExpandRestoreSnapshot.expandedBounds,
+          INLINE_RESTORE_DRIFT_TOLERANCE_PX,
+        )
+      ) {
+        this.inlineExpandRestoreSnapshot = null
+      }
+    }
   }
 
   private logIgnoredResize(mainWindow: BaseWindow): void {
@@ -681,9 +726,168 @@ export class WindowBoundsController {
     return { plan, contentW, contentH, frameExtraW, currentBounds, workArea }
   }
 
+  private clampRestoreBoundsWithFrameInsets(
+    target: Rectangle,
+    workArea: Rectangle,
+    frameExtraW: number,
+  ): { x: number; y: number; width: number } {
+    const insetX = Math.ceil(Math.max(0, frameExtraW) / 2)
+    const maxOuterWidth = workArea.width + frameExtraW
+    const minOuterWidth = Math.min(maxOuterWidth, 200)
+    const width = Math.min(maxOuterWidth, Math.max(minOuterWidth, Math.round(target.width)))
+
+    const rawX = Math.round(target.x)
+    const minVisibleX = Math.min(80, width)
+    const horizontallyReachable =
+      rawX + width >= workArea.x + minVisibleX && rawX <= workArea.x + workArea.width - minVisibleX
+    const minX = workArea.x - insetX
+    const maxX = workArea.x + Math.max(-insetX, workArea.width - width + insetX)
+    const x = horizontallyReachable ? rawX : Math.min(maxX, Math.max(minX, rawX))
+
+    const rawY = Math.round(target.y)
+    const minVisibleTop = Math.min(40, Math.max(1, workArea.height))
+    const verticallyReachable =
+      rawY >= workArea.y - 8 && rawY <= workArea.y + workArea.height - minVisibleTop
+    const clampedHeight = Math.min(workArea.height, Math.max(1, Math.round(target.height)))
+    const maxY = workArea.y + Math.max(0, workArea.height - clampedHeight)
+    const y = verticallyReachable ? rawY : Math.min(maxY, Math.max(workArea.y, rawY))
+    return { x, y, width }
+  }
+
+  private writeBoundsPreservingContentHeight(
+    mainWindow: BaseWindow,
+    host: BoundsControllerHost,
+    target: { x: number; y: number; width: number },
+    currentBounds: Rectangle,
+    currentContentHeight: number,
+  ): { requestedBounds: Rectangle; boundsAfter: Rectangle; contentSizeAfter: [number, number] } {
+    const baseHeight = process.platform === 'win32' ? currentContentHeight : currentBounds.height
+    const requestedBounds: Rectangle = {
+      x: target.x,
+      y: target.y,
+      width: target.width,
+      height: baseHeight,
+    }
+    const { boundsAfter, contentSizeAfter } = this.runProgrammaticBoundsWrite(
+      host,
+      () => {
+        mainWindow.setBounds(requestedBounds)
+        const [, afterCH] = mainWindow.getContentSize()
+        const heightDrift = afterCH - currentContentHeight
+        if (heightDrift > 0) {
+          const compensatedHeight = Math.max(MIN_WINDOW_HEIGHT, baseHeight - heightDrift)
+          if (compensatedHeight < baseHeight) {
+            mainWindow.setBounds({
+              ...requestedBounds,
+              height: compensatedHeight,
+            })
+          }
+        }
+      },
+      true,
+    )
+    return { requestedBounds, boundsAfter, contentSizeAfter }
+  }
+
+  syncWindowForInlinePanelToggle(
+    host: BoundsControllerHost,
+    action: 'expand' | 'collapse',
+  ): void {
+    const mainWindow = host.getMainWindow()
+    if (action === 'expand') {
+      this.inlineExpandRestoreSnapshot = null
+      if (
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        mainWindow.isMaximized() ||
+        mainWindow.isFullScreen() ||
+        mainWindow.isMinimized()
+      ) {
+        this.syncWindowToLayout(host, { allowShrink: false })
+        return
+      }
+      const preExpandBounds = mainWindow.getBounds()
+      const wasSnappedBeforeExpand = this.isWindowSnapped(mainWindow)
+      this.syncWindowToLayout(host, { allowShrink: false })
+      if (mainWindow.isDestroyed()) return
+      const afterBounds = mainWindow.getBounds()
+      if (WindowBoundsController.boundsDiffer(afterBounds, preExpandBounds, 1)) {
+        this.inlineExpandRestoreSnapshot = {
+          preExpandBounds: { ...preExpandBounds },
+          expandedBounds: { ...afterBounds },
+          wasSnappedBeforeExpand,
+        }
+      }
+      return
+    }
+
+    const snapshot = this.inlineExpandRestoreSnapshot
+    this.inlineExpandRestoreSnapshot = null
+    if (
+      snapshot &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      !mainWindow.isMaximized() &&
+      !mainWindow.isFullScreen() &&
+      !mainWindow.isMinimized()
+    ) {
+      const currentBounds = mainWindow.getBounds()
+      if (
+        !WindowBoundsController.boundsDiffer(
+          currentBounds,
+          snapshot.expandedBounds,
+          INLINE_RESTORE_DRIFT_TOLERANCE_PX,
+        )
+      ) {
+        if (this.resizeSettleTimer) {
+          clearTimeout(this.resizeSettleTimer)
+          this.resizeSettleTimer = null
+        }
+        this.nonConvergentFit = null
+        const ctx = this.buildWindowFitPlan(mainWindow, host, true)
+        const frameExtraW =
+          ctx?.frameExtraW ?? Math.max(0, currentBounds.width - mainWindow.getContentSize()[0])
+        const currentContentH = ctx?.contentH ?? mainWindow.getContentSize()[1]
+        if (ctx) {
+          this.applyMinimumWindowSize(
+            mainWindow,
+            Math.min(ctx.plan.minContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH) + frameExtraW,
+          )
+        }
+        const targetWorkArea = screen.getDisplayMatching(snapshot.preExpandBounds).workArea
+        const restoredTarget = this.clampRestoreBoundsWithFrameInsets(
+          snapshot.preExpandBounds,
+          targetWorkArea,
+          frameExtraW,
+        )
+        const { boundsAfter } = this.writeBoundsPreservingContentHeight(
+          mainWindow,
+          host,
+          restoredTarget,
+          currentBounds,
+          currentContentH,
+        )
+        this.programmaticNonSnappedBounds = snapshot.wasSnappedBeforeExpand
+          ? null
+          : { ...boundsAfter }
+        host.updateViewBounds()
+        return
+      }
+    }
+
+    this.syncWindowToLayout(host, {
+      allowShrink: !this.isWindowSnapped(mainWindow),
+    })
+  }
+
   syncWindowToLayout(
     host: BoundsControllerHost,
-    options?: { allowShrink?: boolean; fromResizeSettle?: boolean },
+    options?: {
+      allowShrink?: boolean
+      allowGrow?: boolean
+      fromResizeSettle?: boolean
+      preserveInlineExpandSnapshot?: boolean
+    },
   ): void {
     const mainWindow = host.getMainWindow()
     if (!mainWindow || mainWindow.isDestroyed()) return
@@ -699,9 +903,16 @@ export class WindowBoundsController {
       const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
       if (ctx) {
         const { plan, frameExtraW, currentBounds, workArea } = ctx
-        this.applyMinimumWindowSize(mainWindow, plan.minContentWidth + frameExtraW)
+        this.applyMinimumWindowSize(
+          mainWindow,
+          Math.min(plan.minContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH) + frameExtraW,
+        )
 
-        if (plan.shouldResizeWidth) {
+        const allowGrow = options?.allowGrow ?? true
+        const shouldResizeWidth =
+          plan.shouldResizeWidth && (allowGrow || plan.targetContentWidth <= ctx.contentW)
+
+        if (shouldResizeWidth) {
           if (
             this.nonConvergentFit &&
             this.nonConvergentFit.targetContentWidth === plan.targetContentWidth &&
@@ -732,33 +943,23 @@ export class WindowBoundsController {
           const targetX = clampedX
             ? Math.max(workArea.x, workRight - targetOuterWidth)
             : currentBounds.x
-          const baseHeight = process.platform === 'win32' ? ctx.contentH : currentBounds.height
-          const requestedBounds: Rectangle = {
-            x: targetX,
-            y: currentBounds.y,
-            width: targetOuterWidth,
-            height: baseHeight,
-          }
           const wasSnappedBeforeFit = this.isWindowSnapped(mainWindow)
-          const { boundsAfter, contentSizeAfter } = this.runProgrammaticBoundsWrite(
-            host,
-            () => {
-              mainWindow.setBounds(requestedBounds)
-              const [, afterCH] = mainWindow.getContentSize()
-              const heightDrift = afterCH - ctx.contentH
-              if (heightDrift > 0) {
-                const compensatedHeight = Math.max(MIN_WINDOW_HEIGHT, baseHeight - heightDrift)
-                if (compensatedHeight < baseHeight) {
-                  mainWindow.setBounds({
-                    ...requestedBounds,
-                    height: compensatedHeight,
-                  })
-                }
-              }
-            },
-            true,
-          )
+          const { requestedBounds, boundsAfter, contentSizeAfter } =
+            this.writeBoundsPreservingContentHeight(
+              mainWindow,
+              host,
+              { x: targetX, y: currentBounds.y, width: targetOuterWidth },
+              currentBounds,
+              ctx.contentH,
+            )
           this.programmaticNonSnappedBounds = wasSnappedBeforeFit ? null : { ...boundsAfter }
+          if (this.inlineExpandRestoreSnapshot) {
+            if (options?.preserveInlineExpandSnapshot) {
+              this.inlineExpandRestoreSnapshot.expandedBounds = { ...boundsAfter }
+            } else {
+              this.inlineExpandRestoreSnapshot = null
+            }
+          }
           const distBefore = Math.abs(ctx.contentW - plan.targetContentWidth)
           const distAfter = Math.abs(contentSizeAfter[0] - plan.targetContentWidth)
           if (distAfter > WINDOW_FIT_WIDTH_TOLERANCE_PX && distAfter >= distBefore) {

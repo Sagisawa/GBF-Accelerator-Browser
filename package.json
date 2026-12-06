@@ -9,9 +9,10 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "pnpm build:mac-clip && electron-vite dev",
-    "build": "pnpm build:mac-clip && electron-vite build",
+    "dev": "pnpm build:mac-clip && pnpm build:win-snap && electron-vite dev",
+    "build": "pnpm build:mac-clip && pnpm build:win-snap && electron-vite build",
     "build:mac-clip": "node scripts/build-mac-clip.mjs",
+    "build:win-snap": "node scripts/build-win-snap.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

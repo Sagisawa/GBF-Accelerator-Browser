@@ -138,7 +138,7 @@ export class ImmersiveHandleOverlay {
     if (!this.visibleState?.visible) return false
     const width = this.host.getBounds()?.width ?? IMMERSIVE_HANDLE_MIN_WIDTH
     if (localX < 0 || localX > width || localY < 0) return false
-    if (localY <= this.visibleState.dragAreaHeight) {
+    if (this.visibleState.dragAreaHeight > 0 && localY <= this.visibleState.dragAreaHeight) {
       return true
     }
     if (!this.visibleState.showHandlePill) {

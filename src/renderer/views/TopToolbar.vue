@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -85,6 +85,23 @@ function toggleMaximizeWindow(): void {
 function closeWindow(): void {
   window.gbfShell.closeWindow()
 }
+
+const nativeMaxBtnHovered = ref(false)
+const nativeMaxBtnActive = ref(false)
+let unsubscribeMaxBtnState: (() => void) | null = null
+
+onMounted(() => {
+  unsubscribeMaxBtnState =
+    window.gbfShell?.onWindowMaxButtonState?.((state) => {
+      nativeMaxBtnHovered.value = Boolean(state?.hovered)
+      nativeMaxBtnActive.value = Boolean(state?.active)
+    }) ?? null
+})
+
+onBeforeUnmount(() => {
+  unsubscribeMaxBtnState?.()
+  unsubscribeMaxBtnState = null
+})
 
 function openProfileMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
@@ -172,6 +189,9 @@ const navBtnSizeClass = computed(() =>
 const navIconSizeClass = computed(() =>
   navDense.value ? 'w-3 h-3 min-[360px]:w-3.5 min-[360px]:h-3.5' : 'w-3.5 h-3.5',
 )
+
+const TOOLBAR_BTN_SURFACE_CLASS =
+  'hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none'
 </script>
 
 <template>
@@ -192,79 +212,79 @@ const navIconSizeClass = computed(() =>
     <nav class="flex items-center shrink-0" :class="navDense ? 'gap-0 min-[420px]:gap-px' : 'gap-0.5'">
       <button
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.back')"
         @click="goBack"
       >
-        <ArrowLeft :class="navIconSizeClass" />
+        <ArrowLeft :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.reload')"
         @click="reload"
       >
-        <RefreshCw :class="navIconSizeClass" />
+        <RefreshCw :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.home')"
         @click="goHome"
       >
-        <Home :class="navIconSizeClass" />
+        <Home :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.companion')"
         @click="openCompanionWindow"
         @contextmenu.prevent="openCompanionMenu"
       >
-        <Columns2 :class="navIconSizeClass" />
+        <Columns2 :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="tarouToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('tabs.openWindowPanel')"
         :aria-label="t('tabs.openWindowPanel')"
         @click="store.openTarouView('WindowPanel')"
       >
-        <TarouDogIcon :class="navIconSizeClass" :stroke-width="1.85" />
+        <TarouDogIcon :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="userscriptsToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="userscriptsToolbarTip"
         :aria-label="t('toolbar.userscriptsMenuLabel')"
         @click="openUserscriptsMenu"
       >
-        <FileCode2 :class="navIconSizeClass" />
+        <FileCode2 :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
 
       <button
         v-if="customExtensionsToolbarButtonVisible"
         type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
-        :class="navBtnSizeClass"
+        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
+        :class="[navBtnSizeClass, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="customExtensionsToolbarTip"
         :aria-label="t('toolbar.customExtensionsMenuLabel')"
         @click="openCustomExtensionsMenu"
       >
-        <Puzzle :class="navIconSizeClass" />
+        <Puzzle :class="navIconSizeClass" :stroke-width="1.75" />
       </button>
     </nav>
 
@@ -361,7 +381,7 @@ const navIconSizeClass = computed(() =>
         :title="t('toolbar.mutedTip')"
         @click="toggleMute"
       >
-        <VolumeX class="w-3.5 h-3.5" />
+        <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <!-- Shown on wide windows when Always-on-top is active so user never forgets -->
@@ -372,16 +392,17 @@ const navIconSizeClass = computed(() =>
         :title="t('toolbar.alwaysOnTopTip')"
         @click="toggleAlwaysOnTop"
       >
-        <Pin class="w-3.5 h-3.5" />
+        <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
-        class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer shrink-0"
+        class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+        :class="TOOLBAR_BTN_SURFACE_CLASS"
         :title="t('toolbar.moreToolsTip')"
         @click="openMoreMenu"
       >
-        <Ellipsis class="w-3.5 h-3.5" />
+        <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
         <span
           v-if="hasDesktopPageBarActive || store.layout.alwaysOnTop || store.downloads.length > 0"
           class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
@@ -398,16 +419,16 @@ const navIconSizeClass = computed(() =>
       <!-- Pin the Tool Panel toggle strictly visible whenever width >= 290px -->
       <button
         type="button"
-        class="titlebar-no-drag h-5 w-5 min-[360px]:h-6 min-[360px]:w-6 min-[420px]:h-7 min-[420px]:w-7 min-[500px]:w-auto min-[500px]:px-2 rounded-lg border flex items-center justify-center gap-1 active:scale-95 transition-[color,background-color,border-color,transform] duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
+        class="titlebar-no-drag h-5 w-5 min-[360px]:h-6 min-[360px]:w-6 min-[420px]:h-7 min-[420px]:w-7 min-[500px]:w-auto min-[500px]:px-2 rounded-lg border flex items-center justify-center gap-1 transition-all duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
         :class="
           !store.layout.rightCollapsed
             ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
-            : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-slate-500/10'
+            : `border-transparent text-label-secondary hover:text-label-primary ${TOOLBAR_BTN_SURFACE_CLASS}`
         "
         :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
         @click="toggleRightCollapse"
       >
-        <ExtensionIcon class="w-4 h-4 shrink-0" :stroke-width="1.85" />
+        <ExtensionIcon class="w-3.5 h-3.5 shrink-0" :stroke-width="1.75" />
         <span class="hidden min-[500px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
           t('toolbar.panelLabel')
         }}</span>
@@ -415,56 +436,69 @@ const navIconSizeClass = computed(() =>
     </div>
     </div>
 
+    <div
+      v-if="!isMac"
+      class="w-px h-3.5 shrink-0 bg-black/[0.10] dark:bg-white/[0.14] max-[320px]:hidden"
+      aria-hidden="true"
+    />
+
     <!-- Custom Windows / Linux caption buttons so immersive mode hides them together with TopToolbar -->
     <div
       v-if="!isMac"
-      class="titlebar-no-drag flex items-stretch h-full shrink-0"
+      class="titlebar-no-drag flex items-center h-full shrink-0"
       data-testid="window-controls"
     >
       <button
         type="button"
-        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:bg-black/[0.11] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none transition-all duration-150 cursor-pointer"
         :title="t('toolbar.windowMinimize')"
         :aria-label="t('toolbar.windowMinimize')"
         @click="minimizeWindow"
       >
-        <svg class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-          <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" stroke-width="1" />
+        <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
         </svg>
       </button>
 
       <button
         type="button"
-        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:bg-black/[0.11] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none transition-all duration-150 cursor-pointer"
+        :class="
+          nativeMaxBtnActive
+            ? 'text-label-primary bg-black/[0.11] dark:bg-white/[0.15]'
+            : nativeMaxBtnHovered
+              ? 'text-label-primary bg-black/[0.06] dark:bg-white/[0.10] shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.28)]'
+              : 'text-label-secondary'
+        "
         :title="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
         :aria-label="store.layout.isMaximized ? t('toolbar.windowRestore') : t('toolbar.windowMaximize')"
         @click="toggleMaximizeWindow"
       >
         <svg
           v-if="store.layout.isMaximized"
-          class="w-2.5 h-2.5"
-          viewBox="0 0 10 10"
+          class="w-3 h-3"
+          viewBox="0 0 12 12"
           fill="none"
           aria-hidden="true"
         >
-          <path d="M3 2.5V1.5H8.5V7H7.5" stroke="currentColor" stroke-width="1" />
-          <rect x="1.5" y="3" width="5.5" height="5.5" stroke="currentColor" stroke-width="1" />
+          <path d="M3.5 3V2.25A.75.75 0 0 1 4.25 1.5H9.75A.75.75 0 0 1 10.5 2.25V7.75A.75.75 0 0 1 9.75 8.5H9" stroke="currentColor" stroke-width="1.1" />
+          <rect x="1.5" y="3.5" width="7" height="7" rx="1.25" stroke="currentColor" stroke-width="1.1" />
         </svg>
-        <svg v-else class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" stroke-width="1" />
+        <svg v-else class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" />
         </svg>
       </button>
 
       <button
         type="button"
-        class="w-[42px] min-[420px]:w-[46px] h-full flex items-center justify-center text-label-secondary hover:bg-[#e81123] hover:text-white active:bg-[#c50f1f] active:text-white transition-colors cursor-pointer"
+        class="w-7 h-7 mx-px rounded-lg flex items-center justify-center text-label-secondary hover:bg-[#e81123] hover:text-white hover:shadow-[0_1px_3px_rgba(232,17,35,0.32)] active:bg-[#c50f1f] active:text-white active:shadow-none transition-all duration-150 cursor-pointer"
         :title="t('toolbar.windowClose')"
         :aria-label="t('toolbar.windowClose')"
         @click="closeWindow"
       >
-        <svg class="w-2.5 h-2.5" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-          <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" stroke="currentColor" stroke-width="1" />
-          <line x1="8.5" y1="1.5" x2="1.5" y2="8.5" stroke="currentColor" stroke-width="1" />
+        <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
+          <line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
         </svg>
       </button>
     </div>

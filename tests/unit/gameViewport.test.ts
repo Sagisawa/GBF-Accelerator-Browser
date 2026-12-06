@@ -593,6 +593,48 @@ describe('gameViewport', () => {
         platform: 'darwin',
       }),
     ).toBe(false)
+
+    // 12. Windows 11 25% | 50% | 25% center 50% column (touches neither left nor right edge)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 473, y: 0, width: 974, height: 1039 },
+        normalBounds: { x: 473, y: 0, width: 974, height: 1039 },
+        contentBounds: { x: 480, y: 0, width: 960, height: 1032 },
+        workArea,
+        platform: 'win32',
+      }),
+    ).toBe(true)
+
+    // 13. Windows 11 25% left and right columns
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: -7, y: 0, width: 494, height: 1039 },
+        normalBounds: { x: -7, y: 0, width: 494, height: 1039 },
+        contentBounds: { x: 0, y: 0, width: 480, height: 1032 },
+        workArea,
+        platform: 'win32',
+      }),
+    ).toBe(true)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1433, y: 0, width: 494, height: 1039 },
+        normalBounds: { x: 1433, y: 0, width: 494, height: 1039 },
+        contentBounds: { x: 1440, y: 0, width: 480, height: 1032 },
+        workArea,
+        platform: 'win32',
+      }),
+    ).toBe(true)
+
+    // 14. darwin still rejects 25%-bounded center 50% columns (strict halves/full only)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 360, y: 30, width: 720, height: 805 },
+        normalBounds: { x: 360, y: 30, width: 720, height: 805 },
+        contentBounds: { x: 360, y: 30, width: 720, height: 805 },
+        workArea: { x: 0, y: 30, width: 1440, height: 805 },
+        platform: 'darwin',
+      }),
+    ).toBe(false)
   })
 
   it('resets game metrics only for committed non-GBF navigations (e.g. Steam/DMM/Yahoo OAuth)', () => {
