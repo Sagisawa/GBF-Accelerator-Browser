@@ -249,7 +249,7 @@ defineExpose({ focusAndSelect })
       v-if="showQuickSitesTrigger"
       type="button"
       data-testid="toolbar-address-quick-sites"
-      class="px-1 h-4 -ml-1 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
+      class="px-1 h-4 -ml-1 rounded-full flex items-center justify-center gap-0.5 shrink-0 transition-colors cursor-pointer hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
       :class="errorReason ? 'text-sys-red' : 'text-label-tertiary hover:text-label-primary'"
       :title="tr('toolbar.addressBarQuickSitesTip')"
       :aria-label="tr('toolbar.addressBarQuickSitesTip')"
@@ -257,7 +257,7 @@ defineExpose({ focusAndSelect })
       @click="emitOpenQuickSites"
     >
       <Globe class="w-3 h-3" :stroke-width="1.75" />
-      <ChevronDown class="w-2.5 h-2.5 -ml-0.5 opacity-75" :stroke-width="2" />
+      <ChevronDown class="w-2.5 h-2.5 opacity-75" :stroke-width="2" />
     </button>
     <Search
       v-else-if="searchEngine !== 'none' && focused"
