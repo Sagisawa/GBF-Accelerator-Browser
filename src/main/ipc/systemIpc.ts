@@ -31,6 +31,15 @@ import type { IpcContext } from './context'
 import { isSystemSwipeBetweenPagesEnabled } from '../macTrackpadSwipeBack'
 
 export function registerSystemIpc(ctx: IpcContext): void {
+  /**
+   * App settings & global side effects are shell-only surfaces (main shell, inline tool panel
+   * view, detached tool panel window). Game / overlay preloads never expose these channels, so
+   * gating them is defense-in-depth only and must not be copied to overlay-owned channels.
+   */
+  const requireShellSender = (sender: Electron.WebContents): void => {
+    if (!ctx.isShellSender(sender)) throw new Error('Unauthorized IPC sender')
+  }
+
   ipcMain.handle(
     IPC_CHANNELS.APP_GET_META,
     (): AppMeta => ({
@@ -42,7 +51,10 @@ export function registerSystemIpc(ctx: IpcContext): void {
       platform: process.platform,
     }),
   )
-  ipcMain.handle(IPC_CHANNELS.APP_OPEN_REPO, async () => {
+  ipcMain.handle(IPC_CHANNELS.APP_OPEN_REPO, async (event) => {
+    if (!ctx.isShellSender(event.sender)) {
+      return { ok: false, error: 'Unauthorized IPC sender' }
+    }
     try {
       await shell.openExternal(APP_REPO_URL)
       return { ok: true }
@@ -54,24 +66,28 @@ export function registerSystemIpc(ctx: IpcContext): void {
     }
   })
   ipcMain.handle(IPC_CHANNELS.APP_GET_SETTINGS, () => ctx.appSettingsManager.getSettings())
-  ipcMain.handle(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (_event, completed = true) => {
+  ipcMain.handle(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (event, completed = true) => {
+    requireShellSender(event.sender)
     const next = ctx.appSettingsManager.completeOnboarding(completed)
     for (const runtime of ctx.coordinator.listRuntimes()) {
       runtime.windowManager.setOnboardingActive(!next.onboardingCompleted)
     }
     return next
   })
-  ipcMain.handle(IPC_CHANNELS.APP_SET_GAME_ENTRY, (_event, entry: GameEntryId) =>
-    ctx.appSettingsManager.setGameEntry(entry),
-  )
-  ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (_event, theme: AppTheme) => {
+  ipcMain.handle(IPC_CHANNELS.APP_SET_GAME_ENTRY, (event, entry: GameEntryId) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setGameEntry(entry)
+  })
+  ipcMain.handle(IPC_CHANNELS.APP_SET_THEME, (event, theme: AppTheme) => {
+    requireShellSender(event.sender)
     const next = ctx.appSettingsManager.setTheme(theme)
     for (const runtime of ctx.coordinator.listRuntimes()) {
       runtime.floatingBallManager.syncOverlay()
     }
     return next
   })
-  ipcMain.handle(IPC_CHANNELS.APP_SET_LANGUAGE, (_event, language: AppLanguage) => {
+  ipcMain.handle(IPC_CHANNELS.APP_SET_LANGUAGE, (event, language: AppLanguage) => {
+    requireShellSender(event.sender)
     const next = ctx.appSettingsManager.setLanguage(language)
     for (const runtime of ctx.coordinator.listRuntimes()) {
       runtime.floatingBallManager.syncOverlay()
@@ -80,109 +96,159 @@ export function registerSystemIpc(ctx: IpcContext): void {
   })
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND,
-    (_event, enabled: boolean) => ctx.appSettingsManager.setKeepRunningInBackground(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setKeepRunningInBackground(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setOverlayPersistentWhenUnfocused(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setOverlayPersistentWhenUnfocused(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED,
-    (_event, enabled: boolean) => ctx.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED,
-    (_event, enabled: boolean) => ctx.appSettingsManager.setTrackpadSwipeEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setTrackpadSwipeEnabled(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION,
-    (_event, direction: TrackpadSwipeBackDirection) =>
-      ctx.appSettingsManager.setTrackpadSwipeBackDirection(direction),
+    (event, direction: TrackpadSwipeBackDirection) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setTrackpadSwipeBackDirection(direction)
+    },
   )
   ipcMain.handle(IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS, () => ({
     systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(true),
   }))
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT,
-    (_event, mode: ToolPanelAttachmentMode) =>
-      ctx.appSettingsManager.setToolPanelAttachment(mode),
+    (event, mode: ToolPanelAttachmentMode) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setToolPanelAttachment(mode)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER,
-    (_event, mode: ImmersiveToolbarTriggerMode) =>
-      ctx.appSettingsManager.setImmersiveToolbarTrigger(mode),
+    (event, mode: ImmersiveToolbarTriggerMode) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setImmersiveToolbarTrigger(mode)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS,
-    (_event, delayMs: number) => ctx.appSettingsManager.setImmersiveHoverDelayMs(delayMs),
+    (event, delayMs: number) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setImmersiveHoverDelayMs(delayMs)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA,
-    (_event, area: ImmersiveHoverArea) => ctx.appSettingsManager.setImmersiveHoverArea(area),
+    (event, area: ImmersiveHoverArea) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setImmersiveHoverArea(area)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
-    (_event, heightPx: number) => ctx.appSettingsManager.setImmersiveDragAreaHeightPx(heightPx),
+    (event, heightPx: number) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setImmersiveDragAreaHeightPx(heightPx)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY,
-    (_event, opacity: number) => ctx.appSettingsManager.setImmersiveHandleOpacity(opacity),
+    (event, opacity: number) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setImmersiveHandleOpacity(opacity)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setExtensionInGameToastEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setExtensionInGameToastEnabled(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setExtensionDesktopNotificationEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setExtensionDesktopNotificationEnabled(Boolean(enabled))
+    },
   )
-  ipcMain.handle(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, (_event, enabled: boolean) =>
-    ctx.appSettingsManager.setAddressBarVisible(Boolean(enabled)),
-  )
+  ipcMain.handle(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, (event, enabled: boolean) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setAddressBarVisible(Boolean(enabled))
+  })
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE,
-    (_event, engine: AddressBarSearchEngine) =>
-      ctx.appSettingsManager.setAddressBarSearchEngine(engine),
+    (event, engine: AddressBarSearchEngine) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setAddressBarSearchEngine(engine)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES,
-    (_event, sites: QuickSiteItem[]) =>
-      ctx.appSettingsManager.setAddressBarQuickSites(sites),
+    (event, sites: QuickSiteItem[]) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setAddressBarQuickSites(sites)
+    },
   )
-  ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch: Partial<BossKeyConfig>) =>
-    ctx.appSettingsManager.updateBossKey(patch),
-  )
-  ipcMain.handle(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, (_event, enabled: boolean) =>
-    ctx.appSettingsManager.setAutoCheckUpdates(Boolean(enabled)),
-  )
-  ipcMain.handle(IPC_CHANNELS.APP_SET_DEBUG_MODE, (_event, enabled: boolean) =>
-    ctx.appSettingsManager.setDebugMode(Boolean(enabled)),
-  )
-  ipcMain.handle(IPC_CHANNELS.APP_SET_HOME_PAGE, (_event, homePage: HomePageConfig) =>
-    ctx.appSettingsManager.setHomePage(homePage),
-  )
+  ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (event, patch: Partial<BossKeyConfig>) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.updateBossKey(patch)
+  })
+  ipcMain.handle(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, (event, enabled: boolean) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setAutoCheckUpdates(Boolean(enabled))
+  })
+  ipcMain.handle(IPC_CHANNELS.APP_SET_DEBUG_MODE, (event, enabled: boolean) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setDebugMode(Boolean(enabled))
+  })
+  ipcMain.handle(IPC_CHANNELS.APP_SET_HOME_PAGE, (event, homePage: HomePageConfig) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setHomePage(homePage)
+  })
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_COMPANION_START_PAGE,
-    (_event, config: CompanionStartPageConfig) =>
-      ctx.appSettingsManager.setCompanionStartPage(config),
+    (event, config: CompanionStartPageConfig) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setCompanionStartPage(config)
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setTarouToolbarButtonEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setTarouToolbarButtonEnabled(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setUserscriptsToolbarButtonEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setUserscriptsToolbarButtonEnabled(Boolean(enabled))
+    },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED,
-    (_event, enabled: boolean) =>
-      ctx.appSettingsManager.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled)),
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled))
+    },
   )
 
   const fallbackUpdateState = () => ({

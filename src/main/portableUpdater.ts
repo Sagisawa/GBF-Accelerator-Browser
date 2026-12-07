@@ -64,6 +64,22 @@ export function isLocalLoopbackHttpUrl(parsed: URL): boolean {
   )
 }
 
+/**
+ * Parses an explicitly configured update feed (e.g. `GBF_UPDATE_FEED_URL`) into a URL that may be
+ * trusted as an extra download origin. Only http/https feeds qualify; anything else (file:, data:,
+ * app:, ...) never widens the trusted origin set.
+ */
+function parseTrustedExtraOrigin(raw: string | null | undefined): URL | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    const parsed = new URL(raw.trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
 export function isTrustedGithubDownloadUrl(
   rawUrl: string,
   extraAllowedOrigin?: string | null,
@@ -71,16 +87,13 @@ export function isTrustedGithubDownloadUrl(
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false
   try {
     const parsed = new URL(rawUrl.trim())
-    if (extraAllowedOrigin) {
-      try {
-        const extra = new URL(extraAllowedOrigin)
-        if (parsed.origin === extra.origin) return true
-      } catch {
-        // Ignore invalid extraAllowedOrigin
-      }
-    }
-    if (isLocalLoopbackHttpUrl(parsed)) {
-      return true
+    const extraOrigin = parseTrustedExtraOrigin(extraAllowedOrigin)
+    if (extraOrigin) {
+      if (parsed.origin === extraOrigin.origin) return true
+      // Loopback http assets are only trusted while a loopback feed is configured, so a local test
+      // server may still host the release JSON and the archive on different ports. Without an
+      // explicit feed (production GitHub users) loopback URLs are always rejected.
+      if (isLocalLoopbackHttpUrl(extraOrigin) && isLocalLoopbackHttpUrl(parsed)) return true
     }
     return (
       parsed.protocol === 'https:' &&

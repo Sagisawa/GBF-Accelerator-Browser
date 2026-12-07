@@ -654,8 +654,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
   })
 
+  // Companion windows are spawned from the shell surfaces only (main shell / inline panel /
+  // detached tool panel); `companionTitlebarPreload` uses its own channels instead.
   ipcMain.handle(IPC_CHANNELS.COMPANION_OPEN_URL, (event, input?: OpenCompanionInput) => {
-    const runtime = ctx.resolveRuntime(event.sender)
+    const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return
     const explicitUrl = typeof input?.url === 'string' && input.url.trim() ? input.url : undefined
     const targetUrl =
@@ -673,7 +675,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     })
   })
   ipcMain.handle(IPC_CHANNELS.COMPANION_CLOSE_ALL, (event) => {
-    ctx.resolveRuntime(event.sender)?.companionWindows.closeAll()
+    ctx.resolveShellRuntime(event.sender)?.companionWindows.closeAll()
   })
 
   ipcMain.handle(IPC_CHANNELS.DOCK_GET_STATE, (event) =>
