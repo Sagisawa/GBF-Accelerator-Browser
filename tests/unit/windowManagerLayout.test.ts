@@ -4237,15 +4237,22 @@ describe('External browsing companion window sizing and GBF restore', () => {
       c2GameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
       expect(c2.setBoundsCalls.length).toBe(c2Calls)
 
-      // Floating OS-snapped companion is skipped
+      // Floating OS-snapped companion is skipped (half-screen snap on 1440x900 applies on both Windows and macOS)
+      const displayMock = vi.mocked(screen.getDisplayMatching)
+      displayMock.mockImplementation(
+        () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) as unknown as Electron.Display,
+      )
       companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'none' })
       const c3 = createdCompanionWindows.at(-1)!
       const c3GameView = createdWebContentsViews.at(-1)!
-      c3.win.bounds = { x: 0, y: 0, width: 640, height: 1080 }
+      c3.win.bounds = { x: 0, y: 0, width: 720, height: 900 }
       const c3Calls = c3.setBoundsCalls.length
       c3GameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
       expect(c3.setBoundsCalls.length).toBe(c3Calls)
     } finally {
+      vi.mocked(screen.getDisplayMatching).mockImplementation(
+        () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) as unknown as Electron.Display,
+      )
       companionMgr.closeAll()
       dockManager.dispose()
     }
