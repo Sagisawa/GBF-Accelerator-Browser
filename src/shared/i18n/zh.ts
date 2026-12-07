@@ -202,7 +202,7 @@ export const zh = {
       quickSitesToggleLabel: '常用网址收藏（{count}）',
       quickSitesUsageHint: '打开方式：点击地址栏左侧 🌐▾、右键窄窗地球/双框伴随窗按钮、或「更多··· → 常用网址」；在伴随窗看外站时点地址栏右侧 ☆ 可一键收藏。',
       quickSitesEmptyHint: '当前列表为空，可点下方按钮一键填入常用攻略站或手动添加。',
-      quickSitesFillPresets: '填入常用攻略站（GBF Wiki / NGA / GameWith / Kamigame）',
+      quickSitesFillPresets: '填入常用攻略站（GBF Wiki / 灰机 Wiki / GameWith / Kamigame / NGA）',
       quickSitesAddTitlePlaceholder: '名称（选填，如 GBF Wiki）',
       quickSitesAddUrlPlaceholder: '网址（如 https://gbf.wiki/ 或 bbs.nga.cn）',
       quickSitesAddBtn: '添加',

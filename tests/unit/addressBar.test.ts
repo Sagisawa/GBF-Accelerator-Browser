@@ -244,6 +244,13 @@ describe('quick site helpers', () => {
     const merged = mergeQuickSitePresets(firstAdd.sites)
     expect(merged).toHaveLength(GBF_QUICK_SITE_PRESETS.length)
     expect(merged.filter((s) => s.url === 'https://gbf.wiki/')).toHaveLength(1)
+    expect(merged.map((s) => ({ title: s.title, url: s.url }))).toEqual([
+      { title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+      { title: 'Huiji Wiki', url: 'https://gbf.huijiwiki.com/' },
+      { title: 'GameWith GBF', url: 'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/' },
+      { title: 'Kamigame GBF', url: 'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/' },
+      { title: 'NGA GBF', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+    ])
 
     const removed = toggleQuickSiteInList(merged, { url: 'https://gbf.wiki' })
     expect(removed.added).toBe(false)

@@ -204,7 +204,7 @@ export const ja: TranslationSchema = {
       quickSitesToggleLabel: 'よく使うサイト ({count})',
       quickSitesUsageHint: '開き方：アドレスバー左の 🌐▾、狭いウィンドウの地球/コンパニオンボタンを右クリック、または「その他 ··· → よく使うサイト」。コンパニオン窓で外部サイト表示中に右側の ☆ を押すとワンクリック保存できます。',
       quickSitesEmptyHint: '保存済みサイトはありません。下のボタンから定番攻略サイトを追加するか、手動で登録してください。',
-      quickSitesFillPresets: '定番攻略サイトを追加（GBF Wiki / NGA / GameWith / Kamigame）',
+      quickSitesFillPresets: '定番攻略サイトを追加（GBF Wiki / 灰機 Wiki / GameWith / Kamigame / NGA）',
       quickSitesAddTitlePlaceholder: '表示名（任意・例: GBF Wiki）',
       quickSitesAddUrlPlaceholder: 'URL（例: https://gbf.wiki/ や gamewith.jp）',
       quickSitesAddBtn: '追加',

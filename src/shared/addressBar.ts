@@ -257,9 +257,10 @@ export const MAX_QUICK_SITE_ID_LEN = 64
 
 export const GBF_QUICK_SITE_PRESETS: ReadonlyArray<{ title: string; url: string }> = [
   { title: 'GBF Wiki', url: 'https://gbf.wiki/' },
-  { title: 'NGA 碧蓝幻想', url: 'https://bbs.nga.cn/thread.php?fid=560' },
+  { title: 'Huiji Wiki', url: 'https://gbf.huijiwiki.com/' },
   { title: 'GameWith GBF', url: 'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/' },
   { title: 'Kamigame GBF', url: 'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/' },
+  { title: 'NGA GBF', url: 'https://bbs.nga.cn/thread.php?fid=560' },
 ]
 
 function sanitizeQuickSiteTitleText(rawTitle: string | undefined): string {

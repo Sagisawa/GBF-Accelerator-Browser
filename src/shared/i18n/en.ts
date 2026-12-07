@@ -204,7 +204,7 @@ export const en: TranslationSchema = {
       quickSitesToggleLabel: 'Quick Sites ({count})',
       quickSitesUsageHint: 'How to open: click 🌐▾ on the left of the address bar, right-click the narrow globe / companion button, or open More ··· → Quick Sites. Click ☆ in a companion window to save the current external page.',
       quickSitesEmptyHint: 'No saved quick sites yet. Fill common guide sites below or add one manually.',
-      quickSitesFillPresets: 'Fill Common Guide Sites (GBF Wiki / NGA / GameWith / Kamigame)',
+      quickSitesFillPresets: 'Fill Common Guide Sites (GBF Wiki / Huiji Wiki / GameWith / Kamigame / NGA)',
       quickSitesAddTitlePlaceholder: 'Title (optional, e.g. GBF Wiki)',
       quickSitesAddUrlPlaceholder: 'URL (e.g. https://gbf.wiki/ or bbs.nga.cn)',
       quickSitesAddBtn: 'Add',
