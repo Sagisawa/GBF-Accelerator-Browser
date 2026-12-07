@@ -32,6 +32,11 @@ import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
+import {
+  cancelModifierGesture,
+  registerModifierGestureTarget,
+  setModifierGestureInputFocused,
+} from './macModifierGesture'
 import { TopToastOverlay } from './topToastOverlay'
 import { ImmersiveHandleOverlay } from './immersiveHandleOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
@@ -110,6 +115,7 @@ export class ProfileRuntime {
   private disposed = false
   private closeInitiatedByDispose = false
   private taskbarDownloadProgressActive = false
+  private disposeModifierGesture: (() => void) | null = null
 
   constructor(options: ProfileRuntimeOptions) {
     this.profile = { ...options.profile }
@@ -506,9 +512,12 @@ export class ProfileRuntime {
     this.windowManager.setOnDeferContextMenu((showMenu) =>
       this.gestureManager.deferContextMenuIfTracking(showMenu, this.profileId),
     )
-    this.windowManager.setOnGestureCancel(() =>
-      this.gestureManager.cancelActiveGesture(this.profileId),
-    )
+    this.windowManager.setOnGestureCancel(() => {
+      this.gestureManager.cancelActiveGesture(this.profileId)
+      // Keep the modifier router's in-flight runtime in sync as well (blur / hide /
+      // minimize / navigation all funnel through this callback).
+      cancelModifierGesture(this.profileId)
+    })
     this.windowManager.setOnOverlayBoundsChanged(() => {
       this.bookmarkManager.syncOverlay(this.profileId)
       this.floatingBallManager.syncOverlay(this.profileId)
@@ -527,9 +536,10 @@ export class ProfileRuntime {
     this.windowManager.setOnBookmarkAppCommand((baseKey) =>
       this.bookmarkManager.handleAppCommand(baseKey, this.profileId),
     )
-    this.windowManager.setOnGameInputFocusReset(() =>
-      this.bookmarkManager.setGameInputFocused(false, this.profileId),
-    )
+    this.windowManager.setOnGameInputFocusReset(() => {
+      this.bookmarkManager.setGameInputFocused(false, this.profileId)
+      setModifierGestureInputFocused(this.profileId, false)
+    })
     this.windowManager.setOnGameWebContentsCreated((wc) => {
       this.extensionBridge.attachToGameWebContents(wc)
     })
@@ -662,6 +672,20 @@ export class ProfileRuntime {
         this.sendToShell(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
       },
     })
+
+    // macOS modifier + trackpad glide target for the main game view. Only registered on
+    // macOS; the router attaches the native monitor only while the feature is enabled.
+    if (process.platform === 'darwin') {
+      this.disposeModifierGesture?.()
+      this.disposeModifierGesture = registerModifierGestureTarget({
+        runtimeId: this.profileId,
+        getWindow: () => this.windowManager.getMainWindow(),
+        getWebContents: () => this.windowManager.getAliveGameWebContents(),
+        getGameBounds: () => this.windowManager.getGameClipScreenBounds(),
+        isGameVisible: () => this.windowManager.shouldShowGameOverlay(),
+        getDiagnostics: () => this.diagnosticsSink ?? null,
+      })
+    }
 
     this.bookmarkManager.syncOverlay(this.profileId)
     this.floatingBallManager.syncOverlay(this.profileId)
@@ -1012,6 +1036,10 @@ export class ProfileRuntime {
     this.bookmarkManager.unregisterRuntime(this.profileId)
     this.floatingBallManager.unregisterRuntime(this.profileId)
     this.gestureManager.unregisterRuntime(this.profileId)
+    cancelModifierGesture(this.profileId)
+    const disposeModifierGesture = this.disposeModifierGesture
+    this.disposeModifierGesture = null
+    disposeModifierGesture?.()
     this.bookmarkOverlay.dispose()
     this.floatingBallOverlay.dispose()
     this.floatingBallManager.dispose()

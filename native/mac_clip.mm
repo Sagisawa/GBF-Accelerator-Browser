@@ -29,6 +29,7 @@ napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t* ar
                              napi_value* argv, napi_value* this_arg, void** data);
 napi_status napi_get_buffer_info(napi_env env, napi_value value, void** data, size_t* length);
 napi_status napi_get_value_double(napi_env env, napi_value value, double* result);
+napi_status napi_get_value_int32(napi_env env, napi_value value, int32_t* result);
 napi_status napi_get_value_bool(napi_env env, napi_value value, bool* result);
 napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char* buf,
                                        size_t bufsize, size_t* result);
@@ -669,11 +670,13 @@ static void stopMouseDragMonitorInternal() {
 }
 
 static void stopScrollSwipeMonitorInternal();
+static void stopModifierGlideMonitorInternal();
 
 static void onEnvCleanup(void* /*arg*/) {
   stopMouseMonitorInternal();
   stopMouseDragMonitorInternal();
   stopScrollSwipeMonitorInternal();
+  stopModifierGlideMonitorInternal();
   stopLeftMouseDownMonitorInternal();
 }
 
@@ -1452,6 +1455,274 @@ static napi_value RemoveSwipeOverlay(napi_env env, napi_callback_info info) {
   return retTrue;
 }
 
+// --- Modifier + trackpad glide monitor ------------------------------------------
+// Reports "target modifier held alone and the pointer is gliding" boundaries to JS:
+// down / move / up / cancel. Observation only — every path returns the event
+// unchanged, so typing, clicks, wheel scrolling and the macOS context menu behave
+// exactly as before. Whether a glide becomes a gesture is decided in
+// src/main/macModifierGesture.ts; the native layer only reports the boundaries.
+
+enum : int32_t {
+  kGlidePhaseDown = 1,
+  kGlidePhaseMove = 2,
+  kGlidePhaseUp = 3,
+  kGlidePhaseCancel = 4,
+};
+
+struct GBFModifierGlideEvent {
+  int32_t phase;
+  int64_t windowNumber;
+};
+
+static id gGlideMonitor = nil;
+static id gGlideResignObserver = nil;
+static id gGlideActivateObserver = nil;
+static napi_threadsafe_function gGlideTsfn = nullptr;
+// 1 = Option (⌥), 2 = Control (⌃). 0 means "no monitor".
+static int32_t gGlideModifierKey = 0;
+static bool gGlideActive = false;
+// Set when a sibling modifier is down or a glide was aborted while modifiers are still
+// held; the next glide may only arm again after every relevant modifier is released.
+// Without it, releasing Cmd a few ms before Option (Cmd+Option+I) — or a stray Caps
+// Lock/Fn flip after an aborted glide — would re-arm a fresh Option-only glide.
+static bool gGlideWaitForRelease = false;
+static double gGlideLastMoveTs = 0.0;
+
+static const NSEventModifierFlags kGlideRelevantModifiers =
+    NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption |
+    NSEventModifierFlagControl;
+
+static NSEventModifierFlags glideTargetFlag() {
+  return gGlideModifierKey == 2 ? NSEventModifierFlagControl : NSEventModifierFlagOption;
+}
+
+// The target modifier alone: any other modifier (Cmd/Shift, or the sibling of
+// Option/Control) disqualifies the hold, which is how "Ctrl+click" and "Option+Cmd"
+// style combos always win over a glide.
+static bool isOnlyTargetModifierHeld(NSEventModifierFlags flags) {
+  return (flags & kGlideRelevantModifiers) == glideTargetFlag();
+}
+
+static void glideCallJs(napi_env env, napi_value js_cb, void* /*context*/, void* data) {
+  GBFModifierGlideEvent* payload = static_cast<GBFModifierGlideEvent*>(data);
+  if (!payload) return;
+  if (!env || !js_cb) {
+    delete payload;
+    return;
+  }
+  const char* phaseName = "cancel";
+  switch (payload->phase) {
+    case kGlidePhaseDown:
+      phaseName = "down";
+      break;
+    case kGlidePhaseMove:
+      phaseName = "move";
+      break;
+    case kGlidePhaseUp:
+      phaseName = "up";
+      break;
+    default:
+      break;
+  }
+  napi_value obj, value, phaseVal, undef;
+  if (napi_create_object(env, &obj) != 0 || !obj) {
+    delete payload;
+    return;
+  }
+  if (napi_create_string_utf8(env, phaseName, NAPI_AUTO_LENGTH, &phaseVal) == 0) {
+    napi_set_named_property(env, obj, "phase", phaseVal);
+  }
+  if (payload->windowNumber > 0 &&
+      napi_create_double(env, static_cast<double>(payload->windowNumber), &value) == 0) {
+    napi_set_named_property(env, obj, "windowNumber", value);
+  }
+  napi_get_undefined(env, &undef);
+  napi_call_function(env, undef, js_cb, 1, &obj, nullptr);
+  delete payload;
+}
+
+static void emitModifierGlide(int32_t phase, NSWindow* win) {
+  if (!gGlideTsfn) return;
+  GBFModifierGlideEvent* payload = new GBFModifierGlideEvent();
+  payload->phase = phase;
+  payload->windowNumber = win ? static_cast<int64_t>([win windowNumber]) : 0;
+  if (napi_call_threadsafe_function(gGlideTsfn, payload, napi_tsfn_nonblocking) != 0) {
+    delete payload;
+  }
+}
+
+static NSWindow* glideEventWindow(NSEvent* event) {
+  NSWindow* win = [event window];
+  if (win) return win;
+  return NSApp ? [NSApp keyWindow] : nil;
+}
+
+static void abortModifierGlide() {
+  // Stay disarmed until the user lets go of every modifier: the key/click that aborted
+  // the glide usually leaves Option/Control still held.
+  if (([NSEvent modifierFlags] & kGlideRelevantModifiers) != 0) {
+    gGlideWaitForRelease = true;
+  }
+  if (!gGlideActive) return;
+  gGlideActive = false;
+  emitModifierGlide(kGlidePhaseCancel, NSApp ? [NSApp keyWindow] : nil);
+}
+
+static void stopModifierGlideMonitorInternal() {
+  if (gGlideMonitor) {
+    [NSEvent removeMonitor:gGlideMonitor];
+    gGlideMonitor = nil;
+  }
+  if (gGlideResignObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:gGlideResignObserver];
+    gGlideResignObserver = nil;
+  }
+  if (gGlideActivateObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:gGlideActivateObserver];
+    gGlideActivateObserver = nil;
+  }
+  if (gGlideTsfn) {
+    napi_release_threadsafe_function(gGlideTsfn, napi_tsfn_abort);
+    gGlideTsfn = nullptr;
+  }
+  gGlideActive = false;
+  gGlideWaitForRelease = false;
+  gGlideLastMoveTs = 0.0;
+  gGlideModifierKey = 0;
+}
+
+static napi_value StartModifierGlideMonitor(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value retFalse;
+  napi_get_boolean(env, false, &retFalse);
+  if (argc < 2) return retFalse;
+
+  int32_t modifierKey = 0;
+  if (napi_get_value_int32(env, args[0], &modifierKey) != 0) return retFalse;
+  if (modifierKey != 1 && modifierKey != 2) return retFalse;
+
+  stopModifierGlideMonitorInternal();
+  gGlideModifierKey = modifierKey;
+
+  napi_value resName;
+  napi_create_string_utf8(env, "gbf_mac_modifier_glide_monitor", NAPI_AUTO_LENGTH, &resName);
+  if (napi_create_threadsafe_function(env, args[1], nullptr, resName, 0, 1, nullptr, nullptr, nullptr,
+                                      glideCallJs, &gGlideTsfn) != 0 ||
+      !gGlideTsfn) {
+    gGlideTsfn = nullptr;
+    gGlideModifierKey = 0;
+    return retFalse;
+  }
+  napi_unref_threadsafe_function(env, gGlideTsfn);
+
+  NSEventMask mask = NSEventMaskFlagsChanged | NSEventMaskMouseMoved | NSEventMaskKeyDown |
+                     NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
+                     NSEventMaskOtherMouseDown | NSEventMaskScrollWheel;
+  gGlideMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                       handler:^NSEvent*(NSEvent* event) {
+    NSEventType type = [event type];
+
+    if (type == NSEventTypeFlagsChanged) {
+      NSEventModifierFlags flags =
+          [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+      bool onlyTarget = isOnlyTargetModifierHeld(flags);
+      bool anyMouseDown = [NSEvent pressedMouseButtons] != 0;
+      if (!gGlideActive) {
+        if ((flags & kGlideRelevantModifiers) == 0) {
+          // Everything released: a fresh hold may arm again.
+          gGlideWaitForRelease = false;
+        } else if (!onlyTarget) {
+          // Sibling/extra modifier down: the user is composing a shortcut, so the
+          // eventual "Option-only" moment after releasing Cmd must not arm.
+          gGlideWaitForRelease = true;
+        }
+        if (!gGlideWaitForRelease && onlyTarget && !anyMouseDown) {
+          gGlideActive = true;
+          gGlideLastMoveTs = [event timestamp];
+          emitModifierGlide(kGlidePhaseDown, glideEventWindow(event));
+        }
+        return event;
+      }
+      // Unrelated flag flips (Caps Lock, Fn) must not end an active glide.
+      if (onlyTarget && !anyMouseDown) return event;
+      bool targetStillHeld = (flags & glideTargetFlag()) != 0;
+      gGlideActive = false;
+      // Keep the monitor disarmed until every modifier is released, otherwise the
+      // remaining hold could immediately restart a glide after this cancel.
+      gGlideWaitForRelease = (flags & kGlideRelevantModifiers) != 0;
+      emitModifierGlide(targetStillHeld ? kGlidePhaseCancel : kGlidePhaseUp,
+                        glideEventWindow(event));
+      return event;
+    }
+
+    if (!gGlideActive) return event;
+
+    if (type == NSEventTypeMouseMoved) {
+      if ([NSEvent pressedMouseButtons] != 0) {
+        abortModifierGlide();
+        return event;
+      }
+      double now = [event timestamp];
+      // ~100Hz ceiling. Dropping intermediate samples is safe: JS reads the live
+      // cursor position on each move, so only trail smoothness is affected.
+      if (now - gGlideLastMoveTs < 0.010) return event;
+      gGlideLastMoveTs = now;
+      emitModifierGlide(kGlidePhaseMove, glideEventWindow(event));
+      return event;
+    }
+
+    // Any ordinary key, any mouse button (incl. Ctrl+click), or a wheel scroll
+    // aborts the glide but is never consumed.
+    if (type == NSEventTypeKeyDown || type == NSEventTypeLeftMouseDown ||
+        type == NSEventTypeRightMouseDown || type == NSEventTypeOtherMouseDown ||
+        type == NSEventTypeScrollWheel) {
+      abortModifierGlide();
+      return event;
+    }
+    return event;
+  }];
+  if (!gGlideMonitor) {
+    stopModifierGlideMonitorInternal();
+    return retFalse;
+  }
+
+  gGlideResignObserver = [[NSNotificationCenter defaultCenter]
+      addObserverForName:NSApplicationDidResignActiveNotification
+                  object:nil
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(NSNotification* note) {
+                (void)note;
+                abortModifierGlide();
+              }];
+  // Coming back to the app always starts from a clean slate, but not necessarily armed:
+  // if the user returns with Cmd+Option still down (Cmd+Option+Tab), the glide must stay
+  // disarmed until those keys are released. No modifiers held → armable again.
+  gGlideActivateObserver = [[NSNotificationCenter defaultCenter]
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:nil
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(NSNotification* note) {
+                (void)note;
+                gGlideActive = false;
+                gGlideWaitForRelease =
+                    ([NSEvent modifierFlags] & kGlideRelevantModifiers) != 0;
+              }];
+
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
+static napi_value StopModifierGlideMonitor(napi_env env, napi_callback_info /*info*/) {
+  stopModifierGlideMonitorInternal();
+  napi_value retTrue;
+  napi_get_boolean(env, true, &retTrue);
+  return retTrue;
+}
+
 static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /*info*/) {
   bool pressed = ([NSEvent pressedMouseButtons] & 1) != 0;
   napi_value ret;
@@ -1531,7 +1802,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
       fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnEnableWinDragMon, fnPerformWinDrag,
-      fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay;
+      fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay,
+      fnStartGlide, fnStopGlide;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -1550,6 +1822,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
   napi_create_function(env, "syncSwipeOverlayState", NAPI_AUTO_LENGTH, SyncSwipeOverlayState, nullptr, &fnSyncSwipeOverlay);
   napi_create_function(env, "removeSwipeOverlay", NAPI_AUTO_LENGTH, RemoveSwipeOverlay, nullptr, &fnRemoveSwipeOverlay);
+  napi_create_function(env, "startModifierGlideMonitor", NAPI_AUTO_LENGTH, StartModifierGlideMonitor, nullptr, &fnStartGlide);
+  napi_create_function(env, "stopModifierGlideMonitor", NAPI_AUTO_LENGTH, StopModifierGlideMonitor, nullptr, &fnStopGlide);
   napi_set_named_property(env, exports, "listSubviewPointers", fnList);
   napi_set_named_property(env, exports, "wrapAddedSubview", fnWrap);
   napi_set_named_property(env, exports, "updateClipContainer", fnUpdate);
@@ -1568,6 +1842,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);
   napi_set_named_property(env, exports, "syncSwipeOverlayState", fnSyncSwipeOverlay);
   napi_set_named_property(env, exports, "removeSwipeOverlay", fnRemoveSwipeOverlay);
+  napi_set_named_property(env, exports, "startModifierGlideMonitor", fnStartGlide);
+  napi_set_named_property(env, exports, "stopModifierGlideMonitor", fnStopGlide);
   napi_add_env_cleanup_hook(env, onEnvCleanup, nullptr);
   return exports;
 }

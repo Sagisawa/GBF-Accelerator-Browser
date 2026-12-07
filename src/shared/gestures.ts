@@ -9,6 +9,20 @@ import { translate } from './i18n'
 
 export type GestureDirection = 'U' | 'D' | 'L' | 'R'
 
+/**
+ * macOS-only gesture source: hold a single modifier and glide one finger on the
+ * trackpad. `off` keeps the mouse-only behaviour; the setting is inert on other
+ * platforms because the native NSEvent monitor is macOS-exclusive.
+ *
+ * The default is `alt` so the trackpad path works out of the box on macOS; since
+ * no other platform ever reads it, a cross-platform default is harmless.
+ */
+export type GestureModifierTrigger = 'off' | 'alt' | 'control'
+
+export const DEFAULT_GESTURE_MODIFIER_TRIGGER: GestureModifierTrigger = 'alt'
+
+const VALID_MODIFIER_TRIGGERS: ReadonlySet<string> = new Set(['off', 'alt', 'control'])
+
 export type GestureActionId =
   | 'none'
   | 'goBack'
@@ -40,6 +54,7 @@ export interface GestureConfig {
   showHint: boolean
   trailColor: string
   trailWidth: number
+  modifierTrigger: GestureModifierTrigger
   bindings: GestureBinding[]
 }
 
@@ -144,6 +159,7 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   showHint: true,
   trailColor: '#38bdf8',
   trailWidth: 3,
+  modifierTrigger: DEFAULT_GESTURE_MODIFIER_TRIGGER,
   bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
 }
 
@@ -174,6 +190,18 @@ export function formatGestureArrows(pattern: string, separator = ' '): string {
 export function sanitizeGestureActionId(raw: unknown): GestureActionId | null {
   if (typeof raw !== 'string') return null
   return GESTURE_ACTION_MAP.has(raw as GestureActionId) ? (raw as GestureActionId) : null
+}
+
+/**
+ * Legacy `gestures.json` files predate the trackpad modifier trigger. A missing or
+ * unrecognised value falls back to the default instead of being treated as corruption,
+ * so upgrading never quarantines a user's configuration.
+ */
+export function sanitizeGestureModifierTrigger(raw: unknown): GestureModifierTrigger {
+  if (typeof raw === 'string' && VALID_MODIFIER_TRIGGERS.has(raw)) {
+    return raw as GestureModifierTrigger
+  }
+  return DEFAULT_GESTURE_MODIFIER_TRIGGER
 }
 
 export function sanitizeCustomUrl(raw: unknown): string | undefined {
@@ -252,6 +280,7 @@ export function sanitizeGestureConfig(raw: unknown): GestureConfig {
     showHint: typeof obj.showHint === 'boolean' ? obj.showHint : DEFAULT_GESTURE_CONFIG.showHint,
     trailColor,
     trailWidth,
+    modifierTrigger: sanitizeGestureModifierTrigger(obj.modifierTrigger),
     bindings,
   }
 }

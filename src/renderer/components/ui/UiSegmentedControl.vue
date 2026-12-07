@@ -38,7 +38,8 @@ const activeIndex = computed(() => props.options.findIndex((opt) => opt.value ==
       type="button"
       :disabled="disabled"
       :title="opt.label"
-      class="relative z-10 min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap overflow-hidden text-ellipsis text-center disabled:opacity-50"
+      :data-label="opt.label"
+      class="ui-segmented-btn relative z-10 min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap overflow-hidden text-ellipsis text-center disabled:opacity-50"
       :class="[
         size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-[12px]',
         props.modelValue === opt.value

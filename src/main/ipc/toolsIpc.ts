@@ -16,6 +16,7 @@ import type {
 } from '@shared/floatingBall'
 import type { GestureConfig } from '@shared/gestures'
 import type { GesturePointerPhase } from '../gestureManager'
+import { setModifierGestureInputFocused } from '../macModifierGesture'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
 
@@ -277,10 +278,11 @@ export function registerToolsIpc(ctx: IpcContext): void {
     const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
     const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
     if (!isMainGame && !isCompanionGame) return
-    ctx.bookmarkManager.setGameInputFocused(
-      Boolean(focused),
-      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
-    )
+    const runtimeId = runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId
+    ctx.bookmarkManager.setGameInputFocused(Boolean(focused), runtimeId)
+    // macOS modifier glide shares this read-only signal so typing (raid ID, chat) can
+    // never start a gesture. No extra IPC channel and no shell sender assertion.
+    setModifierGestureInputFocused(runtimeId, Boolean(focused))
   })
 
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_STATE, (event) => {

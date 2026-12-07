@@ -317,6 +317,20 @@
     box-shadow: inset 0 1px 0 var(--glass-highlight), var(--pill-shadow);
   }
 
+  /* Reserve bold label width in segmented controls so font-medium -> font-bold
+     transitions never widen auto-cols-fr columns and reflow sibling text. */
+  .ui-segmented-btn::after {
+    content: attr(data-label) / "";
+    display: block;
+    height: 0;
+    line-height: 0;
+    font-weight: 700;
+    overflow: hidden;
+    visibility: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+
   /* Floating navigation bar. Thinner glass than .liquid-glass and a much tighter
      shadow: at 34px tall the modal shadow reads as grime rather than lift.
      A smaller blur radius keeps the edges of passing content legible as motion. */

@@ -47,6 +47,11 @@ interface MacClipNativeModule {
     isDark: boolean,
   ) => boolean
   removeSwipeOverlay?: (windowHandle: Buffer | null, fallbackWindowNumber?: number) => boolean
+  startModifierGlideMonitor?: (
+    modifierKey: number,
+    callback: (event: MacModifierGlideEvent) => void,
+  ) => boolean
+  stopModifierGlideMonitor?: () => boolean
   isPrimaryMouseButtonPressed?: () => boolean
   enableWindowDragMonitor?: () => boolean
   performWindowDrag?: (windowHandle: Buffer) => boolean
@@ -81,8 +86,21 @@ export interface MacScrollSwipeGesture {
   locationY?: number
 }
 
-let cachedAddon: MacClipNativeModule | null | undefined
+/** Which single modifier enables the macOS trackpad glide. */
+export type MacModifierGlideKey = 'alt' | 'control'
 
+export type MacModifierGlidePhase = 'down' | 'move' | 'up' | 'cancel'
+
+/**
+ * One boundary of a modifier-held pointer glide. `windowNumber` is the AppKit window
+ * the native monitor saw the event in; it is absent when AppKit could not resolve one.
+ */
+export interface MacModifierGlideEvent {
+  phase: MacModifierGlidePhase
+  windowNumber?: number
+}
+
+let cachedAddon: MacClipNativeModule | null | undefined
 function resolveMacClipAddonPath(): string | null {
   const candidates = [
     path.join(process.resourcesPath ?? '', 'native', 'mac_clip.node'),
@@ -426,6 +444,80 @@ export function registerMacScrollSwipeListener(
       scrollSwipeMonitorActive = false
       addon?.stopScrollSwipeMonitor?.()
       console.log('[mac-clip] scroll-swipe monitor stopped (no subscribers)')
+    }
+  }
+}
+
+/** Native modifier key codes understood by `startModifierGlideMonitor`. */
+const MODIFIER_GLIDE_KEY_CODES: Record<MacModifierGlideKey, number> = {
+  alt: 1,
+  control: 2,
+}
+
+const modifierGlideListeners = new Set<(event: MacModifierGlideEvent) => void>()
+let modifierGlideMonitorActive = false
+let activeModifierGlideKey: MacModifierGlideKey | null = null
+
+/** Whether the native modifier-glide monitor is currently registered (false off macOS). */
+export function isMacModifierGlideMonitorActive(): boolean {
+  return modifierGlideMonitorActive
+}
+
+/**
+ * Subscribes to native macOS "single modifier held + pointer glide" boundaries.
+ *
+ * The monitor is installed only while at least one subscriber exists, and it is
+ * observation-only: it never consumes the event, so typing, clicks, wheel scrolling
+ * and the context menu are untouched. Subscribing with a different modifier restarts
+ * the monitor (one native monitor can watch exactly one modifier).
+ */
+export function registerMacModifierGlideListener(
+  key: MacModifierGlideKey,
+  listener: (event: MacModifierGlideEvent) => void,
+): () => void {
+  if (process.platform !== 'darwin') {
+    return () => {}
+  }
+  modifierGlideListeners.add(listener)
+  const addon = loadMacClipAddon()
+
+  const needsRestart = modifierGlideMonitorActive && activeModifierGlideKey !== key
+  if (needsRestart && modifierGlideMonitorActive) {
+    modifierGlideMonitorActive = false
+    activeModifierGlideKey = null
+    addon?.stopModifierGlideMonitor?.()
+  }
+
+  if (!modifierGlideMonitorActive) {
+    if (!addon?.startModifierGlideMonitor) {
+      console.warn('[mac-clip] modifier-glide monitor unavailable (addon or export missing)')
+    } else {
+      modifierGlideMonitorActive = addon.startModifierGlideMonitor(
+        MODIFIER_GLIDE_KEY_CODES[key],
+        (event) => {
+          for (const cb of Array.from(modifierGlideListeners)) {
+            try {
+              cb(event)
+            } catch {
+              // Ignore listener failure
+            }
+          }
+        },
+      )
+      activeModifierGlideKey = modifierGlideMonitorActive ? key : null
+      console.log(
+        `[mac-clip] modifier-glide monitor (${key}) ${modifierGlideMonitorActive ? 'active' : 'failed to start'}`,
+      )
+    }
+  }
+
+  return () => {
+    modifierGlideListeners.delete(listener)
+    if (modifierGlideListeners.size === 0 && modifierGlideMonitorActive) {
+      modifierGlideMonitorActive = false
+      activeModifierGlideKey = null
+      addon?.stopModifierGlideMonitor?.()
+      console.log('[mac-clip] modifier-glide monitor stopped (no subscribers)')
     }
   }
 }

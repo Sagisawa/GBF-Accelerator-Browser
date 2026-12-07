@@ -1765,6 +1765,7 @@ export const useShellStore = defineStore('shell', () => {
       ...(patch.showHint !== undefined ? { showHint: Boolean(patch.showHint) } : {}),
       ...(patch.trailColor !== undefined ? { trailColor: String(patch.trailColor) } : {}),
       ...(patch.trailWidth !== undefined ? { trailWidth: Number(patch.trailWidth) } : {}),
+      ...(patch.modifierTrigger !== undefined ? { modifierTrigger: patch.modifierTrigger } : {}),
       ...(patch.bindings !== undefined
         ? {
             bindings: patch.bindings.map((b) =>

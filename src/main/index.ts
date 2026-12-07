@@ -39,6 +39,7 @@ import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
 import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
+import { bindModifierGestureDispatcher } from './macModifierGesture'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import { shouldQuitAfterWindowClose } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
@@ -89,6 +90,7 @@ let appSettingsManager: AppSettingsManager | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
+let disposeModifierGestureBinding: (() => void) | null = null
 let extensionNotificationOverlay: ExtensionNotificationOverlay | null = null
 let updateDialogWindow: UpdateDialogWindow | null = null
 let updaterManager: UpdaterManager | null = null
@@ -867,6 +869,9 @@ async function bootstrap(): Promise<void> {
     onCorruptStorage: reportCorruptStorage,
     diagnosticsSink: diagnostics.getSink(),
   })
+  // macOS trackpad modifier glide: the native monitor is attached only while gestures
+  // are enabled and a modifier trigger is selected (see macModifierGesture.ts).
+  disposeModifierGestureBinding = bindModifierGestureDispatcher(gestureManager)
 
   managedProxyManager = new ManagedProxyManager({
     userDataDir,
@@ -1159,6 +1164,10 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
 
     bookmarkManager?.dispose()
     bookmarkManager = null
+    // Detach the modifier router before the manager it points at goes away, so no
+    // config listener or native monitor can outlive the GestureManager instance.
+    disposeModifierGestureBinding?.()
+    disposeModifierGestureBinding = null
     gestureManager?.dispose()
     gestureManager = null
     extensionNotificationOverlay?.dispose()

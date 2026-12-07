@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Delete, MapPin, MousePointer2, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
 import {
   formatGestureArrows,
@@ -9,6 +9,7 @@ import {
   sanitizeCustomUrl,
   type GestureActionId,
   type GestureDirection,
+  type GestureModifierTrigger,
   type GesturePoint,
 } from '@shared/gestures'
 import { useI18n } from '../i18n'
@@ -19,6 +20,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 import TrackpadSwipeCard from './settings/TrackpadSwipeCard.vue'
@@ -42,13 +44,35 @@ const newCustomUrl = ref('')
 const urlDrafts = reactive<Record<string, string>>({})
 const padCanvas = ref<HTMLCanvasElement | null>(null)
 const isRecordingPad = ref(false)
+/** Hover recording: the macOS modifier is held and no mouse button is pressed. */
+const isModifierRecording = ref(false)
 
 const padRecognizer = new GestureRecognizer({
   activationDistancePx: 10,
   stepDistancePx: 22,
 })
 
+const modifierRecognizer = new GestureRecognizer({
+  activationDistancePx: 10,
+  stepDistancePx: 22,
+})
+
 const config = computed(() => store.gestureConfig)
+
+const isMacPlatform = computed(() => store.appMeta.platform === 'darwin')
+const modifierOptions = computed(() => [
+  { value: 'off', label: t('gestures.modifierOff') },
+  { value: 'alt', label: t('gestures.modifierAlt') },
+  { value: 'control', label: t('gestures.modifierControl') },
+])
+const modifierGlyph = computed(() =>
+  config.value.modifierTrigger === 'control' ? '⌃ Control' : '⌥ Option',
+)
+const padPlaceholder = computed(() =>
+  isMacPlatform.value && config.value.modifierTrigger !== 'off'
+    ? t('gestures.padPlaceholderModifier', { modifier: modifierGlyph.value })
+    : t('gestures.padPlaceholder'),
+)
 const existingBindingForNew = computed(() =>
   config.value.bindings.find((b) => b.pattern === newPattern.value),
 )
@@ -237,6 +261,10 @@ function toPadLocalPoint(event: PointerEvent): GesturePoint {
 }
 
 function onPadPointerDown(event: PointerEvent): void {
+  if (isModifierRecording.value) {
+    // A click cancels a glide, mirroring the runtime behaviour.
+    finishModifierRecording(false)
+  }
   if (event.button !== 2) return
   const canvas = padCanvas.value
   if (!canvas) return
@@ -246,9 +274,57 @@ function onPadPointerDown(event: PointerEvent): void {
   clearPadCanvas()
 }
 
+function isPadModifierHeld(event: PointerEvent): boolean {
+  const trigger = config.value.modifierTrigger
+  if (!isMacPlatform.value || trigger === 'off') return false
+  // Mirror the native rule exactly: the trigger modifier must be alone. Cmd/Shift held
+  // with it means the user is composing a shortcut, not gliding.
+  if (event.metaKey || event.shiftKey) return false
+  return trigger === 'alt' ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey
+}
+
+/** Any modifier that disqualifies the selected trigger (i.e. an added combo key). */
+function isPadComboModifierHeld(event: PointerEvent): boolean {
+  const trigger = config.value.modifierTrigger
+  if (trigger === 'off') return false
+  if (event.metaKey || event.shiftKey) return true
+  return trigger === 'alt' ? event.ctrlKey : event.altKey
+}
+
 function onPadPointerMove(event: PointerEvent): void {
-  if (!isRecordingPad.value) return
-  const res = padRecognizer.move(toPadLocalPoint(event))
+  if (isRecordingPad.value) {
+    const res = padRecognizer.move(toPadLocalPoint(event))
+    if (res.active) {
+      drawPadTrail(res.points)
+      if (res.pattern) {
+        newPattern.value = res.pattern
+      }
+    }
+    return
+  }
+
+  // macOS hover recording: modifier held, no button pressed (single-finger glide).
+  if (event.buttons !== 0) {
+    if (isModifierRecording.value) finishModifierRecording(false)
+    return
+  }
+  if (!isPadModifierHeld(event)) {
+    // Releasing the trigger commits what was drawn; adding a combo key cancels it,
+    // matching how the runtime aborts a glide the moment a sibling modifier appears.
+    if (isModifierRecording.value) {
+      finishModifierRecording(!isPadComboModifierHeld(event))
+    }
+    return
+  }
+
+  const point = toPadLocalPoint(event)
+  if (!isModifierRecording.value) {
+    isModifierRecording.value = true
+    modifierRecognizer.start(point)
+    clearPadCanvas()
+    return
+  }
+  const res = modifierRecognizer.move(point)
   if (res.active) {
     drawPadTrail(res.points)
     if (res.pattern) {
@@ -256,6 +332,45 @@ function onPadPointerMove(event: PointerEvent): void {
     }
   }
 }
+
+function finishModifierRecording(commit: boolean): void {
+  if (!isModifierRecording.value) return
+  isModifierRecording.value = false
+  const res = modifierRecognizer.finish()
+  if (commit && res.active && res.pattern) {
+    newPattern.value = res.pattern
+  }
+}
+
+function onModifierKeyUp(event: KeyboardEvent): void {
+  if (!isModifierRecording.value) return
+  const trigger = config.value.modifierTrigger
+  // Only the currently selected trigger ends a recording; releasing the sibling key is
+  // not this gesture's business.
+  if ((trigger === 'alt' && event.key === 'Alt') || (trigger === 'control' && event.key === 'Control')) {
+    finishModifierRecording(true)
+  }
+}
+
+/**
+ * A glide recorded on the pad must never outlive its trigger: leaving the pad, losing
+ * window focus, switching the trigger key, or turning gestures off drops the partial
+ * trail instead of merging it into the next attempt.
+ */
+function onPadPointerLeave(): void {
+  finishModifierRecording(true)
+}
+
+function onSettingsWindowBlur(): void {
+  finishModifierRecording(false)
+}
+
+watch(
+  () => [config.value.modifierTrigger, config.value.enabled],
+  () => {
+    finishModifierRecording(false)
+  },
+)
 
 function onPadPointerEnd(event: PointerEvent): void {
   if (!isRecordingPad.value) return
@@ -270,8 +385,17 @@ function onPadPointerEnd(event: PointerEvent): void {
   }
 }
 
+onMounted(() => {
+  window.addEventListener('keyup', onModifierKeyUp, true)
+  window.addEventListener('blur', onSettingsWindowBlur)
+})
+
 onBeforeUnmount(() => {
   padRecognizer.reset()
+  modifierRecognizer.reset()
+  isModifierRecording.value = false
+  window.removeEventListener('keyup', onModifierKeyUp, true)
+  window.removeEventListener('blur', onSettingsWindowBlur)
 })
 </script>
 
@@ -308,6 +432,33 @@ onBeforeUnmount(() => {
           :model-value="config.showHint"
           @update:model-value="updatePatch({ showHint: $event })"
         />
+
+        <!-- macOS-only: the glide source is the native NSEvent monitor. -->
+        <div
+          v-if="isMacPlatform"
+          class="flex items-center justify-between gap-3 py-2.5 hairline-b"
+          :class="config.enabled ? '' : 'opacity-60'"
+          data-testid="gesture-modifier-trigger"
+        >
+          <div class="space-y-0.5 min-w-0 pr-1">
+            <div class="text-[13px] font-medium text-label-primary leading-snug">
+              {{ t('gestures.modifierTrigger') }}
+            </div>
+            <div class="text-[12px] text-label-tertiary leading-relaxed">
+              {{ t('gestures.modifierTriggerHint') }}
+            </div>
+          </div>
+          <UiSegmentedControl
+            class="max-w-full ml-auto shrink-0"
+            size="xs"
+            :model-value="config.modifierTrigger"
+            :options="modifierOptions"
+            :disabled="!config.enabled"
+            @update:model-value="
+              updatePatch({ modifierTrigger: $event as GestureModifierTrigger })
+            "
+          />
+        </div>
 
         <div class="flex items-center justify-between gap-2 py-2.5 hairline-b text-[12.5px] text-label-primary">
           <span class="font-medium">{{ t('gestures.trailColor') }}</span>
@@ -479,12 +630,13 @@ onBeforeUnmount(() => {
           @pointermove="onPadPointerMove"
           @pointerup="onPadPointerEnd"
           @pointercancel="onPadPointerEnd"
+          @pointerleave="onPadPointerLeave"
         />
         <span class="pointer-events-none text-[12px] text-label-tertiary text-center px-3">
           {{
             newPattern
               ? t('gestures.recordedLabel', { arrows: formatGestureArrows(newPattern) })
-              : t('gestures.padPlaceholder')
+              : padPlaceholder
           }}
         </span>
       </div>

@@ -70,6 +70,11 @@ import {
 import type { GestureManager } from './gestureManager'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
+import {
+  cancelModifierGesture,
+  registerModifierGestureTarget,
+  setModifierGestureInputFocused,
+} from './macModifierGesture'
 import { buildQuickSitesMenuItems } from './quickSitesMenu'
 import {
   registerTrackpadSwipeTarget,
@@ -181,6 +186,7 @@ interface CompanionWindowEntry {
   currentUrl: string
   isProgrammaticResize: boolean
   disposeTrackpadSwipe: (() => void) | null
+  disposeModifierGesture: (() => void) | null
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
   wasVisibleBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
@@ -719,6 +725,7 @@ export class CompanionWindowManager {
       currentUrl: targetUrl,
       isProgrammaticResize: false,
       disposeTrackpadSwipe: null,
+      disposeModifierGesture: null,
       childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
@@ -849,11 +856,13 @@ export class CompanionWindowManager {
     })
     win.on('minimize', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('hide', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
       if (entry.disposeTrackpadSwipe) {
@@ -862,11 +871,13 @@ export class CompanionWindowManager {
     })
     win.on('blur', () => {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('close', () => {
       this.releaseEntryTrackpadSwipe(entry)
+      this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
       try {
         if (!entry.gameView.webContents.isDestroyed()) {
@@ -878,6 +889,7 @@ export class CompanionWindowManager {
     })
     win.on('closed', () => {
       this.releaseEntryTrackpadSwipe(entry)
+      this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
@@ -1118,6 +1130,19 @@ export class CompanionWindowManager {
         this.open({ url: targetUrl })
       },
     })
+
+    if (process.platform === 'darwin') {
+      entry.disposeModifierGesture?.()
+      entry.disposeModifierGesture = registerModifierGestureTarget({
+        runtimeId: entry.runtimeKey,
+        getWindow: () => (entry.win.isDestroyed() ? null : entry.win),
+        getWebContents: () =>
+          entry.gameView.webContents.isDestroyed() ? null : entry.gameView.webContents,
+        getGameBounds: () => this.getEntryClipScreenBounds(entry),
+        isGameVisible: () => !entry.win.isDestroyed() && (entry.win.isVisible?.() ?? true),
+        getDiagnostics: () => this.diagnosticsSink ?? null,
+      })
+    }
   }
 
   private configureWindowOpenHandler(wc: WebContents, entry: CompanionWindowEntry): void {
@@ -1178,7 +1203,9 @@ export class CompanionWindowManager {
       // The outgoing document still owns the view, so pass the URL being committed.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
+      setModifierGestureInputFocused(entry.runtimeKey, false)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
       if (entry.disposeTrackpadSwipe) {
@@ -2328,6 +2355,7 @@ export class CompanionWindowManager {
     for (const entry of this.windows.values()) {
       if (entry.win.isDestroyed()) continue
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
       entry.bookmarkOverlay.hideImmediate()
       entry.floatingBallOverlay.hideImmediate()
       for (const [popup, state] of Array.from(entry.childPopups.entries())) {
@@ -2400,6 +2428,7 @@ export class CompanionWindowManager {
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
       this.releaseEntryTrackpadSwipe(entry)
+      this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
@@ -2479,6 +2508,14 @@ export class CompanionWindowManager {
   private releaseEntryTrackpadSwipe(entry: CompanionWindowEntry): void {
     const dispose = entry.disposeTrackpadSwipe
     entry.disposeTrackpadSwipe = null
+    dispose?.()
+  }
+
+  private releaseEntryModifierGesture(entry: CompanionWindowEntry): void {
+    cancelModifierGesture(entry.runtimeKey)
+    setModifierGestureInputFocused(entry.runtimeKey, false)
+    const dispose = entry.disposeModifierGesture
+    entry.disposeModifierGesture = null
     dispose?.()
   }
 

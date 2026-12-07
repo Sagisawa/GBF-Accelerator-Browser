@@ -26,6 +26,14 @@ import type { GestureOverlay } from './gestureOverlay'
 
 export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
 
+/**
+ * Which input produced the pointer event. `mouse` is the in-page right-button drag;
+ * `modifier` is the macOS modifier + trackpad glide. They must never overlap: the
+ * modifier path skips context-menu deferral/suppression entirely so native menus and
+ * `Ctrl+click` keep working.
+ */
+export type GesturePointerSource = 'mouse' | 'modifier'
+
 export interface GestureActionHandlers {
   getOverlayBounds: () => Rectangle | null
   getCurrentGameUrl?: () => string
@@ -52,12 +60,14 @@ interface RuntimeGestureContext {
   activeBounds: Rectangle | null
   suppressContextMenuUntil: number
   pendingContextMenu: (() => void) | null
+  activeSource: GesturePointerSource | null
 }
 
 export class GestureManager {
   private readonly configPath: string
   private readonly writer: AtomicJsonWriter<GestureConfig>
   private readonly runtimes = new Map<string, RuntimeGestureContext>()
+  private readonly configListeners = new Set<(config: GestureConfig) => void>()
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private readonly getLanguage: () => AppLanguage
   private readonly platform: NodeJS.Platform
@@ -107,6 +117,7 @@ export class GestureManager {
       activeBounds: null,
       suppressContextMenuUntil: 0,
       pendingContextMenu: null,
+      activeSource: null,
     })
   }
 
@@ -117,6 +128,7 @@ export class GestureManager {
     ctx.activeBounds = null
     ctx.suppressContextMenuUntil = 0
     ctx.pendingContextMenu = null
+    ctx.activeSource = null
     this.runtimes.delete(runtimeId)
   }
 
@@ -169,10 +181,29 @@ export class GestureManager {
     }
   }
 
+  /**
+   * Subscribe to configuration changes (persisted updates, resets, imports).
+   * Returns an unsubscribe function; callers such as the macOS modifier router use it
+   * to attach/detach the native monitor only while the feature is actually on.
+   */
+  subscribeConfigChanged(listener: (config: GestureConfig) => void): () => void {
+    this.configListeners.add(listener)
+    return () => {
+      this.configListeners.delete(listener)
+    }
+  }
+
   private emitConfigChanged(): void {
     this.globalOnConfigChanged?.(this.getConfig())
     for (const ctx of this.runtimes.values()) {
       ctx.handlers.onConfigChanged?.(this.getConfig())
+    }
+    for (const listener of Array.from(this.configListeners)) {
+      try {
+        listener(this.getConfig())
+      } catch {
+        // A broken subscriber must never break config propagation
+      }
     }
   }
 
@@ -200,7 +231,11 @@ export class GestureManager {
     return this.getConfig()
   }
 
-  handlePointerEvent(phase: GesturePointerPhase, runtimeId?: string): void {
+  handlePointerEvent(
+    phase: GesturePointerPhase,
+    runtimeId?: string,
+    source: GesturePointerSource = 'mouse',
+  ): void {
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
 
@@ -212,6 +247,8 @@ export class GestureManager {
     }
 
     if (phase === 'cancel') {
+      // A modifier abort must never tear down an unrelated right-button drag.
+      if (source === 'modifier' && ctx.activeSource !== 'modifier') return
       this.cancelActiveGesture(ctx.runtimeId)
       return
     }
@@ -219,6 +256,12 @@ export class GestureManager {
     const cursor = screen.getCursorScreenPoint()
 
     if (phase === 'down') {
+      // Right-button drag and modifier glide are mutually exclusive: whoever starts
+      // second takes over, so neither can draw a trail for the other's pointer.
+      if (ctx.recognizer.isTracking() && ctx.activeSource !== null && ctx.activeSource !== source) {
+        this.cancelActiveGesture(ctx.runtimeId)
+      }
+      ctx.activeSource = source
       ctx.suppressContextMenuUntil = 0
       ctx.pendingContextMenu = null
       ctx.activeBounds = ctx.handlers.getOverlayBounds()
@@ -228,18 +271,26 @@ export class GestureManager {
 
     if (phase === 'move') {
       if (!ctx.recognizer.isTracking()) return
+      if (ctx.activeSource !== source) return
       const res = ctx.recognizer.move(cursor)
       if (!res.active) return
 
-      ctx.pendingContextMenu = null
-      ctx.suppressContextMenuUntil = Date.now() + 600
+      // Only the in-page drag owns context-menu state; a glide must leave it alone.
+      if (source === 'mouse') {
+        ctx.pendingContextMenu = null
+        ctx.suppressContextMenuUntil = Date.now() + 600
+      }
       this.renderOverlay(ctx, res.pattern, res.points)
       return
     }
 
     if (phase === 'up') {
-      if (!ctx.recognizer.isTracking()) return
-      this.finishGestureAt(ctx, cursor)
+      if (!ctx.recognizer.isTracking()) {
+        if (ctx.activeSource === source) ctx.activeSource = null
+        return
+      }
+      if (ctx.activeSource !== source) return
+      this.finishGestureAt(ctx, cursor, source)
     }
   }
 
@@ -255,6 +306,10 @@ export class GestureManager {
     if (!ctx || !this.config.enabled) {
       return false
     }
+    // A modifier glide is not a right-button drag: the native menu must open as usual.
+    if (ctx.activeSource === 'modifier') {
+      return false
+    }
     if (ctx.recognizer.isTracking() && !ctx.recognizer.isActive()) {
       ctx.pendingContextMenu = cb
       return true
@@ -265,6 +320,11 @@ export class GestureManager {
   shouldSuppressContextMenu(runtimeId?: string): boolean {
     const ctx = this.resolveContext(runtimeId)
     if (!ctx || !this.config.enabled) {
+      return false
+    }
+
+    if (ctx.activeSource === 'modifier') {
+      this.cancelActiveGesture(ctx.runtimeId)
       return false
     }
 
@@ -296,16 +356,22 @@ export class GestureManager {
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0
       ctx.pendingContextMenu = null
+      ctx.activeSource = null
       ctx.overlay.hideImmediate()
     }
   }
 
-  private finishGestureAt(ctx: RuntimeGestureContext, cursor: GesturePoint): void {
+  private finishGestureAt(
+    ctx: RuntimeGestureContext,
+    cursor: GesturePoint,
+    source: GesturePointerSource = 'mouse',
+  ): void {
     const res = ctx.recognizer.finish(cursor)
     const frameForFade = this.buildOverlayFrame(ctx, res.pattern, res.points)
     const deferredPopup = ctx.pendingContextMenu
     ctx.pendingContextMenu = null
     ctx.activeBounds = null
+    ctx.activeSource = null
 
     if (!res.active) {
       ctx.overlay.hideImmediate()
@@ -313,7 +379,10 @@ export class GestureManager {
       return
     }
 
-    ctx.suppressContextMenuUntil = Date.now() + 450
+    // A glide never suppresses the native context menu; only the mouse drag does.
+    if (source === 'mouse') {
+      ctx.suppressContextMenuUntil = Date.now() + 450
+    }
     if (this.config.showTrail || this.config.showHint) {
       ctx.overlay.fadeOut(frameForFade)
     } else {
@@ -329,6 +398,7 @@ export class GestureManager {
           runtimeId: ctx.runtimeId,
           pattern: res.pattern,
           action: meta?.id ?? null,
+          source,
           showTrail: this.config.showTrail,
           showHint: this.config.showHint,
           overlayReady: typeof ctx.overlay.isReady === 'function' ? ctx.overlay.isReady() : null,
@@ -462,8 +532,10 @@ export class GestureManager {
       ctx.recognizer.reset()
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0
+      ctx.activeSource = null
     }
     this.runtimes.clear()
+    this.configListeners.clear()
     this.writer.dispose()
   }
 }

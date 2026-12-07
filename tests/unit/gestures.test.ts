@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_GESTURE_CONFIG,
+  DEFAULT_GESTURE_MODIFIER_TRIGGER,
   formatCustomUrlLabel,
   formatGestureArrows,
   GestureRecognizer,
@@ -9,6 +10,7 @@ import {
   resolveGestureActionTargetUrl,
   sanitizeCustomUrl,
   sanitizeGestureConfig,
+  sanitizeGestureModifierTrigger,
 } from '../../src/shared/gestures'
 
 describe('gestures', () => {
@@ -182,5 +184,43 @@ describe('gestures', () => {
         'steam',
       ),
     ).toBe('https://steam.granbluefantasy.com/#quest/assist')
+  })
+})
+
+describe('gesture modifier trigger', () => {
+  it('defaults to Option so the macOS trackpad glide works out of the box', () => {
+    expect(DEFAULT_GESTURE_MODIFIER_TRIGGER).toBe('alt')
+    expect(DEFAULT_GESTURE_CONFIG.modifierTrigger).toBe('alt')
+  })
+
+  it('keeps every supported value', () => {
+    for (const value of ['off', 'alt', 'control'] as const) {
+      expect(sanitizeGestureModifierTrigger(value)).toBe(value)
+      expect(sanitizeGestureConfig({ modifierTrigger: value }).modifierTrigger).toBe(value)
+    }
+  })
+
+  it('falls back to the default for unknown or missing values', () => {
+    expect(sanitizeGestureModifierTrigger('command')).toBe('alt')
+    expect(sanitizeGestureModifierTrigger(undefined)).toBe('alt')
+    expect(sanitizeGestureModifierTrigger(1)).toBe('alt')
+    expect(sanitizeGestureModifierTrigger(null)).toBe('alt')
+  })
+
+  it('upgrades a legacy gestures.json without treating it as corrupt', () => {
+    // A pre-1.5 config has no modifierTrigger field at all; it must be silently filled in.
+    const legacy = sanitizeGestureConfig({
+      enabled: true,
+      showTrail: true,
+      showHint: true,
+      trailColor: '#38bdf8',
+      trailWidth: 3,
+      bindings: [{ pattern: 'L', action: 'goBack' }],
+    })
+    expect(legacy.modifierTrigger).toBe('alt')
+    expect(legacy.bindings).toEqual([{ pattern: 'L', action: 'goBack' }])
+
+    const nonObject = sanitizeGestureConfig('not-an-object')
+    expect(nonObject.modifierTrigger).toBe('alt')
   })
 })

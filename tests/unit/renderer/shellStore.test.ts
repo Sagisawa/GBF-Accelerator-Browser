@@ -128,6 +128,7 @@ describe('useShellStore (happy-dom)', () => {
       hibernateProfile: vi.fn(async (id: string) => ({ ok: true, profiles: [{ id, isRunning: false, isHibernated: true }] })),
       getTarouStatus: vi.fn(async () => makeTarouStatus()),
       getGestureConfig: vi.fn(async () => ({ ...DEFAULT_GESTURE_CONFIG })),
+      updateGestureConfig: vi.fn(async (patch) => ({ ...DEFAULT_GESTURE_CONFIG, ...patch })),
       getBookmarkState: vi.fn(async () => ({
         config: { ...DEFAULT_BOOKMARK_CONFIG },
         list: [...DEFAULT_BOOKMARK_LIST],
@@ -316,6 +317,21 @@ describe('useShellStore (happy-dom)', () => {
     emit('focusExperimentalSection', 'quickSites')
     expect(store.pendingExperimentalSection).toBe('quickSites')
     expect(store.consumePendingExperimentalSection()).toBe('quickSites')
+
+    store.dispose()
+  })
+
+  it('forwards modifierTrigger updates in updateGestureConfig', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    await store.updateGestureConfig({ modifierTrigger: 'off' })
+    expect(mockApi.updateGestureConfig).toHaveBeenCalledWith({ modifierTrigger: 'off' })
+    expect(store.gestureConfig.modifierTrigger).toBe('off')
+
+    await store.updateGestureConfig({ modifierTrigger: 'control' })
+    expect(mockApi.updateGestureConfig).toHaveBeenCalledWith({ modifierTrigger: 'control' })
+    expect(store.gestureConfig.modifierTrigger).toBe('control')
 
     store.dispose()
   })
