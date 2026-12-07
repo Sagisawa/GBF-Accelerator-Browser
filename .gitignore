@@ -24,4 +24,5 @@ NVIDIA Corporation/
 .ci-go-accelerator/
 
 # Agent workspace notes (local paths, session logs)
+.workbuddy/
 .workbuddy-ai/

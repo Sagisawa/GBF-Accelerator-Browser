@@ -133,7 +133,33 @@ describe('portableUpdater URL validation & file allocation', () => {
     ).toBe(true)
     expect(isTrustedGithubDownloadUrl('https://untrusted.example.org/file.zip')).toBe(false)
     expect(isTrustedGithubDownloadUrl('http://github.com/file.zip')).toBe(false)
-    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip')).toBe(true)
+    // Without an explicit custom feed (production GitHub path) loopback assets are untrusted.
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip')).toBe(false)
+    expect(isTrustedGithubDownloadUrl('http://localhost:8080/file.zip')).toBe(false)
+  })
+
+  it('only trusts loopback assets while a loopback custom feed is configured', () => {
+    const loopbackFeed = 'http://127.0.0.1:18080'
+    // Same origin as the feed.
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:18080/file.zip', loopbackFeed)).toBe(true)
+    // Cross-port local testing keeps working (feed and archive on different ports).
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:9000/file.zip', loopbackFeed)).toBe(true)
+    expect(isTrustedGithubDownloadUrl('http://localhost:9000/file.zip', loopbackFeed)).toBe(true)
+    // Loopback assets are rejected when the configured feed is remote.
+    expect(
+      isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip', 'https://updates.example.com'),
+    ).toBe(false)
+    // A remote custom feed still trusts its own origin.
+    expect(
+      isTrustedGithubDownloadUrl('https://updates.example.com/app.zip', 'https://updates.example.com'),
+    ).toBe(true)
+    expect(
+      isTrustedGithubDownloadUrl('https://updates.example.com:8443/app.zip', 'https://updates.example.com'),
+    ).toBe(false)
+    // Unparsable or non-http(s) feeds never widen the allow-list.
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip', 'not a url')).toBe(false)
+    expect(isTrustedGithubDownloadUrl('http://127.0.0.1:8080/file.zip', '   ')).toBe(false)
+    expect(isTrustedGithubDownloadUrl('file:///tmp/app.zip', 'file:///tmp')).toBe(false)
   })
 
   it('allocates unique file paths without overwriting existing downloads', () => {

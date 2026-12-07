@@ -92,11 +92,31 @@ export function buildDownloadsMenuTemplate(
 }
 
 export function registerToolsIpc(ctx: IpcContext): void {
+  /**
+   * Management/write channels below are shell-only (main shell, inline tool panel view, detached
+   * tool panel window) because only `shellPreload.ts` exposes them.
+   *
+   * Do NOT apply this to overlay-owned channels: `floatingBallOverlayPreload.ts`
+   * (saveCurrentUrl / navigateSaved / getOverlaySnapshot / commitPosition / setInteractive /
+   * context menu),
+   * `bookmarkOverlayPreload.ts` (getState / activateIndex / hovered / context menu) and
+   * `gamePreload.ts` (metrics / gesture pointer / input focus / mouse keymap) legitimately
+   * arrive from non-shell webContents.
+   */
+  const requireShellSender = (sender: Electron.WebContents): void => {
+    if (!ctx.isShellSender(sender)) throw new Error('Unauthorized IPC sender')
+  }
+  const isShellSender = (sender: Electron.WebContents): boolean => ctx.isShellSender(sender)
+
   ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => ctx.gestureManager.getConfig())
-  ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (_e, patch: Partial<GestureConfig>) =>
-    ctx.gestureManager.updateConfig(patch),
-  )
-  ipcMain.handle(IPC_CHANNELS.GESTURE_RESET_CONFIG, () => ctx.gestureManager.resetConfig())
+  ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (event, patch: Partial<GestureConfig>) => {
+    requireShellSender(event.sender)
+    return ctx.gestureManager.updateConfig(patch)
+  })
+  ipcMain.handle(IPC_CHANNELS.GESTURE_RESET_CONFIG, (event) => {
+    requireShellSender(event.sender)
+    return ctx.gestureManager.resetConfig()
+  })
   ipcMain.on(IPC_CHANNELS.GESTURE_POINTER_EVENT, (event, phase: GesturePointerPhase) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return
@@ -112,16 +132,22 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, () => ctx.bookmarkManager.getState())
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (_e, patch: Partial<BookmarkConfig>) =>
-    ctx.bookmarkManager.updateConfig(patch),
-  )
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_SET_LIST, (_e, list: BookmarkItem[]) =>
-    ctx.bookmarkManager.setList(list),
-  )
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, () =>
-    ctx.bookmarkManager.resetDefaults(),
-  )
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (event, patch: Partial<BookmarkConfig>) => {
+    requireShellSender(event.sender)
+    return ctx.bookmarkManager.updateConfig(patch)
+  })
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_SET_LIST, (event, list: BookmarkItem[]) => {
+    requireShellSender(event.sender)
+    return ctx.bookmarkManager.setList(list)
+  })
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, (event) => {
+    requireShellSender(event.sender)
+    return ctx.bookmarkManager.resetDefaults()
+  })
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async (event) => {
+    if (!isShellSender(event.sender)) {
+      return { canceled: true, error: 'Unauthorized IPC sender' }
+    }
     const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
     const opts: Electron.OpenDialogOptions = {
       title: ctx.t('menus.importBookmarkTitle'),
@@ -148,6 +174,9 @@ export function registerToolsIpc(ctx: IpcContext): void {
     }
   })
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async (event) => {
+    if (!isShellSender(event.sender)) {
+      return { canceled: true, error: 'Unauthorized IPC sender' }
+    }
     const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
     const opts: Electron.SaveDialogOptions = {
       title: ctx.t('menus.exportBookmarkTitle'),
@@ -269,6 +298,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(
     IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG,
     (event, patch: FloatingBallConfigPatch) => {
+      requireShellSender(event.sender)
       const runtime = ctx.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       return runtime.floatingBallManager.updateConfig(patch)
@@ -277,6 +307,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(
     IPC_CHANNELS.FLOATING_BALL_ADD_BALL,
     (event, input?: FloatingBallCreateInput) => {
+      requireShellSender(event.sender)
       const runtime = ctx.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       return runtime.floatingBallManager.addBall(input)
@@ -285,12 +316,14 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(
     IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL,
     (event, ballId: string, patch: FloatingBallItemPatch) => {
+      requireShellSender(event.sender)
       const runtime = ctx.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       return runtime.floatingBallManager.updateBall(ballId, patch)
     },
   )
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, (event, ballId: string) => {
+    requireShellSender(event.sender)
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.removeBall(ballId)
@@ -312,11 +345,13 @@ export function registerToolsIpc(ctx: IpcContext): void {
     )
   })
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, (event, ballId: string) => {
+    requireShellSender(event.sender)
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.clearSavedUrl(ballId)
   })
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, (event, ballId: string) => {
+    requireShellSender(event.sender)
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.resetPosition(ballId)

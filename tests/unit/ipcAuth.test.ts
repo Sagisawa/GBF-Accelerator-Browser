@@ -59,6 +59,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const gameWc = { id: 20, isDestroyed: () => false }
     const companionGameWc = { id: 21, isDestroyed: () => false }
     const handleOverlayWc = { id: 22, isDestroyed: () => false }
+    const floatingBallOverlayWc = { id: 23, isDestroyed: () => false }
+    const bookmarkOverlayWc = { id: 24, isDestroyed: () => false }
     const unknownWc = { id: 99, isDestroyed: () => false }
 
     const updateGameMetrics = vi.fn()
@@ -71,10 +73,53 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const beginMainWindowDrag = vi.fn()
     const updateMainWindowDrag = vi.fn()
     const endMainWindowDrag = vi.fn()
+    const openCompanion = vi.fn()
+    const closeAllCompanions = vi.fn()
     let appSettings: Record<string, unknown> = { language: 'zh' }
+
+    const bookmarkManager = {
+      getState: vi.fn(() => ({ items: [], config: {} })),
+      updateConfig: vi.fn(() => ({ ok: true })),
+      setList: vi.fn(() => ({ ok: true })),
+      resetDefaults: vi.fn(() => ({ ok: true })),
+      importFromJsonText: vi.fn(() => ({ ok: true })),
+      exportPayload: vi.fn(() => ({ items: [] })),
+      activateBookmarkByIndex: vi.fn(() => true),
+      setHoveredIndex: vi.fn(),
+      setOverlayInteractive: vi.fn(),
+      showOverlayContextMenu: vi.fn(),
+      bindHoveredKeymap: vi.fn(),
+      handleMouseKeymap: vi.fn(),
+      setGameInputFocused: vi.fn(),
+    }
+    const gestureManager = {
+      getConfig: vi.fn(() => ({ enabled: false })),
+      updateConfig: vi.fn(() => ({ ok: true })),
+      resetConfig: vi.fn(() => ({ ok: true })),
+      handlePointerEvent: vi.fn(),
+    }
+    const floatingBallManager = {
+      syncOverlay: vi.fn(),
+      getState: vi.fn(() => ({ balls: [] })),
+      getOverlaySnapshot: vi.fn(() => ({ visible: true })),
+      updateConfig: vi.fn(() => ({ ok: true })),
+      addBall: vi.fn(() => ({ ok: true })),
+      updateBall: vi.fn(() => ({ ok: true })),
+      removeBall: vi.fn(() => ({ ok: true })),
+      saveCurrentUrl: vi.fn(() => ({ ok: true })),
+      navigateSaved: vi.fn(() => ({ ok: true, navigated: true })),
+      clearSavedUrl: vi.fn(() => ({ ok: true })),
+      resetPosition: vi.fn(() => ({ ok: true })),
+      commitPosition: vi.fn(),
+      setOverlayInteractive: vi.fn(),
+      setOverlayInteractionActive: vi.fn(),
+      showContextMenu: vi.fn(),
+    }
 
     const runtime = {
       profileId: 'default',
+      // Overlay/game senders fall back to the profile id unless a companion window is involved.
+      resolveInteractionRuntimeId: () => null,
       getMainWindow: () => null,
       windowManager: {
         getShellWebContents: () => shellWc,
@@ -92,14 +137,21 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           mobageBarVisible: false,
           gbfSubmenuVisible: false,
         }),
+        getGameTabInfo: () => ({ url: 'https://game.granbluefantasy.jp/' }),
         beginMainWindowDrag,
         updateMainWindowDrag,
         endMainWindowDrag,
         popupToolbarMenu: vi.fn(),
       },
+      floatingBallManager,
+      bookmarkManager,
+      gestureManager,
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
         handleGameMetrics: handleCompanionMetrics,
+        open: openCompanion,
+        closeAll: closeAllCompanions,
+        listOpenWindows: () => [],
       },
       immersiveHandleOverlay: {
         ownsWebContents: (wc: unknown) => wc === handleOverlayWc,
@@ -159,6 +211,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       } as never,
       appSettingsManager: {
         getSettings: () => appSettings,
+        setTheme: vi.fn((theme: string) => ({ ...appSettings, theme })),
+        setLanguage: vi.fn((language: string) => ({ ...appSettings, language })),
+        setGameEntry: vi.fn((gameEntry: string) => ({ ...appSettings, gameEntry })),
+        setDebugMode: vi.fn((debugMode: boolean) => ({ ...appSettings, debugMode })),
+        completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
       profileManager: {
         listProfiles: vi.fn(() => []),
@@ -168,8 +225,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         deleteProfile: vi.fn(async () => ({ ok: true })),
         setGetLanguage: vi.fn(),
       } as never,
-      bookmarkManager: {} as never,
-      gestureManager: {} as never,
+      bookmarkManager: bookmarkManager as never,
+      gestureManager: gestureManager as never,
       dataManagementService: {
         exportBrowserConfig: vi.fn(async () => ({})),
         importBrowserConfigFromJsonText: vi.fn(async () => ({ ok: true })),
@@ -195,7 +252,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           sender === inlineToolPanelWc ||
           sender === gameWc ||
           sender === companionGameWc ||
-          sender === handleOverlayWc
+          sender === handleOverlayWc ||
+          sender === floatingBallOverlayWc ||
+          sender === bookmarkOverlayWc
             ? (runtime as never)
             : null,
         openProfile: vi.fn(async () => ({ ok: true })),
@@ -209,11 +268,18 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     return {
       bridge,
       runtime,
+      bookmarkManager,
+      gestureManager,
+      floatingBallManager,
+      openCompanion,
+      closeAllCompanions,
       shellEvent: { sender: shellWc },
       inlineToolPanelEvent: { sender: inlineToolPanelWc },
       gameEvent: { sender: gameWc },
       companionEvent: { sender: companionGameWc },
       handleOverlayEvent: { sender: handleOverlayWc },
+      floatingBallOverlayEvent: { sender: floatingBallOverlayWc },
+      bookmarkOverlayEvent: { sender: bookmarkOverlayWc },
       unknownEvent: { sender: unknownWc },
       setAppSettings: (next: Record<string, unknown>) => {
         appSettings = next
@@ -638,4 +704,156 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     bridge.dispose()
   })
+
+  it('rejects non-shell senders on shell-only app settings, gesture, bookmark, companion and floating-ball management channels', async () => {
+    const { bridge, shellEvent, gameEvent, handleOverlayEvent, unknownEvent, floatingBallOverlayEvent } =
+      setupBridge()
+
+    const shellOnlyHandles: Array<[string, () => unknown[]]> = [
+      [IPC_CHANNELS.APP_SET_GAME_ENTRY, () => ['web']],
+      [IPC_CHANNELS.APP_SET_THEME, () => ['dark']],
+      [IPC_CHANNELS.APP_SET_LANGUAGE, () => ['ja']],
+      [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
+      [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],
+      [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
+      [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
+      [IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, () => [{ enabled: false }]],
+      [IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL, () => ['ball-1', { label: 'x' }]],
+    ]
+
+    for (const badEvent of [gameEvent, handleOverlayEvent, unknownEvent]) {
+      for (const [channel, buildArgs] of shellOnlyHandles) {
+        const handler = ipcHandlers.get(channel)!
+        expect(handler, channel).toBeTypeOf('function')
+        expect(() => handler(badEvent, ...buildArgs()), channel).toThrow(
+          'Unauthorized IPC sender',
+        )
+      }
+
+      expect(() => ipcHandlers.get(IPC_CHANNELS.APP_OPEN_REPO)!(badEvent)).not.toThrow()
+      await expect(ipcHandlers.get(IPC_CHANNELS.APP_OPEN_REPO)!(badEvent)).resolves.toEqual({
+        ok: false,
+        error: 'Unauthorized IPC sender',
+      })
+      await expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_IMPORT_JSON)!(badEvent)).resolves.toEqual({
+        canceled: true,
+        error: 'Unauthorized IPC sender',
+      })
+      await expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_EXPORT_JSON)!(badEvent)).resolves.toEqual({
+        canceled: true,
+        error: 'Unauthorized IPC sender',
+      })
+      expect(
+        ipcHandlers.get(IPC_CHANNELS.COMPANION_OPEN_URL)!(badEvent, { url: 'https://example.org' }),
+      ).toBeUndefined()
+    }
+
+    // Floating-ball overlay senders may not mutate the ball configuration through shell APIs.
+    expect(() =>
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL)!(
+        floatingBallOverlayEvent,
+        'ball-1',
+        { label: 'x' },
+      ),
+    ).toThrow('Unauthorized IPC sender')
+
+    // Legitimate shell surfaces still work.
+    expect(ipcHandlers.get(IPC_CHANNELS.APP_SET_GAME_ENTRY)!(shellEvent, 'web')).toMatchObject({
+      gameEntry: 'web',
+    })
+    expect(ipcHandlers.get(IPC_CHANNELS.APP_SET_THEME)!(shellEvent, 'dark')).toMatchObject({
+      theme: 'dark',
+    })
+    expect(ipcHandlers.get(IPC_CHANNELS.GESTURE_UPDATE_CONFIG)!(shellEvent, { enabled: true })).toEqual({
+      ok: true,
+    })
+    expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_SET_LIST)!(shellEvent, [])).toEqual({ ok: true })
+    await expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_IMPORT_JSON)!(shellEvent)).resolves.toEqual({
+      canceled: true,
+    })
+
+    bridge.dispose()
+  })
+
+  it('keeps overlay and game-view channels working for their own non-shell senders', async () => {
+    const {
+      bridge,
+      shellEvent,
+      gameEvent,
+      floatingBallOverlayEvent,
+      bookmarkOverlayEvent,
+      unknownEvent,
+      bookmarkManager,
+      gestureManager,
+      floatingBallManager,
+      openCompanion,
+      closeAllCompanions,
+    } = setupBridge()
+
+    // Floating ball overlay: save current url / navigate saved / snapshot must stay permitted.
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(floatingBallOverlayEvent, 'ball-1'),
+    ).toEqual({ ok: true })
+    expect(floatingBallManager.saveCurrentUrl).toHaveBeenCalledWith('ball-1', 'default')
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(floatingBallOverlayEvent, 'ball-1'),
+    ).toEqual({ ok: true, navigated: true })
+    expect(floatingBallManager.navigateSaved).toHaveBeenCalledWith('ball-1', 'default')
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(floatingBallOverlayEvent),
+    ).toEqual({ visible: true })
+    ipcOnListeners.get(IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION)!(
+      floatingBallOverlayEvent,
+      'ball-1',
+      { x: 12, y: 34 },
+    )
+    expect(floatingBallManager.commitPosition).toHaveBeenCalledWith('ball-1', { x: 12, y: 34 }, 'default')
+
+    // Bookmark overlay: state / activation / hover stay permitted.
+    expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_GET_STATE)!(bookmarkOverlayEvent)).toEqual({
+      items: [],
+      config: {},
+    })
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(bookmarkOverlayEvent, 2)
+    expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(2, 'default')
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX)!(bookmarkOverlayEvent, 1)
+    expect(bookmarkManager.setHoveredIndex).toHaveBeenCalledWith(1, 'default')
+
+    // Game view: gesture pointer & mouse keymap & input focus stay permitted.
+    ipcOnListeners.get(IPC_CHANNELS.GESTURE_POINTER_EVENT)!(gameEvent, 'down')
+    expect(gestureManager.handlePointerEvent).toHaveBeenCalledWith('down', 'default')
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT)!(gameEvent, {
+      button: 1,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+    })
+    expect(bookmarkManager.handleMouseKeymap).toHaveBeenCalled()
+    ipcOnListeners.get(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED)!(gameEvent, true)
+    expect(bookmarkManager.setGameInputFocused).toHaveBeenCalledWith(true, 'default')
+
+    // Unknown senders gain nothing from those overlay/game channels.
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT)!(unknownEvent, { button: 1 })
+    expect(bookmarkManager.handleMouseKeymap).toHaveBeenCalledTimes(1)
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(unknownEvent, 'ball-1'),
+    ).toEqual({ ok: false, navigated: false, reason: 'noRuntime' })
+
+    // Companion windows remain shell-only.
+    await ipcHandlers.get(IPC_CHANNELS.COMPANION_OPEN_URL)!(shellEvent, { url: 'https://example.org' })
+    expect(openCompanion).toHaveBeenCalledTimes(1)
+    await ipcHandlers.get(IPC_CHANNELS.COMPANION_OPEN_URL)!(gameEvent, { url: 'https://example.org' })
+    await ipcHandlers.get(IPC_CHANNELS.COMPANION_OPEN_URL)!(unknownEvent, {
+      url: 'https://example.org',
+    })
+    expect(openCompanion).toHaveBeenCalledTimes(1)
+    await ipcHandlers.get(IPC_CHANNELS.COMPANION_CLOSE_ALL)!(shellEvent)
+    expect(closeAllCompanions).toHaveBeenCalledTimes(1)
+    await ipcHandlers.get(IPC_CHANNELS.COMPANION_CLOSE_ALL)!(unknownEvent)
+    expect(closeAllCompanions).toHaveBeenCalledTimes(1)
+
+    bridge.dispose()
+  })
 })
+
