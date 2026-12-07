@@ -27,6 +27,7 @@ import {
 } from './extensionCapabilityNotice'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
+import { runExtensionHostInitialization } from './extensionHostStartup'
 import { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
@@ -709,22 +710,41 @@ export class ProfileRuntime {
     await this.configureSession(() => this.commitStartupNavigation())
     if (this.disposed || gameView.webContents.isDestroyed()) return
 
-    const tarouStatus = await this.tarouHost.init(
-      this.sessionCtrl.getSession(),
-      gameView.webContents.id,
-    )
-    if (!this.disposed && tarouStatus.sidePanelUrl) {
-      this.windowManager.mountTarouSidePanel(
-        tarouStatus.sidePanelUrl,
-        this.sessionCtrl.getSession(),
-      )
-    }
-    if (!this.disposed) {
-      await this.customExtensionHost.init(this.sessionCtrl.getSession(), gameView.webContents.id)
-    }
-    if (!this.disposed) {
-      await this.userscriptHost.init(this.sessionCtrl.getSession())
-    }
+    // The three hosts load independent MV3 extensions. They used to run strictly one after
+    // another, so a slow Tarou staging copy delayed userscripts by seconds. They now start
+    // together: the registry session is set once up front, Tarou mounts its side panel as soon
+    // as its own load settles, and a single failing host only costs its own feature.
+    const gameSession = this.sessionCtrl.getSession()
+    const gameTabId = gameView.webContents.id
+    this.extensionRegistry.setSession(gameSession)
+
+    await runExtensionHostInitialization({
+      tasks: [
+        {
+          name: 'tarou',
+          run: async () => {
+            const tarouStatus = await this.tarouHost.init(gameSession, gameTabId)
+            if (this.disposed || !tarouStatus.sidePanelUrl) return
+            this.windowManager.mountTarouSidePanel(tarouStatus.sidePanelUrl, gameSession)
+          },
+        },
+        {
+          name: 'custom-extensions',
+          run: async () => {
+            if (this.disposed) return
+            await this.customExtensionHost.init(gameSession, gameTabId)
+          },
+        },
+        {
+          name: 'userscripts',
+          run: async () => {
+            if (this.disposed) return
+            await this.userscriptHost.init(gameSession)
+          },
+        },
+      ],
+      diagnosticsSink: this.diagnosticsSink,
+    })
   }
 
   private commitStartupNavigation(): void {

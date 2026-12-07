@@ -150,6 +150,38 @@ describe('IpcBridge SSE log stream gating', () => {
     bridge.dispose()
   })
 
+  it('skips JSON.parse for log frames while no shell shows the log pane', () => {
+    vi.useFakeTimers()
+    const { bridge, runtime, sender } = createBridge()
+
+    ipcOnListeners.get(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE)!({ sender }, false)
+
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    try {
+      dispatch(bridge, logFrame(1))
+      dispatch(bridge, logFrame(2))
+      expect(parseSpy).not.toHaveBeenCalled()
+
+      // Status frames keep flowing through the parser while logs stay suppressed.
+      dispatch(bridge, statusFrame())
+      expect(parseSpy).toHaveBeenCalledTimes(1)
+      expect(parseSpy).toHaveBeenCalledWith(JSON.stringify({ hits: 7 }))
+
+      // Reopening the pane restores one parse per log frame.
+      ipcOnListeners.get(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE)!({ sender }, true)
+      dispatch(bridge, logFrame(3))
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+
+      vi.advanceTimersByTime(40)
+      expect(runtime.sendToMainWindow).toHaveBeenCalledWith(IPC_CHANNELS.ENGINE_SSE_LOGS, [
+        { id: 3, message: 'line 3' },
+      ])
+    } finally {
+      parseSpy.mockRestore()
+      bridge.dispose()
+    }
+  })
+
   it('caps a single batch so a stalled flush cannot grow without bound', () => {
     vi.useFakeTimers()
     const { bridge, runtime } = createBridge()

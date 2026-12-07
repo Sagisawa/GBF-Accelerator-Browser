@@ -965,4 +965,42 @@ describe('bookmarks', () => {
 
     manager.dispose()
   })
+
+  it('returns overlay state with live effectiveScale and language only for an owned overlay sender', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-overlay-state-'))
+    tempDirs.push(userDataDir)
+
+    const overlaySender = { id: 101 } as unknown as Electron.WebContents
+    const shellSender = { id: 102 } as unknown as Electron.WebContents
+
+    const manager = new BookmarkManager({
+      userDataDir,
+      getLanguage: () => 'en',
+      overlay: {
+        syncLayout: vi.fn(),
+        ownsWebContents: (wc: Electron.WebContents) => wc === overlaySender,
+      } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getGameScale: () => 1.5,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: vi.fn(),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    const overlayState = manager.getOverlayStateBySender(overlaySender)
+    expect(overlayState).not.toBeNull()
+    expect(overlayState?.language).toBe('en')
+    expect(overlayState?.effectiveScale).toBe(1.5)
+    expect(manager.getOverlayStateBySender(shellSender)).toBeNull()
+
+    manager.dispose()
+  })
 })

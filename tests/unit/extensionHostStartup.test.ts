@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from 'vitest'
+import { runExtensionHostInitialization } from '../../src/main/extensionHostStartup'
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve()
+  }
+}
+
+describe('runExtensionHostInitialization', () => {
+  it('starts every host before awaiting any of them', async () => {
+    const started: string[] = []
+    const tarou = createDeferred<void>()
+    const custom = createDeferred<void>()
+    const userscripts = createDeferred<void>()
+
+    const done = runExtensionHostInitialization({
+      tasks: [
+        {
+          name: 'tarou',
+          run: () => {
+            started.push('tarou')
+            return tarou.promise
+          },
+        },
+        {
+          name: 'custom-extensions',
+          run: () => {
+            started.push('custom-extensions')
+            return custom.promise
+          },
+        },
+        {
+          name: 'userscripts',
+          run: () => {
+            started.push('userscripts')
+            return userscripts.promise
+          },
+        },
+      ],
+    })
+
+    // All three loads are already in flight while none has resolved.
+    expect(started).toEqual(['tarou', 'custom-extensions', 'userscripts'])
+
+    tarou.resolve()
+    custom.resolve()
+    userscripts.resolve()
+    await expect(done).resolves.toBeUndefined()
+  })
+
+  it('runs the Tarou side-panel mount as soon as Tarou settles, without waiting for the others', async () => {
+    const mount = vi.fn()
+    const tarou = createDeferred<{ sidePanelUrl: string | null }>()
+    const custom = createDeferred<void>()
+    const userscripts = createDeferred<void>()
+
+    const done = runExtensionHostInitialization({
+      tasks: [
+        {
+          name: 'tarou',
+          run: async () => {
+            const status = await tarou.promise
+            if (!status.sidePanelUrl) return
+            mount(status.sidePanelUrl)
+          },
+        },
+        { name: 'custom-extensions', run: () => custom.promise },
+        { name: 'userscripts', run: () => userscripts.promise },
+      ],
+    })
+
+    expect(mount).not.toHaveBeenCalled()
+
+    tarou.resolve({ sidePanelUrl: 'chrome-extension://tarou/panel.html' })
+    await flushMicrotasks()
+
+    // The slow hosts are still pending, yet the panel is already mounted.
+    expect(mount).toHaveBeenCalledWith('chrome-extension://tarou/panel.html')
+
+    custom.resolve()
+    userscripts.resolve()
+    await done
+  })
+
+  it('resolves only after the slowest host settles', async () => {
+    const userscripts = createDeferred<void>()
+    let settled = false
+
+    const done = runExtensionHostInitialization({
+      tasks: [
+        { name: 'tarou', run: async () => {} },
+        { name: 'userscripts', run: () => userscripts.promise },
+      ],
+    }).then(() => {
+      settled = true
+    })
+
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+
+    userscripts.resolve()
+    await done
+    expect(settled).toBe(true)
+  })
+
+  it('reports a failing host and still lets the remaining hosts finish', async () => {
+    const sink = vi.fn()
+    const finished: string[] = []
+
+    const done = runExtensionHostInitialization({
+      tasks: [
+        {
+          name: 'tarou',
+          run: async () => {
+            throw new Error('tarou staging failed')
+          },
+        },
+        {
+          name: 'custom-extensions',
+          run: async () => {
+            finished.push('custom-extensions')
+          },
+        },
+        {
+          name: 'userscripts',
+          run: async () => {
+            finished.push('userscripts')
+          },
+        },
+      ],
+      diagnosticsSink: sink,
+    })
+
+    // A single host failure must never reject the startup promise.
+    await expect(done).resolves.toBeUndefined()
+    expect(finished).toEqual(['custom-extensions', 'userscripts'])
+    expect(sink).toHaveBeenCalledTimes(1)
+    expect(sink).toHaveBeenCalledWith({
+      category: 'error',
+      event: 'extension-host-init-failed',
+      message: 'tarou staging failed',
+      data: { host: 'tarou' },
+    })
+  })
+
+  it('stringifies non-Error rejections and survives a missing diagnostics sink', async () => {
+    const sink = vi.fn()
+
+    await runExtensionHostInitialization({
+      tasks: [
+        { name: 'tarou', run: () => Promise.reject('plain-string') },
+        { name: 'userscripts', run: () => Promise.resolve() },
+      ],
+      diagnosticsSink: sink,
+    })
+
+    expect(sink).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'plain-string', data: { host: 'tarou' } }),
+    )
+
+    await expect(
+      runExtensionHostInitialization({
+        tasks: [{ name: 'tarou', run: () => Promise.reject(new Error('no sink')) }],
+      }),
+    ).resolves.toBeUndefined()
+  })
+
+  it('catches synchronous throws from a task without aborting remaining hosts', async () => {
+    const sink = vi.fn()
+    const started: string[] = []
+
+    await expect(
+      runExtensionHostInitialization({
+        tasks: [
+          {
+            name: 'tarou',
+            run: () => {
+              started.push('tarou')
+              throw new Error('sync boom')
+            },
+          },
+          {
+            name: 'userscripts',
+            run: async () => {
+              started.push('userscripts')
+            },
+          },
+        ],
+        diagnosticsSink: sink,
+      }),
+    ).resolves.toBeUndefined()
+
+    expect(started).toEqual(['tarou', 'userscripts'])
+    expect(sink).toHaveBeenCalledTimes(1)
+    expect(sink).toHaveBeenCalledWith({
+      category: 'error',
+      event: 'extension-host-init-failed',
+      message: 'sync boom',
+      data: { host: 'tarou' },
+    })
+  })
+
+  it('is a no-op without tasks', async () => {
+    const sink = vi.fn()
+    await expect(runExtensionHostInitialization({ tasks: [], diagnosticsSink: sink })).resolves
+      .toBeUndefined()
+    expect(sink).not.toHaveBeenCalled()
+  })
+})

@@ -654,6 +654,8 @@ window.addEventListener('resize', () => {
   applyScrollOffset()
 })
 
+let receivedLiveState = false
+
 function applyNewState(state: BookmarkOverlayState): void {
   currentState = state
   currentLanguage = state.language ?? 'zh'
@@ -666,5 +668,12 @@ function applyNewState(state: BookmarkOverlayState): void {
   renderBookmarks()
 }
 
-window.bookmarkOverlay?.onStateChanged(applyNewState)
-void window.bookmarkOverlay?.getState().then(applyNewState)
+window.bookmarkOverlay?.onStateChanged((state) => {
+  receivedLiveState = true
+  applyNewState(state)
+})
+void window.bookmarkOverlay?.getState().then((state) => {
+  if (!receivedLiveState) {
+    applyNewState(state)
+  }
+})

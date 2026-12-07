@@ -167,38 +167,48 @@ export class SseStreamController {
     }
     if (dataLines.length === 0) return
     const rawData = dataLines.join('\n')
+
+    if (eventType === 'log') {
+      // Diagnostics keep the raw (redacted) text, so they never need the parsed object.
+      if (this.diagnosticsSink?.isEnabled()) {
+        this.diagnosticsSink({
+          category: 'engine',
+          event: 'sse-log',
+          message: redactDiagnosticsText(rawData, 600),
+        })
+      }
+      // Shells that are not showing the accelerator drop these anyway. Bail out before
+      // JSON.parse so a closed log pane costs one string scan instead of a parse + GC
+      // per frame on the raid/battle hot path.
+      if (!this.hasActiveLogStream(runtimes)) return
+      try {
+        this.queueSseLog(JSON.parse(rawData) as unknown)
+      } catch {
+        // Ignore malformed SSE JSON payload
+      }
+      return
+    }
+
+    if (eventType !== 'status') return
+
     try {
       const parsed = JSON.parse(rawData) as unknown
-      if (eventType === 'status') {
-        if (this.diagnosticsSink?.isEnabled()) {
-          this.diagnosticsSink({
-            category: 'engine',
-            event: 'sse-status',
-            message: redactDiagnosticsText(rawData, 600),
-          })
+      if (this.diagnosticsSink?.isEnabled()) {
+        this.diagnosticsSink({
+          category: 'engine',
+          event: 'sse-status',
+          message: redactDiagnosticsText(rawData, 600),
+        })
+      }
+      for (const runtime of runtimes) {
+        const rtWithShell = runtime as ProfileRuntime & {
+          sendToShell?: (channel: string, payload: unknown) => void
         }
-        for (const runtime of runtimes) {
-          const rtWithShell = runtime as ProfileRuntime & {
-            sendToShell?: (channel: string, payload: unknown) => void
-          }
-          if (typeof rtWithShell.sendToShell === 'function') {
-            rtWithShell.sendToShell(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
-          } else {
-            runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
-          }
+        if (typeof rtWithShell.sendToShell === 'function') {
+          rtWithShell.sendToShell(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
+        } else {
+          runtime.sendToMainWindow(IPC_CHANNELS.ENGINE_SSE_STATUS, parsed)
         }
-      } else if (eventType === 'log') {
-        if (this.diagnosticsSink?.isEnabled()) {
-          this.diagnosticsSink({
-            category: 'engine',
-            event: 'sse-log',
-            message: redactDiagnosticsText(rawData, 600),
-          })
-        }
-        // Shells that are not showing the accelerator drop these anyway; skip the
-        // serialization entirely instead of paying structured-clone per frame.
-        if (!this.hasActiveLogStream(runtimes)) return
-        this.queueSseLog(parsed)
       }
     } catch {
       // Ignore malformed SSE JSON payload

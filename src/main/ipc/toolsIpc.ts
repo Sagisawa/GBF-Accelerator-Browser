@@ -132,7 +132,9 @@ export function registerToolsIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, () => ctx.bookmarkManager.getState())
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, (event) => {
+    return ctx.bookmarkManager.getOverlayStateBySender?.(event.sender) ?? ctx.bookmarkManager.getState()
+  })
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (event, patch: Partial<BookmarkConfig>) => {
     requireShellSender(event.sender)
     return ctx.bookmarkManager.updateConfig(patch)

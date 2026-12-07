@@ -45,9 +45,22 @@ export class GestureOverlay {
     })
   }
 
+  /** Records the host window only; the BrowserWindow is created on the first frame or prewarm. */
   init(parent: BaseWindow): void {
     this.disposed = false
     this.parentWindow = parent
+  }
+
+  /**
+   * Creates the overlay ahead of the first rendered frame. `GestureManager` schedules this
+   * after startup settles (with an immediate fallback on pointer-down) only while gestures
+   * and trail/hint rendering are enabled — keeping startup fast, preserving the very first
+   * gesture trail, and costing zero windows when gestures or visuals are off.
+   */
+  prewarm(): void {
+    if (this.disposed || this.host.isAlive()) return
+    const parent = this.parentWindow
+    if (!parent || parent.isDestroyed()) return
     this.host.init(parent)
   }
 

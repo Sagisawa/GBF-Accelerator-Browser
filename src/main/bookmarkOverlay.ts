@@ -14,6 +14,7 @@ const DEFAULT_TOP_SAFE_INSET_PX = 34
 export class BookmarkOverlay {
   private readonly topSafeInsetPx: number
   private readonly host: TransparentOverlayWindow
+  private parentWindow: BaseWindow | null = null
   private lastSerializedState = ''
   private lastGameScale = 1
   private lastLanguage: AppLanguage = 'zh'
@@ -51,8 +52,9 @@ export class BookmarkOverlay {
     })
   }
 
+  /** Records the host window only; the BrowserWindow is created on first real show. */
   init(parent: BaseWindow): void {
-    this.host.init(parent)
+    this.parentWindow = parent
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -74,8 +76,6 @@ export class BookmarkOverlay {
     gameScale?: number
     language?: AppLanguage
   }): void {
-    if (!this.host.isAlive()) return
-
     const { visible, clipBounds, state } = params
     const gameScale =
       typeof params.gameScale === 'number' &&
@@ -83,6 +83,8 @@ export class BookmarkOverlay {
       params.gameScale > 0
         ? params.gameScale
         : 1
+    // Bookkeeping must run even while the overlay is not materialised, so the first lazy
+    // show already uses the current scale / language instead of the constructor defaults.
     this.lastGameScale = gameScale
     if (params.language) {
       this.lastLanguage = params.language
@@ -98,6 +100,8 @@ export class BookmarkOverlay {
       this.hideImmediate()
       return
     }
+
+    if (!this.ensureHostInitialized()) return
 
     const effectiveScale = computeBookmarkEffectiveScale(state.config, gameScale)
     const width = computeBookmarkOverlayStripWidth(
@@ -138,8 +142,25 @@ export class BookmarkOverlay {
 
   dispose(): void {
     this.host.dispose()
+    this.parentWindow = null
     this.lastSerializedState = ''
     this.pendingState = null
+  }
+
+  /**
+   * Materialises the overlay window on demand. Returns false when there is nothing to attach
+   * to (no host window yet, or it is already gone), which keeps disabled features at zero
+   * renderer processes instead of one hidden Chromium per account window.
+   *
+   * Pin state is inherited directly from `parent.isAlwaysOnTop()` inside `TransparentOverlayWindow`
+   * (on both `init` and `showInactive`).
+   */
+  private ensureHostInitialized(): boolean {
+    if (this.host.isAlive()) return true
+    const parent = this.parentWindow
+    if (!parent || parent.isDestroyed()) return false
+    this.host.init(parent)
+    return this.host.isAlive()
   }
 
   private sendState(state: BookmarkOverlayState, force = false): void {

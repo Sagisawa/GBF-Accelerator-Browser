@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Terminal } from 'lucide-vue-next'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -10,6 +11,10 @@ import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
+
+// Cache the 50-row window instead of slicing inside the template: a new array identity per
+// render forces every row to re-render whenever a single log line arrives.
+const visibleLogs = computed(() => store.logs.slice(-50))
 </script>
 
 <template>
@@ -36,8 +41,8 @@ const { t } = useI18n()
         {{ t('accelerator.noLogs') }}
       </div>
       <div
-        v-for="(item, idx) in store.logs.slice(-50)"
-        :key="idx"
+        v-for="(item, idx) in visibleLogs"
+        :key="item._seq ?? idx"
         class="break-all flex items-start gap-2"
       >
         <span v-if="item.time" class="text-label-tertiary tnum shrink-0">[{{ item.time }}]</span>

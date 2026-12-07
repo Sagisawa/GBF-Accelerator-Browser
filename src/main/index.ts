@@ -19,6 +19,7 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   type AppLanguage,
+  type AppSettings,
   type AppTheme,
   type DockState,
   type ProfileActionResult,
@@ -48,6 +49,7 @@ import { resolvePortableUserDataDir } from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
+import { diffAppSettingsChanges, shouldResyncImmersiveHandle } from './settingsSyncDiff'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { UpdaterManager } from './updaterManager'
 import { isMacScrollSwipeMonitorActive } from './macClipHelper'
@@ -87,6 +89,8 @@ let managedProxyManager: ManagedProxyManager | null = null
  */
 let engineSessionReady: Promise<void> = Promise.resolve()
 let appSettingsManager: AppSettingsManager | null = null
+/** Last snapshot handed to `onSettingsChanged`, so single-field edits skip unrelated syncs. */
+let prevSettings: AppSettings | null = null
 let profileManager: ProfileManager | null = null
 let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
@@ -752,57 +756,98 @@ async function bootstrap(): Promise<void> {
         },
       })
       broadcastToAllShells(IPC_CHANNELS.APP_SETTINGS_CHANGED, settings)
-      // Attach/detach the native swipe monitor so an off switch costs nothing.
-      for (const runtime of runtimes.values()) {
-        runtime.windowManager.setTrackpadSwipeEnabled()
-        runtime.companionWindows.setTrackpadSwipeEnabled()
-      }
-      extensionNotificationOverlay?.setAppearance({
-        theme: settings.theme,
-        language: settings.language,
-      })
-      if (!settings.extensionDesktopNotificationEnabled) {
-        extensionNotificationOverlay?.clearAll()
-      }
-      for (const runtime of runtimes.values()) {
-        runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
-        runtime.setTheme(settings.theme)
-        runtime.windowManager.setLanguage(settings.language)
-        runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)
-        runtime.windowManager.setOverlayPersistentWhenUnfocused(
-          settings.overlayPersistentWhenUnfocused,
-        )
-        runtime.windowManager.setToolPanelAttachmentMode(settings.toolPanelAttachment)
-        runtime.setImmersiveToolbarTrigger(settings.immersiveToolbarTrigger)
-        runtime.windowManager.setImmersiveHoverDelayMs(settings.immersiveHoverDelayMs)
-        runtime.windowManager.setImmersiveHoverArea(settings.immersiveHoverArea)
-        runtime.syncImmersiveHandleOverlay()
-        runtime.companionWindows.setOverlayPersistentWhenUnfocused(
-          settings.overlayPersistentWhenUnfocused,
-        )
-        runtime.windowManager.setHomePage(settings.homePage)
-        runtime.syncGameEntry({ navigateIfChanged: true })
-        runtime.companionWindows.syncLanguage()
-        runtime.companionWindows.syncTheme(settings.theme)
-        runtime.companionWindows.syncAddressBarSettings()
-      }
-      applyMacDockIcon(settings.theme)
-      syncNativeTheme(settings.theme)
-      backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
-      bookmarkManager?.syncLanguage()
-      syncMacApplicationMenu(settings.language)
-      if (updaterManager) {
-        updateDialogWindow?.pushSnapshot({
-          state: updaterManager.getState(),
+      const changes = diffAppSettingsChanges(prevSettings, settings)
+      prevSettings = settings
+      // Shell UIs always receive the full snapshot; only the native side effects are gated.
+      if (changes.theme || changes.language) {
+        extensionNotificationOverlay?.setAppearance({
           theme: settings.theme,
           language: settings.language,
         })
+        if (updaterManager) {
+          updateDialogWindow?.pushSnapshot({
+            state: updaterManager.getState(),
+            theme: settings.theme,
+            language: settings.language,
+          })
+        }
+      }
+      if (changes.extensionDesktopNotificationDisabled) {
+        extensionNotificationOverlay?.clearAll()
+      }
+      for (const runtime of runtimes.values()) {
+        // Attach/detach the native swipe monitor so an off switch costs nothing.
+        if (changes.trackpadSwipe) {
+          runtime.windowManager.setTrackpadSwipeEnabled()
+          runtime.companionWindows.setTrackpadSwipeEnabled()
+        }
+        if (changes.onboarding) {
+          runtime.windowManager.setOnboardingActive(!settings.onboardingCompleted)
+        }
+        if (changes.theme) {
+          runtime.setTheme(settings.theme)
+          runtime.companionWindows.syncTheme(settings.theme)
+        }
+        if (changes.language) {
+          runtime.windowManager.setLanguage(settings.language)
+          runtime.companionWindows.syncLanguage()
+        }
+        if (changes.keepRunningInBackground) {
+          runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)
+        }
+        if (changes.overlayPersistentWhenUnfocused) {
+          runtime.windowManager.setOverlayPersistentWhenUnfocused(
+            settings.overlayPersistentWhenUnfocused,
+          )
+          runtime.companionWindows.setOverlayPersistentWhenUnfocused(
+            settings.overlayPersistentWhenUnfocused,
+          )
+        }
+        if (changes.toolPanelAttachment) {
+          runtime.windowManager.setToolPanelAttachmentMode(settings.toolPanelAttachment)
+        }
+        if (changes.immersiveToolbarTrigger) {
+          runtime.setImmersiveToolbarTrigger(settings.immersiveToolbarTrigger)
+        }
+        if (changes.immersiveHoverDelayMs) {
+          runtime.windowManager.setImmersiveHoverDelayMs(settings.immersiveHoverDelayMs)
+        }
+        if (changes.immersiveHoverArea) {
+          runtime.windowManager.setImmersiveHoverArea(settings.immersiveHoverArea)
+        }
+        // The handle overlay bakes in the current theme (pill colour), the localised shortcut
+        // tip and the onboarding-gated anchor, and none of setTheme / setLanguage /
+        // setOnboardingActive re-syncs it — see shouldResyncImmersiveHandle().
+        if (shouldResyncImmersiveHandle(changes)) {
+          runtime.syncImmersiveHandleOverlay()
+        }
+        if (changes.homePage) {
+          runtime.windowManager.setHomePage(settings.homePage)
+        }
+        if (changes.gameEntry) {
+          runtime.syncGameEntry({ navigateIfChanged: true })
+        }
+        if (changes.addressBar) {
+          runtime.companionWindows.syncAddressBarSettings()
+        }
+      }
+      if (changes.theme) {
+        applyMacDockIcon(settings.theme)
+        syncNativeTheme(settings.theme)
+      }
+      if (changes.keepRunningInBackground) {
+        backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
+      }
+      if (changes.language) {
+        bookmarkManager?.syncLanguage()
+        syncMacApplicationMenu(settings.language)
       }
     },
   })
   appSettingsManager.initBossKey()
 
   const initialSettings = appSettingsManager.getSettings()
+  prevSettings = initialSettings
   applyMacDockIcon(initialSettings.theme)
   syncNativeTheme(initialSettings.theme)
   diagnostics.setSettingEnabled(initialSettings.debugMode)

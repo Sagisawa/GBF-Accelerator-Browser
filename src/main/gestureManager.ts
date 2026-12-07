@@ -52,6 +52,8 @@ export interface GestureActionHandlers {
   onConfigChanged?: (config: GestureConfig) => void
 }
 
+const DEFAULT_OVERLAY_PREWARM_DELAY_MS = 1500
+
 interface RuntimeGestureContext {
   runtimeId: string
   overlay: GestureOverlay
@@ -61,6 +63,7 @@ interface RuntimeGestureContext {
   suppressContextMenuUntil: number
   pendingContextMenu: (() => void) | null
   activeSource: GesturePointerSource | null
+  prewarmTimer: NodeJS.Timeout | null
 }
 
 export class GestureManager {
@@ -71,6 +74,7 @@ export class GestureManager {
   private readonly globalOnConfigChanged?: (config: GestureConfig) => void
   private readonly getLanguage: () => AppLanguage
   private readonly platform: NodeJS.Platform
+  private readonly prewarmDelayMs: number
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private config: GestureConfig
@@ -82,6 +86,7 @@ export class GestureManager {
     onConfigChanged?: (config: GestureConfig) => void
     getLanguage?: () => AppLanguage
     persistDebounceMs?: number
+    prewarmDelayMs?: number
     platform?: NodeJS.Platform
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
     diagnosticsSink?: DiagnosticsSink
@@ -93,6 +98,12 @@ export class GestureManager {
     this.globalOnConfigChanged = options.onConfigChanged
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.platform = options.platform ?? process.platform
+    this.prewarmDelayMs =
+      typeof options.prewarmDelayMs === 'number' &&
+      Number.isFinite(options.prewarmDelayMs) &&
+      options.prewarmDelayMs >= 0
+        ? options.prewarmDelayMs
+        : DEFAULT_OVERLAY_PREWARM_DELAY_MS
     this.onCorruptStorage = options.onCorruptStorage
     this.diagnosticsSink = options.diagnosticsSink
     this.config = this.loadConfig()
@@ -101,12 +112,39 @@ export class GestureManager {
     }
   }
 
+  private shouldPrewarmOverlay(): boolean {
+    return this.config.enabled && (this.config.showTrail || this.config.showHint)
+  }
+
+  private clearPrewarmTimer(ctx: RuntimeGestureContext): void {
+    if (ctx.prewarmTimer) {
+      clearTimeout(ctx.prewarmTimer)
+      ctx.prewarmTimer = null
+    }
+  }
+
+  private scheduleOverlayPrewarm(ctx: RuntimeGestureContext): void {
+    this.clearPrewarmTimer(ctx)
+    if (!this.shouldPrewarmOverlay()) return
+    const timer = setTimeout(() => {
+      ctx.prewarmTimer = null
+      if (this.runtimes.get(ctx.runtimeId) !== ctx || !this.shouldPrewarmOverlay()) return
+      ctx.overlay.prewarm?.()
+    }, this.prewarmDelayMs)
+    timer.unref?.()
+    ctx.prewarmTimer = timer
+  }
+
   registerRuntime(
     runtimeId: string,
     overlay: GestureOverlay,
     handlers: GestureActionHandlers,
   ): void {
-    this.runtimes.set(runtimeId, {
+    const existing = this.runtimes.get(runtimeId)
+    if (existing) {
+      this.clearPrewarmTimer(existing)
+    }
+    const ctx: RuntimeGestureContext = {
       runtimeId,
       overlay,
       handlers,
@@ -118,12 +156,16 @@ export class GestureManager {
       suppressContextMenuUntil: 0,
       pendingContextMenu: null,
       activeSource: null,
-    })
+      prewarmTimer: null,
+    }
+    this.runtimes.set(runtimeId, ctx)
+    this.scheduleOverlayPrewarm(ctx)
   }
 
   unregisterRuntime(runtimeId: string): void {
     const ctx = this.runtimes.get(runtimeId)
     if (!ctx) return
+    this.clearPrewarmTimer(ctx)
     ctx.recognizer.reset()
     ctx.activeBounds = null
     ctx.suppressContextMenuUntil = 0
@@ -208,6 +250,7 @@ export class GestureManager {
   }
 
   updateConfig(patch: Partial<GestureConfig>): GestureConfig {
+    const wasPrewarmEligible = this.shouldPrewarmOverlay()
     this.config = sanitizeGestureConfig({
       ...this.config,
       ...patch,
@@ -216,19 +259,37 @@ export class GestureManager {
     if (!this.config.enabled) {
       this.cancelActiveGesture()
     }
+    this.syncPrewarmTimers(wasPrewarmEligible)
     this.saveConfig()
     this.emitConfigChanged()
     return this.getConfig()
   }
 
   resetConfig(): GestureConfig {
+    const wasPrewarmEligible = this.shouldPrewarmOverlay()
     this.config = {
       ...DEFAULT_GESTURE_CONFIG,
       bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
     }
+    this.syncPrewarmTimers(wasPrewarmEligible)
     this.saveConfig()
     this.emitConfigChanged()
     return this.getConfig()
+  }
+
+  private syncPrewarmTimers(wasPrewarmEligible: boolean): void {
+    const isEligible = this.shouldPrewarmOverlay()
+    if (!isEligible) {
+      for (const ctx of this.runtimes.values()) {
+        this.clearPrewarmTimer(ctx)
+      }
+      return
+    }
+    if (!wasPrewarmEligible) {
+      for (const ctx of this.runtimes.values()) {
+        this.scheduleOverlayPrewarm(ctx)
+      }
+    }
   }
 
   handlePointerEvent(
@@ -260,6 +321,13 @@ export class GestureManager {
       // second takes over, so neither can draw a trail for the other's pointer.
       if (ctx.recognizer.isTracking() && ctx.activeSource !== null && ctx.activeSource !== source) {
         this.cancelActiveGesture(ctx.runtimeId)
+      }
+      // Fallback if the user starts a gesture before the deferred idle prewarm fires:
+      // warm immediately while still below the activation threshold, skipped when both
+      // trail and hint rendering are off.
+      if (this.shouldPrewarmOverlay()) {
+        this.clearPrewarmTimer(ctx)
+        ctx.overlay.prewarm?.()
       }
       ctx.activeSource = source
       ctx.suppressContextMenuUntil = 0
@@ -529,6 +597,7 @@ export class GestureManager {
 
   dispose(): void {
     for (const ctx of this.runtimes.values()) {
+      this.clearPrewarmTimer(ctx)
       ctx.recognizer.reset()
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0

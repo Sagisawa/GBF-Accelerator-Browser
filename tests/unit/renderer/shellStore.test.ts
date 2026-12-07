@@ -274,6 +274,94 @@ describe('useShellStore (happy-dom)', () => {
     expect(mockApi.setEngineLogStreamActive).toHaveBeenLastCalledWith(false)
   })
 
+  it('stamps unique increasing _seq keys and truncates the log window to MAX_LOGS', async () => {
+    const store = useShellStore()
+    await store.init()
+    await store.setActiveTab('accelerator')
+
+    emit(
+      'sseLogs',
+      Array.from({ length: 40 }, (_, i) => ({ level: 'info', msg: `line-${i}` })),
+    )
+    expect(store.logs).toHaveLength(40)
+
+    const firstSeqs = store.logs.map((entry) => entry._seq)
+    expect(new Set(firstSeqs).size).toBe(40)
+    for (let i = 1; i < firstSeqs.length; i += 1) {
+      expect(firstSeqs[i]).toBeGreaterThan(firstSeqs[i - 1])
+    }
+
+    // A burst larger than the cap keeps only the newest 150 lines.
+    emit(
+      'sseLogs',
+      Array.from({ length: 200 }, (_, i) => ({ level: 'info', msg: `bulk-${i}` })),
+    )
+    expect(store.logs).toHaveLength(150)
+    expect(store.logs[0].msg).toBe('bulk-50')
+    expect(store.logs[149].msg).toBe('bulk-199')
+
+    const windowSeqs = store.logs.map((entry) => entry._seq)
+    expect(new Set(windowSeqs).size).toBe(150)
+    for (let i = 1; i < windowSeqs.length; i += 1) {
+      expect(windowSeqs[i]).toBeGreaterThan(windowSeqs[i - 1])
+    }
+
+    // The internal key must stay out of the log payload shape.
+    expect(Object.keys(store.logs[0])).not.toContain('_seq')
+
+    store.dispose()
+  })
+
+  it('survives non-object and frozen log payloads instead of dropping the batch', async () => {
+    const store = useShellStore()
+    await store.init()
+    await store.setActiveTab('accelerator')
+
+    const frozen = Object.freeze({ level: 'info', msg: 'frozen-line' })
+    expect(() =>
+      emit('sseLogs', [null, 'bare-string', 42, [1, 2], frozen, { level: 'info', msg: 'ok' }]),
+    ).not.toThrow()
+
+    expect(store.logs).toHaveLength(6)
+    // Non-objects are wrapped into renderable entries.
+    expect(store.logs[0].raw).toBe('null')
+    expect(store.logs[1].raw).toBe('bare-string')
+    expect(store.logs[2].raw).toBe('42')
+    expect(store.logs[3].raw).toBe('[1,2]')
+    // A frozen entry is copied rather than mutated in place.
+    expect(store.logs[4].msg).toBe('frozen-line')
+    expect(store.logs[5].msg).toBe('ok')
+    expect(Object.isFrozen(store.logs[4])).toBe(false)
+
+    const seqs = store.logs.map((entry) => entry._seq)
+    expect(new Set(seqs).size).toBe(6)
+    for (let i = 1; i < seqs.length; i += 1) {
+      expect(seqs[i]).toBeGreaterThan(seqs[i - 1])
+    }
+
+    store.dispose()
+  })
+
+  it('normalises non-object log entries coming back from /api/logs', async () => {
+    mockApi.controlRequest.mockImplementation(async (req: { path: string }) => {
+      if (req.path === '/api/logs') {
+        return { ok: true, status: 200, data: { logs: [null, 'snapshot-line'] } }
+      }
+      return { ok: false, status: 503, data: null }
+    })
+
+    const store = useShellStore()
+    await store.init()
+    await store.refreshEngineState()
+
+    expect(store.logs).toHaveLength(2)
+    expect(store.logs[0].raw).toBe('null')
+    expect(store.logs[1].raw).toBe('snapshot-line')
+    expect(new Set(store.logs.map((entry) => entry._seq)).size).toBe(2)
+
+    store.dispose()
+  })
+
   it('updates dock modes, theme, and collapse state via bridge API', async () => {
     const store = useShellStore()
     await store.init()

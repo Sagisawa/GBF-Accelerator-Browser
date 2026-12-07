@@ -17,6 +17,7 @@ const FEEDBACK_DURATION_MS = 1900
 
 export class FloatingBallOverlay {
   private readonly host: TransparentOverlayWindow
+  private parentWindow: BaseWindow | null = null
   private lastSerializedSnapshot = ''
   private pendingSnapshot: FloatingBallOverlaySnapshot | null = null
   private lastSnapshot: FloatingBallOverlaySnapshot | null = null
@@ -61,8 +62,9 @@ export class FloatingBallOverlay {
     })
   }
 
+  /** Records the host window only; the BrowserWindow is created on first real show. */
   init(parent: BaseWindow): void {
-    this.host.init(parent)
+    this.parentWindow = parent
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -123,8 +125,6 @@ export class FloatingBallOverlay {
       language: params.language,
     }
 
-    if (!this.host.isAlive()) return
-
     const { visible, clipBounds, state, theme, language } = params
     const activeBalls = state.balls.filter((b) => b.enabled)
     if (
@@ -138,6 +138,8 @@ export class FloatingBallOverlay {
       this.hideImmediate()
       return
     }
+
+    if (!this.ensureHostInitialized()) return
 
     const targetBounds: Rectangle = {
       x: clipBounds.x,
@@ -171,11 +173,27 @@ export class FloatingBallOverlay {
     this.stopMacDragTracking()
     this.interactionActive = false
     this.host.dispose()
+    this.parentWindow = null
     this.lastSerializedSnapshot = ''
     this.pendingSnapshot = null
     this.lastSnapshot = null
     this.activeFeedback = null
     this.lastLayoutParams = null
+  }
+
+  /**
+   * Materialises the overlay window on demand so a disabled floating ball costs no renderer
+   * process. Returns false when there is no live host window to attach to.
+   *
+   * Pin state is inherited directly from `parent.isAlwaysOnTop()` inside `TransparentOverlayWindow`
+   * (on both `init` and `showInactive`).
+   */
+  private ensureHostInitialized(): boolean {
+    if (this.host.isAlive()) return true
+    const parent = this.parentWindow
+    if (!parent || parent.isDestroyed()) return false
+    this.host.init(parent)
+    return this.host.isAlive()
   }
 
   private isPointOverBall(localX: number, localY: number): boolean {

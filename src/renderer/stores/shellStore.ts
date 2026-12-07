@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   APP_FULL_NAME,
@@ -99,6 +99,14 @@ import {
   type ThemeTransitionOrigin,
 } from '../utils/theme'
 import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnapshotSync'
+
+/**
+ * A log line as rendered by the shell. `_seq` is a renderer-local monotonic id used as the
+ * `v-for` key: without it, appending one line to a full 50-row window recycles every row.
+ * It is defined as a non-enumerable property so it never leaks into IPC payloads,
+ * `JSON.stringify` fallbacks or deep-equality assertions on the raw log shape.
+ */
+export type ShellLogEntry = LogEntry & { readonly _seq: number }
 
 export interface GoTelemetrySummary {
   enabled?: boolean
@@ -275,7 +283,9 @@ export const useShellStore = defineStore('shell', () => {
     noteCode: null,
     noteDetail: null,
   })
-  const logs = ref<LogEntry[]>([])
+  // Log lines are append-only and never mutated in place, so a shallowRef keeps Vue from
+  // proxying every entry (and every nested string) on each incoming SSE batch.
+  const logs = shallowRef<ShellLogEntry[]>([])
 
   const layout = ref<LayoutState>({
     rightWidth: 400,
@@ -411,6 +421,43 @@ export const useShellStore = defineStore('shell', () => {
   })
 
   const MAX_LOGS = 150
+  /** Renderer-local monotonic id; reset per store instance so keys never collide across roles. */
+  let nextLogSeq = 0
+
+  /**
+   * A log frame may carry any valid JSON (`null`, a bare string, a number), so entries are
+   * normalised before rendering instead of letting a non-object crash the whole batch.
+   */
+  function normalizeLogEntry(entry: unknown): LogEntry {
+    if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
+      return entry as LogEntry
+    }
+    if (typeof entry === 'string') return { raw: entry }
+    try {
+      return { raw: JSON.stringify(entry) ?? String(entry) }
+    } catch {
+      return { raw: String(entry) }
+    }
+  }
+
+  function stampLogEntries(entries: readonly unknown[]): ShellLogEntry[] {
+    const stamped: ShellLogEntry[] = []
+    for (const entry of entries) {
+      const normalized = normalizeLogEntry(entry)
+      // Frozen payloads are copied instead of throwing on defineProperty.
+      const item = (
+        Object.isExtensible(normalized) ? normalized : { ...normalized }
+      ) as ShellLogEntry
+      Object.defineProperty(item, '_seq', {
+        value: ++nextLogSeq,
+        enumerable: false,
+        configurable: true,
+      })
+      stamped.push(item)
+    }
+    return stamped
+  }
+
   const shellRole = ref<'main' | 'panel'>('panel')
   let initialized = false
   let pollTimer: number | null = null
@@ -469,10 +516,10 @@ export const useShellStore = defineStore('shell', () => {
     const queued = pendingSseLogs
     pendingSseLogs = []
     if (queued.length >= MAX_LOGS) {
-      logs.value = queued.slice(-MAX_LOGS)
+      logs.value = stampLogEntries(queued.slice(-MAX_LOGS))
       return
     }
-    const merged = logs.value.concat(queued)
+    const merged = logs.value.concat(stampLogEntries(queued))
     logs.value = merged.length > MAX_LOGS ? merged.slice(-MAX_LOGS) : merged
   }
 
@@ -588,7 +635,7 @@ export const useShellStore = defineStore('shell', () => {
       api.onSseLogs((entries) => {
         if (!Array.isArray(entries) || entries.length === 0) return
         if (isAcceleratorViewActive() && pendingSseLogs.length === 0) {
-          const merged = logs.value.concat(entries)
+          const merged = logs.value.concat(stampLogEntries(entries))
           logs.value = merged.length > MAX_LOGS ? merged.slice(-MAX_LOGS) : merged
           return
         }
@@ -834,7 +881,7 @@ export const useShellStore = defineStore('shell', () => {
     }
     if (logsResp.ok && Array.isArray(logsResp.data?.logs)) {
       pendingSseLogs = []
-      logs.value = logsResp.data.logs.slice(-MAX_LOGS)
+      logs.value = stampLogEntries(logsResp.data.logs.slice(-MAX_LOGS))
     }
     if (taskResp.ok && taskResp.data) {
       cacheTaskStatus.value = taskResp.data

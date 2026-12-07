@@ -411,8 +411,8 @@ describe('BookmarkOverlay', () => {
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
     overlay.init(parent)
-    const win = createdWindows[1]
-    win.webContents.emit('did-finish-load')
+    // Lazy contract: init() only records the host window, no hidden Chromium is spawned.
+    expect(createdWindows).toHaveLength(1)
 
     const state = {
       list: DEFAULT_BOOKMARK_LIST,
@@ -425,6 +425,11 @@ describe('BookmarkOverlay', () => {
       state,
       gameScale: 2,
     })
+
+    // The first real show is what materialises the overlay window.
+    const win = createdWindows[1]
+    expect(win).toBeDefined()
+    win.webContents.emit('did-finish-load')
 
     expect(win.setBounds).toHaveBeenLastCalledWith({
       x: 56,
@@ -484,6 +489,163 @@ describe('BookmarkOverlay', () => {
     })
 
     overlay.dispose()
+  })
+})
+
+describe('lazy overlay creation', () => {
+  it('keeps the bookmark overlay dormant until a visible, enabled layout arrives', () => {
+    const overlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      expect(createdWindows).toHaveLength(1)
+
+      const enabledState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+      }
+      const disabledState = {
+        ...enabledState,
+        config: { ...enabledState.config, enabled: false },
+      }
+      const clipBounds = { x: 0, y: 0, width: 640, height: 900 }
+
+      // Hidden pane, disabled feature, and missing clip bounds must all stay window-free.
+      overlay.syncLayout({ visible: false, clipBounds, state: enabledState })
+      overlay.syncLayout({ visible: true, clipBounds, state: disabledState })
+      overlay.syncLayout({ visible: true, clipBounds: null, state: enabledState })
+      expect(createdWindows).toHaveLength(1)
+
+      // First eligible layout materialises the window and inherits the parent's pin state.
+      ;(parent as unknown as InstanceType<typeof MockOverlayBrowserWindow>).setAlwaysOnTop(true)
+      overlay.syncLayout({ visible: true, clipBounds, state: enabledState })
+      expect(createdWindows).toHaveLength(2)
+      const win = createdWindows[1]
+      expect(win.isAlwaysOnTop()).toBe(true)
+
+      // Later layout syncs reuse the same window.
+      overlay.syncLayout({ visible: true, clipBounds, state: enabledState })
+      expect(createdWindows).toHaveLength(2)
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('keeps syncAlwaysOnTop a no-op while dormant and mirrors the parent pin state once live', () => {
+    const overlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      // Syncing while dormant must never spawn a window.
+      overlay.syncAlwaysOnTop(true)
+      expect(createdWindows).toHaveLength(1)
+
+      overlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 0, width: 640, height: 900 },
+        state: { list: DEFAULT_BOOKMARK_LIST, config: { ...DEFAULT_BOOKMARK_CONFIG } },
+      })
+      const win = createdWindows[1]
+      expect(win).toBeDefined()
+      // Pin state follows the live host window (`parent.isAlwaysOnTop()`).
+      expect(win.isAlwaysOnTop()).toBe(false)
+
+      // Once materialised, explicit always-on-top syncs are forwarded immediately.
+      overlay.syncAlwaysOnTop(true)
+      expect(win.isAlwaysOnTop()).toBe(true)
+      overlay.syncAlwaysOnTop(false)
+      expect(win.isAlwaysOnTop()).toBe(false)
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('keeps the floating ball overlay dormant while disabled and materialises on first show', () => {
+    const overlay = new FloatingBallOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      overlay.init(parent)
+      expect(createdWindows).toHaveLength(1)
+
+      const clipBounds = { x: 0, y: 0, width: 600, height: 800 }
+      const state = createDefaultFloatingBallState()
+
+      overlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: { ...state, enabled: false },
+        theme: 'light',
+        language: 'zh',
+      })
+      overlay.syncLayout({
+        visible: false,
+        clipBounds,
+        state,
+        theme: 'light',
+        language: 'zh',
+      })
+      overlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: { ...state, balls: state.balls.map((ball) => ({ ...ball, enabled: false })) },
+        theme: 'light',
+        language: 'zh',
+      })
+      expect(createdWindows).toHaveLength(1)
+      // Snapshot stays available for IPC callers even with no window materialised.
+      expect(overlay.getCurrentSnapshot()).not.toBeNull()
+
+      // Syncing while dormant must not spawn a window; pinning the parent is inherited on first show.
+      overlay.syncAlwaysOnTop(true)
+      expect(createdWindows).toHaveLength(1)
+      ;(parent as unknown as InstanceType<typeof MockOverlayBrowserWindow>).setAlwaysOnTop(true)
+
+      overlay.syncLayout({ visible: true, clipBounds, state, theme: 'light', language: 'zh' })
+      expect(createdWindows).toHaveLength(2)
+      const win = createdWindows[1]
+      expect(win.isAlwaysOnTop()).toBe(true)
+      win.webContents.emit('did-finish-load')
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'floatingBall:overlaySnapshot',
+        expect.objectContaining({ viewportWidth: 600, viewportHeight: 800 }),
+      )
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('prewarm materialises the gesture overlay once, before any frame is drawn', () => {
+    const overlay = new GestureOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    overlay.init(parent)
+    expect(createdWindows).toHaveLength(1)
+
+    overlay.prewarm()
+    expect(createdWindows).toHaveLength(2)
+
+    // Repeated prewarms reuse the same window.
+    overlay.prewarm()
+    expect(createdWindows).toHaveLength(2)
+
+    overlay.dispose()
+    overlay.prewarm()
+    expect(createdWindows).toHaveLength(2)
   })
 })
 
@@ -913,8 +1075,7 @@ describe('darwin cursor forwarding', () => {
 
     try {
       overlay.init(parent)
-      const win = createdWindows[createdWindows.length - 1]
-      win.webContents.emit('did-finish-load')
+      expect(createdWindows).toHaveLength(1)
 
       const state = createDefaultFloatingBallState()
       state.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
@@ -925,6 +1086,9 @@ describe('darwin cursor forwarding', () => {
         theme: 'dark',
         language: 'zh',
       })
+
+      const win = createdWindows[1]
+      win.webContents.emit('did-finish-load')
 
       const snapshot = overlay.getCurrentSnapshot()!
       const ballPos = snapshot.balls[0].pixelPos
@@ -979,8 +1143,7 @@ describe('darwin cursor forwarding', () => {
 
     try {
       overlay.init(parent)
-      const win = createdWindows[createdWindows.length - 1]
-      win.webContents.emit('did-finish-load')
+      expect(createdWindows).toHaveLength(1)
 
       const state = createDefaultFloatingBallState()
       overlay.syncLayout({
@@ -990,6 +1153,9 @@ describe('darwin cursor forwarding', () => {
         theme: 'dark',
         language: 'zh',
       })
+
+      const win = createdWindows[1]
+      win.webContents.emit('did-finish-load')
 
       overlay.setInteractive(true)
       overlay.setInteractionActive(true)
@@ -1028,9 +1194,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
 
     try {
       overlay.init(parent)
-      const firstWin = createdWindows[1]
-      expect(firstWin.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false)
-      firstWin.webContents.emit('did-finish-load')
+      // Lazy contract: init() must not create the gesture overlay window.
+      expect(createdWindows).toHaveLength(1)
 
       const bounds = { x: 10, y: 40, width: 420, height: 600 }
       const frame = {
@@ -1049,10 +1214,14 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
         showHint: true,
       }
 
-      // First show raises overlay without stealing focus and records one show event
+      // First show materialises the overlay, raises it without stealing focus, and records
+      // exactly one show event.
       overlay.showFrame(bounds, frame)
+      const firstWin = createdWindows[1]
+      expect(firstWin.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false)
       expect(firstWin.moveTop).toHaveBeenCalledTimes(1)
       expect(events.some((e) => e.event === 'gesture-overlay-show')).toBe(true)
+      firstWin.webContents.emit('did-finish-load')
 
       // Renderer crash triggers automatic recreation with preserved bounds
       firstWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })

@@ -14,6 +14,7 @@ vi.mock('electron', () => ({
 import { GestureManager } from '@main/gestureManager'
 
 const tempDirs: string[] = []
+const createdManagers: GestureManager[] = []
 
 function makeTempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-gm-test-'))
@@ -22,6 +23,9 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
+  while (createdManagers.length > 0) {
+    createdManagers.pop()!.dispose()
+  }
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -30,6 +34,7 @@ afterEach(() => {
 function createTestManager(platform: NodeJS.Platform) {
   const goBack = vi.fn()
   const overlay = {
+    prewarm: vi.fn(),
     showFrame: vi.fn(),
     fadeOut: vi.fn(),
     hideImmediate: vi.fn(),
@@ -51,6 +56,7 @@ function createTestManager(platform: NodeJS.Platform) {
       openTarouWindowPanel: vi.fn(),
     },
   })
+  createdManagers.push(manager)
   return { manager, goBack, overlay }
 }
 
@@ -89,6 +95,97 @@ describe('GestureManager modifier glide source', () => {
     expect(overlay.showFrame).not.toHaveBeenCalled()
     expect(overlay.hideImmediate).toHaveBeenCalled()
     expect(manager.isTracking('default')).toBe(false)
+  })
+
+  it('prewarms the overlay on pointer down only while trail or hint rendering is on', () => {
+    const { manager, overlay } = createTestManager('darwin')
+
+    cursorPoint = { x: 300, y: 200 }
+    manager.handlePointerEvent('down', 'default', 'mouse')
+    expect(overlay.prewarm).toHaveBeenCalledTimes(1)
+    manager.handlePointerEvent('up', 'default', 'mouse')
+
+    manager.updateConfig({ showTrail: false, showHint: false })
+    cursorPoint = { x: 300, y: 200 }
+    manager.handlePointerEvent('down', 'default', 'mouse')
+    expect(overlay.prewarm).toHaveBeenCalledTimes(1)
+    manager.handlePointerEvent('up', 'default', 'mouse')
+
+    // A disabled gesture never warms a window at all.
+    manager.updateConfig({ enabled: false })
+    cursorPoint = { x: 300, y: 200 }
+    manager.handlePointerEvent('down', 'default', 'mouse')
+    expect(overlay.prewarm).toHaveBeenCalledTimes(1)
+    manager.dispose()
+  })
+
+  it('prewarms registered overlays after the idle delay only while gestures and visuals are on', () => {
+    vi.useFakeTimers()
+    const overlay = {
+      prewarm: vi.fn(),
+      showFrame: vi.fn(),
+      fadeOut: vi.fn(),
+      hideImmediate: vi.fn(),
+    }
+    const manager = new GestureManager({
+      userDataDir: makeTempDir(),
+      platform: 'darwin',
+      prewarmDelayMs: 500,
+      overlay: overlay as never,
+      handlers: {
+        getOverlayBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        navigate: vi.fn(),
+        toggleMute: vi.fn(),
+        toggleRightCollapse: vi.fn(),
+        toggleMobageBar: vi.fn(),
+        toggleGbfSubmenu: vi.fn(),
+        openTarouWindowPanel: vi.fn(),
+      },
+    })
+
+    try {
+      // Does not block synchronous startup registration.
+      expect(overlay.prewarm).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(499)
+      expect(overlay.prewarm).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(overlay.prewarm).toHaveBeenCalledTimes(1)
+
+      // Disabling visuals keeps newly registered runtimes dormant.
+      manager.updateConfig({ showTrail: false, showHint: false })
+      const secondOverlay = {
+        prewarm: vi.fn(),
+        showFrame: vi.fn(),
+        fadeOut: vi.fn(),
+        hideImmediate: vi.fn(),
+      }
+      manager.registerRuntime('companion', secondOverlay as never, {
+        getOverlayBounds: () => ({ x: 0, y: 0, width: 400, height: 600 }),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        navigate: vi.fn(),
+        toggleMute: vi.fn(),
+        toggleRightCollapse: vi.fn(),
+        toggleMobageBar: vi.fn(),
+        toggleGbfSubmenu: vi.fn(),
+        openTarouWindowPanel: vi.fn(),
+      })
+      vi.advanceTimersByTime(1000)
+      expect(secondOverlay.prewarm).not.toHaveBeenCalled()
+
+      // Re-enabling trail schedules idle prewarm; unregistering cancels it before firing.
+      manager.updateConfig({ showTrail: true })
+      manager.unregisterRuntime('companion')
+      vi.advanceTimersByTime(1000)
+      expect(secondOverlay.prewarm).not.toHaveBeenCalled()
+    } finally {
+      manager.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('lets a modifier glide take over an in-flight right-button drag', () => {
@@ -138,6 +235,7 @@ describe('GestureManager modifier glide source', () => {
       platform: 'darwin',
       diagnosticsSink: sink,
       overlay: {
+        prewarm: vi.fn(),
         showFrame: vi.fn(),
         fadeOut: vi.fn(),
         hideImmediate: vi.fn(),
@@ -155,6 +253,7 @@ describe('GestureManager modifier glide source', () => {
         openTarouWindowPanel: vi.fn(),
       },
     })
+    createdManagers.push(manager)
 
     cursorPoint = { x: 300, y: 200 }
     manager.handlePointerEvent('down', 'default', 'modifier')
@@ -236,6 +335,7 @@ describe('GestureManager macOS context-menu deferral', () => {
     )
     const goBack = vi.fn()
     const overlay = {
+      prewarm: vi.fn(),
       showFrame: vi.fn(),
       fadeOut: vi.fn(),
       hideImmediate: vi.fn(),
@@ -260,6 +360,7 @@ describe('GestureManager macOS context-menu deferral', () => {
         openTarouWindowPanel: vi.fn(),
       },
     })
+    createdManagers.push(manager)
 
     cursorPoint = { x: 300, y: 200 }
     manager.handlePointerEvent('down', 'default')

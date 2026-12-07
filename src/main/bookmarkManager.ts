@@ -1,7 +1,16 @@
 import path from 'node:path'
-import { Menu, type BaseWindow, type Input, type MenuItemConstructorOptions, type MouseInputEvent, type Rectangle } from 'electron'
+import {
+  Menu,
+  type BaseWindow,
+  type Input,
+  type MenuItemConstructorOptions,
+  type MouseInputEvent,
+  type Rectangle,
+  type WebContents,
+} from 'electron'
 import {
   assignBookmarkKeymap,
+  computeBookmarkEffectiveScale,
   deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
@@ -19,6 +28,7 @@ import {
   type BookmarkExportPayload,
   type BookmarkImportResult,
   type BookmarkItem,
+  type BookmarkOverlayState,
   type BookmarkState,
 } from '@shared/bookmarks'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
@@ -204,6 +214,24 @@ export class BookmarkManager {
 
   getState(): BookmarkState {
     return this.cloneState()
+  }
+
+  /**
+   * Returns the full overlay payload (`effectiveScale` + `language`) when `sender` belongs to
+   * a registered `BookmarkOverlay`, so its initial `getState()` pull renders with the exact
+   * live scale and locale instead of briefly flashing constructor defaults (`zh` / `1x`).
+   */
+  getOverlayStateBySender(sender: WebContents): BookmarkOverlayState | null {
+    for (const ctx of this.runtimes.values()) {
+      if (!ctx.overlay.ownsWebContents(sender)) continue
+      const gameScale = ctx.handlers.getGameScale?.() ?? 1
+      return {
+        ...this.cloneState(),
+        effectiveScale: computeBookmarkEffectiveScale(this.state.config, gameScale),
+        language: this.getLanguage(),
+      }
+    }
+    return null
   }
 
   updateConfig(patch: Partial<BookmarkConfig>): BookmarkState {
