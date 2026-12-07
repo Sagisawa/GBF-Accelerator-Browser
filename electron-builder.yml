@@ -20,6 +20,8 @@ files:
   - "!**/node_modules/.bin"
 
 extraResources:
+  - from: THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
   - from: resources/icon.png
     to: icon.png
   - from: resources/icon-dark.png
