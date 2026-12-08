@@ -20,6 +20,21 @@ export const LOGIN_FALLBACK_CENTER_WIDTH = 760
 export const EXTERNAL_PAGE_MIN_CONTENT_WIDTH = 960
 export const MAX_OS_MIN_WINDOW_CONTENT_WIDTH = 320
 export const WIN11_SNAP_SLOT_GUTTER_PX = 4
+export const WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX = 28
+
+/**
+ * Returns true when running on Windows 11 (NT 10.0 build >= 22000 or major > 10),
+ * leaving Windows 10 and non-Windows platforms unaffected.
+ */
+export function isWindows11Release(platform: NodeJS.Platform, osRelease: string): boolean {
+  if (platform !== 'win32') return false
+  const parts = osRelease.split('.')
+  const major = Number(parts[0])
+  const build = Number(parts[2])
+  if (!Number.isFinite(major)) return false
+  if (major > 10) return true
+  return major === 10 && Number.isFinite(build) && build >= 22000
+}
 /**
  * Windows can only land the window on a handful of outer widths: DWM frame insets and fractional
  * display scaling round differently at every size, so asking for a 480px content width can come
@@ -642,6 +657,7 @@ export interface OsMinWindowWidthInput {
   webZoomFactor?: number
   mobileViewportMode?: boolean
   onboardingActive?: boolean
+  win11SnapDividerCompensation?: boolean
   metrics: GamePageMetrics
 }
 
@@ -650,9 +666,12 @@ export interface OsMinWindowWidthInput {
  *
  * Windows 11 Snap Layouts validates `WM_GETMINMAXINFO.ptMinTrackSize.x` against the
  * layout's slot constraints (and misplaces 3-column layouts when `minWidth` exceeds
- * ~500 epx or narrow high-DPI slots). Capping content width at 320px keeps all 2/3/4-column
- * Snap Layouts reliable across resolutions and DPI scales, lets floating windows narrow
- * down to 320px, and still honors smaller zoomed game columns (e.g. 0.75x = 240px).
+ * ~500 epx or narrow high-DPI slots), while Snap Group divider drags add a built-in
+ * 28px overhead on top of `ptMinTrackSize.x`. Capping content width at 320px keeps all
+ * 2/3/4-column Snap Layouts reliable across resolutions and DPI scales, lets floating
+ * windows narrow down to 320px, honors smaller zoomed game columns (e.g. 0.75x = 240px),
+ * and subtracting 28px on Windows 11 lets Snap Group divider drags stop flush at 320px
+ * without leaving 14px side borders.
  */
 export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): number {
   const safeFrameExtraW = Math.max(
@@ -679,7 +698,13 @@ export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): numb
     coreContentWidth = Math.min(safePlanMinContent, Math.max(1, safeLeftSidebar + coreClipWidth))
   }
   const cappedContentWidth = Math.min(coreContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH)
-  const desiredOuterWidth = Math.max(1, cappedContentWidth + safeFrameExtraW)
+  const snapDividerOverhead = input.win11SnapDividerCompensation
+    ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
+    : 0
+  const desiredOuterWidth = Math.max(
+    1,
+    cappedContentWidth + safeFrameExtraW - snapDividerOverhead,
+  )
   if (!Number.isFinite(input.workAreaWidth) || input.workAreaWidth <= 0) {
     return desiredOuterWidth
   }

@@ -11,6 +11,7 @@ import {
   DEFAULT_GAME_METRICS,
   EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
   getWindowVerticalSnapBand,
+  isWindows11Release,
   isWindowSnappedToWorkArea,
   MAX_OS_MIN_WINDOW_CONTENT_WIDTH,
   POST_LOAD_SHRINK_SETTLE_MS,
@@ -18,6 +19,7 @@ import {
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
   STABLE_MOBILE_GBF_VIEW_WIDTH,
+  WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
 } from '../../src/main/gameViewport'
 import type { GamePageMetrics } from '../../src/shared/types'
 
@@ -1332,6 +1334,57 @@ describe('computeOsMinWindowOuterWidth', () => {
         metrics: metrics480WithSubmenu,
       }),
     ).toBe(334)
+  })
+
+  it('subtracts Win11 28px Snap Group divider overhead only on Windows 11 while preserving the 320px ceiling', () => {
+    expect(WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX).toBe(28)
+    expect(isWindows11Release('win32', '10.0.26200')).toBe(true)
+    expect(isWindows11Release('win32', '10.0.22000')).toBe(true)
+    expect(isWindows11Release('win32', '11.0.1000')).toBe(true)
+    expect(isWindows11Release('win32', '10.0.19045')).toBe(false)
+    expect(isWindows11Release('darwin', '24.5.0')).toBe(false)
+    expect(isWindows11Release('linux', '6.8.0')).toBe(false)
+
+    // Frameless 320px GBF column on Win11: 320 - 28 = 292 -> Snap Group divider stops flush at 320px
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 0,
+        planMinContentWidth: 320,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(292)
+
+    // With 14px frame insets: 320 + 14 - 28 = 306 (divider stops at 334 outer = 320 content)
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 1266,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        win11SnapDividerCompensation: true,
+        metrics: metrics480WithSubmenu,
+      }),
+    ).toBe(306)
+
+    // Narrower zoomed column (0.75x = 240px) also compensates divider overhead: 240 + 14 - 28 = 226
+    expect(
+      computeOsMinWindowOuterWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 546,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 0.75,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(226)
   })
 
   it('classifies external browsing URLs while excluding GBF, auth, and non-web schemes', () => {

@@ -1,3 +1,4 @@
+import os from 'node:os'
 import { screen, type BaseWindow, type Rectangle } from 'electron'
 import type { GamePageMetrics, PersistedWindowBounds } from '@shared/types'
 import type { DiagnosticsSink } from '../diagnostics'
@@ -5,10 +6,13 @@ import {
   computeGameViewportLayout,
   computeOsMinWindowOuterWidth,
   computeWindowFitPlan,
+  isWindows11Release,
   isWindowSnappedToWorkArea,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from '../gameViewport'
 import { queryWinWindowArranged } from '../winSnapHelper'
+
+const IS_WINDOWS_11 = isWindows11Release(process.platform, os.release())
 
 const RESTORE_TRANSITION_MS = 800
 const RESTORE_TRANSITION_GRACE_MS = 300
@@ -752,6 +756,7 @@ export class WindowBoundsController {
       webZoomFactor: inputs.gameZoomFactor,
       mobileViewportMode: inputs.mobileViewportMode,
       onboardingActive: inputs.onboardingActive,
+      win11SnapDividerCompensation: IS_WINDOWS_11,
       metrics: inputs.metrics,
     })
 

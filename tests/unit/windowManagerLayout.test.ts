@@ -399,6 +399,10 @@ import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import {
+  isWindows11Release,
+  WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
+} from '../../src/main/gameViewport'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import {
   isMacPrimaryMouseButtonPressed,
@@ -3665,8 +3669,11 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     return { wm, win, gv, dir }
   }
 
-  it('caps OS minWidth at 320px content + frame across resolutions/zooms and uses minHeight=400', () => {
+  it('caps OS minWidth at 320px content + frame (minus Win11 divider overhead) across resolutions/zooms and uses minHeight=400', () => {
     const originalPlatform = process.platform
+    const win11Overhead = isWindows11Release(originalPlatform, os.release())
+      ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
+      : 0
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     const { wm, win } = setupInlineWindow('min-size-cap-')
     const displayMock = vi.mocked(screen.getDisplayMatching)
@@ -3675,11 +3682,11 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       win.contentExtraW = 14
       win.bounds = { x: 100, y: 100, width: 894, height: 820 }
 
-      // 1920x1080 workArea: keeps OS minWidth at 320 + frameExtraW (334px) even with inline panel & 1.5x zoom
+      // 1920x1080 workArea: keeps OS minWidth at 320 + frameExtraW - win11Overhead even with inline panel & 1.5x zoom
       wm.setGameZoomFactor(1.5)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
 
-      // 2560x1392 workArea: remains capped at 334px with #submenu open, Mobage bar visible, and 2.0x zoom
+      // 2560x1392 workArea: remains capped with #submenu open, Mobage bar visible, and 2.0x zoom
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 2560, height: 1392 },
       } as unknown as Electron.Display)
@@ -3691,17 +3698,17 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
         submenuWidthPx: 384,
       })
       wm.toggleGbfSubmenu()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
 
       wm.setGameZoomFactor(2)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
 
-      // High-DPI 1920x1080@125% (1536) and 2560x1440@150% (1706) stay capped at 334px
+      // High-DPI 1920x1080@125% (1536) and 2560x1440@150% (1706) stay capped
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 1536, height: 816 },
       } as unknown as Electron.Display)
       wm.setGameZoomFactor(1.25)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
 
       // Moving without resizing onto an ultra-narrow 960px display refreshes minWidth on WM_EXITSIZEMOVE without setBounds
       displayMock.mockReturnValue({
@@ -3711,10 +3718,13 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       const hooks = (win as unknown as { windowMessageHooks: Map<number, () => void> })
         .windowMessageHooks
       hooks.get(0x0232)?.()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 316, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
+        width: Math.min(334 - win11Overhead, 316),
+        height: 400,
+      })
       expect(win.setBoundsCalls).toHaveLength(0)
 
-      // 0.75x zoom on 320px game column allows shrinking below 320px (240 + 14 = 254px)
+      // 0.75x zoom on 320px game column allows shrinking below 320px (240 + 14 - win11Overhead)
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
       } as unknown as Electron.Display)
@@ -3724,7 +3734,7 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
         zoom: 1,
       })
       wm.setGameZoomFactor(0.75)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 254, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 254 - win11Overhead, height: 400 })
     } finally {
       displayMock.mockImplementation(() => ({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
