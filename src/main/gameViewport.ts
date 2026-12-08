@@ -19,6 +19,7 @@ export const STABLE_MOBILE_GBF_VIEW_WIDTH = 320
 export const LOGIN_FALLBACK_CENTER_WIDTH = 760
 export const EXTERNAL_PAGE_MIN_CONTENT_WIDTH = 960
 export const MAX_OS_MIN_WINDOW_CONTENT_WIDTH = 320
+export const WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH = 1920
 export const WIN11_SNAP_SLOT_GUTTER_PX = 4
 export const WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX = 28
 
@@ -664,14 +665,14 @@ export interface OsMinWindowWidthInput {
 /**
  * Computes the OS-enforced minimum outer window width for `setMinimumSize`.
  *
- * Windows 11 Snap Layouts validates `WM_GETMINMAXINFO.ptMinTrackSize.x` against the
- * layout's slot constraints (and misplaces 3-column layouts when `minWidth` exceeds
- * ~500 epx or narrow high-DPI slots), while Snap Group divider drags add a built-in
- * 28px overhead on top of `ptMinTrackSize.x`. Capping content width at 320px keeps all
- * 2/3/4-column Snap Layouts reliable across resolutions and DPI scales, lets floating
- * windows narrow down to 320px, honors smaller zoomed game columns (e.g. 0.75x = 240px),
- * and subtracting 28px on Windows 11 lets Snap Group divider drags stop flush at 320px
- * without leaving 14px side borders.
+ * In-game windows preserve their zoomed core game column width (excluding inline side
+ * panels and collapsible GBF `#submenu`), subtracting Windows 11's 28px Snap Group divider
+ * overhead so divider drags stop flush at the game column across zoom levels (e.g. 0.75x,
+ * 1.0x, 1.25x, 1.5x, 2.0x). The result is strictly capped to the active display's
+ * narrowest Win11 Snap Layout slot (`workArea / 4 - 4` for >= 1920px displays with 25%
+ * slots, `workArea / 3 - 4` for narrower/high-DPI displays with 3-column slots) so 2/3/4-column
+ * Snap Layouts remain reliable on every screen. Non-game/modal/onboarding views stay capped
+ * at 320px content width.
  */
 export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): number {
   const safeFrameExtraW = Math.max(
@@ -686,8 +687,10 @@ export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): numb
     0,
     Math.round(Number.isFinite(input.leftSidebarWidth) ? input.leftSidebarWidth : 0),
   )
-  let coreContentWidth = safePlanMinContent
-  if (!input.onboardingActive && input.metrics.hasGameColumn && !input.metrics.hasModalOverlay) {
+  const isCoreGameView =
+    !input.onboardingActive && input.metrics.hasGameColumn && !input.metrics.hasModalOverlay
+  let targetMinContentWidth: number
+  if (isCoreGameView) {
     const coreClipWidth = computeDesiredClipWidth(
       input.mobageBarVisible,
       false,
@@ -695,24 +698,27 @@ export function computeOsMinWindowOuterWidth(input: OsMinWindowWidthInput): numb
       input.webZoomFactor ?? 1,
       Boolean(input.mobileViewportMode),
     )
-    coreContentWidth = Math.min(safePlanMinContent, Math.max(1, safeLeftSidebar + coreClipWidth))
+    targetMinContentWidth = Math.min(safePlanMinContent, Math.max(1, safeLeftSidebar + coreClipWidth))
+  } else {
+    targetMinContentWidth = Math.min(safePlanMinContent, MAX_OS_MIN_WINDOW_CONTENT_WIDTH)
   }
-  const cappedContentWidth = Math.min(coreContentWidth, MAX_OS_MIN_WINDOW_CONTENT_WIDTH)
   const snapDividerOverhead = input.win11SnapDividerCompensation
     ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
     : 0
   const desiredOuterWidth = Math.max(
     1,
-    cappedContentWidth + safeFrameExtraW - snapDividerOverhead,
+    targetMinContentWidth + safeFrameExtraW - snapDividerOverhead,
   )
   if (!Number.isFinite(input.workAreaWidth) || input.workAreaWidth <= 0) {
     return desiredOuterWidth
   }
-  const narrowSlotCapOuterWidth = Math.max(
+  const slotDivisor =
+    input.workAreaWidth >= WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH ? 4 : 3
+  const snapSlotCapOuterWidth = Math.max(
     1,
-    Math.floor(input.workAreaWidth / 3) - WIN11_SNAP_SLOT_GUTTER_PX,
+    Math.floor(input.workAreaWidth / slotDivisor) - WIN11_SNAP_SLOT_GUTTER_PX,
   )
-  return Math.max(1, Math.min(desiredOuterWidth, narrowSlotCapOuterWidth))
+  return Math.max(1, Math.min(desiredOuterWidth, snapSlotCapOuterWidth))
 }
 
 export function computeGameViewportLayout(input: GameViewportInput): GameViewportLayout {

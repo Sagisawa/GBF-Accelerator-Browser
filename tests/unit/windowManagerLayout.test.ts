@@ -3669,7 +3669,7 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     return { wm, win, gv, dir }
   }
 
-  it('caps OS minWidth at 320px content + frame (minus Win11 divider overhead) across resolutions/zooms and uses minHeight=400', () => {
+  it('preserves zoomed core game width for OS minWidth within Win11 1/4 (>=1920) and 1/3 (<1920) Snap slot caps and uses minHeight=400', () => {
     const originalPlatform = process.platform
     const win11Overhead = isWindows11Release(originalPlatform, os.release())
       ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
@@ -3682,11 +3682,11 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       win.contentExtraW = 14
       win.bounds = { x: 100, y: 100, width: 894, height: 820 }
 
-      // 1920x1080 workArea: keeps OS minWidth at 320 + frameExtraW - win11Overhead even with inline panel & 1.5x zoom
+      // 1920x1080 workArea: 1.5x of 480px (=720px) clamps to 1/4 Snap slot cap (floor(1920/4)-4 = 476px)
       wm.setGameZoomFactor(1.5)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 476, height: 400 })
 
-      // 2560x1392 workArea: remains capped with #submenu open, Mobage bar visible, and 2.0x zoom
+      // 2560x1392 workArea: preserves 480px core game column (+ 14px frame - win11Overhead) and ignores #submenu
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 2560, height: 1392 },
       } as unknown as Electron.Display)
@@ -3698,30 +3698,28 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
         submenuWidthPx: 384,
       })
       wm.toggleGbfSubmenu()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 494 - win11Overhead, height: 400 })
 
+      // 2.0x on 2560x1392 clamps to 1/4 Snap slot cap (floor(2560/4)-4 = 636px)
       wm.setGameZoomFactor(2)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 636, height: 400 })
 
-      // High-DPI 1920x1080@125% (1536) and 2560x1440@150% (1706) stay capped
+      // High-DPI 1920x1080@125% (1536) clamps to 1/3 Snap slot cap (floor(1536/3)-4 = 508px)
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 1536, height: 816 },
       } as unknown as Electron.Display)
       wm.setGameZoomFactor(1.25)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334 - win11Overhead, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 508, height: 400 })
 
-      // Moving without resizing onto an ultra-narrow 960px display refreshes minWidth on WM_EXITSIZEMOVE without setBounds
+      // Moving without resizing onto a narrower 1280px (1080p@150%) display refreshes minWidth on WM_EXITSIZEMOVE to 1/3 cap (422px) without setBounds
       displayMock.mockReturnValue({
-        workArea: { x: 0, y: 0, width: 960, height: 720 },
+        workArea: { x: 0, y: 0, width: 1280, height: 720 },
       } as unknown as Electron.Display)
       win.setBoundsCalls.length = 0
       const hooks = (win as unknown as { windowMessageHooks: Map<number, () => void> })
         .windowMessageHooks
       hooks.get(0x0232)?.()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
-        width: Math.min(334 - win11Overhead, 316),
-        height: 400,
-      })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 422, height: 400 })
       expect(win.setBoundsCalls).toHaveLength(0)
 
       // 0.75x zoom on 320px game column allows shrinking below 320px (240 + 14 - win11Overhead)
