@@ -1,9 +1,12 @@
+import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { BaseWindow } from 'electron'
 import {
   computeWinMaximizeButtonRect,
   computeWinTopDragBand,
+  performWinWindowDrag,
   queryWinWindowArranged,
+  registerWinCursorMoveListener,
   WinSnapMaximizeController,
   type WinSnapNativeEvent,
   type WinSnapNativeModule,
@@ -344,5 +347,179 @@ describe('winSnapHelper', () => {
         { loadAddon: () => makeAddon(() => true) },
       ),
     ).toBe(null)
+  })
+
+  it('hands off native window drag via performWinWindowDrag and forwards native-drag-end callbacks', () => {
+    const fakeHandle = Buffer.alloc(8, 7)
+    const fakeWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => fakeHandle,
+    } as unknown as BaseWindow
+
+    let nativeCallback: ((event: WinSnapNativeEvent) => void) | null = null
+    const performDragSpy = vi.fn(() => true)
+    const mockAddon: WinSnapNativeModule = {
+      attachMaximizeHitTest: vi.fn((_hwnd, cb) => {
+        nativeCallback = cb
+        return true
+      }),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      performWindowDrag: performDragSpy,
+    }
+
+    const onNativeDragEnded = vi.fn()
+    const ctrl = new WinSnapMaximizeController({ loadAddon: () => mockAddon })
+    expect(
+      ctrl.attach(fakeWin, {
+        onHoverActiveChanged: vi.fn(),
+        onClick: vi.fn(),
+        onNativeDragEnded,
+      }),
+    ).toBe(true)
+
+    expect(performWinWindowDrag(fakeWin, { loadAddon: () => mockAddon })).toBe(true)
+    expect(performDragSpy).toHaveBeenCalledWith(fakeHandle)
+
+    nativeCallback!('native-drag-end')
+    expect(onNativeDragEnded).toHaveBeenCalledTimes(1)
+
+    // Degrades safely to false when unavailable, throwing, or destroyed
+    expect(
+      performWinWindowDrag(fakeWin, {
+        loadAddon: () => ({
+          ...mockAddon,
+          performWindowDrag: vi.fn(() => {
+            throw new Error('drag failed')
+          }),
+        }),
+      }),
+    ).toBe(false)
+    expect(
+      performWinWindowDrag(fakeWin, {
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+        }),
+      }),
+    ).toBe(false)
+    expect(performWinWindowDrag(null, { loadAddon: () => mockAddon })).toBe(false)
+    expect(
+      performWinWindowDrag(
+        {
+          isDestroyed: () => true,
+          getNativeWindowHandle: () => fakeHandle,
+        } as unknown as BaseWindow,
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBe(false)
+
+    ctrl.detach(fakeWin)
+  })
+
+  it('ref-counts native Win32 cursor watch per window, isolates listener errors, and detaches on last unsubscribe or close', () => {
+    const makeFakeWin = () => {
+      const ee = new EventEmitter()
+      let destroyed = false
+      const handle = Buffer.alloc(8, 9)
+      return Object.assign(ee, {
+        handle,
+        isDestroyed: () => destroyed,
+        getNativeWindowHandle: () => handle,
+        markClosed: () => {
+          destroyed = true
+          ee.emit('closed')
+        },
+      })
+    }
+
+    let nativeCursorCb: (() => void) | null = null
+    const attachSpy = vi.fn((_hwnd: Buffer, cb: () => void) => {
+      nativeCursorCb = cb
+      return true
+    })
+    const detachSpy = vi.fn(() => true)
+    const mockAddon: WinSnapNativeModule = {
+      attachMaximizeHitTest: vi.fn(() => true),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      attachCursorWatch: attachSpy,
+      detachCursorWatch: detachSpy,
+    }
+
+    const win1 = makeFakeWin()
+    const listenerA = vi.fn(() => {
+      throw new Error('listener A failed')
+    })
+    const listenerB = vi.fn()
+
+    const unsubA = registerWinCursorMoveListener(win1 as unknown as BaseWindow, listenerA, {
+      loadAddon: () => mockAddon,
+    })
+    const unsubB = registerWinCursorMoveListener(win1 as unknown as BaseWindow, listenerB, {
+      loadAddon: () => mockAddon,
+    })
+    expect(unsubA).not.toBeNull()
+    expect(unsubB).not.toBeNull()
+    expect(attachSpy).toHaveBeenCalledTimes(1)
+    expect(detachSpy).not.toHaveBeenCalled()
+
+    nativeCursorCb!()
+    expect(listenerA).toHaveBeenCalledTimes(1)
+    expect(listenerB).toHaveBeenCalledTimes(1)
+
+    // Unsubscribing first listener keeps native watch active for second listener
+    unsubA!()
+    unsubA!()
+    expect(detachSpy).not.toHaveBeenCalled()
+    nativeCursorCb!()
+    expect(listenerA).toHaveBeenCalledTimes(1)
+    expect(listenerB).toHaveBeenCalledTimes(2)
+
+    // Unsubscribing final listener detaches once (idempotent on repeat calls)
+    unsubB!()
+    unsubB!()
+    expect(detachSpy).toHaveBeenCalledTimes(1)
+    expect(detachSpy).toHaveBeenCalledWith(win1.handle)
+
+    // Closing a window auto-detaches remaining subscribers
+    attachSpy.mockClear()
+    detachSpy.mockClear()
+    const win2 = makeFakeWin()
+    const unsub2 = registerWinCursorMoveListener(win2 as unknown as BaseWindow, vi.fn(), {
+      loadAddon: () => mockAddon,
+    })
+    expect(unsub2).not.toBeNull()
+    expect(attachSpy).toHaveBeenCalledTimes(1)
+    win2.markClosed()
+    expect(detachSpy).toHaveBeenCalledTimes(1)
+    unsub2!()
+    expect(detachSpy).toHaveBeenCalledTimes(1)
+
+    // Returns null safely when addon/export unavailable or attach fails
+    const win3 = makeFakeWin()
+    expect(
+      registerWinCursorMoveListener(win3 as unknown as BaseWindow, vi.fn(), {
+        loadAddon: () => null,
+      }),
+    ).toBeNull()
+    expect(
+      registerWinCursorMoveListener(win3 as unknown as BaseWindow, vi.fn(), {
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+        }),
+      }),
+    ).toBeNull()
+    expect(
+      registerWinCursorMoveListener(win3 as unknown as BaseWindow, vi.fn(), {
+        loadAddon: () => ({
+          ...mockAddon,
+          attachCursorWatch: vi.fn(() => false),
+        }),
+      }),
+    ).toBeNull()
   })
 })

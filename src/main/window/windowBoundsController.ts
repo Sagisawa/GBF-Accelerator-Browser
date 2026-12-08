@@ -61,6 +61,7 @@ export interface BoundsControllerHost {
   }
   isClosingOrDisposed(): boolean
   onRightWidthDragged(nextWidth: number): void
+  onNativeSizeMoveEnd?: () => void
   saveLayout(): void
   updateViewBounds(): void
 }
@@ -186,6 +187,7 @@ export class WindowBoundsController {
         this.isNativeSizeMoveActive = false
         this.lastUserGeometryAt = Date.now()
         this.refreshMinimumWindowSize(mainWindow, host)
+        host.onNativeSizeMoveEnd?.()
         if (this.pendingSettleAfterSizeMove) {
           this.pendingSettleAfterSizeMove = false
           this.scheduleResizeSettle(host)

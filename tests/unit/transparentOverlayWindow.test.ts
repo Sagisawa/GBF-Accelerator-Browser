@@ -12,6 +12,8 @@ const {
   mockRegisterMacMouseMoveListener,
   mockRegisterMacMouseDragListener,
   mockIsMacPrimaryMouseButtonPressed,
+  winCursorWatchState,
+  mockRegisterWinCursorMoveListener,
 } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
@@ -91,6 +93,30 @@ const {
     }
   })
   const isPrimaryPressed = vi.fn(() => buttonState.primaryDown)
+  const winWatch = {
+    enabled: false,
+    listenersByWin: new Map<unknown, Set<() => void>>(),
+    emit: (win: unknown) => {
+      const set = winWatch.listenersByWin.get(win)
+      if (!set) return
+      for (const cb of Array.from(set)) cb()
+    },
+  }
+  const registerWinCursor = vi.fn((win: unknown, listener: () => void) => {
+    if (!winWatch.enabled || !win) return null
+    let set = winWatch.listenersByWin.get(win)
+    if (!set) {
+      set = new Set<() => void>()
+      winWatch.listenersByWin.set(win, set)
+    }
+    set.add(listener)
+    return () => {
+      set!.delete(listener)
+      if (set!.size === 0) {
+        winWatch.listenersByWin.delete(win)
+      }
+    }
+  })
 
   return {
     createdWindows: windows,
@@ -104,8 +130,14 @@ const {
     mockRegisterMacMouseMoveListener: registerMouseMoveListener,
     mockRegisterMacMouseDragListener: registerMouseDragListener,
     mockIsMacPrimaryMouseButtonPressed: isPrimaryPressed,
+    winCursorWatchState: winWatch,
+    mockRegisterWinCursorMoveListener: registerWinCursor,
   }
 })
+
+vi.mock('../../src/main/winSnapHelper', () => ({
+  registerWinCursorMoveListener: mockRegisterWinCursorMoveListener,
+}))
 
 vi.mock('../../src/main/macClipHelper', () => ({
   setMacWindowAcceptsMouseMoved: mockSetMacWindowAcceptsMouseMoved,
@@ -150,6 +182,9 @@ afterEach(() => {
   mockRegisterMacMouseMoveListener.mockClear()
   mockRegisterMacMouseDragListener.mockClear()
   mockIsMacPrimaryMouseButtonPressed.mockClear()
+  winCursorWatchState.enabled = false
+  winCursorWatchState.listenersByWin.clear()
+  mockRegisterWinCursorMoveListener.mockClear()
   delete process.env.ELECTRON_RENDERER_URL
 })
 
@@ -1319,6 +1354,114 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       expect(host.isVisible()).toBe(true)
     } finally {
       host.dispose()
+    }
+  })
+
+  it('uses native Win32 cursor watch on parented overlays with zero polling timers and falls back for unparented overlays', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    winCursorWatchState.enabled = true
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'immersiveHandleOverlayPreload.js',
+      htmlFile: 'immersiveHandleOverlay.html',
+      forwardMouseEvents: true,
+      preArmInteractiveFromCursorPoll: true,
+      shouldBeInteractiveAt: (pt) => pt.y <= 15,
+    })
+
+    const unparented = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'extensionNotificationPreload.js',
+      htmlFile: 'extensionNotification.html',
+      forwardMouseEvents: true,
+    })
+
+    try {
+      host.init(parent)
+      const overlayWin = createdWindows[createdWindows.length - 1]
+      overlayWin.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 400, height: 40 })
+      host.showInactive()
+      await Promise.resolve()
+
+      // Native watch is attached to both parent and overlay windows
+      expect(winCursorWatchState.listenersByWin.has(parent)).toBe(true)
+      expect(winCursorWatchState.listenersByWin.has(overlayWin)).toBe(true)
+
+      // Advancing timers without native events performs ZERO polling
+      cursorState.x = 200
+      cursorState.y = 110
+      overlayWin.setIgnoreMouseEvents.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS * 10)
+      expect(overlayWin.setIgnoreMouseEvents).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      // Native move on parent arms interactive immediately (0ms delay)
+      winCursorWatchState.emit(parent)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenCalledWith({
+        type: 'mouseMove',
+        x: 100,
+        y: 10,
+      })
+
+      // Native move on interactive overlay outside the hit band disarms immediately
+      overlayWin.setIgnoreMouseEvents.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+      cursorState.y = 128
+      winCursorWatchState.emit(overlayWin)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenCalledWith({
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
+
+      // Ending a drag outside the hit band resyncs on the next microtask without waiting for mouse move
+      cursorState.y = 108
+      winCursorWatchState.emit(parent)
+      expect(host.isInteractive()).toBe(true)
+      host.setInteractionActive(true)
+      cursorState.y = 220
+      winCursorWatchState.emit(overlayWin)
+      expect(host.isInteractive()).toBe(true)
+      host.setInteractionActive(false)
+      await Promise.resolve()
+      expect(host.isInteractive()).toBe(false)
+
+      // hide() detaches native listeners cleanly
+      host.hide()
+      expect(winCursorWatchState.listenersByWin.has(parent)).toBe(false)
+      expect(winCursorWatchState.listenersByWin.has(overlayWin)).toBe(false)
+
+      // Unparented transient overlay (e.g. desktop notification) falls back to sharedCursorPoller
+      unparented.init()
+      const notifWin = createdWindows[createdWindows.length - 1]
+      notifWin.webContents.emit('did-finish-load')
+      unparented.setBoundsIfChanged({ x: 1500, y: 900, width: 320, height: 100 })
+      unparented.showInactive()
+      cursorState.x = 1550
+      cursorState.y = 920
+      vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
+      expect(notifWin.webContents.sendInputEvent).toHaveBeenCalledWith({
+        type: 'mouseMove',
+        x: 50,
+        y: 20,
+      })
+    } finally {
+      unparented.dispose()
+      host.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 })

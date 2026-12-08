@@ -529,6 +529,9 @@ export class ProfileRuntime {
       this.topToastOverlay?.syncBounds(this.windowManager.getTopToastAnchorBounds())
       this.syncImmersiveHandleOverlay()
     })
+    this.windowManager.setOnNativeDragEnded(() => {
+      this.immersiveHandleOverlay.finishNativeDrag()
+    })
     this.windowManager.setOnBeforeInputEvent((input, source) =>
       this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
     )

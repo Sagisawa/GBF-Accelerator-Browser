@@ -2,7 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { BaseWindow } from 'electron'
 
-export type WinSnapNativeEvent = 'hover-enter' | 'hover-leave' | 'press-down' | 'press-up' | 'click'
+export type WinSnapNativeEvent =
+  | 'hover-enter'
+  | 'hover-leave'
+  | 'press-down'
+  | 'press-up'
+  | 'click'
+  | 'native-drag-end'
 
 export interface WinSnapNativeModule {
   attachMaximizeHitTest(
@@ -26,6 +32,9 @@ export interface WinSnapNativeModule {
     enabled: boolean,
   ): boolean
   isWindowArranged?(windowHandle: Buffer): boolean | undefined
+  performWindowDrag?(windowHandle: Buffer): boolean
+  attachCursorWatch?(windowHandle: Buffer, onCursorMove: () => void): boolean
+  detachCursorWatch?(windowHandle: Buffer): boolean
 }
 
 export interface WinMaximizeButtonRect {
@@ -44,6 +53,7 @@ export interface WinMaxButtonState {
 export interface WinSnapMaximizeCallbacks {
   onHoverActiveChanged: (state: WinMaxButtonState) => void
   onClick: () => void
+  onNativeDragEnded?: () => void
 }
 
 let cachedAddon: WinSnapNativeModule | null | undefined
@@ -110,6 +120,137 @@ export function queryWinWindowArranged(
     return typeof result === 'boolean' ? result : null
   } catch {
     return null
+  }
+}
+
+/**
+ * Hands off the active primary-button drag on `win` (or its owned overlay) to the native
+ * Windows caption move/Snap loop via `win_snap.node`. Returns `true` when the async native
+ * drag handoff was queued (completion will emit `'native-drag-end'` on the attached controller),
+ * or `false` when unavailable so callers can fall back to JS `setBounds` dragging.
+ */
+export function performWinWindowDrag(
+  win: BaseWindow | null,
+  options?: { loadAddon?: () => WinSnapNativeModule | null },
+): boolean {
+  if (!win || win.isDestroyed() || typeof win.getNativeWindowHandle !== 'function') {
+    return false
+  }
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.performWindowDrag !== 'function') {
+    return false
+  }
+  try {
+    return Boolean(addon.performWindowDrag(win.getNativeWindowHandle()))
+  } catch {
+    return false
+  }
+}
+
+interface WinCursorWatchEntry {
+  listeners: Set<() => void>
+  detach: () => void
+}
+
+const winCursorWatchRegistry = new WeakMap<BaseWindow, WinCursorWatchEntry>()
+
+/**
+ * Subscribes to native per-window Win32 cursor move/leave notifications (`WM_MOUSEMOVE`,
+ * `WM_NCMOUSEMOVE`, `WM_SETCURSOR`, `WM_MOUSELEAVE`, `WM_NCMOUSELEAVE`) without installing
+ * any global system hook. Multiple subscribers on the same `BaseWindow` share a single native
+ * subclass and detach automatically when the last listener unsubscribes or the window closes.
+ *
+ * Returns an unsubscribe function when native cursor watching is active, or `null` when
+ * unavailable (non-Windows, missing/legacy addon, or attach failure) so callers can fall back.
+ */
+export function registerWinCursorMoveListener(
+  win: BaseWindow | null,
+  listener: () => void,
+  options?: { loadAddon?: () => WinSnapNativeModule | null },
+): (() => void) | null {
+  if (!win || win.isDestroyed() || typeof win.getNativeWindowHandle !== 'function') {
+    return null
+  }
+
+  let entry = winCursorWatchRegistry.get(win)
+  if (!entry) {
+    const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+    if (
+      !addon ||
+      typeof addon.attachCursorWatch !== 'function' ||
+      typeof addon.detachCursorWatch !== 'function'
+    ) {
+      return null
+    }
+    let handle: Buffer
+    try {
+      handle = win.getNativeWindowHandle()
+    } catch {
+      return null
+    }
+    const listeners = new Set<() => void>()
+    let attached = false
+    try {
+      attached = Boolean(
+        addon.attachCursorWatch(handle, () => {
+          for (const cb of Array.from(listeners)) {
+            try {
+              cb()
+            } catch {
+              // One failing listener must not stall sibling subscribers.
+            }
+          }
+        }),
+      )
+    } catch {
+      return null
+    }
+    if (!attached) {
+      return null
+    }
+
+    let detached = false
+    const onClosed = (): void => {
+      detachEntry()
+    }
+    const detachEntry = (): void => {
+      if (detached) return
+      detached = true
+      if (winCursorWatchRegistry.get(win) === createdEntry) {
+        winCursorWatchRegistry.delete(win)
+      }
+      if (typeof win.removeListener === 'function') {
+        try {
+          win.removeListener('closed', onClosed)
+        } catch {
+          // Ignore listener cleanup errors during teardown
+        }
+      }
+      listeners.clear()
+      try {
+        addon.detachCursorWatch?.(handle)
+      } catch {
+        // Ignore native teardown errors
+      }
+    }
+
+    const createdEntry: WinCursorWatchEntry = { listeners, detach: detachEntry }
+    winCursorWatchRegistry.set(win, createdEntry)
+    if (typeof win.once === 'function') {
+      win.once('closed', onClosed)
+    }
+    entry = createdEntry
+  }
+
+  entry.listeners.add(listener)
+  let unsubscribed = false
+  return () => {
+    if (unsubscribed) return
+    unsubscribed = true
+    entry.listeners.delete(listener)
+    if (entry.listeners.size === 0) {
+      entry.detach()
+    }
   }
 }
 
@@ -376,6 +517,9 @@ export class WinSnapMaximizeController {
         this.active = false
         this.emitStateIfChanged()
         this.callbacks?.onClick()
+        break
+      case 'native-drag-end':
+        this.callbacks?.onNativeDragEnded?.()
         break
     }
   }

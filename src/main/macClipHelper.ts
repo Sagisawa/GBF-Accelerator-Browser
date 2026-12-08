@@ -334,6 +334,10 @@ export function registerMacMouseMoveListener(listener: () => void): () => void {
   }
 }
 
+export function isMacMouseMoveMonitorActive(): boolean {
+  return process.platform === 'darwin' && mouseMoveMonitorActive
+}
+
 const mouseDragListeners = new Set<(isMouseUp: boolean) => void>()
 let mouseDragMonitorActive = false
 

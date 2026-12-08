@@ -7,6 +7,7 @@ import {
   setMacWindowAcceptsMouseMoved,
   setMacWindowExcludedFromWindowsMenu,
 } from './macClipHelper'
+import { registerWinCursorMoveListener } from './winSnapHelper'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
@@ -152,6 +153,11 @@ export class TransparentOverlayWindow {
   private cursorWasInside = false
   private lastForwardedLocal: { x: number; y: number } | null = null
   private unregisterMacMouseListener: (() => void) | null = null
+  private unregisterWinParentCursorListener: (() => void) | null = null
+  private unregisterWinOverlayCursorListener: (() => void) | null = null
+  private usingNativeWinCursorWatch = false
+  private nativeCursorResyncPending = false
+  private isForwardingCursor = false
   private unregisterCursorPoller: (() => void) | null = null
 
   constructor(options: TransparentOverlayWindowOptions) {
@@ -244,6 +250,9 @@ export class TransparentOverlayWindow {
         })
       }
       this.onReady?.()
+      if (this.usingNativeWinCursorWatch && this.isVisible()) {
+        this.scheduleNativeCursorResync()
+      }
     })
 
     overlay.webContents.on(
@@ -412,20 +421,62 @@ export class TransparentOverlayWindow {
           this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
         })
       }
-    } else if (shouldPollCursor(process.platform, this.forwardMouseEvents)) {
-      if (!this.unregisterCursorPoller) {
-        this.unregisterCursorPoller = sharedCursorPoller.subscribe((point) => {
-          this.forwardCursorAtScreenPoint(point)
-        })
+      return
+    }
+    if (shouldPollCursor(process.platform, this.forwardMouseEvents)) {
+      if (this.usingNativeWinCursorWatch || this.unregisterCursorPoller) {
+        return
       }
+      // Parented overlays (floating ball, bookmark bar, immersive handle) stay inside
+      // parentWindow, so native per-window Win32 cursor messages replace the 80ms timer.
+      if (this.parentWindow && !this.parentWindow.isDestroyed()) {
+        const onNativeMove = (): void => {
+          this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
+        }
+        const unregisterParent = registerWinCursorMoveListener(this.parentWindow, onNativeMove)
+        if (unregisterParent) {
+          this.unregisterWinParentCursorListener = unregisterParent
+          this.unregisterWinOverlayCursorListener = registerWinCursorMoveListener(
+            this.overlayWindow,
+            onNativeMove,
+          )
+          this.usingNativeWinCursorWatch = true
+          this.scheduleNativeCursorResync()
+          return
+        }
+      }
+      this.unregisterCursorPoller = sharedCursorPoller.subscribe((point) => {
+        this.forwardCursorAtScreenPoint(point)
+      })
     }
   }
 
   private stopCursorTracking(): void {
     this.unregisterMacMouseListener?.()
     this.unregisterMacMouseListener = null
+    this.unregisterWinParentCursorListener?.()
+    this.unregisterWinParentCursorListener = null
+    this.unregisterWinOverlayCursorListener?.()
+    this.unregisterWinOverlayCursorListener = null
+    this.usingNativeWinCursorWatch = false
+    this.nativeCursorResyncPending = false
     this.unregisterCursorPoller?.()
     this.unregisterCursorPoller = null
+  }
+
+  private scheduleNativeCursorResync(): void {
+    if (!this.usingNativeWinCursorWatch || this.nativeCursorResyncPending) return
+    this.nativeCursorResyncPending = true
+    queueMicrotask(() => {
+      if (!this.nativeCursorResyncPending) return
+      this.nativeCursorResyncPending = false
+      if (!this.usingNativeWinCursorWatch || this.disposed || !this.isVisible()) return
+      try {
+        this.forwardCursorAtScreenPoint(screen.getCursorScreenPoint())
+      } catch {
+        // Screen APIs can throw during teardown; skip this sample.
+      }
+    })
   }
 
   isAlive(): boolean {
@@ -473,7 +524,11 @@ export class TransparentOverlayWindow {
   }
 
   setInteractionActive(active: boolean): void {
+    const wasActive = this.interactionActive
     this.interactionActive = active
+    if (wasActive && !active && this.usingNativeWinCursorWatch && this.isVisible()) {
+      this.scheduleNativeCursorResync()
+    }
   }
 
   setInteractive(interactive: boolean): void {
@@ -496,6 +551,15 @@ export class TransparentOverlayWindow {
     }
     this.applyIgnoreMouseEvents(this.overlayWindow, interactive)
     this.onInteractiveChanged?.(interactive)
+    if (
+      !interactive &&
+      !this.isForwardingCursor &&
+      !this.preArmInteractiveFromCursorPoll &&
+      this.usingNativeWinCursorWatch &&
+      this.isVisible()
+    ) {
+      this.scheduleNativeCursorResync()
+    }
   }
 
   setBoundsIfChanged(targetBounds: Rectangle): boolean {
@@ -582,6 +646,16 @@ export class TransparentOverlayWindow {
     }
     const wc = this.overlayWindow.webContents
     if (wc.isDestroyed()) return
+    this.isForwardingCursor = true
+    try {
+      this.forwardCursorAtScreenPointInner(pt, wc)
+    } finally {
+      this.isForwardingCursor = false
+    }
+  }
+
+  private forwardCursorAtScreenPointInner(pt: Electron.Point, wc: WebContents): void {
+    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     let bounds = this.lastBounds ?? this.overlayWindow.getBounds()
     let inside =
       pt.x >= bounds.x &&

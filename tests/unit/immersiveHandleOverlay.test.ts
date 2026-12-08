@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 
-const { createdWindows, cursorPoint, macHelperState, MockBrowserWindow } = vi.hoisted(() => {
+const { createdWindows, cursorPoint, macHelperState, winHelperState, MockBrowserWindow } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
   const windows: InstanceType<typeof MockWindow>[] = []
   const cursor = { x: 0, y: 0 }
@@ -10,6 +10,11 @@ const { createdWindows, cursorPoint, macHelperState, MockBrowserWindow } = vi.ho
     performDragResult: false,
     enableMonitor: vi.fn(() => true),
     performDrag: vi.fn((_win?: unknown) => macState.performDragResult),
+  }
+  const winState = {
+    performDragResult: false,
+    performDrag: vi.fn((_win?: unknown) => winState.performDragResult),
+    registerCursor: vi.fn(() => null as (() => void) | null),
   }
 
   class MockWC extends EE {
@@ -76,9 +81,15 @@ const { createdWindows, cursorPoint, macHelperState, MockBrowserWindow } = vi.ho
     createdWindows: windows,
     cursorPoint: cursor,
     macHelperState: macState,
+    winHelperState: winState,
     MockBrowserWindow: MockWindow,
   }
 })
+
+vi.mock('@main/winSnapHelper', () => ({
+  performWinWindowDrag: (win: unknown) => winHelperState.performDrag(win),
+  registerWinCursorMoveListener: () => winHelperState.registerCursor(),
+}))
 
 vi.mock('electron', () => ({
   BaseWindow: MockBrowserWindow,
@@ -115,6 +126,10 @@ describe('ImmersiveHandleOverlay', () => {
     macHelperState.performDragResult = false
     macHelperState.enableMonitor.mockClear()
     macHelperState.performDrag.mockClear()
+    winHelperState.performDragResult = false
+    winHelperState.performDrag.mockClear()
+    winHelperState.registerCursor.mockReset()
+    winHelperState.registerCursor.mockReturnValue(null)
   })
 
   it('computes top-edge drag/handle bounds with corner margins on wide windows and rejects empty anchors', () => {
@@ -595,6 +610,131 @@ describe('ImmersiveHandleOverlay', () => {
     } finally {
       overlay.dispose()
       vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('hands off immersive strip and handle drags to native Win32 drag, ignores lostpointercapture endDrag, and finishes on finishNativeDrag', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const parent = new MockBrowserWindow({})
+    parent.setBounds({ x: 200, y: 150, width: 640, height: 800 })
+    const onRequestReveal = vi.fn()
+    const dragStates: boolean[] = []
+    const overlay = new ImmersiveHandleOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      onDragStateChanged: (dragging) => dragStates.push(dragging),
+      onRequestReveal,
+    })
+
+    try {
+      overlay.init(parent as unknown as Electron.BaseWindow)
+      overlay.syncLayout({
+        visible: true,
+        showHandlePill: true,
+        dragAreaHeight: 20,
+        anchorBounds: { x: 200, y: 150, width: 640, height: 800 },
+        theme: 'light',
+        title: 'Handle',
+      })
+      const overlayWin = createdWindows[1]
+      overlayWin.webContents.emit('did-finish-load')
+      overlayWin.webContents.send.mockClear()
+      parent.setBounds.mockClear()
+
+      // 1. Strip drag hands off immediately to performWinWindowDrag(parent)
+      winHelperState.performDragResult = true
+      cursorPoint.x = 300
+      cursorPoint.y = 155
+      overlay.beginDrag('strip')
+      expect(winHelperState.performDrag).toHaveBeenCalledTimes(1)
+      expect(winHelperState.performDrag).toHaveBeenCalledWith(parent)
+      expect(overlay.isDragging()).toBe(true)
+
+      // Renderer-side lostpointercapture/blur endDrag(true) is ignored during native Win32 drag
+      overlay.endDrag(true)
+      expect(overlay.isDragging()).toBe(true)
+
+      // Owned Win32 overlay still tracks mainWindow move updates during native drag
+      overlayWin.setBounds.mockClear()
+      overlay.syncLayout({
+        visible: true,
+        showHandlePill: true,
+        dragAreaHeight: 20,
+        anchorBounds: { x: 320, y: 210, width: 640, height: 800 },
+        theme: 'light',
+        title: 'Handle',
+      })
+      expect(overlayWin.setBounds).toHaveBeenCalledWith({
+        x: 320 + IMMERSIVE_HANDLE_EDGE_MARGIN,
+        y: 210,
+        width: 640 - IMMERSIVE_HANDLE_EDGE_MARGIN * 2,
+        height: IMMERSIVE_HANDLE_HEIGHT,
+      })
+
+      // Native drag completion finishes cleanly without revealing toolbar
+      overlay.finishNativeDrag()
+      expect(overlay.isDragging()).toBe(false)
+      expect(parent.setBounds).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.IMMERSIVE_HANDLE_DRAG_ENDED,
+        undefined,
+      )
+      expect(onRequestReveal).not.toHaveBeenCalled()
+
+      // 2. Short click (<4px) on handle pill still reveals toolbar without native drag
+      winHelperState.performDrag.mockClear()
+      cursorPoint.x = 520
+      cursorPoint.y = 216
+      overlay.beginDrag('handle')
+      expect(winHelperState.performDrag).not.toHaveBeenCalled()
+      cursorPoint.x = 521
+      cursorPoint.y = 217
+      overlay.updateDrag()
+      expect(winHelperState.performDrag).not.toHaveBeenCalled()
+      overlay.endDrag(false)
+      expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+      // 3. Handle pill drag >=4px hands off to native Win32 drag and finishes on finishNativeDrag
+      winHelperState.performDrag.mockClear()
+      parent.setBounds.mockClear()
+      cursorPoint.x = 520
+      cursorPoint.y = 216
+      overlay.beginDrag('handle')
+      cursorPoint.x = 534
+      cursorPoint.y = 230
+      overlay.updateDrag()
+      expect(winHelperState.performDrag).toHaveBeenCalledTimes(1)
+      expect(winHelperState.performDrag).toHaveBeenCalledWith(parent)
+      expect(parent.setBounds).not.toHaveBeenCalled()
+      overlay.endDrag(true)
+      expect(overlay.isDragging()).toBe(true)
+      overlay.finishNativeDrag()
+      expect(overlay.isDragging()).toBe(false)
+      expect(onRequestReveal).toHaveBeenCalledTimes(1)
+
+      // 4. Fallback to setBounds when performWinWindowDrag returns false
+      winHelperState.performDrag.mockClear()
+      winHelperState.performDragResult = false
+      parent.setBounds.mockClear()
+      cursorPoint.x = 300
+      cursorPoint.y = 215
+      overlay.beginDrag('strip')
+      expect(winHelperState.performDrag).toHaveBeenCalledTimes(1)
+      cursorPoint.x = 340
+      cursorPoint.y = 255
+      overlay.updateDrag()
+      expect(parent.setBounds).toHaveBeenLastCalledWith({
+        x: 240,
+        y: 190,
+        width: 640,
+        height: 800,
+      })
+      overlay.endDrag(false)
+      expect(dragStates).toEqual([true, false, true, false, true, false, true, false])
+    } finally {
+      overlay.dispose()
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })

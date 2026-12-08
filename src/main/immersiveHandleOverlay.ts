@@ -14,6 +14,7 @@ import {
   registerMacMouseDragListener,
 } from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import { performWinWindowDrag } from './winSnapHelper'
 
 export const IMMERSIVE_HANDLE_MIN_WIDTH = 48
 export const IMMERSIVE_HANDLE_EDGE_MARGIN = 16
@@ -202,6 +203,16 @@ export class ImmersiveHandleOverlay {
         }
       }
       this.startMacDragTracking()
+    } else if (process.platform === 'win32') {
+      if (safeSource === 'strip' && this.activeDrag.canMove) {
+        this.activeDrag.nativeDragAttempted = true
+        if (performWinWindowDrag(win)) {
+          this.activeDrag.nativeDrag = true
+          this.activeDrag.moved = true
+          this.host.setInteractive(false)
+          return
+        }
+      }
     }
   }
 
@@ -229,6 +240,13 @@ export class ImmersiveHandleOverlay {
         this.startMacNativeDragWatch()
         return
       }
+    } else if (process.platform === 'win32' && !drag.nativeDragAttempted) {
+      drag.nativeDragAttempted = true
+      if (performWinWindowDrag(win)) {
+        drag.nativeDrag = true
+        this.host.setInteractive(false)
+        return
+      }
     }
 
     const nextX = Math.round(drag.startBounds.x + dx)
@@ -246,9 +264,19 @@ export class ImmersiveHandleOverlay {
     }
   }
 
-  endDrag(canceled = false): void {
+  finishNativeDrag(): void {
+    if (!this.activeDrag?.nativeDrag) return
+    this.endDrag(false, { fromNative: true })
+  }
+
+  endDrag(canceled = false, options?: { fromNative?: boolean }): void {
     const drag = this.activeDrag
     if (!drag) return
+    if (drag.nativeDrag && process.platform === 'win32' && !options?.fromNative) {
+      // ReleaseCapture() during Windows native drag handoff triggers lostpointercapture/blur in
+      // the overlay renderer; wait for the authoritative native-drag-end event from win_snap.node.
+      return
+    }
     const hadNativeDrag = drag.nativeDrag
     this.stopMacDragTracking()
     this.activeDrag = null
@@ -324,7 +352,7 @@ export class ImmersiveHandleOverlay {
       title: nextState.title,
     }
     this.visibleState = nextState
-    if (this.activeDrag?.nativeDrag) {
+    if (this.activeDrag?.nativeDrag && process.platform === 'darwin') {
       const curBounds = this.host.getBounds()
       if (
         !curBounds ||

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 extern "C" {
@@ -122,8 +123,13 @@ static bool initNapiApi() {
   return true;
 }
 
-constexpr UINT_PTR kSnapSubclassId = 0x47424653;       // 'GBFS'
-constexpr UINT_PTR kChildSnapSubclassId = 0x47424643;  // 'GBFC'
+constexpr UINT_PTR kSnapSubclassId = 0x47424653;            // 'GBFS'
+constexpr UINT_PTR kChildSnapSubclassId = 0x47424643;       // 'GBFC'
+constexpr UINT_PTR kCursorWatchSubclassId = 0x47424357;     // 'GBCW'
+constexpr UINT_PTR kChildCursorWatchSubclassId = 0x47424343;// 'GBCC'
+constexpr UINT_PTR kCursorThrottleTimerId = 0x47424354;     // 'GBCT'
+constexpr UINT kWmStartNativeDrag = WM_APP + 0x5A3;
+constexpr ULONGLONG kCursorNotifyMinIntervalMs = 16;
 
 struct SubclassState {
   HWND hwnd = nullptr;
@@ -138,11 +144,30 @@ struct SubclassState {
   double topDragRightMarginDip = 0.0;
   bool hovered = false;
   bool pressed = false;
+  bool nativeDragPending = false;
   napi_threadsafe_function tsfn = nullptr;
   std::vector<HWND> childHwnds;
 };
 
+struct CursorWatchState {
+  HWND hwnd = nullptr;
+  napi_threadsafe_function tsfn = nullptr;
+  bool notifyPending = false;
+  bool trailingTimerArmed = false;
+  bool clientLeaveArmed = false;
+  bool ncLeaveArmed = false;
+  ULONGLONG lastNotifyTick = 0;
+  std::unordered_set<HWND> childHwnds;
+  std::unordered_set<HWND> armedLeaveChildren;
+};
+
 static std::unordered_map<HWND, SubclassState*> g_states;
+static std::unordered_map<HWND, CursorWatchState*> g_cursorStates;
+
+static bool isPrimaryMouseButtonDown() {
+  const int primaryVk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+  return (GetAsyncKeyState(primaryVk) & 0x8000) != 0;
+}
 
 using fn_GetDpiForWindow = UINT(WINAPI*)(HWND);
 using fn_IsWindowArranged = BOOL(WINAPI*)(HWND);
@@ -461,6 +486,22 @@ static LRESULT CALLBACK SnapSubclassProc(HWND hwnd,
       break;
     }
 
+    case kWmStartNativeDrag: {
+      state->nativeDragPending = false;
+      if (IsWindow(hwnd) && !IsIconic(hwnd) && !IsZoomed(hwnd) && isPrimaryMouseButtonDown()) {
+        ReleaseCapture();
+        POINT pt{};
+        GetCursorPos(&pt);
+        DefWindowProcW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+      }
+      // Re-lookup in g_states in case WM_NCDESTROY or detach ran during the modal drag loop.
+      auto it = g_states.find(hwnd);
+      if (it != g_states.end() && it->second) {
+        emitEvent(it->second, "native-drag-end");
+      }
+      return 0;
+    }
+
     case WM_NCDESTROY: {
       g_states.erase(hwnd);
       cleanupSubclassState(hwnd, state, true);
@@ -657,6 +698,239 @@ static napi_value setTopDragBand(napi_env env, napi_callback_info info) {
   return makeBool(env, true);
 }
 
+static bool armClientMouseLeave(HWND target) {
+  if (!target) return false;
+  TRACKMOUSEEVENT tme{};
+  tme.cbSize = sizeof(TRACKMOUSEEVENT);
+  tme.dwFlags = TME_LEAVE;
+  tme.hwndTrack = target;
+  return TrackMouseEvent(&tme) != FALSE;
+}
+
+static void callCursorJs(napi_env env, napi_value js_callback, void* context, void* /*data*/) {
+  HWND hwnd = reinterpret_cast<HWND>(context);
+  auto it = g_cursorStates.find(hwnd);
+  if (it == g_cursorStates.end() || !it->second) {
+    return;
+  }
+  it->second->notifyPending = false;
+  if (!env || !js_callback) return;
+  napi_value undefined = nullptr;
+  if (g_napi.get_undefined(env, &undefined) != napi_ok) return;
+  g_napi.call_function(env, undefined, js_callback, 0, nullptr, nullptr);
+}
+
+static void emitCursorWatchNow(CursorWatchState* state) {
+  if (!state || !state->tsfn) return;
+  if (state->trailingTimerArmed && IsWindow(state->hwnd)) {
+    KillTimer(state->hwnd, kCursorThrottleTimerId);
+    state->trailingTimerArmed = false;
+  }
+  state->lastNotifyTick = GetTickCount64();
+  if (state->notifyPending) return;
+  state->notifyPending = true;
+  if (g_napi.call_threadsafe_function(state->tsfn, nullptr, napi_tsfn_nonblocking) != napi_ok) {
+    state->notifyPending = false;
+  }
+}
+
+static void notifyCursorWatch(CursorWatchState* state, bool immediate) {
+  if (!state || !state->tsfn) return;
+  if (immediate) {
+    emitCursorWatchNow(state);
+    return;
+  }
+  const ULONGLONG now = GetTickCount64();
+  const ULONGLONG elapsed =
+      now >= state->lastNotifyTick ? (now - state->lastNotifyTick) : kCursorNotifyMinIntervalMs;
+  if (elapsed >= kCursorNotifyMinIntervalMs) {
+    emitCursorWatchNow(state);
+    return;
+  }
+  if (!state->trailingTimerArmed && IsWindow(state->hwnd)) {
+    const ULONGLONG remaining = kCursorNotifyMinIntervalMs - elapsed;
+    const UINT delayMs = remaining > 1 ? static_cast<UINT>(remaining) : 1u;
+    if (SetTimer(state->hwnd, kCursorThrottleTimerId, delayMs, nullptr) != 0) {
+      state->trailingTimerArmed = true;
+    }
+  }
+}
+
+static LRESULT CALLBACK ChildCursorWatchProc(HWND hwnd,
+                                             UINT msg,
+                                             WPARAM wParam,
+                                             LPARAM lParam,
+                                             UINT_PTR /*uIdSubclass*/,
+                                             DWORD_PTR dwRefData) {
+  auto* state = reinterpret_cast<CursorWatchState*>(dwRefData);
+  if (!state) {
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+  }
+
+  switch (msg) {
+    case WM_MOUSEMOVE: {
+      if (state->armedLeaveChildren.find(hwnd) == state->armedLeaveChildren.end() &&
+          armClientMouseLeave(hwnd)) {
+        state->armedLeaveChildren.insert(hwnd);
+      }
+      notifyCursorWatch(state, false);
+      break;
+    }
+
+    case WM_MOUSELEAVE: {
+      state->armedLeaveChildren.erase(hwnd);
+      notifyCursorWatch(state, true);
+      break;
+    }
+
+    case WM_NCDESTROY: {
+      state->childHwnds.erase(hwnd);
+      state->armedLeaveChildren.erase(hwnd);
+      RemoveWindowSubclass(hwnd, ChildCursorWatchProc, kChildCursorWatchSubclassId);
+      return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    default:
+      break;
+  }
+
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+static void attachChildCursorWatch(CursorWatchState* state, HWND child) {
+  if (!state || !child || child == state->hwnd || !IsWindow(child)) return;
+  if (!IsChild(state->hwnd, child)) return;
+  if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) return;
+  if (state->childHwnds.find(child) != state->childHwnds.end()) return;
+  if (SetWindowSubclass(child,
+                        ChildCursorWatchProc,
+                        kChildCursorWatchSubclassId,
+                        reinterpret_cast<DWORD_PTR>(state))) {
+    state->childHwnds.insert(child);
+  }
+}
+
+static BOOL CALLBACK enumChildCursorWatchProc(HWND child, LPARAM lParam) {
+  auto* state = reinterpret_cast<CursorWatchState*>(lParam);
+  attachChildCursorWatch(state, child);
+  return TRUE;
+}
+
+static void ensureChildCursorWatches(CursorWatchState* state) {
+  if (!state || !state->hwnd || !IsWindow(state->hwnd)) return;
+  EnumChildWindows(state->hwnd, enumChildCursorWatchProc, reinterpret_cast<LPARAM>(state));
+}
+
+static LRESULT CALLBACK CursorWatchProc(HWND hwnd,
+                                        UINT msg,
+                                        WPARAM wParam,
+                                        LPARAM lParam,
+                                        UINT_PTR uIdSubclass,
+                                        DWORD_PTR dwRefData);
+
+static void cleanupCursorWatchState(HWND hwnd, CursorWatchState* state, bool removeSubclass) {
+  if (!state) return;
+  if (state->trailingTimerArmed && IsWindow(hwnd)) {
+    KillTimer(hwnd, kCursorThrottleTimerId);
+    state->trailingTimerArmed = false;
+  }
+  for (HWND child : state->childHwnds) {
+    if (IsWindow(child)) {
+      RemoveWindowSubclass(child, ChildCursorWatchProc, kChildCursorWatchSubclassId);
+    }
+  }
+  state->childHwnds.clear();
+  state->armedLeaveChildren.clear();
+  if (removeSubclass && IsWindow(hwnd)) {
+    RemoveWindowSubclass(hwnd, CursorWatchProc, kCursorWatchSubclassId);
+  }
+  if (state->tsfn) {
+    g_napi.release_threadsafe_function(state->tsfn, napi_tsfn_abort);
+    state->tsfn = nullptr;
+  }
+  delete state;
+}
+
+static LRESULT CALLBACK CursorWatchProc(HWND hwnd,
+                                        UINT msg,
+                                        WPARAM wParam,
+                                        LPARAM lParam,
+                                        UINT_PTR /*uIdSubclass*/,
+                                        DWORD_PTR dwRefData) {
+  auto* state = reinterpret_cast<CursorWatchState*>(dwRefData);
+  if (!state) {
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+  }
+
+  switch (msg) {
+    case WM_MOUSEMOVE: {
+      if (!state->clientLeaveArmed && armClientMouseLeave(hwnd)) {
+        state->clientLeaveArmed = true;
+      }
+      notifyCursorWatch(state, false);
+      break;
+    }
+
+    case WM_NCMOUSEMOVE: {
+      if (!state->ncLeaveArmed) {
+        armNcMouseLeave(hwnd);
+        state->ncLeaveArmed = true;
+      }
+      notifyCursorWatch(state, false);
+      break;
+    }
+
+    case WM_SETCURSOR: {
+      if (HIWORD(lParam) == WM_MOUSEMOVE) {
+        HWND target = reinterpret_cast<HWND>(wParam);
+        if (target && target != hwnd && state->childHwnds.find(target) == state->childHwnds.end()) {
+          attachChildCursorWatch(state, target);
+        }
+        notifyCursorWatch(state, false);
+      }
+      break;
+    }
+
+    case WM_MOUSELEAVE: {
+      state->clientLeaveArmed = false;
+      notifyCursorWatch(state, true);
+      break;
+    }
+
+    case WM_NCMOUSELEAVE: {
+      state->ncLeaveArmed = false;
+      notifyCursorWatch(state, true);
+      break;
+    }
+
+    case WM_TIMER: {
+      if (wParam == kCursorThrottleTimerId) {
+        emitCursorWatchNow(state);
+        return 0;
+      }
+      break;
+    }
+
+    case WM_PARENTNOTIFY: {
+      if (LOWORD(wParam) == WM_CREATE && lParam) {
+        attachChildCursorWatch(state, reinterpret_cast<HWND>(lParam));
+      }
+      break;
+    }
+
+    case WM_NCDESTROY: {
+      g_cursorStates.erase(hwnd);
+      cleanupCursorWatchState(hwnd, state, true);
+      return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    default:
+      break;
+  }
+
+  return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
 static napi_value isWindowArranged(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1]{};
@@ -674,6 +948,114 @@ static napi_value isWindowArranged(napi_env env, napi_callback_info info) {
   return makeBool(env, proc(hwnd) != FALSE);
 }
 
+static napi_value performWindowDrag(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    return makeBool(env, false);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeBool(env, false);
+  }
+  auto it = g_states.find(hwnd);
+  if (it == g_states.end() || !it->second) {
+    return makeBool(env, false);
+  }
+  SubclassState* state = it->second;
+  if (state->nativeDragPending || IsIconic(hwnd) || IsZoomed(hwnd) || !isPrimaryMouseButtonDown()) {
+    return makeBool(env, false);
+  }
+  state->nativeDragPending = true;
+  if (!PostMessageW(hwnd, kWmStartNativeDrag, 0, 0)) {
+    state->nativeDragPending = false;
+    return makeBool(env, false);
+  }
+  return makeBool(env, true);
+}
+
+static napi_value attachCursorWatch(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 2) {
+    return makeBool(env, false);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeBool(env, false);
+  }
+
+  auto existing = g_cursorStates.find(hwnd);
+  if (existing != g_cursorStates.end()) {
+    CursorWatchState* oldState = existing->second;
+    g_cursorStates.erase(existing);
+    cleanupCursorWatchState(hwnd, oldState, true);
+  }
+
+  napi_value asyncName = nullptr;
+  if (g_napi.create_string_utf8(env, "WinSnapCursorWatchCallback", NAPI_AUTO_LENGTH, &asyncName) !=
+      napi_ok) {
+    return makeBool(env, false);
+  }
+
+  auto* state = new CursorWatchState();
+  state->hwnd = hwnd;
+
+  if (g_napi.create_threadsafe_function(env,
+                                        argv[1],
+                                        nullptr,
+                                        asyncName,
+                                        1,
+                                        1,
+                                        nullptr,
+                                        nullptr,
+                                        reinterpret_cast<void*>(hwnd),
+                                        callCursorJs,
+                                        &state->tsfn) != napi_ok) {
+    delete state;
+    return makeBool(env, false);
+  }
+  g_napi.unref_threadsafe_function(env, state->tsfn);
+
+  if (!SetWindowSubclass(
+          hwnd, CursorWatchProc, kCursorWatchSubclassId, reinterpret_cast<DWORD_PTR>(state))) {
+    g_napi.release_threadsafe_function(state->tsfn, napi_tsfn_abort);
+    state->tsfn = nullptr;
+    delete state;
+    return makeBool(env, false);
+  }
+
+  g_cursorStates[hwnd] = state;
+  ensureChildCursorWatches(state);
+  return makeBool(env, true);
+}
+
+static napi_value detachCursorWatch(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    return makeBool(env, false);
+  }
+  void* data = nullptr;
+  size_t len = 0;
+  if (g_napi.get_buffer_info(env, argv[0], &data, &len) != napi_ok || !data || len < sizeof(HWND)) {
+    return makeBool(env, false);
+  }
+  HWND hwnd = nullptr;
+  std::memcpy(&hwnd, data, sizeof(HWND));
+  if (!hwnd) {
+    return makeBool(env, false);
+  }
+  auto it = g_cursorStates.find(hwnd);
+  if (it == g_cursorStates.end()) {
+    return makeBool(env, false);
+  }
+  CursorWatchState* state = it->second;
+  g_cursorStates.erase(it);
+  cleanupCursorWatchState(hwnd, state, true);
+  return makeBool(env, true);
+}
+
 static bool g_cleanupHookRegistered = false;
 
 static void onEnvCleanup(void* /*arg*/) {
@@ -684,6 +1066,13 @@ static void onEnvCleanup(void* /*arg*/) {
     SubclassState* state = it->second;
     g_states.erase(it);
     cleanupSubclassState(hwnd, state, true);
+  }
+  while (!g_cursorStates.empty()) {
+    auto it = g_cursorStates.begin();
+    HWND hwnd = it->first;
+    CursorWatchState* state = it->second;
+    g_cursorStates.erase(it);
+    cleanupCursorWatchState(hwnd, state, true);
   }
 }
 
@@ -708,5 +1097,8 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
   exportFunction(env, exports, "detachMaximizeHitTest", detachMaximizeHitTest);
   exportFunction(env, exports, "setTopDragBand", setTopDragBand);
   exportFunction(env, exports, "isWindowArranged", isWindowArranged);
+  exportFunction(env, exports, "performWindowDrag", performWindowDrag);
+  exportFunction(env, exports, "attachCursorWatch", attachCursorWatch);
+  exportFunction(env, exports, "detachCursorWatch", detachCursorWatch);
   return exports;
 }
