@@ -29,6 +29,7 @@ import {
   sanitizeAddressBarQuickSites,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
+  sanitizeHomePage,
   sanitizeOptionalGameEntry,
   sanitizeAddressBarSearchEngine,
   type ActiveRightTab,
@@ -270,17 +271,35 @@ function sanitizeEnginePolicy(raw: unknown): EnginePolicySnapshot | undefined {
   if (typeof raw.enable_ram_cache === 'boolean') {
     out.enable_ram_cache = raw.enable_ram_cache
   }
-  if (typeof raw.ram_limit_mb === 'number' && Number.isFinite(raw.ram_limit_mb)) {
-    out.ram_limit_mb = Math.round(Math.min(16384, Math.max(64, raw.ram_limit_mb)))
+  const ramMaxRaw =
+    typeof raw.ram_cache_max_mb === 'number' && Number.isFinite(raw.ram_cache_max_mb)
+      ? raw.ram_cache_max_mb
+      : typeof raw.ram_limit_mb === 'number' && Number.isFinite(raw.ram_limit_mb)
+        ? raw.ram_limit_mb
+        : null
+  if (ramMaxRaw !== null) {
+    out.ram_cache_max_mb = Math.round(Math.min(16384, Math.max(64, ramMaxRaw)))
   }
   if (typeof raw.enable_prefetch === 'boolean') {
     out.enable_prefetch = raw.enable_prefetch
   }
-  if (typeof raw.warmup_on_start === 'boolean') {
-    out.warmup_on_start = raw.warmup_on_start
+  const warmupRaw =
+    typeof raw.enable_ram_warmup === 'boolean'
+      ? raw.enable_ram_warmup
+      : typeof raw.warmup_on_start === 'boolean'
+        ? raw.warmup_on_start
+        : null
+  if (warmupRaw !== null) {
+    out.enable_ram_warmup = warmupRaw
   }
-  if (typeof raw.shimakaze_compat === 'boolean') {
-    out.shimakaze_compat = raw.shimakaze_compat
+  const shimakazeRaw =
+    typeof raw.shimakaze_mode === 'boolean'
+      ? raw.shimakaze_mode
+      : typeof raw.shimakaze_compat === 'boolean'
+        ? raw.shimakaze_compat
+        : null
+  if (shimakazeRaw !== null) {
+    out.shimakaze_mode = shimakazeRaw
   }
   if (typeof raw.verify_upstream_tls === 'boolean') {
     out.verify_upstream_tls = raw.verify_upstream_tls
@@ -606,6 +625,7 @@ export class DataManagementService {
         addressBarSearchEngine: settings.addressBarSearchEngine,
         addressBarQuickSites: settings.addressBarQuickSites.map((item) => ({ ...item })),
         companionStartPage: { ...settings.companionStartPage },
+        homePage: { ...settings.homePage },
       },
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
@@ -750,6 +770,7 @@ export class DataManagementService {
               companionStartPage: sanitizeCompanionStartPage(s.companionStartPage),
             }
           : {}),
+        ...(s.homePage !== undefined ? { homePage: sanitizeHomePage(s.homePage) } : {}),
         ...(bossKey
           ? {
               bossKey: {

@@ -255,10 +255,13 @@ export async function downloadAssetToFile(
   })
 
   if (!resp.ok) {
+    // The body is never read on this path; release the connection instead of leaking it.
+    void resp.body?.cancel().catch(() => {})
     throw new Error(`Download failed with HTTP ${resp.status}`)
   }
 
   if (resp.url && options.validateFinalUrl && !options.validateFinalUrl(resp.url)) {
+    void resp.body?.cancel().catch(() => {})
     throw new Error('Download redirected to an untrusted host')
   }
 
@@ -278,11 +281,21 @@ export async function downloadAssetToFile(
   const writeStream = fs.createWriteStream(partPath)
   const reader = resp.body.getReader()
 
+  // A disk-full / permission failure surfaces as a stream `error` event. Without a
+  // persistent listener that becomes an uncaught exception and takes the main process
+  // down mid-update, so keep one attached for the whole download and record the failure.
+  let writeError: Error | null = null
+  const onWriteError = (err: Error): void => {
+    writeError = err
+  }
+  writeStream.on('error', onWriteError)
+
   let transferred = 0
   let windowBytes = 0
   let lastTickAt = Date.now()
   let lastEmitAt = 0
   let currentSpeed = 0
+  let finished = false
 
   const emitProgress = (force: boolean) => {
     if (!options.onProgress) return
@@ -307,15 +320,31 @@ export async function downloadAssetToFile(
     })
   }
 
-  const writeChunk = (chunk: Uint8Array): Promise<void> =>
-    new Promise((resolve, reject) => {
+  const writeChunk = (chunk: Uint8Array): Promise<void> => {
+    if (writeError) return Promise.reject(writeError)
+    return new Promise((resolve, reject) => {
       if (writeStream.write(chunk)) {
         resolve()
         return
       }
-      writeStream.once('drain', resolve)
-      writeStream.once('error', reject)
+      // `drain` / `error` are per-wait listeners: detach both once either fires, otherwise
+      // every backpressure pause leaks a listener and trips the max-listeners warning.
+      const onDrain = (): void => {
+        detach()
+        resolve()
+      }
+      const onError = (err: Error): void => {
+        detach()
+        reject(err)
+      }
+      const detach = (): void => {
+        writeStream.off('drain', onDrain)
+        writeStream.off('error', onError)
+      }
+      writeStream.once('drain', onDrain)
+      writeStream.once('error', onError)
     })
+  }
 
   const onAbort = () => {
     void reader.cancel().catch(() => {})
@@ -341,8 +370,24 @@ export async function downloadAssetToFile(
     }
 
     await new Promise<void>((resolve, reject) => {
-      writeStream.once('error', reject)
-      writeStream.end(() => resolve())
+      if (writeError) {
+        reject(writeError)
+        return
+      }
+      const onError = (err: Error): void => {
+        writeStream.off('error', onError)
+        reject(err)
+      }
+      writeStream.once('error', onError)
+      writeStream.end(() => {
+        writeStream.off('error', onError)
+        // An `error` recorded asynchronously by the persistent listener still wins.
+        if (writeError) {
+          reject(writeError)
+          return
+        }
+        resolve()
+      })
     })
 
     if (transferred <= 0) {
@@ -361,6 +406,7 @@ export async function downloadAssetToFile(
     emitProgress(true)
     await fs.promises.rm(options.destPath, { force: true })
     await fs.promises.rename(partPath, options.destPath)
+    finished = true
     return { filePath: options.destPath, size: transferred, sha256 }
   } catch (err) {
     try {
@@ -380,6 +426,13 @@ export async function downloadAssetToFile(
     }
     throw err
   } finally {
+    writeStream.off('error', onWriteError)
+    if (!finished) {
+      // The stream was destroyed on the failure path and can still emit its `error` on a
+      // later tick. Detaching every listener here would turn that into an uncaught
+      // exception, so leave a silent sink behind for the already-dead stream.
+      writeStream.on('error', () => {})
+    }
     options.signal?.removeEventListener('abort', onAbort)
   }
 }

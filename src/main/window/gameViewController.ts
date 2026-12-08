@@ -51,6 +51,7 @@ import {
   navigateHistoryBack,
   navigateHistoryForward,
 } from './historyNavigation'
+import { DeferredSyncScheduler } from './deferredSyncScheduler'
 
 export interface GameViewCallbacks {
   getMainWindow(): BaseWindow | null
@@ -94,6 +95,12 @@ export interface GameViewCallbacks {
   onStateChanged(): void
   onSyncVisibility(): void
   onUpdateViewBounds(): void
+  /**
+   * Commits a zoom that has already been applied and clipped: persists the layout, re-fits
+   * the window width and broadcasts the new state. `onUpdateViewBounds` alone is not enough
+   * (it only recomputes the in-window clip), so without this the zoom never survives restart.
+   */
+  onZoomCommitted?(): void
 }
 
 function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
@@ -102,6 +109,9 @@ function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
 }
 
 let nextSwipeTargetSeq = 0
+
+/** Wheel-driven zoom settles this long after the last step before persisting / resizing. */
+const ZOOM_SYNC_DEBOUNCE_MS = 220
 
 export class GameViewController {
   private readonly partition: string
@@ -133,6 +143,12 @@ export class GameViewController {
   private gameNavigationCommitted = false
   private startupPending = false
   private gameZoomFactor = DEFAULT_GAME_ZOOM_FACTOR
+  /**
+   * Ctrl+wheel steps arrive in bursts, and each commit either rewrites `layout.json`
+   * (`writeJsonAtomicSync`) or resizes the window (`setBounds`). Coalesce the burst and
+   * commit once the wheel settles; keyboard zoom stays synchronous.
+   */
+  private readonly zoomSync: DeferredSyncScheduler
   private isGameVisible = true
   private readonly swipeTargetId: string
   private disposeTrackpadSwipe: (() => void) | null = null
@@ -153,6 +169,9 @@ export class GameViewController {
     this.currentUrl = options.initialUrl
     this.diagnosticsSink = options.diagnosticsSink
     this.callbacks = options.callbacks
+    this.zoomSync = new DeferredSyncScheduler(() => {
+      this.callbacks.onZoomCommitted?.()
+    }, ZOOM_SYNC_DEBOUNCE_MS)
     this.swipeTargetId = `main:${options.partition}:${++nextSwipeTargetSeq}`
     this.mobileScrollbarCssCtrl = new MobileScrollbarCssController(
       Boolean(options.callbacks.getMobileViewportMode?.()),
@@ -272,6 +291,9 @@ export class GameViewController {
   }
 
   setGameZoomFactorValue(zoom: number): void {
+    // Any direct zoom write (restore, menu, IPC) supersedes a wheel burst still awaiting
+    // its deferred commit; the deferred path re-arms right after this call.
+    this.zoomSync.cancel()
     this.gameZoomFactor = clampGameZoomFactor(zoom)
     const wc = this.getAliveGameWebContents()
     if (wc) {
@@ -646,7 +668,7 @@ export class GameViewController {
       const wheel = inputEvent as Electron.MouseWheelInputEvent
       if (typeof wheel.deltaY === 'number' && wheel.deltaY !== 0) {
         event.preventDefault()
-        this.setGameZoomFactorWithSync(this.gameZoomFactor + (wheel.deltaY > 0 ? 0.1 : -0.1))
+        this.setGameZoomFactorDeferred(this.gameZoomFactor + (wheel.deltaY > 0 ? 0.1 : -0.1))
       }
     })
 
@@ -840,9 +862,26 @@ export class GameViewController {
   }
 
   private setGameZoomFactorWithSync(rawZoom: number): void {
+    // A keyboard step supersedes any wheel burst still waiting for its deferred commit.
+    this.zoomSync.cancel()
     this.setGameZoomFactorValue(rawZoom)
     this.callbacks.onUpdateViewBounds()
-    this.callbacks.onStateChanged()
+    this.callbacks.onZoomCommitted?.()
+  }
+
+  /**
+   * Applies the zoom and the in-window clip immediately (no visible lag while the wheel
+   * spins) and defers only the persist + window re-fit commit.
+   */
+  private setGameZoomFactorDeferred(rawZoom: number): void {
+    this.setGameZoomFactorValue(rawZoom)
+    this.callbacks.onUpdateViewBounds()
+    this.zoomSync.schedule()
+  }
+
+  /** Drops a wheel-burst commit that another zoom entry point has just superseded. */
+  cancelPendingZoomSync(): void {
+    this.zoomSync.cancel()
   }
 
   commitGameNavigation(url?: string): void {
@@ -986,6 +1025,8 @@ export class GameViewController {
   clearPendingTasks(): void {
     this.reloadMetricsGuard.reset()
     this.greeAuthReadiness.reset()
+    // Commit any wheel-burst zoom before teardown so the last step is not lost.
+    this.zoomSync.flush()
     if (this.recreateGameViewImmediate) {
       clearImmediate(this.recreateGameViewImmediate)
       this.recreateGameViewImmediate = null

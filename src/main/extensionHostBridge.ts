@@ -2070,7 +2070,20 @@ export class ExtensionHostBridge {
   }
 
   private handleWsUpgrade(req: http.IncomingMessage, socket: Socket): void {
-    const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+    let reqUrl: URL
+    try {
+      reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+    } catch {
+      // A malformed request target must never throw out of the `upgrade` listener.
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    if (reqUrl.pathname !== '/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n')
+      socket.destroy()
+      return
+    }
     const key = req.headers['sec-websocket-key']
     if (!this.verifyToken(reqUrl.searchParams.get('token')) || typeof key !== 'string') {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')

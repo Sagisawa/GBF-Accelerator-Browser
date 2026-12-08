@@ -18,6 +18,7 @@ import type { GestureConfig } from '@shared/gestures'
 import type { GesturePointerPhase } from '../gestureManager'
 import { setModifierGestureInputFocused } from '../macModifierGesture'
 import type { ProfileRuntime } from '../profileRuntime'
+import { isPlainTextOnlyClipboardItems } from '../raidIdAutoPaste'
 import type { IpcContext } from './context'
 
 export function buildDownloadsMenuTemplate(
@@ -264,13 +265,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
         target: event.sender,
         readClipboardText: () => clipboard.readText(),
         writeClipboardText: (text) => clipboard.writeText(text),
-        canTrimClipboard: async () => {
-          const items = await clipboard.read()
-          return (
-            items.length > 0 &&
-            items.every((item) => item.types.every((fmt) => fmt.toLowerCase().startsWith('text/')))
-          )
-        },
+        canTrimClipboard: async () => isPlainTextOnlyClipboardItems(await clipboard.read()),
       })
       .catch(() => {})
   })

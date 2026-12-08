@@ -385,19 +385,26 @@ vi.mock('../../src/main/macClipHelper', async (importOriginal) => {
   }
 })
 
+vi.mock('../../src/main/winSnapHelper', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/winSnapHelper')>()
+  return {
+    ...actual,
+    queryWinWindowArranged: vi.fn((win: Parameters<typeof actual.queryWinWindowArranged>[0]) =>
+      actual.queryWinWindowArranged(win),
+    ),
+  }
+})
+
 import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
 import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
-import {
-  isWindows11Release,
-  WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
-} from '../../src/main/gameViewport'
 import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import {
   isMacPrimaryMouseButtonPressed,
   performMacWindowDrag,
 } from '../../src/main/macClipHelper'
+import { queryWinWindowArranged } from '../../src/main/winSnapHelper'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
@@ -3655,14 +3662,11 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     const gv = gameView as unknown as { bounds: { width: number } }
     wm.setToolPanelAttachmentMode('inline')
     wm.updateGameMetrics(GAME_METRICS_480)
-    return { wm, win, gv }
+    return { wm, win, gv, dir }
   }
 
-  it('preserves core game width for OS minWidth within Win11 Snap slot caps and uses minHeight=400', () => {
+  it('caps OS minWidth at 320px content + frame across resolutions/zooms and uses minHeight=400', () => {
     const originalPlatform = process.platform
-    const win11Overhead = isWindows11Release(originalPlatform, os.release())
-      ? WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX
-      : 0
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     const { wm, win } = setupInlineWindow('min-size-cap-')
     const displayMock = vi.mocked(screen.getDisplayMatching)
@@ -3671,11 +3675,11 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       win.contentExtraW = 14
       win.bounds = { x: 100, y: 100, width: 894, height: 820 }
 
-      // 1920x1080 workArea: 1/4 Snap slot caps outer minWidth at 476 (480 - 4px gutter) even with inline panel & 1.5x zoom
+      // 1920x1080 workArea: keeps OS minWidth at 320 + frameExtraW (334px) even with inline panel & 1.5x zoom
       wm.setGameZoomFactor(1.5)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 476, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
 
-      // 2560x1392 workArea: preserves full 480px core game column (+ 14px frame, minus Win11 divider overhead) and ignores #submenu
+      // 2560x1392 workArea: remains capped at 334px with #submenu open, Mobage bar visible, and 2.0x zoom
       displayMock.mockReturnValue({
         workArea: { x: 0, y: 0, width: 2560, height: 1392 },
       } as unknown as Electron.Display)
@@ -3687,37 +3691,40 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
         submenuWidthPx: 384,
       })
       wm.toggleGbfSubmenu()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
-        width: 480 + 14 - win11Overhead,
-        height: 400,
-      })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
 
-      // 2.0x on 480px (960px) is capped at 1/4 slot - 4px gutter (636px) on 2560x1392
       wm.setGameZoomFactor(2)
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 636, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
 
-      // Moving without resizing from 2560x1392 to 1920x1080 refreshes minWidth on WM_EXITSIZEMOVE without setBounds
+      // High-DPI 1920x1080@125% (1536) and 2560x1440@150% (1706) stay capped at 334px
       displayMock.mockReturnValue({
-        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1536, height: 816 },
+      } as unknown as Electron.Display)
+      wm.setGameZoomFactor(1.25)
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 334, height: 400 })
+
+      // Moving without resizing onto an ultra-narrow 960px display refreshes minWidth on WM_EXITSIZEMOVE without setBounds
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 960, height: 720 },
       } as unknown as Electron.Display)
       win.setBoundsCalls.length = 0
       const hooks = (win as unknown as { windowMessageHooks: Map<number, () => void> })
         .windowMessageHooks
       hooks.get(0x0232)?.()
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 476, height: 400 })
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 316, height: 400 })
       expect(win.setBoundsCalls).toHaveLength(0)
 
-      // 1.0x (320px) allows shrinking down to 320 + frameExtraW (minus Win11 divider overhead)
-      wm.setGameZoomFactor(1)
+      // 0.75x zoom on 320px game column allows shrinking below 320px (240 + 14 = 254px)
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      } as unknown as Electron.Display)
       wm.updateGameMetrics({
         ...GAME_METRICS_480,
         gameWidthPx: 320,
         zoom: 1,
       })
-      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
-        width: 320 + 14 - win11Overhead,
-        height: 400,
-      })
+      wm.setGameZoomFactor(0.75)
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 254, height: 400 })
     } finally {
       displayMock.mockImplementation(() => ({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -3769,48 +3776,139 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     }
   })
 
-  it('keeps middle 3-column Win11 Snap Group window snapped across arbitrary divider drags until dragged floating', () => {
+  it('uses native Win32 IsWindowArranged for arbitrary 3-column divider drags, 1080p clamped middle slots, and immediate un-snap', () => {
     vi.useFakeTimers()
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     const displayMock = vi.mocked(screen.getDisplayMatching)
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    let isNativeArranged: boolean | null = true
+    arrangedMock.mockImplementation(() => isNativeArranged)
     displayMock.mockReturnValue({
       workArea: { x: 0, y: 0, width: 2560, height: 1392 },
     } as unknown as Electron.Display)
-    const { wm, win } = setupInlineWindow('snap-3col-middle-')
+    const { wm, win } = setupInlineWindow('snap-native-arranged-')
     try {
       wm.toggleRightCollapse()
 
-      // 1. Snapped into 25%|50%|25% center column on 2560x1392
-      win.bounds = { x: 642, y: 0, width: 1277, height: 1391 }
-      win.setBoundsCalls.length = 0
-      win.emit('move')
-      win.emit('resize')
-      vi.advanceTimersByTime(200)
-      expect(win.setBoundsCalls).toHaveLength(0)
-
-      // 2. Drag left divider
-      win.bounds = { x: 1293, y: 0, width: 626, height: 1391 }
-      win.emit('move')
-      win.emit('resize')
-      vi.advanceTimersByTime(200)
-      expect(win.setBoundsCalls).toHaveLength(0)
-
-      // 3. Drag both dividers to arbitrary middle coordinates (neither edge aligned)
+      // 1. 2560x1392 3-column middle pane across arbitrary Snap Group divider drags -> stays snapped
       win.bounds = { x: 840, y: 0, width: 1000, height: 1391 }
+      win.setBoundsCalls.length = 0
       win.emit('move')
       win.emit('resize')
       vi.advanceTimersByTime(200)
       expect(win.setBoundsCalls).toHaveLength(0)
       expect(win.bounds).toEqual({ x: 840, y: 0, width: 1000, height: 1391 })
 
-      // 4. Drag window out to floating -> clears latch and auto-shrinks back to 480px
-      win.bounds = { x: 900, y: 120, width: 1000, height: 745 }
+      // 2. 1080p bottom-right wide-center layout (~28%|44%|28%, x=547, width=839) with 320px maintenance page
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      } as unknown as Electron.Display)
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+      win.bounds = { x: 547, y: 0, width: 839, height: 1032 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 547, y: 0, width: 839, height: 1032 })
+
+      // Subsequent metrics update while IsWindowArranged=true must not shrink it either
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(839)
+
+      // 3. Asymmetric Snap Assist middle slot (x=660, width=780) -> stays snapped while arranged
+      vi.advanceTimersByTime(2500)
+      win.bounds = { x: 660, y: 0, width: 780, height: 1032 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual({ x: 660, y: 0, width: 780, height: 1032 })
+
+      // 4. Native IsWindowArranged becomes false (e.g. dragged off edge at full height, or dragged floating)
+      //    -> immediately exits snapped state and auto-shrinks to 320px even while still full height
+      vi.advanceTimersByTime(2500)
+      isNativeArranged = false
+      win.bounds = { x: 220, y: 0, width: 740, height: 1032 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(320)
+
+      // 5. Even when geometry still touches screen left edge, native IsWindowArranged=false wins
+      vi.advanceTimersByTime(2500)
+      win.bounds = { x: 0, y: 0, width: 740, height: 1032 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(320)
+    } finally {
+      arrangedMock.mockImplementation(() => null)
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('falls back cleanly to geometric snap detection when native IsWindowArranged is unavailable and un-snaps on edge drag', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    arrangedMock.mockReturnValue(null)
+    displayMock.mockReturnValue({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    } as unknown as Electron.Display)
+    const { wm, win } = setupInlineWindow('snap-fallback-unlatch-')
+    try {
+      wm.toggleRightCollapse()
+
+      // 1. Snap to left half -> geometrically snapped, does not auto-shrink
+      win.bounds = { x: 0, y: 0, width: 960, height: 1080 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      // 2. Drag left border inward at full height -> no sticky latch, auto-shrinks to 480px
+      win.bounds = { x: 220, y: 0, width: 740, height: 1080 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(480)
+
+      // 3. Snap to right half, then drag right border inward at full height -> auto-shrinks to 480px
+      vi.advanceTimersByTime(2500)
+      win.bounds = { x: 960, y: 0, width: 960, height: 1080 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      win.bounds = { x: 960, y: 0, width: 740, height: 1080 }
       win.emit('move')
       win.emit('resize')
       vi.advanceTimersByTime(200)
       expect(win.bounds.width).toBe(480)
     } finally {
+      arrangedMock.mockImplementation(() => null)
       displayMock.mockImplementation(() => ({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
       }) as unknown as Electron.Display)
@@ -4008,6 +4106,116 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       displayMock.mockImplementation(() => ({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
       }) as unknown as Electron.Display)
+      wm.dispose()
+    }
+  })
+
+  it('persists keyboard zoom immediately and coalesces a wheel burst into one commit', () => {
+    vi.useFakeTimers()
+    const { wm, dir } = setupInlineWindow('zoom-commit-')
+    const layoutPath = path.join(dir, 'layout.json')
+    const ctrl = (
+      wm as unknown as {
+        gameViewCtrl: {
+          handleGameZoomKeyInput(input: unknown): boolean
+          setGameZoomFactorDeferred(zoom: number): void
+          getGameZoomFactor(): number
+          cancelPendingZoomSync(): void
+        }
+      }
+    ).gameViewCtrl
+
+    // Count actual layout writes without replacing the real implementation.
+    const persistSpy = vi.fn()
+    const persisted = wm as unknown as { savePersistedLayout(): void }
+    const realPersist = persisted.savePersistedLayout.bind(wm)
+    persisted.savePersistedLayout = () => {
+      persistSpy()
+      realPersist()
+    }
+
+    // Count window re-fits (the "sync window width" half of a zoom commit).
+    const fitSpy = vi.fn()
+    const boundsCtrl = (
+      wm as unknown as {
+        boundsCtrl: { syncWindowToLayout(host: unknown, options?: unknown): void }
+      }
+    ).boundsCtrl
+    const realFit = boundsCtrl.syncWindowToLayout.bind(boundsCtrl)
+    boundsCtrl.syncWindowToLayout = (host: unknown, options?: unknown) => {
+      fitSpy()
+      realFit(host, options)
+    }
+
+    // Count in-window clip recomputes (the immediate half of a wheel tick).
+    const viewSpy = vi.fn()
+    const viewBounds = wm as unknown as { updateViewBounds(): void }
+    const realUpdateView = viewBounds.updateViewBounds.bind(wm)
+    viewBounds.updateViewBounds = () => {
+      viewSpy()
+      realUpdateView()
+    }
+
+    try {
+      // --- keyboard: Ctrl+= applies, clips, persists and re-fits synchronously ---
+      fs.rmSync(layoutPath, { force: true })
+      fitSpy.mockClear()
+      expect(ctrl.handleGameZoomKeyInput({ type: 'keyDown', control: true, key: '=' })).toBe(true)
+      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1.1, 5)
+      expect(persistSpy).toHaveBeenCalled()
+      expect(fitSpy).toHaveBeenCalled()
+      expect(
+        (JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as { gameZoomFactor: number }).gameZoomFactor,
+      ).toBeCloseTo(1.1, 5)
+
+      // --- wheel: viewport updates on every tick, persistence + fit happen once ---
+      fs.rmSync(layoutPath, { force: true })
+      persistSpy.mockClear()
+      fitSpy.mockClear()
+      viewSpy.mockClear()
+
+      ctrl.setGameZoomFactorDeferred(1.2)
+      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1.2, 5)
+      // Immediate: the in-window clip is recomputed on the tick itself (no 220ms mismatch)...
+      expect(viewSpy).toHaveBeenCalled()
+      // ...but the persist + window re-fit are still pending.
+      expect(persistSpy).not.toHaveBeenCalled()
+      expect(fitSpy).not.toHaveBeenCalled()
+
+      ctrl.setGameZoomFactorDeferred(1.4)
+      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1.4, 5)
+      expect(persistSpy).not.toHaveBeenCalled()
+      expect(fs.existsSync(layoutPath)).toBe(false)
+
+      vi.advanceTimersByTime(220)
+      const commitsAfterSettle = persistSpy.mock.calls.length
+      expect(commitsAfterSettle).toBeGreaterThan(0)
+      expect(fitSpy).toHaveBeenCalled()
+      expect(
+        (JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as { gameZoomFactor: number }).gameZoomFactor,
+      ).toBeCloseTo(1.4, 5)
+
+      // The burst must not re-commit afterwards.
+      vi.advanceTimersByTime(2000)
+      expect(persistSpy.mock.calls.length).toBe(commitsAfterSettle)
+
+      // --- restart: a fresh manager on the same profile dir restores the committed zoom ---
+      const restarted = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+      expect(restarted.getLayoutState().gameZoomFactor).toBeCloseTo(1.4, 5)
+
+      // --- a menu/IPC zoom cancels the pending wheel commit instead of replaying it ---
+      persistSpy.mockClear()
+      ctrl.setGameZoomFactorDeferred(1.6)
+      wm.setGameZoomFactor(1)
+      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1, 5)
+      const commitsAfterMenu = persistSpy.mock.calls.length
+      vi.advanceTimersByTime(500)
+      expect(persistSpy.mock.calls.length).toBe(commitsAfterMenu)
+      expect(
+        (JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as { gameZoomFactor: number }).gameZoomFactor,
+      ).toBeCloseTo(1, 5)
+    } finally {
+      vi.useRealTimers()
       wm.dispose()
     }
   })

@@ -1,4 +1,3 @@
-import os from 'node:os'
 import { screen, type BaseWindow, type Rectangle } from 'electron'
 import type { GamePageMetrics, PersistedWindowBounds } from '@shared/types'
 import type { DiagnosticsSink } from '../diagnostics'
@@ -6,14 +5,10 @@ import {
   computeGameViewportLayout,
   computeOsMinWindowOuterWidth,
   computeWindowFitPlan,
-  getWindowVerticalSnapBand,
-  isWindows11Release,
   isWindowSnappedToWorkArea,
-  type WindowVerticalSnapBand,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from '../gameViewport'
-
-const IS_WINDOWS_11 = isWindows11Release(process.platform, os.release())
+import { queryWinWindowArranged } from '../winSnapHelper'
 
 const RESTORE_TRANSITION_MS = 800
 const RESTORE_TRANSITION_GRACE_MS = 300
@@ -101,19 +96,17 @@ export class WindowBoundsController {
     expandedBounds: Rectangle
     wasSnappedBeforeExpand: boolean
   } | null = null
-  private latchedSnapBand: {
-    band: WindowVerticalSnapBand
-    workAreaX: number
-    workAreaY: number
-    workAreaHeight: number
-  } | null = null
+  private readonly queryNativeWindowArranged: (win: BaseWindow) => boolean | null
 
   constructor(options: {
     persistedWindowBounds?: PersistedWindowBounds
     diagnosticsSink?: DiagnosticsSink
+    queryNativeWindowArranged?: (win: BaseWindow) => boolean | null
   }) {
     this.persistedWindowBounds = options.persistedWindowBounds
     this.diagnosticsSink = options.diagnosticsSink
+    this.queryNativeWindowArranged =
+      options.queryNativeWindowArranged ?? ((win) => queryWinWindowArranged(win))
   }
 
   getPersistedWindowBounds(): PersistedWindowBounds | undefined {
@@ -142,7 +135,6 @@ export class WindowBoundsController {
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
-    this.latchedSnapBand = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -172,7 +164,6 @@ export class WindowBoundsController {
       }
       this.autoFitSuppressedUntil = 0
       this.inlineExpandRestoreSnapshot = null
-      this.latchedSnapBand = null
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
@@ -280,100 +271,32 @@ export class WindowBoundsController {
     return matches
   }
 
-  private matchesLatchedSnapBand(visible: Rectangle, workArea: Rectangle): boolean {
-    if (process.platform === 'darwin' || !this.latchedSnapBand) return false
-    const band = getWindowVerticalSnapBand(visible, workArea)
-    return (
-      band !== null &&
-      band === this.latchedSnapBand.band &&
-      Math.abs(workArea.x - this.latchedSnapBand.workAreaX) <= 3 &&
-      Math.abs(workArea.y - this.latchedSnapBand.workAreaY) <= 3 &&
-      Math.abs(workArea.height - this.latchedSnapBand.workAreaHeight) <= 3 &&
-      visible.x >= workArea.x - 16 &&
-      visible.x + visible.width <= workArea.x + workArea.width + 16
-    )
-  }
-
-  private updateLatchedSnapState(mainWindow: BaseWindow): void {
-    if (process.platform === 'darwin' || mainWindow.isDestroyed()) return
-    if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
-      this.latchedSnapBand = null
-      return
-    }
-    const bounds = mainWindow.getBounds()
-    if (this.matchesProgrammaticNonSnappedBounds(bounds)) {
-      this.latchedSnapBand = null
-      return
-    }
-    const contentBounds = mainWindow.getContentBounds()
-    const workArea = screen.getDisplayMatching(bounds).workArea
-    if (this.matchesLatchedSnapBand(contentBounds, workArea)) {
-      return
-    }
-    const normalBounds =
-      typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
-    const snapped = isWindowSnappedToWorkArea({
-      bounds,
-      normalBounds,
-      contentBounds,
-      workArea,
-      platform: process.platform,
-    })
-    if (!snapped) {
-      this.latchedSnapBand = null
-      return
-    }
-    const band = getWindowVerticalSnapBand(contentBounds, workArea)
-    this.latchedSnapBand = band
-      ? {
-          band,
-          workAreaX: workArea.x,
-          workAreaY: workArea.y,
-          workAreaHeight: workArea.height,
-        }
-      : null
-  }
-
   isWindowSnapped(mainWindow: BaseWindow | null): boolean {
     if (!mainWindow || mainWindow.isDestroyed()) return false
     if (mainWindow.isMaximized() || mainWindow.isMinimized() || mainWindow.isFullScreen()) {
       return false
     }
+    // Prefer Win32 IsWindowArranged(HWND) on Windows 10 1903+/11 so every Snap Layout,
+    // Snap Group divider drag, and un-snap transition reflects the authoritative OS state.
+    const nativeArranged = this.queryNativeWindowArranged(mainWindow)
+    if (nativeArranged !== null) {
+      return nativeArranged
+    }
     const bounds = mainWindow.getBounds()
     if (this.matchesProgrammaticNonSnappedBounds(bounds)) {
-      this.latchedSnapBand = null
       return false
     }
     const contentBounds = mainWindow.getContentBounds()
     const normalBounds =
       typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
     const workArea = screen.getDisplayMatching(bounds).workArea
-    const geometricSnapped = isWindowSnappedToWorkArea({
+    return isWindowSnappedToWorkArea({
       bounds,
       normalBounds,
       contentBounds,
       workArea,
       platform: process.platform,
     })
-    if (geometricSnapped) {
-      if (process.platform !== 'darwin') {
-        const band = getWindowVerticalSnapBand(contentBounds, workArea)
-        this.latchedSnapBand = band
-          ? {
-              band,
-              workAreaX: workArea.x,
-              workAreaY: workArea.y,
-              workAreaHeight: workArea.height,
-            }
-          : null
-      }
-      return true
-    }
-    if (this.matchesLatchedSnapBand(contentBounds, workArea)) {
-      return true
-    }
-    this.latchedSnapBand = null
-    return false
   }
 
   private clearResizeTimers(): void {
@@ -395,7 +318,6 @@ export class WindowBoundsController {
     this.programmaticResizeEcho = null
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
-    this.latchedSnapBand = null
     this.nonConvergentFit = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -711,7 +633,6 @@ export class WindowBoundsController {
   private trackUserGeometryChange(mainWindow: BaseWindow): void {
     if (this.isProgrammaticResize || this.isMatchingProgrammaticResizeEcho(mainWindow)) return
     this.lastUserGeometryAt = Date.now()
-    this.updateLatchedSnapState(mainWindow)
     if (
       this.inlineExpandRestoreSnapshot &&
       !mainWindow.isDestroyed() &&
@@ -829,7 +750,6 @@ export class WindowBoundsController {
       webZoomFactor: inputs.gameZoomFactor,
       mobileViewportMode: inputs.mobileViewportMode,
       onboardingActive: inputs.onboardingActive,
-      win11SnapDividerCompensation: IS_WINDOWS_11,
       metrics: inputs.metrics,
     })
 
@@ -1078,6 +998,9 @@ export class WindowBoundsController {
             contentSizeAfter,
             overflowBefore,
             clampedX,
+            nativeArranged: this.diagnosticsSink
+              ? this.queryNativeWindowArranged(mainWindow)
+              : null,
           })
         }
       }
@@ -1126,6 +1049,7 @@ export class WindowBoundsController {
       contentSizeAfter: [number, number]
       overflowBefore: number
       clampedX: boolean
+      nativeArranged: boolean | null
     },
   ): void {
     if (!this.diagnosticsSink) return
@@ -1135,6 +1059,7 @@ export class WindowBoundsController {
       event: 'window-fit',
       data: {
         allowShrink: options?.allowShrink ?? true,
+        nativeArranged: write?.nativeArranged ?? null,
         currentContentWidth: ctx.contentW,
         currentContentHeight: ctx.contentH,
         targetContentWidth: ctx.plan.targetContentWidth,

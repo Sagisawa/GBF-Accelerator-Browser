@@ -483,7 +483,18 @@ export const useShellStore = defineStore('shell', () => {
 
   function isAcceleratorViewActive(): boolean {
     if (shellRole.value === 'main') {
-      return !appSettings.value.onboardingCompleted
+      if (!appSettings.value.onboardingCompleted) {
+        return true
+      }
+      // macOS renders the inline tool panel inside the main shell, so the accelerator pane
+      // (and its SSE log stream) lives here. Windows hosts it in a separate
+      // `inlineToolPanelView` that subscribes on its own — never match that platform.
+      return (
+        appMeta.value.platform === 'darwin' &&
+        appSettings.value.toolPanelAttachment === 'inline' &&
+        !layout.value.rightCollapsed &&
+        layout.value.activeTab === 'accelerator'
+      )
     }
     return (
       !appSettings.value.onboardingCompleted ||

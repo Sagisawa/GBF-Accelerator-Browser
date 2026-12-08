@@ -55,3 +55,18 @@ export function shouldQuitAfterWindowClose(state: QuitAfterWindowCloseState): bo
   }
   return state.remainingRuntimes === 0
 }
+
+/**
+ * Detects a runtime close callback from an instance that was already replaced for the same
+ * profile id. Hibernate / account switch removes the runtime from the registry *before*
+ * awaiting `dispose()`, so a re-launch can already own the slot when the stale callback
+ * lands; that callback must not evict the live replacement, rotate the primary id, unregister
+ * its dock window or drive the quit decision.
+ */
+export function isStaleRuntimeClose(
+  current: unknown,
+  closing: unknown,
+): boolean {
+  if (current === undefined || current === null) return false
+  return current !== closing
+}

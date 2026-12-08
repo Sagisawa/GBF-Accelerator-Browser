@@ -290,7 +290,9 @@ function createTestHarness(userDataDir: string) {
             ok: true,
             config: {
               cache_dir: 'D:\\SecretLocalCache',
-              ram_limit_mb: 1024,
+              ram_cache_max_mb: 1024,
+              enable_ram_warmup: true,
+              shimakaze_mode: true,
               enable_prefetch: true,
             },
           }),
@@ -387,7 +389,9 @@ describe('DataManagementService', () => {
     expect(exported.primaryLayout.mobageBarVisible).toBe(true)
     expect(exported.primaryLayout.gbfSubmenuVisible).toBe(true)
     expect(exported.primaryLayout.immersiveMode).toBe(true)
-    expect(exported.enginePolicy?.ram_limit_mb).toBe(1024)
+    expect(exported.enginePolicy?.ram_cache_max_mb).toBe(1024)
+    expect(exported.enginePolicy?.enable_ram_warmup).toBe(true)
+    expect(exported.enginePolicy?.shimakaze_mode).toBe(true)
     expect((exported.enginePolicy as Record<string, unknown>)?.cache_dir).toBeUndefined()
 
     // Reset browser settings -> keeps accounts intact!
@@ -635,11 +639,82 @@ describe('DataManagementService', () => {
     expect(res.ok).toBe(true)
 
     const updated = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+      ram_cache_max_mb?: number
       ram_limit_mb?: number
       enable_prefetch?: boolean
     }
-    expect(updated.ram_limit_mb).toBe(2048)
+    // Legacy export keys are upgraded to the real Go engine field names on the way in.
+    expect(updated.ram_cache_max_mb).toBe(2048)
     expect(updated.enable_prefetch).toBe(false)
+  })
+
+  it('reads legacy engine-policy key names so old backups still import', async () => {
+    const dir = makeTempDir('data-mgmt-legacy-engine-')
+    const engineDir = path.join(dir, 'engine')
+    fs.mkdirSync(engineDir, { recursive: true })
+    const configPath = path.join(engineDir, 'config.json')
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ listen_port: 8124, control_port: 8125, ram_cache_max_mb: 512 }),
+      'utf8',
+    )
+
+    const base = createTestHarness(dir)
+    const service = new DataManagementService({
+      userDataDir: dir,
+      appSettingsManager: base.appSettingsManager,
+      bookmarkManager: base.bookmarkManager,
+      gestureManager: base.gestureManager,
+      profileManager: base.profileManager,
+      managedProxyManager: {
+        getState: () => ({ followSystemProxy: true }),
+        setFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+      },
+      engineManager: {
+        getInfo: () => ({
+          mode: 'spawned',
+          proxyPort: 8124,
+          controlPort: 8125,
+          binaryPath: null,
+          baseDir: engineDir,
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: null,
+        }),
+      },
+      coordinator: {
+        getPrimaryRuntime: () => null,
+        getRuntime: () => null,
+        listRuntimes: () => [],
+        openProfile: async () => ({ ok: false }),
+        setProfileDockMode: () => ({ ...DEFAULT_DOCK_STATE, placements: {} }),
+      },
+      fetchFn: (async () => new Response('Method Not Allowed', { status: 405 })) as typeof fetch,
+    })
+
+    const res = await service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        exportedAt: new Date().toISOString(),
+        enginePolicy: {
+          ram_limit_mb: 4096,
+          warmup_on_start: true,
+          shimakaze_compat: true,
+        },
+      }),
+    )
+    expect(res.ok).toBe(true)
+
+    const updated = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+      ram_cache_max_mb?: number
+      enable_ram_warmup?: boolean
+      shimakaze_mode?: boolean
+    }
+    expect(updated.ram_cache_max_mb).toBe(4096)
+    expect(updated.enable_ram_warmup).toBe(true)
+    expect(updated.shimakaze_mode).toBe(true)
   })
 
   it('exports and imports companionStartPage cleanly and sanitizes invalid imported values', async () => {
@@ -679,5 +754,34 @@ describe('DataManagementService', () => {
       mode: 'mypage',
       customUrl: '',
     })
+  })
+
+  it('exports and imports the homePage setting instead of silently dropping it', async () => {
+    const dir = makeTempDir('data-mgmt-home-page-')
+    const h = createTestHarness(dir)
+    const customHomePage = { mode: 'custom' as const, customUrl: 'https://game.granbluefantasy.jp/#mypage' }
+    h.appSettingsManager.setHomePage(customHomePage)
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: false })
+    expect(exported.appSettings.homePage).toEqual(customHomePage)
+
+    h.appSettingsManager.setHomePage({ mode: 'top', customUrl: '' })
+    const importRes = await h.service.importBrowserConfigFromJsonText(JSON.stringify(exported))
+    expect(importRes.ok).toBe(true)
+    expect(h.appSettingsManager.getSettings().homePage).toEqual(customHomePage)
+
+    // Non-GBF or scriptable URLs are still sanitized away.
+    const sanitizedImport = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        exportedAt: new Date().toISOString(),
+        appSettings: {
+          homePage: { mode: 'custom', customUrl: 'javascript:alert(1)' },
+        },
+      }),
+    )
+    expect(sanitizedImport.ok).toBe(true)
+    expect(h.appSettingsManager.getSettings().homePage).toEqual({ mode: 'custom', customUrl: '' })
   })
 })

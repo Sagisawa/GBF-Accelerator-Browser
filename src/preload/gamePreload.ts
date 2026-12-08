@@ -46,6 +46,14 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   const activeObservers: MutationObserver[] = []
   const activeResizeObservers: ResizeObserver[] = []
   let settleTimers: number[] = []
+  /**
+   * Hard ceiling for the startup bootstrap observers. They are the only `subtree: true`
+   * observers in this preload and must detach even when `load` never fires (a blocked
+   * sub-resource can stall it indefinitely).
+   */
+  const BOOTSTRAP_FALLBACK_TIMEOUT_MS = 10_000
+  let bootstrapFallbackTimerId: number | null = null
+  let loadSettleTimerId: number | null = null
 
   function parseZoomValue(el: Element | null): number {
     if (!el) return 1
@@ -280,6 +288,31 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     }
   }
 
+  /**
+   * Idempotent escape hatch for the startup observers. Called by the 10s fallback, the
+   * `load` +3s settle and `pagehide`, so a stalled `load` can never leave a
+   * `subtree: true` observer attached to the game document.
+   */
+  function forceSettleStartupObservers(sync = true): void {
+    if (bootstrapFallbackTimerId !== null) {
+      window.clearTimeout(bootstrapFallbackTimerId)
+      bootstrapFallbackTimerId = null
+    }
+    if (loadSettleTimerId !== null) {
+      window.clearTimeout(loadSettleTimerId)
+      loadSettleTimerId = null
+    }
+    bootstrapObserverSettled = true
+    if (bootstrapObserver) {
+      bootstrapObserver.disconnect()
+      bootstrapObserver = null
+    }
+    disconnectHeadObserver()
+    if (sync) {
+      scheduleSync()
+    }
+  }
+
   function attachTargetedObservers(): void {
     if (!bodyObserverAttached && document.body) {
       bodyObserverAttached = true
@@ -323,20 +356,14 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     observeAttributesOnce(document.getElementById('cnt-submenu-navi-vertical'))
 
     if (container && submenu) {
-      disconnectHeadObserver()
-      bootstrapObserverSettled = true
       observersSettled = Boolean(bodyObserverAttached && wrapper)
-      if (bootstrapObserver) {
-        bootstrapObserver.disconnect()
-        bootstrapObserver = null
-      }
+      // Startup observers are satisfied: also drop the 10s fallback and the load+3s settle
+      // timers without calling scheduleSync() — callers already invoke emitIfChanged() next,
+      // and re-scheduling inside flushSync() while !wrapper would spin a 60fps rAF loop.
+      forceSettleStartupObservers(false)
     } else if (bootstrapObserverSettled && container && wrapper && bodyObserverAttached) {
-      disconnectHeadObserver()
       observersSettled = true
-      if (bootstrapObserver) {
-        bootstrapObserver.disconnect()
-        bootstrapObserver = null
-      }
+      forceSettleStartupObservers(false)
     } else {
       if (!headObserverSettled && !headObserver && document.head) {
         headObserver = new MutationObserver(() => scheduleSync())
@@ -390,6 +417,10 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   )
 
   ensureBootstrapObserver()
+  bootstrapFallbackTimerId = window.setTimeout(
+    () => forceSettleStartupObservers(),
+    BOOTSTRAP_FALLBACK_TIMEOUT_MS,
+  )
 
   document.addEventListener('DOMContentLoaded', () => {
     observersSettled = false
@@ -404,15 +435,28 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     attachTargetedObservers()
     emitIfChanged()
     runSettleChecks()
-    window.setTimeout(() => {
-      bootstrapObserverSettled = true
-      if (bootstrapObserver) {
-        bootstrapObserver.disconnect()
-        bootstrapObserver = null
-      }
-      disconnectHeadObserver()
-      scheduleSync()
+    if (loadSettleTimerId !== null) {
+      window.clearTimeout(loadSettleTimerId)
+    }
+    loadSettleTimerId = window.setTimeout(() => {
+      loadSettleTimerId = null
+      forceSettleStartupObservers()
     }, 3000)
+  })
+  window.addEventListener('pagehide', (event) => {
+    // bfcache keeps the page alive: tearing the observers down here would permanently break
+    // geometry / modal detection after the user navigates back.
+    if (event.persisted) return
+    for (const obs of activeObservers) {
+      obs.disconnect()
+    }
+    activeObservers.length = 0
+    for (const ro of activeResizeObservers) {
+      ro.disconnect()
+    }
+    activeResizeObservers.length = 0
+    clearSettleTimers()
+    forceSettleStartupObservers(false)
   })
   window.addEventListener('hashchange', () => {
     runSettleChecks(observersSettled ? [80, 300] : [60, 180, 400, 900, 2000])

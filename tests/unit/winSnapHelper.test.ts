@@ -3,6 +3,7 @@ import type { BaseWindow } from 'electron'
 import {
   computeWinMaximizeButtonRect,
   computeWinTopDragBand,
+  queryWinWindowArranged,
   WinSnapMaximizeController,
   type WinSnapNativeEvent,
   type WinSnapNativeModule,
@@ -301,5 +302,47 @@ describe('winSnapHelper', () => {
         enabled: true,
       }),
     ).toBe(false)
+  })
+
+  it('queries native Win32 IsWindowArranged and returns null safely when unavailable or invalid', () => {
+    const fakeHandle = Buffer.alloc(8, 3)
+    const fakeWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => fakeHandle,
+    } as unknown as BaseWindow
+
+    const makeAddon = (impl?: (hwnd: Buffer) => boolean | undefined): WinSnapNativeModule => ({
+      attachMaximizeHitTest: vi.fn(() => true),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      ...(impl ? { isWindowArranged: vi.fn(impl) } : {}),
+    })
+
+    expect(queryWinWindowArranged(fakeWin, { loadAddon: () => makeAddon(() => true) })).toBe(true)
+    expect(queryWinWindowArranged(fakeWin, { loadAddon: () => makeAddon(() => false) })).toBe(false)
+    expect(queryWinWindowArranged(fakeWin, { loadAddon: () => makeAddon(() => undefined) })).toBe(
+      null,
+    )
+    expect(
+      queryWinWindowArranged(fakeWin, {
+        loadAddon: () =>
+          makeAddon(() => {
+            throw new Error('boom')
+          }),
+      }),
+    ).toBe(null)
+    // Legacy native binary without isWindowArranged export or missing addon returns null
+    expect(queryWinWindowArranged(fakeWin, { loadAddon: () => makeAddon() })).toBe(null)
+    expect(queryWinWindowArranged(fakeWin, { loadAddon: () => null })).toBe(null)
+    expect(queryWinWindowArranged(null, { loadAddon: () => makeAddon(() => true) })).toBe(null)
+    expect(
+      queryWinWindowArranged(
+        {
+          isDestroyed: () => true,
+          getNativeWindowHandle: () => fakeHandle,
+        } as unknown as BaseWindow,
+        { loadAddon: () => makeAddon(() => true) },
+      ),
+    ).toBe(null)
   })
 })

@@ -42,7 +42,7 @@ import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } fr
 import { GestureManager } from './gestureManager'
 import { bindModifierGestureDispatcher } from './macModifierGesture'
 import { buildCleanChromeUserAgent } from './gbfDomains'
-import { shouldQuitAfterWindowClose } from './lifecycle'
+import { isStaleRuntimeClose, shouldQuitAfterWindowClose } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
@@ -102,6 +102,12 @@ let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
+/**
+ * In-flight `dispose()` per profile id. Hibernate / account switch removes the runtime from
+ * `runtimes` before awaiting teardown, so a re-launch for the same id must wait here first:
+ * two live instances would share one `profileDataDir`.
+ */
+const disposingRuntimes = new Map<string, Promise<void>>()
 const hibernatedProfiles = new Set<string>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
@@ -286,6 +292,30 @@ function resolveRuntimeBySender(sender: WebContents): ProfileRuntime | null {
   return getPrimaryRuntime()
 }
 
+/**
+ * Tears one profile runtime down while keeping `disposingRuntimes` accurate, so a re-launch
+ * of the same profile serializes behind the previous instance instead of opening a second
+ * window on the same `profileDataDir`.
+ */
+async function disposeRuntimeForProfile(
+  profileId: string,
+  runtime: ProfileRuntime,
+): Promise<void> {
+  if (runtimes.get(profileId) === runtime) {
+    runtimes.delete(profileId)
+  }
+  const teardown = runtime.dispose()
+  const tracked = teardown.catch(() => {})
+  disposingRuntimes.set(profileId, tracked)
+  try {
+    await teardown
+  } finally {
+    if (disposingRuntimes.get(profileId) === tracked) {
+      disposingRuntimes.delete(profileId)
+    }
+  }
+}
+
 async function launchProfileRuntime(
   profileId: string,
   options?: { skipSecondaryDock?: boolean },
@@ -297,6 +327,17 @@ async function launchProfileRuntime(
   if (existing) {
     existing.focus()
     return existing
+  }
+
+  // A hibernate / account-switch teardown for this id may still be running.
+  const pendingDispose = disposingRuntimes.get(profileId)
+  if (pendingDispose) {
+    await pendingDispose
+    const relaunched = runtimes.get(profileId)
+    if (relaunched) {
+      relaunched.focus()
+      return relaunched
+    }
   }
 
   const profile = profileManager.getProfile(profileId)
@@ -321,6 +362,19 @@ async function launchProfileRuntime(
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
     onClosed: (closedId, closedByDispose) => {
+      // Hibernate / account switch deletes the runtime from `runtimes` *before* awaiting
+      // `dispose()`, so a re-launch for the same id can already own the slot when this stale
+      // callback lands. Only the instance that still owns the slot may evict it, rotate the
+      // primary id, unregister its dock window or drive the quit decision.
+      const current = runtimes.get(closedId)
+      if (isStaleRuntimeClose(current, runtime)) {
+        diagnostics.record({
+          category: 'app',
+          event: 'stale-runtime-closed',
+          data: { closedId, closedByDispose, remainingRuntimes: runtimes.size },
+        })
+        return
+      }
       runtimes.delete(closedId)
       if (primaryProfileId === closedId) {
         primaryProfileId = null
@@ -559,8 +613,7 @@ async function switchProfile(
       } else {
         getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${oldId}`)
       }
-      runtimes.delete(oldId)
-      await current.dispose()
+      await disposeRuntimeForProfile(oldId, current)
     }
 
     nextRuntime.focus()
@@ -633,8 +686,7 @@ async function hibernateProfile(
 
   hibernatedProfiles.add(profileId)
   getPrimaryRuntime()?.windowDockManager.unregisterWindow(`profile:${profileId}`)
-  runtimes.delete(profileId)
-  await runtime.dispose()
+  await disposeRuntimeForProfile(profileId, runtime)
   profileManager.notifyProfilesChanged()
   return {
     ok: true,
@@ -787,10 +839,14 @@ async function bootstrap(): Promise<void> {
         if (changes.theme) {
           runtime.setTheme(settings.theme)
           runtime.companionWindows.syncTheme(settings.theme)
+          // No runtime id: companion windows host their own floating ball and need the
+          // same theme / language refresh.
+          runtime.floatingBallManager.syncOverlay()
         }
         if (changes.language) {
           runtime.windowManager.setLanguage(settings.language)
           runtime.companionWindows.syncLanguage()
+          runtime.floatingBallManager.syncOverlay()
         }
         if (changes.keepRunningInBackground) {
           runtime.syncKeepRunningInBackground(settings.keepRunningInBackground)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   hasVisibleUserWindow,
+  isStaleRuntimeClose,
   shouldQuitAfterWindowClose,
   type QuitAfterWindowCloseState,
   type QuitCandidateWindow,
@@ -104,5 +105,22 @@ describe('shouldQuitAfterWindowClose', () => {
   it('does not quit when a shutdown or restart is already running', () => {
     expect(shouldQuitAfterWindowClose(quitState({ quitting: true }))).toBe(false)
     expect(shouldQuitAfterWindowClose(quitState({ restarting: true }))).toBe(false)
+  })
+})
+
+describe('isStaleRuntimeClose', () => {
+  it('ignores a close callback whose profile slot is already owned by another runtime', () => {
+    const replacing = { profileId: 'alt1' }
+    const stale = { profileId: 'alt1' }
+    expect(isStaleRuntimeClose(replacing, stale)).toBe(true)
+  })
+
+  it('accepts its own callback and an already-empty slot', () => {
+    const runtime = { profileId: 'alt1' }
+    expect(isStaleRuntimeClose(runtime, runtime)).toBe(false)
+    // Slot empty (hibernate deleted it, nothing relaunched): normal cleanup must proceed,
+    // otherwise the last window close would never drive the quit decision.
+    expect(isStaleRuntimeClose(undefined, runtime)).toBe(false)
+    expect(isStaleRuntimeClose(null, runtime)).toBe(false)
   })
 })

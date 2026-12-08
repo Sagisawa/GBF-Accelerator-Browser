@@ -25,6 +25,7 @@ export interface WinSnapNativeModule {
     rightMarginDip: number,
     enabled: boolean,
   ): boolean
+  isWindowArranged?(windowHandle: Buffer): boolean | undefined
 }
 
 export interface WinMaximizeButtonRect {
@@ -85,6 +86,31 @@ function loadWinSnapAddon(): WinSnapNativeModule | null {
   }
   cachedAddon = null
   return null
+}
+
+/**
+ * Queries Win32 `IsWindowArranged(HWND)` via `win_snap.node`.
+ * Returns `true`/`false` when Windows 10 1903+/11 reports a definitive arranged (snapped)
+ * state, or `null` when unavailable (non-Windows, pre-1903 Windows, missing/outdated addon,
+ * or non-Electron test environments).
+ */
+export function queryWinWindowArranged(
+  win: BaseWindow | null,
+  options?: { loadAddon?: () => WinSnapNativeModule | null },
+): boolean | null {
+  if (!win || win.isDestroyed() || typeof win.getNativeWindowHandle !== 'function') {
+    return null
+  }
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.isWindowArranged !== 'function') {
+    return null
+  }
+  try {
+    const result = addon.isWindowArranged(win.getNativeWindowHandle())
+    return typeof result === 'boolean' ? result : null
+  } catch {
+    return null
+  }
 }
 
 export const WIN_CAPTION_BUTTON_WIDTH = 30

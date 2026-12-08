@@ -160,9 +160,16 @@ export class FloatingBallOverlay {
   }
 
   hideImmediate(): void {
+    // A pending feedback flush re-runs `syncLayout(lastLayoutParams)` after 1.9s; if the
+    // recorded layout still says visible, the ball pops back after a boss-key hide.
+    this.clearFeedbackTimer()
+    this.activeFeedback = null
     this.stopMacDragTracking()
     this.interactionActive = false
     this.lastSnapshot = null
+    if (this.lastLayoutParams) {
+      this.lastLayoutParams.visible = false
+    }
     if (!this.host.isAlive()) return
     this.setInteractive(false)
     this.host.hide()

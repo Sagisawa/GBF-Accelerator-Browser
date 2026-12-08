@@ -9,6 +9,7 @@ import type {
   BossKeyConfig,
   CompanionStartPageConfig,
   GameEntryId,
+  HomePageConfig,
   ImmersiveHoverArea,
   ImmersiveToolbarTriggerMode,
   QuickSiteItem,
@@ -44,11 +45,20 @@ export interface EnginePolicySnapshot {
   upstream_proxy?: string
   direct_mode?: boolean
   enable_ram_cache?: boolean
-  ram_limit_mb?: number
+  /** Real Go engine field. `ram_limit_mb` is the pre-rename name and only read for old backups. */
+  ram_cache_max_mb?: number
   enable_prefetch?: boolean
-  warmup_on_start?: boolean
-  shimakaze_compat?: boolean
+  /** Real Go engine field; `warmup_on_start` is the legacy export key. */
+  enable_ram_warmup?: boolean
+  /** Real Go engine field; `shimakaze_compat` is the legacy export key. */
+  shimakaze_mode?: boolean
   verify_upstream_tls?: boolean
+  /** @deprecated Legacy export key, kept readable so old backups still import. */
+  ram_limit_mb?: number
+  /** @deprecated Legacy export key, kept readable so old backups still import. */
+  warmup_on_start?: boolean
+  /** @deprecated Legacy export key, kept readable so old backups still import. */
+  shimakaze_compat?: boolean
 }
 
 export interface AccountProfileLayoutSnapshot {
@@ -106,6 +116,7 @@ export interface BrowserConfigBundle {
     addressBarSearchEngine?: AddressBarSearchEngine
     addressBarQuickSites?: QuickSiteItem[]
     companionStartPage?: CompanionStartPageConfig
+    homePage?: HomePageConfig
   }
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig

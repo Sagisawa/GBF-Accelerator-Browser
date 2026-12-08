@@ -1,6 +1,7 @@
 ﻿import { describe, expect, it, vi } from 'vitest'
 import {
   extractRaidIdFromClipboard,
+  isPlainTextOnlyClipboardItems,
   isRaidIdInputPageUrl,
   RAID_ID_PASTE_COOLDOWN_MS,
   RaidIdAutoPaster,
@@ -59,6 +60,25 @@ describe('extractRaidIdFromClipboard', () => {
     expect(extractRaidIdFromClipboard('x'.repeat(5000))).toBeNull()
     expect(extractRaidIdFromClipboard(undefined)).toBeNull()
     expect(extractRaidIdFromClipboard(12345678)).toBeNull()
+  })
+})
+
+describe('isPlainTextOnlyClipboardItems', () => {
+  it('accepts a strictly plain-text clipboard and its charset parameter', () => {
+    expect(isPlainTextOnlyClipboardItems([{ types: ['text/plain'] }])).toBe(true)
+    expect(isPlainTextOnlyClipboardItems([{ types: ['text/plain; charset=utf-8'] }])).toBe(true)
+    expect(
+      isPlainTextOnlyClipboardItems([{ types: ['TEXT/PLAIN'] }, { types: ['text/plain;charset=UTF-8'] }]),
+    ).toBe(true)
+  })
+
+  it('rejects any rich-text payload and empty clipboards', () => {
+    expect(isPlainTextOnlyClipboardItems([{ types: ['text/plain', 'text/html'] }])).toBe(false)
+    expect(isPlainTextOnlyClipboardItems([{ types: ['text/plain', 'text/rtf'] }])).toBe(false)
+    expect(isPlainTextOnlyClipboardItems([{ types: ['text/html'] }])).toBe(false)
+    expect(isPlainTextOnlyClipboardItems([])).toBe(false)
+    // An item with no MIME list gives no evidence that trimming is safe.
+    expect(isPlainTextOnlyClipboardItems([{ types: [] }])).toBe(false)
   })
 })
 
@@ -283,6 +303,115 @@ describe('RaidIdAutoPaster', () => {
     expect(throwingWrite).toHaveBeenCalledWith('E5F6A7B8')
     expect(target2.paste).not.toHaveBeenCalled()
     expect(target2.insertText).toHaveBeenCalledWith('E5F6A7B8')
+  })
+
+  it('never rewrites a rich clipboard, and a throwing capability probe falls back to insertText', async () => {
+    let now = 10_000
+    const paster = new RaidIdAutoPaster(() => now)
+    const write = vi.fn()
+
+    // Rich clipboard (text/plain + text/html) reports it cannot be trimmed.
+    const richTarget = makeTarget()
+    expect(
+      await paster.tryPaste({
+        target: richTarget,
+        readClipboardText: () => ' A1B2C3D4 ',
+        writeClipboardText: write,
+        canTrimClipboard: () => Promise.resolve(false),
+      }),
+    ).toBe('pasted')
+    expect(write).not.toHaveBeenCalled()
+    expect(richTarget.paste).not.toHaveBeenCalled()
+    expect(richTarget.insertText).toHaveBeenCalledWith('A1B2C3D4')
+
+    // A failing probe must not throw out of tryPaste and must not touch the clipboard.
+    now += RAID_ID_PASTE_COOLDOWN_MS
+    const probeFailureTarget = makeTarget()
+    expect(
+      await paster.tryPaste({
+        target: probeFailureTarget,
+        readClipboardText: () => ' E5F6A7B8 ',
+        writeClipboardText: write,
+        canTrimClipboard: () => {
+          throw new Error('clipboard.read failed')
+        },
+      }),
+    ).toBe('pasted')
+    expect(write).not.toHaveBeenCalled()
+    expect(probeFailureTarget.insertText).toHaveBeenCalledWith('E5F6A7B8')
+  })
+
+  it('re-validates the page after the async capability probe and skips the paste', async () => {
+    const paster = new RaidIdAutoPaster(() => 10_000)
+    const target = makeTarget()
+    const write = vi.fn()
+
+    // Page is still the raid route when the paste starts, then navigates during the probe.
+    const urls = [RAID_PAGE, RAID_PAGE, OTHER_PAGE]
+    let call = 0
+    target.getURL = vi.fn(() => urls[Math.min(call++, urls.length - 1)])
+
+    const result = await paster.tryPaste({
+      target,
+      readClipboardText: () => ' A1B2C3D4 ',
+      writeClipboardText: write,
+      canTrimClipboard: async () => false,
+    })
+
+    expect(result).toBe('not-raid-page')
+    expect(target.paste).not.toHaveBeenCalled()
+    expect(target.insertText).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('re-validates the page after the async clipboard write (success or failure) and skips pasting', async () => {
+    const paster = new RaidIdAutoPaster(() => 10_000)
+    const target = makeTarget()
+    // Calls: initial guard (1), post-read (2), post-probe (3), post-write (4) -> navigated away during write.
+    const urls = [RAID_PAGE, RAID_PAGE, RAID_PAGE, OTHER_PAGE]
+    let call = 0
+    target.getURL = vi.fn(() => urls[Math.min(call++, urls.length - 1)])
+    const write = vi.fn(async () => {})
+
+    const result = await paster.tryPaste({
+      target,
+      readClipboardText: () => ' A1B2C3D4 ',
+      writeClipboardText: write,
+      canTrimClipboard: async () => true,
+    })
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith('A1B2C3D4')
+    expect(result).toBe('not-raid-page')
+    expect(target.paste).not.toHaveBeenCalled()
+    expect(target.insertText).not.toHaveBeenCalled()
+
+    // Same guard must hold if writeClipboardText rejects asynchronously while the page navigates.
+    const failTarget = makeTarget()
+    const failUrls = [RAID_PAGE, RAID_PAGE, RAID_PAGE, OTHER_PAGE]
+    let failCall = 0
+    failTarget.getURL = vi.fn(() => failUrls[Math.min(failCall++, failUrls.length - 1)])
+    const failingWrite = vi.fn(async () => {
+      throw new Error('clipboard locked')
+    })
+
+    const failResult = await paster.tryPaste({
+      target: failTarget,
+      readClipboardText: () => ' E5F6A7B8 ',
+      writeClipboardText: failingWrite,
+      canTrimClipboard: async () => true,
+    })
+
+    expect(failingWrite).toHaveBeenCalledTimes(1)
+    expect(failResult).toBe('not-raid-page')
+    expect(failTarget.paste).not.toHaveBeenCalled()
+    expect(failTarget.insertText).not.toHaveBeenCalled()
+
+    // Aborted attempts must not start a cooldown: the next click may paste immediately.
+    const retryTarget = makeTarget()
+    expect(await paster.tryPaste({ target: retryTarget, readClipboardText: () => 'A1B2C3D4' })).toBe(
+      'pasted',
+    )
   })
 
   it('deduplicates rapid focus/mousedown + click triggers within the cooldown window', async () => {

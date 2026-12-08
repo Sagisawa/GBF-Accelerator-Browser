@@ -1,0 +1,37 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * Source-level invariant guard.
+ *
+ * `ProfileRuntime` cannot be instantiated in a unit test without an Electron-backed harness
+ * (it builds a WindowManager, ExtensionHostBridge, 12 preload-backed overlays and more in its
+ * constructor). The regression this locks down is *deletion of one line*: `start()` must
+ * re-check `disposed` after the awaited `extensionBridge.start()`, otherwise a hibernate /
+ * account-switch during startup keeps creating windows and global registrations for a dead
+ * runtime. That is a containment check, not a behavioural test — the runtime's own
+ * `handleEngineRecovered` / `handleEngineLost` follow the same `if (this.disposed) return`
+ * convention.
+ */
+describe('ProfileRuntime.start dispose guard (source invariant)', () => {
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/main/profileRuntime.ts'),
+    'utf8',
+  )
+
+  it('re-checks `disposed` immediately after awaiting extensionBridge.start()', () => {
+    const startBlock = src.slice(src.indexOf('async start(): Promise<void> {'))
+    const bridgeStart = startBlock.indexOf('await this.extensionBridge.start()')
+    expect(bridgeStart).toBeGreaterThanOrEqual(0)
+
+    // Only the lines that follow the await matter: the guard must precede any window work.
+    const afterAwait = startBlock.slice(bridgeStart + 'await this.extensionBridge.start()'.length)
+    const guardIndex = afterAwait.indexOf('if (this.disposed) return')
+    expect(guardIndex).toBeGreaterThanOrEqual(0)
+
+    // The guard must come before the first registration / window mutation after the bridge.
+    const nextSideEffect = afterAwait.search(/this\.windowManager\.setOn|this\.createWindows|new BrowserWindow/)
+    expect(nextSideEffect).toBeGreaterThan(guardIndex)
+  })
+})

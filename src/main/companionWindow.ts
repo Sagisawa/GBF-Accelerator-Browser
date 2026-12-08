@@ -88,7 +88,11 @@ import {
   MobileTouchEmulationController,
 } from './mobileTouchEmulation'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
-import { WinSnapMaximizeController, type WinMaxButtonState } from './winSnapHelper'
+import {
+  queryWinWindowArranged,
+  WinSnapMaximizeController,
+  type WinMaxButtonState,
+} from './winSnapHelper'
 import {
   canNavigateHistoryBack,
   canNavigateHistoryForward,
@@ -1878,6 +1882,10 @@ export class CompanionWindowManager {
       entry.win.isMinimized()
     ) {
       return false
+    }
+    const nativeArranged = queryWinWindowArranged(entry.win)
+    if (nativeArranged !== null) {
+      return nativeArranged
     }
     const bounds = entry.win.getBounds()
     const contentBounds =

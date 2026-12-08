@@ -31,6 +31,29 @@ export type RaidIdPasteResult =
   | 'cooldown'
   | 'destroyed'
 
+/** Minimal shape of an Electron `clipboard.read()` item (one MIME list per item). */
+export interface ClipboardItemTypes {
+  types: readonly string[]
+}
+
+/**
+ * True only when every clipboard item carries plain text and nothing else.
+ *
+ * Rewriting a clipboard that also holds `text/html` / `text/rtf` would destroy the user's
+ * copied content, so callers must fall back to `insertText` in that case
+ * (see docs/p0-exceptions.md §③).
+ */
+export function isPlainTextOnlyClipboardItems(
+  items: readonly ClipboardItemTypes[],
+): boolean {
+  if (items.length === 0) return false
+  return items.every(
+    (item) =>
+      item.types.length > 0 &&
+      item.types.every((fmt) => fmt.toLowerCase().split(';', 1)[0].trim() === 'text/plain'),
+  )
+}
+
 export interface RaidIdPasteTarget {
   isDestroyed(): boolean
   getURL(): string
@@ -99,24 +122,42 @@ export class RaidIdAutoPaster {
       if (target.isDestroyed()) return 'destroyed'
       if (!isRaidIdInputPageUrl(target.getURL())) return 'not-raid-page'
 
-      this.lastPasteAt = this.now()
       if (raw === raidId) {
         // Clean clipboard: use the exact same native command as the context-menu "Paste".
+        this.lastPasteAt = this.now()
         target.paste()
         return 'pasted'
       }
 
       // Clipboard carries surrounding whitespace/newlines: normalize plain text and prefer native paste().
+      let canTrim = Boolean(writeClipboardText)
+      if (canTrim && canTrimClipboard) {
+        try {
+          canTrim = Boolean(await canTrimClipboard())
+        } catch {
+          // A failing capability probe must never block the paste; fall back to insertText.
+          canTrim = false
+        }
+        // Probing the clipboard is async: re-validate the target before touching it.
+        if (target.isDestroyed()) return 'destroyed'
+        if (!isRaidIdInputPageUrl(target.getURL())) return 'not-raid-page'
+      }
+
       let trimmedIntoClipboard = false
-      if (writeClipboardText && (!canTrimClipboard || (await canTrimClipboard()))) {
+      if (writeClipboardText && canTrim) {
         try {
           await writeClipboardText(raidId)
           trimmedIntoClipboard = true
         } catch {
           trimmedIntoClipboard = false
         }
+        // Writing the clipboard is async too: re-validate the target regardless of whether
+        // the write succeeded or threw (the fallback insertText must not hit a new page).
+        if (target.isDestroyed()) return 'destroyed'
+        if (!isRaidIdInputPageUrl(target.getURL())) return 'not-raid-page'
       }
 
+      this.lastPasteAt = this.now()
       if (trimmedIntoClipboard) {
         target.paste()
       } else {

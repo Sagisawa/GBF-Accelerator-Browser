@@ -394,6 +394,283 @@ describe('gamePreload', () => {
     expect(subtreeObservers.every((r) => r.disconnected)).toBe(true)
   })
 
+  it('keeps observers attached when pagehide enters bfcache but tears down on real unload', async () => {
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: vi.fn(),
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const mutationRecords: MockObserverRecord[] = []
+    const winListeners = new Map<string, EventListener[]>()
+
+    const docEl = { tagName: 'HTML', parentElement: null }
+    const bodyEl = { tagName: 'BODY', parentElement: docEl, children: [] }
+    const headEl = { tagName: 'HEAD', parentElement: docEl }
+
+    const mockDocument = {
+      hidden: false,
+      head: headEl,
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      private record: MockObserverRecord
+      constructor(cb: MutationCallback) {
+        this.record = { target: null, options: undefined, callback: cb, disconnected: false }
+        mutationRecords.push(this.record)
+      }
+      observe(target: unknown, options?: MutationObserverInit) {
+        this.record.target = target
+        this.record.options = options
+      }
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    const pagehide = winListeners.get('pagehide') ?? []
+    expect(pagehide).toHaveLength(1)
+
+    // bfcache: the page is restored later, so observers must stay attached.
+    pagehide[0]!({ persisted: true } as unknown as Event)
+    expect(mutationRecords.some((r) => r.disconnected)).toBe(false)
+
+    // Real unload: every observer is torn down and no subtree observer survives.
+    pagehide[0]!({ persisted: false } as unknown as Event)
+    const subtreeObservers = mutationRecords.filter(
+      (r) => r.target === docEl && r.options?.subtree === true,
+    )
+    expect(subtreeObservers.length).toBeGreaterThanOrEqual(1)
+    expect(subtreeObservers.every((r) => r.disconnected)).toBe(true)
+  })
+
+  it('does not re-schedule requestAnimationFrame inside flushSync when container+submenu exist without wrapper', async () => {
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: vi.fn(),
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const docListeners = new Map<string, EventListener[]>()
+    const winListeners = new Map<string, EventListener[]>()
+    const clearedTimeouts: number[] = []
+    let nextTimerId = 1
+    let fallbackTimerId = -1
+
+    const docEl = { tagName: 'HTML', parentElement: null }
+    const bodyEl = { tagName: 'BODY', parentElement: docEl, children: [] }
+    const headEl = { tagName: 'HEAD', parentElement: docEl }
+    const containerEl = {
+      tagName: 'DIV',
+      id: 'mobage-game-container',
+      parentElement: bodyEl,
+      getBoundingClientRect: () => ({ left: 64, top: 0, width: 480, height: 800 }),
+    }
+    const submenuEl = {
+      tagName: 'DIV',
+      id: 'submenu',
+      parentElement: bodyEl,
+      classList: { contains: () => false },
+      getBoundingClientRect: () => ({ left: 544, top: 0, width: 64, height: 800 }),
+    }
+
+    const mockDocument = {
+      hidden: false,
+      readyState: 'interactive',
+      head: headEl,
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: (id: string) => {
+        if (id === 'mobage-game-container') return containerEl
+        if (id === 'submenu') return submenuEl
+        return null
+      },
+      querySelector: () => null,
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = docListeners.get(type) ?? []
+        list.push(cb)
+        docListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn((_cb: () => void, delay = 0) => {
+        const id = nextTimerId++
+        if (delay === 10_000) fallbackTimerId = id
+        return id
+      }),
+      clearTimeout: vi.fn((id: number) => {
+        clearedTimeouts.push(id)
+      }),
+      getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+      addEventListener: (type: string, cb: EventListener) => {
+        const list = winListeners.get(type) ?? []
+        list.push(cb)
+        winListeners.set(type, list)
+      },
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      observe() {}
+      disconnect() {}
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    // Trigger one resize -> schedules a single flushSync via rAF while #wrapper is absent.
+    const resizeListeners = winListeners.get('resize') ?? []
+    expect(resizeListeners.length).toBeGreaterThanOrEqual(1)
+    resizeListeners[0]!(new Event('resize'))
+    expect(rafQueue).toHaveLength(1)
+
+    // Draining that rAF must settle the fallback timer WITHOUT queueing another rAF (no 60fps loop).
+    const firstFlush = rafQueue.shift()!
+    firstFlush(16)
+    expect(rafQueue).toHaveLength(0)
+    expect(fallbackTimerId).toBeGreaterThan(0)
+    expect(clearedTimeouts).toContain(fallbackTimerId)
+  })
+
+  it('detaches the startup subtree observer on the 10s fallback when load never fires', async () => {
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: vi.fn(),
+      },
+    }))
+
+    const rafQueue: FrameRequestCallback[] = []
+    const mutationRecords: MockObserverRecord[] = []
+    const scheduledTimeouts: Array<{ delay: number; cb: () => void }> = []
+
+    const docEl = { tagName: 'HTML', parentElement: null }
+    const bodyEl = { tagName: 'BODY', parentElement: docEl, children: [] }
+    const headEl = { tagName: 'HEAD', parentElement: docEl }
+
+    const mockDocument = {
+      hidden: false,
+      head: headEl,
+      body: bodyEl,
+      documentElement: docEl,
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+
+    const mockWindow = {
+      location: { hostname: 'game.granbluefantasy.jp', protocol: 'https:', hash: '' },
+      scrollX: 0,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafQueue.push(cb)
+        return rafQueue.length
+      }),
+      setTimeout: vi.fn((cb: () => void, delay = 0) => {
+        scheduledTimeouts.push({ delay, cb })
+        return scheduledTimeouts.length
+      }),
+      clearTimeout: vi.fn(),
+      getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+
+    class MockMutationObserver {
+      private record: MockObserverRecord
+      constructor(cb: MutationCallback) {
+        this.record = { target: null, options: undefined, callback: cb, disconnected: false }
+        mutationRecords.push(this.record)
+      }
+      observe(target: unknown, options?: MutationObserverInit) {
+        this.record.target = target
+        this.record.options = options
+      }
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+
+    Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+    Object.defineProperty(globalThis, 'MutationObserver', {
+      value: MockMutationObserver,
+      configurable: true,
+    })
+    Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+    await import('../../src/preload/gamePreload')
+
+    // No `load` event: a blocked sub-resource stalls it indefinitely.
+    const subtreeObservers = mutationRecords.filter(
+      (r) => r.target === docEl && r.options?.subtree === true,
+    )
+    expect(subtreeObservers.length).toBeGreaterThanOrEqual(1)
+    expect(subtreeObservers.some((r) => !r.disconnected)).toBe(true)
+
+    const fallback = scheduledTimeouts.find((t) => t.delay === 10_000)
+    expect(fallback).toBeDefined()
+    fallback!.cb()
+
+    // The unconditional fallback must leave zero subtree observers attached to the document.
+    expect(subtreeObservers.every((r) => r.disconnected)).toBe(true)
+    const headObservers = mutationRecords.filter((r) => r.target === headEl)
+    expect(headObservers.every((r) => r.disconnected)).toBe(true)
+  })
+
   it('suppresses premature 320px container fallback while document.readyState is loading and emits once layout settles', async () => {
     const sentMessages: Array<{ channel: string; payload: unknown }> = []
     vi.doMock('electron', () => ({

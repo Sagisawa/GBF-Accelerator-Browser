@@ -409,6 +409,57 @@ describe('useShellStore (happy-dom)', () => {
     store.dispose()
   })
 
+  it('activates the main-role SSE log stream only for the macOS inline accelerator pane', async () => {
+    mockApi.platform = 'darwin' as unknown as ReturnType<typeof vi.fn>
+    mockApi.getAppMeta = vi.fn(async () => ({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'darwin',
+    }))
+    mockApi.getAppSettings = vi.fn(async () => ({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      toolPanelAttachment: 'inline' as const,
+    }))
+
+    const store = useShellStore()
+    await store.init({ role: 'main' })
+
+    // Active tab is still 'tarou': the accelerator pane is not showing.
+    expect(mockApi.setEngineLogStreamActive).toHaveBeenLastCalledWith(false)
+
+    await store.setActiveTab('accelerator')
+    expect(mockApi.setEngineLogStreamActive).toHaveBeenLastCalledWith(true)
+
+    // Collapsing the right pane hides the pane again.
+    await store.toggleRightCollapse()
+    expect(mockApi.setEngineLogStreamActive).toHaveBeenLastCalledWith(false)
+
+    store.dispose()
+  })
+
+  it('keeps the main-role log stream off for the Windows inline panel', async () => {
+    // Windows renders the inline panel in its own `inlineToolPanelView`, which subscribes
+    // independently; the main shell must not double-subscribe even with inline + accelerator.
+    mockApi.getAppSettings = vi.fn(async () => ({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      toolPanelAttachment: 'inline' as const,
+    }))
+
+    const store = useShellStore()
+    await store.init({ role: 'main' })
+    expect(store.appMeta.platform).toBe('win32')
+
+    await store.setActiveTab('accelerator')
+    expect(mockApi.setEngineLogStreamActive).toHaveBeenLastCalledWith(false)
+
+    store.dispose()
+  })
+
   it('forwards modifierTrigger updates in updateGestureConfig', async () => {
     const store = useShellStore()
     await store.init()

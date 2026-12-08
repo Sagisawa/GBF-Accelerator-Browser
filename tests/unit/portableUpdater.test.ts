@@ -236,6 +236,32 @@ describe('portableUpdater download, staging, and swap script', () => {
     expect(fs.readdirSync(dir).some((name) => name.endsWith('.part'))).toBe(false)
   })
 
+  it('surfaces a write-stream error (ENOSPC/EACCES) as a rejection instead of crashing', async () => {
+    const dir = makeTempDir()
+    // The destination's parent is a regular file, so opening the `.part` stream fails with
+    // ENOTDIR — the same async `error` path a disk-full / permission failure takes.
+    const blocker = path.join(dir, 'not-a-directory')
+    fs.writeFileSync(blocker, 'x')
+    const destPath = path.join(blocker, 'app-win.zip')
+    const payload = Buffer.from('payload-that-cannot-be-written')
+
+    await expect(
+      downloadAssetToFile({
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/app-win.zip',
+        destPath,
+        expectedSize: payload.byteLength,
+        fetchFn: (async () =>
+          new Response(payload, {
+            status: 200,
+            headers: { 'content-length': String(payload.byteLength) },
+          })) as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(Error)
+
+    expect(fs.existsSync(destPath)).toBe(false)
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.part'))).toEqual([])
+  })
+
   it('unblocks promptly when aborted mid-stream during stalled reader.read() and removes .part files', async () => {
     const dir = makeTempDir()
     const destPath = path.join(dir, 'app-win.zip')

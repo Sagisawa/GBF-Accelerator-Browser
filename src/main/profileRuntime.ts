@@ -501,6 +501,10 @@ export class ProfileRuntime {
 
     await this.extensionBridge.start()
 
+    // `dispose()` can run while the bridge is starting (hibernate / account switch).
+    // Bail out before touching windows or global registrations for a dead runtime.
+    if (this.disposed) return
+
     this.windowManager.setOnContextMenuAction((menuItemId, extra, extensionId) => {
       this.extensionBridge.dispatchContextMenuClick(menuItemId, extra, extensionId)
     })

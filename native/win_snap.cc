@@ -145,6 +145,7 @@ struct SubclassState {
 static std::unordered_map<HWND, SubclassState*> g_states;
 
 using fn_GetDpiForWindow = UINT(WINAPI*)(HWND);
+using fn_IsWindowArranged = BOOL(WINAPI*)(HWND);
 
 static UINT getWindowDpi(HWND hwnd) {
   static fn_GetDpiForWindow pGetDpiForWindow = []() -> fn_GetDpiForWindow {
@@ -157,6 +158,16 @@ static UINT getWindowDpi(HWND hwnd) {
     if (dpi > 0) return dpi;
   }
   return 96;
+}
+
+static fn_IsWindowArranged getIsWindowArrangedProc() {
+  static fn_IsWindowArranged pIsWindowArranged = []() -> fn_IsWindowArranged {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    return user32
+               ? reinterpret_cast<fn_IsWindowArranged>(GetProcAddress(user32, "IsWindowArranged"))
+               : nullptr;
+  }();
+  return pIsWindowArranged;
 }
 
 static void callJsEvent(napi_env env, napi_value js_callback, void* /*context*/, void* data) {
@@ -484,6 +495,12 @@ static napi_value makeBool(napi_env env, bool value) {
   return result;
 }
 
+static napi_value makeUndefined(napi_env env) {
+  napi_value result = nullptr;
+  g_napi.get_undefined(env, &result);
+  return result;
+}
+
 static napi_value attachMaximizeHitTest(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value argv[2]{};
@@ -640,6 +657,23 @@ static napi_value setTopDragBand(napi_env env, napi_callback_info info) {
   return makeBool(env, true);
 }
 
+static napi_value isWindowArranged(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    return makeUndefined(env);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeUndefined(env);
+  }
+  fn_IsWindowArranged proc = getIsWindowArrangedProc();
+  if (!proc) {
+    return makeUndefined(env);
+  }
+  return makeBool(env, proc(hwnd) != FALSE);
+}
+
 static bool g_cleanupHookRegistered = false;
 
 static void onEnvCleanup(void* /*arg*/) {
@@ -673,5 +707,6 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
   exportFunction(env, exports, "setMaximizeHitRect", setMaximizeHitRect);
   exportFunction(env, exports, "detachMaximizeHitTest", detachMaximizeHitTest);
   exportFunction(env, exports, "setTopDragBand", setTopDragBand);
+  exportFunction(env, exports, "isWindowArranged", isWindowArranged);
   return exports;
 }

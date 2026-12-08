@@ -1287,4 +1287,59 @@ describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
 
     bridge.dispose()
   })
+
+  it('rejects upgrades off /ws and never throws on a malformed request target', async () => {
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 201,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const statusLine = await new Promise<string>((resolve, reject) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
+        sock.write(
+          [
+            `GET /not-ws?token=${encodeURIComponent(token)}&role=sw HTTP/1.1`,
+            `Host: 127.0.0.1:${port}`,
+            'Upgrade: websocket',
+            'Connection: Upgrade',
+            `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}`,
+            'Sec-WebSocket-Version: 13',
+            '\r\n',
+          ].join('\r\n'),
+        )
+      })
+      let acc = ''
+      sock.on('data', (chunk) => {
+        acc += chunk.toString('utf8')
+        if (acc.includes('\r\n\r\n')) {
+          resolve(acc.split('\r\n')[0] ?? '')
+          sock.destroy()
+        }
+      })
+      sock.on('error', reject)
+    })
+    expect(statusLine).toContain('404')
+
+    // A malformed absolute target throws inside `new URL`; the handler must answer and close.
+    const fakeSocket = { write: vi.fn(), destroy: vi.fn() }
+    const handler = bridge as unknown as {
+      handleWsUpgrade(req: unknown, socket: unknown): void
+    }
+    expect(() => handler.handleWsUpgrade({ url: 'http://[', headers: {} }, fakeSocket)).not.toThrow()
+    expect(fakeSocket.write).toHaveBeenCalledWith(expect.stringContaining('400'))
+    expect(fakeSocket.destroy).toHaveBeenCalled()
+  })
 })

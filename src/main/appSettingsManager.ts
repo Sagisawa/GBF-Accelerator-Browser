@@ -884,6 +884,7 @@ export class AppSettingsManager {
     addressBarSearchEngine?: AddressBarSearchEngine
     addressBarQuickSites?: QuickSiteItem[]
     companionStartPage?: CompanionStartPageConfig
+    homePage?: HomePageConfig
   }): AppSettings {
     const nextOnboarding =
       typeof input.onboardingCompleted === 'boolean'
@@ -981,6 +982,10 @@ export class AppSettingsManager {
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)
           : this.settings.companionStartPage,
+      homePage:
+        input.homePage !== undefined
+          ? sanitizeHomePage(input.homePage)
+          : this.settings.homePage,
     }
     if (input.bossKey !== undefined) {
       const mergedBossKey = sanitizeBossKeyConfig({

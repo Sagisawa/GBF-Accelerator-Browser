@@ -441,20 +441,11 @@ export class WindowManager {
           this.onContextMenuAction?.(id, extra, extensionId),
         onCompanionOpenRequested: (url) => this.onCompanionOpenRequested?.(url),
         onToastNotification: (payload) => this.onToastNotification?.(payload),
-        onGameMetricsChanged: (prevHasGameColumn, prevHoleWidth, options) => {
-          const metrics = this.gameViewCtrl.getGameMetrics()
+        onGameMetricsChanged: (_prevHasGameColumn, prevHoleWidth, options) => {
           const suppressShrink = Boolean(options?.suppressShrink)
-          if (
-            !prevHasGameColumn &&
-            metrics.hasGameColumn &&
-            !this.boundsCtrl.getPersistedWindowBounds()
-          ) {
-            this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: !suppressShrink })
-          } else {
-            this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-              allowShrink: !suppressShrink && !this.boundsCtrl.isWindowSnapped(this.mainWindow),
-            })
-          }
+          this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
+            allowShrink: !suppressShrink && !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+          })
           if (this.getGameHoleWidth() !== prevHoleWidth) {
             this.emitLayoutState()
           }
@@ -475,6 +466,7 @@ export class WindowManager {
         onStateChanged: () => this.emitLayoutState(),
         onSyncVisibility: () => this.syncCenterSlotVisibility(),
         onUpdateViewBounds: () => this.updateViewBounds(),
+        onZoomCommitted: () => this.commitZoomLayout(),
       },
     })
 
@@ -1385,14 +1377,25 @@ export class WindowManager {
   }
 
   setGameZoomFactor(rawZoom: number): LayoutState {
+    // A menu / IPC zoom change supersedes a wheel burst still waiting for its deferred
+    // commit, otherwise the old debounce would re-persist and re-fit 220ms later.
+    this.gameViewCtrl.cancelPendingZoomSync()
+    this.gameViewCtrl.setGameZoomFactorValue(rawZoom)
+    this.commitZoomLayout()
+    return this.getLayoutState()
+  }
+
+  /**
+   * Persists and applies an already-chosen `gameZoomFactor`: writes `layout.json`, re-fits
+   * the window width for the new game column and broadcasts the change.
+   */
+  private commitZoomLayout(): void {
     this.boundsCtrl.clearInlineExpandSnapshot()
     const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
-    this.gameViewCtrl.setGameZoomFactorValue(rawZoom)
     this.savePersistedLayout()
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
-    return this.getLayoutState()
   }
 
   toggleAlwaysOnTop(): LayoutState {

@@ -352,6 +352,7 @@ export class TransparentOverlayWindow {
       return false
     }
     const savedBounds = this.lastBounds ? { ...this.lastBounds } : null
+    const wasVisible = this.isVisible()
     const prev = this.overlayWindow
     this.recreateCount += 1
     this.clearLoadRetryTimer()
@@ -361,12 +362,24 @@ export class TransparentOverlayWindow {
     this.loadFailed = false
     this.rendererGone = false
     this.lastBounds = null
+    // `overlayWindow` is detached before `destroy()`, so the old window's `closed` handler
+    // bails out on its identity check and never resets interaction state or lets derived
+    // overlays (bookmark / floating ball / immersive handle) drop their caches. Do both
+    // explicitly here, otherwise the rebuilt window comes back blank and click-through.
+    this.interactive = false
+    this.interactionActive = false
+    this.cursorWasInside = false
+    this.lastForwardedLocal = null
+    this.onClosed?.()
     if (prev && !prev.isDestroyed()) {
       prev.destroy()
     }
     this.init(parent ?? undefined)
     if (savedBounds) {
       this.setBoundsIfChanged(savedBounds)
+    }
+    if (wasVisible) {
+      this.showInactive()
     }
     return this.isAlive()
   }

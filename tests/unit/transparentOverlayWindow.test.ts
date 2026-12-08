@@ -1286,4 +1286,39 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       vi.useRealTimers()
     }
   })
+
+  it('clears interaction state and notifies derived overlays when rebuilding after a renderer crash', () => {
+    const onClosed = vi.fn()
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: false,
+      onClosed,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const before = createdWindows.length
+
+    try {
+      host.init(parent)
+      const first = createdWindows[before]
+      host.setInteractive(true)
+      host.showInactive()
+      expect(host.isInteractive()).toBe(true)
+      expect(host.isVisible()).toBe(true)
+
+      first!.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+
+      // The old window is detached before destroy(), so its own `closed` handler never runs:
+      // the recreate path must reset interaction and tell derived overlays to drop caches.
+      expect(onClosed).toHaveBeenCalledTimes(1)
+      expect(host.isInteractive()).toBe(false)
+      expect(createdWindows.length).toBe(before + 2)
+      // Visible-before crash is restored on the rebuilt window.
+      expect(host.isVisible()).toBe(true)
+    } finally {
+      host.dispose()
+    }
+  })
 })
