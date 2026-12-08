@@ -2,10 +2,12 @@
 // Built as a pure Node-API C ABI addon with zero external Node headers or .lib dependencies.
 
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -35,6 +37,8 @@ using fn_napi_get_cb_info = napi_status (*)(napi_env, napi_callback_info, size_t
 using fn_napi_get_buffer_info = napi_status (*)(napi_env, napi_value, void**, size_t*);
 using fn_napi_get_value_double = napi_status (*)(napi_env, napi_value, double*);
 using fn_napi_get_value_bool = napi_status (*)(napi_env, napi_value, bool*);
+using fn_napi_create_object = napi_status (*)(napi_env, napi_value*);
+using fn_napi_create_double = napi_status (*)(napi_env, double, napi_value*);
 using fn_napi_create_string_utf8 = napi_status (*)(napi_env, const char*, size_t, napi_value*);
 using fn_napi_get_boolean = napi_status (*)(napi_env, bool, napi_value*);
 using fn_napi_get_undefined = napi_status (*)(napi_env, napi_value*);
@@ -66,6 +70,8 @@ struct NapiApi {
   fn_napi_get_buffer_info get_buffer_info = nullptr;
   fn_napi_get_value_double get_value_double = nullptr;
   fn_napi_get_value_bool get_value_bool = nullptr;
+  fn_napi_create_object create_object = nullptr;
+  fn_napi_create_double create_double = nullptr;
   fn_napi_create_string_utf8 create_string_utf8 = nullptr;
   fn_napi_get_boolean get_boolean = nullptr;
   fn_napi_get_undefined get_undefined = nullptr;
@@ -106,6 +112,8 @@ static bool initNapiApi() {
   LOAD_NAPI(get_buffer_info, "napi_get_buffer_info");
   LOAD_NAPI(get_value_double, "napi_get_value_double");
   LOAD_NAPI(get_value_bool, "napi_get_value_bool");
+  LOAD_NAPI(create_object, "napi_create_object");
+  LOAD_NAPI(create_double, "napi_create_double");
   LOAD_NAPI(create_string_utf8, "napi_create_string_utf8");
   LOAD_NAPI(get_boolean, "napi_get_boolean");
   LOAD_NAPI(get_undefined, "napi_get_undefined");
@@ -171,6 +179,9 @@ static bool isPrimaryMouseButtonDown() {
 
 using fn_GetDpiForWindow = UINT(WINAPI*)(HWND);
 using fn_IsWindowArranged = BOOL(WINAPI*)(HWND);
+using fn_DwmGetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+
+constexpr DWORD kDwmwaExtendedFrameBounds = 9;
 
 static UINT getWindowDpi(HWND hwnd) {
   static fn_GetDpiForWindow pGetDpiForWindow = []() -> fn_GetDpiForWindow {
@@ -193,6 +204,27 @@ static fn_IsWindowArranged getIsWindowArrangedProc() {
                : nullptr;
   }();
   return pIsWindowArranged;
+}
+
+static fn_DwmGetWindowAttribute getDwmGetWindowAttributeProc() {
+  static fn_DwmGetWindowAttribute pDwmGetWindowAttribute = []() -> fn_DwmGetWindowAttribute {
+    HMODULE dwmapi = GetModuleHandleW(L"dwmapi.dll");
+    if (!dwmapi) {
+      dwmapi = LoadLibraryW(L"dwmapi.dll");
+    }
+    return dwmapi ? reinterpret_cast<fn_DwmGetWindowAttribute>(
+                        GetProcAddress(dwmapi, "DwmGetWindowAttribute"))
+                  : nullptr;
+  }();
+  return pDwmGetWindowAttribute;
+}
+
+static LONG absDiffLong(LONG a, LONG b) {
+  return a >= b ? (a - b) : (b - a);
+}
+
+static LONG maxLong(LONG a, LONG b) {
+  return a >= b ? a : b;
 }
 
 static void callJsEvent(napi_env env, napi_value js_callback, void* /*context*/, void* data) {
@@ -948,6 +980,140 @@ static napi_value isWindowArranged(napi_env env, napi_callback_info info) {
   return makeBool(env, proc(hwnd) != FALSE);
 }
 
+static bool setNamedDouble(napi_env env, napi_value obj, const char* name, double value) {
+  napi_value num = nullptr;
+  if (g_napi.create_double(env, value, &num) != napi_ok || !num) {
+    return false;
+  }
+  return g_napi.set_named_property(env, obj, name, num) == napi_ok;
+}
+
+static bool setNamedBool(napi_env env, napi_value obj, const char* name, bool value) {
+  napi_value flag = makeBool(env, value);
+  if (!flag) {
+    return false;
+  }
+  return g_napi.set_named_property(env, obj, name, flag) == napi_ok;
+}
+
+static napi_value getWindowFrameBounds(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    return makeUndefined(env);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeUndefined(env);
+  }
+  if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+    return makeUndefined(env);
+  }
+  fn_DwmGetWindowAttribute dwmGetAttr = getDwmGetWindowAttributeProc();
+  if (!dwmGetAttr) {
+    return makeUndefined(env);
+  }
+  RECT winRect{};
+  if (!GetWindowRect(hwnd, &winRect)) {
+    return makeUndefined(env);
+  }
+  RECT extRect{};
+  if (FAILED(dwmGetAttr(hwnd, kDwmwaExtendedFrameBounds, &extRect, sizeof(extRect)))) {
+    return makeUndefined(env);
+  }
+  const LONG winW = winRect.right - winRect.left;
+  const LONG winH = winRect.bottom - winRect.top;
+  const LONG extW = extRect.right - extRect.left;
+  const LONG extH = extRect.bottom - extRect.top;
+  if (winW <= 0 || winH <= 0 || extW <= 0 || extH <= 0) {
+    return makeUndefined(env);
+  }
+
+  const LONG dwmLeftPx = extRect.left - winRect.left;
+  const LONG dwmTopPx = extRect.top - winRect.top;
+  const LONG dwmRightPx = winRect.right - extRect.right;
+  const LONG dwmBottomPx = winRect.bottom - extRect.bottom;
+  if (dwmLeftPx < 0 || dwmTopPx < 0 || dwmRightPx < 0 || dwmBottomPx < 0) {
+    // Reject frames where DWM extended bounds lag behind GetWindowRect during live drags.
+    return makeUndefined(env);
+  }
+
+  const UINT dpi = getWindowDpi(hwnd);
+  const bool isZoomed = IsZoomed(hwnd) != FALSE;
+  const LONG maxInsetPx =
+      maxLong(32, static_cast<LONG>((static_cast<LONGLONG>(dpi) * 32 + 48) / 96));
+  if (dwmLeftPx > maxInsetPx || dwmTopPx > maxInsetPx || dwmRightPx > maxInsetPx ||
+      dwmBottomPx > maxInsetPx) {
+    return makeUndefined(env);
+  }
+  if (absDiffLong(dwmLeftPx, dwmRightPx) > 2) {
+    // Left and right DWM shadow borders are symmetric; asymmetry indicates 1-frame DWM drag lag.
+    return makeUndefined(env);
+  }
+  const LONG maxTopPx =
+      isZoomed ? maxInsetPx
+               : maxLong(4, static_cast<LONG>((static_cast<LONGLONG>(dpi) * 2 + 48) / 96));
+  if (dwmTopPx > maxTopPx) {
+    return makeUndefined(env);
+  }
+
+  napi_value result = nullptr;
+  if (g_napi.create_object(env, &result) != napi_ok || !result) {
+    return makeUndefined(env);
+  }
+  if (!setNamedDouble(env, result, "winLeft", static_cast<double>(winRect.left)) ||
+      !setNamedDouble(env, result, "winTop", static_cast<double>(winRect.top)) ||
+      !setNamedDouble(env, result, "winRight", static_cast<double>(winRect.right)) ||
+      !setNamedDouble(env, result, "winBottom", static_cast<double>(winRect.bottom)) ||
+      !setNamedDouble(env, result, "extLeft", static_cast<double>(extRect.left)) ||
+      !setNamedDouble(env, result, "extTop", static_cast<double>(extRect.top)) ||
+      !setNamedDouble(env, result, "extRight", static_cast<double>(extRect.right)) ||
+      !setNamedDouble(env, result, "extBottom", static_cast<double>(extRect.bottom)) ||
+      !setNamedDouble(env, result, "dpi", static_cast<double>(dpi)) ||
+      !setNamedBool(env, result, "isZoomed", isZoomed)) {
+    return makeUndefined(env);
+  }
+  return result;
+}
+
+static napi_value moveWindowByDelta(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 3) {
+    return makeBool(env, false);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeBool(env, false);
+  }
+  if (IsIconic(hwnd) || IsZoomed(hwnd)) {
+    return makeBool(env, false);
+  }
+  double dx = 0.0;
+  double dy = 0.0;
+  if (g_napi.get_value_double(env, argv[1], &dx) != napi_ok ||
+      g_napi.get_value_double(env, argv[2], &dy) != napi_ok ||
+      !std::isfinite(dx) || !std::isfinite(dy) ||
+      dx < -1000000.0 || dx > 1000000.0 || dy < -1000000.0 || dy > 1000000.0) {
+    return makeBool(env, false);
+  }
+  RECT winRect{};
+  if (!GetWindowRect(hwnd, &winRect)) {
+    return makeBool(env, false);
+  }
+  const int nextX = static_cast<int>(winRect.left) + static_cast<int>(std::llround(dx));
+  const int nextY = static_cast<int>(winRect.top) + static_cast<int>(std::llround(dy));
+  const BOOL ok = SetWindowPos(
+      hwnd,
+      nullptr,
+      nextX,
+      nextY,
+      0,
+      0,
+      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+  return makeBool(env, ok != FALSE);
+}
+
 static napi_value performWindowDrag(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1]{};
@@ -1097,6 +1263,8 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
   exportFunction(env, exports, "detachMaximizeHitTest", detachMaximizeHitTest);
   exportFunction(env, exports, "setTopDragBand", setTopDragBand);
   exportFunction(env, exports, "isWindowArranged", isWindowArranged);
+  exportFunction(env, exports, "getWindowFrameBounds", getWindowFrameBounds);
+  exportFunction(env, exports, "moveWindowByDelta", moveWindowByDelta);
   exportFunction(env, exports, "performWindowDrag", performWindowDrag);
   exportFunction(env, exports, "attachCursorWatch", attachCursorWatch);
   exportFunction(env, exports, "detachCursorWatch", detachCursorWatch);

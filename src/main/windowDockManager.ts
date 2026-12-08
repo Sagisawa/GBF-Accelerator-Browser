@@ -15,6 +15,7 @@ import {
   type WindowDockSide,
 } from '@shared/types'
 import { clampWindowBoundsToWorkArea } from './gameViewport'
+import { moveWinWindowByDelta, queryWinWindowFrameInsets } from './winSnapHelper'
 
 export const DEFAULT_DOCK_SNAP_THRESHOLD_PX = 24
 export const DEFAULT_DOCK_DETACH_THRESHOLD_PX = 40
@@ -22,6 +23,8 @@ export const DEFAULT_DOCK_DETACH_THRESHOLD_PX = 40
 export interface WindowFrameInsets {
   left: number
   right: number
+  top?: number
+  bottom?: number
 }
 
 export interface ComputeDockedWindowBoundsInput {
@@ -66,6 +69,8 @@ interface ManagedDockWindow {
   desiredSize: { width: number; height: number }
   lastSyncedBounds: WindowBounds | null
   lastObservedBoundsAfterSync: WindowBounds | null
+  lastSyncedSize: { width: number; height: number } | null
+  lastObservedSizeAfterSync: { width: number; height: number } | null
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked: boolean
   autoFlipSideWhenBlocked: boolean
@@ -208,13 +213,17 @@ export function getWindowFrameInsets(win: BaseWindow | null): WindowFrameInsets 
 export function computeDockedWindowBounds(input: ComputeDockedWindowBoundsInput): WindowBounds {
   const workAreaWidth = Math.max(1, Math.round(input.workArea.width))
   const workAreaHeight = Math.max(1, Math.round(input.workArea.height))
-  const width = Math.min(workAreaWidth, Math.max(120, Math.round(input.childSize.width)))
-  const height = Math.min(workAreaHeight, Math.max(120, Math.round(input.childSize.height)))
+  const insetLeft = Math.max(0, Math.round(input.workAreaInset?.left ?? 0))
+  const insetRight = Math.max(0, Math.round(input.workAreaInset?.right ?? 0))
+  const insetTop = Math.max(0, Math.round(input.workAreaInset?.top ?? 0))
+  const insetBottom = Math.max(0, Math.round(input.workAreaInset?.bottom ?? 0))
+  const maxOuterWidth = workAreaWidth + insetLeft + insetRight
+  const maxOuterHeight = workAreaHeight + insetTop + insetBottom
+  const width = Math.min(maxOuterWidth, Math.max(120, Math.round(input.childSize.width)))
+  const height = Math.min(maxOuterHeight, Math.max(120, Math.round(input.childSize.height)))
   const gap = Math.max(0, Math.round(input.gapPx ?? 0))
   const stackOffset = Math.max(0, Math.round(input.stackOffsetPx ?? 0))
   const overlap = Math.max(0, Math.round(input.overlapPx ?? 0))
-  const insetLeft = Math.max(0, Math.round(input.workAreaInset?.left ?? 0))
-  const insetRight = Math.max(0, Math.round(input.workAreaInset?.right ?? 0))
 
   const rawX =
     input.dockSide === 'right'
@@ -224,11 +233,12 @@ export function computeDockedWindowBounds(input: ComputeDockedWindowBoundsInput)
 
   const minX = input.workArea.x - insetLeft
   const maxX = input.workArea.x + Math.max(-insetLeft, workAreaWidth - width + insetRight)
-  const maxY = input.workArea.y + Math.max(0, workAreaHeight - height)
+  const minY = input.workArea.y - insetTop
+  const maxY = input.workArea.y + Math.max(-insetTop, workAreaHeight - height + insetBottom)
 
   return {
     x: Math.min(maxX, Math.max(minX, rawX)),
-    y: Math.min(maxY, Math.max(input.workArea.y, rawY)),
+    y: Math.min(maxY, Math.max(minY, rawY)),
     width,
     height,
   }
@@ -335,6 +345,12 @@ export class WindowDockManager {
   private readonly profileDataDir: string
   private readonly dockStatePath: string
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
+  private readonly nativeFrameInsetsProvider: (win: BaseWindow | null) => WindowFrameInsets | null
+  private readonly nativeMoveWindowByDelta: (
+    win: BaseWindow,
+    deltaPhysX: number,
+    deltaPhysY: number,
+  ) => boolean
   private state: DockState
   private anchorWindow: BaseWindow | null = null
   private anchorCleanup: (() => void) | null = null
@@ -347,11 +363,26 @@ export class WindowDockManager {
     profileDataDir: string
     onStateChanged?: (state: DockState) => void
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
+    nativeFrameInsetsProvider?: (win: BaseWindow | null) => WindowFrameInsets | null
+    nativeMoveWindowByDelta?: (win: BaseWindow, deltaPhysX: number, deltaPhysY: number) => boolean
   }) {
     this.profileDataDir = options.profileDataDir
     this.dockStatePath = path.join(this.profileDataDir, 'dock-state.json')
     this.onStateChanged = options.onStateChanged
     this.onCorruptStorage = options.onCorruptStorage
+    this.nativeFrameInsetsProvider =
+      options.nativeFrameInsetsProvider ??
+      ((win) => {
+        if (!win || win.isDestroyed() || typeof screen.dipToScreenRect !== 'function') {
+          return null
+        }
+        try {
+          return queryWinWindowFrameInsets(win, screen.dipToScreenRect(null, win.getBounds()))
+        } catch {
+          return null
+        }
+      })
+    this.nativeMoveWindowByDelta = options.nativeMoveWindowByDelta ?? moveWinWindowByDelta
     this.state = this.loadState()
   }
 
@@ -448,16 +479,131 @@ export class WindowDockManager {
     return screen.getPrimaryDisplay().workArea
   }
 
+  private resolveDockInsetsWithSource(
+    win: BaseWindow | null,
+    hiddenNativeFallback?: WindowFrameInsets | null,
+  ): { insets: WindowFrameInsets; fromNative: boolean } {
+    if (!win || win.isDestroyed()) {
+      return { insets: { left: 0, right: 0, top: 0, bottom: 0 }, fromNative: false }
+    }
+    const nativeInsets = this.nativeFrameInsetsProvider(win)
+    if (nativeInsets) {
+      return {
+        insets: {
+          left: Math.max(0, Math.round(nativeInsets.left)),
+          right: Math.max(0, Math.round(nativeInsets.right)),
+          top: Math.max(0, Math.round(nativeInsets.top ?? 0)),
+          bottom: Math.max(0, Math.round(nativeInsets.bottom ?? 0)),
+        },
+        fromNative: true,
+      }
+    }
+    if (hiddenNativeFallback && typeof win.isVisible === 'function' && !win.isVisible()) {
+      return { insets: { ...hiddenNativeFallback }, fromNative: true }
+    }
+    const fallback = getWindowFrameInsets(win)
+    return {
+      insets: {
+        left: fallback.left,
+        right: fallback.right,
+        top: 0,
+        bottom: 0,
+      },
+      fromNative: false,
+    }
+  }
+
+  private isWindowSizeUnchanged(
+    entry: ManagedDockWindow,
+    currentBounds: WindowBounds,
+    target: WindowBounds,
+  ): boolean {
+    if (currentBounds.width === target.width && currentBounds.height === target.height) {
+      return true
+    }
+    return (
+      entry.lastSyncedSize !== null &&
+      entry.lastSyncedSize.width === target.width &&
+      entry.lastSyncedSize.height === target.height &&
+      entry.lastObservedSizeAfterSync !== null &&
+      currentBounds.width === entry.lastObservedSizeAfterSync.width &&
+      currentBounds.height === entry.lastObservedSizeAfterSync.height
+    )
+  }
+
+  private canUseNativePureMove(
+    entry: ManagedDockWindow,
+    currentBounds: WindowBounds,
+    target: WindowBounds,
+  ): boolean {
+    if (!this.isWindowSizeUnchanged(entry, currentBounds, target)) {
+      return false
+    }
+    if (typeof screen.dipToScreenRect !== 'function') {
+      return false
+    }
+    const currentDisplay = screen.getDisplayMatching(currentBounds)
+    const targetDisplay = screen.getDisplayMatching(target)
+    return (
+      typeof currentDisplay?.scaleFactor === 'number' &&
+      typeof targetDisplay?.scaleFactor === 'number' &&
+      Number.isFinite(currentDisplay.scaleFactor) &&
+      currentDisplay.scaleFactor > 0 &&
+      currentDisplay.scaleFactor === targetDisplay.scaleFactor
+    )
+  }
+
+  private applyDockedWindowBounds(
+    entry: ManagedDockWindow,
+    currentBounds: WindowBounds,
+    target: WindowBounds,
+  ): void {
+    const sizeUnchanged = this.isWindowSizeUnchanged(entry, currentBounds, target)
+    if (sizeUnchanged && currentBounds.x === target.x && currentBounds.y === target.y) {
+      return
+    }
+    if (sizeUnchanged && this.canUseNativePureMove(entry, currentBounds, target)) {
+      try {
+        // Compute a relative physical delta via dipToScreenRect(null, ...) so both:
+        // 1) a 7px invisible DWM overhang onto an adjacent mixed-DPI monitor scales in the window's display;
+        // 2) Electron's internal HWND-vs-getBounds() offset (e.g. -8px on titleBarStyle:'hidden') is preserved.
+        const currentPhysRect = screen.dipToScreenRect(null, currentBounds)
+        const targetPhysRect = screen.dipToScreenRect(null, target)
+        if (
+          currentPhysRect &&
+          targetPhysRect &&
+          Number.isFinite(currentPhysRect.x) &&
+          Number.isFinite(currentPhysRect.y) &&
+          Number.isFinite(targetPhysRect.x) &&
+          Number.isFinite(targetPhysRect.y)
+        ) {
+          const deltaPhysX = Math.round(targetPhysRect.x - currentPhysRect.x)
+          const deltaPhysY = Math.round(targetPhysRect.y - currentPhysRect.y)
+          if (deltaPhysX === 0 && deltaPhysY === 0) {
+            return
+          }
+          if (this.nativeMoveWindowByDelta(entry.win, deltaPhysX, deltaPhysY)) {
+            return
+          }
+        }
+      } catch {
+        // Fall back to Electron setBounds when screen conversion or native move fails.
+      }
+    }
+    entry.win.setBounds(target)
+  }
+
   private computeStackOffset(
     dockSide: Exclude<WindowDockSide, 'none'>,
     excludeWindowKey?: string,
+    hiddenNativeFallback?: WindowFrameInsets | null,
   ): number {
     let offset = 0
     for (const entry of this.getOrderedManagedWindows()) {
       if (entry.windowKey === excludeWindowKey) continue
       if (entry.dockSide !== dockSide) continue
       if (entry.win.isDestroyed() || entry.win.isMinimized() || !entry.win.isVisible()) continue
-      const insets = getWindowFrameInsets(entry.win)
+      const { insets } = this.resolveDockInsetsWithSource(entry.win, hiddenNativeFallback)
       offset += Math.max(0, entry.desiredSize.width - insets.left - insets.right)
     }
     return offset
@@ -530,6 +676,8 @@ export class WindowDockManager {
     if (changed) {
       entry.lastSyncedBounds = null
       entry.lastObservedBoundsAfterSync = null
+      entry.lastSyncedSize = null
+      entry.lastObservedSizeAfterSync = null
     }
   }
 
@@ -551,11 +699,13 @@ export class WindowDockManager {
     const anchorBounds = this.getAnchorBounds()
     if (dockSide !== 'none' && anchorBounds) {
       const workArea = this.getWorkAreaForBounds(anchorBounds)
-      const anchorInsets = getWindowFrameInsets(this.anchorWindow)
+      const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
+      const anchorInsets = anchor.insets
+      const hiddenNativeFallback = anchor.fromNative ? anchorInsets : null
       const existingWin = this.managedWindows.get(options.windowKey)?.win ?? null
       const childInsets =
         existingWin && !existingWin.isDestroyed()
-          ? getWindowFrameInsets(existingWin)
+          ? this.resolveDockInsetsWithSource(existingWin, hiddenNativeFallback).insets
           : anchorInsets
       if (options.autoFlipSideWhenBlocked && !options.preferredDockSide) {
         dockSide = resolveEdgeSafeDockSide({
@@ -569,7 +719,11 @@ export class WindowDockManager {
         })
       }
       if (dockSide !== 'none') {
-        const stackOffsetPx = this.computeStackOffset(dockSide, options.windowKey)
+        const stackOffsetPx = this.computeStackOffset(
+          dockSide,
+          options.windowKey,
+          hiddenNativeFallback,
+        )
         const overlapPx =
           dockSide === 'right'
             ? anchorInsets.right + childInsets.left
@@ -655,6 +809,8 @@ export class WindowDockManager {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
           entry.lastSyncedBounds = null
           entry.lastObservedBoundsAfterSync = null
+          entry.lastSyncedSize = null
+          entry.lastObservedSizeAfterSync = null
           if (entry.win.isMinimized()) {
             entry.win.restore()
           }
@@ -789,8 +945,12 @@ export class WindowDockManager {
         this.anchorWindow.isVisible()
       ) {
         const childBounds = options.win.getBounds()
-        const anchorInsets = getWindowFrameInsets(this.anchorWindow)
-        const childInsets = getWindowFrameInsets(options.win)
+        const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
+        const anchorInsets = anchor.insets
+        const childInsets = this.resolveDockInsetsWithSource(
+          options.win,
+          anchor.fromNative ? anchorInsets : null,
+        ).insets
         const detected = detectSnapTarget({
           anchorBounds,
           childBounds,
@@ -862,6 +1022,8 @@ export class WindowDockManager {
         current.desiredSize = this.sanitizeDesiredSize({ width: b.width, height: b.height })
         current.lastSyncedBounds = null
         current.lastObservedBoundsAfterSync = null
+        current.lastSyncedSize = null
+        current.lastObservedSizeAfterSync = null
       }
       if (settleTimer) clearTimeout(settleTimer)
       settleTimer = setTimeout(() => {
@@ -902,6 +1064,8 @@ export class WindowDockManager {
       desiredSize: initialDesiredSize,
       lastSyncedBounds: null,
       lastObservedBoundsAfterSync: null,
+      lastSyncedSize: null,
+      lastObservedSizeAfterSync: null,
       onDockSideChanged: options.onDockSideChanged,
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
@@ -1165,13 +1329,15 @@ export class WindowDockManager {
     const anchorBounds = this.getAnchorBounds()
     if (!anchorBounds) return
 
-    const anchorInsets = getWindowFrameInsets(this.anchorWindow)
+    const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
+    const anchorInsets = anchor.insets
+    const hiddenNativeFallback = anchor.fromNative ? anchorInsets : null
     const workArea = this.getWorkAreaForBounds(anchorBounds)
     let sideChanged = false
 
     this.runWithSyncGuard(() => {
       const currentBounds = entry.win.getBounds()
-      const childInsets = getWindowFrameInsets(entry.win)
+      const childInsets = this.resolveDockInsetsWithSource(entry.win, hiddenNativeFallback).insets
       let side = entry.dockSide
       if (entry.autoFlipSideWhenBlocked) {
         const resolvedSide = resolveEdgeSafeDockSide({
@@ -1193,7 +1359,7 @@ export class WindowDockManager {
         side === 'right'
           ? anchorInsets.right + childInsets.left
           : anchorInsets.left + childInsets.right
-      const stackOffsetPx = this.computeStackOffset(side, entry.windowKey)
+      const stackOffsetPx = this.computeStackOffset(side, entry.windowKey, hiddenNativeFallback)
       const target = computeDockedWindowBounds({
         anchorBounds,
         childSize: {
@@ -1211,10 +1377,16 @@ export class WindowDockManager {
         !boundsEqual(currentBounds, target) &&
         !boundsEqual(entry.lastSyncedBounds, target)
       ) {
-        entry.win.setBounds(target)
+        this.applyDockedWindowBounds(entry, currentBounds, target)
       }
       entry.lastSyncedBounds = { ...target }
-      entry.lastObservedBoundsAfterSync = entry.win.getBounds()
+      const observedBounds = entry.win.getBounds()
+      entry.lastObservedBoundsAfterSync = observedBounds
+      entry.lastSyncedSize = { width: target.width, height: target.height }
+      entry.lastObservedSizeAfterSync = {
+        width: observedBounds.width,
+        height: observedBounds.height,
+      }
       this.state.placements[entry.windowKey] = {
         windowKey: entry.windowKey,
         kind: entry.kind,
@@ -1233,7 +1405,9 @@ export class WindowDockManager {
   syncAllDockedWindows(): void {
     const anchorBounds = this.getAnchorBounds()
     if (!anchorBounds) return
-    const anchorInsets = getWindowFrameInsets(this.anchorWindow)
+    const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
+    const anchorInsets = anchor.insets
+    const hiddenNativeFallback = anchor.fromNative ? anchorInsets : null
     const workArea = this.getWorkAreaForBounds(anchorBounds)
     let anySideChanged = false
 
@@ -1249,7 +1423,7 @@ export class WindowDockManager {
           continue
         }
         const currentBounds = entry.win.getBounds()
-        const childInsets = getWindowFrameInsets(entry.win)
+        const childInsets = this.resolveDockInsetsWithSource(entry.win, hiddenNativeFallback).insets
         let side: WindowDockSide = entry.dockSide
         if (entry.autoFlipSideWhenBlocked) {
           const resolvedSide = resolveEdgeSafeDockSide({
@@ -1291,10 +1465,16 @@ export class WindowDockManager {
           !boundsEqual(currentBounds, target) &&
           !boundsEqual(entry.lastSyncedBounds, target)
         ) {
-          entry.win.setBounds(target)
+          this.applyDockedWindowBounds(entry, currentBounds, target)
         }
         entry.lastSyncedBounds = { ...target }
-        entry.lastObservedBoundsAfterSync = entry.win.getBounds()
+        const observedBounds = entry.win.getBounds()
+        entry.lastObservedBoundsAfterSync = observedBounds
+        entry.lastSyncedSize = { width: target.width, height: target.height }
+        entry.lastObservedSizeAfterSync = {
+          width: observedBounds.width,
+          height: observedBounds.height,
+        }
         this.state.placements[entry.windowKey] = {
           windowKey: entry.windowKey,
           kind: entry.kind,

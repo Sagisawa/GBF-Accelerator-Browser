@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BaseWindow } from 'electron'
+import type { BaseWindow, Rectangle } from 'electron'
 
 export type WinSnapNativeEvent =
   | 'hover-enter'
@@ -9,6 +9,28 @@ export type WinSnapNativeEvent =
   | 'press-up'
   | 'click'
   | 'native-drag-end'
+
+export interface WinNativeWindowFrameBounds {
+  winLeft: number
+  winTop: number
+  winRight: number
+  winBottom: number
+  extLeft: number
+  extTop: number
+  extRight: number
+  extBottom: number
+  dpi: number
+  isZoomed: boolean
+}
+
+export interface WinFrameInsetsDip {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  dpi: number
+  isZoomed: boolean
+}
 
 export interface WinSnapNativeModule {
   attachMaximizeHitTest(
@@ -32,6 +54,8 @@ export interface WinSnapNativeModule {
     enabled: boolean,
   ): boolean
   isWindowArranged?(windowHandle: Buffer): boolean | undefined
+  getWindowFrameBounds?(windowHandle: Buffer): WinNativeWindowFrameBounds | undefined
+  moveWindowByDelta?(windowHandle: Buffer, deltaPhysX: number, deltaPhysY: number): boolean
   performWindowDrag?(windowHandle: Buffer): boolean
   attachCursorWatch?(windowHandle: Buffer, onCursorMove: () => void): boolean
   detachCursorWatch?(windowHandle: Buffer): boolean
@@ -120,6 +144,187 @@ export function queryWinWindowArranged(
     return typeof result === 'boolean' ? result : null
   } catch {
     return null
+  }
+}
+
+const nativeFrameInsetsCache = new WeakMap<BaseWindow, WinFrameInsetsDip>()
+const nativeFrameInsetsListeners = new WeakSet<BaseWindow>()
+
+function isValidNativeWindowFrameBounds(raw: unknown): raw is WinNativeWindowFrameBounds {
+  if (!raw || typeof raw !== 'object') return false
+  const rec = raw as Record<string, unknown>
+  return (
+    typeof rec.winLeft === 'number' &&
+    Number.isFinite(rec.winLeft) &&
+    typeof rec.winTop === 'number' &&
+    Number.isFinite(rec.winTop) &&
+    typeof rec.winRight === 'number' &&
+    Number.isFinite(rec.winRight) &&
+    typeof rec.winBottom === 'number' &&
+    Number.isFinite(rec.winBottom) &&
+    typeof rec.extLeft === 'number' &&
+    Number.isFinite(rec.extLeft) &&
+    typeof rec.extTop === 'number' &&
+    Number.isFinite(rec.extTop) &&
+    typeof rec.extRight === 'number' &&
+    Number.isFinite(rec.extRight) &&
+    typeof rec.extBottom === 'number' &&
+    Number.isFinite(rec.extBottom) &&
+    rec.winRight > rec.winLeft &&
+    rec.winBottom > rec.winTop &&
+    rec.extRight > rec.extLeft &&
+    rec.extBottom > rec.extTop &&
+    typeof rec.dpi === 'number' &&
+    Number.isFinite(rec.dpi) &&
+    rec.dpi > 0 &&
+    typeof rec.isZoomed === 'boolean'
+  )
+}
+
+function isValidPhysicalRect(rect: Rectangle | null | undefined): rect is Rectangle {
+  return Boolean(
+    rect &&
+      Number.isFinite(rect.x) &&
+      Number.isFinite(rect.y) &&
+      Number.isFinite(rect.width) &&
+      Number.isFinite(rect.height) &&
+      rect.width > 0 &&
+      rect.height > 0,
+  )
+}
+
+/**
+ * Computes the invisible DWM frame borders INCLUDED inside Electron's `win.getBounds()` coordinate
+ * space (`electronBoundsPhys` vs `DWMWA_EXTENDED_FRAME_BOUNDS`), converted to DIP via
+ * `GetDpiForWindow(HWND)`.
+ *
+ * Measuring directly against `electronBoundsPhys` avoids double-subtracting the ~7-8px frame on
+ * `titleBarStyle: 'hidden'` windows (whose `win.getBounds()` already excludes Chromium's non-client
+ * border) while accurately reporting the ~7px invisible DWM border on native-frame windows such as
+ * Tarou popups. Reuses the last valid snapshot only on transient 1-frame DWM drag lag while visible.
+ */
+export function queryWinWindowFrameInsets(
+  win: BaseWindow | null,
+  electronBoundsPhys: Rectangle | null,
+  options?: { loadAddon?: () => WinSnapNativeModule | null },
+): WinFrameInsetsDip | null {
+  if (!win || win.isDestroyed()) {
+    if (win) {
+      nativeFrameInsetsCache.delete(win)
+    }
+    return null
+  }
+  if (typeof win.getNativeWindowHandle !== 'function' || !isValidPhysicalRect(electronBoundsPhys)) {
+    return null
+  }
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.getWindowFrameBounds !== 'function') {
+    return null
+  }
+  try {
+    const raw = addon.getWindowFrameBounds(win.getNativeWindowHandle())
+    if (isValidNativeWindowFrameBounds(raw)) {
+      const eLeft = electronBoundsPhys.x
+      const eTop = electronBoundsPhys.y
+      const eRight = electronBoundsPhys.x + electronBoundsPhys.width
+      const eBottom = electronBoundsPhys.y + electronBoundsPhys.height
+
+      const signedLeftPx = raw.extLeft - eLeft
+      const signedTopPx = raw.extTop - eTop
+      const signedRightPx = eRight - raw.extRight
+      const signedBottomPx = eBottom - raw.extBottom
+      const maxInsetPx = Math.max(32, Math.round((raw.dpi * 32) / 96))
+      const maxOutsetPx = Math.max(4, Math.round((raw.dpi * 3) / 96))
+
+      // Validate that electronBoundsPhys and DWM extRect are in sync (not lagging by a drag frame).
+      const symmetricLR = Math.abs(signedLeftPx - signedRightPx) <= 2
+      const inRange =
+        signedLeftPx >= -maxOutsetPx &&
+        signedLeftPx <= maxInsetPx &&
+        signedRightPx >= -maxOutsetPx &&
+        signedRightPx <= maxInsetPx &&
+        signedTopPx >= -maxOutsetPx &&
+        signedTopPx <= maxInsetPx &&
+        signedBottomPx >= -maxOutsetPx &&
+        signedBottomPx <= maxInsetPx
+
+      if (symmetricLR && inRange) {
+        const scale = 96 / raw.dpi
+        const insets: WinFrameInsetsDip = {
+          left: Math.max(0, Math.round(Math.max(0, signedLeftPx) * scale)),
+          top: Math.max(0, Math.round(Math.max(0, signedTopPx) * scale)),
+          right: Math.max(0, Math.round(Math.max(0, signedRightPx) * scale)),
+          bottom: Math.max(0, Math.round(Math.max(0, signedBottomPx) * scale)),
+          dpi: raw.dpi,
+          isZoomed: raw.isZoomed,
+        }
+        nativeFrameInsetsCache.set(win, insets)
+        if (!nativeFrameInsetsListeners.has(win) && typeof win.once === 'function') {
+          nativeFrameInsetsListeners.add(win)
+          win.once('closed', () => {
+            nativeFrameInsetsCache.delete(win)
+            nativeFrameInsetsListeners.delete(win)
+          })
+        }
+        return { ...insets }
+      }
+    }
+  } catch {
+    return null
+  }
+
+  // Transient 1-frame DWM lag fallback: reuse last valid snapshot only if still visible,
+  // unminimized, and in the same maximized/restored state.
+  const visible = typeof win.isVisible === 'function' ? win.isVisible() : true
+  const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false
+  if (visible && !minimized) {
+    const cached = nativeFrameInsetsCache.get(win)
+    if (cached) {
+      const zoomedMatches =
+        typeof win.isMaximized !== 'function' || win.isMaximized() === cached.isZoomed
+      if (zoomedMatches) {
+        return { ...cached }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Performs a pure-translation Win32 `SetWindowPos(..., SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+ * | SWP_NOOWNERZORDER)` move by a relative physical pixel delta (`deltaPhysX`, `deltaPhysY`).
+ * Using a relative delta against `GetWindowRect` preserves Electron's internal HWND-vs-getBounds()
+ * frame offset (e.g. -8px on `titleBarStyle: 'hidden'` windows) without touching window size.
+ */
+export function moveWinWindowByDelta(
+  win: BaseWindow | null,
+  deltaPhysX: number,
+  deltaPhysY: number,
+  options?: { loadAddon?: () => WinSnapNativeModule | null },
+): boolean {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function' ||
+    !Number.isFinite(deltaPhysX) ||
+    !Number.isFinite(deltaPhysY)
+  ) {
+    return false
+  }
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.moveWindowByDelta !== 'function') {
+    return false
+  }
+  try {
+    return Boolean(
+      addon.moveWindowByDelta(
+        win.getNativeWindowHandle(),
+        Math.round(deltaPhysX),
+        Math.round(deltaPhysY),
+      ),
+    )
+  } catch {
+    return false
   }
 }
 

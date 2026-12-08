@@ -4,10 +4,13 @@ import type { BaseWindow } from 'electron'
 import {
   computeWinMaximizeButtonRect,
   computeWinTopDragBand,
+  moveWinWindowByDelta,
   performWinWindowDrag,
   queryWinWindowArranged,
+  queryWinWindowFrameInsets,
   registerWinCursorMoveListener,
   WinSnapMaximizeController,
+  type WinNativeWindowFrameBounds,
   type WinSnapNativeEvent,
   type WinSnapNativeModule,
 } from '../../src/main/winSnapHelper'
@@ -521,5 +524,301 @@ describe('winSnapHelper', () => {
         }),
       }),
     ).toBeNull()
+  })
+
+  it('computes native DWM frame insets relative to Electron bounds across hidden-titlebar, native-frame, DPI changes, and lag fallback', () => {
+    const makeFakeWin = () => {
+      const ee = new EventEmitter()
+      let destroyed = false
+      let visible = true
+      let minimized = false
+      let maximized = false
+      const handle = Buffer.alloc(8, 5)
+      return Object.assign(ee, {
+        handle,
+        isDestroyed: () => destroyed,
+        isVisible: () => visible,
+        isMinimized: () => minimized,
+        isMaximized: () => maximized,
+        getNativeWindowHandle: () => handle,
+        setVisible: (v: boolean) => {
+          visible = v
+        },
+        setMinimized: (v: boolean) => {
+          minimized = v
+        },
+        setMaximized: (v: boolean) => {
+          maximized = v
+        },
+        markClosed: () => {
+          destroyed = true
+          ee.emit('closed')
+        },
+      })
+    }
+
+    // Case 1: Electron `titleBarStyle: 'hidden'` on Win11 (Electron getBounds() already stripped the 8px non-client frame,
+    // so extRect sits 1px OUTSIDE electronBoundsPhys while GetWindowRect sits 8px outside) -> insets MUST be 0 (no double-subtract!).
+    let rawResult: WinNativeWindowFrameBounds | undefined = {
+      winLeft: 1273,
+      winTop: 0,
+      winRight: 2567,
+      winBottom: 1399,
+      extLeft: 1280,
+      extTop: 0,
+      extRight: 2560,
+      extBottom: 1392,
+      dpi: 96,
+      isZoomed: false,
+    }
+    const getBoundsSpy = vi.fn(() => rawResult)
+    const mockAddon: WinSnapNativeModule = {
+      attachMaximizeHitTest: vi.fn(() => true),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      getWindowFrameBounds: getBoundsSpy,
+    }
+
+    const hiddenTitleWin = makeFakeWin()
+    expect(
+      queryWinWindowFrameInsets(
+        hiddenTitleWin as unknown as BaseWindow,
+        { x: 1281, y: 0, width: 1278, height: 1391 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toEqual({
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      dpi: 96,
+      isZoomed: false,
+    })
+
+    // Case 2: Standard native-frame window (e.g. Tarou popup, electronBounds === GetWindowRect) at 100% DPI -> 7px invisible DWM border
+    const nativeFrameWin = makeFakeWin()
+    rawResult = {
+      winLeft: 100,
+      winTop: 100,
+      winRight: 500,
+      winBottom: 700,
+      extLeft: 107,
+      extTop: 100,
+      extRight: 493,
+      extBottom: 693,
+      dpi: 96,
+      isZoomed: false,
+    }
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 100, y: 100, width: 400, height: 600 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toEqual({
+      left: 7,
+      top: 0,
+      right: 7,
+      bottom: 7,
+      dpi: 96,
+      isZoomed: false,
+    })
+
+    // Moves to 150% DPI (144): queries live and refreshes instead of freezing stale 96-DPI value
+    rawResult = {
+      winLeft: 150,
+      winTop: 150,
+      winRight: 750,
+      winBottom: 1050,
+      extLeft: 162,
+      extTop: 150,
+      extRight: 738,
+      extBottom: 1038,
+      dpi: 144,
+      isZoomed: false,
+    }
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toEqual({
+      left: 8,
+      top: 0,
+      right: 8,
+      bottom: 8,
+      dpi: 144,
+      isZoomed: false,
+    })
+
+    // Transient 1-frame drag lag where Electron bounds moved +24px ahead of DWM extRect is rejected as asymmetric and reuses last valid snapshot
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 174, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toEqual({
+      left: 8,
+      top: 0,
+      right: 8,
+      bottom: 8,
+      dpi: 144,
+      isZoomed: false,
+    })
+
+    // Transient 1-frame DWM drag lag (native returns undefined) while still visible/restored reuses last valid snapshot
+    rawResult = undefined
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toEqual({
+      left: 8,
+      top: 0,
+      right: 8,
+      bottom: 8,
+      dpi: 144,
+      isZoomed: false,
+    })
+
+    // Maximized state change must NOT reuse restored snapshot when live query returns undefined
+    nativeFrameWin.setMaximized(true)
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBeNull()
+    nativeFrameWin.setMaximized(false)
+
+    // Hidden or minimized window must NOT reuse cached snapshot
+    nativeFrameWin.setVisible(false)
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBeNull()
+    nativeFrameWin.setVisible(true)
+    nativeFrameWin.setMinimized(true)
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBeNull()
+    nativeFrameWin.setMinimized(false)
+
+    // Closed window invalidates cache and returns null
+    nativeFrameWin.markClosed()
+    expect(
+      queryWinWindowFrameInsets(
+        nativeFrameWin as unknown as BaseWindow,
+        { x: 150, y: 150, width: 600, height: 900 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBeNull()
+
+    // Invalid payloads, null rects, missing exports, and exceptions degrade cleanly to null
+    const win2 = makeFakeWin()
+    expect(
+      queryWinWindowFrameInsets(win2 as unknown as BaseWindow, null, {
+        loadAddon: () => mockAddon,
+      }),
+    ).toBeNull()
+    expect(
+      queryWinWindowFrameInsets(
+        win2 as unknown as BaseWindow,
+        { x: 100, y: 100, width: 400, height: 600 },
+        {
+          loadAddon: () => ({
+            ...mockAddon,
+            getWindowFrameBounds: vi.fn(() => {
+              throw new Error('dwm failed')
+            }),
+          }),
+        },
+      ),
+    ).toBeNull()
+    expect(
+      queryWinWindowFrameInsets(
+        win2 as unknown as BaseWindow,
+        { x: 100, y: 100, width: 400, height: 600 },
+        {
+          loadAddon: () => ({
+            attachMaximizeHitTest: vi.fn(() => true),
+            setMaximizeHitRect: vi.fn(() => true),
+            detachMaximizeHitTest: vi.fn(() => true),
+          }),
+        },
+      ),
+    ).toBeNull()
+    expect(
+      queryWinWindowFrameInsets(
+        null,
+        { x: 100, y: 100, width: 400, height: 600 },
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBeNull()
+  })
+
+  it('performs pure-translation relative native moves via moveWinWindowByDelta and degrades safely on failure', () => {
+    const fakeHandle = Buffer.alloc(8, 11)
+    const fakeWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => fakeHandle,
+    } as unknown as BaseWindow
+
+    const moveSpy = vi.fn(() => true)
+    const mockAddon: WinSnapNativeModule = {
+      attachMaximizeHitTest: vi.fn(() => true),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      moveWindowByDelta: moveSpy,
+    }
+
+    expect(moveWinWindowByDelta(fakeWin, -10.6, 15.4, { loadAddon: () => mockAddon })).toBe(true)
+    expect(moveSpy).toHaveBeenCalledWith(fakeHandle, -11, 15)
+
+    // Non-finite deltas, destroyed/null window, missing export, or thrown errors return false
+    expect(moveWinWindowByDelta(fakeWin, Number.NaN, 10, { loadAddon: () => mockAddon })).toBe(false)
+    expect(
+      moveWinWindowByDelta(fakeWin, 10, Number.POSITIVE_INFINITY, { loadAddon: () => mockAddon }),
+    ).toBe(false)
+    expect(moveWinWindowByDelta(null, 10, 10, { loadAddon: () => mockAddon })).toBe(false)
+    expect(
+      moveWinWindowByDelta(
+        { isDestroyed: () => true, getNativeWindowHandle: () => fakeHandle } as unknown as BaseWindow,
+        10,
+        10,
+        { loadAddon: () => mockAddon },
+      ),
+    ).toBe(false)
+    expect(
+      moveWinWindowByDelta(fakeWin, 10, 10, {
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+        }),
+      }),
+    ).toBe(false)
+    expect(
+      moveWinWindowByDelta(fakeWin, 10, 10, {
+        loadAddon: () => ({
+          ...mockAddon,
+          moveWindowByDelta: vi.fn(() => {
+            throw new Error('SetWindowPos failed')
+          }),
+        }),
+      }),
+    ).toBe(false)
   })
 })

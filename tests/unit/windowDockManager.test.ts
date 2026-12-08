@@ -9,10 +9,13 @@ const WORK_AREA: WindowBounds = { x: 0, y: 0, width: 1920, height: 1040 }
 
 vi.mock('electron', () => ({
   screen: {
-    getDisplayMatching: vi.fn(() => ({ workArea: WORK_AREA })),
-    getPrimaryDisplay: vi.fn(() => ({ workArea: WORK_AREA })),
+    getDisplayMatching: vi.fn(() => ({ workArea: WORK_AREA, scaleFactor: 1 })),
+    getPrimaryDisplay: vi.fn(() => ({ workArea: WORK_AREA, scaleFactor: 1 })),
+    dipToScreenRect: vi.fn((_win: unknown, rect: WindowBounds) => ({ ...rect })),
   },
 }))
+
+import { screen } from 'electron'
 
 import {
   computeDockedWindowBounds,
@@ -171,6 +174,13 @@ class DpiInflatingBrowserWindow extends EventEmitter {
 }
 
 afterEach(() => {
+  vi.mocked(screen.getDisplayMatching).mockImplementation(
+    () => ({ workArea: WORK_AREA, scaleFactor: 1 }) as unknown as Electron.Display,
+  )
+  vi.mocked(screen.getPrimaryDisplay).mockImplementation(
+    () => ({ workArea: WORK_AREA, scaleFactor: 1 }) as unknown as Electron.Display,
+  )
+  vi.mocked(screen.dipToScreenRect).mockImplementation((_win, rect) => ({ ...rect }))
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -337,6 +347,31 @@ describe('windowDockManager pure geometry', () => {
         leftOverlapPx: 14,
       }),
     ).toBe('none')
+
+    // Full-height snapped anchor with 7px invisible bottom DWM border (outer height = 1040 + 7 = 1047)
+    // allows docked child to extend 7px invisible bottom border flush to taskbar without shrinking 7px
+    const snappedFullHeightAnchor: WindowBounds = { x: -7, y: 0, width: 974, height: 1047 }
+    const fullHeightDocked = computeDockedWindowBounds({
+      anchorBounds: snappedFullHeightAnchor,
+      childSize: { width: 414, height: 1047 },
+      dockSide: 'right',
+      overlapPx: 14,
+      workArea: WORK_AREA,
+      workAreaInset: { left: 7, right: 7, top: 0, bottom: 7 },
+    })
+    expect(fullHeightDocked).toEqual({ x: 953, y: 0, width: 414, height: 1047 })
+
+    // Docked child near taskbar bottom can overhang its 7px invisible bottom border below workArea.height
+    const nearBottomAnchor: WindowBounds = { x: 400, y: 447, width: 520, height: 600 }
+    const bottomFlush = computeDockedWindowBounds({
+      anchorBounds: nearBottomAnchor,
+      childSize: { width: 380, height: 600 },
+      dockSide: 'right',
+      overlapPx: 14,
+      workArea: WORK_AREA,
+      workAreaInset: { left: 7, right: 7, top: 0, bottom: 7 },
+    })
+    expect(bottomFlush).toEqual({ x: 906, y: 447, width: 380, height: 600 })
   })
 })
 
@@ -848,6 +883,196 @@ describe('WindowDockManager anchor sync and persistence', () => {
     })
 
     vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('uses native DWM frame insets dynamically across DPI changes and falls back to anchor insets for hidden children', () => {
+    const dir = makeTempDir()
+    let currentInsets = { left: 7, right: 7, top: 0, bottom: 7 }
+    const nativeFrameInsetsProvider = vi.fn((win: Electron.BaseWindow | null) => {
+      if (!win || !win.isVisible()) return null
+      return { ...currentInsets }
+    })
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      nativeFrameInsetsProvider,
+    })
+
+    // Anchor visible [400, 920] with 7px left/right/bottom invisible borders (contentBounds differs to verify native wins)
+    const anchorWin = new MockBrowserWindow(
+      { x: 393, y: 0, width: 534, height: 1047 },
+      { left: 8, right: 8 },
+    )
+    const panelWin = new MockBrowserWindow(
+      { x: 0, y: 0, width: 414, height: 1047 },
+      { left: 8, right: 8 },
+    )
+    panelWin.hide()
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+    })
+
+    // prepareWindowForShow on hidden child uses anchor's native DWM insets (7, not content 8) and does not probe hidden getContentBounds
+    mgr.prepareWindowForShow('toolPanel:main')
+    expect(panelWin.getContentBounds).not.toHaveBeenCalled()
+    expect(panelWin.getBounds()).toEqual({ x: 913, y: 0, width: 414, height: 1047 })
+
+    // Show panel and simulate DPI change updating native insets from 7 -> 9 without stale caching
+    panelWin.showInactive()
+    currentInsets = { left: 9, right: 9, top: 0, bottom: 9 }
+    mgr.syncAllDockedWindows()
+    // overlap = 9 + 9 = 18 => x = 393 + 534 - 18 = 909
+    expect(panelWin.getBounds()).toEqual({ x: 909, y: 0, width: 414, height: 1047 })
+
+    mgr.dispose()
+  })
+
+  it('uses native pure-translation move on same-DPI anchor drags with zero setBounds resize churn, and falls back on size or cross-DPI changes', () => {
+    const dir = makeTempDir()
+    const displayLeft = {
+      id: 1,
+      workArea: { x: -1920, y: 0, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    }
+    const displayRight = {
+      id: 2,
+      workArea: { x: 0, y: 0, width: 1707, height: 912 },
+      scaleFactor: 1.5,
+    }
+
+    vi.mocked(screen.getDisplayMatching).mockImplementation((rect) => {
+      const centerX = rect.x + rect.width / 2
+      return (centerX < 0 ? displayLeft : displayRight) as unknown as Electron.Display
+    })
+    vi.mocked(screen.dipToScreenRect).mockImplementation((_win, rect) => {
+      const centerX = rect.x + rect.width / 2
+      const scale = centerX < 0 ? 1 : 1.5
+      return {
+        x: Math.round(rect.x * scale),
+        y: Math.round(rect.y * scale),
+        width: Math.round(rect.width * scale),
+        height: Math.round(rect.height * scale),
+      }
+    })
+
+    const moveCalls: Array<{ deltaPhysX: number; deltaPhysY: number }> = []
+    let allowNativeMove = true
+    const nativeMoveWindowByDelta = vi.fn(
+      (win: Electron.BaseWindow, deltaPhysX: number, deltaPhysY: number) => {
+        moveCalls.push({ deltaPhysX, deltaPhysY })
+        if (!allowNativeMove) return false
+        // Simulate Win32 SetWindowPos(winRect.left + deltaX, winRect.top + deltaY, ..., SWP_NOSIZE):
+        // preserves Electron's hidden-titlebar HWND offset (-8px/-12px) and updates x/y without resize.
+        const target = win as unknown as DpiInflatingBrowserWindow & {
+          moveByPhysDeltaForTest: (dx: number, dy: number) => void
+        }
+        target.moveByPhysDeltaForTest(deltaPhysX, deltaPhysY)
+        return true
+      },
+    )
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      nativeFrameInsetsProvider: () => ({ left: 7, right: 7, top: 0, bottom: 7 }),
+      nativeMoveWindowByDelta,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 400, y: 100, width: 520, height: 780 })
+    const panelWin = Object.assign(
+      new DpiInflatingBrowserWindow({ x: 100, y: 100, width: 400, height: 600 }, { deltaW: 2, deltaH: 1 }),
+      {
+        moveByPhysDeltaForTest(this: DpiInflatingBrowserWindow, dxPhys: number, dyPhys: number) {
+          const cur = this.getBounds()
+          const scale = cur.x + cur.width / 2 < 0 ? 1 : 1.5
+          const curPhysX = Math.round(cur.x * scale)
+          const curPhysY = Math.round(cur.y * scale)
+          ;(this as unknown as { bounds: WindowBounds }).bounds = {
+            x: Math.round((curPhysX + dxPhys) / scale),
+            y: Math.round((curPhysY + dyPhys) / scale),
+            width: cur.width,
+            height: cur.height,
+          }
+          this.emit('move')
+        },
+      },
+    )
+
+    const resizeSpy = vi.fn()
+    panelWin.on('resize', resizeSpy)
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 400, height: 600 },
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+    })
+
+    // Initial register must use setBounds because height changed (600 -> 780)
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(nativeMoveWindowByDelta).not.toHaveBeenCalled()
+    expect(panelWin.getBounds()).toEqual({ x: 906, y: 100, width: 402, height: 781 })
+    resizeSpy.mockClear()
+
+    // 20 consecutive anchor drags on the same 150% monitor use nativeMoveWindowByDelta ONLY — zero setBounds, zero resize events
+    for (let i = 1; i <= 20; i++) {
+      anchorWin.setBounds({ x: 400 + i * 4, y: 100 + (i % 3) * 2, width: 520, height: 780 })
+    }
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(nativeMoveWindowByDelta).toHaveBeenCalledTimes(20)
+    expect(resizeSpy).not.toHaveBeenCalled()
+    expect(panelWin.getBounds()).toEqual({ x: 986, y: 104, width: 402, height: 781 })
+    // Last step moved +4 DIP X (+6px) and +2 DIP Y (+3px) at 1.5x
+    expect(moveCalls.at(-1)).toEqual({ deltaPhysX: 6, deltaPhysY: 3 })
+
+    // Overhang at left edge of 150% monitor (target.x = -7 while body is on 150% monitor) uses dipToScreenRect(null, target)
+    mgr.setToolPanelMode('left')
+    anchorWin.setBounds({ x: 393, y: 100, width: 520, height: 780 })
+    // Left dock: 393 - 400 + 14 = 7; push anchor to x=379 => child x = -7 (overhangs into x<0, centerX=193 stays on 150% monitor)
+    anchorWin.setBounds({ x: 379, y: 100, width: 520, height: 780 })
+    expect(screen.dipToScreenRect).toHaveBeenLastCalledWith(
+      null,
+      expect.objectContaining({ x: -7, y: 100, width: 400, height: 780 }),
+    )
+    // Delta from x=7 (11px at 1.5x) to x=-7 (-10px at 1.5x) is -21px (scaled in 150% right monitor, not 100% left)
+    expect(moveCalls.at(-1)).toEqual({ deltaPhysX: -21, deltaPhysY: 0 })
+    expect(panelWin.getBounds().x).toBe(-7)
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(1)
+
+    // Resizing anchor height forces fallback to setBounds (height changed 780 -> 820)
+    anchorWin.setBounds({ x: 379, y: 100, width: 520, height: 820 })
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(2)
+
+    // Programmatic syncWindowSize width change forces fallback to setBounds
+    mgr.syncWindowSize('toolPanel:main', { width: 440 })
+    mgr.syncAllDockedWindows()
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(3)
+
+    // Dragging anchor across to left 100% DPI monitor (scaleFactor 1.5 -> 1.0) falls back to setBounds
+    const nativeCountBeforeCrossDpi = nativeMoveWindowByDelta.mock.calls.length
+    anchorWin.setBounds({ x: -1000, y: 100, width: 520, height: 820 })
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(4)
+    expect(nativeMoveWindowByDelta).toHaveBeenCalledTimes(nativeCountBeforeCrossDpi)
+
+    // Subsequent same-DPI drags on the 100% monitor resume nativeMoveWindowByDelta
+    anchorWin.setBounds({ x: -960, y: 120, width: 520, height: 820 })
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(4)
+    expect(nativeMoveWindowByDelta).toHaveBeenCalledTimes(nativeCountBeforeCrossDpi + 1)
+
+    // If nativeMoveWindowByDelta returns false (e.g. SetWindowPos failure), cleanly falls back to setBounds
+    allowNativeMove = false
+    anchorWin.setBounds({ x: -920, y: 120, width: 520, height: 820 })
+    expect(panelWin.setBounds).toHaveBeenCalledTimes(5)
+
     mgr.dispose()
   })
 })
