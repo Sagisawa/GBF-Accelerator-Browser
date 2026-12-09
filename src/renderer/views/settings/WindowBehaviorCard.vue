@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type Component } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  Columns2,
+  Ellipsis,
   ExternalLink,
+  Globe,
   Keyboard,
   MapPin,
   Minus,
@@ -14,6 +17,7 @@ import {
   Pin,
   Plus,
   Sparkles,
+  Star,
   Trash2,
 } from 'lucide-vue-next'
 import {
@@ -83,6 +87,29 @@ const showImmersiveDetails = computed(
 )
 
 const quickSitesExpanded = ref(false)
+type QuickSitesHintSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'globeTrigger' }
+  | { kind: 'icon'; icon: Component; testId: string }
+
+const QUICK_SITES_HINT_ICON_MAP: Record<string, { icon: Component; testId: string }> = {
+  '{globeIcon}': { icon: Globe, testId: 'quick-sites-hint-globe-icon' },
+  '{companionIcon}': { icon: Columns2, testId: 'quick-sites-hint-companion-icon' },
+  '{moreIcon}': { icon: Ellipsis, testId: 'quick-sites-hint-more-icon' },
+  '{starIcon}': { icon: Star, testId: 'quick-sites-hint-star-icon' },
+}
+
+const quickSitesUsageHintSegments = computed<QuickSitesHintSegment[]>(() => {
+  const raw = t('settings.window.quickSitesUsageHint')
+  return raw
+    .split(/(\{globeTrigger\}|\{globeIcon\}|\{companionIcon\}|\{moreIcon\}|\{starIcon\})/g)
+    .filter((part) => part.length > 0)
+    .map((part) => {
+      if (part === '{globeTrigger}') return { kind: 'globeTrigger' }
+      const entry = QUICK_SITES_HINT_ICON_MAP[part]
+      return entry ? { kind: 'icon', ...entry } : { kind: 'text', text: part }
+    })
+})
 watch(
   () => props.expandQuickSitesTrigger,
   (next) => {
@@ -564,8 +591,30 @@ function applyBossKeyPreset(acc: string): void {
               data-testid="quick-sites-panel"
               class="p-2.5 flex flex-col gap-2 text-[12px]"
             >
-              <p class="text-[12px] text-label-tertiary leading-snug">
-                {{ t('settings.window.quickSitesUsageHint') }}
+              <p
+                data-testid="quick-sites-usage-hint"
+                class="text-[12px] text-label-tertiary leading-snug"
+              >
+                <template v-for="(seg, idx) in quickSitesUsageHintSegments" :key="idx">
+                  <span
+                    v-if="seg.kind === 'globeTrigger'"
+                    data-testid="quick-sites-hint-globe-trigger"
+                    class="inline-flex items-center gap-0.5 text-label-secondary align-[-2px]"
+                    aria-hidden="true"
+                  >
+                    <Globe class="w-3 h-3" :stroke-width="1.75" />
+                    <ChevronDown class="w-2.5 h-2.5 opacity-75" :stroke-width="2" />
+                  </span>
+                  <span
+                    v-else-if="seg.kind === 'icon'"
+                    :data-testid="seg.testId"
+                    class="inline-flex items-center text-label-secondary align-[-2px]"
+                    aria-hidden="true"
+                  >
+                    <component :is="seg.icon" class="w-3 h-3" :stroke-width="1.75" />
+                  </span>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
               </p>
 
               <p
@@ -654,7 +703,7 @@ function applyBossKeyPreset(acc: string): void {
                     v-model="quickSiteTitleDraft"
                     type="text"
                     data-testid="quick-site-title-input"
-                    class="w-32 flex-1 min-w-[110px] ui-input px-2 py-1 text-[12px]"
+                    class="flex-1 min-w-[96px] h-7 ui-input rounded-lg px-2.5 text-[12px]"
                     :placeholder="t('settings.window.quickSitesAddTitlePlaceholder')"
                     @keydown.enter="onQuickSiteInputKeydown"
                   />
@@ -662,7 +711,7 @@ function applyBossKeyPreset(acc: string): void {
                     v-model="quickSiteUrlDraft"
                     type="text"
                     data-testid="quick-site-url-input"
-                    class="flex-[2] min-w-[160px] ui-input px-2 py-1 font-mono text-[12px]"
+                    class="flex-[2] min-w-[155px] h-7 ui-input rounded-lg px-2.5 font-mono text-[12px]"
                     :class="quickSiteFormError === 'invalid-url' ? '!border-rose-500/70' : ''"
                     :placeholder="t('settings.window.quickSitesAddUrlPlaceholder')"
                     @input="quickSiteFormError = null"
@@ -986,7 +1035,7 @@ function applyBossKeyPreset(acc: string): void {
             type="text"
             data-testid="companion-start-custom-url"
             placeholder="#quest/assist / https://gbf.wiki/"
-            class="w-full ui-input px-2.5 py-1.5 font-mono text-[12px]"
+            class="w-full ui-input rounded-lg px-2.5 py-1.5 font-mono text-[12px]"
             :class="isCompanionCustomUrlInvalid ? '!border-rose-500/70' : ''"
             @blur="commitCompanionCustomUrl"
             @keydown.enter="commitCompanionCustomUrl"

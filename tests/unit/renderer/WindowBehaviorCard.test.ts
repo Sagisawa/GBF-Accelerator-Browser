@@ -448,6 +448,14 @@ describe('WindowBehaviorCard.vue', () => {
     await wrapper.get('[data-testid="quick-sites-toggle"]').trigger('click')
     expect(wrapper.find('[data-testid="quick-sites-panel"]').exists()).toBe(true)
 
+    const usageHint = wrapper.get('[data-testid="quick-sites-usage-hint"]')
+    expect(usageHint.text()).not.toMatch(/\{.+\}/)
+    expect(usageHint.findAll('[data-testid="quick-sites-hint-globe-trigger"] svg')).toHaveLength(2)
+    expect(usageHint.findAll('[data-testid="quick-sites-hint-globe-icon"] svg')).toHaveLength(1)
+    expect(usageHint.findAll('[data-testid="quick-sites-hint-companion-icon"] svg')).toHaveLength(1)
+    expect(usageHint.findAll('[data-testid="quick-sites-hint-more-icon"] svg')).toHaveLength(1)
+    expect(usageHint.findAll('[data-testid="quick-sites-hint-star-icon"] svg')).toHaveLength(1)
+
     // Invalid URL shows error without persisting
     await wrapper.get('[data-testid="quick-site-url-input"]').setValue('javascript:alert(1)')
     await wrapper.get('[data-testid="quick-site-submit"]').trigger('click')
