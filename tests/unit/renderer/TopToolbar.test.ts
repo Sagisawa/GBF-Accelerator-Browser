@@ -6,6 +6,7 @@ import { reactive } from 'vue'
 import { DEFAULT_APP_SETTINGS, DEFAULT_DOCK_STATE, DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useShellStore } from '@renderer/stores/shellStore'
 import { translate } from '@shared/i18n'
+import { getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import ToolPanelApp from '@renderer/ToolPanelApp.vue'
 import TopToolbar from '@renderer/views/TopToolbar.vue'
 
@@ -379,7 +380,11 @@ describe('TopToolbar.vue', () => {
     const toggleAlwaysOnTopSpy = vi.spyOn(store, 'toggleAlwaysOnTop').mockResolvedValue()
     store.layout.alwaysOnTop = true
     await wrapper.vm.$nextTick()
-    const pinBtn = wrapper.find(`button[title="${translate('zh', 'toolbar.alwaysOnTopTip')}"]`)
+    const pinBtn = wrapper.find(
+      `button[title="${translate('zh', 'toolbar.alwaysOnTopTip', {
+        shortcut: getAlwaysOnTopShortcutLabel(store.appMeta.platform),
+      })}"]`,
+    )
     expect(pinBtn.exists()).toBe(true)
     expect(pinBtn.classes()).toContain('min-[320px]:flex')
     expect(pinBtn.classes()).not.toContain('min-[420px]:flex')

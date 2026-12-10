@@ -16,7 +16,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
-import { getAddressBarShortcutLabel } from '@shared/platform'
+import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import { DEFAULT_PROFILE_NAME, getGameEntryUrl, isMobileGameEntry } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -101,6 +101,9 @@ let unsubscribeFocusAddressBar: (() => void) | null = null
 
 const addressBarShortcutLabel = computed(() =>
   getAddressBarShortcutLabel(store.appMeta.platform),
+)
+const alwaysOnTopShortcutLabel = computed(() =>
+  getAlwaysOnTopShortcutLabel(store.appMeta.platform),
 )
 
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
@@ -480,7 +483,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
         v-if="store.layout.alwaysOnTop"
         type="button"
         class="titlebar-no-drag hidden min-[320px]:flex w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
-        :title="t('toolbar.alwaysOnTopTip')"
+        :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
         @click="toggleAlwaysOnTop"
       >
         <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />

@@ -52,7 +52,11 @@ import {
   type ImmersiveToolbarTriggerMode,
   type QuickSiteItem,
 } from '@shared/types'
-import { getAddressBarShortcutLabel, getImmersiveModeShortcutLabel } from '@shared/platform'
+import {
+  getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
+  getImmersiveModeShortcutLabel,
+} from '@shared/platform'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
 import UiBadge from '../../components/ui/UiBadge.vue'
@@ -235,6 +239,7 @@ function formatQuickSiteDisplayUrl(url: string): string {
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const addressBarShortcut = computed(() => getAddressBarShortcutLabel(store.appMeta.platform))
+const alwaysOnTopShortcut = computed(() => getAlwaysOnTopShortcutLabel(store.appMeta.platform))
 const addressBarSearchOptions = computed<
   ReadonlyArray<{ value: AddressBarSearchEngine; label: string }>
 >(() => [
@@ -525,7 +530,7 @@ function applyBossKeyPreset(acc: string): void {
 
       <div class="flex flex-col">
         <UiSettingRow
-          :label="t('settings.window.alwaysOnTop')"
+          :label="t('settings.window.alwaysOnTop', { shortcut: alwaysOnTopShortcut })"
           :model-value="store.layout.alwaysOnTop"
           @update:model-value="store.toggleAlwaysOnTop()"
         >

@@ -16,7 +16,11 @@ import {
   type ProfileInfo,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
-import { isFocusAddressBarShortcut, isImmersiveModeShortcut } from '@shared/platform'
+import {
+  isAlwaysOnTopShortcut,
+  isFocusAddressBarShortcut,
+  isImmersiveModeShortcut,
+} from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
@@ -70,6 +74,7 @@ export interface ToolPanelWindowOptions {
   onPanelWidthCommitted: (width: number) => void
   onBeforeSidePanelExpand?: () => void
   onToggleImmersiveMode?: () => void
+  onToggleAlwaysOnTop?: () => void
   onFocusAddressBar?: () => void
   onBeforeInputEvent?: (input: Electron.Input, source: 'shell') => boolean
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
@@ -361,6 +366,11 @@ export class ToolPanelWindow {
     win.webContents.on('before-input-event', (event, input) => {
       if (isImmersiveModeShortcut(input, process.platform)) {
         this.options.onToggleImmersiveMode?.()
+        event.preventDefault()
+        return
+      }
+      if (isAlwaysOnTopShortcut(input, process.platform)) {
+        this.options.onToggleAlwaysOnTop?.()
         event.preventDefault()
         return
       }

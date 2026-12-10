@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { translate } from '@shared/i18n'
+import { getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import type { CompanionTitlebarMaxButtonState, CompanionTitlebarState } from '@shared/types'
 import CompanionTitlebarApp from '@renderer/CompanionTitlebarApp.vue'
 
@@ -104,14 +105,35 @@ describe('CompanionTitlebarApp.vue', () => {
 
       onStateListener!({
         ...initialState,
+        alwaysOnTop: true,
+      })
+      await wrapper.vm.$nextTick()
+      const pinBtnWin = wrapper.find(
+        `button[title="${translate('zh', 'toolbar.alwaysOnTopTip', {
+          shortcut: getAlwaysOnTopShortcutLabel('win32'),
+        })}"]`,
+      )
+      expect(pinBtnWin.exists()).toBe(true)
+      await pinBtnWin.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({ action: 'toggleAlwaysOnTop' })
+
+      onStateListener!({
+        ...initialState,
         platform: 'darwin',
         theme: 'light',
         isMuted: false,
+        alwaysOnTop: true,
         hasDesktopPageBarActive: false,
       })
       await wrapper.vm.$nextTick()
       expect(document.documentElement.classList.contains('dark')).toBe(false)
       expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(false)
+      const pinBtnMac = wrapper.find(
+        `button[title="${translate('zh', 'toolbar.alwaysOnTopTip', {
+          shortcut: getAlwaysOnTopShortcutLabel('darwin'),
+        })}"]`,
+      )
+      expect(pinBtnMac.exists()).toBe(true)
 
       wrapper.unmount()
       expect(unsubState).toHaveBeenCalledTimes(1)

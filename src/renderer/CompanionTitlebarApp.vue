@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, Ellipsis, Globe, RefreshCw, VolumeX } from 'lucide-vue-next'
+import { ArrowLeft, Ellipsis, Globe, Pin, RefreshCw, VolumeX } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared/i18n'
-import { getAddressBarShortcutLabel } from '@shared/platform'
+import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
   type AppTheme,
@@ -33,6 +33,7 @@ const state = ref<CompanionTitlebarState>({
   }).replace(/^GBF\s+/i, ''),
   profileColor: '#38bdf8',
   isMuted: false,
+  alwaysOnTop: false,
   isMaximized: false,
   isFullScreen: false,
   hasDesktopPageBarActive: false,
@@ -52,6 +53,7 @@ const overlayAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(
 const isMac = computed(() => state.value.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
 const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.value.platform))
+const alwaysOnTopShortcutLabel = computed(() => getAlwaysOnTopShortcutLabel(state.value.platform))
 const isExternalCurrentUrl = computed(() => isExternalBrowsingUrl(state.value.currentUrl))
 
 function t(key: string, params?: Record<string, string | number>): string {
@@ -62,6 +64,7 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
   if (!next) return
   state.value = {
     ...next,
+    alwaysOnTop: Boolean(next.alwaysOnTop),
     currentUrl: next.currentUrl ?? '',
     gameEntry: next.gameEntry ?? 'web',
     addressBarVisible: Boolean(next.addressBarVisible),
@@ -255,6 +258,17 @@ onBeforeUnmount(() => {
           @click="sendAction('toggleMute')"
         >
           <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+
+        <button
+          v-if="state.alwaysOnTop"
+          type="button"
+          class="titlebar-no-drag flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 transition-all duration-150 cursor-pointer shrink-0"
+          :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          :aria-label="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          @click="sendAction('toggleAlwaysOnTop')"
+        >
+          <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
 
         <button

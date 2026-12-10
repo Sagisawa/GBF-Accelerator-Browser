@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
-import { getAddressBarShortcutLabel } from '@shared/platform'
+import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import type { GameEntryId } from '@shared/types'
 
 const ipcHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
@@ -558,6 +558,13 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(goToUrlItem).toBeDefined()
     goToUrlItem!.click?.({} as never, undefined, {} as never)
     expect(focusAddressBar).toHaveBeenCalledTimes(1)
+
+    const alwaysOnTopLabel = translate('zh', 'menus.toolbar.alwaysOnTop', {
+      shortcut: getAlwaysOnTopShortcutLabel(process.platform),
+    })
+    const alwaysOnTopItem = capturedTemplate.find((item) => item.label === alwaysOnTopLabel)
+    expect(alwaysOnTopItem).toBeDefined()
+    expect(alwaysOnTopItem?.type).toBe('checkbox')
 
     const onFocusGameView = ipcOnListeners.get(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW)!
     const onSetAddressBarFocused = ipcOnListeners.get(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED)!

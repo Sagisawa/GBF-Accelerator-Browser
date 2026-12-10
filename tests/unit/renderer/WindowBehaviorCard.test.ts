@@ -94,6 +94,7 @@ describe('WindowBehaviorCard.vue', () => {
     })
     await wrapper.get('[data-testid="boss-key-details-toggle"]').trigger('click')
 
+    expect(wrapper.text()).toContain('主窗口始终置顶 (Command+T)')
     expect(wrapper.text()).toContain('极简沉浸模式 (Command+Shift+F)')
     expect(wrapper.text()).toContain('Command+Shift+H')
     expect(wrapper.text()).not.toContain('Alt+Shift+H')
@@ -101,6 +102,7 @@ describe('WindowBehaviorCard.vue', () => {
     store.appMeta.platform = 'win32'
     await wrapper.vm.$nextTick()
 
+    expect(wrapper.text()).toContain('主窗口始终置顶 (Alt+T)')
     expect(wrapper.text()).toContain('极简沉浸模式 (Ctrl+Shift+F)')
     expect(wrapper.text()).toContain('Ctrl+Shift+H')
     expect(wrapper.text()).not.toContain('Alt+Shift+H')

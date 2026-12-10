@@ -2,7 +2,11 @@ import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import { getAddressBarShortcutLabel, getImmersiveModeShortcutLabel } from '@shared/platform'
+import {
+  getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
+  getImmersiveModeShortcutLabel,
+} from '@shared/platform'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ENTRY,
@@ -344,7 +348,9 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
       },
       {
-        label: ctx.t('menus.toolbar.alwaysOnTop'),
+        label: ctx.t('menus.toolbar.alwaysOnTop', {
+          shortcut: getAlwaysOnTopShortcutLabel(process.platform),
+        }),
         type: 'checkbox',
         checked: layout.alwaysOnTop,
         click: () => {

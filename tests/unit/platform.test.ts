@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
   getImmersiveModeShortcutLabel,
+  isAlwaysOnTopShortcut,
   isDarwinStandardAppCacheDir,
   isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
@@ -285,6 +287,100 @@ describe('address bar shortcut helpers', () => {
           type: 'keyDown',
           key: 'd',
           code: 'KeyD',
+          alt: true,
+          control: false,
+          meta: false,
+          shift: false,
+          isAutoRepeat: true,
+        },
+        'win32',
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('always-on-top shortcut helpers', () => {
+  it('formats platform-specific always-on-top shortcut labels', () => {
+    expect(getAlwaysOnTopShortcutLabel('darwin')).toBe('Command+T')
+    expect(getAlwaysOnTopShortcutLabel('darwin', { compact: true })).toBe('⌘T')
+    expect(getAlwaysOnTopShortcutLabel('win32')).toBe('Alt+T')
+    expect(getAlwaysOnTopShortcutLabel('win32', { compact: true })).toBe('Alt+T')
+    expect(getAlwaysOnTopShortcutLabel('linux')).toBe('Alt+T')
+  })
+
+  it('matches Command+T on macOS and Alt+T on Windows/Linux using physical KeyT first', () => {
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyT', meta: true, control: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', meta: true, control: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', alt: true, meta: false, control: false, shift: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', control: true, meta: false, shift: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyT', alt: true, control: false, meta: false, shift: false },
+        'linux',
+      ),
+    ).toBe(true)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: true, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: true },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyDown', key: 't', code: 'KeyT', control: true, meta: false, shift: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        { type: 'keyUp', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isAlwaysOnTopShortcut(
+        {
+          type: 'keyDown',
+          key: 't',
+          code: 'KeyT',
           alt: true,
           control: false,
           meta: false,

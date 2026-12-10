@@ -668,4 +668,46 @@ describe('ToolPanelWindow', () => {
     panel.dispose()
     dockManager.dispose()
   })
+
+  it('forwards the platform always-on-top shortcut from the detached tool panel to the main window', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const onToggleAlwaysOnTop = vi.fn()
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+      onToggleAlwaysOnTop,
+    })
+
+    const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    const preventDefault = vi.fn()
+    const input =
+      process.platform === 'darwin'
+        ? { type: 'keyDown', key: 't', code: 'KeyT', meta: true, control: false, alt: false, shift: false }
+        : { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: false }
+
+    win.webContents.emit('before-input-event', { preventDefault }, input)
+
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(onToggleAlwaysOnTop).toHaveBeenCalledTimes(1)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
 })

@@ -228,10 +228,13 @@ const {
     isFocused(): boolean {
       return this.focused
     }
+    alwaysOnTop = false
     isAlwaysOnTop(): boolean {
-      return false
+      return this.alwaysOnTop
     }
-    setAlwaysOnTop(): void {}
+    setAlwaysOnTop(flag: boolean): void {
+      this.alwaysOnTop = Boolean(flag)
+    }
     setMenuBarVisibility(): void {}
     setMenu(): void {}
     setBackgroundColor(color: string): void {
@@ -397,7 +400,10 @@ vi.mock('../../src/main/winSnapHelper', async (importOriginal) => {
 
 import { Menu, clipboard, screen, type Rectangle } from 'electron'
 import { translate } from '../../src/shared/i18n'
-import { getImmersiveModeShortcutLabel } from '../../src/shared/platform'
+import {
+  getAlwaysOnTopShortcutLabel,
+  getImmersiveModeShortcutLabel,
+} from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
 import {
   isWindows11Release,
@@ -4734,6 +4740,142 @@ describe('External browsing companion window sizing and GBF restore', () => {
       companionMgr.handleTitlebarAction(sender, { action: 'toggleQuickSite' })
       expect(quickSites).toHaveLength(0)
       expect(companionMgr.getTitlebarStateBySender(sender)?.isCurrentUrlQuickSite).toBe(false)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('toggles main window always-on-top via built-in shortcut with toast feedback and respects onboarding guard', () => {
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const toasts: Array<{ title: string; message: string }> = []
+    wm.setOnToastNotification((payload) => {
+      toasts.push(payload)
+    })
+
+    const { gameView } = wm.createWindows()
+    const gameWc = gameView.webContents as unknown as {
+      emit: (e: string, ...args: unknown[]) => void
+    }
+    const shortcutInput =
+      process.platform === 'darwin'
+        ? { type: 'keyDown', key: 't', code: 'KeyT', meta: true, control: false, alt: false, shift: false }
+        : { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: false }
+
+    // Onboarding suppresses the always-on-top shortcut (both before-input-event and menu/panel dispatch)
+    wm.setOnboardingActive(true)
+    const preventDuringOnboarding = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventDuringOnboarding }, shortcutInput)
+    expect(preventDuringOnboarding).not.toHaveBeenCalled()
+    expect(wm.getLayoutState().alwaysOnTop).toBe(false)
+    wm.toggleAlwaysOnTop({ fromShortcut: true })
+    expect(wm.getLayoutState().alwaysOnTop).toBe(false)
+    expect(toasts).toHaveLength(0)
+
+    // After onboarding, shortcut toggles always-on-top on and shows enabled toast
+    wm.setOnboardingActive(false)
+    const preventOn = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventOn }, shortcutInput)
+    expect(preventOn).toHaveBeenCalledTimes(1)
+    expect(wm.getLayoutState().alwaysOnTop).toBe(true)
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.alwaysOnTopToastTitle'),
+      message: translate('zh', 'menus.toolbar.alwaysOnTopEnabledToast', {
+        shortcut: getAlwaysOnTopShortcutLabel(process.platform, { compact: true }),
+      }),
+    })
+
+    // Pressing again toggles off and shows disabled toast
+    const preventOff = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventOff }, shortcutInput)
+    expect(preventOff).toHaveBeenCalledTimes(1)
+    expect(wm.getLayoutState().alwaysOnTop).toBe(false)
+    expect(toasts.at(-1)).toEqual({
+      title: translate('zh', 'menus.toolbar.alwaysOnTopToastTitle'),
+      message: translate('zh', 'menus.toolbar.alwaysOnTopDisabledToast'),
+    })
+
+    // Direct UI button toggle does not emit a redundant toast
+    const toastCountBeforeClick = toasts.length
+    wm.toggleAlwaysOnTop()
+    expect(wm.getLayoutState().alwaysOnTop).toBe(true)
+    expect(toasts).toHaveLength(toastCountBeforeClick)
+
+    wm.dispose()
+  })
+
+  it('toggles companion window always-on-top via shortcut, titlebar action, menu item, and focused command', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: 'default',
+        name: '主账号',
+        partition: 'persist:gbf-game',
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: 'persist:gbf-game',
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultGameEntry: () => 'web',
+      getDefaultAlwaysOnTop: () => false,
+      getTheme: () => 'light',
+      getLanguage: () => 'zh',
+    })
+
+    try {
+      companionMgr.open({ url: 'https://gbf.wiki/Main_Page' })
+      const compEntry = createdCompanionWindows.at(-1)!
+      const compGameView = createdWebContentsViews.at(-1)!
+      const sender = compEntry.win.webContents as unknown as Electron.WebContents
+      const shortcutInput =
+        process.platform === 'darwin'
+          ? { type: 'keyDown', key: 't', code: 'KeyT', meta: true, control: false, alt: false, shift: false }
+          : { type: 'keyDown', key: 't', code: 'KeyT', alt: true, control: false, meta: false, shift: false }
+
+      expect(companionMgr.getTitlebarStateBySender(sender)?.alwaysOnTop).toBe(false)
+
+      // Shortcut in companion gameView enables always-on-top
+      const preventGame = vi.fn()
+      compGameView.webContents.emit('before-input-event', { preventDefault: preventGame }, shortcutInput)
+      expect(preventGame).toHaveBeenCalledTimes(1)
+      expect(compEntry.win.isAlwaysOnTop()).toBe(true)
+      expect(companionMgr.getTitlebarStateBySender(sender)?.alwaysOnTop).toBe(true)
+
+      // Titlebar pin click disables always-on-top
+      companionMgr.handleTitlebarAction(sender, { action: 'toggleAlwaysOnTop' })
+      expect(compEntry.win.isAlwaysOnTop()).toBe(false)
+      expect(companionMgr.getTitlebarStateBySender(sender)?.alwaysOnTop).toBe(false)
+
+      // Focused window command (macOS Window menu Cmd+T) re-enables always-on-top
+      expect(
+        companionMgr.handleFocusedWindowCommand(
+          compEntry.win as unknown as Electron.BrowserWindow,
+          'toggleAlwaysOnTop',
+        ),
+      ).toBe(true)
+      expect(compEntry.win.isAlwaysOnTop()).toBe(true)
+
+      // Companion more menu includes checked always-on-top item with platform shortcut
+      const menuMock = vi.mocked(Menu.buildFromTemplate)
+      menuMock.mockClear()
+      companionMgr.handleTitlebarAction(sender, { action: 'popupMenu', anchorX: 80 })
+      const template = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+      const pinMenuItem = template.find(
+        (item) =>
+          item.label ===
+          translate('zh', 'menus.toolbar.alwaysOnTop', {
+            shortcut: getAlwaysOnTopShortcutLabel(process.platform),
+          }),
+      )
+      expect(pinMenuItem).toBeDefined()
+      expect(pinMenuItem?.type).toBe('checkbox')
+      expect(pinMenuItem?.checked).toBe(true)
     } finally {
       companionMgr.closeAll()
       dockManager.dispose()

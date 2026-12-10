@@ -770,6 +770,7 @@ export type CompanionTitlebarAction =
   | 'back'
   | 'reload'
   | 'toggleMute'
+  | 'toggleAlwaysOnTop'
   | 'popupMenu'
   | 'popupQuickSites'
   | 'toggleQuickSite'
@@ -792,6 +793,7 @@ export interface CompanionTitlebarState {
   title: string
   profileColor: string
   isMuted: boolean
+  alwaysOnTop?: boolean
   isMaximized: boolean
   isFullScreen: boolean
   hasDesktopPageBarActive: boolean

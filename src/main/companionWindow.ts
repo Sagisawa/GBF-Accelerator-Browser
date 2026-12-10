@@ -38,6 +38,8 @@ import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
+  isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
@@ -756,6 +758,11 @@ export class CompanionWindowManager {
         event.preventDefault()
       })
       winWc.on('before-input-event', (event, input) => {
+        if (isAlwaysOnTopShortcut(input, process.platform)) {
+          event.preventDefault()
+          this.toggleEntryAlwaysOnTop(entry)
+          return
+        }
         if (isFocusAddressBarShortcut(input, process.platform)) {
           event.preventDefault()
           this.focusEntryAddressBar(entry)
@@ -828,6 +835,10 @@ export class CompanionWindowManager {
     })
     win.on('leave-full-screen', () => {
       this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+    })
+    win.on('always-on-top-changed', (_e, isOnTop) => {
+      this.syncEntryChildAlwaysOnTop(entry, isOnTop)
       this.pushEntryTitlebarState(entry)
     })
     win.on('move', () => {
@@ -1118,10 +1129,7 @@ export class CompanionWindowManager {
         this.toggleEntryGbfSubmenu(entry)
       },
       toggleAlwaysOnTop: () => {
-        if (entry.win.isDestroyed()) return
-        const next = !entry.win.isAlwaysOnTop()
-        entry.win.setAlwaysOnTop(next, 'floating')
-        this.syncEntryChildAlwaysOnTop(entry, next)
+        this.toggleEntryAlwaysOnTop(entry)
       },
       openTarouWindowPanel: () => {
         this.onOpenTarouWindowPanel?.()
@@ -1305,6 +1313,11 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-input-event', (event, input) => {
+      if (isAlwaysOnTopShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.toggleEntryAlwaysOnTop(entry)
+        return
+      }
       if (isFocusAddressBarShortcut(input, process.platform)) {
         event.preventDefault()
         this.focusEntryAddressBar(entry)
@@ -1601,6 +1614,7 @@ export class CompanionWindowManager {
       title: this.buildTitlebarTitle(),
       profileColor: this.profile.color || '#38bdf8',
       isMuted: entry.isMuted,
+      alwaysOnTop: !entry.win.isDestroyed() && entry.win.isAlwaysOnTop(),
       isMaximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
       isFullScreen: !entry.win.isDestroyed() && entry.win.isFullScreen(),
       hasDesktopPageBarActive:
@@ -1666,6 +1680,8 @@ export class CompanionWindowManager {
       this.reloadEntry(entry)
     } else if (payload.action === 'toggleMute') {
       this.toggleEntryMute(entry)
+    } else if (payload.action === 'toggleAlwaysOnTop') {
+      this.toggleEntryAlwaysOnTop(entry)
     } else if (payload.action === 'popupMenu') {
       this.popupEntryToolbarMenu(entry, payload.anchorX)
     } else if (payload.action === 'popupQuickSites') {
@@ -1689,6 +1705,14 @@ export class CompanionWindowManager {
         entry.win.close()
       }
     }
+  }
+
+  private toggleEntryAlwaysOnTop(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const next = !entry.win.isAlwaysOnTop()
+    entry.win.setAlwaysOnTop(next, 'floating')
+    this.syncEntryChildAlwaysOnTop(entry, next)
+    this.pushEntryTitlebarState(entry)
   }
 
   private toggleMaximizeEntry(entry: CompanionWindowEntry): void {
@@ -1722,6 +1746,14 @@ export class CompanionWindowManager {
         type: 'checkbox',
         checked: entry.isMuted,
         click: () => this.toggleEntryMute(entry),
+      },
+      {
+        label: this.t('menus.toolbar.alwaysOnTop', {
+          shortcut: getAlwaysOnTopShortcutLabel(process.platform),
+        }),
+        type: 'checkbox',
+        checked: entry.win.isAlwaysOnTop(),
+        click: () => this.toggleEntryAlwaysOnTop(entry),
       },
       { type: 'separator' },
       {
@@ -2270,6 +2302,7 @@ export class CompanionWindowManager {
       | 'forward'
       | 'reload'
       | 'focusAddressBar'
+      | 'toggleAlwaysOnTop'
       | 'zoomIn'
       | 'zoomOut'
       | 'zoomReset'
@@ -2282,6 +2315,7 @@ export class CompanionWindowManager {
       else if (cmd === 'forward') this.goForwardEntry(entry)
       else if (cmd === 'reload') this.reloadEntry(entry)
       else if (cmd === 'focusAddressBar') this.focusEntryAddressBar(entry)
+      else if (cmd === 'toggleAlwaysOnTop') this.toggleEntryAlwaysOnTop(entry)
       else if (cmd === 'zoomIn') this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
       else if (cmd === 'zoomOut') this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
       else if (cmd === 'zoomReset') this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
@@ -2330,6 +2364,7 @@ export class CompanionWindowManager {
       if (!entry.win.isDestroyed()) {
         entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
         this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
+        this.pushEntryTitlebarState(entry)
       }
     }
   }

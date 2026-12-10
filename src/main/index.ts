@@ -731,6 +731,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
       | 'forward'
       | 'reload'
       | 'focusAddressBar'
+      | 'toggleAlwaysOnTop'
       | 'zoomIn'
       | 'zoomOut'
       | 'zoomReset'
@@ -750,7 +751,9 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     else if (cmd === 'forward') rt.windowManager.goForward()
     else if (cmd === 'reload') rt.windowManager.reload()
     else if (cmd === 'focusAddressBar') rt.windowManager.focusAddressBar()
-    else if (cmd === 'zoomIn') {
+    else if (cmd === 'toggleAlwaysOnTop') {
+      rt.windowManager.toggleAlwaysOnTop({ fromShortcut: true })
+    } else if (cmd === 'zoomIn') {
       rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor + 0.1)
     } else if (cmd === 'zoomOut') {
       rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor - 0.1)
@@ -768,6 +771,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     onNavigateForward: () => dispatchMenuCommand('forward'),
     onReloadGame: () => dispatchMenuCommand('reload'),
     onFocusAddressBar: () => dispatchMenuCommand('focusAddressBar'),
+    onToggleAlwaysOnTop: () => dispatchMenuCommand('toggleAlwaysOnTop'),
     onZoomIn: () => dispatchMenuCommand('zoomIn'),
     onZoomOut: () => dispatchMenuCommand('zoomOut'),
     onZoomReset: () => dispatchMenuCommand('zoomReset'),

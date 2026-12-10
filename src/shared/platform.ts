@@ -177,3 +177,35 @@ export function isFocusAddressBarShortcut(
   if (!expectedModifiers || input.shift) return false
   return input.code === 'KeyD' || input.key?.toLowerCase() === 'd'
 }
+
+/**
+ * Returns the platform-appropriate display label for toggling Always on Top
+ * (`Command+T` / `⌘T` on macOS, `Alt+T` elsewhere).
+ */
+export function getAlwaysOnTopShortcutLabel(
+  platform: NodeJS.Platform | undefined,
+  options?: { compact?: boolean },
+): string {
+  if (platform === 'darwin') {
+    return options?.compact ? '⌘T' : 'Command+T'
+  }
+  return 'Alt+T'
+}
+
+/**
+ * Matches `Command+T` (macOS) / `Alt+T` (Windows/Linux) against an Electron
+ * `before-input-event` payload using physical `code === 'KeyT'` first so
+ * non-Latin IME or macOS modifier combinations trigger reliably.
+ */
+export function isAlwaysOnTopShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return false
+  const isMac = platform === 'darwin'
+  const expectedModifiers = isMac
+    ? Boolean(input.meta) && !input.control && !input.alt
+    : Boolean(input.alt) && !input.control && !input.meta
+  if (!expectedModifiers || input.shift) return false
+  return input.code === 'KeyT' || input.key?.toLowerCase() === 't'
+}

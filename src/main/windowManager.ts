@@ -26,7 +26,9 @@ import type {
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import {
+  getAlwaysOnTopShortcutLabel,
   getImmersiveModeShortcutLabel,
+  isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
   isWindowsF5ReloadShortcut,
@@ -1123,6 +1125,10 @@ export class WindowManager {
       this.toggleImmersiveMode()
       return true
     }
+    if (!this.onboardingActive && isAlwaysOnTopShortcut(input, process.platform)) {
+      this.toggleAlwaysOnTop({ fromShortcut: true })
+      return true
+    }
     if (!this.onboardingActive && isFocusAddressBarShortcut(input, process.platform)) {
       this.focusAddressBar()
       return true
@@ -1429,7 +1435,10 @@ export class WindowManager {
     this.onOverlayBoundsChanged?.()
   }
 
-  toggleAlwaysOnTop(): LayoutState {
+  toggleAlwaysOnTop(options?: { fromShortcut?: boolean }): LayoutState {
+    if (options?.fromShortcut && (this.onboardingActive || this.isClosing || this.isDisposed)) {
+      return this.getLayoutState()
+    }
     this.alwaysOnTop = !this.alwaysOnTop
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.setAlwaysOnTop(this.alwaysOnTop, 'floating')
@@ -1438,6 +1447,16 @@ export class WindowManager {
     this.onAlwaysOnTopChanged?.(this.alwaysOnTop)
     this.savePersistedLayout()
     this.emitLayoutState()
+    if (options?.fromShortcut) {
+      this.onToastNotification?.({
+        title: this.t('menus.toolbar.alwaysOnTopToastTitle'),
+        message: this.alwaysOnTop
+          ? this.t('menus.toolbar.alwaysOnTopEnabledToast', {
+              shortcut: getAlwaysOnTopShortcutLabel(process.platform, { compact: true }),
+            })
+          : this.t('menus.toolbar.alwaysOnTopDisabledToast'),
+      })
+    }
     return this.getLayoutState()
   }
 

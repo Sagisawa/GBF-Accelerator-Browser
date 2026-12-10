@@ -8,6 +8,7 @@ export interface MacAppMenuActions {
   onNavigateForward: () => void
   onReloadGame: () => void
   onFocusAddressBar?: () => void
+  onToggleAlwaysOnTop?: () => void
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomReset: () => void
@@ -38,6 +39,7 @@ interface MenuLabels {
   devTools: string
   fullScreen: string
   window: string
+  alwaysOnTop: string
   minimize: string
   zoom: string
   close: string
@@ -70,6 +72,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       devTools: '開発者ツールを切り替え',
       fullScreen: 'フルスクリーンにする',
       window: 'ウインドウ',
+      alwaysOnTop: '常に手前に表示',
       minimize: 'しまう',
       zoom: '拡大/縮小',
       close: 'ウインドウを閉じる',
@@ -101,6 +104,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       devTools: 'Toggle Developer Tools',
       fullScreen: 'Toggle Full Screen',
       window: 'Window',
+      alwaysOnTop: 'Always on Top',
       minimize: 'Minimize',
       zoom: 'Zoom',
       close: 'Close Window',
@@ -131,6 +135,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
     devTools: '切换开发者工具',
     fullScreen: '进入/退出全屏幕',
     window: '窗口',
+    alwaysOnTop: '窗口始终置顶',
     minimize: '最小化',
     zoom: '缩放',
     close: '关闭窗口',
@@ -231,6 +236,11 @@ export function buildMacApplicationMenuTemplate(
       submenu: [
         { role: 'minimize', label: L.minimize },
         { role: 'zoom', label: L.zoom },
+        {
+          label: L.alwaysOnTop,
+          accelerator: 'Cmd+T',
+          click: () => actions.onToggleAlwaysOnTop?.(),
+        },
         { type: 'separator' },
         { role: 'front', label: L.front },
         { type: 'separator' },

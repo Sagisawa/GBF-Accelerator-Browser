@@ -245,6 +245,9 @@ export class ProfileRuntime {
       onToggleImmersiveMode: () => {
         this.windowManager.toggleImmersiveMode()
       },
+      onToggleAlwaysOnTop: () => {
+        this.windowManager.toggleAlwaysOnTop({ fromShortcut: true })
+      },
       onFocusAddressBar: () => {
         this.windowManager.focusAddressBar()
       },
