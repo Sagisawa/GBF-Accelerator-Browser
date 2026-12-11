@@ -10,12 +10,10 @@ import {
   Notification,
   screen,
   type MenuItemConstructorOptions,
-  type Session,
   type WebContents,
 } from 'electron'
 import { translate } from '@shared/i18n'
-import type { ExtensionNotificationItem } from '@shared/extensionNotification'
-import type { AppLanguage, GameEntryId, WindowDockSide } from '@shared/types'
+import type { AppLanguage, WindowDockSide } from '@shared/types'
 import {
   DEFAULT_EXTENSION_BADGE_ICON_SIZES,
   findLoadedExtensionForUrl,
@@ -26,7 +24,6 @@ import {
   scheduleDevNotificationShortcutCleanup,
 } from './appIcon'
 import {
-  createTarouCompatProfile,
   GENERIC_EXTENSION_COMPAT_PROFILE,
   type ExtensionCompatProfile,
   type ExtensionContextMenuItem,
@@ -37,8 +34,6 @@ import type { WindowDockManager } from './windowDockManager'
 import {
   buildWsHandshakeResponse,
   consumeWsFrames,
-  DEFAULT_MAX_WS_BUFFER_BYTES,
-  DEFAULT_MAX_WS_FRAME_BYTES,
   encodeWsFrame,
   encodeWsTextFrame,
 } from './wsCodec'
@@ -47,333 +42,46 @@ export { encodeWsFrame, encodeWsTextFrame }
 
 export type TarouContextMenuItem = ExtensionContextMenuItem
 
-export interface ExtensionRegistration {
-  extensionId: string
-  extBaseUrl: string
-  extensionDir?: string | null
-  extensionName?: string | null
-  actionPopupPath?: string | null
-  sidePanelPath?: string | null
-  optionsPath?: string | null
-  compatProfile?: ExtensionCompatProfile | null
-  audioEnabled?: boolean
-  wakeWorker?: (() => Promise<void>) | null
-  /** Manifest `permissions` (non-URL), used for the generic `chrome.scripting` access gate. */
-  permissions?: string[]
-  /** Manifest `host_permissions` plus MV2 URL patterns, used for the same gate. */
-  hostPermissions?: string[]
-  /**
-   * `chrome.runtime.onInstalled` to dispatch once the service worker connects.
-   * Electron never fires the native event, so the host replays it from persisted state.
-   */
-  onInstalledReason?: 'install' | 'update' | null
-  previousVersion?: string | null
-}
+import {
+  MAX_FRAME_LOG_BYTES,
+  MAX_NOTIFICATION_ICON_CACHE,
+  MAX_RESOURCE_BUFFER_BYTES,
+  MAX_INSERTED_CSS_PER_EXTENSION,
+  MAX_NOTIFICATION_ICON_BYTES,
+  MAX_POPUP_AUTOSIZE_HEIGHT,
+  MAX_POPUP_AUTOSIZE_WIDTH,
+  MAX_SCRIPTING_SOURCE_BYTES,
+  MAX_WS_BUFFER_BYTES,
+  MAX_WS_FRAME_BYTES,
+  MIN_POPUP_AUTOSIZE_HEIGHT,
+  MIN_POPUP_AUTOSIZE_WIDTH,
+  createEmptyExtensionState,
+  type BridgeExtensionState,
+  type ScriptingCssPayload,
+  type ScriptingInjectionPayload,
+  type ScriptingTargetPayload,
+  type BridgeHostAdapter,
+  type ExtensionRegistration,
+  type PopupWindowEntry,
+} from './extensionBridge/types'
+import {
+  buildFrameDetails,
+  extractExtensionIdFromUrl,
+  getExtensionOrigin,
+  inferImageMimeFromPathOrUrl,
+  matchesChromeUrlPattern,
+  normalizeStartNavigation,
+  patternCoversPattern,
+  readImageFileAsDataUrl,
+  stripUrlFragment,
+} from './extensionBridge/urlAndIconUtils'
+export type {
+  BridgeExtensionState,
+  BridgeHostAdapter,
+  ExtensionRegistration,
+  PopupWindowEntry,
+} from './extensionBridge/types'
 
-export interface BridgeHostAdapter {
-  getMainWindow(): BaseWindow | null
-  getGameSession(): Session
-  getGameWebContents(): WebContents | null
-  getGameTabInfo(): { id: number; windowId: number; url: string; title: string }
-  navigateGame(url: string): void
-  openCompanionWindow?(url: string): void
-  getDefaultGameEntry?(): GameEntryId
-  getSidePanelInfo(): { mounted: boolean; url: string | null }
-  openSidePanel(): void
-  onExclusivePopupOpening?(): void
-  onWindowPanelOpening?(): void
-  playAudioInExtension(audioUrl: string, volume?: number): void
-  getDockManager?(): WindowDockManager | null
-  getLanguage?(): AppLanguage
-  getKeepRunningInBackground?(): boolean
-  compatProfile?: ExtensionCompatProfile | null
-  onBadgeChanged?(badgeText: string, extensionId?: string): void
-  onContextMenuItemsChanged?(
-    items: ExtensionContextMenuItem[],
-    extensionName?: string,
-    extensionId?: string,
-  ): void
-  onNotification?(payload: { title: string; message: string }): void
-  showDesktopNotification?(payload: Omit<ExtensionNotificationItem, 'profileId'>): void
-  getNotificationPreferences?(): {
-    inGameToastEnabled: boolean
-    desktopNotificationEnabled: boolean
-  }
-  /** Fired when an extension registers or replaces its runtime side panel path. */
-  onSidePanelOptionsChanged?(extensionId: string): void
-}
-
-interface PopupWindowEntry {
-  win: BrowserWindow
-  extensionId: string
-  metaUrl: string
-  dockKey: string
-  wasVisibleBeforeBossKey: boolean
-  wasMutedBeforeBossKey: boolean
-}
-
-interface BridgeExtensionState {
-  extensionId: string
-  extBaseUrl: string
-  extOrigin: string
-  extDir: string | null
-  extName: string
-  actionPopupPath: string | null
-  actionTitle: string
-  dynamicSidePanelPath: string | null
-  optionsPath: string | null
-  badgeText: string
-  badgeIconDataUrl: string | null | undefined
-  notificationIconCache: Map<string, string>
-  audioEnabled: boolean
-  compatProfile: ExtensionCompatProfile
-  isPrimary?: boolean
-  menuItems: Map<string, ExtensionContextMenuItem>
-  permissions: string[]
-  hostPermissions: string[]
-  /** Tab IDs the user invoked this extension on (`activeTab` semantics). */
-  scriptingActiveTabGrants: Set<number>
-  /** Stable per-extension isolated world ID for `chrome.scripting.executeScript`. */
-  scriptingWorldId: number | null
-  /** Injected stylesheets keyed by CSS text; each entry remembers its tab so removal is exact. */
-  insertedCssKeys: Map<string, InsertedCssEntry[]>
-  /** Pending `chrome.runtime.onInstalled` payload, delivered once a client is reachable. */
-  pendingOnInstalled: { reason: 'install' | 'update'; previousVersion?: string } | null
-  /** Hidden window backing `chrome.offscreen`, at most one per extension like Chrome. */
-  offscreenWindow: BrowserWindow | null
-  wsClients: Set<Socket>
-  swClients: Set<Socket>
-  swWaiters: Set<(ok: boolean) => void>
-  wakeWorkerFn: (() => Promise<void>) | null
-}
-
-const MAX_FRAME_LOG_BYTES = 16 * 1024 * 1024
-const MAX_RESOURCE_BUFFER_BYTES = 4 * 1024 * 1024
-const MAX_WS_FRAME_BYTES = DEFAULT_MAX_WS_FRAME_BYTES
-const MAX_WS_BUFFER_BYTES = DEFAULT_MAX_WS_BUFFER_BYTES
-const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
-const MAX_NOTIFICATION_ICON_CACHE = 64
-const MAX_SCRIPTING_SOURCE_BYTES = 4 * 1024 * 1024
-const MIN_POPUP_AUTOSIZE_WIDTH = 320
-const MAX_POPUP_AUTOSIZE_WIDTH = 900
-const MIN_POPUP_AUTOSIZE_HEIGHT = 240
-const MAX_POPUP_AUTOSIZE_HEIGHT = 900
-const MAX_INSERTED_CSS_PER_EXTENSION = 64
-
-/** `chrome.scripting` target descriptor (top frame only). */
-interface ScriptingTargetPayload {
-  tabId?: number
-  frameIds?: number[]
-  allFrames?: boolean
-}
-
-/** Normalized `chrome.scripting.executeScript` injection as it arrives over the bridge. */
-interface ScriptingInjectionPayload {
-  target?: ScriptingTargetPayload
-  world?: string
-  funcSource?: string
-  args?: unknown[]
-  files?: string[]
-}
-
-/** Normalized `chrome.scripting.insertCSS` / `removeCSS` payload. */
-interface ScriptingCssPayload {
-  target?: ScriptingTargetPayload
-  css?: string
-  files?: string[]
-  origin?: string
-}
-
-/** One Electron stylesheet handle, tied to the tab it was inserted into. */
-interface InsertedCssEntry {
-  tabId: number
-  key: string
-}
-
-function inferImageMimeFromPathOrUrl(raw: string): string {
-  const clean = raw.split(/[?#]/)[0].toLowerCase()
-  if (clean.endsWith('.png')) return 'image/png'
-  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg'
-  if (clean.endsWith('.webp')) return 'image/webp'
-  if (clean.endsWith('.gif')) return 'image/gif'
-  if (clean.endsWith('.svg')) return 'image/svg+xml'
-  if (clean.endsWith('.ico')) return 'image/x-icon'
-  return 'image/png'
-}
-
-function readImageFileAsDataUrl(filePath: string): string | undefined {
-  try {
-    if (!fs.existsSync(filePath)) return undefined
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_NOTIFICATION_ICON_BYTES) {
-      return undefined
-    }
-    const buf = fs.readFileSync(filePath)
-    const mime = inferImageMimeFromPathOrUrl(filePath)
-    return `data:${mime};base64,${buf.toString('base64')}`
-  } catch {
-    return undefined
-  }
-}
-
-function parseMatchPattern(pattern: string): { scheme: string; host: string; path: string } | null {
-  const match = /^(\*|[a-z][a-z0-9+.-]*):\/\/([^/]*)(\/.*)$/i.exec(pattern.trim())
-  if (!match) return null
-  return { scheme: match[1].toLowerCase(), host: match[2].toLowerCase(), path: match[3] }
-}
-
-/** Whether a declared match pattern is at least as broad as a requested one. */
-function patternCoversPattern(declared: string, requested: string): boolean {
-  if (declared === requested) return true
-  const d = parseMatchPattern(declared)
-  const r = parseMatchPattern(requested)
-  if (!d || !r) return false
-  if (d.scheme !== '*' && d.scheme !== r.scheme) return false
-  if (r.scheme === '*' && d.scheme !== '*') return false
-  if (d.host !== '*') {
-    if (r.host === '*') return false
-    if (d.host.startsWith('*.')) {
-      const base = d.host.slice(2)
-      const requestedBase = r.host.startsWith('*.') ? r.host.slice(2) : r.host
-      if (requestedBase !== base && !requestedBase.endsWith(`.${base}`)) return false
-    } else if (d.host !== r.host) {
-      return false
-    }
-  }
-  if (d.path === '/*') return true
-  if (r.path === '/*') return false
-  if (d.path.endsWith('*')) return r.path.startsWith(d.path.slice(0, -1))
-  return d.path === r.path
-}
-
-function buildFrameDetails(url: string): Record<string, unknown> {
-  return {
-    errorOccurred: false,
-    frameId: 0,
-    parentFrameId: -1,
-    frameType: 'outermost_frame',
-    documentId: '',
-    documentLifecycle: 'active',
-    url,
-    processId: 0,
-  }
-}
-
-function stripUrlFragment(url: string): string {
-  const index = url.indexOf('#')
-  return index === -1 ? url : url.slice(0, index)
-}
-
-/**
- * Electron changed `did-start-navigation` from positional arguments to a single details object.
- * Normalize both shapes so the host works across versions.
- */
-function normalizeStartNavigation(
-  first: unknown,
-  legacyUrl?: string,
-  legacyInPlace?: boolean,
-  legacyMainFrame?: boolean,
-): { url: string; isSameDocument: boolean; isMainFrame: boolean } {
-  if (first && typeof first === 'object' && typeof (first as { url?: unknown }).url === 'string') {
-    const detail = first as { url: string; isSameDocument?: boolean; isMainFrame?: boolean }
-    return {
-      url: detail.url,
-      isSameDocument: Boolean(detail.isSameDocument),
-      isMainFrame: detail.isMainFrame !== false,
-    }
-  }
-  return {
-    url: typeof legacyUrl === 'string' ? legacyUrl : '',
-    isSameDocument: Boolean(legacyInPlace),
-    isMainFrame: legacyMainFrame !== false,
-  }
-}
-
-function matchesChromeUrlPattern(targetUrl: string, pattern: string): boolean {
-  if (!pattern || pattern === '<all_urls>') return true
-  if (pattern === '*://*.granbluefantasy.jp/*' || pattern === '*://gbf.game.mbga.jp/*') {
-    try {
-      const u = new URL(targetUrl)
-      if (pattern.includes('granbluefantasy.jp')) {
-        return u.hostname === 'granbluefantasy.jp' || u.hostname.endsWith('.granbluefantasy.jp')
-      }
-      return u.hostname === 'gbf.game.mbga.jp'
-    } catch {
-      return false
-    }
-  }
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*:\\\/\\\//g, 'https?://')
-    .replace(/\\\.\*/g, '\\.[^/]+')
-    .replace(/\*/g, '.*')
-  try {
-    return new RegExp(`^${escaped}$`, 'i').test(targetUrl)
-  } catch {
-    return false
-  }
-}
-
-function extractExtensionIdFromUrl(rawUrl?: string | null): string | null {
-  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('chrome-extension://')) {
-    return null
-  }
-  try {
-    return new URL(rawUrl).hostname || null
-  } catch {
-    return null
-  }
-}
-
-function getExtensionOrigin(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl)
-    if (parsed.origin && parsed.origin !== 'null') {
-      return parsed.origin
-    }
-    if (parsed.protocol && parsed.host) {
-      return `${parsed.protocol}//${parsed.host}`
-    }
-  } catch {
-    // Ignore invalid URL
-  }
-  return ''
-}
-
-function createEmptyExtensionState(
-  extensionId: string,
-  compatProfile: ExtensionCompatProfile,
-  audioEnabled = true,
-): BridgeExtensionState {
-  return {
-    extensionId,
-    extBaseUrl: '',
-    extOrigin: '',
-    extDir: null,
-    extName: 'Extension',
-    actionPopupPath: null,
-    actionTitle: '',
-    dynamicSidePanelPath: null,
-    optionsPath: null,
-    badgeText: '',
-    badgeIconDataUrl: undefined,
-    notificationIconCache: new Map<string, string>(),
-    audioEnabled,
-    compatProfile,
-    menuItems: new Map<string, ExtensionContextMenuItem>(),
-    permissions: [],
-    hostPermissions: [],
-    scriptingActiveTabGrants: new Set<number>(),
-    scriptingWorldId: null,
-    insertedCssKeys: new Map<string, InsertedCssEntry[]>(),
-    pendingOnInstalled: null,
-    offscreenWindow: null,
-    wsClients: new Set<Socket>(),
-    swClients: new Set<Socket>(),
-    swWaiters: new Set<(ok: boolean) => void>(),
-    wakeWorkerFn: null,
-  }
-}
 
 export class ExtensionHostBridge {
   private readonly adapter: BridgeHostAdapter
@@ -400,10 +108,7 @@ export class ExtensionHostBridge {
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
     this.token = crypto.randomBytes(24).toString('hex')
-    const initialProfile =
-      adapter.compatProfile === undefined
-        ? createTarouCompatProfile()
-        : (adapter.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE)
+    const initialProfile = adapter.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE
     this.defaultState = createEmptyExtensionState('__default__', initialProfile, true)
   }
 
@@ -1000,7 +705,7 @@ export class ExtensionHostBridge {
     return this.resolveExtensionState({ extensionId }).audioEnabled
   }
 
-  setTarouSoundEnabled(enabled: boolean): void {
+  setPrimaryExtensionAudioEnabled(enabled: boolean): void {
     const audioEnabled = Boolean(enabled)
     this.defaultState.audioEnabled = audioEnabled
     const active = this.getActiveState()
@@ -1014,6 +719,11 @@ export class ExtensionHostBridge {
         entry.win.webContents.setAudioMuted(!audioEnabled)
       }
     }
+  }
+
+  /** Backward-compatible alias for callers wired to the Tarou preset. */
+  setTarouSoundEnabled(enabled: boolean): void {
+    this.setPrimaryExtensionAudioEnabled(enabled)
   }
 
   setWakeExtensionWorker(fn: (() => Promise<void>) | null, extensionId?: string): void {
@@ -1842,7 +1552,13 @@ export class ExtensionHostBridge {
         gameTab,
         notify,
         notifyGamePageOnly: () => {
-          notify(this.t('tarou.notifyTitle'), this.t('tarou.gamePageOnlyMessage'))
+          const gameOnly =
+            state.compatProfile.gamePageOnlyNotification?.(lang) ??
+            GENERIC_EXTENSION_COMPAT_PROFILE.gamePageOnlyNotification?.(lang) ?? {
+              title: translate(lang, 'extensionNotice.title'),
+              message: translate(lang, 'extensionNotice.gamePageOnly'),
+            }
+          notify(gameOnly.title, gameOnly.message)
         },
         closeExclusivePopups: () => {
           if (state === this.getActiveState()) {
@@ -3151,7 +2867,7 @@ export class ExtensionHostBridge {
     const dockManager = this.resolveDockManager()
     const resolved = dockManager?.resolveInitialBounds({
       windowKey: dockKey,
-      kind: 'tarouPopup',
+      kind: 'extensionPopup',
       defaultSize: { width: reqWidth, height: reqHeight },
     })
 
@@ -3242,7 +2958,7 @@ export class ExtensionHostBridge {
 
     dockManager?.registerWindow({
       windowKey: dockKey,
-      kind: 'tarouPopup',
+      kind: 'extensionPopup',
       win,
       initialSize: { width: initialBounds.width, height: initialBounds.height },
       defaultDockSide: resolved?.dockSide,
@@ -3281,25 +2997,28 @@ export class ExtensionHostBridge {
         activeDockManager?.setWindowDockSide(dockKey, side)
       }
 
+      const popupMenuNs =
+        state.compatProfile.popupMenuNamespace ?? GENERIC_EXTENSION_COMPAT_PROFILE.popupMenuNamespace ?? 'extensionPopupMenu'
+
       const template: MenuItemConstructorOptions[] = [
         {
-          label: this.t('menus.tarouPopupMenu.dock'),
+          label: this.t(`menus.${popupMenuNs}.dock`),
           enabled: Boolean(activeDockManager),
           submenu: [
             {
-              label: this.t('menus.tarouPopupMenu.dockLeft'),
+              label: this.t(`menus.${popupMenuNs}.dockLeft`),
               type: 'radio',
               checked: currentSide === 'left',
               click: () => setDockSide('left'),
             },
             {
-              label: this.t('menus.tarouPopupMenu.dockRight'),
+              label: this.t(`menus.${popupMenuNs}.dockRight`),
               type: 'radio',
               checked: currentSide === 'right',
               click: () => setDockSide('right'),
             },
             {
-              label: this.t('menus.tarouPopupMenu.dockFree'),
+              label: this.t(`menus.${popupMenuNs}.dockFree`),
               type: 'radio',
               checked: currentSide === 'none',
               click: () => setDockSide('none'),
@@ -3307,9 +3026,9 @@ export class ExtensionHostBridge {
           ],
         },
         { type: 'separator' },
-        { label: this.t('menus.tarouPopupMenu.reload'), click: () => win.webContents.reload() },
+        { label: this.t(`menus.${popupMenuNs}.reload`), click: () => win.webContents.reload() },
         {
-          label: this.t('menus.tarouPopupMenu.openDevTools'),
+          label: this.t(`menus.${popupMenuNs}.openDevTools`),
           click: () => win.webContents.openDevTools({ mode: 'detach' }),
         },
         { type: 'separator' },
@@ -3317,20 +3036,20 @@ export class ExtensionHostBridge {
 
       if (params.isEditable) {
         template.push(
-          { role: 'cut', label: this.t('menus.tarouPopupMenu.cut'), enabled: params.editFlags.canCut },
-          { role: 'copy', label: this.t('menus.tarouPopupMenu.copy'), enabled: params.editFlags.canCopy },
-          { role: 'paste', label: this.t('menus.tarouPopupMenu.paste'), enabled: params.editFlags.canPaste },
+          { role: 'cut', label: this.t(`menus.${popupMenuNs}.cut`), enabled: params.editFlags.canCut },
+          { role: 'copy', label: this.t(`menus.${popupMenuNs}.copy`), enabled: params.editFlags.canCopy },
+          { role: 'paste', label: this.t(`menus.${popupMenuNs}.paste`), enabled: params.editFlags.canPaste },
         )
       } else if (params.selectionText) {
         template.push({
           role: 'copy',
-          label: this.t('menus.tarouPopupMenu.copy'),
+          label: this.t(`menus.${popupMenuNs}.copy`),
           enabled: params.editFlags.canCopy,
         })
       }
       template.push({
         role: 'selectAll',
-        label: this.t('menus.tarouPopupMenu.selectAll'),
+        label: this.t(`menus.${popupMenuNs}.selectAll`),
         enabled: params.editFlags.canSelectAll,
       })
 

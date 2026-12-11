@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import { encodeWsTextFrame, ExtensionHostBridge } from '@main/extensionHostBridge'
 import {
+  createTarouCompatProfile,
   GENERIC_EXTENSION_COMPAT_PROFILE,
   resolveExtensionCompatProfile,
 } from '@main/extensionCompatProfile'
@@ -398,6 +399,7 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     const openSidePanel = vi.fn()
     const onNotification = vi.fn()
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () => ({}) as never,
       getGameWebContents: () => null,
@@ -688,6 +690,7 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
   it('forwards clamped notification audio volume and skips playback when volume is 0', async () => {
     const playSpy = vi.fn()
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () => ({}) as never,
       getGameWebContents: () => null,

@@ -674,7 +674,10 @@ export class ProfileRuntime {
         const status = this.tarouHost.getStatus()
         if (!status.loaded) return
         const gameTabId = this.windowManager.getGameTabInfo().id
-        this.extensionBridge.openExtensionPopup(`src/views/popup/main.html?WindowPanel${gameTabId}`)
+        const windowPanelPath =
+          this.extensionBridge.resolveQuickViewPath('WindowPanel', gameTabId) ??
+          `src/views/popup/main.html?WindowPanel${gameTabId}`
+        this.extensionBridge.openExtensionPopup(windowPanelPath)
       },
       openCompanionWindow: () => {
         this.openDefaultCompanionWindow()

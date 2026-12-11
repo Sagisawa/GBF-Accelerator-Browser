@@ -1000,6 +1000,10 @@ export const zh = {
       none: { label: '无操作', description: '仅识别手势但不执行动作' },
     },
   },
+  extensionNotice: {
+    title: '通知',
+    gamePageOnly: '请在游戏页面进行操作',
+  },
   menus: {
     selectCacheDirTitle: '选择 GBF 静态资源缓存目录',
     selectTarouDirTitle: '选择 Tarou 扩展解包目录（包含 manifest.json）',
@@ -1131,6 +1135,18 @@ export const zh = {
       openDevTools: '打开太郎面板 DevTools',
       copy: '复制',
       paste: '粘贴',
+    },
+    extensionPopupMenu: {
+      dock: '窗口吸附',
+      dockLeft: '吸附到主窗口左侧',
+      dockRight: '吸附到主窗口右侧',
+      dockFree: '自由窗口',
+      reload: '重新加载',
+      openDevTools: '打开 DevTools',
+      cut: '剪切',
+      copy: '复制',
+      paste: '粘贴',
+      selectAll: '全选',
     },
     tarouPopupMenu: {
       dock: '窗口吸附',

@@ -1004,6 +1004,10 @@ export const ja: TranslationSchema = {
       none: { label: '動作なし', description: 'ジェスチャーのみ認識し動作は実行しない' },
     },
   },
+  extensionNotice: {
+    title: '通知',
+    gamePageOnly: 'ゲームページ上で操作してください',
+  },
   menus: {
     selectCacheDirTitle: 'GBF 静的アセットのキャッシュフォルダを選択',
     selectTarouDirTitle: '展開済み Tarou 拡張フォルダを選択（manifest.json を含む）',
@@ -1135,6 +1139,18 @@ export const ja: TranslationSchema = {
       openDevTools: 'Tarou パネルの DevTools を開く',
       copy: 'コピー',
       paste: '貼り付け',
+    },
+    extensionPopupMenu: {
+      dock: 'ウィンドウ吸着',
+      dockLeft: 'メイン窓の左側に吸着',
+      dockRight: 'メイン窓の右側に吸着',
+      dockFree: '自由ウィンドウ',
+      reload: '再読み込み',
+      openDevTools: 'DevTools を開く',
+      cut: '切り取り',
+      copy: 'コピー',
+      paste: '貼り付け',
+      selectAll: 'すべて選択',
     },
     tarouPopupMenu: {
       dock: 'ウィンドウ吸着',

@@ -1004,6 +1004,10 @@ export const en: TranslationSchema = {
       none: { label: 'No Action', description: 'Recognize gesture without running an action' },
     },
   },
+  extensionNotice: {
+    title: 'Notice',
+    gamePageOnly: 'Please perform this action on the game page',
+  },
   menus: {
     selectCacheDirTitle: 'Select GBF Static Asset Cache Folder',
     selectTarouDirTitle: 'Select Unpacked Tarou Extension Folder (with manifest.json)',
@@ -1135,6 +1139,18 @@ export const en: TranslationSchema = {
       openDevTools: 'Open Tarou Panel DevTools',
       copy: 'Copy',
       paste: 'Paste',
+    },
+    extensionPopupMenu: {
+      dock: 'Window Dock',
+      dockLeft: 'Dock to Left of Main Window',
+      dockRight: 'Dock to Right of Main Window',
+      dockFree: 'Free Window',
+      reload: 'Reload',
+      openDevTools: 'Open DevTools',
+      cut: 'Cut',
+      copy: 'Copy',
+      paste: 'Paste',
+      selectAll: 'Select All',
     },
     tarouPopupMenu: {
       dock: 'Window Dock',

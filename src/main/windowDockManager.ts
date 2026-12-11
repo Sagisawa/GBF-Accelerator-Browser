@@ -95,6 +95,7 @@ function isValidDockSide(raw: unknown): raw is WindowDockSide {
 function isValidDockKind(raw: unknown): raw is DockWindowKind {
   return (
     raw === 'toolPanel' ||
+    raw === 'extensionPopup' ||
     raw === 'tarouPopup' ||
     raw === 'companion' ||
     raw === 'profileWindow'
@@ -454,7 +455,7 @@ export class WindowDockManager {
 
   private getDefaultModeForKind(kind: DockWindowKind): WindowDockSide {
     if (kind === 'toolPanel') return this.state.toolPanelMode
-    if (kind === 'tarouPopup') return this.state.tarouPopupMode
+    if (kind === 'tarouPopup' || kind === 'extensionPopup') return this.state.tarouPopupMode
     if (kind === 'companion') return this.state.companionMode
     return this.state.profileWindowMode
   }
@@ -1185,7 +1186,7 @@ export class WindowDockManager {
   setTarouPopupMode(dockSide: WindowDockSide): DockState {
     this.state.tarouPopupMode = dockSide
     for (const entry of this.managedWindows.values()) {
-      if (entry.kind === 'tarouPopup') {
+      if (entry.kind === 'tarouPopup' || entry.kind === 'extensionPopup') {
         entry.dockSide = dockSide
         entry.lastSyncedBounds = null
         entry.lastObservedBoundsAfterSync = null

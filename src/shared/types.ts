@@ -716,7 +716,12 @@ export interface UpdateDialogApi {
 
 export type WindowDockSide = 'none' | 'left' | 'right'
 
-export type DockWindowKind = 'toolPanel' | 'tarouPopup' | 'companion' | 'profileWindow'
+export type DockWindowKind =
+  | 'toolPanel'
+  | 'extensionPopup'
+  | 'tarouPopup'
+  | 'companion'
+  | 'profileWindow'
 
 export interface WindowDockPlacement {
   windowKey: string

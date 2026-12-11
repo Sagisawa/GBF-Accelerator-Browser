@@ -67,6 +67,7 @@ import {
   resolveExtensionWindowIconPath,
 } from '@main/appIcon'
 import { resolveExtensionCompatProfile } from '@main/extensionCompatProfile'
+import { createTarouCompatProfile } from '@main/extensionCompatProfile'
 import { ExtensionHostBridge } from '@main/extensionHostBridge'
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -298,6 +299,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     let lang: 'zh' | 'en' | 'ja' = 'en'
     const onNotification = vi.fn()
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () => ({}) as never,
       getGameWebContents: () => null,
@@ -361,6 +363,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     const navigateGame = vi.fn()
     const openCompanionWindow = vi.fn()
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () => ({}) as never,
       getGameWebContents: () => null,
@@ -546,6 +549,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     }) as never)
 
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () =>
         ({
@@ -1082,6 +1086,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
     const showDesktopNotification = vi.fn()
 
     const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile(),
       getMainWindow: () => null,
       getGameSession: () => ({}) as never,
       getGameWebContents: () => null,
