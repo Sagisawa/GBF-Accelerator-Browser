@@ -2,6 +2,7 @@ import type { BrowserWindow } from 'electron'
 import type {
   AddressBarSearchEngine,
   AppLanguage,
+  CompanionTitlebarActionPayload,
   CompanionTitlebarState,
   GameEntryId,
 } from '@shared/types'
@@ -46,5 +47,68 @@ export function buildCompanionTitlebarState(
     addressBarVisible: input.addressBarVisible,
     addressBarSearchEngine: input.addressBarSearchEngine,
     isCurrentUrlQuickSite: input.isCurrentUrlQuickSite,
+  }
+}
+
+export interface CompanionTitlebarActionHooks {
+  back(): void
+  reload(): void
+  toggleMute(): void
+  toggleAlwaysOnTop(): void
+  popupMenu(anchorX?: number): void
+  popupQuickSites(anchorX?: number): void
+  toggleQuickSite(): void
+  navigate(url: string): void
+  focusGame(): void
+  minimize(): void
+  toggleMaximize(): void
+  close(): void
+}
+
+/** Dispatches a titlebar IPC action to the narrow hook it maps to. */
+export function dispatchCompanionTitlebarAction(
+  payload: CompanionTitlebarActionPayload,
+  hooks: CompanionTitlebarActionHooks,
+): void {
+  if (!payload || typeof payload.action !== 'string') return
+  switch (payload.action) {
+    case 'back':
+      hooks.back()
+      return
+    case 'reload':
+      hooks.reload()
+      return
+    case 'toggleMute':
+      hooks.toggleMute()
+      return
+    case 'toggleAlwaysOnTop':
+      hooks.toggleAlwaysOnTop()
+      return
+    case 'popupMenu':
+      hooks.popupMenu(payload.anchorX)
+      return
+    case 'popupQuickSites':
+      hooks.popupQuickSites(payload.anchorX)
+      return
+    case 'toggleQuickSite':
+      hooks.toggleQuickSite()
+      return
+    case 'navigate':
+      if (typeof payload.url === 'string') hooks.navigate(payload.url)
+      return
+    case 'focusGame':
+      hooks.focusGame()
+      return
+    case 'minimize':
+      hooks.minimize()
+      return
+    case 'toggleMaximize':
+      hooks.toggleMaximize()
+      return
+    case 'close':
+      hooks.close()
+      return
+    default:
+      return
   }
 }

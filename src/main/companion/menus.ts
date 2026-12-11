@@ -1,5 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import type { AppLanguage, QuickSiteItem } from '@shared/types'
 import { DEFAULT_GAME_ZOOM_FACTOR } from '@shared/types'
+import { buildQuickSitesMenuItems } from '../quickSitesMenu'
 import { ZOOM_PRESETS, type CompanionWindowEntry } from './types'
 
 /** Host services the companion menu templates need; keeps templates free of the window manager. */
@@ -84,4 +86,244 @@ export function buildPageBarsMenuItems(
       click: () => ctx.toggleGbfSubmenu(),
     },
   ]
+}
+
+/** Everything the companion menu templates read, so the builders never touch window state. */
+export interface CompanionMenuModel extends CompanionMenuContext {
+  language: AppLanguage
+  currentUrl: string
+  getCurrentUrl(): string
+  quickSites: QuickSiteItem[]
+  canSaveQuickSite: boolean
+  isCurrentUrlQuickSite: boolean
+  isMobileEntry: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  alwaysOnTop: boolean
+  shortcutAlwaysOnTop: string
+  shortcutFocusAddressBar: string
+  onNavigateMain?: (url: string) => void
+  canOpenExternalLink(url: string): boolean
+  onFocusAddressBar(): void
+  onCopy(text: string): void
+  onInspect(x: number, y: number): void
+  onClose(): void
+  onBack(): void
+  onForward(): void
+  onReload(): void
+  onToggleAlwaysOnTop(): void
+  onToggleQuickSite(): void
+  onOpenQuickSite(url: string): void
+  onApplyQuickSitePresets?(): void
+  onOpenQuickSitesSettings?(): void
+}
+
+export interface ContextMenuParams {
+  linkURL?: string
+  selectionText?: string
+  editFlags: { canCopy: boolean }
+  x: number
+  y: number
+}
+
+export function buildWindowMenuTemplate(
+  model: CompanionMenuModel,
+): MenuItemConstructorOptions[] {
+  const { entry, t } = model
+  return [
+    {
+      label: t('menus.companionWindow.nav'),
+      submenu: [
+        { label: t('menus.companionWindow.back'), click: () => model.onBack() },
+        { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+        {
+          label: entry.isMuted
+            ? t('menus.companionWindow.unmute')
+            : t('menus.companionWindow.mute'),
+          click: () => model.toggleMute(),
+        },
+        { type: 'separator' },
+        { label: t('menus.companionWindow.closeCompanion'), click: () => model.onClose() },
+      ],
+    },
+    {
+      label: t('menus.companionWindow.zoomLabel', {
+        percent: Math.round(entry.zoomFactor * 100),
+      }),
+      submenu: [
+        { label: t('menus.companionWindow.zoomInShort'), click: () => model.setZoomFactor(entry.zoomFactor + 0.1) },
+        { label: t('menus.companionWindow.zoomOutShort'), click: () => model.setZoomFactor(entry.zoomFactor - 0.1) },
+        { label: t('menus.companionWindow.resetZoomShort'), click: () => model.setZoomFactor(DEFAULT_GAME_ZOOM_FACTOR) },
+      ],
+    },
+    {
+      label: t('menus.companionWindow.dockShort'),
+      submenu: [
+        {
+          label: t('menus.companionWindow.dockLeftShort'),
+          type: 'radio',
+          checked: entry.dockSide === 'left',
+          click: () => model.setDockSide('left'),
+        },
+        {
+          label: t('menus.companionWindow.dockRightShort'),
+          type: 'radio',
+          checked: entry.dockSide === 'right',
+          click: () => model.setDockSide('right'),
+        },
+        {
+          label: t('menus.companionWindow.dockFree'),
+          type: 'radio',
+          checked: entry.dockSide === 'none',
+          click: () => model.setDockSide('none'),
+        },
+      ],
+    },
+    ...(!model.isMobileEntry
+      ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      : []),
+  ]
+}
+
+export function buildQuickSitesItems(model: CompanionMenuModel): MenuItemConstructorOptions[] {
+  return buildQuickSitesMenuItems({
+    sites: model.quickSites,
+    language: model.language,
+    currentPageToggle: model.canSaveQuickSite
+      ? {
+          canSave: true,
+          isSaved: model.isCurrentUrlQuickSite,
+          onToggle: () => model.onToggleQuickSite(),
+        }
+      : undefined,
+    onOpenSite: (url) => model.onOpenQuickSite(url),
+    onApplyPresets: model.onApplyQuickSitePresets,
+    onManageQuickSites: model.onOpenQuickSitesSettings,
+  })
+}
+
+export function buildToolbarMenuTemplate(
+  model: CompanionMenuModel,
+): MenuItemConstructorOptions[] {
+  const { entry, t } = model
+  return [
+    { label: t('menus.companionWindow.back'), enabled: model.canGoBack, click: () => model.onBack() },
+    { label: t('menus.companionWindow.forward'), enabled: model.canGoForward, click: () => model.onForward() },
+    { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+    {
+      label: entry.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute'),
+      type: 'checkbox',
+      checked: entry.isMuted,
+      click: () => model.toggleMute(),
+    },
+    {
+      label: t('menus.toolbar.alwaysOnTop', { shortcut: model.shortcutAlwaysOnTop }),
+      type: 'checkbox',
+      checked: model.alwaysOnTop,
+      click: () => model.onToggleAlwaysOnTop(),
+    },
+    { type: 'separator' },
+    {
+      label: t('menus.companionWindow.zoomLabel', { percent: Math.round(entry.zoomFactor * 100) }),
+      submenu: buildZoomMenuItems(model),
+    },
+    { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
+    ...(!model.isMobileEntry
+      ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      : []),
+    { type: 'separator' },
+    ...(model.onNavigateMain
+      ? [
+          {
+            label: t('menus.companionWindow.openCurrentInMain'),
+            click: () => {
+              const url = model.getCurrentUrl()
+              if (url) model.onNavigateMain?.(url)
+            },
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
+    {
+      label: t('menus.toolbar.goToUrl', { shortcut: model.shortcutFocusAddressBar }),
+      click: () => model.onFocusAddressBar(),
+    },
+    { label: t('menus.quickSites.menuLabel'), submenu: buildQuickSitesItems(model) },
+    {
+      label: t('menus.companionWindow.copyCurrentUrl'),
+      click: () => model.onCopy(model.getCurrentUrl()),
+    },
+  ]
+}
+
+export function buildWebContentsContextMenuTemplate(
+  model: CompanionMenuModel,
+  params: ContextMenuParams,
+): MenuItemConstructorOptions[] {
+  const { entry, t } = model
+  const template: MenuItemConstructorOptions[] = []
+
+  if (params.linkURL) {
+    const linkUrl = params.linkURL
+    template.push(
+      {
+        label: t('menus.companionWindow.openLinkInMain'),
+        enabled: Boolean(model.onNavigateMain) && model.canOpenExternalLink(linkUrl),
+        click: () => model.onNavigateMain?.(linkUrl),
+      },
+      { label: t('menus.companionWindow.copyLinkUrl'), click: () => model.onCopy(linkUrl) },
+      { type: 'separator' },
+    )
+  }
+
+  template.push(
+    { label: t('menus.companionWindow.back'), enabled: model.canGoBack, click: () => model.onBack() },
+    { label: t('menus.companionWindow.forward'), enabled: model.canGoForward, click: () => model.onForward() },
+    { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+    {
+      label: entry.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute'),
+      type: 'checkbox',
+      checked: entry.isMuted,
+      click: () => model.toggleMute(),
+    },
+    { type: 'separator' },
+    {
+      label: t('menus.companionWindow.zoomLabel', { percent: Math.round(entry.zoomFactor * 100) }),
+      submenu: buildZoomMenuItems(model),
+    },
+    { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
+    ...(!model.isMobileEntry
+      ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      : []),
+    { type: 'separator' },
+  )
+
+  if (model.onNavigateMain) {
+    template.push({
+      label: t('menus.companionWindow.openCurrentInMain'),
+      click: () => {
+        const url = model.getCurrentUrl()
+        if (url) model.onNavigateMain?.(url)
+      },
+    })
+  }
+
+  if (params.selectionText) {
+    template.push({
+      role: 'copy',
+      label: t('menus.companionWindow.copy'),
+      enabled: params.editFlags.canCopy,
+    })
+  }
+
+  template.push(
+    {
+      label: t('menus.companionWindow.copyCurrentUrl'),
+      click: () => model.onCopy(model.getCurrentUrl()),
+    },
+    {
+      label: t('menus.companionWindow.inspect'),
+      click: () => model.onInspect(params.x, params.y),
+    },
+  )
+  return template
 }

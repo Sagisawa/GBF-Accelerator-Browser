@@ -74,7 +74,6 @@ import {
   registerModifierGestureTarget,
   setModifierGestureInputFocused,
 } from './macModifierGesture'
-import { buildQuickSitesMenuItems } from './quickSitesMenu'
 import {
   registerTrackpadSwipeTarget,
   resolveActiveSwipeMode,
@@ -109,12 +108,17 @@ import {
   resolveCompanionEntryReloadAction,
 } from './companion/geometry'
 import {
-  buildDockMenuItems as buildDockItems,
-  buildPageBarsMenuItems as buildPageBarsItems,
-  buildZoomMenuItems as buildZoomItems,
-  type CompanionMenuContext,
+  buildQuickSitesItems,
+  buildToolbarMenuTemplate,
+  buildWebContentsContextMenuTemplate,
+  buildWindowMenuTemplate,
+  type CompanionMenuModel,
 } from './companion/menus'
-import { buildCompanionTitlebarState } from './companion/titlebar'
+import {
+  buildCompanionTitlebarState,
+  dispatchCompanionTitlebarAction,
+  type CompanionTitlebarActionHooks,
+} from './companion/titlebar'
 import {
   COMPANION_TITLE_BAR_HEIGHT,
   DEFAULT_COMPANION_HEIGHT,
@@ -1200,94 +1204,7 @@ export class CompanionWindowManager {
     wc.on('context-menu', (_e, params) => {
       const showMenu = () => {
         if (entry.win.isDestroyed() || wc.isDestroyed()) return
-        const template: MenuItemConstructorOptions[] = []
-
-        if (params.linkURL) {
-          const linkUrl = params.linkURL
-          template.push(
-            {
-              label: this.t('menus.companionWindow.openLinkInMain'),
-              enabled: isAllowedPopupUrl(linkUrl) && Boolean(this.onNavigateMainWindow),
-              click: () => this.onNavigateMainWindow?.(linkUrl),
-            },
-            {
-              label: this.t('menus.companionWindow.copyLinkUrl'),
-              click: () => clipboard.writeText(linkUrl),
-            },
-            { type: 'separator' },
-          )
-        }
-
-        template.push(
-          {
-            label: this.t('menus.companionWindow.back'),
-            enabled: canNavigateHistoryBack(wc),
-            click: () => this.goBackEntry(entry),
-          },
-          {
-            label: this.t('menus.companionWindow.forward'),
-            enabled: canNavigateHistoryForward(wc),
-            click: () => this.goForwardEntry(entry),
-          },
-          { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
-          {
-            label: entry.isMuted
-              ? this.t('menus.companionWindow.unmute')
-              : this.t('menus.companionWindow.mute'),
-            type: 'checkbox',
-            checked: entry.isMuted,
-            click: () => this.toggleEntryMute(entry),
-          },
-          { type: 'separator' },
-          {
-            label: this.t('menus.companionWindow.zoomLabel', {
-              percent: Math.round(entry.zoomFactor * 100),
-            }),
-            submenu: this.buildZoomMenuItems(entry),
-          },
-          {
-            label: this.t('menus.companionWindow.dock'),
-            submenu: this.buildDockMenuItems(entry),
-          },
-          ...(!isMobileGameEntry(this.getDefaultGameEntry())
-            ? [
-                {
-                  label: this.t('menus.companionWindow.pageBars'),
-                  submenu: this.buildPageBarsMenuItems(entry),
-                },
-              ]
-            : []),
-          { type: 'separator' },
-        )
-
-        if (this.onNavigateMainWindow) {
-          template.push({
-            label: this.t('menus.companionWindow.openCurrentInMain'),
-            click: () => {
-              const url = this.getEntryCurrentUrl(entry)
-              if (url) this.onNavigateMainWindow?.(url)
-            },
-          })
-        }
-
-        if (params.selectionText) {
-          template.push({
-            role: 'copy',
-            label: this.t('menus.companionWindow.copy'),
-            enabled: params.editFlags.canCopy,
-          })
-        }
-        template.push(
-          {
-            label: this.t('menus.companionWindow.copyCurrentUrl'),
-            click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
-          },
-          {
-            label: this.t('menus.companionWindow.inspect'),
-            click: () => wc.inspectElement(params.x, params.y),
-          },
-        )
-
+        const template = buildWebContentsContextMenuTemplate(this.menuModel(entry), params)
         Menu.buildFromTemplate(template).popup({ window: entry.win })
       }
 
@@ -1297,95 +1214,57 @@ export class CompanionWindowManager {
     })
   }
 
-  private applyWindowMenu(entry: CompanionWindowEntry): void {
-    if (entry.win.isDestroyed() || process.platform === 'darwin') return
-    const template: MenuItemConstructorOptions[] = [
-      {
-        label: this.t('menus.companionWindow.nav'),
-        submenu: [
-          {
-            label: this.t('menus.companionWindow.back'),
-            click: () => this.goBackEntry(entry),
-          },
-          {
-            label: this.t('menus.companionWindow.reload'),
-            click: () => this.reloadEntry(entry),
-          },
-          {
-            label: entry.isMuted
-              ? this.t('menus.companionWindow.unmute')
-              : this.t('menus.companionWindow.mute'),
-            click: () => this.toggleEntryMute(entry),
-          },
-          { type: 'separator' },
-          {
-            label: this.t('menus.companionWindow.closeCompanion'),
-            click: () => {
-              if (!entry.win.isDestroyed()) entry.win.close()
-            },
-          },
-        ],
-      },
-      {
-        label: this.t('menus.companionWindow.zoomLabel', {
-          percent: Math.round(entry.zoomFactor * 100),
-        }),
-        submenu: [
-          {
-            label: this.t('menus.companionWindow.zoomInShort'),
-            click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
-          },
-          {
-            label: this.t('menus.companionWindow.zoomOutShort'),
-            click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
-          },
-          {
-            label: this.t('menus.companionWindow.resetZoomShort'),
-            click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
-          },
-        ],
-      },
-      {
-        label: this.t('menus.companionWindow.dockShort'),
-        submenu: [
-          {
-            label: this.t('menus.companionWindow.dockLeftShort'),
-            type: 'radio',
-            checked: entry.dockSide === 'left',
-            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
-          },
-          {
-            label: this.t('menus.companionWindow.dockRightShort'),
-            type: 'radio',
-            checked: entry.dockSide === 'right',
-            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
-          },
-          {
-            label: this.t('menus.companionWindow.dockFree'),
-            type: 'radio',
-            checked: entry.dockSide === 'none',
-            click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
-          },
-        ],
-      },
-      ...(!isMobileGameEntry(this.getDefaultGameEntry())
-        ? [
-            {
-              label: this.t('menus.companionWindow.pageBars'),
-              submenu: this.buildPageBarsMenuItems(entry),
-            },
-          ]
-        : []),
-    ]
-    const menu = Menu.buildFromTemplate(template)
-    entry.win.setMenu(menu)
-    entry.win.setMenuBarVisibility(false)
-  }
-
-  private menuContext(entry: CompanionWindowEntry): CompanionMenuContext {
+  private menuModel(entry: CompanionWindowEntry): CompanionMenuModel {
+    const wc = entry.gameView.webContents
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    const quickSites = this.getAddressBarQuickSites?.() ?? []
     return {
       entry,
       t: (key, params) => this.t(key, params),
+      language: this.getLanguage(),
+      currentUrl,
+      getCurrentUrl: () => this.getEntryCurrentUrl(entry),
+      quickSites,
+      canSaveQuickSite:
+        isExternalBrowsingUrl(currentUrl) && Boolean(this.toggleAddressBarQuickSite),
+      isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, currentUrl)),
+      isMobileEntry: isMobileGameEntry(this.getDefaultGameEntry()),
+      canGoBack: !wc.isDestroyed() && canNavigateHistoryBack(wc),
+      canGoForward: !wc.isDestroyed() && canNavigateHistoryForward(wc),
+      alwaysOnTop: !entry.win.isDestroyed() && entry.win.isAlwaysOnTop(),
+      shortcutAlwaysOnTop: getAlwaysOnTopShortcutLabel(process.platform),
+      shortcutFocusAddressBar: getAddressBarShortcutLabel(process.platform),
+      onNavigateMain: this.onNavigateMainWindow,
+      canOpenExternalLink: (url) => isAllowedPopupUrl(url),
+      onFocusAddressBar: () => this.focusEntryAddressBar(entry),
+      onCopy: (text) => clipboard.writeText(text),
+      onInspect: (x, y) => {
+        const target = entry.gameView.webContents
+        if (!target.isDestroyed()) target.inspectElement(x, y)
+      },
+      onClose: () => {
+        if (!entry.win.isDestroyed()) entry.win.close()
+      },
+      onBack: () => this.goBackEntry(entry),
+      onForward: () => this.goForwardEntry(entry),
+      onReload: () => this.reloadEntry(entry),
+      onToggleAlwaysOnTop: () => this.toggleEntryAlwaysOnTop(entry),
+      onToggleQuickSite: () => this.toggleEntryQuickSite(entry),
+      onOpenQuickSite: (url) => {
+        this.navigateEntry(entry, url)
+        this.focusEntryGameView(entry)
+      },
+      onApplyQuickSitePresets: this.applyAddressBarQuickSitePresets
+        ? () => {
+            this.applyAddressBarQuickSitePresets?.()
+            this.syncAddressBarSettings()
+          }
+        : undefined,
+      onOpenQuickSitesSettings: this.onOpenQuickSitesSettings
+        ? () => {
+            this.onOpenQuickSitesSettings?.()
+          }
+        : undefined,
       setZoomFactor: (rawZoom) => this.setEntryZoomFactor(entry, rawZoom),
       setDockSide: (side) => this.dockManager.setWindowDockSide(entry.windowKey, side),
       toggleMobageBar: () => this.toggleEntryMobageBar(entry),
@@ -1394,16 +1273,11 @@ export class CompanionWindowManager {
     }
   }
 
-  private buildZoomMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return buildZoomItems(this.menuContext(entry))
-  }
-
-  private buildDockMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return buildDockItems(this.menuContext(entry))
-  }
-
-  private buildPageBarsMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return buildPageBarsItems(this.menuContext(entry))
+  private applyWindowMenu(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed() || process.platform === 'darwin') return
+    const menu = Menu.buildFromTemplate(buildWindowMenuTemplate(this.menuModel(entry)))
+    entry.win.setMenu(menu)
+    entry.win.setMenuBarVisibility(false)
   }
 
   private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
@@ -1475,38 +1349,26 @@ export class CompanionWindowManager {
 
   handleTitlebarAction(sender: WebContents, payload: CompanionTitlebarActionPayload): void {
     const entry = this.resolveEntryByWindowWebContents(sender)
-    if (!entry || !payload || typeof payload.action !== 'string') return
-    if (payload.action === 'back') {
-      this.goBackEntry(entry)
-    } else if (payload.action === 'reload') {
-      this.reloadEntry(entry)
-    } else if (payload.action === 'toggleMute') {
-      this.toggleEntryMute(entry)
-    } else if (payload.action === 'toggleAlwaysOnTop') {
-      this.toggleEntryAlwaysOnTop(entry)
-    } else if (payload.action === 'popupMenu') {
-      this.popupEntryToolbarMenu(entry, payload.anchorX)
-    } else if (payload.action === 'popupQuickSites') {
-      this.popupEntryQuickSitesMenu(entry, payload.anchorX)
-    } else if (payload.action === 'toggleQuickSite') {
-      this.toggleEntryQuickSite(entry)
-    } else if (payload.action === 'navigate') {
-      if (typeof payload.url === 'string') {
-        this.navigateEntry(entry, payload.url)
-      }
-    } else if (payload.action === 'focusGame') {
-      this.focusEntryGameView(entry)
-    } else if (payload.action === 'minimize') {
-      if (!entry.win.isDestroyed()) {
-        entry.win.minimize()
-      }
-    } else if (payload.action === 'toggleMaximize') {
-      this.toggleMaximizeEntry(entry)
-    } else if (payload.action === 'close') {
-      if (!entry.win.isDestroyed()) {
-        entry.win.close()
-      }
+    if (!entry) return
+    const hooks: CompanionTitlebarActionHooks = {
+      back: () => this.goBackEntry(entry),
+      reload: () => this.reloadEntry(entry),
+      toggleMute: () => this.toggleEntryMute(entry),
+      toggleAlwaysOnTop: () => this.toggleEntryAlwaysOnTop(entry),
+      popupMenu: (anchorX) => this.popupEntryToolbarMenu(entry, anchorX),
+      popupQuickSites: (anchorX) => this.popupEntryQuickSitesMenu(entry, anchorX),
+      toggleQuickSite: () => this.toggleEntryQuickSite(entry),
+      navigate: (url) => this.navigateEntry(entry, url),
+      focusGame: () => this.focusEntryGameView(entry),
+      minimize: () => {
+        if (!entry.win.isDestroyed()) entry.win.minimize()
+      },
+      toggleMaximize: () => this.toggleMaximizeEntry(entry),
+      close: () => {
+        if (!entry.win.isDestroyed()) entry.win.close()
+      },
     }
+    dispatchCompanionTitlebarAction(payload, hooks)
   }
 
   private toggleEntryAlwaysOnTop(entry: CompanionWindowEntry): void {
@@ -1528,81 +1390,7 @@ export class CompanionWindowManager {
 
   private popupEntryToolbarMenu(entry: CompanionWindowEntry, anchorX?: number): void {
     if (entry.win.isDestroyed()) return
-    const wc = entry.gameView.webContents
-    const template: MenuItemConstructorOptions[] = [
-      {
-        label: this.t('menus.companionWindow.back'),
-        enabled: !wc.isDestroyed() && canNavigateHistoryBack(wc),
-        click: () => this.goBackEntry(entry),
-      },
-      {
-        label: this.t('menus.companionWindow.forward'),
-        enabled: !wc.isDestroyed() && canNavigateHistoryForward(wc),
-        click: () => this.goForwardEntry(entry),
-      },
-      { label: this.t('menus.companionWindow.reload'), click: () => this.reloadEntry(entry) },
-      {
-        label: entry.isMuted
-          ? this.t('menus.companionWindow.unmute')
-          : this.t('menus.companionWindow.mute'),
-        type: 'checkbox',
-        checked: entry.isMuted,
-        click: () => this.toggleEntryMute(entry),
-      },
-      {
-        label: this.t('menus.toolbar.alwaysOnTop', {
-          shortcut: getAlwaysOnTopShortcutLabel(process.platform),
-        }),
-        type: 'checkbox',
-        checked: entry.win.isAlwaysOnTop(),
-        click: () => this.toggleEntryAlwaysOnTop(entry),
-      },
-      { type: 'separator' },
-      {
-        label: this.t('menus.companionWindow.zoomLabel', {
-          percent: Math.round(entry.zoomFactor * 100),
-        }),
-        submenu: this.buildZoomMenuItems(entry),
-      },
-      {
-        label: this.t('menus.companionWindow.dock'),
-        submenu: this.buildDockMenuItems(entry),
-      },
-      ...(!isMobileGameEntry(this.getDefaultGameEntry())
-        ? [
-            {
-              label: this.t('menus.companionWindow.pageBars'),
-              submenu: this.buildPageBarsMenuItems(entry),
-            },
-          ]
-        : []),
-      { type: 'separator' },
-      ...(this.onNavigateMainWindow
-        ? [
-            {
-              label: this.t('menus.companionWindow.openCurrentInMain'),
-              click: () => {
-                const url = this.getEntryCurrentUrl(entry)
-                if (url) this.onNavigateMainWindow?.(url)
-              },
-            } satisfies MenuItemConstructorOptions,
-          ]
-        : []),
-      {
-        label: this.t('menus.toolbar.goToUrl', {
-          shortcut: getAddressBarShortcutLabel(process.platform),
-        }),
-        click: () => this.focusEntryAddressBar(entry),
-      },
-      {
-        label: this.t('menus.quickSites.menuLabel'),
-        submenu: this.buildEntryQuickSitesMenuItems(entry),
-      },
-      {
-        label: this.t('menus.companionWindow.copyCurrentUrl'),
-        click: () => clipboard.writeText(this.getEntryCurrentUrl(entry)),
-      },
-    ]
+    const template = buildToolbarMenuTemplate(this.menuModel(entry))
 
     const [contentWidth] = entry.win.getContentSize()
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
@@ -1625,35 +1413,7 @@ export class CompanionWindowManager {
   private buildEntryQuickSitesMenuItems(
     entry: CompanionWindowEntry,
   ): MenuItemConstructorOptions[] {
-    const sites = this.getAddressBarQuickSites?.() ?? []
-    const currentUrl = this.getEntryCurrentUrl(entry)
-    const canSave = isExternalBrowsingUrl(currentUrl) && Boolean(this.toggleAddressBarQuickSite)
-    return buildQuickSitesMenuItems({
-      sites,
-      language: this.getLanguage(),
-      currentPageToggle: canSave
-        ? {
-            canSave: true,
-            isSaved: Boolean(findQuickSiteByUrl(sites, currentUrl)),
-            onToggle: () => this.toggleEntryQuickSite(entry),
-          }
-        : undefined,
-      onOpenSite: (url) => {
-        this.navigateEntry(entry, url)
-        this.focusEntryGameView(entry)
-      },
-      onApplyPresets: this.applyAddressBarQuickSitePresets
-        ? () => {
-            this.applyAddressBarQuickSitePresets?.()
-            this.syncAddressBarSettings()
-          }
-        : undefined,
-      onManageQuickSites: this.onOpenQuickSitesSettings
-        ? () => {
-            this.onOpenQuickSitesSettings?.()
-          }
-        : undefined,
-    })
+    return buildQuickSitesItems(this.menuModel(entry))
   }
 
   private popupEntryQuickSitesMenu(entry: CompanionWindowEntry, anchorX?: number): void {
