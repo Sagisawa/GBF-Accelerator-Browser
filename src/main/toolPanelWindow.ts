@@ -65,6 +65,8 @@ export interface ToolPanelWindowOptions {
   alwaysOnTop?: boolean
   keepRunningInBackground?: boolean
   primarySidePanelAudioEnabled?: boolean
+  /** @deprecated use primarySidePanelAudioEnabled */
+  tarouSoundEnabled?: boolean
   getGameMuted: () => boolean
   getGameTabInfo: () => { id: number; windowId: number; url: string; title: string }
   navigateGame: (url: string) => void
@@ -131,7 +133,9 @@ export class ToolPanelWindow {
     this.visibleDesired = Boolean(options.initialVisible)
     this.alwaysOnTop = Boolean(options.alwaysOnTop)
     this.keepRunningInBackground = options.keepRunningInBackground ?? true
-    this.primarySidePanelAudioEnabled = Boolean(options.primarySidePanelAudioEnabled)
+    this.primarySidePanelAudioEnabled = Boolean(
+      options.primarySidePanelAudioEnabled ?? options.tarouSoundEnabled,
+    )
   }
 
   private t(key: string, params?: Record<string, string | number>): string {

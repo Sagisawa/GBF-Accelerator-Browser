@@ -30,6 +30,7 @@ import {
 } from './extensionCompatProfile'
 import { isAllowedPopupUrl } from './gbfDomains'
 import { normalizeExtensionRelPath } from './extensionStaging'
+import { pickSafePort } from './extensionBridge/netPorts'
 import type { WindowDockManager } from './windowDockManager'
 import {
   buildWsHandshakeResponse,
@@ -949,20 +950,28 @@ export class ExtensionHostBridge {
       this.handleWsUpgrade(req, socket as Socket)
     })
 
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        server.off('error', reject)
-        resolve()
-      })
+    const port = await pickSafePort({
+      listenOnce: () =>
+        new Promise<number>((resolve, reject) => {
+          const onError = (err: Error): void => reject(err)
+          server.once('error', onError)
+          server.listen(0, '127.0.0.1', () => {
+            server.off('error', onError)
+            const addr = server.address()
+            if (!addr || typeof addr === 'string') {
+              reject(new Error('ExtensionHostBridge failed to bind TCP port'))
+              return
+            }
+            resolve(addr.port)
+          })
+        }),
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve())
+        }),
     })
-
-    const addr = server.address()
-    if (!addr || typeof addr === 'string') {
-      throw new Error('ExtensionHostBridge failed to bind TCP port')
-    }
     this.server = server
-    this.port = addr.port
+    this.port = port
 
     this.heartbeatTimer = setInterval(() => {
       this.broadcastEvent({ type: 'ping', ts: Date.now() })

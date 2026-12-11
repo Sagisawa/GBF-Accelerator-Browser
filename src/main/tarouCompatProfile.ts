@@ -25,6 +25,12 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
     defaultPopupPath: 'src/views/popup/main.html',
     sidePanelMenuNamespace: 'tarouPanelMenu',
     popupMenuNamespace: 'tarouPopupMenu',
+    gamePageOnlyNotification(lang: AppLanguage): { title: string; message: string } {
+      return {
+        title: translate(lang, 'tarou.notifyTitle'),
+        message: translate(lang, 'tarou.gamePageOnlyMessage'),
+      }
+    },
     reusePopupOnCreate: true,
     tabsQueryFallbackToGameTab: true,
     // Tarou's executeScript calls are sound triggers only; never let them run inside the game page.
@@ -61,9 +67,10 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
         onGameHost = false
       }
       if (!onGameHost) {
-        if (params.notify) {
-          const lang = params.language ?? 'zh'
-          params.notify(translate(lang, 'tarou.notifyTitle'), translate(lang, 'tarou.gamePageOnlyMessage'))
+        const lang = params.language ?? 'zh'
+        const notice = this.gamePageOnlyNotification?.(lang)
+        if (params.notify && notice) {
+          params.notify(notice.title, notice.message)
         } else {
           params.notifyGamePageOnly()
         }
