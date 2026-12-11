@@ -251,35 +251,35 @@ export interface ShellLogBuffer {
 export function createShellLogBuffer(maxLogs = 150): ShellLogBuffer {
   let nextLogSeq = 0
 
-function normalizeLogEntry(entry: unknown): LogEntry {
-  if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
-    return entry as LogEntry
+  function normalizeLogEntry(entry: unknown): LogEntry {
+    if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
+      return entry as LogEntry
+    }
+    if (typeof entry === 'string') return { raw: entry }
+    try {
+      return { raw: JSON.stringify(entry) ?? String(entry) }
+    } catch {
+      return { raw: String(entry) }
+    }
   }
-  if (typeof entry === 'string') return { raw: entry }
-  try {
-    return { raw: JSON.stringify(entry) ?? String(entry) }
-  } catch {
-    return { raw: String(entry) }
-  }
-}
 
-function stampLogEntries(entries: readonly unknown[]): ShellLogEntry[] {
-  const stamped: ShellLogEntry[] = []
-  for (const entry of entries) {
-    const normalized = normalizeLogEntry(entry)
-    // Frozen payloads are copied instead of throwing on defineProperty.
-    const item = (
-      Object.isExtensible(normalized) ? normalized : { ...normalized }
-    ) as ShellLogEntry
-    Object.defineProperty(item, '_seq', {
-      value: ++nextLogSeq,
-      enumerable: false,
-      configurable: true,
-    })
-    stamped.push(item)
+  function stampLogEntries(entries: readonly unknown[]): ShellLogEntry[] {
+    const stamped: ShellLogEntry[] = []
+    for (const entry of entries) {
+      const normalized = normalizeLogEntry(entry)
+      // Frozen payloads are copied instead of throwing on defineProperty.
+      const item = (
+        Object.isExtensible(normalized) ? normalized : { ...normalized }
+      ) as ShellLogEntry
+      Object.defineProperty(item, '_seq', {
+        value: ++nextLogSeq,
+        enumerable: false,
+        configurable: true,
+      })
+      stamped.push(item)
+    }
+    return stamped
   }
-  return stamped
-}
 
   return { maxLogs, normalizeLogEntry, stampLogEntries }
 }
