@@ -73,10 +73,10 @@ watch(enabled, (next) => {
       </UiInsetPanel>
 
       <div
-        class="flex items-center justify-between gap-3 py-2.5 hairline-b last:border-b-0"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 hairline-b last:border-b-0"
         :class="enabled ? '' : 'opacity-60'"
       >
-        <div class="space-y-0.5 min-w-0 pr-1">
+        <div class="space-y-0.5 flex-1 min-w-[160px] pr-1">
           <div class="text-[13px] font-medium text-label-primary leading-snug">
             {{ t('settings.trackpadSwipe.direction') }}
           </div>
@@ -85,7 +85,7 @@ watch(enabled, (next) => {
           </div>
         </div>
         <UiSegmentedControl
-          class="max-w-full ml-auto shrink-0"
+          class="max-w-full ml-auto"
           size="xs"
           :model-value="store.appSettings.trackpadSwipeBackDirection"
           :options="directionOptions"

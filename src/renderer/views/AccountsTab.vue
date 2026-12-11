@@ -255,8 +255,8 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
           </template>
 
           <template v-else>
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5 min-w-[110px] flex-1">
                 <span
                   class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
                   :style="{ backgroundColor: p.color }"
@@ -277,7 +277,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 <UiBadge v-else-if="p.isHibernated" variant="amber">{{ t('accounts.hibernatedBadge') }}</UiBadge>
               </div>
 
-              <div class="flex items-center gap-1 shrink-0">
+              <div class="flex items-center gap-1 shrink-0 ml-auto">
                 <button
                   type="button"
                   class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-amber hover:bg-amber-500/10 transition-colors cursor-pointer"
@@ -435,7 +435,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
             class="flex-1 min-w-0 px-2.5 py-1 text-[12px]"
             @keydown.enter="handleCreateProfile"
           />
-          <UiButton variant="primary" size="xs" @click="handleCreateProfile">
+          <UiButton variant="primary" size="xs" class="shrink-0 whitespace-nowrap" @click="handleCreateProfile">
             <template #icon><Plus class="w-3.5 h-3.5" /></template>
             {{ t('accounts.createBtn') }}
           </UiButton>

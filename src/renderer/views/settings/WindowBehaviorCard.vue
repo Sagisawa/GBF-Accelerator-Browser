@@ -850,7 +850,7 @@ function applyBossKeyPreset(acc: string): void {
                     :max="MAX_IMMERSIVE_HANDLE_OPACITY"
                     :step="IMMERSIVE_HANDLE_OPACITY_STEP"
                     :value="immersiveHandleOpacity"
-                    class="flex-1 accent-sky-500 cursor-pointer"
+                    class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
                     @input="
                       store.setImmersiveHandleOpacity(
                         clampImmersiveHandleOpacity(Number(($event.target as HTMLInputElement).value)),
@@ -998,7 +998,7 @@ function applyBossKeyPreset(acc: string): void {
         data-settings-section="companion"
         class="hairline-t pt-3 -mx-1.5 px-1.5 flex flex-col gap-2.5 scroll-mt-2"
       >
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-[13px] font-medium text-label-primary shrink-0">{{
             t('settings.window.companionWindows')
           }}</span>
@@ -1048,7 +1048,7 @@ function applyBossKeyPreset(acc: string): void {
           <p v-if="isCompanionCustomUrlInvalid" class="text-[11px] text-sys-red leading-snug">
             {{ t('settings.window.companionStartInvalidUrl') }}
           </p>
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <UiButton
               size="xs"
               variant="desktop"
@@ -1155,10 +1155,10 @@ function applyBossKeyPreset(acc: string): void {
           v-if="showBossKeyDetails"
           class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 animate-fade-soft"
         >
-          <div class="flex items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              class="flex-1 px-2.5 py-1.5 rounded-lg border font-mono tnum text-left transition-all cursor-pointer"
+              class="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border font-mono tnum text-left truncate transition-all cursor-pointer"
               :class="
                 recordingBossKey
                   ? 'bg-sys-blueBg border-sky-500 text-sys-blue'
@@ -1175,16 +1175,18 @@ function applyBossKeyPreset(acc: string): void {
                     : t('settings.bossKey.unset')
               }}
             </button>
-            <UiButton
-              v-for="preset in BOSS_KEY_PRESETS"
-              :key="preset"
-              size="xs"
-              variant="desktop"
-              class="font-mono"
-              @click="applyBossKeyPreset(preset)"
-            >
-              {{ preset }}
-            </UiButton>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <UiButton
+                v-for="preset in BOSS_KEY_PRESETS"
+                :key="preset"
+                size="xs"
+                variant="desktop"
+                class="font-mono"
+                @click="applyBossKeyPreset(preset)"
+              >
+                {{ preset }}
+              </UiButton>
+            </div>
           </div>
 
           <div v-if="bossKeyHint" class="text-[11.5px] text-sys-amber">

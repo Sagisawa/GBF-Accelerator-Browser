@@ -204,14 +204,14 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
 
         <div class="flex items-center justify-between gap-2">
           <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.opacityLabel') }}</span>
-          <div class="flex items-center gap-2 flex-1 max-w-[200px]">
+          <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
             <input
               type="range"
               :min="FLOATING_BALL_MIN_OPACITY"
               :max="FLOATING_BALL_MAX_OPACITY"
               step="0.02"
               :value="ball.opacity"
-              class="flex-1 accent-sky-500 cursor-pointer"
+              class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
               @input="
                 store.updateFloatingBall(ball.id, {
                   opacity: Number(($event.target as HTMLInputElement).value),

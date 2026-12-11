@@ -395,7 +395,7 @@ function formatUserscriptWarning(code: string): string {
           <p class="text-[11px] text-label-tertiary leading-snug">
             {{ t('settings.userscripts.exampleSectionDesc') }}
           </p>
-          <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div class="min-w-0">
               <div class="text-label-primary font-medium truncate">
                 {{ t('settings.userscripts.exampleBlhxfyName') }}
@@ -584,7 +584,7 @@ function formatUserscriptWarning(code: string): string {
     <UiInsetPanel
       v-if="userscriptFeedback"
       :tone="userscriptFeedback.type === 'err' ? 'rose' : userscriptFeedback.type === 'warn' ? 'amber' : 'sky'"
-      class="flex items-center justify-between gap-2 text-[11.5px] animate-fade-soft break-all"
+      class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] animate-fade-soft break-all"
     >
       <span>{{ userscriptFeedback.text }}</span>
       <UiButton

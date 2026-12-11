@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
       {{ activeCacheDir || '-' }}
     </UiInsetPanel>
 
-    <div class="grid grid-cols-3 gap-2">
+    <div class="flex flex-wrap gap-2 [&>*]:flex-1 [&>*]:min-w-[96px]">
       <UiButton variant="desktop" :disabled="!isConnected || migratingStandard" @click="store.pickAndApplyCacheDir()">
         <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
         {{ t('accelerator.selectDir') }}

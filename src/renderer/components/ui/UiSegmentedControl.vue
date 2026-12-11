@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -18,28 +18,111 @@ const emit = defineEmits<{
   'update:modelValue': [value: string, event: MouseEvent]
 }>()
 
+const containerRef = ref<HTMLElement | null>(null)
+const buttonRefs = new Map<string, HTMLButtonElement>()
+const pill = ref<{ x: number; width: number; ready: boolean; animate: boolean }>({
+  x: 0,
+  width: 0,
+  ready: false,
+  animate: false,
+})
+let lastActiveValue: string | undefined
+let resizeObserver: ResizeObserver | null = null
+
 const activeIndex = computed(() => props.options.findIndex((opt) => opt.value === props.modelValue))
+
+function setButtonRef(value: string, el: unknown): void {
+  if (el instanceof HTMLButtonElement) {
+    buttonRefs.set(value, el)
+  } else {
+    buttonRefs.delete(value)
+  }
+}
+
+function updatePill(animate: boolean): void {
+  const container = containerRef.value
+  const btn = activeIndex.value >= 0 ? buttonRefs.get(props.modelValue) : undefined
+  if (!container || !btn || btn.offsetWidth <= 0) {
+    pill.value = { x: 0, width: 0, ready: false, animate: false }
+    lastActiveValue = undefined
+    return
+  }
+  const valueChanged = lastActiveValue !== undefined && lastActiveValue !== props.modelValue
+  const shouldAnimate = animate && pill.value.ready && valueChanged
+  lastActiveValue = props.modelValue
+  pill.value = {
+    x: btn.offsetLeft,
+    width: btn.offsetWidth,
+    ready: true,
+    animate: shouldAnimate,
+  }
+}
+
+watch(
+  containerRef,
+  async (el) => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (!el) {
+      pill.value = { x: 0, width: 0, ready: false, animate: false }
+      lastActiveValue = undefined
+      return
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        updatePill(false)
+      })
+      resizeObserver.observe(el)
+    }
+    await nextTick()
+    updatePill(false)
+  },
+  { flush: 'post' },
+)
+
+watch(
+  [() => props.modelValue, () => props.options, () => props.size],
+  async () => {
+    await nextTick()
+    updatePill(true)
+  },
+  { flush: 'post', deep: true },
+)
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 </script>
 
 <template>
-  <div class="relative inset-panel rounded-full p-0.5 grid grid-flow-col auto-cols-fr items-center select-none max-w-full overflow-hidden">
+  <div
+    ref="containerRef"
+    class="relative inset-panel rounded-full p-0.5 flex items-center select-none max-w-full overflow-hidden"
+  >
     <div
-      v-if="options.length > 0 && activeIndex >= 0"
-      class="liquid-pill absolute top-0.5 bottom-0.5 left-0.5 rounded-full transition-transform duration-[240ms] ease-fluid pointer-events-none z-0"
+      v-if="pill.ready"
+      class="liquid-pill absolute top-0.5 bottom-0.5 left-0 rounded-full pointer-events-none z-0"
+      :class="
+        pill.animate
+          ? 'transition-[transform,width] duration-[240ms] ease-fluid'
+          : ''
+      "
       :style="{
-        width: `calc((100% - 4px) / ${options.length})`,
-        transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+        width: `${pill.width}px`,
+        transform: `translate3d(${pill.x}px, 0, 0)`,
       }"
       aria-hidden="true"
     />
     <button
       v-for="opt in options"
       :key="opt.value"
+      :ref="(el) => setButtonRef(opt.value, el)"
       type="button"
       :disabled="disabled"
       :title="opt.label"
       :data-label="opt.label"
-      class="ui-segmented-btn relative z-10 min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap overflow-hidden text-ellipsis text-center disabled:opacity-50"
+      class="ui-segmented-btn relative z-10 flex-auto min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap overflow-hidden text-ellipsis text-center disabled:opacity-50"
       :class="[
         size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-[12px]',
         props.modelValue === opt.value

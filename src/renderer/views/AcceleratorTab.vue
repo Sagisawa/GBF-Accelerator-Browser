@@ -162,7 +162,7 @@ const totalApisText = computed(() => {
           />
         </div>
 
-        <div class="flex items-center justify-between text-[11px] text-label-secondary font-mono tnum pt-0.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-label-secondary font-mono tnum pt-0.5">
           <span class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             {{ t('accelerator.ramLegend', { count: ramHits.toLocaleString() }) }}

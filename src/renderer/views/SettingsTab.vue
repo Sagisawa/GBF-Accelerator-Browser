@@ -425,11 +425,11 @@ onBeforeUnmount(() => {
         <!-- macOS-only: the glide source is the native NSEvent monitor. -->
         <div
           v-if="isMacPlatform"
-          class="flex items-center justify-between gap-3 py-2.5 hairline-b"
+          class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 hairline-b"
           :class="config.enabled ? '' : 'opacity-60'"
           data-testid="gesture-modifier-trigger"
         >
-          <div class="space-y-0.5 min-w-0 pr-1">
+          <div class="space-y-0.5 flex-1 min-w-[160px] pr-1">
             <div class="text-[13px] font-medium text-label-primary leading-snug">
               {{ t('gestures.modifierTrigger') }}
             </div>
@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <UiSegmentedControl
-            class="max-w-full ml-auto shrink-0"
+            class="max-w-full ml-auto"
             size="xs"
             :model-value="config.modifierTrigger"
             :options="modifierOptions"
@@ -460,9 +460,9 @@ onBeforeUnmount(() => {
           @update:model-value="updatePatch({ showHint: $event })"
         />
 
-        <div class="flex items-center justify-between gap-2 py-2.5 hairline-b text-[12.5px] text-label-primary">
-          <span class="font-medium">{{ t('gestures.trailColor') }}</span>
-          <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2.5 hairline-b text-[12.5px] text-label-primary">
+          <span class="font-medium shrink-0">{{ t('gestures.trailColor') }}</span>
+          <div class="flex flex-wrap items-center gap-1.5 ml-auto">
             <button
               v-for="color in PRESET_COLORS"
               :key="color"
@@ -487,15 +487,15 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-3 pt-2.5 text-[12.5px] text-label-primary">
-          <span class="font-medium tnum">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2.5 text-[12.5px] text-label-primary">
+          <span class="font-medium tnum shrink-0">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
           <input
             type="range"
             min="1"
             max="8"
             step="1"
             :value="config.trailWidth"
-            class="w-28 accent-sky-500 cursor-pointer"
+            class="w-28 min-w-0 ml-auto accent-sky-500 cursor-pointer"
             @input="updatePatch({ trailWidth: Number(($event.target as HTMLInputElement).value) })"
           />
         </div>
@@ -569,6 +569,7 @@ onBeforeUnmount(() => {
             <UiButton
               size="xs"
               variant="desktop"
+              class="shrink-0 whitespace-nowrap"
               :title="t('gestures.setCurrentPageTip', { url: store.layout.currentUrl })"
               @click="useCurrentUrlForBinding(binding.pattern)"
             >
@@ -651,7 +652,7 @@ onBeforeUnmount(() => {
           </option>
         </select>
 
-        <UiButton variant="primary" :disabled="!canSaveNew" @click="saveNewBinding">
+        <UiButton variant="primary" class="shrink-0 whitespace-nowrap" :disabled="!canSaveNew" @click="saveNewBinding">
           <template #icon><Plus class="w-3.5 h-3.5" /></template>
           {{ existingBindingForNew ? t('gestures.overwriteBtn') : t('gestures.addBtn') }}
         </UiButton>
@@ -668,6 +669,7 @@ onBeforeUnmount(() => {
           <UiButton
             size="xs"
             variant="desktop"
+            class="shrink-0 whitespace-nowrap"
             :title="t('gestures.fillCurrentPageTip', { url: store.layout.currentUrl })"
             @click="useCurrentUrlForNew"
           >

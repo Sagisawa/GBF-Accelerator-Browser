@@ -204,22 +204,22 @@ const rawErrorOpen = ref(false)
         {{ store.tarouStatus.sourceDir || t('tarou.notDetectedDir') }}
       </UiInsetPanel>
 
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <UiButton
-          class="flex-1"
+          class="flex-1 min-w-[120px]"
           :variant="store.tarouStatus.loaded ? 'desktop' : 'primary'"
           @click="store.selectTarouDir()"
         >
           <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
           {{ store.tarouStatus.loaded ? t('tarou.switchDir') : t('tarou.selectDir') }}
         </UiButton>
-        <UiButton variant="desktop" @click="store.reloadTarou()">
+        <UiButton variant="desktop" class="shrink-0 whitespace-nowrap" @click="store.reloadTarou()">
           <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
           {{ t('tarou.reload') }}
         </UiButton>
       </div>
 
-      <div v-if="store.tarouStatus.loaded" class="grid grid-cols-3 gap-2 pt-0.5">
+      <div v-if="store.tarouStatus.loaded" class="flex flex-wrap gap-2 pt-0.5 [&>*]:flex-1 [&>*]:min-w-[92px]">
         <UiButton size="xs" variant="desktop" @click="store.openTarouView('WindowPanel')">
           <template #icon><ExternalLink class="w-3 h-3" /></template>
           {{ t('tarou.windowPanel') }}
