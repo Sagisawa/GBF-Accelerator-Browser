@@ -2031,6 +2031,11 @@ export class WindowManager {
     mainWindow.on('move', () => {
       this.onOverlayBoundsChanged?.()
     })
+    if (process.platform !== 'darwin') {
+      mainWindow.on('moved', () => {
+        this.onOverlayBoundsChanged?.()
+      })
+    }
     mainWindow.on('enter-full-screen', () => {
       this.boundsCtrl.clearInlineExpandSnapshot()
       this.isFullScreen = true

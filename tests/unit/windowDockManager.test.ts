@@ -1075,4 +1075,673 @@ describe('WindowDockManager anchor sync and persistence', () => {
 
     mgr.dispose()
   })
+
+  it('uses DIP pure-translation move on darwin without dipToScreenRect churn, and falls back on cross-scale or failure', () => {
+    const dir = makeTempDir()
+    const displayLeft = {
+      id: 1,
+      workArea: { x: -1920, y: 0, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    }
+    const displayRight = {
+      id: 2,
+      workArea: { x: 0, y: 0, width: 1707, height: 912 },
+      scaleFactor: 2,
+    }
+
+    vi.mocked(screen.getDisplayMatching).mockImplementation((rect) => {
+      const centerX = rect.x + rect.width / 2
+      return (centerX < 0 ? displayLeft : displayRight) as unknown as Electron.Display
+    })
+    vi.mocked(screen.dipToScreenRect).mockClear()
+
+    const dipMoveCalls: Array<{ deltaDipX: number; deltaDipY: number }> = []
+    let allowMacMove = true
+    const nativeMoveWindowByDipDelta = vi.fn(
+      (win: Electron.BaseWindow, deltaDipX: number, deltaDipY: number) => {
+        dipMoveCalls.push({ deltaDipX, deltaDipY })
+        if (!allowMacMove) return false
+        const target = win as unknown as MockBrowserWindow & {
+          moveByDipDeltaForTest: (dx: number, dy: number) => void
+        }
+        target.moveByDipDeltaForTest(deltaDipX, deltaDipY)
+        return true
+      },
+    )
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      nativeMoveWindowByDipDelta,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 520, height: 780 })
+    const companionWin = Object.assign(
+      new MockBrowserWindow({ x: 0, y: 0, width: 380, height: 600 }),
+      {
+        moveByDipDeltaForTest(this: MockBrowserWindow, dx: number, dy: number) {
+          const cur = this.getBounds()
+          ;(this as unknown as { bounds: WindowBounds }).bounds = {
+            x: cur.x + dx,
+            y: cur.y + dy,
+            width: cur.width,
+            height: cur.height,
+          }
+          this.emit('move')
+        },
+      },
+    )
+
+    const resizeSpy = vi.fn()
+    companionWin.on('resize', resizeSpy)
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:mac',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 380, height: 600 },
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+    })
+
+    // Initial register changes height (600 -> 780), so it uses setBounds
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(nativeMoveWindowByDipDelta).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: 820, y: 100, width: 380, height: 780 })
+
+    // 15 drags on the same Retina display use DIP pure-translation ONLY: zero setBounds, zero dipToScreenRect, zero resize
+    for (let i = 1; i <= 15; i++) {
+      anchorWin.setBounds({ x: 300 + i * 5, y: 100 + (i % 3) * 4, width: 520, height: 780 })
+    }
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(nativeMoveWindowByDipDelta).toHaveBeenCalledTimes(15)
+    expect(screen.dipToScreenRect).not.toHaveBeenCalled()
+    expect(resizeSpy).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: 895, y: 100, width: 380, height: 780 })
+    expect(dipMoveCalls[0]).toEqual({ deltaDipX: 5, deltaDipY: 4 })
+
+    // Cross-scaleFactor display move (2 -> 1) falls back cleanly to setBounds
+    const callsBeforeCrossDisplay = nativeMoveWindowByDipDelta.mock.calls.length
+    anchorWin.setBounds({ x: -1000, y: 100, width: 520, height: 780 })
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(2)
+    expect(nativeMoveWindowByDipDelta).toHaveBeenCalledTimes(callsBeforeCrossDisplay)
+
+    // Subsequent drags on the 1x display resume nativeMoveWindowByDipDelta
+    anchorWin.setBounds({ x: -960, y: 120, width: 520, height: 780 })
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(2)
+    expect(nativeMoveWindowByDipDelta).toHaveBeenCalledTimes(callsBeforeCrossDisplay + 1)
+    expect(dipMoveCalls.at(-1)).toEqual({ deltaDipX: 40, deltaDipY: 20 })
+
+    // Native move failure falls back to setBounds
+    allowMacMove = false
+    anchorWin.setBounds({ x: -920, y: 120, width: 520, height: 780 })
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(3)
+
+    mgr.dispose()
+  })
+
+  it('attaches native child windows on darwin for lockstep drag with zero move calls, detaches on screen-edge clamp/fullscreen/drag-away, and ignores lockstep child move echo', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const attachedChildren = new Set<Electron.BaseWindow>()
+
+    const nativeAttachChildWindow = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) => {
+      attachedChildren.add(child)
+      return true
+    })
+    const nativeDetachChildWindow = vi.fn((_parent: Electron.BaseWindow | null, child: Electron.BaseWindow) => {
+      attachedChildren.delete(child)
+      return true
+    })
+    const nativeMoveWindowByDipDelta = vi.fn(
+      (win: Electron.BaseWindow, deltaDipX: number, deltaDipY: number) => {
+        const target = win as unknown as MockBrowserWindow & {
+          translateBy: (dx: number, dy: number) => void
+        }
+        target.translateBy(deltaDipX, deltaDipY)
+        return true
+      },
+    )
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      nativeMoveWindowByDipDelta,
+      nativeAttachChildWindow,
+      nativeDetachChildWindow,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 600, height: 700 })
+    // Simulate WindowServer moving attached child windows atomically with the anchor before JS 'move'
+    const originalAnchorSetBounds = anchorWin.setBounds
+    anchorWin.setBounds = vi.fn((next: WindowBounds) => {
+      const prev = anchorWin.getBounds()
+      const dx = next.x - prev.x
+      const dy = next.y - prev.y
+      for (const child of attachedChildren) {
+        const c = child as unknown as MockBrowserWindow & {
+          translateBy: (dx: number, dy: number) => void
+        }
+        c.translateBy(dx, dy)
+      }
+      originalAnchorSetBounds(next)
+    })
+
+    const companionWin = Object.assign(
+      new MockBrowserWindow({ x: 0, y: 0, width: 360, height: 700 }),
+      {
+        translateBy(this: MockBrowserWindow, dx: number, dy: number) {
+          const cur = this.getBounds()
+          ;(this as unknown as { bounds: WindowBounds }).bounds = {
+            x: cur.x + dx,
+            y: cur.y + dy,
+            width: cur.width,
+            height: cur.height,
+          }
+          this.emit('move')
+        },
+      },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:mac-child',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 360, height: 700 },
+      defaultDockSide: 'right',
+    })
+
+    // Initially aligned and attached
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 360, height: 700 })
+    expect(nativeAttachChildWindow).toHaveBeenCalledTimes(1)
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    companionWin.setBounds.mockClear()
+    nativeMoveWindowByDipDelta.mockClear()
+
+    // While attached and away from screen edge, moving anchor does ZERO setBounds and ZERO moveByDelta calls
+    anchorWin.setBounds({ x: 400, y: 140, width: 600, height: 700 })
+    anchorWin.setBounds({ x: 460, y: 160, width: 600, height: 700 })
+    expect(companionWin.getBounds()).toEqual({ x: 1060, y: 160, width: 360, height: 700 })
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(nativeMoveWindowByDipDelta).not.toHaveBeenCalled()
+    expect(nativeDetachChildWindow).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(200)
+    expect(mgr.getPlacement('companion:mac-child')?.dockSide).toBe('right')
+
+    // Pushing anchor near right edge (x = 1100 => desired child x = 1700, clamped to 1920 - 360 = 1560) detaches child
+    anchorWin.setBounds({ x: 1100, y: 160, width: 600, height: 700 })
+    expect(nativeDetachChildWindow).toHaveBeenCalledTimes(1)
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+    expect(companionWin.getBounds()).toEqual({ x: 1560, y: 160, width: 360, height: 700 })
+
+    // Moving anchor back into un-clamped region re-attaches child
+    anchorWin.setBounds({ x: 500, y: 160, width: 600, height: 700 })
+    expect(nativeAttachChildWindow).toHaveBeenCalledTimes(2)
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+    expect(companionWin.getBounds()).toEqual({ x: 1100, y: 160, width: 360, height: 700 })
+
+    // Fullscreen detaches and leaving fullscreen re-attaches
+    anchorWin.emit('enter-full-screen')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+    anchorWin.emit('leave-full-screen')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // User independently drags companion > 40px away => detaches and transitions dockSide to 'none'
+    companionWin.translateBy(80, 0)
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:mac-child')?.dockSide).toBe('none')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('defers snap and snap-back until mouse release on darwin (zero mid-drag jitter) and detaches native child on drag start', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    let mouseDown = false
+    const dragListeners = new Set<(isMouseUp: boolean) => void>()
+    const emitMouseUp = (): void => {
+      for (const cb of Array.from(dragListeners)) {
+        cb(true)
+      }
+    }
+    const attachedChildren = new Set<Electron.BaseWindow>()
+
+    const nativeAttachChildWindow = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) => {
+      attachedChildren.add(child)
+      return true
+    })
+    const nativeDetachChildWindow = vi.fn((_parent: Electron.BaseWindow | null, child: Electron.BaseWindow) => {
+      attachedChildren.delete(child)
+      return true
+    })
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      isPrimaryMouseButtonPressed: () => mouseDown,
+      registerPrimaryMouseDragListener: (cb) => {
+        dragListeners.add(cb)
+        return () => {
+          dragListeners.delete(cb)
+        }
+      },
+      nativeAttachChildWindow,
+      nativeDetachChildWindow,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 600, height: 700 })
+    const companionWin = new MockBrowserWindow({ x: 0, y: 0, width: 360, height: 700 })
+    const simulateInteractiveMove = (nextBounds: WindowBounds): void => {
+      ;(companionWin as unknown as { bounds: WindowBounds }).bounds = { ...nextBounds }
+      companionWin.emit('move')
+    }
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:mac-drag',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 360, height: 700 },
+      defaultDockSide: 'right',
+    })
+
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 360, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+    companionWin.setBounds.mockClear()
+
+    // 1. Pulling < 40px while holding mouse button must detach immediately and NEVER yank back over 500ms pause
+    mouseDown = true
+    simulateInteractiveMove({ x: 920, y: 100, width: 360, height: 700 })
+    expect(nativeDetachChildWindow).toHaveBeenCalledTimes(1)
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    vi.advanceTimersByTime(500)
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: 920, y: 100, width: 360, height: 700 })
+
+    // Even external syncAllDockedWindows() mid-drag must NOT hijack the dragged window
+    mgr.syncAllDockedWindows()
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Releasing mouse inside 40px (handled via polling fallback even if mouseUp event was swallowed) snaps back cleanly ONCE
+    mouseDown = false
+    vi.advanceTimersByTime(40)
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 360, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    companionWin.setBounds.mockClear()
+
+    // 2. Pulling > 40px and releasing via mouseUp event cleanly commits 'none' without snapping back
+    mouseDown = true
+    simulateInteractiveMove({ x: 925, y: 100, width: 360, height: 700 })
+    vi.advanceTimersByTime(250)
+    simulateInteractiveMove({ x: 970, y: 115, width: 360, height: 700 })
+    vi.advanceTimersByTime(250)
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(mgr.getPlacement('companion:mac-drag')?.dockSide).toBe('right')
+
+    mouseDown = false
+    emitMouseUp()
+    expect(mgr.getPlacement('companion:mac-drag')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: 970, y: 115, width: 360, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // 3. Dragging back into <= 24px snap zone while still holding mouse button must NOT prematurely snap/attach
+    mouseDown = true
+    simulateInteractiveMove({ x: 912, y: 110, width: 360, height: 700 })
+    vi.advanceTimersByTime(500)
+    expect(mgr.getPlacement('companion:mac-drag')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Releasing mouse commits snap and re-attaches once cleanly
+    mouseDown = false
+    emitMouseUp()
+    expect(mgr.getPlacement('companion:mac-drag')?.dockSide).toBe('right')
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 360, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('defers snap/detach during win32 WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE drag loop and prevents left-edge resize detach', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const hookedHandlers = new Map<number, () => void>()
+    const nativeMoveWindowByDelta = vi.fn(() => false)
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 600, height: 700 })
+    const companionWin = Object.assign(
+      new MockBrowserWindow({ x: 0, y: 0, width: 360, height: 700 }),
+      {
+        hookWindowMessage: vi.fn((msg: number, cb: () => void) => {
+          hookedHandlers.set(msg, cb)
+        }),
+        unhookWindowMessage: vi.fn((msg: number) => {
+          hookedHandlers.delete(msg)
+        }),
+      },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:win-drag',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      initialSize: { width: 360, height: 700 },
+      defaultDockSide: 'right',
+    })
+
+    expect(companionWin.hookWindowMessage).toHaveBeenCalledWith(0x0231, expect.any(Function))
+    expect(companionWin.hookWindowMessage).toHaveBeenCalledWith(0x0232, expect.any(Function))
+    companionWin.setBounds.mockClear()
+
+    // Enter Windows modal move loop and pause 500ms mid-drag inside 40px threshold -> zero snap-back
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 920,
+      y: 100,
+      width: 360,
+      height: 700,
+    }
+    companionWin.emit('move')
+    vi.advanceTimersByTime(500)
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+
+    // Exit modal move loop -> defers out of WndProc stack cleanly, settling on next 0ms turn
+    hookedHandlers.get(0x0232)?.()
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(0)
+    expect(companionWin.setBounds).toHaveBeenCalledTimes(1)
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 360, height: 700 })
+
+    // Left-edge resize changes both x (-60px, > 40px detach gap!) and width (+60px); must stay docked
+    companionWin.setBounds.mockClear()
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 840,
+      y: 100,
+      width: 420,
+      height: 700,
+    }
+    companionWin.emit('move')
+    companionWin.emit('resize')
+    hookedHandlers.get(0x0232)?.()
+    vi.advanceTimersByTime(0)
+    expect(mgr.getPlacement('companion:win-drag')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 900, y: 100, width: 420, height: 700 })
+
+    // Partial hook registration failure still unhooks earlier successful messages cleanly
+    const partialHooks = new Set<number>()
+    const partialWin = Object.assign(new MockBrowserWindow({ x: 1300, y: 100, width: 320, height: 700 }), {
+      hookWindowMessage: vi.fn((msg: number) => {
+        if (msg === 0x0232) throw new Error('hook failed')
+        partialHooks.add(msg)
+      }),
+      unhookWindowMessage: vi.fn((msg: number) => {
+        partialHooks.delete(msg)
+      }),
+    })
+    mgr.registerWindow({
+      windowKey: 'companion:win-partial-hook',
+      kind: 'companion',
+      win: partialWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'none',
+    })
+    expect(partialHooks.has(0x0231)).toBe(true)
+
+    mgr.dispose()
+    expect(companionWin.unhookWindowMessage).toHaveBeenCalledWith(0x0231)
+    expect(companionWin.unhookWindowMessage).toHaveBeenCalledWith(0x0232)
+    expect(partialWin.unhookWindowMessage).toHaveBeenCalledWith(0x0231)
+    expect(partialHooks.size).toBe(0)
+    vi.useRealTimers()
+  })
+
+  it('respects preceding stackOffset and clamped workArea in detectSnapTarget and stacked runtime drag', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const anchor: WindowBounds = { x: 400, y: 100, width: 520, height: 780 }
+
+    // Clamped docked child on right edge keeps dockSide on vertical nudge, detaches when pulled away from clamped X
+    const nearRightAnchor: WindowBounds = { x: 1100, y: 100, width: 600, height: 700 }
+    expect(
+      detectSnapTarget({
+        anchorBounds: nearRightAnchor,
+        childBounds: { x: 1560, y: 120, width: 360, height: 700 },
+        currentDockSide: 'right',
+        workArea: WORK_AREA,
+      }),
+    ).toBe('right')
+    expect(
+      detectSnapTarget({
+        anchorBounds: nearRightAnchor,
+        childBounds: { x: 1490, y: 100, width: 360, height: 700 },
+        currentDockSide: 'right',
+        workArea: WORK_AREA,
+      }),
+    ).toBe('none')
+
+    // Stacked companion snaps cleanly onto outer edge of docked toolPanel and stays docked on nudge
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta: () => false,
+    })
+    const anchorWin = new MockBrowserWindow(anchor)
+    const panelWin = new MockBrowserWindow({ x: 0, y: 0, width: 380, height: 780 })
+    const companionWin = new MockBrowserWindow({ x: 1400, y: 120, width: 320, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+    })
+    mgr.registerWindow({
+      windowKey: 'companion:stacked',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'none',
+    })
+
+    // panelWin occupies [920, 1300]; drag companion near 1315 (<= 24px from toolPanel outer edge)
+    companionWin.setBounds({ x: 1315, y: 110, width: 320, height: 700 })
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:stacked')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 1300, y: 100, width: 320, height: 700 })
+
+    // Nudge 20px outside toolPanel edge (<= 40px) -> stays docked instead of wrongly measuring from anchor (400px away)
+    companionWin.setBounds({ x: 1320, y: 100, width: 320, height: 700 })
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:stacked')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 1300, y: 100, width: 320, height: 700 })
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('pre-detaches native child on child focus, keeps suppressed until anchor focus/move, and heals native pre-detach drift', () => {
+    const dir = makeTempDir()
+    const attachedChildren = new Set<Electron.BaseWindow>()
+
+    const nativeAttachChildWindow = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) => {
+      attachedChildren.add(child)
+      return true
+    })
+    const nativeDetachChildWindow = vi.fn((_parent: Electron.BaseWindow | null, child: Electron.BaseWindow) => {
+      attachedChildren.delete(child)
+      return true
+    })
+    const nativeIsChildWindowAttached = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) =>
+      attachedChildren.has(child),
+    )
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      nativeAttachChildWindow,
+      nativeDetachChildWindow,
+      nativeIsChildWindowAttached,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 600, height: 700 })
+    const companionWin = new MockBrowserWindow({ x: 0, y: 0, width: 360, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:focus-predetach',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Focusing docked child detaches native AppKit parent-child link BEFORE drag starts
+    companionWin.emit('focus')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Unrelated syncs (e.g., companion layout sync) do not prematurely re-attach while child holds focus
+    mgr.syncAllDockedWindows()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Focusing anchor re-attaches immediately
+    anchorWin.emit('focus')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Simulate native C++ mouseDown/hover pre-detach without JS focus: nativeIsChildWindowAttached returns false,
+    // so anchor focus/move immediately heals attachment
+    attachedChildren.delete(companionWin as unknown as Electron.BaseWindow)
+    anchorWin.emit('focus')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Anchor move also clears child focus suppression and re-attaches
+    companionWin.emit('focus')
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+    anchorWin.setBounds({ x: 340, y: 100, width: 600, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Anchor hide/minimize detaches child cleanly; show/restore re-attaches
+    anchorWin.hide()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+    anchorWin.showInactive()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+    anchorWin.minimize()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(false)
+    anchorWin.restore()
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    mgr.dispose()
+  })
+
+  it('clears accidental isUserDragging during anchor drag echo mismatches and uses clamped inner widths for stacked snap', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    let mouseDown = false
+    const attachedChildren = new Set<Electron.BaseWindow>()
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      isPrimaryMouseButtonPressed: () => mouseDown,
+      nativeAttachChildWindow: (_p, c) => {
+        attachedChildren.add(c)
+        return true
+      },
+      nativeDetachChildWindow: (_p, c) => {
+        attachedChildren.delete(c)
+        return true
+      },
+      nativeIsChildWindowAttached: (_p, c) => attachedChildren.has(c),
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 520, height: 700 })
+    const companionWin = new MockBrowserWindow({ x: 0, y: 0, width: 320, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:echo-recovery',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    // Simulate a 1px echo timing mismatch arriving right before anchor moves while mouse is down:
+    // anchor activity must clear accidental isUserDragging so companion does not freeze behind anchor.
+    mouseDown = true
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 822,
+      y: 100,
+      width: 320,
+      height: 700,
+    }
+    companionWin.emit('move')
+    anchorWin.setBounds({ x: 340, y: 100, width: 520, height: 700 })
+    expect(companionWin.getBounds()).toEqual({ x: 860, y: 100, width: 320, height: 700 })
+    expect(attachedChildren.has(companionWin as unknown as Electron.BaseWindow)).toBe(true)
+    mouseDown = false
+
+    // Clamped inner toolPanel (desiredWidth 2400 > workArea 1920 -> clamped to 1920):
+    // stacked outer companion must measure against clamped 1920 width, not unclamped 2400.
+    const narrowMgr = new WindowDockManager({
+      profileDataDir: makeTempDir(),
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta: () => false,
+    })
+    const smallAnchor = new MockBrowserWindow({ x: 0, y: 0, width: 400, height: 700 })
+    const widePanel = new MockBrowserWindow({ x: 0, y: 0, width: 2400, height: 700 })
+    const outerCompanion = new MockBrowserWindow({ x: 1600, y: 0, width: 320, height: 700 })
+
+    narrowMgr.setAnchorWindow(smallAnchor as unknown as Electron.BrowserWindow)
+    narrowMgr.registerWindow({
+      windowKey: 'toolPanel:wide',
+      kind: 'toolPanel',
+      win: widePanel as unknown as Electron.BrowserWindow,
+      initialSize: { width: 2400, height: 700 },
+      defaultDockSide: 'right',
+    })
+    narrowMgr.registerWindow({
+      windowKey: 'companion:outer',
+      kind: 'companion',
+      win: outerCompanion as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'none',
+    })
+
+    // Effective stack edge = 400 + 1920 = 2320; drag outerCompanion to 2330 (<= 24px from 2320)
+    ;(outerCompanion as unknown as { bounds: WindowBounds }).bounds = {
+      x: 2330,
+      y: 0,
+      width: 320,
+      height: 700,
+    }
+    outerCompanion.emit('move')
+    vi.advanceTimersByTime(150)
+    expect(narrowMgr.getPlacement('companion:outer')?.dockSide).toBe('right')
+
+    vi.useRealTimers()
+    mgr.dispose()
+    narrowMgr.dispose()
+  })
 })

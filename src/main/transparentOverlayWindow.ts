@@ -518,6 +518,9 @@ export class TransparentOverlayWindow {
   }
 
   getBounds(): Rectangle | null {
+    if (process.platform === 'darwin' && this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      return this.overlayWindow.getBounds()
+    }
     if (this.lastBounds) return { ...this.lastBounds }
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return null
     return this.overlayWindow.getBounds()
@@ -564,6 +567,19 @@ export class TransparentOverlayWindow {
 
   setBoundsIfChanged(targetBounds: Rectangle): boolean {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return false
+    if (process.platform === 'darwin') {
+      // Check live Cocoa bounds rather than a cached delta against parentWindow: if AppKit
+      // already translated the `{ parent }` child window in lockstep we skip `setBounds`, and
+      // if the child drifted or was hidden during a parent drag we immediately re-align it.
+      const actualBounds = this.overlayWindow.getBounds()
+      if (overlayBoundsEqual(actualBounds, targetBounds)) {
+        this.lastBounds = { ...targetBounds }
+        return false
+      }
+      this.overlayWindow.setBounds(targetBounds)
+      this.lastBounds = { ...targetBounds }
+      return true
+    }
     if (overlayBoundsEqual(this.lastBounds, targetBounds)) {
       return false
     }
@@ -656,7 +672,7 @@ export class TransparentOverlayWindow {
 
   private forwardCursorAtScreenPointInner(pt: Electron.Point, wc: WebContents): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    let bounds = this.lastBounds ?? this.overlayWindow.getBounds()
+    let bounds = this.getBounds() ?? this.overlayWindow.getBounds()
     let inside =
       pt.x >= bounds.x &&
       pt.x < bounds.x + bounds.width &&
@@ -707,7 +723,7 @@ export class TransparentOverlayWindow {
         if (!this.overlayWindow || this.overlayWindow.isDestroyed() || !this.isVisible()) {
           return
         }
-        bounds = this.lastBounds ?? this.overlayWindow.getBounds()
+        bounds = this.getBounds() ?? this.overlayWindow.getBounds()
         inside =
           pt.x >= bounds.x &&
           pt.x < bounds.x + bounds.width &&

@@ -20,6 +20,10 @@ describe('macClipHelper window helpers', () => {
       setMacWindowAcceptsMouseMoved,
       enableMacWindowDragMonitor,
       performMacWindowDrag,
+      moveMacWindowByDelta,
+      attachMacChildWindow,
+      detachMacChildWindow,
+      isMacChildWindowAttached,
     } = await import('../../src/main/macClipHelper')
     const getNativeWindowHandle = vi.fn(() => Buffer.alloc(8))
     const win = {
@@ -31,6 +35,10 @@ describe('macClipHelper window helpers', () => {
     setMacWindowAcceptsMouseMoved(win, true)
     expect(enableMacWindowDragMonitor()).toBe(false)
     expect(performMacWindowDrag(win)).toBe(false)
+    expect(moveMacWindowByDelta(win, 10, 20)).toBe(false)
+    expect(attachMacChildWindow(win, win)).toBe(false)
+    expect(detachMacChildWindow(win, win)).toBe(false)
+    expect(isMacChildWindowAttached(win, win)).toBe(false)
 
     expect(getNativeWindowHandle).not.toHaveBeenCalled()
   })
@@ -41,10 +49,18 @@ describe('macClipHelper window helpers', () => {
       setMacWindowExcludedFromWindowsMenu,
       setMacWindowAcceptsMouseMoved,
       performMacWindowDrag,
+      moveMacWindowByDelta,
+      attachMacChildWindow,
+      detachMacChildWindow,
+      isMacChildWindowAttached,
     } = await import('../../src/main/macClipHelper')
     const getNativeWindowHandle = vi.fn(() => Buffer.alloc(8))
     const destroyedWin = {
       isDestroyed: () => true,
+      getNativeWindowHandle,
+    } as unknown as BaseWindow
+    const liveWin = {
+      isDestroyed: () => false,
       getNativeWindowHandle,
     } as unknown as BaseWindow
 
@@ -54,6 +70,17 @@ describe('macClipHelper window helpers', () => {
     setMacWindowAcceptsMouseMoved(destroyedWin, true)
     expect(performMacWindowDrag(null)).toBe(false)
     expect(performMacWindowDrag(destroyedWin)).toBe(false)
+    expect(moveMacWindowByDelta(null, 5, 5)).toBe(false)
+    expect(moveMacWindowByDelta(destroyedWin, 5, 5)).toBe(false)
+    expect(moveMacWindowByDelta(liveWin, Number.NaN, 5)).toBe(false)
+    expect(moveMacWindowByDelta(liveWin, 5, Number.POSITIVE_INFINITY)).toBe(false)
+    expect(attachMacChildWindow(null, liveWin)).toBe(false)
+    expect(attachMacChildWindow(liveWin, liveWin)).toBe(false)
+    expect(attachMacChildWindow(liveWin, destroyedWin)).toBe(false)
+    expect(isMacChildWindowAttached(null, liveWin)).toBe(false)
+    expect(isMacChildWindowAttached(liveWin, destroyedWin)).toBe(false)
+    expect(detachMacChildWindow(null, null)).toBe(false)
+    expect(detachMacChildWindow(destroyedWin, liveWin)).toBe(false)
 
     expect(getNativeWindowHandle).not.toHaveBeenCalled()
   })
@@ -70,6 +97,7 @@ describe('macClipHelper window helpers', () => {
     modWithoutElectron.setMacWindowExcludedFromWindowsMenu(win, true)
     expect(modWithoutElectron.enableMacWindowDragMonitor()).toBe(false)
     expect(modWithoutElectron.performMacWindowDrag(win)).toBe(false)
+    expect(modWithoutElectron.moveMacWindowByDelta(win, 4, -6)).toBe(false)
     expect(getNativeWindowHandle).not.toHaveBeenCalled()
 
     vi.resetModules()
@@ -82,6 +110,7 @@ describe('macClipHelper window helpers', () => {
     modWithoutBinary.setMacWindowExcludedFromWindowsMenu(win, true)
     expect(modWithoutBinary.enableMacWindowDragMonitor()).toBe(false)
     expect(modWithoutBinary.performMacWindowDrag(win)).toBe(false)
+    expect(modWithoutBinary.moveMacWindowByDelta(win, 4, -6)).toBe(false)
     expect(getNativeWindowHandle).not.toHaveBeenCalled()
 
     vi.resetModules()
@@ -90,6 +119,10 @@ describe('macClipHelper window helpers', () => {
     const setWindowAcceptsMouseMoved = vi.fn(() => true)
     const enableWindowDragMonitor = vi.fn(() => true)
     const performWindowDrag = vi.fn(() => true)
+    const moveWindowByDelta = vi.fn(() => true)
+    const attachChildWindow = vi.fn(() => true)
+    const detachChildWindow = vi.fn(() => true)
+    const isChildWindowAttached = vi.fn(() => true)
     vi.spyOn(process, 'dlopen').mockImplementation((mod) => {
       ;(mod as { exports: Record<string, unknown> }).exports = {
         listSubviewPointers: vi.fn(() => []),
@@ -100,19 +133,39 @@ describe('macClipHelper window helpers', () => {
         setWindowExcludedFromWindowsMenu,
         enableWindowDragMonitor,
         performWindowDrag,
+        moveWindowByDelta,
+        attachChildWindow,
+        detachChildWindow,
+        isChildWindowAttached,
       }
     })
+
+    const childHandle = Buffer.from('child-handle')
+    const childWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => childHandle,
+    } as unknown as BaseWindow
 
     const modWithElectron = await import('../../src/main/macClipHelper')
     modWithElectron.setMacWindowExcludedFromWindowsMenu(win, true)
     modWithElectron.setMacWindowAcceptsMouseMoved(win, true)
     expect(modWithElectron.enableMacWindowDragMonitor()).toBe(true)
     expect(modWithElectron.performMacWindowDrag(win)).toBe(true)
+    expect(modWithElectron.moveMacWindowByDelta(win, 4.4, -6.6)).toBe(true)
+    expect(modWithElectron.attachMacChildWindow(win, childWin)).toBe(true)
+    expect(modWithElectron.detachMacChildWindow(win, childWin)).toBe(true)
+    expect(modWithElectron.detachMacChildWindow(null, childWin)).toBe(true)
+    expect(modWithElectron.isMacChildWindowAttached(win, childWin)).toBe(true)
 
-    expect(getNativeWindowHandle).toHaveBeenCalledTimes(3)
+    expect(getNativeWindowHandle).toHaveBeenCalledTimes(7)
     expect(setWindowExcludedFromWindowsMenu).toHaveBeenCalledWith(Buffer.from('handle'), true)
     expect(setWindowAcceptsMouseMoved).toHaveBeenCalledWith(Buffer.from('handle'), true)
     expect(enableWindowDragMonitor).toHaveBeenCalledTimes(1)
     expect(performWindowDrag).toHaveBeenCalledWith(Buffer.from('handle'))
+    expect(moveWindowByDelta).toHaveBeenCalledWith(Buffer.from('handle'), 4, -7)
+    expect(attachChildWindow).toHaveBeenCalledWith(Buffer.from('handle'), childHandle)
+    expect(detachChildWindow).toHaveBeenNthCalledWith(1, Buffer.from('handle'), childHandle)
+    expect(detachChildWindow).toHaveBeenNthCalledWith(2, Buffer.alloc(0), childHandle)
+    expect(isChildWindowAttached).toHaveBeenCalledWith(Buffer.from('handle'), childHandle)
   })
 })

@@ -688,7 +688,7 @@ export class CompanionWindowManager {
       this.syncEntryChildAlwaysOnTop(entry, isOnTop)
       this.pushEntryTitlebarState(entry)
     })
-    win.on('move', () => {
+    const syncEntryOverlaysOnMove = (): void => {
       if (
         !entry.isProgrammaticResize &&
         !this.dockManager.isSyncingBounds() &&
@@ -700,7 +700,11 @@ export class CompanionWindowManager {
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
-    })
+    }
+    win.on('move', syncEntryOverlaysOnMove)
+    if (process.platform !== 'darwin') {
+      win.on('moved', syncEntryOverlaysOnMove)
+    }
     win.on('restore', () => {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)

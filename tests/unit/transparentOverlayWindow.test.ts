@@ -1464,4 +1464,70 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('skips redundant setBounds on darwin when AppKit already translated child overlay in lockstep, and re-aligns immediately if child drifted', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+    })
+
+    try {
+      const parent = new MockOverlayBrowserWindow({})
+      parent.setBounds({ x: 300, y: 100, width: 800, height: 700 })
+      parent.showInactive()
+      host.init(parent as unknown as Electron.BrowserWindow)
+      const overlayWin = createdWindows[createdWindows.length - 1]
+      overlayWin.webContents.emit('did-finish-load')
+
+      // Initial positioning before show calls setBounds
+      expect(host.setBoundsIfChanged({ x: 310, y: 140, width: 780, height: 650 })).toBe(true)
+      host.showInactive()
+      expect(overlayWin.setBounds).toHaveBeenCalledTimes(1)
+
+      // Simulate AppKit translating the child window in lockstep with parent (+60, +70)
+      const prevSetBounds = parent.setBounds
+      parent.setBounds = vi.fn((next) => {
+        const cur = parent.getBounds()
+        const dx = next.x - cur.x
+        const dy = next.y - cur.y
+        prevSetBounds(next)
+        const ob = overlayWin.getBounds()
+        ;(overlayWin as unknown as { bounds: { x: number; y: number; width: number; height: number } }).bounds = {
+          ...ob,
+          x: ob.x + dx,
+          y: ob.y + dy,
+        }
+      })
+
+      parent.setBounds({ x: 360, y: 170, width: 800, height: 700 })
+      expect(host.setBoundsIfChanged({ x: 370, y: 210, width: 780, height: 650 })).toBe(false)
+      expect(overlayWin.setBounds).toHaveBeenCalledTimes(1)
+      expect(host.getBounds()).toEqual({ x: 370, y: 210, width: 780, height: 650 })
+
+      // If child window drifted (e.g. missed a drag frame or stayed behind after hide/show),
+      // setBoundsIfChanged must NOT trust stale lastBounds and MUST re-align immediately
+      ;(overlayWin as unknown as { bounds: { x: number; y: number; width: number; height: number } }).bounds = {
+        x: 50,
+        y: 210,
+        width: 780,
+        height: 650,
+      }
+      expect(host.setBoundsIfChanged({ x: 370, y: 210, width: 780, height: 650 })).toBe(true)
+      expect(overlayWin.setBounds).toHaveBeenCalledTimes(2)
+      expect(host.getBounds()).toEqual({ x: 370, y: 210, width: 780, height: 650 })
+
+      // Different relative offset (e.g. sidebar toggled) or size change still issues setBounds
+      expect(host.setBoundsIfChanged({ x: 390, y: 210, width: 760, height: 650 })).toBe(true)
+      expect(overlayWin.setBounds).toHaveBeenCalledTimes(3)
+    } finally {
+      host.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

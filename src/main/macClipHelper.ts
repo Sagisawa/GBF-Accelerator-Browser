@@ -55,6 +55,10 @@ interface MacClipNativeModule {
   isPrimaryMouseButtonPressed?: () => boolean
   enableWindowDragMonitor?: () => boolean
   performWindowDrag?: (windowHandle: Buffer) => boolean
+  moveWindowByDelta?: (windowHandle: Buffer, deltaDipX: number, deltaDipY: number) => boolean
+  attachChildWindow?: (parentHandle: Buffer, childHandle: Buffer) => boolean
+  detachChildWindow?: (parentHandle: Buffer, childHandle: Buffer) => boolean
+  isChildWindowAttached?: (parentHandle: Buffer, childHandle: Buffer) => boolean
 }
 
 export interface MacSwipeOverlayState {
@@ -373,6 +377,132 @@ export function performMacWindowDrag(win: BaseWindow | null): boolean {
     return false
   }
   return Boolean(addon.performWindowDrag(win.getNativeWindowHandle()))
+}
+
+/**
+ * Performs a pure-translation Cocoa `-[NSWindow setFrameOrigin:]` move by a relative DIP
+ * delta (`deltaDipX`, `deltaDipY`) via `mac_clip.node`, bypassing `setBounds` size/layout checks.
+ */
+export function moveMacWindowByDelta(
+  win: BaseWindow | null,
+  deltaDipX: number,
+  deltaDipY: number,
+): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function' ||
+    !Number.isFinite(deltaDipX) ||
+    !Number.isFinite(deltaDipY)
+  ) {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.moveWindowByDelta) {
+    return false
+  }
+  try {
+    return Boolean(
+      addon.moveWindowByDelta(
+        win.getNativeWindowHandle(),
+        Math.round(deltaDipX),
+        Math.round(deltaDipY),
+      ),
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Attaches `child` to `parent` at the AppKit NSWindow level (`addChildWindow:ordered:NSWindowAbove`)
+ * so macOS WindowServer translates docked windows atomically with the anchor window.
+ */
+export function attachMacChildWindow(
+  parent: BaseWindow | null,
+  child: BaseWindow | null,
+): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !parent ||
+    !child ||
+    parent === child ||
+    parent.isDestroyed() ||
+    child.isDestroyed() ||
+    typeof parent.getNativeWindowHandle !== 'function' ||
+    typeof child.getNativeWindowHandle !== 'function'
+  ) {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.attachChildWindow) {
+    return false
+  }
+  try {
+    return Boolean(
+      addon.attachChildWindow(parent.getNativeWindowHandle(), child.getNativeWindowHandle()),
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Detaches a previously attached AppKit child window (`removeChildWindow:`). */
+export function detachMacChildWindow(
+  parent: BaseWindow | null,
+  child: BaseWindow | null,
+): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !child ||
+    child.isDestroyed() ||
+    typeof child.getNativeWindowHandle !== 'function'
+  ) {
+    return false
+  }
+  if (parent && (parent.isDestroyed() || typeof parent.getNativeWindowHandle !== 'function')) {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.detachChildWindow) {
+    return false
+  }
+  try {
+    const parentHandle = parent ? parent.getNativeWindowHandle() : Buffer.alloc(0)
+    return Boolean(addon.detachChildWindow(parentHandle, child.getNativeWindowHandle()))
+  } catch {
+    return false
+  }
+}
+
+/** Checks whether `child` currently has `parent` set as its AppKit parentWindow. */
+export function isMacChildWindowAttached(
+  parent: BaseWindow | null,
+  child: BaseWindow | null,
+): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !parent ||
+    !child ||
+    parent.isDestroyed() ||
+    child.isDestroyed() ||
+    typeof parent.getNativeWindowHandle !== 'function' ||
+    typeof child.getNativeWindowHandle !== 'function'
+  ) {
+    return false
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.isChildWindowAttached) {
+    return false
+  }
+  try {
+    return Boolean(
+      addon.isChildWindowAttached(parent.getNativeWindowHandle(), child.getNativeWindowHandle()),
+    )
+  } catch {
+    return false
+  }
 }
 
 export function registerMacMouseDragListener(

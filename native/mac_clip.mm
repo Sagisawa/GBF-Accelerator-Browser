@@ -671,6 +671,7 @@ static void stopMouseDragMonitorInternal() {
 
 static void stopScrollSwipeMonitorInternal();
 static void stopModifierGlideMonitorInternal();
+static void stopDockChildPreDetachMonitorInternal();
 
 static void onEnvCleanup(void* /*arg*/) {
   stopMouseMonitorInternal();
@@ -678,6 +679,7 @@ static void onEnvCleanup(void* /*arg*/) {
   stopScrollSwipeMonitorInternal();
   stopModifierGlideMonitorInternal();
   stopLeftMouseDownMonitorInternal();
+  stopDockChildPreDetachMonitorInternal();
 }
 
 static napi_value StopMouseMoveMonitor(napi_env env, napi_callback_info /*info*/) {
@@ -1794,6 +1796,238 @@ static napi_value PerformWindowDrag(napi_env env, napi_callback_info info) {
   return retTrue;
 }
 
+static inline napi_value makeBool(napi_env env, bool value) {
+  napi_value ret;
+  napi_get_boolean(env, value, &ret);
+  return ret;
+}
+
+static napi_value MoveWindowByDelta(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  if (argc < 3 || ![NSThread isMainThread]) return makeBool(env, false);
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  if (!win || [win isMiniaturized] || ([win styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+    return makeBool(env, false);
+  }
+
+  double dx = 0.0;
+  double dy = 0.0;
+  if (napi_get_value_double(env, args[1], &dx) != 0 ||
+      napi_get_value_double(env, args[2], &dy) != 0 ||
+      !std::isfinite(dx) || !std::isfinite(dy) ||
+      dx < -1000000.0 || dx > 1000000.0 || dy < -1000000.0 || dy > 1000000.0) {
+    return makeBool(env, false);
+  }
+
+  const double roundedDx = std::round(dx);
+  const double roundedDy = std::round(dy);
+  if (roundedDx == 0.0 && roundedDy == 0.0) {
+    return makeBool(env, true);
+  }
+
+  NSRect frame = [win frame];
+  // AppKit screen coordinates have +Y upward, while Electron DIP bounds have +Y downward.
+  NSPoint nextOrigin = NSMakePoint(frame.origin.x + roundedDx, frame.origin.y - roundedDy);
+  [win setFrameOrigin:nextOrigin];
+  return makeBool(env, true);
+}
+
+static NSMapTable<NSWindow*, NSWindow*>* gAttachedDockChildToParent = nil;
+static NSMapTable<NSWindow*, NSWindow*>* gPreDetachedDockChildToParent = nil;
+static id gDockChildPreDetachMonitor = nil;
+
+static bool isWindowDockAttachEligible(NSWindow* win) {
+  return win && [win isVisible] && ![win isMiniaturized] &&
+         ([win styleMask] & NSWindowStyleMaskFullScreen) == 0;
+}
+
+static void ensureDockTables() {
+  if (!gAttachedDockChildToParent) {
+    gAttachedDockChildToParent = [NSMapTable weakToWeakObjectsMapTable];
+  }
+  if (!gPreDetachedDockChildToParent) {
+    gPreDetachedDockChildToParent = [NSMapTable weakToWeakObjectsMapTable];
+  }
+}
+
+static bool hasAnyDockTrackedChild() {
+  if (gAttachedDockChildToParent) {
+    for (NSWindow* w in gAttachedDockChildToParent) {
+      if (w) return true;
+    }
+  }
+  if (gPreDetachedDockChildToParent) {
+    for (NSWindow* w in gPreDetachedDockChildToParent) {
+      if (w) return true;
+    }
+  }
+  return false;
+}
+
+static void preDetachTrackedDockChild(NSWindow* childWin, NSWindow* parentWin) {
+  if (!childWin || !parentWin) return;
+  [gAttachedDockChildToParent removeObjectForKey:childWin];
+  if ([childWin parentWindow] == parentWin) {
+    [parentWin removeChildWindow:childWin];
+  }
+  [gPreDetachedDockChildToParent setObject:parentWin forKey:childWin];
+}
+
+static void reattachPreDetachedChildrenForParent(NSWindow* parentWin) {
+  if (!parentWin || !gPreDetachedDockChildToParent || !isWindowDockAttachEligible(parentWin)) return;
+  NSMutableArray<NSWindow*>* toReattach = nil;
+  for (NSWindow* childWin in gPreDetachedDockChildToParent) {
+    if (!childWin) continue;
+    NSWindow* pWin = [gPreDetachedDockChildToParent objectForKey:childWin];
+    if (pWin == parentWin) {
+      if (!toReattach) toReattach = [NSMutableArray array];
+      [toReattach addObject:childWin];
+    }
+  }
+  if (!toReattach) return;
+  for (NSWindow* childWin in toReattach) {
+    [gPreDetachedDockChildToParent removeObjectForKey:childWin];
+    if (!isWindowDockAttachEligible(childWin)) continue;
+    NSWindow* currentParent = [childWin parentWindow];
+    if (currentParent && currentParent != parentWin) {
+      [currentParent removeChildWindow:childWin];
+    }
+    if ([childWin parentWindow] != parentWin) {
+      [parentWin addChildWindow:childWin ordered:NSWindowAbove];
+    }
+    [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
+  }
+}
+
+static void stopDockChildPreDetachMonitorInternal() {
+  if (gDockChildPreDetachMonitor) {
+    [NSEvent removeMonitor:gDockChildPreDetachMonitor];
+    gDockChildPreDetachMonitor = nil;
+  }
+  [gAttachedDockChildToParent removeAllObjects];
+  [gPreDetachedDockChildToParent removeAllObjects];
+}
+
+static void syncDockPreDetachStateForEventWindow(NSWindow* evWin) {
+  if (!evWin) return;
+  NSWindow* attachedParent =
+      gAttachedDockChildToParent ? [gAttachedDockChildToParent objectForKey:evWin] : nil;
+  if (attachedParent) {
+    preDetachTrackedDockChild(evWin, attachedParent);
+    return;
+  }
+  reattachPreDetachedChildrenForParent(evWin);
+}
+
+static void ensureDockChildPreDetachMonitor() {
+  if (gDockChildPreDetachMonitor) return;
+  NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskMouseMoved;
+  gDockChildPreDetachMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                                      handler:^NSEvent*(NSEvent* event) {
+    NSWindow* evWin = [event window];
+    if (!evWin) return event;
+    NSEventType type = [event type];
+    if (type == NSEventTypeLeftMouseDown) {
+      syncDockPreDetachStateForEventWindow(evWin);
+      return event;
+    }
+    // Chromium `-webkit-app-region: drag` / WindowServer drag regions can start moving a window
+    // before NSEventTypeLeftMouseDown reaches this local monitor, so pre-detach on titlebar hover
+    // while the primary button is released (and re-attach on anchor titlebar hover).
+    if (type == NSEventTypeMouseMoved && ([NSEvent pressedMouseButtons] & 1) == 0) {
+      NSRect frame = [evWin frame];
+      NSPoint loc = [event locationInWindow];
+      if (loc.x >= 0.0 && loc.x <= frame.size.width && loc.y >= frame.size.height - 48.0 &&
+          loc.y <= frame.size.height) {
+        syncDockPreDetachStateForEventWindow(evWin);
+      }
+    }
+    return event;
+  }];
+}
+
+static napi_value AttachChildWindow(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  if (argc < 2 || ![NSThread isMainThread]) return makeBool(env, false);
+
+  NSWindow* parentWin = resolveWindowFromBufferArg(env, args[0]);
+  NSWindow* childWin = resolveWindowFromBufferArg(env, args[1]);
+  if (!parentWin || !childWin || parentWin == childWin) {
+    return makeBool(env, false);
+  }
+  if (!isWindowDockAttachEligible(parentWin) || !isWindowDockAttachEligible(childWin)) {
+    return makeBool(env, false);
+  }
+
+  ensureDockTables();
+  [gPreDetachedDockChildToParent removeObjectForKey:childWin];
+  [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
+  ensureDockChildPreDetachMonitor();
+
+  NSWindow* currentParent = [childWin parentWindow];
+  if (currentParent == parentWin) {
+    return makeBool(env, true);
+  }
+  if (currentParent) {
+    [currentParent removeChildWindow:childWin];
+  }
+  [parentWin addChildWindow:childWin ordered:NSWindowAbove];
+  return makeBool(env, true);
+}
+
+static napi_value DetachChildWindow(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  if (argc < 2 || ![NSThread isMainThread]) return makeBool(env, false);
+
+  NSWindow* parentWin = resolveWindowFromBufferArg(env, args[0]);
+  NSWindow* childWin = resolveWindowFromBufferArg(env, args[1]);
+  if (!childWin) return makeBool(env, false);
+
+  if (gAttachedDockChildToParent) {
+    [gAttachedDockChildToParent removeObjectForKey:childWin];
+  }
+  if (gPreDetachedDockChildToParent) {
+    [gPreDetachedDockChildToParent removeObjectForKey:childWin];
+  }
+  if (gDockChildPreDetachMonitor && !hasAnyDockTrackedChild()) {
+    [NSEvent removeMonitor:gDockChildPreDetachMonitor];
+    gDockChildPreDetachMonitor = nil;
+  }
+
+  NSWindow* currentParent = [childWin parentWindow];
+  if (!currentParent) {
+    return makeBool(env, true);
+  }
+  if (parentWin && currentParent != parentWin) {
+    return makeBool(env, false);
+  }
+  [currentParent removeChildWindow:childWin];
+  return makeBool(env, true);
+}
+
+static napi_value IsChildWindowAttached(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  if (argc < 2 || ![NSThread isMainThread]) return makeBool(env, false);
+
+  NSWindow* parentWin = resolveWindowFromBufferArg(env, args[0]);
+  NSWindow* childWin = resolveWindowFromBufferArg(env, args[1]);
+  if (!parentWin || !childWin) return makeBool(env, false);
+  return makeBool(env, [childWin parentWindow] == parentWin);
+}
+
 extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
   return 8;
 }
@@ -1802,8 +2036,8 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
       fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnEnableWinDragMon, fnPerformWinDrag,
-      fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay,
-      fnStartGlide, fnStopGlide;
+      fnMoveWinDelta, fnAttachChild, fnDetachChild, fnIsChildAttached, fnStartSwipe, fnStopSwipe,
+      fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay, fnStartGlide, fnStopGlide;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -1817,6 +2051,10 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "isPrimaryMouseButtonPressed", NAPI_AUTO_LENGTH, IsPrimaryMouseButtonPressed, nullptr, &fnIsPrimaryPressed);
   napi_create_function(env, "enableWindowDragMonitor", NAPI_AUTO_LENGTH, EnableWindowDragMonitor, nullptr, &fnEnableWinDragMon);
   napi_create_function(env, "performWindowDrag", NAPI_AUTO_LENGTH, PerformWindowDrag, nullptr, &fnPerformWinDrag);
+  napi_create_function(env, "moveWindowByDelta", NAPI_AUTO_LENGTH, MoveWindowByDelta, nullptr, &fnMoveWinDelta);
+  napi_create_function(env, "attachChildWindow", NAPI_AUTO_LENGTH, AttachChildWindow, nullptr, &fnAttachChild);
+  napi_create_function(env, "detachChildWindow", NAPI_AUTO_LENGTH, DetachChildWindow, nullptr, &fnDetachChild);
+  napi_create_function(env, "isChildWindowAttached", NAPI_AUTO_LENGTH, IsChildWindowAttached, nullptr, &fnIsChildAttached);
   napi_create_function(env, "startScrollSwipeMonitor", NAPI_AUTO_LENGTH, StartScrollSwipeMonitor, nullptr, &fnStartSwipe);
   napi_create_function(env, "stopScrollSwipeMonitor", NAPI_AUTO_LENGTH, StopScrollSwipeMonitor, nullptr, &fnStopSwipe);
   napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
@@ -1837,6 +2075,10 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "isPrimaryMouseButtonPressed", fnIsPrimaryPressed);
   napi_set_named_property(env, exports, "enableWindowDragMonitor", fnEnableWinDragMon);
   napi_set_named_property(env, exports, "performWindowDrag", fnPerformWinDrag);
+  napi_set_named_property(env, exports, "moveWindowByDelta", fnMoveWinDelta);
+  napi_set_named_property(env, exports, "attachChildWindow", fnAttachChild);
+  napi_set_named_property(env, exports, "detachChildWindow", fnDetachChild);
+  napi_set_named_property(env, exports, "isChildWindowAttached", fnIsChildAttached);
   napi_set_named_property(env, exports, "startScrollSwipeMonitor", fnStartSwipe);
   napi_set_named_property(env, exports, "stopScrollSwipeMonitor", fnStopSwipe);
   napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);
