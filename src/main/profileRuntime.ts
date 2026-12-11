@@ -221,7 +221,7 @@ export class ProfileRuntime {
       initialVisible: !initialLayout.rightCollapsed,
       alwaysOnTop: initialLayout.alwaysOnTop,
       keepRunningInBackground: initialSettings.keepRunningInBackground,
-      tarouSoundEnabled: false,
+      primarySidePanelAudioEnabled: false,
       getGameMuted: () => this.windowManager.getLayoutState().isMuted,
       getGameTabInfo: () => this.windowManager.getGameTabInfo(),
       navigateGame: (url) => this.windowManager.navigate(url),

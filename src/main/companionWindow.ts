@@ -18,8 +18,6 @@ import {
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_NAME,
-  getGameEntryOrigin,
-  getGameEntryUrl,
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
   type AddressBarSearchEngine,
@@ -29,7 +27,6 @@ import {
   type CompanionTitlebarActionPayload,
   type CompanionTitlebarState,
   type GameEntryId,
-  type GamePageMetrics,
   type ProfileInfo,
   type QuickSiteItem,
   type WindowDockSide,
@@ -102,192 +99,37 @@ import {
   navigateHistoryForward,
 } from './window/historyNavigation'
 import { getWindowFrameInsets, type WindowDockManager } from './windowDockManager'
+import {
+  boundsDiffer,
+  boundsEqual,
+  clampCompanionRestoreBounds,
+  getCompanionBgForTheme,
+  sizeDiffers,
+  normalizeCompanionUrl,
+  resolveCompanionEntryReloadAction,
+} from './companion/geometry'
+import {
+  buildDockMenuItems as buildDockItems,
+  buildPageBarsMenuItems as buildPageBarsItems,
+  buildZoomMenuItems as buildZoomItems,
+  type CompanionMenuContext,
+} from './companion/menus'
+import { buildCompanionTitlebarState } from './companion/titlebar'
+import {
+  COMPANION_TITLE_BAR_HEIGHT,
+  DEFAULT_COMPANION_HEIGHT,
+  DEFAULT_COMPANION_WIDTH,
+  MIN_COMPANION_HEIGHT,
+  MIN_COMPANION_WIDTH,
+  WORK_AREA_OVERFLOW_TOLERANCE_PX,
+  type CompanionWindowEntry,
+  type CompanionWindowManagerOptions,
+  type CompanionWindowSummary,
+  type OpenCompanionWindowOptions,
+} from './companion/types'
 
-export const COMPANION_TITLE_BAR_HEIGHT = 34
-const DEFAULT_COMPANION_HASH = '#quest/assist'
-const DEFAULT_COMPANION_WIDTH = 360
-const DEFAULT_COMPANION_HEIGHT = 780
-const MIN_COMPANION_WIDTH = 320
-const MIN_COMPANION_HEIGHT = 480
-const WORK_AREA_OVERFLOW_TOLERANCE_PX = 8
-const ZOOM_PRESETS = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5] as const
-
-export interface CompanionWindowManagerOptions {
-  profile: ProfileInfo
-  partition: string
-  preloadDir: string
-  rendererDir: string
-  dockManager: WindowDockManager
-  bookmarkManager?: BookmarkManager
-  floatingBallManager?: FloatingBallManager
-  gestureManager?: GestureManager
-  getLanguage?: () => AppLanguage
-  getTheme?: () => AppTheme
-  getDefaultGameEntry?: () => GameEntryId
-  getAnchorWindow?: () => BaseWindow | null
-  getDefaultZoomFactor?: () => number
-  getDefaultAlwaysOnTop?: () => boolean
-  getDefaultMobageBarVisible?: () => boolean
-  getDefaultGbfSubmenuVisible?: () => boolean
-  getDefaultGreeTouchEmulation?: () => boolean
-  getCompanionStartPage?: () => CompanionStartPageConfig
-  getAddressBarVisible?: () => boolean
-  getAddressBarSearchEngine?: () => AddressBarSearchEngine
-  getAddressBarQuickSites?: () => QuickSiteItem[]
-  toggleAddressBarQuickSite?: (input: { url: string; title?: string }) => { added: boolean }
-  applyAddressBarQuickSitePresets?: () => void
-  onOpenQuickSitesSettings?: () => void
-  getKeepRunningInBackground?: () => boolean
-  getOverlayPersistentWhenUnfocused?: () => boolean
-  getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
-  onNavigateMainWindow?: (url: string) => void
-  onOpenBookmarkManager?: (editIndex?: number) => void
-  onOpenFloatingBallSettings?: () => void
-  onOpenTarouWindowPanel?: () => void
-  diagnosticsSink?: DiagnosticsSink
-}
-
-export interface OpenCompanionWindowOptions {
-  url?: string
-  dockSide?: WindowDockSide
-  zoomFactor?: number
-  mobageBarVisible?: boolean
-  gbfSubmenuVisible?: boolean
-}
-
-export interface CompanionWindowSummary {
-  id: number
-  windowKey: string
-  url: string
-  dockSide: WindowDockSide
-  zoomFactor: number
-  isMuted: boolean
-}
-
-interface CompanionWindowEntry {
-  windowKey: string
-  runtimeKey: string
-  win: BrowserWindow
-  gameClipView: View
-  gameView: WebContentsView
-  leftMaskView: View | null
-  rightMaskView: View | null
-  macClipper: MacViewClipper
-  bookmarkOverlay: BookmarkOverlay
-  floatingBallOverlay: FloatingBallOverlay
-  gestureOverlay: GestureOverlay
-  winSnapCtrl: WinSnapMaximizeController
-  reloadGuard: ReloadMetricsGuard
-  mobileScrollbarCssCtrl: MobileScrollbarCssController
-  mobileTouchEmulationCtrl: MobileTouchEmulationController
-  metrics: GamePageMetrics
-  stableGbfGameWidth: number
-  lastClipBounds: Rectangle | null
-  lastGameBounds: Rectangle | null
-  dockSide: WindowDockSide
-  zoomFactor: number
-  isMuted: boolean
-  mobageBarVisible: boolean
-  gbfSubmenuVisible: boolean
-  currentUrl: string
-  isProgrammaticResize: boolean
-  disposeTrackpadSwipe: (() => void) | null
-  disposeModifierGesture: (() => void) | null
-  childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
-  wasVisibleBeforeBossKey: boolean
-  wasMutedBeforeBossKey: boolean
-  externalExpandRestoreSnapshot: {
-    preExpandBounds: Rectangle
-    expandedBounds: Rectangle
-  } | null
-}
-
-function normalizeCompanionUrl(
-  rawUrl?: string,
-  fallbackEntry: GameEntryId = DEFAULT_GAME_ENTRY,
-): string {
-  if (typeof rawUrl === 'string') {
-    const trimmed = rawUrl.trim()
-    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-      return trimmed
-    }
-  }
-  return getGameEntryUrl(fallbackEntry, DEFAULT_COMPANION_HASH)
-}
-
-export function resolveCompanionEntryReloadAction(
-  currentUrl: string,
-  targetEntry: GameEntryId,
-): { kind: 'reload' } | { kind: 'navigate'; url: string } | { kind: 'none' } {
-  if (!currentUrl) return { kind: 'none' }
-  try {
-    const parsed = new URL(currentUrl)
-    if (!isGBFGameApiHost(parsed.hostname)) {
-      return { kind: 'none' }
-    }
-    const targetOrigin = getGameEntryOrigin(targetEntry)
-    if (parsed.origin === targetOrigin) {
-      return { kind: 'reload' }
-    }
-    return {
-      kind: 'navigate',
-      url: `${targetOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`,
-    }
-  } catch {
-    return { kind: 'none' }
-  }
-}
-
-function boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
-  if (!a) return false
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-}
-
-function boundsDiffer(a: Rectangle, b: Rectangle, tolerancePx = 4): boolean {
-  return (
-    Math.abs(a.x - b.x) > tolerancePx ||
-    Math.abs(a.y - b.y) > tolerancePx ||
-    Math.abs(a.width - b.width) > tolerancePx ||
-    Math.abs(a.height - b.height) > tolerancePx
-  )
-}
-
-function sizeDiffers(a: Rectangle, b: Rectangle, tolerancePx = 4): boolean {
-  return Math.abs(a.width - b.width) > tolerancePx || Math.abs(a.height - b.height) > tolerancePx
-}
-
-function clampCompanionRestoreBounds(
-  target: Rectangle,
-  workArea: Rectangle,
-  frameExtraW: number,
-): { x: number; y: number; width: number } {
-  const insetX = Math.ceil(Math.max(0, frameExtraW) / 2)
-  const maxOuterWidth = workArea.width + frameExtraW
-  const minOuterWidth = Math.min(maxOuterWidth, MIN_COMPANION_WIDTH)
-  const width = Math.min(maxOuterWidth, Math.max(minOuterWidth, Math.round(target.width)))
-
-  const rawX = Math.round(target.x)
-  const minVisibleX = Math.min(80, width)
-  const horizontallyReachable =
-    rawX + width >= workArea.x + minVisibleX && rawX <= workArea.x + workArea.width - minVisibleX
-  const minX = workArea.x - insetX
-  const maxX = workArea.x + Math.max(-insetX, workArea.width - width + insetX)
-  const x = horizontallyReachable ? rawX : Math.min(maxX, Math.max(minX, rawX))
-
-  const rawY = Math.round(target.y)
-  const minVisibleTop = Math.min(40, Math.max(1, workArea.height))
-  const verticallyReachable =
-    rawY >= workArea.y - 8 && rawY <= workArea.y + workArea.height - minVisibleTop
-  const clampedHeight = Math.min(workArea.height, Math.max(1, Math.round(target.height)))
-  const maxY = workArea.y + Math.max(0, workArea.height - clampedHeight)
-  const y = verticallyReachable ? rawY : Math.min(maxY, Math.max(workArea.y, rawY))
-  return { x, y, width }
-}
-
-function getCompanionBgForTheme(theme: AppTheme): string {
-  return theme === 'light' ? '#eef2f7' : '#0a101c'
-}
-
+export { COMPANION_TITLE_BAR_HEIGHT } from './companion/types'
+export { resolveCompanionEntryReloadAction } from './companion/geometry'
 export class CompanionWindowManager {
   private profile: ProfileInfo
   private readonly partition: string
@@ -324,7 +166,7 @@ export class CompanionWindowManager {
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (editIndex?: number) => void
   private readonly onOpenFloatingBallSettings?: () => void
-  private readonly onOpenTarouWindowPanel?: () => void
+  private readonly onOpenPrimaryQuickPanel?: () => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
@@ -362,7 +204,8 @@ export class CompanionWindowManager {
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
     this.diagnosticsSink = options.diagnosticsSink
-    this.onOpenTarouWindowPanel = options.onOpenTarouWindowPanel
+    this.onOpenPrimaryQuickPanel =
+      options.onOpenPrimaryQuickPanel ?? options.onOpenTarouWindowPanel
   }
 
   private t(key: string, params?: Record<string, string | number>): string {
@@ -1132,7 +975,7 @@ export class CompanionWindowManager {
         this.toggleEntryAlwaysOnTop(entry)
       },
       openTarouWindowPanel: () => {
-        this.onOpenTarouWindowPanel?.()
+        this.onOpenPrimaryQuickPanel?.()
       },
       openCompanionWindow: () => {
         const targetUrl = resolveCompanionStartPageUrl(this.getCompanionStartPage?.(), {
@@ -1539,92 +1382,51 @@ export class CompanionWindowManager {
     entry.win.setMenuBarVisibility(false)
   }
 
+  private menuContext(entry: CompanionWindowEntry): CompanionMenuContext {
+    return {
+      entry,
+      t: (key, params) => this.t(key, params),
+      setZoomFactor: (rawZoom) => this.setEntryZoomFactor(entry, rawZoom),
+      setDockSide: (side) => this.dockManager.setWindowDockSide(entry.windowKey, side),
+      toggleMobageBar: () => this.toggleEntryMobageBar(entry),
+      toggleGbfSubmenu: () => this.toggleEntryGbfSubmenu(entry),
+      toggleMute: () => this.toggleEntryMute(entry),
+    }
+  }
+
   private buildZoomMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return [
-      {
-        label: this.t('menus.companionWindow.zoomIn'),
-        click: () => this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1),
-      },
-      {
-        label: this.t('menus.companionWindow.zoomOut'),
-        click: () => this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1),
-      },
-      {
-        label: this.t('menus.companionWindow.resetZoom'),
-        click: () => this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR),
-      },
-      { type: 'separator' },
-      ...ZOOM_PRESETS.map((preset) => ({
-        label: `${Math.round(preset * 100)}%`,
-        type: 'radio' as const,
-        checked: Math.abs(entry.zoomFactor - preset) < 0.01,
-        click: () => this.setEntryZoomFactor(entry, preset),
-      })),
-    ]
+    return buildZoomItems(this.menuContext(entry))
   }
 
   private buildDockMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return [
-      {
-        label: this.t('menus.companionWindow.dockLeft'),
-        type: 'radio',
-        checked: entry.dockSide === 'left',
-        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'left'),
-      },
-      {
-        label: this.t('menus.companionWindow.dockRight'),
-        type: 'radio',
-        checked: entry.dockSide === 'right',
-        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'right'),
-      },
-      {
-        label: this.t('menus.companionWindow.dockFree'),
-        type: 'radio',
-        checked: entry.dockSide === 'none',
-        click: () => this.dockManager.setWindowDockSide(entry.windowKey, 'none'),
-      },
-    ]
+    return buildDockItems(this.menuContext(entry))
   }
 
   private buildPageBarsMenuItems(entry: CompanionWindowEntry): MenuItemConstructorOptions[] {
-    return [
-      {
-        label: this.t('menus.companionWindow.showMobageBar'),
-        type: 'checkbox',
-        checked: entry.mobageBarVisible,
-        click: () => this.toggleEntryMobageBar(entry),
-      },
-      {
-        label: this.t('menus.companionWindow.showGbfSubmenu'),
-        type: 'checkbox',
-        checked: entry.gbfSubmenuVisible,
-        click: () => this.toggleEntryGbfSubmenu(entry),
-      },
-    ]
+    return buildPageBarsItems(this.menuContext(entry))
   }
 
   private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
-    const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
     const currentUrl = this.getEntryCurrentUrl(entry)
     const quickSites = this.getAddressBarQuickSites?.() ?? []
-    return {
+    return buildCompanionTitlebarState({
+      win: entry.win,
+      isMuted: entry.isMuted,
+      mobageBarVisible: entry.mobageBarVisible,
+      gbfSubmenuVisible: entry.gbfSubmenuVisible,
       platform: process.platform,
       theme: this.getTheme() === 'dark' ? 'dark' : 'light',
       language: this.getLanguage(),
       title: this.buildTitlebarTitle(),
       profileColor: this.profile.color || '#38bdf8',
-      isMuted: entry.isMuted,
-      alwaysOnTop: !entry.win.isDestroyed() && entry.win.isAlwaysOnTop(),
-      isMaximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
-      isFullScreen: !entry.win.isDestroyed() && entry.win.isFullScreen(),
-      hasDesktopPageBarActive:
-        !mobileViewportMode && (entry.mobageBarVisible || entry.gbfSubmenuVisible),
       currentUrl,
-      gameEntry: this.getDefaultGameEntry(),
+      mobileViewportMode: isMobileGameEntry(this.getDefaultGameEntry()),
       addressBarVisible: Boolean(this.getAddressBarVisible?.()),
-      addressBarSearchEngine: this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+      addressBarSearchEngine:
+        this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
       isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, currentUrl)),
-    }
+      gameEntry: this.getDefaultGameEntry(),
+    })
   }
 
   private pushEntryTitlebarState(entry: CompanionWindowEntry): void {

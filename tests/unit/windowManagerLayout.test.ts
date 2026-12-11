@@ -405,6 +405,7 @@ import {
   getImmersiveModeShortcutLabel,
 } from '../../src/shared/platform'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import { createTarouCompatProfile } from '../../src/main/extensionCompatProfile'
 import {
   isWindows11Release,
   WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
@@ -901,6 +902,7 @@ describe('Tarou side panel window.open routing', () => {
       getGameTabInfo: () => wm.getGameTabInfo(),
       navigateGame: (url) => wm.navigate(url),
       onCompanionOpenRequested,
+      getExtensionCompatProfile: () => createTarouCompatProfile(),
       onUserHidden: () => wm.markUserHiddenToolPanel(),
       onPanelWidthCommitted: (width) => wm.setRightWidth(width, { fromPanelWindow: true }),
     })
