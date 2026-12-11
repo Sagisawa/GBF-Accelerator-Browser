@@ -1,38 +1,21 @@
-import { computed, ref, shallowRef, watch } from 'vue'
+import { watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
-  APP_FULL_NAME,
-  APP_REPO_SLUG,
-  APP_REPO_URL,
-  APP_SHORT_NAME,
   clampGameZoomFactor,
-  DEFAULT_APP_SETTINGS,
-  DEFAULT_BOSS_KEY_CONFIG,
-  DEFAULT_DOCK_STATE,
-  DEFAULT_GAME_ENTRY,
-  DEFAULT_GAME_ZOOM_FACTOR,
-  DEFAULT_PROFILE_COLOR,
-  DEFAULT_PROFILE_ID,
-  DEFAULT_PROFILE_NAME,
-  getGameEntryUrl,
   type ActiveRightTab,
   type AddressBarSearchEngine,
   type AppLanguage,
-  type AppMeta,
   type AppSettings,
   type AppTheme,
   type BossKeyConfig,
   type CompanionStartPageConfig,
   type CreateProfileInput,
   type DockState,
-  type DownloadItemInfo,
-  type EngineInfo,
   type ExperimentalSectionId,
   type GameEntryId,
   type HomePageConfig,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
-  type LayoutState,
   type LogEntry,
   type ManagedProxyState,
   type OpenCompanionInput,
@@ -44,22 +27,18 @@ import {
   type RenameProfileInput,
   type SetProfileDockModeInput,
   type SetProfileGameEntryInput,
-  type TarouHostStatus,
   type UpdateStatusState,
   type WindowDockSide,
 } from '@shared/types'
-import { DEFAULT_GESTURE_BINDINGS, DEFAULT_GESTURE_CONFIG, type GestureConfig } from '@shared/gestures'
+import type { GestureConfig } from '@shared/gestures'
 import {
   buildBookmarkConfigPatch,
-  DEFAULT_BOOKMARK_CONFIG,
-  DEFAULT_BOOKMARK_LIST,
   type BookmarkConfig,
   type BookmarkImportResult,
   type BookmarkItem,
   type BookmarkState,
 } from '@shared/bookmarks'
 import {
-  createDefaultFloatingBallState,
   type FloatingBallConfigPatch,
   type FloatingBallCreateInput,
   type FloatingBallItemPatch,
@@ -81,23 +60,16 @@ import type {
 import type {
   ImportUserscriptResult,
   UserscriptActionResult,
-  UserscriptHostStatus,
 } from '@shared/userscripts'
 import type {
   CustomExtensionActionResult,
-  CustomExtensionsHostStatus,
   CustomExtensionViewTarget,
   ImportCustomExtensionResult,
 } from '@shared/customExtensions'
-import { applyDomLanguage, getStoredLanguage } from '../utils/language'
-import { resolveInitialPlatform } from '@shared/platform'
-import {
-  applyDomTheme,
-  applyDomThemeWithTransition,
-  getStoredTheme,
-  type ThemeTransitionOrigin,
-} from '../utils/theme'
+import { applyDomLanguage } from '../utils/language'
+import { applyDomTheme, applyDomThemeWithTransition, type ThemeTransitionOrigin } from '../utils/theme'
 import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnapshotSync'
+import { createShellLogBuffer, createShellStoreState } from './shell/state'
 
 /**
  * A log line as rendered by the shell. `_seq` is a renderer-local monotonic id used as the
@@ -107,14 +79,12 @@ import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnap
  */
 import {
   formatByteSize,
-  type CacheFeedback,
   type GoCacheTaskStatus,
   type GoConfig,
   type GoRuntimeStatus,
   type LatencyTestResult,
   type MigrateStandardMode,
   type MigrateStandardResult,
-  type ShellLogEntry,
   type UpstreamCandidate,
   type UpstreamDetectResult,
 } from './shell/types'
@@ -123,72 +93,36 @@ export { formatByteSize } from './shell/types'
 export type * from './shell/types'
 
 export const useShellStore = defineStore('shell', () => {
-  const engineInfo = ref<EngineInfo>({
-    mode: 'unavailable',
-    proxyPort: 8124,
-    controlPort: 8125,
-    binaryPath: null,
-    baseDir: '',
-    detectedCacheDir: '',
-    cacheSource: '',
-    caFingerprint256: null,
-    error: null,
-  })
-  const runtimeStatus = ref<GoRuntimeStatus | null>(null)
-  const cacheTaskStatus = ref<GoCacheTaskStatus | null>(null)
-  const goConfig = ref<GoConfig | null>(null)
-  const managedProxyState = ref<ManagedProxyState>({
-    supported: false,
-    followSystemProxy: false,
-    resolvedProxyUrl: null,
-    appliedMode: 'none',
-    appliedUpstreamProxy: '',
-    appliedDirectMode: false,
-    lastCheckedAt: null,
-    noteCode: null,
-    noteDetail: null,
-  })
-  // Log lines are append-only and never mutated in place, so a shallowRef keeps Vue from
-  // proxying every entry (and every nested string) on each incoming SSE batch.
-  const logs = shallowRef<ShellLogEntry[]>([])
-
-  const layout = ref<LayoutState>({
-    rightWidth: 400,
-    activeTab: 'tarou',
-    rightCollapsed: false,
-    mobageBarVisible: false,
-    gbfSubmenuVisible: false,
-    isMuted: false,
-    isDevToolsOpen: false,
-    currentUrl: getGameEntryUrl(DEFAULT_GAME_ENTRY),
-    tarouManageOpen: false,
-    skipRaidAnimCss: false,
-    greeTouchEmulation: true,
-    gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
-    alwaysOnTop: false,
-    isFullScreen: false,
-    isMaximized: false,
-    gameEntry: DEFAULT_GAME_ENTRY,
-    profileId: DEFAULT_PROFILE_ID,
-    profileName: DEFAULT_PROFILE_NAME,
-    profileColor: DEFAULT_PROFILE_COLOR,
-    gameLoadError: null,
-  })
-
-  const tarouStatus = ref<TarouHostStatus>({
-    enabled: true,
-    soundEnabled: false,
-    loaded: false,
-    sourceDir: null,
-    sourceSource: 'not-found',
-    extensionId: null,
-    name: null,
-    version: null,
-    sidePanelUrl: null,
-    badgeText: '',
-    error: null,
-    capabilityGaps: [],
-  })
+  const shellState = createShellStoreState()
+  const engineInfo = shellState.engineInfo
+  const runtimeStatus = shellState.runtimeStatus
+  const cacheTaskStatus = shellState.cacheTaskStatus
+  const goConfig = shellState.goConfig
+  const managedProxyState = shellState.managedProxyState
+  const logs = shellState.logs
+  const layout = shellState.layout
+  const tarouStatus = shellState.tarouStatus
+  const appMeta = shellState.appMeta
+  const appSettings = shellState.appSettings
+  const appSettingsLoaded = shellState.appSettingsLoaded
+  const trackpadSwipeSystemEnabled = shellState.trackpadSwipeSystemEnabled
+  const updateState = shellState.updateState
+  const profiles = shellState.profiles
+  const dockState = shellState.dockState
+  const gestureConfig = shellState.gestureConfig
+  const bookmarkState = shellState.bookmarkState
+  const pendingBookmarkEditIndex = shellState.pendingBookmarkEditIndex
+  const pendingExperimentalSection = shellState.pendingExperimentalSection
+  const floatingBallState = shellState.floatingBallState
+  const userscriptStatus = shellState.userscriptStatus
+  const customExtensionsStatus = shellState.customExtensionsStatus
+  const isDraggingSplitter = shellState.isDraggingSplitter
+  const statusMessage = shellState.statusMessage
+  const cacheFeedback = shellState.cacheFeedback
+  const downloads = shellState.downloads
+  const tarouToast = shellState.tarouToast
+  const hitRatePercent = shellState.hitRatePercent
+  const shellRole = shellState.shellRole
 
   const {
     selectTarouDir,
@@ -201,140 +135,13 @@ export const useShellStore = defineStore('shell', () => {
     toggleTarouManage,
   } = createTarouActions({ tarouStatus, layout })
 
-  const initialPlatform = resolveInitialPlatform() ?? 'win32'
-
-  const appMeta = ref<AppMeta>({
-    name: APP_FULL_NAME,
-    shortName: APP_SHORT_NAME,
-    version: '1.0.2',
-    repoSlug: APP_REPO_SLUG,
-    repoUrl: APP_REPO_URL,
-    platform: initialPlatform,
-  })
-
-  const appSettings = ref<AppSettings>({
-    ...DEFAULT_APP_SETTINGS,
-    theme: getStoredTheme(),
-    language: getStoredLanguage(),
-    bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
-    // Mirrors the main process platform default, so the macOS settings card does not
-    // flash an "off" toggle in the window before the real settings arrive over IPC.
-    trackpadSwipeEnabled: initialPlatform === 'darwin',
-  })
-  const appSettingsLoaded = ref(false)
-  const trackpadSwipeSystemEnabled = ref<boolean | null>(null)
-
-  const updateState = ref<UpdateStatusState>({
-    phase: 'idle',
-    currentVersion: '1.0.2',
-    availableVersion: null,
-    releaseDate: null,
-    releaseNotes: null,
-    progress: null,
-    canAutoInstall: false,
-    installMode: 'none',
-    selectedAsset: null,
-    availableAssets: [],
-    platform: resolveInitialPlatform() ?? 'win32',
-    downloadedFilePath: null,
-    canOpenDownloadedFile: false,
-    stageNote: null,
-    isPackaged: false,
-    dismissed: false,
-    lastCheckedAt: null,
-    error: null,
-  })
-
-  const profiles = ref<ProfileInfo[]>([])
-  const dockState = ref<DockState>({
-    ...DEFAULT_DOCK_STATE,
-    placements: {},
-  })
-
-  const gestureConfig = ref<GestureConfig>({
-    ...DEFAULT_GESTURE_CONFIG,
-    bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
-  })
-
-  const bookmarkState = ref<BookmarkState>({
-    list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
-    config: { ...DEFAULT_BOOKMARK_CONFIG },
-  })
-  const pendingBookmarkEditIndex = ref<number | null>(null)
-  const pendingExperimentalSection = ref<ExperimentalSectionId | null>(null)
-  const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
-  const userscriptStatus = ref<UserscriptHostStatus>({
-    masterEnabled: false,
-    clipboardReadEnabled: false,
-    loaded: false,
-    extensionId: null,
-    scripts: [],
-    error: null,
-  })
-  const customExtensionsStatus = ref<CustomExtensionsHostStatus>({
-    masterEnabled: false,
-    extensions: [],
-    error: null,
-  })
-
-  const isDraggingSplitter = ref(false)
-  const statusMessage = ref<string | null>(null)
-  const cacheFeedback = ref<CacheFeedback | null>(null)
-  const downloads = ref<DownloadItemInfo[]>([])
-  const tarouToast = ref<{ title: string; message: string } | null>(null)
   let toastTimer: number | null = null
   let observedCacheTaskKind: 'audit' | 'slim' | null = null
   let lastStartedCacheTaskId: string | null = null
 
-  const hitRatePercent = computed(() => {
-    const req = runtimeStatus.value?.requests
-    if (!req) return '0.0'
-    const hits = req.total_hits ?? 0
-    const misses = req.cache_misses ?? 0
-    const total = hits + misses
-    if (total <= 0) return '0.0'
-    return ((hits / total) * 100).toFixed(1)
-  })
-
-  const MAX_LOGS = 150
-  /** Renderer-local monotonic id; reset per store instance so keys never collide across roles. */
-  let nextLogSeq = 0
-
-  /**
-   * A log frame may carry any valid JSON (`null`, a bare string, a number), so entries are
-   * normalised before rendering instead of letting a non-object crash the whole batch.
-   */
-  function normalizeLogEntry(entry: unknown): LogEntry {
-    if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
-      return entry as LogEntry
-    }
-    if (typeof entry === 'string') return { raw: entry }
-    try {
-      return { raw: JSON.stringify(entry) ?? String(entry) }
-    } catch {
-      return { raw: String(entry) }
-    }
-  }
-
-  function stampLogEntries(entries: readonly unknown[]): ShellLogEntry[] {
-    const stamped: ShellLogEntry[] = []
-    for (const entry of entries) {
-      const normalized = normalizeLogEntry(entry)
-      // Frozen payloads are copied instead of throwing on defineProperty.
-      const item = (
-        Object.isExtensible(normalized) ? normalized : { ...normalized }
-      ) as ShellLogEntry
-      Object.defineProperty(item, '_seq', {
-        value: ++nextLogSeq,
-        enumerable: false,
-        configurable: true,
-      })
-      stamped.push(item)
-    }
-    return stamped
-  }
-
-  const shellRole = ref<'main' | 'panel'>('panel')
+  const logBuffer = createShellLogBuffer(150)
+  const MAX_LOGS = logBuffer.maxLogs
+  const stampLogEntries = logBuffer.stampLogEntries
   let initialized = false
   let pollTimer: number | null = null
   let lastSseStatusAt = 0
