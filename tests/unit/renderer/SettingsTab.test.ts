@@ -88,13 +88,19 @@ describe('SettingsTab.vue', () => {
     const windowsTab = mountTab()
     await nextTick()
     expect(windowsTab.find('[data-testid="gesture-modifier-trigger"]').exists()).toBe(false)
+    expect(windowsTab.text()).toContain(translate('zh', 'gestures.intro'))
     windowsTab.unmount()
 
     store.appMeta = { ...store.appMeta, platform: 'darwin' }
     const macTab = mountTab()
     await nextTick()
+    expect(macTab.text()).toContain(translate('zh', 'gestures.introMac'))
     const row = macTab.find('[data-testid="gesture-modifier-trigger"]')
     expect(row.exists()).toBe(true)
+    const macText = macTab.text()
+    expect(macText.indexOf(translate('zh', 'gestures.modifierTrigger'))).toBeLessThan(
+      macText.indexOf(translate('zh', 'gestures.showTrail')),
+    )
     expect(store.gestureConfig.modifierTrigger).toBe('alt')
     expect(row.text()).toContain(translate('zh', 'gestures.modifierAlt'))
     expect(row.text()).toContain(translate('zh', 'gestures.modifierControl'))

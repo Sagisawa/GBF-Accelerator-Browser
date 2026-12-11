@@ -952,6 +952,8 @@ export const en: TranslationSchema = {
     title: 'Mouse Gestures',
     enableAria: 'Enable Mouse Gestures',
     intro: 'Hold right mouse button and drag over the game viewport to trigger actions. Trails render in an isolated overlay with zero page DOM injection.',
+    introMac:
+      'Hold right mouse button and drag, or hold a modifier key and glide one finger on your trackpad over the game viewport to trigger actions. Trails render in an isolated overlay with zero page DOM injection.',
     showTrail: 'Show Gesture Trail',
     showHint: 'Show Direction & Action HUD',
     modifierTrigger: 'Trackpad Modifier Glide',

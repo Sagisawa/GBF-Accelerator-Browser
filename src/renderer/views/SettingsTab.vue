@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
     <!-- macOS-only: the gesture source is a native NSEvent monitor. -->
-    <TrackpadSwipeCard v-if="store.appMeta.platform === 'darwin'" />
+    <TrackpadSwipeCard v-if="isMacPlatform" />
 
     <!-- General & Visual Options -->
     <UiCard>
@@ -418,21 +418,10 @@ onBeforeUnmount(() => {
       </UiCardHeader>
 
       <p class="text-[12px] text-label-tertiary leading-relaxed">
-        {{ t('gestures.intro') }}
+        {{ isMacPlatform ? t('gestures.introMac') : t('gestures.intro') }}
       </p>
 
       <div class="flex flex-col hairline-t pt-1">
-        <UiSettingRow
-          :label="t('gestures.showTrail')"
-          :model-value="config.showTrail"
-          @update:model-value="updatePatch({ showTrail: $event })"
-        />
-        <UiSettingRow
-          :label="t('gestures.showHint')"
-          :model-value="config.showHint"
-          @update:model-value="updatePatch({ showHint: $event })"
-        />
-
         <!-- macOS-only: the glide source is the native NSEvent monitor. -->
         <div
           v-if="isMacPlatform"
@@ -459,6 +448,17 @@ onBeforeUnmount(() => {
             "
           />
         </div>
+
+        <UiSettingRow
+          :label="t('gestures.showTrail')"
+          :model-value="config.showTrail"
+          @update:model-value="updatePatch({ showTrail: $event })"
+        />
+        <UiSettingRow
+          :label="t('gestures.showHint')"
+          :model-value="config.showHint"
+          @update:model-value="updatePatch({ showHint: $event })"
+        />
 
         <div class="flex items-center justify-between gap-2 py-2.5 hairline-b text-[12.5px] text-label-primary">
           <span class="font-medium">{{ t('gestures.trailColor') }}</span>
