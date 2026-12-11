@@ -416,8 +416,8 @@ export class ProfileRuntime {
       onCorruptStorage: this.reportCorruptStorage,
     })
     const initialTarouSound = this.tarouHost.isSoundEnabled()
-    this.windowManager.setTarouSoundEnabled(initialTarouSound)
-    this.extensionBridge.setTarouSoundEnabled(initialTarouSound)
+    this.windowManager.setPrimarySidePanelAudioEnabled(initialTarouSound)
+    this.extensionBridge.setPrimaryExtensionAudioEnabled(initialTarouSound)
 
     this.gestureOverlay = new GestureOverlay({
       preloadDir: options.preloadDir,
@@ -738,7 +738,7 @@ export class ProfileRuntime {
           run: async () => {
             const tarouStatus = await this.tarouHost.init(gameSession, gameTabId)
             if (this.disposed || !tarouStatus.sidePanelUrl) return
-            this.windowManager.mountTarouSidePanel(tarouStatus.sidePanelUrl, gameSession)
+            this.windowManager.mountPrimarySidePanel(tarouStatus.sidePanelUrl, gameSession)
           },
         },
         {
@@ -805,8 +805,8 @@ export class ProfileRuntime {
 
   setTarouSoundEnabled(enabled: boolean): ReturnType<TarouExtensionHost['getStatus']> {
     const status = this.tarouHost.setSoundEnabled(enabled)
-    this.windowManager.setTarouSoundEnabled(status.soundEnabled)
-    this.extensionBridge.setTarouSoundEnabled(status.soundEnabled)
+    this.windowManager.setPrimarySidePanelAudioEnabled(status.soundEnabled)
+    this.extensionBridge.setPrimaryExtensionAudioEnabled(status.soundEnabled)
     return status
   }
 

@@ -171,16 +171,21 @@ export class ToolPanelWindow {
     return win.webContents
   }
 
-  getTarouSidePanelWebContents(): WebContents | null {
+  getPrimarySidePanelWebContents(): WebContents | null {
     const wc = this.primarySidePanelView?.webContents
     if (!wc || wc.isDestroyed()) return null
     return wc
   }
 
+  /** @deprecated use getPrimarySidePanelWebContents */
+  getTarouSidePanelWebContents(): WebContents | null {
+    return this.getPrimarySidePanelWebContents()
+  }
+
   ownsWebContents(wc: WebContents): boolean {
     const shellWc = this.getWebContents()
     if (shellWc && shellWc === wc) return true
-    const sideWc = this.getTarouSidePanelWebContents()
+    const sideWc = this.getPrimarySidePanelWebContents()
     return Boolean(sideWc && sideWc === wc)
   }
 
@@ -189,7 +194,7 @@ export class ToolPanelWindow {
   }
 
   getSidePanelInfo(): { mounted: boolean; url: string | null } {
-    const wc = this.getTarouSidePanelWebContents()
+    const wc = this.getPrimarySidePanelWebContents()
     const mounted = Boolean(this.isPrimarySidePanelActiveMode() && wc && this.primarySidePanelUrl)
     return {
       mounted,
@@ -231,7 +236,7 @@ export class ToolPanelWindow {
     if (wc) {
       wc.setBackgroundThrottling(!this.keepRunningInBackground)
     }
-    const sideWc = this.getTarouSidePanelWebContents()
+    const sideWc = this.getPrimarySidePanelWebContents()
     if (sideWc) {
       sideWc.setBackgroundThrottling(!this.keepRunningInBackground)
     }
@@ -245,16 +250,21 @@ export class ToolPanelWindow {
     }
   }
 
-  setTarouSoundEnabled(enabled: boolean): void {
+  setPrimarySidePanelAudioEnabled(enabled: boolean): void {
     this.primarySidePanelAudioEnabled = Boolean(enabled)
-    const sideWc = this.getTarouSidePanelWebContents()
+    const sideWc = this.getPrimarySidePanelWebContents()
     if (sideWc) {
       sideWc.setAudioMuted(this.options.getGameMuted() || !this.primarySidePanelAudioEnabled)
     }
   }
 
+  /** @deprecated use setPrimarySidePanelAudioEnabled */
+  setTarouSoundEnabled(enabled: boolean): void {
+    this.setPrimarySidePanelAudioEnabled(enabled)
+  }
+
   syncGameMuted(muted: boolean): void {
-    const sideWc = this.getTarouSidePanelWebContents()
+    const sideWc = this.getPrimarySidePanelWebContents()
     if (sideWc) {
       sideWc.setAudioMuted(muted || !this.primarySidePanelAudioEnabled)
     }
@@ -265,7 +275,7 @@ export class ToolPanelWindow {
     const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
     if (safeVolume <= 0) return
 
-    const wc = this.getTarouSidePanelWebContents() ?? this.getWebContents()
+    const wc = this.getPrimarySidePanelWebContents() ?? this.getWebContents()
     if (wc && !wc.isDestroyed()) {
       void wc
         .executeJavaScript(
@@ -283,7 +293,7 @@ export class ToolPanelWindow {
     if (this.visibleDesired && this.activeTab === 'tarou' && !this.sidePanelManageOpen) {
       this.ensureSidePanelMountedWhenVisible()
     } else {
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
     }
     this.updateSidePanelBounds()
   }
@@ -411,10 +421,10 @@ export class ToolPanelWindow {
       this.ensureSidePanelMountedWhenVisible()
     })
     win.on('hide', () => {
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
     })
     win.on('minimize', () => {
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
     })
     win.on('resize', () => {
       this.updateSidePanelBounds()
@@ -452,7 +462,7 @@ export class ToolPanelWindow {
         clearTimeout(this.widthCommitTimer)
         this.widthCommitTimer = null
       }
-      this.unmountTarouSidePanel(false)
+      this.unmountPrimarySidePanel(false)
       if (this.win === win) {
         this.win = null
       }
@@ -505,7 +515,7 @@ export class ToolPanelWindow {
 
   hide(): void {
     this.visibleDesired = false
-    this.unmountTarouSidePanel(true)
+    this.unmountPrimarySidePanel(true)
     const win = this.getWindow()
     if (!win) return
     if (win.isVisible()) {
@@ -524,7 +534,7 @@ export class ToolPanelWindow {
     this.wasMinimizedBeforeBossKey = win.isMinimized()
     this.wasVisibleBeforeBossKey = win.isVisible() || this.wasMinimizedBeforeBossKey
     if (this.wasVisibleBeforeBossKey) {
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
       win.hide()
     }
   }
@@ -549,12 +559,12 @@ export class ToolPanelWindow {
     }
   }
 
-  mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void {
+  mountPrimarySidePanel(sidePanelUrl: string | null, gameSession: Session): void {
     if (this.isDisposed) return
 
     if (!sidePanelUrl) {
       this.sidePanelSession = null
-      this.unmountTarouSidePanel(false)
+      this.unmountPrimarySidePanel(false)
       return
     }
 
@@ -562,7 +572,7 @@ export class ToolPanelWindow {
     this.sidePanelSession = gameSession
 
     if (!this.isPrimarySidePanelActiveMode()) {
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
       return
     }
 
@@ -578,7 +588,7 @@ export class ToolPanelWindow {
         this.updateSidePanelBounds()
         return
       }
-      this.unmountTarouSidePanel(true)
+      this.unmountPrimarySidePanel(true)
     }
 
     const panelView = createExtensionSidePanelView({
@@ -603,7 +613,12 @@ export class ToolPanelWindow {
     void panelView.webContents.loadURL(sidePanelUrl)
   }
 
-  unmountTarouSidePanel(keepUrl = false): void {
+  /** @deprecated use mountPrimarySidePanel */
+  mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void {
+    this.mountPrimarySidePanel(sidePanelUrl, gameSession)
+  }
+
+  unmountPrimarySidePanel(keepUrl = false): void {
     if (!keepUrl) {
       this.primarySidePanelUrl = null
     }
@@ -624,11 +639,16 @@ export class ToolPanelWindow {
     }
   }
 
+  /** @deprecated use unmountPrimarySidePanel */
+  unmountTarouSidePanel(keepUrl = false): void {
+    this.unmountPrimarySidePanel(keepUrl)
+  }
+
   private ensureSidePanelMountedWhenVisible(): void {
     if (!this.isPrimarySidePanelActiveMode()) return
     this.options.onBeforeSidePanelExpand?.()
     if (!this.primarySidePanelView && this.primarySidePanelUrl && this.sidePanelSession) {
-      this.mountTarouSidePanel(this.primarySidePanelUrl, this.sidePanelSession)
+      this.mountPrimarySidePanel(this.primarySidePanelUrl, this.sidePanelSession)
     }
   }
 
@@ -672,7 +692,7 @@ export class ToolPanelWindow {
       this.widthCommitTimer = null
     }
     this.dockManager.unregisterWindow(TOOL_PANEL_WINDOW_KEY)
-    this.unmountTarouSidePanel(false)
+    this.unmountPrimarySidePanel(false)
     this.sidePanelSession = null
     const win = this.win
     this.win = null

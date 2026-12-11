@@ -696,7 +696,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, (event, mode: WindowDockSide) => {
     const runtime = ctx.resolveRuntime(event.sender)
     return runtime
-      ? runtime.windowDockManager.setTarouPopupMode(mode)
+      ? runtime.windowDockManager.setExtensionPopupMode(mode)
       : { ...DEFAULT_DOCK_STATE, placements: {} }
   })
   ipcMain.handle(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, (event, mode: WindowDockSide) => {

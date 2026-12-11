@@ -134,15 +134,23 @@ interface PersistedLayout {
 export interface ToolPanelDelegate {
   getWindow(): BaseWindow | null
   getWebContents(): WebContents | null
-  getTarouSidePanelWebContents(): WebContents | null
+  getPrimarySidePanelWebContents?(): WebContents | null
+  /** @deprecated use getPrimarySidePanelWebContents */
+  getTarouSidePanelWebContents?(): WebContents | null
   getSidePanelInfo(): { mounted: boolean; url: string | null }
   show(options?: { focus?: boolean }): void
   hide(): void
   setPanelWidth(width: number): void
   setActiveTabState(tab: ActiveRightTab, sidePanelManageOpen: boolean): void
-  mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void
-  unmountTarouSidePanel(keepUrl?: boolean): void
-  setTarouSoundEnabled(enabled: boolean): void
+  mountPrimarySidePanel?(sidePanelUrl: string | null, gameSession: Session): void
+  /** @deprecated use mountPrimarySidePanel */
+  mountTarouSidePanel?(sidePanelUrl: string | null, gameSession: Session): void
+  unmountPrimarySidePanel?(keepUrl?: boolean): void
+  /** @deprecated use unmountPrimarySidePanel */
+  unmountTarouSidePanel?(keepUrl?: boolean): void
+  setPrimarySidePanelAudioEnabled?(enabled: boolean): void
+  /** @deprecated use setPrimarySidePanelAudioEnabled */
+  setTarouSoundEnabled?(enabled: boolean): void
   syncGameMuted(muted: boolean): void
   playAudioInSidePanel(audioUrl: string, volume?: number): void
   setKeepRunningInBackground(enabled: boolean): void
@@ -412,9 +420,9 @@ export class WindowManager {
         getAlwaysOnTop: () => this.alwaysOnTop,
         getKeepRunningInBackground: () => this.keepRunningInBackground,
         getTarouAudioMuted: () => this.gameViewCtrl.isMutedState() || !this.primarySidePanelAudioEnabled,
-        getTarouSidePanelWebContents: () => this.getTarouSidePanelWebContents(),
+        getTarouSidePanelWebContents: () => this.getPrimarySidePanelWebContents(),
         setTarouSidePanelMuted: (muted) => {
-          const sideWc = this.getTarouSidePanelWebContents()
+          const sideWc = this.getPrimarySidePanelWebContents()
           if (sideWc) sideWc.setAudioMuted(muted)
         },
         trackPopupWindow: (popup, opts) =>
@@ -500,9 +508,41 @@ export class WindowManager {
       delegate.setGameEntry(this.gameEntry)
       delegate.setKeepRunningInBackground(this.keepRunningInBackground)
       delegate.syncAlwaysOnTop(this.alwaysOnTop)
-      delegate.setTarouSoundEnabled(this.primarySidePanelAudioEnabled)
+      this.setDelegatePrimarySidePanelAudioEnabled(this.primarySidePanelAudioEnabled, delegate)
       delegate.setActiveTabState(this.activeTab, this.sidePanelManageOpen)
     }
+  }
+
+  private getDelegatePrimarySidePanelWebContents(
+    delegate = this.toolPanelDelegate,
+  ): WebContents | null {
+    const fn = delegate?.getPrimarySidePanelWebContents ?? delegate?.getTarouSidePanelWebContents
+    return fn ? fn.call(delegate) : null
+  }
+
+  private mountDelegatePrimarySidePanel(
+    sidePanelUrl: string | null,
+    gameSession: Session,
+    delegate = this.toolPanelDelegate,
+  ): void {
+    const fn = delegate?.mountPrimarySidePanel ?? delegate?.mountTarouSidePanel
+    fn?.call(delegate, sidePanelUrl, gameSession)
+  }
+
+  private unmountDelegatePrimarySidePanel(
+    keepUrl = false,
+    delegate = this.toolPanelDelegate,
+  ): void {
+    const fn = delegate?.unmountPrimarySidePanel ?? delegate?.unmountTarouSidePanel
+    fn?.call(delegate, keepUrl)
+  }
+
+  private setDelegatePrimarySidePanelAudioEnabled(
+    enabled: boolean,
+    delegate = this.toolPanelDelegate,
+  ): void {
+    const fn = delegate?.setPrimarySidePanelAudioEnabled ?? delegate?.setTarouSoundEnabled
+    fn?.call(delegate, enabled)
   }
 
   trackPopupWindow(popup: BrowserWindow, options?: { usesAppIcon?: boolean }): void {
@@ -745,12 +785,17 @@ export class WindowManager {
     return this.gameViewCtrl.getGameView()
   }
 
-  getTarouSidePanelWebContents(): WebContents | null {
+  getPrimarySidePanelWebContents(): WebContents | null {
     if (this.toolPanelAttachment === 'inline') {
       const wc = this.inlinePrimarySidePanelView?.webContents
       return wc && !wc.isDestroyed() ? wc : null
     }
-    return this.toolPanelDelegate?.getTarouSidePanelWebContents() ?? null
+    return this.getDelegatePrimarySidePanelWebContents()
+  }
+
+  /** @deprecated use getPrimarySidePanelWebContents */
+  getTarouSidePanelWebContents(): WebContents | null {
+    return this.getPrimarySidePanelWebContents()
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -1052,13 +1097,18 @@ export class WindowManager {
     return this.toolPanelDelegate?.getSidePanelInfo() ?? { mounted: false, url: null }
   }
 
-  setTarouSoundEnabled(enabled: boolean): void {
+  setPrimarySidePanelAudioEnabled(enabled: boolean): void {
     this.primarySidePanelAudioEnabled = Boolean(enabled)
     const inlineWc = this.inlinePrimarySidePanelView?.webContents
     if (inlineWc && !inlineWc.isDestroyed()) {
       inlineWc.setAudioMuted(this.gameViewCtrl.isMutedState() || !this.primarySidePanelAudioEnabled)
     }
-    this.toolPanelDelegate?.setTarouSoundEnabled(this.primarySidePanelAudioEnabled)
+    this.setDelegatePrimarySidePanelAudioEnabled(this.primarySidePanelAudioEnabled)
+  }
+
+  /** @deprecated use setPrimarySidePanelAudioEnabled */
+  setTarouSoundEnabled(enabled: boolean): void {
+    this.setPrimarySidePanelAudioEnabled(enabled)
   }
 
   playAudioFallback(audioUrl: string, volume = 1): void {
@@ -1473,7 +1523,7 @@ export class WindowManager {
 
     if (muteOnHide) {
       this.gameViewCtrl.setMutedState(true)
-      const sideWc = this.getTarouSidePanelWebContents()
+      const sideWc = this.getPrimarySidePanelWebContents()
       if (sideWc) sideWc.setAudioMuted(true)
       this.emitLayoutState()
     }
@@ -1487,7 +1537,7 @@ export class WindowManager {
 
   restoreFromBossKey(): void {
     this.gameViewCtrl.setMutedState(this.wasMutedBeforeBossKey)
-    const sideWc = this.getTarouSidePanelWebContents()
+    const sideWc = this.getPrimarySidePanelWebContents()
     if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey || !this.primarySidePanelAudioEnabled)
     this.emitLayoutState()
 
@@ -2331,7 +2381,7 @@ export class WindowManager {
     this.toolPanelAttachment = next
 
     if (next === 'inline') {
-      this.toolPanelDelegate?.unmountTarouSidePanel(true)
+      this.unmountDelegatePrimarySidePanel(true)
       this.toolPanelDelegate?.hide()
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink: false })
@@ -2349,7 +2399,7 @@ export class WindowManager {
         })
       }
       if (this.primarySidePanelUrl && this.sidePanelSession) {
-        this.toolPanelDelegate?.mountTarouSidePanel(this.primarySidePanelUrl, this.sidePanelSession)
+        this.mountDelegatePrimarySidePanel(this.primarySidePanelUrl, this.sidePanelSession)
       }
       this.toolPanelDelegate?.setActiveTabState(this.activeTab, this.sidePanelManageOpen)
       this.toolPanelDelegate?.setPanelWidth(this.rightWidth)
@@ -2362,11 +2412,11 @@ export class WindowManager {
     this.onOverlayBoundsChanged?.()
   }
 
-  mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void {
+  mountPrimarySidePanel(sidePanelUrl: string | null, gameSession: Session): void {
     this.primarySidePanelUrl = sidePanelUrl
     this.sidePanelSession = sidePanelUrl ? gameSession : null
     if (this.toolPanelAttachment === 'inline') {
-      this.toolPanelDelegate?.unmountTarouSidePanel(false)
+      this.unmountDelegatePrimarySidePanel(false)
       if (!sidePanelUrl) {
         this.unmountInlinePrimarySidePanel(false)
       } else {
@@ -2376,16 +2426,26 @@ export class WindowManager {
       return
     }
     this.unmountInlinePrimarySidePanel(true)
-    this.toolPanelDelegate?.mountTarouSidePanel(sidePanelUrl, gameSession)
+    this.mountDelegatePrimarySidePanel(sidePanelUrl, gameSession)
   }
 
-  unmountTarouSidePanel(keepUrl = false): void {
+  /** @deprecated use mountPrimarySidePanel */
+  mountTarouSidePanel(sidePanelUrl: string | null, gameSession: Session): void {
+    this.mountPrimarySidePanel(sidePanelUrl, gameSession)
+  }
+
+  unmountPrimarySidePanel(keepUrl = false): void {
     if (!keepUrl) {
       this.primarySidePanelUrl = null
       this.sidePanelSession = null
     }
     this.unmountInlinePrimarySidePanel(keepUrl)
-    this.toolPanelDelegate?.unmountTarouSidePanel(keepUrl)
+    this.unmountDelegatePrimarySidePanel(keepUrl)
+  }
+
+  /** @deprecated use unmountPrimarySidePanel */
+  unmountTarouSidePanel(keepUrl = false): void {
+    this.unmountPrimarySidePanel(keepUrl)
   }
 
   closeSidePanelForWindowPanel(): void {

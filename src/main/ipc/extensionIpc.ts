@@ -45,7 +45,7 @@ function rejectWhenCustomExtensionsDisabled(
 async function reloadTarouForRuntime(runtime: ProfileRuntime): Promise<TarouHostStatus> {
   const gameTabId = runtime.windowManager.getGameTabInfo().id
   const status = await runtime.tarouHost.reload(gameTabId)
-  runtime.windowManager.mountTarouSidePanel(
+  runtime.windowManager.mountPrimarySidePanel(
     status.sidePanelUrl,
     runtime.sessionCtrl.getSession(),
   )
@@ -380,7 +380,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     }
     const gameTabId = runtime.windowManager.getGameTabInfo().id
     const status = await runtime.tarouHost.setSourceDir(result.filePaths[0], gameTabId)
-    runtime.windowManager.mountTarouSidePanel(
+    runtime.windowManager.mountPrimarySidePanel(
       status.sidePanelUrl,
       runtime.sessionCtrl.getSession(),
     )
@@ -392,7 +392,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const gameTabId = runtime.windowManager.getGameTabInfo().id
     const status = await runtime.tarouHost.setEnabled(enabled, gameTabId)
-    runtime.windowManager.mountTarouSidePanel(
+    runtime.windowManager.mountPrimarySidePanel(
       status.sidePanelUrl,
       runtime.sessionCtrl.getSession(),
     )

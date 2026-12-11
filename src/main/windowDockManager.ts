@@ -1183,7 +1183,7 @@ export class WindowDockManager {
     return this.getState()
   }
 
-  setTarouPopupMode(dockSide: WindowDockSide): DockState {
+  setExtensionPopupMode(dockSide: WindowDockSide): DockState {
     this.state.tarouPopupMode = dockSide
     for (const entry of this.managedWindows.values()) {
       if (entry.kind === 'tarouPopup' || entry.kind === 'extensionPopup') {
@@ -1206,6 +1206,11 @@ export class WindowDockManager {
     this.saveStateNow()
     this.emitChanged()
     return this.getState()
+  }
+
+  /** @deprecated use setExtensionPopupMode */
+  setTarouPopupMode(dockSide: WindowDockSide): DockState {
+    return this.setExtensionPopupMode(dockSide)
   }
 
   setCompanionMode(dockSide: WindowDockSide): DockState {
@@ -1282,7 +1287,7 @@ export class WindowDockManager {
       this.setToolPanelMode(modes.toolPanelMode)
     }
     if (isValidDockSide(modes.tarouPopupMode)) {
-      this.setTarouPopupMode(modes.tarouPopupMode)
+      this.setExtensionPopupMode(modes.tarouPopupMode)
     }
     if (isValidDockSide(modes.profileWindowMode)) {
       this.setProfileWindowMode(modes.profileWindowMode)
@@ -1298,7 +1303,7 @@ export class WindowDockManager {
       this.state.placements = {}
     }
     this.setToolPanelMode(DEFAULT_DOCK_STATE.toolPanelMode)
-    this.setTarouPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
+    this.setExtensionPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
     this.setProfileWindowMode(DEFAULT_DOCK_STATE.profileWindowMode)
     this.setCompanionMode(DEFAULT_DOCK_STATE.companionMode)
     return this.getState()

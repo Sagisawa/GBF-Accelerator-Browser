@@ -85,7 +85,9 @@ export interface DataManagementRuntimeLike {
     getGameTabInfo(): { id: number }
     applyLayoutPreferences(prefs: Partial<BrowserLayoutSnapshot>): Promise<unknown>
     resetLayoutPreferences(options?: { clearWindowBounds?: boolean }): Promise<unknown>
-    mountTarouSidePanel(sidePanelUrl: string | null, gameSession: unknown): void
+    mountPrimarySidePanel?(sidePanelUrl: string | null, gameSession: unknown): void
+    /** @deprecated use mountPrimarySidePanel */
+    mountTarouSidePanel?(sidePanelUrl: string | null, gameSession: unknown): void
     navigateToEntryHome(): void
     setOnboardingActive(active: boolean): void
   }
@@ -982,7 +984,14 @@ export class DataManagementService {
       if (resetTarouHost) {
         const gameTabId = survivor.windowManager.getGameTabInfo().id
         await survivor.tarouHost.resetConfig(gameTabId).catch(() => {})
-        survivor.windowManager.mountTarouSidePanel(null, survivor.sessionCtrl.getSession() as never)
+        const mountFn =
+          survivor.windowManager.mountPrimarySidePanel ??
+          survivor.windowManager.mountTarouSidePanel
+        mountFn?.call(
+          survivor.windowManager,
+          null,
+          survivor.sessionCtrl.getSession() as never,
+        )
       }
     } else {
       try {
