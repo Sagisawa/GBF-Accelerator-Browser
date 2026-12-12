@@ -102,6 +102,10 @@ export const IPC_CHANNELS = {
   APP_SET_ADDRESS_BAR_QUICK_SITES: 'app:setAddressBarQuickSites',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
+  // Quick-site favicons (origin-keyed cache shared by the native menus and the settings list)
+  QUICK_SITE_FAVICONS_GET: 'quickSites:getFavicons',
+  QUICK_SITE_FAVICONS_CHANGED: 'quickSites:faviconsChanged',
+
   // App Auto-Updater
   UPDATE_GET_STATE: 'update:getState',
   UPDATE_CHECK: 'update:check',

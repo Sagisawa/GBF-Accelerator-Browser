@@ -515,4 +515,54 @@ describe('WindowBehaviorCard.vue', () => {
     await wrapper.findAll('[data-testid="quick-site-delete"]')[0]!.trigger('click')
     expect(store.appSettings.addressBarQuickSites).toHaveLength(beforeCount - 1)
   })
+
+  it('loads quick-site favicons only when the list expands and falls back to the globe icon', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      addressBarQuickSites: [
+        { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
+        { id: 'site-2', title: 'NGA GBF', url: 'https://bbs.nga.cn/' },
+      ],
+    })
+
+    const loadSpy = vi.spyOn(store, 'loadQuickSiteFavicons').mockImplementation(async () => {
+      store.quickSiteFavicons = {
+        'https://gbf.wiki': 'data:image/png;base64,AAAA',
+      }
+    })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    // Collapsed list must not cost an IPC round-trip.
+    expect(loadSpy).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="quick-sites-toggle"]').trigger('click')
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+
+    const rows = wrapper.findAll('[data-testid="quick-site-row"]')
+    expect(rows).toHaveLength(2)
+
+    const cachedIcon = rows[0]!.find('[data-testid="quick-site-favicon"]')
+    expect(cachedIcon.exists()).toBe(true)
+    expect(cachedIcon.attributes('src')).toBe('data:image/png;base64,AAAA')
+    expect(rows[0]!.find('[data-testid="quick-site-favicon-fallback"]').exists()).toBe(false)
+
+    const fallback = rows[1]!.find('[data-testid="quick-site-favicon-fallback"]')
+    expect(fallback.exists()).toBe(true)
+    expect(fallback.element.tagName.toLowerCase()).toBe('svg')
+    expect(rows[1]!.find('[data-testid="quick-site-favicon"]').exists()).toBe(false)
+  })
 })

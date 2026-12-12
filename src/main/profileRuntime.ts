@@ -45,6 +45,7 @@ import type { ExtensionNotificationOverlay } from './extensionNotificationOverla
 import { CustomExtensionHost } from './customExtensionHost'
 import type { DiagnosticsSink } from './diagnostics'
 import type { CorruptJsonFileReport } from './atomicFile'
+import type { QuickSiteFaviconService } from './quickSiteFaviconService'
 import { UserscriptHost } from './userscriptHost'
 import { ToolPanelWindow } from './toolPanelWindow'
 import { WindowDockManager } from './windowDockManager'
@@ -62,6 +63,11 @@ export interface ProfileRuntimeOptions {
   bookmarkManager: BookmarkManager
   gestureManager: GestureManager
   extensionNotificationOverlay?: ExtensionNotificationOverlay
+  /**
+   * App-level quick-site favicon cache. Optional so headless tests can build a runtime
+   * without touching the user data directory.
+   */
+  quickSiteFaviconService?: QuickSiteFaviconService
   onClosed?: (profileId: string, closedByDispose: boolean) => void
   diagnosticsSink?: DiagnosticsSink
   /**
@@ -203,6 +209,9 @@ export class ProfileRuntime {
       onGreeAuthPreconnectRequested: () => {
         this.sessionCtrl.preconnectGreeAuthOrigins()
       },
+      onPageFaviconUpdated: (pageUrl, favicons, session) => {
+        options.quickSiteFaviconService?.observePageFavicons(pageUrl, favicons, session)
+      },
     })
 
     const initialLayout = this.windowManager.getLayoutState()
@@ -303,6 +312,13 @@ export class ProfileRuntime {
         this.appSettingsManager.applyAddressBarQuickSitePresets()
       },
       onOpenQuickSitesSettings: () => this.windowManager.openQuickSitesSettings(),
+      getQuickSiteIcon: (url) => options.quickSiteFaviconService?.getMenuIcon(url),
+      ensureQuickSiteFavicons: (sites) => {
+        void options.quickSiteFaviconService?.ensureMissingForSites(sites)
+      },
+      onPageFaviconUpdated: (pageUrl, favicons, session) => {
+        options.quickSiteFaviconService?.observePageFavicons(pageUrl, favicons, session)
+      },
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,

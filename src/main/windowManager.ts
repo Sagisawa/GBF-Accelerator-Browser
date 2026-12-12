@@ -174,6 +174,12 @@ export interface WindowManagerOptions {
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
   onGreeAuthPreconnectRequested?: () => void
+  /** Passive favicon capture for external pages opened in the main game view. */
+  onPageFaviconUpdated?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => void
   diagnosticsSink?: DiagnosticsSink
 }
 
@@ -310,6 +316,11 @@ export class WindowManager {
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
   private onGreeAuthPreconnectRequested?: () => void
+  private onPageFaviconUpdated?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => void
   private onToastNotification?: (payload: { title: string; message: string }) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private diagnosticsSink?: DiagnosticsSink
@@ -396,6 +407,7 @@ export class WindowManager {
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
     this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
+    this.onPageFaviconUpdated = options.onPageFaviconUpdated
     this.diagnosticsSink = options.diagnosticsSink
 
     this.boundsCtrl = new WindowBoundsController({
@@ -480,6 +492,8 @@ export class WindowManager {
         getGbfSubmenuVisible: () => this.gbfSubmenuVisible,
         getMobileViewportMode: () => isMobileGameEntry(this.gameEntry),
         onGreeAuthPreconnectRequested: () => this.onGreeAuthPreconnectRequested?.(),
+        onPageFaviconUpdated: (pageUrl, favicons, session) =>
+          this.onPageFaviconUpdated?.(pageUrl, favicons, session),
         onReloadMetricsSettled: (committedMetrics) => {
           if (committedMetrics) {
             this.updateGameMetrics(committedMetrics)

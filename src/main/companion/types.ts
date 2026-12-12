@@ -1,4 +1,4 @@
-import type { BaseWindow, BrowserWindow, Rectangle, View, WebContentsView } from 'electron'
+import type { BaseWindow, BrowserWindow, NativeImage, Rectangle, View, WebContentsView } from 'electron'
 import type {
   AppLanguage,
   AppTheme,
@@ -59,6 +59,16 @@ export interface CompanionWindowManagerOptions {
   toggleAddressBarQuickSite?: (input: { url: string; title?: string }) => { added: boolean }
   applyAddressBarQuickSitePresets?: () => void
   onOpenQuickSitesSettings?: () => void
+  /** Synchronous, memory-only quick-site icon lookup (never performs I/O). */
+  getQuickSiteIcon?: (url: string) => NativeImage | undefined
+  /** Background fill for missing quick-site icons; never blocks the menu popup. */
+  ensureQuickSiteFavicons?: (sites: readonly QuickSiteItem[]) => void
+  /** Passive `page-favicon-updated` sink; only external pages are reported. */
+  onPageFaviconUpdated?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => void
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   getTrackpadSwipeConfig?: () => TrackpadSwipeConfig

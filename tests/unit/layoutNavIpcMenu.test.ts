@@ -64,6 +64,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let setCompanionStartPage: ReturnType<typeof vi.fn>
   let companionOpen: ReturnType<typeof vi.fn>
   let companionCloseAll: ReturnType<typeof vi.fn>
+  let ensureMissingForSitesMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     ipcHandlers.clear()
@@ -101,6 +102,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     })
     companionOpen = vi.fn()
     companionCloseAll = vi.fn()
+    ensureMissingForSitesMock = vi.fn(async () => {})
 
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
@@ -204,6 +206,11 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       gestureManager: { getConfig: () => ({}) },
       bookmarkManager: {},
       floatingBallManager: {},
+      quickSiteFaviconService: {
+        getMenuIcon: (url: string) => (url === 'https://gbf.wiki/' ? { fakeIcon: true } : undefined),
+        ensureMissingForSites: ensureMissingForSitesMock,
+        getFaviconDataUrlMap: () => ({}),
+      },
     } as unknown as IpcContext
 
     registerLayoutNavIpc(fakeCtx)
@@ -611,6 +618,12 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     const gbfItem = capturedTemplate.find((item) => item.label === 'GBF Top')
     expect(externalItem).toBeDefined()
     expect(gbfItem).toBeDefined()
+
+    // Cached icons are attached; uncached entries stay icon-less so the native menu keeps
+    // its own alignment instead of showing a hand-drawn placeholder.
+    expect(externalItem!.icon).toEqual({ fakeIcon: true })
+    expect('icon' in gbfItem!).toBe(false)
+    expect(ensureMissingForSitesMock).toHaveBeenCalledWith(currentQuickSites)
 
     externalItem!.click?.({} as never, undefined, {} as never)
     expect(companionOpen).toHaveBeenCalledWith({ url: 'https://gbf.wiki/' })

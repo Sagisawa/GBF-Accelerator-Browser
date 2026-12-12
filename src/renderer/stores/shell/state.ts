@@ -23,6 +23,7 @@ import {
   type LogEntry,
   type ManagedProxyState,
   type ProfileInfo,
+  type QuickSiteFaviconMap,
   type TarouHostStatus,
   type UpdateStatusState,
 } from '@shared/types'
@@ -194,6 +195,7 @@ export function createShellStoreState() {
   const statusMessage = ref<string | null>(null)
   const cacheFeedback = ref<CacheFeedback | null>(null)
   const downloads = ref<DownloadItemInfo[]>([])
+  const quickSiteFavicons = ref<QuickSiteFaviconMap>({})
   const tarouToast = ref<{ title: string; message: string } | null>(null)
 
   const hitRatePercent = computed(() => {
@@ -235,6 +237,7 @@ export function createShellStoreState() {
     statusMessage,
     cacheFeedback,
     downloads,
+    quickSiteFavicons,
     tarouToast,
     hitRatePercent,
     shellRole,

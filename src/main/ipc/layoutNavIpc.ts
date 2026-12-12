@@ -43,9 +43,17 @@ function buildMainQuickSitesMenuItems(
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
   const settings = ctx.appSettingsManager?.getSettings?.()
+  const sites = settings?.addressBarQuickSites ?? []
+  // Prewarm in the background: the menu below is built from whatever is already in memory, so
+  // icons that are still missing only cost the next popup. The very first popup additionally
+  // loads the on-disk cache once (see `QuickSiteFaviconService.ensureLoaded`).
+  if (sites.length > 0) {
+    void ctx.quickSiteFaviconService?.ensureMissingForSites(sites)
+  }
   return buildQuickSitesMenuItems({
-    sites: settings?.addressBarQuickSites ?? [],
+    sites,
     language: settings?.language ?? 'zh',
+    getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
     onOpenSite: (url) => {
       if (isExternalBrowsingUrl(url)) {
         runtime.companionWindows?.open?.({ url })

@@ -31,6 +31,11 @@ export interface AppSettingsChangeSet {
   gameEntry: boolean
   /** Persistent address bar visibility, search engine, or the saved quick-site list. */
   addressBar: boolean
+  /**
+   * Narrower than `addressBar`: only the saved quick-site list itself changed.
+   * This is the one flag allowed to start favicon fetches.
+   */
+  addressBarQuickSites: boolean
 }
 
 function equalHomePage(a: HomePageConfig, b: HomePageConfig): boolean {
@@ -73,6 +78,7 @@ function allChanges(next: AppSettings): AppSettingsChangeSet {
     homePage: true,
     gameEntry: true,
     addressBar: true,
+    addressBarQuickSites: true,
   }
 }
 
@@ -116,6 +122,10 @@ export function diffAppSettingsChanges(
       prev.addressBarVisible !== next.addressBarVisible ||
       prev.addressBarSearchEngine !== next.addressBarSearchEngine ||
       !equalQuickSites(prev.addressBarQuickSites, next.addressBarQuickSites),
+    addressBarQuickSites: !equalQuickSites(
+      prev.addressBarQuickSites,
+      next.addressBarQuickSites,
+    ),
   }
 }
 

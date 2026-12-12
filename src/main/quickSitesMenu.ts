@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, QuickSiteItem } from '@shared/types'
 
@@ -12,6 +12,11 @@ export interface BuildQuickSitesMenuItemsOptions {
   onOpenSite: (url: string) => void
   onApplyPresets?: () => void
   onManageQuickSites?: () => void
+  /**
+   * Synchronous, memory-only icon lookup. Must never perform I/O: native menu popups
+   * are built on the main thread and any disk/network work here would stall the menu.
+   */
+  getSiteIcon?: (url: string) => NativeImage | undefined
   currentPageToggle?: {
     canSave: boolean
     isSaved: boolean
@@ -25,8 +30,15 @@ export interface BuildQuickSitesMenuItemsOptions {
 export function buildQuickSitesMenuItems(
   options: BuildQuickSitesMenuItemsOptions,
 ): MenuItemConstructorOptions[] {
-  const { sites, language, onOpenSite, onApplyPresets, onManageQuickSites, currentPageToggle } =
-    options
+  const {
+    sites,
+    language,
+    onOpenSite,
+    onApplyPresets,
+    onManageQuickSites,
+    getSiteIcon,
+    currentPageToggle,
+  } = options
   const items: MenuItemConstructorOptions[] = []
 
   if (currentPageToggle?.canSave) {
@@ -42,9 +54,13 @@ export function buildQuickSitesMenuItems(
 
   if (sites.length > 0) {
     for (const site of sites) {
+      const icon = getSiteIcon?.(site.url)
       items.push({
         label: escapeMenuLabel(site.title),
         toolTip: site.url,
+        // Uncached entries stay icon-less on purpose: a hand-drawn placeholder would clash
+        // with native menu metrics and system theme contrast far more than blank space does.
+        ...(icon ? { icon } : {}),
         click: () => onOpenSite(site.url),
       })
     }

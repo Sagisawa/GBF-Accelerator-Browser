@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { app, dialog, ipcMain, shell } from 'electron'
+import { resolveQuickSiteFaviconKey } from '@shared/addressBar'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ClearAllDataInput,
@@ -204,6 +205,37 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (event, sites: QuickSiteItem[]) => {
       requireShellSender(event.sender)
       return ctx.appSettingsManager.setAddressBarQuickSites(sites)
+    },
+  )
+  /**
+   * Returns the currently cached favicon map immediately, then fills any missing entries in
+   * the background. `retryUrls` (settings-page edit/save) clears that origin's failure
+   * cooldown first so a previously failed site gets another chance right away.
+   */
+  ipcMain.handle(
+    IPC_CHANNELS.QUICK_SITE_FAVICONS_GET,
+    (event, payload?: { retryUrls?: unknown }) => {
+      requireShellSender(event.sender)
+      const service = ctx.quickSiteFaviconService
+      if (!service) return {}
+      const sites = ctx.appSettingsManager.getSettings().addressBarQuickSites ?? []
+      const savedOrigins = new Set(
+        sites
+          .map((site) => resolveQuickSiteFaviconKey(site.url))
+          .filter((origin): origin is string => Boolean(origin)),
+      )
+      const retryUrls = Array.isArray(payload?.retryUrls)
+        ? payload.retryUrls.filter((url): url is string => typeof url === 'string').slice(0, 2)
+        : []
+      // Only origins the user actually saved may be retried: the renderer must not be able to
+      // drive requests for arbitrary hosts through this channel.
+      const allowedRetries = retryUrls.filter((url) => {
+        const origin = resolveQuickSiteFaviconKey(url)
+        return Boolean(origin && savedOrigins.has(origin))
+      })
+      if (allowedRetries.length > 0) service.clearFailureForUrls(allowedRetries)
+      void service.ensureMissingForSites(sites)
+      return service.getFaviconDataUrlMap()
     },
   )
   ipcMain.handle(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (event, patch: Partial<BossKeyConfig>) => {

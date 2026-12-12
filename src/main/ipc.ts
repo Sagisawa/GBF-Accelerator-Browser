@@ -46,6 +46,7 @@ export class IpcBridge {
       profileManager: deps.profileManager,
       bookmarkManager: deps.bookmarkManager,
       gestureManager: deps.gestureManager,
+      quickSiteFaviconService: deps.quickSiteFaviconService ?? null,
       dataManagementService: deps.dataManagementService ?? null,
       extensionNotificationOverlay: deps.extensionNotificationOverlay ?? null,
       updateDialogWindow: deps.updateDialogWindow ?? null,

@@ -26,6 +26,7 @@ import type {
   OpenCompanionInput,
   ProfileActionResult,
   ProfileInfo,
+  QuickSiteFaviconMap,
   QuickSiteItem,
   RenameProfileInput,
   SetProfileDockModeInput,
@@ -149,6 +150,8 @@ export interface GbfShellApi {
   setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   setCustomExtensionsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
+  getQuickSiteFavicons(options?: { retryUrls?: string[] }): Promise<QuickSiteFaviconMap>
+  onQuickSiteFaviconsChanged(cb: (favicons: QuickSiteFaviconMap) => void): () => void
 
   getUpdateState(): Promise<UpdateStatusState>
   checkForUpdates(): Promise<UpdateStatusState>
@@ -405,6 +408,13 @@ const api: GbfShellApi = {
       Boolean(enabled),
     ),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
+
+  getQuickSiteFavicons: (options) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.QUICK_SITE_FAVICONS_GET,
+      options?.retryUrls?.length ? { retryUrls: options.retryUrls } : undefined,
+    ),
+  onQuickSiteFaviconsChanged: (cb) => subscribe(IPC_CHANNELS.QUICK_SITE_FAVICONS_CHANGED, cb),
 
   getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),

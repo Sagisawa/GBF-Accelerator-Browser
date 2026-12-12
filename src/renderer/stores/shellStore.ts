@@ -111,6 +111,7 @@ export const useShellStore = defineStore('shell', () => {
   const dockState = shellState.dockState
   const gestureConfig = shellState.gestureConfig
   const bookmarkState = shellState.bookmarkState
+  const quickSiteFavicons = shellState.quickSiteFavicons
   const pendingBookmarkEditIndex = shellState.pendingBookmarkEditIndex
   const pendingExperimentalSection = shellState.pendingExperimentalSection
   const floatingBallState = shellState.floatingBallState
@@ -355,6 +356,11 @@ export const useShellStore = defineStore('shell', () => {
       api.onCustomExtensionsStatusChanged?.((nextCustom) => {
         pushTracker.markPush('customExtensionsStatus')
         customExtensionsStatus.value = nextCustom
+      }) ?? (() => {}),
+      api.onQuickSiteFaviconsChanged?.((nextFavicons) => {
+        if (nextFavicons && typeof nextFavicons === 'object') {
+          quickSiteFavicons.value = nextFavicons
+        }
       }) ?? (() => {}),
       api.onAppSettingsChanged((nextSettings) => {
         pushTracker.markPush('appSettings')
@@ -1096,6 +1102,27 @@ export const useShellStore = defineStore('shell', () => {
     }
   }
 
+  /**
+   * Loads the cached quick-site favicons on demand (settings list expand / edit-save).
+   *
+   * Deliberately outside `refreshAllSnapshots()`: users who never open the list must not pay
+   * an IPC round-trip at startup.
+   */
+  async function loadQuickSiteFavicons(retryUrls?: string[]): Promise<void> {
+    const api = window.gbfShell
+    if (!api?.getQuickSiteFavicons) return
+    try {
+      const next = await api.getQuickSiteFavicons(
+        retryUrls && retryUrls.length > 0 ? { retryUrls } : undefined,
+      )
+      if (next && typeof next === 'object') {
+        quickSiteFavicons.value = next
+      }
+    } catch {
+      // A failed favicon lookup must never surface as a settings error.
+    }
+  }
+
   async function openEngineConsole(): Promise<{ ok: boolean; error?: string }> {
     const res = await window.gbfShell.openEngineConsole()
     if (!res.ok && res.error) {
@@ -1769,6 +1796,7 @@ export const useShellStore = defineStore('shell', () => {
     dockState,
     gestureConfig,
     bookmarkState,
+    quickSiteFavicons,
     pendingBookmarkEditIndex,
     pendingExperimentalSection,
     floatingBallState,
@@ -1838,6 +1866,7 @@ export const useShellStore = defineStore('shell', () => {
     setTrackpadSwipeEnabled,
     setTrackpadSwipeBackDirection,
     refreshTrackpadSwipeSystemStatus,
+    loadQuickSiteFavicons,
     openEngineConsole,
     openAppRepo,
     updateBossKey,

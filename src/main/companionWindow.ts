@@ -8,6 +8,7 @@ import {
   View,
   WebContentsView,
   type MenuItemConstructorOptions,
+  type NativeImage,
   type Rectangle,
   type WebContents,
 } from 'electron'
@@ -163,6 +164,13 @@ export class CompanionWindowManager {
   }) => { added: boolean }
   private readonly applyAddressBarQuickSitePresets?: () => void
   private readonly onOpenQuickSitesSettings?: () => void
+  private readonly getQuickSiteIcon?: (url: string) => NativeImage | undefined
+  private readonly ensureQuickSiteFavicons?: (sites: readonly QuickSiteItem[]) => void
+  private readonly onPageFaviconUpdated?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => void
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -200,6 +208,9 @@ export class CompanionWindowManager {
     this.toggleAddressBarQuickSite = options.toggleAddressBarQuickSite
     this.applyAddressBarQuickSitePresets = options.applyAddressBarQuickSitePresets
     this.onOpenQuickSitesSettings = options.onOpenQuickSitesSettings
+    this.getQuickSiteIcon = options.getQuickSiteIcon
+    this.ensureQuickSiteFavicons = options.ensureQuickSiteFavicons
+    this.onPageFaviconUpdated = options.onPageFaviconUpdated
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
@@ -1059,6 +1070,15 @@ export class CompanionWindowManager {
   private attachWebContentsListeners(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
 
+    // Passive favicon capture: only external pages are reported, and the handler never
+    // downloads anything by itself (see `QuickSiteFaviconService.observePageFavicons`).
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      if (!this.onPageFaviconUpdated || wc.isDestroyed()) return
+      const pageUrl = wc.getURL()
+      if (!isExternalBrowsingUrl(pageUrl)) return
+      this.onPageFaviconUpdated(pageUrl, favicons, wc.session)
+    })
+
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       entry.reloadGuard.onNavigationStart(entry.metrics)
@@ -1269,6 +1289,8 @@ export class CompanionWindowManager {
             this.onOpenQuickSitesSettings?.()
           }
         : undefined,
+      getQuickSiteIcon: this.getQuickSiteIcon,
+      ensureQuickSiteFavicons: this.ensureQuickSiteFavicons,
       setZoomFactor: (rawZoom) => this.setEntryZoomFactor(entry, rawZoom),
       setDockSide: (side) => this.dockManager.setWindowDockSide(entry.windowKey, side),
       toggleMobageBar: () => this.toggleEntryMobageBar(entry),

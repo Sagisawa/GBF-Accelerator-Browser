@@ -32,6 +32,7 @@ describe('diffAppSettingsChanges', () => {
     expect(changedGroups(changes)).toEqual(
       [
         'addressBar',
+        'addressBarQuickSites',
         'extensionDesktopNotification',
         'gameEntry',
         'homePage',
@@ -166,6 +167,35 @@ describe('diffAppSettingsChanges', () => {
         }),
       ).addressBar,
     ).toBe(true)
+  })
+
+  it('flags the narrower quick-site group only when the saved list itself changes', () => {
+    const prev = makeSettings({
+      addressBarQuickSites: [{ id: 'a', title: 'A', url: 'https://a.example' }],
+    })
+
+    // Visibility / search-engine edits are address-bar changes, not favicon triggers.
+    const visibilityOnly = diffAppSettingsChanges(
+      prev,
+      makeSettings({
+        addressBarVisible: !prev.addressBarVisible,
+        addressBarQuickSites: [{ id: 'a', title: 'A', url: 'https://a.example' }],
+      }),
+    )
+    expect(visibilityOnly.addressBar).toBe(true)
+    expect(visibilityOnly.addressBarQuickSites).toBe(false)
+
+    const addedSite = diffAppSettingsChanges(
+      prev,
+      makeSettings({
+        addressBarQuickSites: [
+          { id: 'a', title: 'A', url: 'https://a.example' },
+          { id: 'b', title: 'B', url: 'https://b.example' },
+        ],
+      }),
+    )
+    expect(addedSite.addressBar).toBe(true)
+    expect(addedSite.addressBarQuickSites).toBe(true)
   })
 
   it('separates the desktop-notification toggle from its "now disabled" transition', () => {

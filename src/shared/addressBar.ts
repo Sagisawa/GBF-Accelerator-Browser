@@ -295,6 +295,28 @@ export function normalizeQuickSiteUrl(rawUrl: string): string | null {
   return result.url
 }
 
+/**
+ * Canonical cache key for a quick-site favicon.
+ *
+ * Favicons are shared per `origin` so `https://gbf.wiki/Foo` and `https://gbf.wiki/Bar`
+ * resolve to a single cached image, while `http:` and `https:` stay distinct (they are
+ * distinct security origins and may legitimately serve different icons).
+ *
+ * Returns `null` for anything that is not a plain `http(s)` URL, including the
+ * schemeless `#mypage`-style entries that quick sites cannot contain anyway.
+ */
+export function resolveQuickSiteFaviconKey(rawUrl: string): string | null {
+  const normalized = normalizeQuickSiteUrl(rawUrl)
+  if (!normalized) return null
+  try {
+    const parsed = new URL(normalized)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : null
+  } catch {
+    return null
+  }
+}
+
 export function buildDefaultQuickSiteTitle(url: string, rawTitle?: string): string {
   const cleanTitle = sanitizeQuickSiteTitleText(rawTitle)
   if (cleanTitle) {

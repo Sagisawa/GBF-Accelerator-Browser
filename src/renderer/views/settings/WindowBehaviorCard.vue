@@ -7,7 +7,6 @@ import {
   ChevronUp,
   Columns2,
   Ellipsis,
-  ExternalLink,
   Globe,
   Keyboard,
   MapPin,
@@ -25,6 +24,7 @@ import {
   formatCompactAddressDisplay,
   mergeQuickSitePresets,
   normalizeQuickSiteUrl,
+  resolveQuickSiteFaviconKey,
 } from '@shared/addressBar'
 import {
   clampGameZoomFactor,
@@ -123,6 +123,19 @@ watch(
   },
   { immediate: true, flush: 'sync' },
 )
+
+/**
+ * Favicons are fetched only while the list is actually visible: expanding it is the one
+ * user action that proves the icons are about to be looked at.
+ */
+watch(
+  quickSitesExpanded,
+  (expanded) => {
+    if (expanded) void store.loadQuickSiteFavicons()
+  },
+  { immediate: true },
+)
+
 const quickSites = computed<QuickSiteItem[]>(() => store.appSettings.addressBarQuickSites ?? [])
 const quickSitesAtLimit = computed(() => quickSites.value.length >= MAX_ADDRESS_BAR_QUICK_SITES)
 const hasMissingQuickSitePresets = computed(
@@ -132,6 +145,20 @@ const editingQuickSiteId = ref<string | null>(null)
 const quickSiteTitleDraft = ref('')
 const quickSiteUrlDraft = ref('')
 const quickSiteFormError = ref<'invalid-url' | 'limit-reached' | null>(null)
+
+/**
+ * Persists the list and, when a specific URL was just added/edited, asks the main process to
+ * clear that origin's failure cooldown and refetch. The save must land first: the IPC handler
+ * only accepts retry URLs that are already part of the saved list.
+ */
+function persistQuickSites(next: QuickSiteItem[], retryUrl?: string): void {
+  const task = store.setAddressBarQuickSites(next)
+  if (!retryUrl) {
+    void task
+    return
+  }
+  void task.then(() => store.loadQuickSiteFavicons([retryUrl]))
+}
 
 function resetQuickSiteForm(): void {
   editingQuickSiteId.value = null
@@ -167,7 +194,7 @@ function submitQuickSiteForm(): void {
       if (nextIdx !== -1) {
         deduplicated[nextIdx] = { id: targetId, title, url: normalizedUrl }
       }
-      void store.setAddressBarQuickSites(deduplicated)
+      persistQuickSites(deduplicated, normalizedUrl)
       resetQuickSiteForm()
       return
     }
@@ -176,7 +203,7 @@ function submitQuickSiteForm(): void {
   const existingByUrlIdx = current.findIndex((item) => item.url === normalizedUrl)
   if (existingByUrlIdx !== -1) {
     current[existingByUrlIdx] = { id: current[existingByUrlIdx]!.id, title, url: normalizedUrl }
-    void store.setAddressBarQuickSites(current)
+    persistQuickSites(current, normalizedUrl)
     resetQuickSiteForm()
     return
   }
@@ -191,7 +218,7 @@ function submitQuickSiteForm(): void {
     seq += 1
   }
   current.push({ id: `site-${seq}`, title, url: normalizedUrl })
-  void store.setAddressBarQuickSites(current)
+  persistQuickSites(current, normalizedUrl)
   resetQuickSiteForm()
 }
 
@@ -225,6 +252,13 @@ function fillQuickSitePresets(): void {
 
 function openQuickSite(url: string): void {
   void store.openCompanionUrl({ url })
+}
+
+/** Cached favicon data URL for a saved site, or `''` when the list should show `<Globe>`. */
+function resolveQuickSiteFavicon(rawUrl: string): string {
+  const key = resolveQuickSiteFaviconKey(rawUrl)
+  if (!key) return ''
+  return store.quickSiteFavicons[key] ?? ''
 }
 
 function formatQuickSiteDisplayUrl(url: string): string {
@@ -646,7 +680,20 @@ function applyBossKeyPreset(acc: string): void {
                     :title="`${t('settings.window.quickSitesOpenTip')} (${site.url})`"
                     @click="openQuickSite(site.url)"
                   >
-                    <ExternalLink class="w-3 h-3 shrink-0 text-label-tertiary" />
+                    <img
+                      v-if="resolveQuickSiteFavicon(site.url)"
+                      data-testid="quick-site-favicon"
+                      :src="resolveQuickSiteFavicon(site.url)"
+                      alt=""
+                      draggable="false"
+                      class="w-3.5 h-3.5 rounded-[3px] object-contain shrink-0"
+                    />
+                    <Globe
+                      v-else
+                      data-testid="quick-site-favicon-fallback"
+                      class="w-3.5 h-3.5 shrink-0 text-label-tertiary"
+                      :stroke-width="1.75"
+                    />
                     <span class="font-medium text-label-primary shrink-0 max-w-[55%] truncate">{{
                       site.title
                     }}</span>

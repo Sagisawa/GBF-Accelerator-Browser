@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import type { AppLanguage, QuickSiteItem } from '@shared/types'
 import { DEFAULT_GAME_ZOOM_FACTOR } from '@shared/types'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
@@ -116,6 +116,10 @@ export interface CompanionMenuModel extends CompanionMenuContext {
   onOpenQuickSite(url: string): void
   onApplyQuickSitePresets?(): void
   onOpenQuickSitesSettings?(): void
+  /** Synchronous, memory-only icon lookup for the native quick-sites submenu. */
+  getQuickSiteIcon?: (url: string) => NativeImage | undefined
+  /** Fire-and-forget background fill for missing icons. */
+  ensureQuickSiteFavicons?: (sites: readonly QuickSiteItem[]) => void
 }
 
 export interface ContextMenuParams {
@@ -186,9 +190,14 @@ export function buildWindowMenuTemplate(
 }
 
 export function buildQuickSitesItems(model: CompanionMenuModel): MenuItemConstructorOptions[] {
+  if (model.quickSites.length > 0) {
+    // Background prewarm only; the popup below reads the already-cached icons synchronously.
+    model.ensureQuickSiteFavicons?.(model.quickSites)
+  }
   return buildQuickSitesMenuItems({
     sites: model.quickSites,
     language: model.language,
+    getSiteIcon: model.getQuickSiteIcon,
     currentPageToggle: model.canSaveQuickSite
       ? {
           canSave: true,

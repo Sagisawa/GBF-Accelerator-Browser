@@ -92,6 +92,12 @@ export interface GameViewCallbacks {
   getMobileViewportMode?(): boolean
   onGreeAuthPreconnectRequested?(): void
   onReloadMetricsSettled?(committedMetrics: GamePageMetrics | null): void
+  /** Passive favicon capture for external pages opened in the main game view. */
+  onPageFaviconUpdated?(
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ): void
   onStateChanged(): void
   onSyncVisibility(): void
   onUpdateViewBounds(): void
@@ -793,6 +799,13 @@ export class GameViewController {
     })
     wc.on('page-title-updated', (_e, title) => {
       if (title) this.currentTitle = title
+    })
+    // External pages opened in the main view feed the quick-site favicon pool; GBF pages
+    // are filtered out by the handler itself, so this costs one string compare per load.
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      const onFaviconUpdated = this.callbacks.onPageFaviconUpdated
+      if (!onFaviconUpdated || wc.isDestroyed()) return
+      onFaviconUpdated(wc.getURL(), favicons, wc.session)
     })
     wc.on('devtools-opened', () => {
       this.isDevToolsOpen = true

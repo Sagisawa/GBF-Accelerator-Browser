@@ -49,6 +49,7 @@ import { resolvePortableUserDataDir } from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
+import { QuickSiteFaviconService } from './quickSiteFaviconService'
 import { diffAppSettingsChanges, shouldResyncImmersiveHandle } from './settingsSyncDiff'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { UpdaterManager } from './updaterManager'
@@ -96,6 +97,7 @@ let bookmarkManager: BookmarkManager | null = null
 let gestureManager: GestureManager | null = null
 let disposeModifierGestureBinding: (() => void) | null = null
 let extensionNotificationOverlay: ExtensionNotificationOverlay | null = null
+let quickSiteFaviconService: QuickSiteFaviconService | null = null
 let updateDialogWindow: UpdateDialogWindow | null = null
 let updaterManager: UpdaterManager | null = null
 let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
@@ -359,6 +361,7 @@ async function launchProfileRuntime(
     bookmarkManager,
     gestureManager,
     extensionNotificationOverlay: extensionNotificationOverlay ?? undefined,
+    quickSiteFaviconService: quickSiteFaviconService ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
     onClosed: (closedId, closedByDispose) => {
@@ -831,6 +834,11 @@ async function bootstrap(): Promise<void> {
       if (changes.extensionDesktopNotificationDisabled) {
         extensionNotificationOverlay?.clearAll()
       }
+      // Only the saved-list edit itself may start favicon fetches; theme/language edits and
+      // unrelated settings must stay completely free of network work.
+      if (changes.addressBarQuickSites) {
+        quickSiteFaviconService?.handleQuickSitesChanged(settings.addressBarQuickSites)
+      }
       for (const runtime of runtimes.values()) {
         // Attach/detach the native swipe monitor so an off switch costs nothing.
         if (changes.trackpadSwipe) {
@@ -911,6 +919,17 @@ async function bootstrap(): Promise<void> {
   applyMacDockIcon(initialSettings.theme)
   syncNativeTheme(initialSettings.theme)
   diagnostics.setSettingEnabled(initialSettings.debugMode)
+
+  // Lazy by construction: no disk or network work until the first cache access, and the
+  // shell broadcast is debounced so one warm-up batch produces a single renderer update.
+  quickSiteFaviconService = new QuickSiteFaviconService({
+    userDataDir,
+    getQuickSites: () => appSettingsManager?.getSettings().addressBarQuickSites ?? [],
+    onCorruptStorage: reportCorruptStorage,
+    onChanged: (map) => {
+      broadcastToAllShells(IPC_CHANNELS.QUICK_SITE_FAVICONS_CHANGED, map)
+    },
+  })
 
   engineManager = new EngineManager({
     userDataDir,
@@ -1031,6 +1050,7 @@ async function bootstrap(): Promise<void> {
     profileManager,
     managedProxyManager,
     engineManager,
+    quickSiteFaviconService,
     coordinator: {
       getPrimaryRuntime,
       getRuntime: (id) => runtimes.get(id) ?? null,
@@ -1177,6 +1197,7 @@ async function bootstrap(): Promise<void> {
     profileManager,
     bookmarkManager,
     gestureManager,
+    quickSiteFaviconService,
     dataManagementService,
     extensionNotificationOverlay,
     updateDialogWindow,
@@ -1277,6 +1298,8 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     gestureManager = null
     extensionNotificationOverlay?.dispose()
     extensionNotificationOverlay = null
+    quickSiteFaviconService?.dispose()
+    quickSiteFaviconService = null
     updateDialogWindow?.dispose()
     updateDialogWindow = null
     if (!options?.keepUpdaterAlive) {

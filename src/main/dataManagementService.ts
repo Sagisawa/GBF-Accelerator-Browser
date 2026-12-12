@@ -160,6 +160,11 @@ export interface DataManagementServiceDeps {
     getInfo(): EngineInfo
   }
   coordinator: DataManagementCoordinator
+  /**
+   * Quick-site favicon cache. Optional so tests can build the service without one; when
+   * absent the reset paths fall back to deleting the cache directory directly.
+   */
+  quickSiteFaviconService?: { clearCache(): void } | null
   fetchFn?: typeof fetch
 }
 
@@ -915,10 +920,27 @@ export class DataManagementService {
     }
 
     await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+    this.clearQuickSiteFavicons()
 
     return {
       ok: true,
       ...(backupPath ? { backupPath } : {}),
+    }
+  }
+
+  /** Drops cached quick-site favicons; the reset also removes the saved list itself. */
+  private clearQuickSiteFavicons(): void {
+    if (this.deps.quickSiteFaviconService) {
+      this.deps.quickSiteFaviconService.clearCache()
+      return
+    }
+    try {
+      fs.rmSync(path.join(this.userDataDir, 'quick-site-favicons'), {
+        recursive: true,
+        force: true,
+      })
+    } catch {
+      // Ignore cleanup errors
     }
   }
 
@@ -1023,6 +1045,7 @@ export class DataManagementService {
     this.deps.gestureManager.resetConfig()
     this.deps.appSettingsManager.resetToDefaults({ keepOnboardingCompleted: false })
     await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+    this.clearQuickSiteFavicons()
 
     const defaultProfile = this.deps.profileManager.getDefaultProfile()
     if (survivor) {

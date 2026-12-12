@@ -232,8 +232,10 @@ function createTestHarness(userDataDir: string) {
   }
 
   const engineCacheClears: string[] = []
+  const faviconCacheClears = vi.fn()
   const service = new DataManagementService({
     userDataDir,
+    quickSiteFaviconService: { clearCache: faviconCacheClears },
     appSettingsManager,
     bookmarkManager,
     gestureManager,
@@ -325,6 +327,7 @@ function createTestHarness(userDataDir: string) {
     tarouResets,
     disposedRuntimes,
     engineCacheClears,
+    faviconCacheClears,
     getFollowSystemProxy: () => followSystemProxy,
   }
 }
@@ -408,6 +411,7 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().addressBarVisible).toBe(false)
     expect(h.appSettingsManager.getSettings().addressBarSearchEngine).toBe('google')
     expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([])
+    expect(h.faviconCacheClears).toHaveBeenCalledTimes(1)
     expect(h.appSettingsManager.getSettings().immersiveToolbarTrigger).toBe('handle')
     expect(h.appSettingsManager.getSettings().immersiveHoverDelayMs).toBe(200)
     expect(h.appSettingsManager.getSettings().immersiveHoverArea).toBe('center')
@@ -574,6 +578,7 @@ describe('DataManagementService', () => {
     expect(resetRes.ok).toBe(true)
     expect(resetRes.engineCacheCleared).toBe(true)
     expect(h.engineCacheClears).toHaveLength(1)
+    expect(h.faviconCacheClears).toHaveBeenCalled()
     expect(h.disposedRuntimes).toContain(alt.id)
     expect(h.tarouResets).toContain(def.id)
     expect(h.profileManager.listProfiles()).toHaveLength(1)

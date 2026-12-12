@@ -11,6 +11,14 @@ export interface QuickSiteItem {
   url: string
 }
 
+/**
+ * Cached quick-site favicons keyed by `origin` (see `resolveQuickSiteFaviconKey`).
+ *
+ * Values are always normalized `data:image/png;base64,...` payloads so the renderer can
+ * paint them inside the existing CSP (`img-src 'self' data:`) without extra privileges.
+ */
+export type QuickSiteFaviconMap = Record<string, string>
+
 export const MAX_ADDRESS_BAR_QUICK_SITES = 30
 
 export {

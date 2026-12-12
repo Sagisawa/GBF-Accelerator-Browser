@@ -75,6 +75,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const endMainWindowDrag = vi.fn()
     const openCompanion = vi.fn()
     const closeAllCompanions = vi.fn()
+    const ensureMissingForSites = vi.fn(async () => {})
+    const clearFailureForUrls = vi.fn()
     let appSettings: Record<string, unknown> = { language: 'zh' }
 
     const bookmarkManager = {
@@ -227,6 +229,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       } as never,
       bookmarkManager: bookmarkManager as never,
       gestureManager: gestureManager as never,
+      quickSiteFaviconService: {
+        ensureMissingForSites,
+        clearFailureForUrls,
+        getFaviconDataUrlMap: () => ({ 'https://gbf.wiki': 'data:image/png;base64,AAAA' }),
+      } as never,
       dataManagementService: {
         exportBrowserConfig: vi.fn(async () => ({})),
         importBrowserConfigFromJsonText: vi.fn(async () => ({ ok: true })),
@@ -273,6 +280,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       floatingBallManager,
       openCompanion,
       closeAllCompanions,
+      ensureMissingForSites,
+      clearFailureForUrls,
       shellEvent: { sender: shellWc },
       inlineToolPanelEvent: { sender: inlineToolPanelWc },
       gameEvent: { sender: gameWc },
@@ -852,6 +861,43 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(closeAllCompanions).toHaveBeenCalledTimes(1)
     await ipcHandlers.get(IPC_CHANNELS.COMPANION_CLOSE_ALL)!(unknownEvent)
     expect(closeAllCompanions).toHaveBeenCalledTimes(1)
+
+    bridge.dispose()
+  })
+
+  it('guards QUICK_SITE_FAVICONS_GET behind the shell sender and only retries saved origins', () => {
+    const {
+      bridge,
+      shellEvent,
+      gameEvent,
+      unknownEvent,
+      ensureMissingForSites,
+      clearFailureForUrls,
+      setAppSettings,
+    } = setupBridge()
+    const handler = ipcHandlers.get(IPC_CHANNELS.QUICK_SITE_FAVICONS_GET)!
+    expect(handler).toBeTypeOf('function')
+
+    for (const badEvent of [gameEvent, unknownEvent]) {
+      expect(() => handler(badEvent)).toThrow('Unauthorized IPC sender')
+    }
+    expect(clearFailureForUrls).not.toHaveBeenCalled()
+
+    // Nothing saved yet: a retry URL for an arbitrary host must not reach the service.
+    expect(handler(shellEvent, { retryUrls: ['https://evil.test/x'] })).toEqual({
+      'https://gbf.wiki': 'data:image/png;base64,AAAA',
+    })
+    expect(clearFailureForUrls).not.toHaveBeenCalled()
+
+    setAppSettings({
+      language: 'zh',
+      addressBarQuickSites: [{ id: 'site-1', title: 'Wiki', url: 'https://gbf.wiki/' }],
+    })
+    handler(shellEvent, { retryUrls: ['https://gbf.wiki/Some/Page', 'not a url', 42] })
+
+    // Only the saved, normalizable URL survives the sanitize step.
+    expect(clearFailureForUrls).toHaveBeenCalledWith(['https://gbf.wiki/Some/Page'])
+    expect(ensureMissingForSites).toHaveBeenCalled()
 
     bridge.dispose()
   })

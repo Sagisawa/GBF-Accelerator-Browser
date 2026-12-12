@@ -15,6 +15,7 @@ import type { GestureManager } from '../gestureManager'
 import type { ManagedProxyManager } from '../managedProxyManager'
 import type { ProfileManager } from '../profileManager'
 import type { ProfileRuntime } from '../profileRuntime'
+import type { QuickSiteFaviconService } from '../quickSiteFaviconService'
 import type { RaidIdAutoPaster } from '../raidIdAutoPaste'
 import type { TabOverflowMenuWindow } from '../tabOverflowMenuWindow'
 import type { UpdateDialogWindow } from '../updateDialogWindow'
@@ -48,6 +49,7 @@ export interface IpcBridgeDeps {
   profileManager: ProfileManager
   bookmarkManager: BookmarkManager
   gestureManager: GestureManager
+  quickSiteFaviconService?: QuickSiteFaviconService | null
   dataManagementService?: DataManagementService | null
   extensionNotificationOverlay?: ExtensionNotificationOverlay | null
   updateDialogWindow?: UpdateDialogWindow | null
@@ -63,6 +65,7 @@ export interface IpcContext {
   readonly profileManager: ProfileManager
   readonly bookmarkManager: BookmarkManager
   readonly gestureManager: GestureManager
+  readonly quickSiteFaviconService: QuickSiteFaviconService | null
   readonly dataManagementService: DataManagementService | null
   readonly extensionNotificationOverlay: ExtensionNotificationOverlay | null
   readonly updateDialogWindow: UpdateDialogWindow | null
