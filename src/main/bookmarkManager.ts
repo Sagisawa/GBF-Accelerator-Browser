@@ -292,24 +292,37 @@ export class BookmarkManager {
   }
 
   importFromJsonText(jsonText: string): BookmarkImportResult {
+    const language = this.getLanguage()
     try {
       const parsed = JSON.parse(jsonText) as unknown
       if (!parsed || typeof parsed !== 'object') {
+        const invalidRootMsg =
+          language === 'en'
+            ? 'Invalid import file format: root must be a JSON object'
+            : language === 'ja'
+              ? 'インポートファイルの形式が無効です：ルートは JSON オブジェクトである必要があります'
+              : '导入文件格式无效：根节点必须是 JSON 对象'
         return {
           ok: false,
           state: this.getState(),
           warnings: [],
-          error: '导入文件格式无效：根节点必须是 JSON 对象',
+          error: invalidRootMsg,
         }
       }
       const rec = parsed as Record<string, unknown>
       const hasList = Array.isArray(rec.list) || Array.isArray(rec.data)
       if (!hasList) {
+        const missingListMsg =
+          language === 'en'
+            ? 'Import file is missing a valid bookmark array (data or list)'
+            : language === 'ja'
+              ? 'インポートファイルに有効なブックマーク配列（data または list）がありません'
+              : '导入文件缺少有效的书签数组（data 或 list）'
         return {
           ok: false,
           state: this.getState(),
           warnings: [],
-          error: '导入文件缺少有效的书签数组（data 或 list）',
+          error: missingListMsg,
         }
       }
 
@@ -317,6 +330,7 @@ export class BookmarkManager {
       const nextState = sanitizeBookmarkState(parsed, {
         fallbackToDefaultsOnEmpty: false,
         warnings,
+        language,
       })
 
       this.state = nextState

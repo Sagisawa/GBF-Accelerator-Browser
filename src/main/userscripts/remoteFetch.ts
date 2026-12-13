@@ -172,6 +172,8 @@ export type SafeRedirectLookup = (
   hostname: string,
 ) => Promise<ReadonlyArray<SafeRedirectLookupAddress>>
 
+export type SafeRedirectProxyResolver = (url: string) => Promise<string>
+
 export interface SafeRedirectOptions {
   allowHttp: boolean
   /**
@@ -179,10 +181,31 @@ export interface SafeRedirectOptions {
    * tests pass a stub so synthetic hostnames never trigger live lookups.
    */
   lookup?: SafeRedirectLookup
+  /**
+   * Optional session proxy resolver (`session.resolveProxy`). When a hop resolves through an
+   * explicit proxy (not `DIRECT`), the proxy performs DNS remotely so the local OS `dns.lookup`
+   * pre-screen is skipped while literal IP/localhost/origin/protocol guards remain enforced.
+   */
+  resolveProxy?: SafeRedirectProxyResolver
   /** When set, every hop (including redirects) must stay on this origin. */
   allowedOrigin?: string
   /** Optional per-hop URL predicate enforced before connecting or following redirects. */
   validateHopUrl?: (url: string) => boolean
+}
+
+/**
+ * Returns true when a Chromium `session.resolveProxy()` rule routes the hop through an explicit
+ * proxy (`PROXY`, `HTTPS`, `SOCKS*`, `QUIC`, etc.) rather than `DIRECT`.
+ */
+export function isProxiedResolution(rawProxyRule: string | null | undefined): boolean {
+  if (typeof rawProxyRule !== 'string') return false
+  const firstDirective = rawProxyRule
+    .split(';')
+    .map((entry) => entry.trim())
+    .find((entry) => entry.length > 0)
+  if (!firstDirective) return false
+  const scheme = firstDirective.split(/\s+/)[0]?.toUpperCase()
+  return Boolean(scheme && scheme !== 'DIRECT')
 }
 
 const defaultSafeRedirectLookup: SafeRedirectLookup = async (hostname) =>
@@ -243,7 +266,17 @@ export async function fetchWithSafeRedirects(
     if (options.validateHopUrl && !options.validateHopUrl(currentUrl)) {
       throw new Error('Blocked redirect target')
     }
-    await assertSafeRemoteHostname(parsed.hostname, lookup)
+    let proxied = false
+    if (options.resolveProxy) {
+      try {
+        proxied = isProxiedResolution(await options.resolveProxy(currentUrl))
+      } catch {
+        proxied = false
+      }
+    }
+    if (!proxied) {
+      await assertSafeRemoteHostname(parsed.hostname, lookup)
+    }
 
     const resp = await fetcher(currentUrl, currentInit)
     if (resp.status >= 300 && resp.status < 400) {
@@ -366,6 +399,7 @@ export function applyDeferredRelayHeaders(
 
 interface ElectronRelaySessionLike {
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  resolveProxy?: (url: string) => Promise<string>
   webRequest?: {
     onBeforeSendHeaders?: (
       listener: (
@@ -425,6 +459,36 @@ export function getElectronUserscriptRelayFetch():
     }
   } catch {
     return null
+  }
+}
+
+export function getElectronUserscriptRelayProxyResolver(): SafeRedirectProxyResolver | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as {
+      session?: {
+        fromPartition?: (partition: string, options?: { cache?: boolean }) => ElectronRelaySessionLike
+      }
+    }
+    const ses = electron?.session?.fromPartition?.(RELAY_PARTITION, { cache: false })
+    return typeof ses?.resolveProxy === 'function' ? ses.resolveProxy.bind(ses) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function getElectronDefaultSessionProxyResolver(): SafeRedirectProxyResolver | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as {
+      session?: {
+        defaultSession?: ElectronRelaySessionLike
+      }
+    }
+    const ses = electron?.session?.defaultSession
+    return typeof ses?.resolveProxy === 'function' ? ses.resolveProxy.bind(ses) : undefined
+  } catch {
+    return undefined
   }
 }
 

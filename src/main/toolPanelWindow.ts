@@ -322,7 +322,6 @@ export class ToolPanelWindow {
       process.platform === 'win32'
         ? Math.max(TOOL_PANEL_MIN_HEIGHT, ch)
         : currentBounds.height || Math.max(TOOL_PANEL_MIN_HEIGHT, ch)
-    let appliedHeight = baseHeight
 
     this.suppressingWidthCommit = true
     try {
@@ -338,7 +337,6 @@ export class ToolPanelWindow {
         if (heightDrift !== 0) {
           const compensatedHeight = Math.max(TOOL_PANEL_MIN_HEIGHT, baseHeight - heightDrift)
           if (compensatedHeight !== baseHeight) {
-            appliedHeight = compensatedHeight
             win.setBounds({
               x: currentBounds.x,
               y: currentBounds.y,
@@ -347,11 +345,11 @@ export class ToolPanelWindow {
             })
           }
         }
-        appliedHeight = win.getBounds().height || appliedHeight
       }
+      // Width-only resize: do not feed raw `getBounds().height` back into `desiredSize.height`,
+      // which would bake fractional-DPI rounding drift into subsequent dock syncs.
       this.dockManager.syncWindowSize(TOOL_PANEL_WINDOW_KEY, {
         width: targetOuterWidth,
-        height: appliedHeight,
       })
       this.dockManager.syncAllDockedWindows()
     } finally {

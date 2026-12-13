@@ -1043,4 +1043,52 @@ describe('bookmarks', () => {
     )
     expect(jaWarnings.some((w) => w.includes('非対応マウスボタン'))).toBe(true)
   })
+
+  it('forwards getLanguage() inside BookmarkManager.importFromJsonText for warnings and errors', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-i18n-import-'))
+    tempDirs.push(userDataDir)
+
+    let lang: 'zh' | 'en' | 'ja' = 'en'
+    const manager = new BookmarkManager({
+      userDataDir,
+      getLanguage: () => lang,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: vi.fn(),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    const badRoot = manager.importFromJsonText('"not-an-object"')
+    expect(badRoot.ok).toBe(false)
+    expect(badRoot.error).toContain('root must be a JSON object')
+
+    const enImported = manager.importFromJsonText(
+      JSON.stringify({
+        list: [
+          { name: 'A', url: '#a', keymap: 'F2' },
+          { name: 'B', url: '#b', keymap: 'F2' },
+        ],
+        config: { leftClickKey: 'Space' },
+      }),
+    )
+    expect(enImported.ok).toBe(true)
+    expect(enImported.warnings.some((w) => w.includes('Cleared duplicate shortcut'))).toBe(true)
+    expect(enImported.warnings.some((w) => w.includes('Removed disallowed config leftClickKey'))).toBe(true)
+
+    lang = 'ja'
+    const missingList = manager.importFromJsonText(JSON.stringify({ config: {} }))
+    expect(missingList.ok).toBe(false)
+    expect(missingList.error).toContain('ブックマーク配列')
+
+    manager.dispose()
+  })
 })

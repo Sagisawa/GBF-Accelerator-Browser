@@ -623,4 +623,37 @@ describe('CustomExtensionHost', () => {
     expect(resetStatus.masterEnabled).toBe(false)
     expect(resetStatus.extensions).toEqual([])
   })
+
+  it('unfreezes a quarantined config path after resetConfig removes the unreadable file', async () => {
+    const userDataDir = makeTempDir('gbf-custom-ext-unfreeze-')
+    cleanupDirs.push(userDataDir)
+    const configPath = path.join(userDataDir, 'custom-extensions-host.json')
+    fs.writeFileSync(configPath, '{not json', 'utf8')
+
+    // Simulate quarantine rename failure by failing fs.renameSync during initial load,
+    // which marks `configPath` as read-only frozen in atomicFile.
+    const { isStoragePathFrozen } = await import('../../src/main/atomicFile')
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    })
+    let host: CustomExtensionHost
+    try {
+      const { session } = createFakeSession()
+      const bridge = await createStartedBridge(session)
+      host = new CustomExtensionHost({ userDataDir, bridge })
+      cleanupHosts.push(host)
+      expect(isStoragePathFrozen(configPath)).toBe(true)
+      await host.init(session, 1)
+    } finally {
+      renameSpy.mockRestore()
+    }
+
+    await host.resetConfig()
+    expect(isStoragePathFrozen(configPath)).toBe(false)
+
+    // Subsequent normal save succeeds instead of throwing StorageReadOnlyError.
+    await host.setMasterEnabled(true, 1, { riskAcknowledged: true })
+    const saved = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { masterEnabled?: boolean }
+    expect(saved.masterEnabled).toBe(true)
+  })
 })

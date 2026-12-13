@@ -1,6 +1,6 @@
 import type { BaseWindow, Rectangle } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { AppTheme, TopToastOverlayState } from '@shared/types'
+import type { AppLanguage, AppTheme, TopToastOverlayState } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 
 export const TOP_TOAST_DURATION_MS = 3500
@@ -23,6 +23,7 @@ export class TopToastOverlay {
   private readonly durationMs: number
   private parentWindow: BaseWindow | null = null
   private theme: AppTheme
+  private language: AppLanguage
   private hideTimer: NodeJS.Timeout | null = null
   private activeToast: { title: string; message: string } | null = null
   private pendingState: TopToastOverlayState | null = null
@@ -31,9 +32,11 @@ export class TopToastOverlay {
     preloadDir: string
     rendererDir: string
     theme?: AppTheme
+    language?: AppLanguage
     durationMs?: number
   }) {
     this.theme = options.theme ?? 'light'
+    this.language = options.language ?? 'zh'
     this.durationMs = options.durationMs ?? TOP_TOAST_DURATION_MS
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
@@ -82,6 +85,7 @@ export class TopToastOverlay {
       title: toast.title,
       message: toast.message,
       theme: this.theme,
+      language: this.language,
     })
 
     this.hideTimer = setTimeout(() => {
@@ -114,6 +118,22 @@ export class TopToastOverlay {
         title: this.activeToast.title,
         message: this.activeToast.message,
         theme: this.theme,
+        language: this.language,
+      })
+    }
+  }
+
+  setLanguage(language: AppLanguage): void {
+    const next: AppLanguage = language === 'en' || language === 'ja' ? language : 'zh'
+    if (this.language === next) return
+    this.language = next
+    if (this.activeToast && this.host.isAlive()) {
+      this.sendState({
+        visible: true,
+        title: this.activeToast.title,
+        message: this.activeToast.message,
+        theme: this.theme,
+        language: this.language,
       })
     }
   }
@@ -128,6 +148,7 @@ export class TopToastOverlay {
       title: '',
       message: '',
       theme: this.theme,
+      language: this.language,
     })
     this.host.hide()
   }

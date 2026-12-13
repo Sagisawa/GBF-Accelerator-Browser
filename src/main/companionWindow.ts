@@ -1725,7 +1725,6 @@ export class CompanionWindowManager {
         ? Math.max(MIN_COMPANION_HEIGHT, currentContentHeight)
         : currentBounds.height
     entry.isProgrammaticResize = true
-    let appliedHeight = baseHeight
     try {
       entry.win.setBounds({
         x: target.x,
@@ -1741,7 +1740,6 @@ export class CompanionWindowManager {
           baseHeight - heightDrift,
         )
         if (compensatedHeight !== baseHeight) {
-          appliedHeight = compensatedHeight
           entry.win.setBounds({
             x: target.x,
             y: target.y,
@@ -1750,16 +1748,14 @@ export class CompanionWindowManager {
           })
         }
       }
-      if (process.platform === 'win32') {
-        appliedHeight = entry.win.getBounds().height || appliedHeight
-      }
     } finally {
       entry.isProgrammaticResize = false
       entry.programmaticResizeUntil = Date.now() + 80
     }
+    // Width-only programmatic adjustment: never feed raw `getBounds().height` back into
+    // `desiredSize.height`, avoiding fractional-DPI height creep on future dock syncs.
     this.dockManager.syncWindowSize(entry.windowKey, {
       width: target.width,
-      height: appliedHeight,
     })
     if (entry.dockSide !== 'none') {
       this.dockManager.syncAllDockedWindows()

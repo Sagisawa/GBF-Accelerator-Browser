@@ -861,7 +861,7 @@ async function bootstrap(): Promise<void> {
           runtime.floatingBallManager.syncOverlay()
         }
         if (changes.language) {
-          runtime.windowManager.setLanguage(settings.language)
+          runtime.setLanguage(settings.language)
           runtime.companionWindows.syncLanguage()
           runtime.floatingBallManager.syncOverlay()
         }

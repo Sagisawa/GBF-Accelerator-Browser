@@ -21,6 +21,7 @@ import {
 import {
   isPlainJsonObject,
   readJsonFileWithQuarantine,
+  unfreezeStoragePath,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -646,6 +647,8 @@ export class CustomExtensionHost {
         if (fs.existsSync(this.configPath)) {
           fs.rmSync(this.configPath, { force: true })
         }
+        // Explicit user reset removed the unreadable file; clear any quarantine freeze.
+        unfreezeStoragePath(this.configPath)
       } catch {
         // Explicit user reset must bypass the quarantine freeze (AGENTS.md force exemption).
         this.saveConfig({ force: true })

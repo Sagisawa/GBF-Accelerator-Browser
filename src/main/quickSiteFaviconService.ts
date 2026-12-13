@@ -24,6 +24,7 @@ import {
   isBlockedRemoteHostname,
   readResponseBytesLimited,
   type SafeRedirectLookup,
+  type SafeRedirectProxyResolver,
 } from './userscripts/remoteFetch'
 
 /** Directory (under `userData`) holding the normalized PNGs plus `index.json`. */
@@ -132,6 +133,8 @@ export interface QuickSiteFaviconServiceOptions {
   changeDebounceMs?: number
   /** Injectable DNS resolver for the pre-connect SSRF screen (tests use a stub). */
   lookupFn?: SafeRedirectLookup
+  /** Injectable proxy resolver (`session.resolveProxy`) for proxy-aware DNS pre-screening. */
+  resolveProxyFn?: SafeRedirectProxyResolver
 }
 
 function defaultLocalAppIconPng(): Buffer | null {
@@ -238,6 +241,7 @@ export class QuickSiteFaviconService {
   private readonly now: () => number
   private readonly changeDebounceMs: number
   private readonly lookupFn?: SafeRedirectLookup
+  private readonly resolveProxyFn?: SafeRedirectProxyResolver
 
   private readonly entries = new Map<string, IndexEntry>()
   private readonly dataUrls = new Map<string, string>()
@@ -263,6 +267,7 @@ export class QuickSiteFaviconService {
   private cacheGeneration = 0
   private changeTimer: NodeJS.Timeout | null = null
   private resolvedFetchFn: FaviconFetchFn | null = null
+  private resolvedFetchSession: Electron.Session | null = null
   private activeFetches = 0
   private readonly slotWaiters: Array<() => void> = []
 
@@ -277,6 +282,7 @@ export class QuickSiteFaviconService {
     this.now = options.now ?? (() => Date.now())
     this.changeDebounceMs = Math.max(0, options.changeDebounceMs ?? CHANGE_DEBOUNCE_MS)
     this.lookupFn = options.lookupFn
+    this.resolveProxyFn = options.resolveProxyFn
     this.writer = new AtomicJsonWriter<IndexPayload>(this.indexPath, {
       debounceMs: 200,
       onError: () => {
@@ -929,7 +935,7 @@ export class QuickSiteFaviconService {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' },
         },
-        this.safeRedirectOptions(true),
+        this.safeRedirectOptions(true, undefined, this.resolvedFetchSession),
       )
       if (!resp.ok) return { urls: [], challenged: isChallengeResponse(resp) }
       const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
@@ -989,6 +995,7 @@ export class QuickSiteFaviconService {
     const fetchFn = this.resolveTransport(browsingSession)
     if (!fetchFn) return { png: null, challenged: false }
     try {
+      const activeSession = browsingSession ?? this.resolvedFetchSession
       const resp = await fetchWithSafeRedirects(
         fetchFn,
         url,
@@ -996,7 +1003,7 @@ export class QuickSiteFaviconService {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           headers: { accept: 'image/png,image/jpeg,image/x-icon,image/*;q=0.8,*/*;q=0.5' },
         },
-        this.safeRedirectOptions(true, browsingSession ? sessionOrigin : undefined),
+        this.safeRedirectOptions(true, browsingSession ? sessionOrigin : undefined, activeSession),
       )
       if (!resp.ok) return { png: null, challenged: isChallengeResponse(resp) }
       const bytes = await readResponseBytesLimited(resp, MAX_FAVICON_SOURCE_BYTES)
@@ -1006,11 +1013,23 @@ export class QuickSiteFaviconService {
     }
   }
 
-  private safeRedirectOptions(allowHttp: boolean, allowedOrigin?: string) {
+  private safeRedirectOptions(
+    allowHttp: boolean,
+    allowedOrigin?: string,
+    activeSession?: Electron.Session | null,
+  ) {
+    const resolveProxy: SafeRedirectProxyResolver | undefined =
+      this.resolveProxyFn ??
+      (activeSession && typeof activeSession.resolveProxy === 'function'
+        ? (url: string) => activeSession.resolveProxy(url)
+        : !this.injectedFetchFn && typeof session?.defaultSession?.resolveProxy === 'function'
+          ? (url: string) => session.defaultSession.resolveProxy(url)
+          : undefined)
     return {
       allowHttp,
       validateHopUrl: (url: string) => isExternalBrowsingUrl(url),
       ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
+      ...(resolveProxy ? { resolveProxy } : {}),
       ...(allowedOrigin ? { allowedOrigin } : {}),
     }
   }
@@ -1054,6 +1073,7 @@ export class QuickSiteFaviconService {
           // Older/newer Electron signatures: permission denial is best-effort hardening.
         }
         if (typeof ses.fetch === 'function') {
+          this.resolvedFetchSession = ses
           this.resolvedFetchFn = ses.fetch.bind(ses)
           return this.resolvedFetchFn
         }

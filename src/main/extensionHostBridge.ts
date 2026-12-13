@@ -1611,6 +1611,10 @@ export class ExtensionHostBridge {
       if (session && typeof session.fetch === 'function') {
         try {
           const sessionFetch = session.fetch.bind(session)
+          const resolveProxy =
+            typeof session.resolveProxy === 'function'
+              ? (url: string) => session.resolveProxy(url)
+              : undefined
           const resp = await fetchWithSafeRedirects(
             (url, init) => sessionFetch(url, init),
             trimmed,
@@ -1618,6 +1622,7 @@ export class ExtensionHostBridge {
             {
               allowHttp: false,
               ...(this.adapter.lookupHostname ? { lookup: this.adapter.lookupHostname } : {}),
+              ...(resolveProxy ? { resolveProxy } : {}),
             },
           )
           if (resp.ok) {

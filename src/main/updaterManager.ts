@@ -470,8 +470,12 @@ export class UpdaterManager {
    * Resolves the archive SHA-256 from the release asset `digest` or the sibling
    * `SHA256SUMS.txt` asset. Returns null when neither is available or verifiable.
    */
-  private async resolveAssetSha256(asset: UpdateReleaseAssetInfo): Promise<string | null> {
+  private async resolveAssetSha256(
+    asset: UpdateReleaseAssetInfo,
+    parentSignal?: AbortSignal,
+  ): Promise<string | null> {
     if (asset.sha256) return asset.sha256
+    if (parentSignal?.aborted) return null
     let sumsUrl: string
     try {
       sumsUrl = new URL('SHA256SUMS.txt', asset.url).toString()
@@ -479,12 +483,17 @@ export class UpdaterManager {
       return null
     }
     if (!isTrustedGithubDownloadUrl(sumsUrl, this.customFeedUrl)) return null
+    const timeoutSignal = AbortSignal.timeout(10_000)
+    const signal =
+      parentSignal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([parentSignal, timeoutSignal])
+        : (parentSignal ?? timeoutSignal)
     try {
       const resp = await fetchTrustedWithManualRedirects({
         url: sumsUrl,
         fetchFn: this.fetchFn,
         accept: 'text/plain',
-        signal: AbortSignal.timeout(10_000),
+        signal,
         validateFinalUrl: (hopUrl) => isTrustedGithubDownloadUrl(hopUrl, this.customFeedUrl),
       })
       if (!resp.ok) {
@@ -1133,18 +1142,6 @@ export class UpdaterManager {
     }
 
     const isPortableSelfUpdate = this.installMode === 'portable'
-    // A portable self-update replaces the installed binaries in place, so it must always be
-    // digest-verified. A plain download-only archive may fall back to the release metadata.
-    const expectedSha256 = isPortableSelfUpdate
-      ? await this.resolveAssetSha256(asset)
-      : asset.sha256
-    if (isPortableSelfUpdate && !expectedSha256) {
-      return this.setState({
-        phase: 'error',
-        stageNote: null,
-        error: 'Update integrity metadata (SHA-256) is unavailable; refusing to install',
-      })
-    }
     const stagingDir = path.join(this.userDataPath || os.tmpdir(), '_update_staging')
     const destPath = isPortableSelfUpdate
       ? path.join(stagingDir, path.basename(asset.name))
@@ -1154,6 +1151,11 @@ export class UpdaterManager {
           this.fsExistsSyncFn,
         )
 
+    // Advance the run generation and move to `downloading` before any async work (including
+    // SHA256SUMS.txt resolution) so duplicate clicks cannot re-enter and a prior cancel never
+    // masks a real error on a retry.
+    this.downloadRun += 1
+    this.clearCancelledRun()
     const controller = new AbortController()
     this.downloadAbortController = controller
     this.resetReleaseAssetsState()
@@ -1174,6 +1176,27 @@ export class UpdaterManager {
     })
 
     try {
+      // A portable self-update replaces the installed binaries in place, so it must always be
+      // digest-verified. A plain download-only archive may fall back to the release metadata.
+      const expectedSha256 = isPortableSelfUpdate
+        ? await this.resolveAssetSha256(asset, controller.signal)
+        : asset.sha256
+      if (
+        this.disposed ||
+        this.downloadAbortController !== controller ||
+        controller.signal.aborted
+      ) {
+        return this.getState()
+      }
+      if (isPortableSelfUpdate && !expectedSha256) {
+        return this.setState({
+          phase: 'error',
+          progress: null,
+          stageNote: null,
+          error: 'Update integrity metadata (SHA-256) is unavailable; refusing to install',
+        })
+      }
+
       const downloaded = await downloadAssetToFile({
         url: asset.url,
         destPath,

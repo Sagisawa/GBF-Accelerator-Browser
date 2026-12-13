@@ -16,6 +16,7 @@ const { createdWindows, cursorPoint, macHelperState, winHelperState, MockBrowser
   const winState = {
     performDragResult: false,
     moveDeltaResult: false,
+    scaleForX: (_x: number) => 1.5,
     performDrag: vi.fn((_win?: unknown) => winState.performDragResult),
     moveByDelta: vi.fn((_win?: unknown, _dx?: number, _dy?: number) => winState.moveDeltaResult),
     registerCursor: vi.fn(() => null as (() => void) | null),
@@ -102,6 +103,9 @@ vi.mock('electron', () => ({
   BrowserWindow: MockBrowserWindow,
   screen: {
     getCursorScreenPoint: () => ({ ...cursorPoint }),
+    getDisplayMatching: (rect: { x: number; y: number; width: number; height: number }) => ({
+      scaleFactor: winHelperState.scaleForX(rect.x),
+    }),
     dipToScreenRect: (_win: unknown, rect: { x: number; y: number; width: number; height: number }) => ({
       x: Math.round(rect.x * 1.5),
       y: Math.round(rect.y * 1.5),
@@ -807,6 +811,80 @@ describe('ImmersiveHandleOverlay', () => {
         overlay.dispose()
       }
     } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('locks drag-start width across win32 fractional-DPI setBounds ticks and skips native delta move across mixed-DPI displays', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const prevScaleForX = winHelperState.scaleForX
+    try {
+      const parent = new MockBrowserWindow({})
+      parent.setBounds({ x: 200, y: 150, width: 640, height: 800 })
+      parent.showInactive()
+      // Simulate fractional DPI inflation (+2 DIP width on every setBounds -> getBounds round-trip)
+      let currentBounds = { x: 200, y: 150, width: 640, height: 800 }
+      parent.getBounds = () => ({ ...currentBounds })
+      parent.setBounds = vi.fn((rect: { x: number; y: number; width: number; height: number }) => {
+        currentBounds = { ...rect, width: rect.width + 2 }
+      })
+
+      winHelperState.performDragResult = false
+      winHelperState.moveDeltaResult = true
+      winHelperState.moveByDelta.mockClear()
+      // Monitor boundary at x >= 230 with a different scale factor (1.25 -> 1.5)
+      winHelperState.scaleForX = (x: number) => (x >= 230 ? 1.5 : 1.25)
+
+      const overlay = new ImmersiveHandleOverlay({
+        preloadDir: 'C:/preload',
+        rendererDir: 'C:/renderer',
+        onRequestReveal: vi.fn(),
+      })
+      overlay.init(parent as unknown as Electron.BrowserWindow)
+      overlay.syncLayout({
+        visible: true,
+        showHandlePill: true,
+        dragAreaHeight: 12,
+        handleOpacity: 0.5,
+        anchorBounds: { x: 200, y: 150, width: 640, height: 800 },
+        theme: 'light',
+        title: 'Handle',
+      })
+
+      cursorPoint.x = 300
+      cursorPoint.y = 160
+      overlay.beginDrag('strip')
+      parent.setBounds.mockClear()
+
+      // First tick crosses into x=240 (1.25 -> 1.5): must NOT call moveWinWindowByDelta, must lock width=640
+      cursorPoint.x = 340
+      cursorPoint.y = 180
+      overlay.updateDrag()
+      expect(winHelperState.moveByDelta).not.toHaveBeenCalled()
+      expect(parent.setBounds).toHaveBeenLastCalledWith({
+        x: 240,
+        y: 170,
+        width: 640,
+        height: 800,
+      })
+
+      // Even though getBounds() now reports width=642, second tick (with moveDelta disabled) must still pass width=640
+      winHelperState.moveDeltaResult = false
+      cursorPoint.x = 360
+      cursorPoint.y = 190
+      overlay.updateDrag()
+      expect(parent.setBounds).toHaveBeenLastCalledWith({
+        x: 260,
+        y: 180,
+        width: 640,
+        height: 800,
+      })
+
+      overlay.endDrag(false)
+      overlay.dispose()
+    } finally {
+      winHelperState.scaleForX = prevScaleForX
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })

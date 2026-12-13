@@ -52,6 +52,7 @@ interface ActiveDragSession {
   source: ImmersiveHandleDragSource
   startCursor: { x: number; y: number }
   startBounds: Rectangle
+  startContentHeight: number
   canMove: boolean
   moved: boolean
   nativeDrag: boolean
@@ -177,6 +178,8 @@ export class ImmersiveHandleOverlay {
     this.cancelActiveDrag(false)
     const startCursor = screen.getCursorScreenPoint()
     const startBounds = win.getBounds()
+    const startContentHeight =
+      typeof win.getContentSize === 'function' ? win.getContentSize()[1] : startBounds.height
     const isMaximized = typeof win.isMaximized === 'function' ? win.isMaximized() : false
     const isFullScreen = typeof win.isFullScreen === 'function' ? win.isFullScreen() : false
 
@@ -184,6 +187,7 @@ export class ImmersiveHandleOverlay {
       source: safeSource,
       startCursor: { x: startCursor.x, y: startCursor.y },
       startBounds: { ...startBounds },
+      startContentHeight,
       canMove: !isMaximized && !isFullScreen,
       moved: false,
       nativeDrag: false,
@@ -261,12 +265,22 @@ export class ImmersiveHandleOverlay {
     if (process.platform === 'win32') {
       if (typeof screen.dipToScreenRect === 'function') {
         try {
-          const curPhys = screen.dipToScreenRect(null, currentBounds)
-          const tgtPhys = screen.dipToScreenRect(null, {
+          const targetBounds = {
             ...currentBounds,
             x: nextX,
             y: nextY,
-          })
+          }
+          const sameScaleFactor = (() => {
+            if (typeof screen.getDisplayMatching !== 'function') return true
+            const curDisplay = screen.getDisplayMatching(currentBounds)
+            const tgtDisplay = screen.getDisplayMatching(targetBounds)
+            const curScale = curDisplay?.scaleFactor
+            const tgtScale = tgtDisplay?.scaleFactor
+            if (typeof curScale !== 'number' || typeof tgtScale !== 'number') return true
+            return Number.isFinite(curScale) && curScale > 0 && curScale === tgtScale
+          })()
+          const curPhys = sameScaleFactor ? screen.dipToScreenRect(null, currentBounds) : null
+          const tgtPhys = sameScaleFactor ? screen.dipToScreenRect(null, targetBounds) : null
           if (
             curPhys &&
             tgtPhys &&
@@ -292,23 +306,25 @@ export class ImmersiveHandleOverlay {
       }
     }
     if (typeof win.setBounds === 'function') {
+      // Lock width/height to the drag-start dimensions so fractional-DPI getBounds() -> setBounds()
+      // round-trips never inflate the window across consecutive drag ticks.
       if (process.platform === 'win32' && typeof win.getContentSize === 'function') {
-        const [, contentH] = win.getContentSize()
+        const targetContentH = drag.startContentHeight
         win.setBounds({
           x: nextX,
           y: nextY,
-          width: currentBounds.width,
-          height: contentH,
+          width: drag.startBounds.width,
+          height: targetContentH,
         })
         const [, afterCH] = win.getContentSize()
-        const drift = afterCH - contentH
+        const drift = afterCH - targetContentH
         if (drift !== 0) {
-          const compensated = Math.max(1, contentH - drift)
-          if (compensated !== contentH) {
+          const compensated = Math.max(1, targetContentH - drift)
+          if (compensated !== targetContentH) {
             win.setBounds({
               x: nextX,
               y: nextY,
-              width: currentBounds.width,
+              width: drag.startBounds.width,
               height: compensated,
             })
           }
@@ -317,8 +333,8 @@ export class ImmersiveHandleOverlay {
         win.setBounds({
           x: nextX,
           y: nextY,
-          width: currentBounds.width,
-          height: currentBounds.height,
+          width: drag.startBounds.width,
+          height: drag.startBounds.height,
         })
       }
     } else if (typeof win.setPosition === 'function') {

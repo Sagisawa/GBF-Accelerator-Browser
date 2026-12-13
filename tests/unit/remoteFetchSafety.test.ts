@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   fetchWithSafeRedirects,
   isBlockedRemoteHostname,
+  isProxiedResolution,
 } from '../../src/main/userscripts/remoteFetch'
 
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }]
@@ -117,5 +118,85 @@ describe('fetchWithSafeRedirects redirect hygiene', () => {
       ),
     ).rejects.toThrow(/Blocked redirect target/)
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('fetchWithSafeRedirects proxy-aware DNS screening', () => {
+  it('distinguishes proxied Chromium resolveProxy rules from DIRECT', () => {
+    expect(isProxiedResolution('PROXY 127.0.0.1:7890')).toBe(true)
+    expect(isProxiedResolution('PROXY 127.0.0.1:7890; DIRECT')).toBe(true)
+    expect(isProxiedResolution('SOCKS5 127.0.0.1:1080')).toBe(true)
+    expect(isProxiedResolution('HTTPS proxy.example:443')).toBe(true)
+    expect(isProxiedResolution('DIRECT')).toBe(false)
+    expect(isProxiedResolution('DIRECT; PROXY 127.0.0.1:7890')).toBe(false)
+    expect(isProxiedResolution('')).toBe(false)
+    expect(isProxiedResolution(null)).toBe(false)
+  })
+
+  it('skips local DNS lookup when the session routes the hop through a proxy, while still blocking literal private hosts', async () => {
+    const fetcher = vi.fn(async () => new Response('ok', { status: 200 }))
+    // Simulate poisoned / unreachable local DNS (e.g. China HTTP proxy without TUN).
+    const poisonedLookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }])
+    const resolveProxy = vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT')
+
+    const resp = await fetchWithSafeRedirects(
+      fetcher,
+      'https://raw.githubusercontent.com/user/script.user.js',
+      {},
+      { allowHttp: false, lookup: poisonedLookup, resolveProxy },
+    )
+    expect(resp.status).toBe(200)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(poisonedLookup).not.toHaveBeenCalled()
+
+    // Literal loopback/private hosts stay blocked even when resolveProxy returns a proxy.
+    await expect(
+      fetchWithSafeRedirects(
+        fetcher,
+        'https://127.0.0.1/secret',
+        {},
+        { allowHttp: false, lookup: poisonedLookup, resolveProxy },
+      ),
+    ).rejects.toThrow(/Blocked redirect target/)
+    await expect(
+      fetchWithSafeRedirects(
+        fetcher,
+        'https://localhost/secret',
+        {},
+        { allowHttp: false, lookup: poisonedLookup, resolveProxy },
+      ),
+    ).rejects.toThrow(/Blocked redirect target/)
+  })
+
+  it('still enforces local DNS lookup when resolveProxy returns DIRECT or throws', async () => {
+    const fetcher = vi.fn(async () => new Response('ok', { status: 200 }))
+    const loopbackLookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }])
+
+    await expect(
+      fetchWithSafeRedirects(
+        fetcher,
+        'https://rebind.example/x',
+        {},
+        { allowHttp: false, lookup: loopbackLookup, resolveProxy: async () => 'DIRECT' },
+      ),
+    ).rejects.toThrow(/Blocked redirect target/)
+    expect(loopbackLookup).toHaveBeenCalledTimes(1)
+
+    await expect(
+      fetchWithSafeRedirects(
+        fetcher,
+        'https://rebind.example/x',
+        {},
+        {
+          allowHttp: false,
+          lookup: loopbackLookup,
+          resolveProxy: async () => {
+            throw new Error('proxy lookup failed')
+          },
+        },
+      ),
+    ).rejects.toThrow(/Blocked redirect target/)
+    expect(loopbackLookup).toHaveBeenCalledTimes(2)
+    expect(fetcher).not.toHaveBeenCalled()
   })
 })

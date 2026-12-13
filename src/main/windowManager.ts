@@ -287,6 +287,7 @@ export class WindowManager {
   private activeMainWindowDrag: {
     startCursor: { x: number; y: number }
     startBounds: Rectangle
+    startContentHeight: number
     canMove: boolean
     moved: boolean
     nativeDrag: boolean
@@ -2812,6 +2813,10 @@ export class WindowManager {
     this.endMainWindowDrag({ force: true })
     const startCursor = screen.getCursorScreenPoint()
     const startBounds = this.mainWindow.getBounds()
+    const startContentHeight =
+      typeof this.mainWindow.getContentSize === 'function'
+        ? this.mainWindow.getContentSize()[1]
+        : startBounds.height
     const isMaximized =
       typeof this.mainWindow.isMaximized === 'function' ? this.mainWindow.isMaximized() : false
     const isFullScreen =
@@ -2820,6 +2825,7 @@ export class WindowManager {
     this.activeMainWindowDrag = {
       startCursor: { x: startCursor.x, y: startCursor.y },
       startBounds: { ...startBounds },
+      startContentHeight,
       canMove: !isMaximized && !isFullScreen,
       moved: false,
       nativeDrag: false,
@@ -2880,12 +2886,22 @@ export class WindowManager {
     if (process.platform === 'win32') {
       if (typeof screen.dipToScreenRect === 'function') {
         try {
-          const curPhys = screen.dipToScreenRect(null, currentBounds)
-          const tgtPhys = screen.dipToScreenRect(null, {
+          const targetBounds = {
             ...currentBounds,
             x: nextX,
             y: nextY,
-          })
+          }
+          const sameScaleFactor = (() => {
+            if (typeof screen.getDisplayMatching !== 'function') return true
+            const curDisplay = screen.getDisplayMatching(currentBounds)
+            const tgtDisplay = screen.getDisplayMatching(targetBounds)
+            const curScale = curDisplay?.scaleFactor
+            const tgtScale = tgtDisplay?.scaleFactor
+            if (typeof curScale !== 'number' || typeof tgtScale !== 'number') return true
+            return Number.isFinite(curScale) && curScale > 0 && curScale === tgtScale
+          })()
+          const curPhys = sameScaleFactor ? screen.dipToScreenRect(null, currentBounds) : null
+          const tgtPhys = sameScaleFactor ? screen.dipToScreenRect(null, targetBounds) : null
           if (
             curPhys &&
             tgtPhys &&
@@ -2911,24 +2927,26 @@ export class WindowManager {
       }
     }
     if (typeof win.setBounds === 'function') {
+      // Lock width/height to the drag-start dimensions so fractional-DPI getBounds() -> setBounds()
+      // round-trips never inflate the window across consecutive drag ticks.
       if (process.platform === 'win32' && typeof win.getContentSize === 'function') {
-        const [, contentH] = win.getContentSize()
-        const baseHeight = Math.max(MIN_WINDOW_HEIGHT, contentH)
+        const targetContentH = drag.startContentHeight
+        const baseHeight = Math.max(MIN_WINDOW_HEIGHT, targetContentH)
         win.setBounds({
           x: nextX,
           y: nextY,
-          width: currentBounds.width,
+          width: drag.startBounds.width,
           height: baseHeight,
         })
         const [, afterCH] = win.getContentSize()
-        const drift = afterCH - contentH
+        const drift = afterCH - targetContentH
         if (drift !== 0) {
           const compensated = Math.max(MIN_WINDOW_HEIGHT, baseHeight - drift)
           if (compensated !== baseHeight) {
             win.setBounds({
               x: nextX,
               y: nextY,
-              width: currentBounds.width,
+              width: drag.startBounds.width,
               height: compensated,
             })
           }
@@ -2937,8 +2955,8 @@ export class WindowManager {
         win.setBounds({
           x: nextX,
           y: nextY,
-          width: currentBounds.width,
-          height: currentBounds.height,
+          width: drag.startBounds.width,
+          height: drag.startBounds.height,
         })
       }
     } else if (typeof win.setPosition === 'function') {

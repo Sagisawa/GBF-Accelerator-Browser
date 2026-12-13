@@ -166,6 +166,7 @@ vi.mock('../../src/main/tarouPanelStyle', () => ({
 import {
   TOOL_PANEL_MAX_WIDTH,
   TOOL_PANEL_TAROU_TOP_OFFSET,
+  TOOL_PANEL_WINDOW_KEY,
   ToolPanelWindow,
 } from '../../src/main/toolPanelWindow'
 import {
@@ -756,6 +757,9 @@ describe('ToolPanelWindow', () => {
       expect(win.setBounds).toHaveBeenNthCalledWith(1, { x: 100, y: 100, width: 516, height: 820 })
       expect(win.setBounds).toHaveBeenNthCalledWith(2, { x: 100, y: 100, width: 516, height: 822 })
       expect(win.getContentSize()[1]).toBe(822)
+      // Width-only resize must not overwrite dockManager's desired height with raw win.getBounds().height.
+      expect(dockManager.getWindowDesiredSize(TOOL_PANEL_WINDOW_KEY)?.width).toBe(516)
+      expect(dockManager.getWindowDesiredSize(TOOL_PANEL_WINDOW_KEY)?.height).toBe(820)
       panel.dispose()
     } finally {
       dockManager.dispose()

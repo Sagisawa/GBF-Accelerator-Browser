@@ -5,6 +5,7 @@ import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import {
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
+  type AppLanguage,
   type AppTheme,
   type DownloadItemInfo,
   type GameEntryId,
@@ -457,6 +458,7 @@ export class ProfileRuntime {
             preloadDir: options.preloadDir,
             rendererDir: options.rendererDir,
             theme: this.appSettingsManager.getSettings().theme,
+            language: this.appSettingsManager.getSettings().language,
           })
         : null
     this.immersiveHandleOverlay = new ImmersiveHandleOverlay({
@@ -982,6 +984,11 @@ export class ProfileRuntime {
   setTheme(theme: AppTheme): void {
     this.windowManager.setTheme(theme)
     this.topToastOverlay?.setTheme(theme)
+  }
+
+  setLanguage(language: AppLanguage): void {
+    this.windowManager.setLanguage(language)
+    this.topToastOverlay?.setLanguage(language)
   }
 
   setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): void {

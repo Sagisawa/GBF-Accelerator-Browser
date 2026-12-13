@@ -47,8 +47,11 @@ import { pickSafePort } from './extensionBridge/netPorts'
 import {
   fetchWithSafeRedirects,
   type SafeRedirectLookup,
+  type SafeRedirectProxyResolver,
+  getElectronDefaultSessionProxyResolver,
   getElectronNetFetch,
   getElectronUserscriptRelayFetch,
+  getElectronUserscriptRelayProxyResolver,
   isBlockedRemoteHostname,
   parseUserscriptRequireSpec,
   readResponseBytesLimited,
@@ -92,6 +95,7 @@ export class UserscriptHost {
   private readonly stagedDir: string
   private readonly customFetchFn?: (url: string, init?: RequestInit) => Promise<Response>
   private readonly lookupFn?: SafeRedirectLookup
+  private readonly resolveProxyFn?: SafeRedirectProxyResolver
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
@@ -131,6 +135,7 @@ export class UserscriptHost {
     getLanguage?: () => AppLanguage
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
     lookupFn?: SafeRedirectLookup
+    resolveProxyFn?: SafeRedirectProxyResolver
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.onCorruptStorage = options.onCorruptStorage
@@ -139,6 +144,7 @@ export class UserscriptHost {
     this.stagedDir = path.join(options.userDataDir, 'userscripts-staged')
     this.customFetchFn = options.fetchFn
     this.lookupFn = options.lookupFn
+    this.resolveProxyFn = options.resolveProxyFn
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
   }
@@ -384,10 +390,15 @@ export class UserscriptHost {
     )
   }
 
-  private safeRedirectOptions(allowHttp: boolean) {
+  private safeRedirectOptions(
+    allowHttp: boolean,
+    resolveProxy?: SafeRedirectProxyResolver,
+  ) {
+    const effectiveResolveProxy = this.resolveProxyFn ?? resolveProxy
     return {
       allowHttp,
       ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
+      ...(effectiveResolveProxy ? { resolveProxy: effectiveResolveProxy } : {}),
     }
   }
 
@@ -395,6 +406,7 @@ export class UserscriptHost {
     fetcher: (url: string, init?: RequestInit) => Promise<Response>,
     url: string,
     maxBytes: number = MAX_USERSCRIPT_BYTES,
+    resolveProxy?: SafeRedirectProxyResolver,
   ): Promise<
     | { ok: true; status: number; contentType: string; text: string; buf: Buffer }
     | { ok: false; error: string }
@@ -414,7 +426,7 @@ export class UserscriptHost {
           method: 'GET',
           signal: controller.signal,
         },
-        this.safeRedirectOptions(false),
+        this.safeRedirectOptions(false, resolveProxy),
       )
       if (!resp.ok) {
         return {
@@ -460,21 +472,37 @@ export class UserscriptHost {
       return this.fetchTextWithTimeout(this.customFetchFn, url, maxBytes)
     }
 
-    const candidates: Array<(u: string, init?: RequestInit) => Promise<Response>> = []
+    const candidates: Array<{
+      fetcher: (u: string, init?: RequestInit) => Promise<Response>
+      resolveProxy?: SafeRedirectProxyResolver
+    }> = []
     const electronNetFetch = getElectronNetFetch()
     if (electronNetFetch) {
-      candidates.push(electronNetFetch)
+      candidates.push({
+        fetcher: electronNetFetch,
+        resolveProxy: getElectronDefaultSessionProxyResolver(),
+      })
     }
     if (this.gameSession && typeof this.gameSession.fetch === 'function') {
-      candidates.push((u, init) => this.gameSession!.fetch(u, init as never) as unknown as Promise<Response>)
+      const ses = this.gameSession
+      candidates.push({
+        fetcher: (u, init) => ses.fetch(u, init as never) as unknown as Promise<Response>,
+        resolveProxy:
+          typeof ses.resolveProxy === 'function' ? (u) => ses.resolveProxy(u) : undefined,
+      })
     }
     if (candidates.length === 0) {
-      candidates.push((u, init) => fetch(u, init))
+      candidates.push({ fetcher: (u, init) => fetch(u, init) })
     }
 
     let lastError = 'Network request failed'
     for (const candidate of candidates) {
-      const res = await this.fetchTextWithTimeout(candidate, url, maxBytes)
+      const res = await this.fetchTextWithTimeout(
+        candidate.fetcher,
+        url,
+        maxBytes,
+        candidate.resolveProxy,
+      )
       if (res.ok) return res
       lastError = res.error
     }
@@ -1292,19 +1320,37 @@ export class UserscriptHost {
         fetchInit.headers = cleanHeaders
       }
 
-      const fetcher =
-        this.customFetchFn ??
-        getElectronUserscriptRelayFetch() ??
-        getElectronNetFetch() ??
-        (this.gameSession && typeof this.gameSession.fetch === 'function'
-          ? (u: string, init?: RequestInit) =>
-              this.gameSession!.fetch(u, init as never) as unknown as Promise<Response>
-          : fetch)
+      let fetcher: (url: string, init?: RequestInit) => Promise<Response>
+      let relayResolveProxy: SafeRedirectProxyResolver | undefined
+      if (this.customFetchFn) {
+        fetcher = this.customFetchFn
+      } else {
+        const relayFetch = getElectronUserscriptRelayFetch()
+        if (relayFetch) {
+          fetcher = relayFetch
+          relayResolveProxy = getElectronUserscriptRelayProxyResolver()
+        } else {
+          const netFetch = getElectronNetFetch()
+          if (netFetch) {
+            fetcher = netFetch
+            relayResolveProxy = getElectronDefaultSessionProxyResolver()
+          } else if (this.gameSession && typeof this.gameSession.fetch === 'function') {
+            const ses = this.gameSession
+            fetcher = (u, init) => ses.fetch(u, init as never) as unknown as Promise<Response>
+            relayResolveProxy =
+              typeof ses.resolveProxy === 'function' ? (u) => ses.resolveProxy(u) : undefined
+          } else {
+            fetcher = fetch
+          }
+        }
+      }
 
-      const resp = await fetchWithSafeRedirects(fetcher, targetUrl.toString(), fetchInit, {
-        allowHttp: true,
-        ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
-      })
+      const resp = await fetchWithSafeRedirects(
+        fetcher,
+        targetUrl.toString(),
+        fetchInit,
+        this.safeRedirectOptions(true, relayResolveProxy),
+      )
       const responseHeadersArray: Array<[string, string]> = []
       const headerLines: string[] = []
       resp.headers.forEach((value, name) => {

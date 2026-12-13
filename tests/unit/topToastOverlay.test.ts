@@ -135,6 +135,7 @@ describe('TopToastOverlay', () => {
       title: '用户脚本',
       message: '已启用「碧蓝幻想翻译」，刷新游戏页后生效',
       theme: 'light',
+      language: 'zh',
     })
 
     overlay.setTheme('dark')
@@ -143,6 +144,16 @@ describe('TopToastOverlay', () => {
       title: '用户脚本',
       message: '已启用「碧蓝幻想翻译」，刷新游戏页后生效',
       theme: 'dark',
+      language: 'zh',
+    })
+
+    overlay.setLanguage('en')
+    expect(win.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.TOP_TOAST_STATE, {
+      visible: true,
+      title: '用户脚本',
+      message: '已启用「碧蓝幻想翻译」，刷新游戏页后生效',
+      theme: 'dark',
+      language: 'en',
     })
 
     overlay.syncBounds({ x: 140, y: 74, width: 920, height: 640 })
@@ -159,6 +170,7 @@ describe('TopToastOverlay', () => {
       title: '',
       message: '',
       theme: 'dark',
+      language: 'en',
     })
     expect(win.hide).toHaveBeenCalledTimes(1)
 

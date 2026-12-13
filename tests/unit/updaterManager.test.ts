@@ -1398,4 +1398,126 @@ describe('UpdaterManager Wave 2 hardening', () => {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('surfaces real errors on portable retry after a prior cancelDownload()', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-review-retry-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      const digest = crypto.createHash('sha256').update(payload).digest('hex')
+      let downloadAttempts = 0
+      let firstDownloadStarted!: () => void
+      const firstStartedPromise = new Promise<void>((resolve) => {
+        firstDownloadStarted = resolve
+      })
+
+      const base = githubReleaseFetch(payload, digest)
+      const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+        const target = String(url)
+        if (target.endsWith('.zip')) {
+          downloadAttempts += 1
+          if (downloadAttempts === 1) {
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1, 2]))
+                firstDownloadStarted()
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    controller.error(new DOMException('Aborted', 'AbortError'))
+                  },
+                  { once: true },
+                )
+              },
+            })
+            return new Response(stream, {
+              status: 200,
+              headers: { 'content-length': String(payload.byteLength) },
+            })
+          }
+          return new Response('Upstream failure', { status: 502 })
+        }
+        return base(url)
+      }) as typeof fetch
+
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn,
+        stageFn: async () => {
+          throw new Error('must not stage on 502')
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+
+      const firstRun = mgr.downloadUpdate()
+      await firstStartedPromise
+      expect(mgr.cancelDownload().phase).toBe('available')
+      await firstRun
+
+      // Second attempt hits a genuine HTTP 502; the previous cancel must NOT mask this error.
+      const retry = await mgr.downloadUpdate()
+      expect(retry.phase).toBe('error')
+      expect(retry.error).toMatch(/502/)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('guards against concurrent downloadUpdate() re-entry and supports cancel while resolving SHA256SUMS.txt', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-review-sums-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      let sumsRequests = 0
+      let sumsStarted!: () => void
+      const sumsStartedPromise = new Promise<void>((resolve) => {
+        sumsStarted = resolve
+      })
+
+      const base = githubReleaseFetch(payload)
+      const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+        const target = String(url)
+        if (target.includes('SHA256SUMS.txt')) {
+          sumsRequests += 1
+          sumsStarted()
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(new DOMException('Aborted', 'AbortError')),
+              { once: true },
+            )
+          })
+        }
+        return base(url)
+      }) as typeof fetch
+
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn,
+        stageFn: async () => {
+          throw new Error('must not stage when cancelled')
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+
+      const first = mgr.downloadUpdate()
+      await sumsStartedPromise
+      expect(mgr.getState().phase).toBe('downloading')
+
+      // Concurrent click must coalesce instead of issuing a second SHA256SUMS.txt fetch.
+      const duplicate = await mgr.downloadUpdate()
+      expect(duplicate.phase).toBe('downloading')
+      expect(sumsRequests).toBe(1)
+
+      // Cancelling while SHA256SUMS.txt is in flight returns cleanly to `available`, not `error`.
+      expect(mgr.cancelDownload().phase).toBe('available')
+      const firstResult = await first
+      expect(firstResult.phase).toBe('available')
+      expect(firstResult.error).toBeNull()
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
 })
