@@ -21,7 +21,6 @@ export const MAX_FAVICON_SOURCE_BYTES = 512 * 1024
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const ICO_SIGNATURE = Buffer.from([0x00, 0x00, 0x01, 0x00])
-const ICO_CURSOR_SIGNATURE = Buffer.from([0x00, 0x00, 0x02, 0x00])
 
 /** Largest ICO frame edge we are willing to decode (guards against hostile headers). */
 const MAX_ICO_EDGE = 512
@@ -58,7 +57,6 @@ export function sniffFaviconFormat(raw: Buffer): FaviconSourceFormat {
   if (hasPrefix(raw, PNG_SIGNATURE)) return 'png'
   if (raw.length >= 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff) return 'jpeg'
   if (hasPrefix(raw, ICO_SIGNATURE)) return 'ico'
-  if (hasPrefix(raw, ICO_CURSOR_SIGNATURE)) return 'ico'
   if (raw.length >= 6 && raw.subarray(0, 3).toString('ascii') === 'GIF') return 'gif'
   if (
     raw.length >= 12 &&
@@ -82,6 +80,7 @@ interface IcoEntry {
 
 function readIcoEntries(raw: Buffer): IcoEntry[] | null {
   if (raw.length < 6) return null
+  if (!hasPrefix(raw, ICO_SIGNATURE)) return null
   const count = raw.readUInt16LE(4)
   if (count <= 0 || count > 64) return null
   if (raw.length < 6 + count * 16) return null

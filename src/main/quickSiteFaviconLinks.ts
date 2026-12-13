@@ -21,10 +21,10 @@ const ICON_RELS = new Set([
 ])
 
 /** Formats we know we cannot decode without a renderer; never worth a request. */
-const UNSUPPORTED_EXT_RE = /\.(?:svg|svgz|gif|webp|avif)(?:$|[?#])/i
+const UNSUPPORTED_EXT_RE = /\.(?:svg|svgz|gif|webp|avif|cur)(?:$|[?#])/i
 
 const RASTER_EXT_RE = /\.(?:png|jpe?g)(?:$|[?#])/i
-const ICO_EXT_RE = /\.(?:ico|cur)(?:$|[?#])/i
+const ICO_EXT_RE = /\.ico(?:$|[?#])/i
 
 const RASTER_MIME_RE = /^image\/(?:png|jpeg|jpg)$/i
 const ICO_MIME_RE = /^image\/(?:x-icon|vnd\.microsoft\.icon)$/i

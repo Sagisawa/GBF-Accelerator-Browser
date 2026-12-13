@@ -337,6 +337,15 @@ describe('selectIcoFrame', () => {
     const ico = buildIco([{ width: 32, height: 32, bitCount: 32, data: ONE_PX_PNG }])
     const frame = selectIcoFrame(ico, 32)
     expect(frame?.kind).toBe('png')
+
+    // Structurally valid `.cur` container (type = 2 with a complete directory entry and payload):
+    // must be rejected by its container type, not merely because of buffer truncation.
+    const cur = Buffer.from(ico)
+    cur.writeUInt16LE(2, 2)
+    expect(sniffFaviconFormat(cur)).toBe('unknown')
+    expect(selectIcoFrame(cur, 32)).toBeNull()
+    expect(normalizeFaviconToPngBuffer(cur)).toBeNull()
+
     expect(selectIcoFrame(Buffer.from([0, 0, 2, 0, 1, 0]), 32)).toBeNull()
     expect(selectIcoFrame(Buffer.alloc(4), 32)).toBeNull()
   })
@@ -377,6 +386,7 @@ describe('extractFaviconLinkCandidates', () => {
       <head>
         <link rel="mask-icon" href="/mask.svg">
         <link rel="icon" type="image/svg+xml" href="/vector.svg">
+        <link rel="icon" href="/pointer.cur">
         <link rel="shortcut icon" href="/favicon.ico">
         <link rel="apple-touch-icon" href="touch.png">
         <link rel="stylesheet" href="/site.css">
@@ -1073,6 +1083,142 @@ describe('QuickSiteFaviconService', () => {
       expect.anything(),
     )
     expect(service.getFaviconDataUrlMap()['https://cf.test']).toMatch(/^data:image\/png;base64,/)
+    service.dispose()
+  })
+
+  it('retries after a challenge interstitial clears on the same browsing session', async () => {
+    const now = 1_000_000
+    let clearanceGranted = false
+    const isolatedFetch = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
+    const sessionFetch = vi.fn(async (url: string) =>
+      clearanceGranted && url.endsWith('/favicon.ico')
+        ? makeResponse({ status: 200, body: ONE_PX_PNG })
+        : makeResponse({ status: 403, contentType: 'text/html' }),
+    )
+    const fakeSession = { fetch: sessionFetch } as unknown as Electron.Session
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn: isolatedFetch,
+      now: () => now,
+      getQuickSites: () => [site('https://cf-flow.test/')],
+    })
+
+    // Step 1: the challenge interstitial fires `page-favicon-updated` before the user completes
+    // verification, registering the session and arming the 2-minute challenge cooldown.
+    service.observePageFavicons('https://cf-flow.test/challenge', [], fakeSession)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(service.getFaviconDataUrlMap()['https://cf-flow.test']).toBeUndefined()
+
+    // Step 2: the user passes verification and lands on the real page (same session, still using
+    // /favicon.ico). The challenge cooldown must be lifted immediately instead of waiting 2 min.
+    clearanceGranted = true
+    service.observePageFavicons('https://cf-flow.test/', [], fakeSession)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(service.getFaviconDataUrlMap()['https://cf-flow.test']).toMatch(
+      /^data:image\/png;base64,/,
+    )
+    service.dispose()
+  })
+
+  it('retries immediately when a follow-up visit discovers a new icon URL during cooldown', async () => {
+    const now = 1_000_000
+    const isolatedFetch = vi.fn(async (url: string) =>
+      url === 'https://discover.test/real-icon.png'
+        ? makeResponse({ status: 200, body: ONE_PX_PNG })
+        : makeResponse({ status: 404 }),
+    )
+    const fakeSession = { fetch: isolatedFetch } as unknown as Electron.Session
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn: isolatedFetch,
+      now: () => now,
+      getQuickSites: () => [site('https://discover.test/')],
+    })
+
+    // First visit to an icon-less error page registers the session and arms a 6-hour cooldown.
+    service.observePageFavicons('https://discover.test/404', [], fakeSession)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(service.getFaviconDataUrlMap()['https://discover.test']).toBeUndefined()
+
+    // Navigating to a real page that advertises a previously unseen icon URL lifts the cooldown.
+    service.observePageFavicons(
+      'https://discover.test/home',
+      ['https://discover.test/real-icon.png'],
+      fakeSession,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(service.getFaviconDataUrlMap()['https://discover.test']).toMatch(
+      /^data:image\/png;base64,/,
+    )
+    service.dispose()
+  })
+
+  it('caps follow-up cooldown lifts so a churning page cannot bypass cooldowns forever', async () => {
+    const now = 1_000_000
+    const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
+    const fakeSession = { fetch: fetchFn } as unknown as Electron.Session
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      now: () => now,
+      getQuickSites: () => [site('https://churn.test/')],
+    })
+
+    // Initial visit establishes the session and fails.
+    service.observePageFavicons('https://churn.test/', ['https://churn.test/v0.png'], fakeSession)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const afterInitial = fetchFn.mock.calls.length
+
+    // Two follow-up unseen candidates are allowed to retry; subsequent churn must stay gated.
+    for (let i = 1; i <= 2; i += 1) {
+      service.observePageFavicons(
+        'https://churn.test/',
+        [`https://churn.test/v${i}.png`],
+        fakeSession,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const callsAtCap = fetchFn.mock.calls.length
+    expect(callsAtCap).toBeGreaterThan(afterInitial)
+
+    for (let i = 3; i <= 5; i += 1) {
+      service.observePageFavicons(
+        'https://churn.test/',
+        [`https://churn.test/v${i}.png`],
+        fakeSession,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(fetchFn.mock.calls.length).toBe(callsAtCap)
+    service.dispose()
+  })
+
+  it('propagates a challenge response from HTML discovery even when /favicon.ico returns 404', async () => {
+    let now = 1_000_000
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === 'https://html-cf.test/') {
+        return makeResponse({ status: 403, contentType: 'text/html' })
+      }
+      return makeResponse({ status: 404 })
+    })
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      now: () => now,
+      getQuickSites: () => [site('https://html-cf.test/')],
+    })
+
+    await service.ensureMissingForSites([site('https://html-cf.test/')])
+    const afterFirst = fetchFn.mock.calls.length
+    await service.ensureMissingForSites([site('https://html-cf.test/')])
+    expect(fetchFn.mock.calls.length).toBe(afterFirst)
+
+    // Two minutes later the HTML challenge cooldown has expired (unlike a plain 6-hour 404).
+    now += 2 * 60 * 1000 + 1
+    await service.ensureMissingForSites([site('https://html-cf.test/')])
+    expect(fetchFn.mock.calls.length).toBeGreaterThan(afterFirst)
     service.dispose()
   })
 

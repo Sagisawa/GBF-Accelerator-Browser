@@ -48,6 +48,13 @@ const FAILURE_COOLDOWN_MS = 6 * 60 * 60 * 1000
  * shield-page failures expire in minutes instead.
  */
 const CHALLENGE_COOLDOWN_MS = 2 * 60 * 1000
+/**
+ * Cap on how many times subsequent `page-favicon-updated` events may lift a live cooldown for an
+ * uncached origin (e.g. a Cloudflare interstitial redirecting to the real page after clearance,
+ * or navigating from an icon-less page to one advertising a real icon). Bounded so a reload loop
+ * or a page churning icon URLs cannot bypass cooldowns indefinitely.
+ */
+const MAX_OBSERVED_COOLDOWN_RESETS = 2
 const FETCH_TIMEOUT_MS = 6000
 const HTML_MAX_BYTES = 128 * 1024
 const MAX_CONCURRENT_FETCHES = 2
@@ -199,6 +206,8 @@ export class QuickSiteFaviconService {
   private readonly observed = new Map<string, ObservedOrigin>()
   /** Reporting session per origin, used only as a fallback transport. */
   private readonly browsingSessions = new Map<string, Electron.Session>()
+  /** Bounded counter of cooldown lifts triggered by follow-up `page-favicon-updated` events. */
+  private readonly observedCooldownResets = new Map<string, number>()
   private readonly inFlight = new Map<string, Promise<void>>()
   private activeOrigins = new Set<string>()
 
@@ -385,6 +394,8 @@ export class QuickSiteFaviconService {
     const isSaved = this.getQuickSites().some(
       (site) => resolveQuickSiteFaviconKey(site.url) === origin,
     )
+    const prevObservedUrls = new Set(this.observed.get(origin)?.urls ?? [])
+    const hasNewCandidate = accepted.some((url) => !prevObservedUrls.has(url))
 
     // Remember the reporting session per origin; it is the only client that already holds any
     // challenge clearance the site handed out. Bounded like the URL pool.
@@ -392,21 +403,18 @@ export class QuickSiteFaviconService {
     // Registered before the empty-candidate bail-out: a page whose icon links all failed to load
     // reports nothing, but its session is still the only way `/favicon.ico` can be retried past
     // a challenge.
+    let hasReportingSession = false
+    let sessionGained = false
     if (browsingSession && typeof browsingSession.fetch === 'function') {
+      hasReportingSession = true
       const hadSession = this.browsingSessions.has(origin)
+      sessionGained = !hadSession
       this.browsingSessions.delete(origin)
       this.browsingSessions.set(origin, browsingSession)
       while (this.browsingSessions.size > MAX_OBSERVED_ORIGINS) {
         const oldestSessionOrigin = this.browsingSessions.keys().next().value
         if (oldestSessionOrigin === undefined) break
         this.browsingSessions.delete(oldestSessionOrigin)
-      }
-      // A previous failure most likely happened *because* no clearance was available. Now that
-      // this origin has an authenticated transport, that reason is gone — drop the cooldown so
-      // the retry can happen on this visit instead of hours later.
-      if (isSaved && !hadSession) {
-        this.ensureLoaded()
-        this.clearFailureForOrigin(origin)
       }
     }
 
@@ -430,9 +438,47 @@ export class QuickSiteFaviconService {
     // cooldown cleared, so `/favicon.ico` deserves its immediate authenticated attempt instead
     // of waiting for the next menu popup.
     this.ensureLoaded()
+    if (sessionGained) {
+      // A previous failure most likely happened *because* no clearance was available. Now that
+      // this origin has an authenticated transport, that reason is gone — drop the cooldown so
+      // the retry can happen on this visit instead of hours later.
+      this.clearFailureForOrigin(origin)
+    } else if (!this.dataUrls.has(origin)) {
+      const entry = this.entries.get(origin)
+      if (
+        entry &&
+        this.cooldownEnd(entry) > this.now() &&
+        (hasNewCandidate || (hasReportingSession && this.isChallengeCooldown(entry))) &&
+        this.consumeObservedCooldownReset(origin)
+      ) {
+        this.clearFailureForOrigin(origin)
+      }
+    }
     if (this.needsFetch(origin)) {
       void this.ensureForOrigin(origin)
     }
+  }
+
+  private isChallengeCooldown(entry: IndexEntry): boolean {
+    return (
+      entry.failedAt > 0 &&
+      typeof entry.cooldownUntil === 'number' &&
+      entry.cooldownUntil > entry.failedAt &&
+      entry.cooldownUntil - entry.failedAt <= CHALLENGE_COOLDOWN_MS
+    )
+  }
+
+  private consumeObservedCooldownReset(origin: string): boolean {
+    const used = this.observedCooldownResets.get(origin) ?? 0
+    if (used >= MAX_OBSERVED_COOLDOWN_RESETS) return false
+    this.observedCooldownResets.delete(origin)
+    this.observedCooldownResets.set(origin, used + 1)
+    while (this.observedCooldownResets.size > MAX_OBSERVED_ORIGINS) {
+      const oldest = this.observedCooldownResets.keys().next().value
+      if (oldest === undefined) break
+      this.observedCooldownResets.delete(oldest)
+    }
+    return true
   }
 
   /** Drops the failure cooldown for one origin, if it has one. */
@@ -471,6 +517,7 @@ export class QuickSiteFaviconService {
     for (const raw of urls.slice(0, 2)) {
       const origin = resolveQuickSiteFaviconKey(raw)
       if (!origin) continue
+      this.observedCooldownResets.delete(origin)
       const entry = this.entries.get(origin)
       if (!entry || (!entry.failedAt && !entry.cooldownUntil)) continue
       entry.failedAt = 0
@@ -540,10 +587,11 @@ export class QuickSiteFaviconService {
     let png: Buffer | null = null
     let challenged = false
     try {
-      const candidates = await this.buildCandidates(origin)
+      const { candidates, challenged: htmlChallenged } = await this.buildCandidates(origin)
+      challenged = htmlChallenged
       const firstPass = await this.tryCandidates(candidates)
       png = firstPass.png
-      challenged = firstPass.challenged
+      challenged = challenged || firstPass.challenged
       if (!png) {
         // Second pass only, and only through the session that reported the icon: it is the one
         // client that already cleared any bot challenge for this origin. Healthy sites never
@@ -576,7 +624,9 @@ export class QuickSiteFaviconService {
     this.persist()
   }
 
-  private async buildCandidates(origin: string): Promise<string[]> {
+  private async buildCandidates(
+    origin: string,
+  ): Promise<{ candidates: string[]; challenged: boolean }> {
     const candidates: string[] = []
     const seen = new Set<string>()
     const push = (url: string | null | undefined): void => {
@@ -590,19 +640,24 @@ export class QuickSiteFaviconService {
     const remoteObserved = observed?.urls.filter((url) => !url.startsWith('data:')) ?? []
     for (const url of inlineObserved) push(url)
 
+    let challenged = false
     if (inlineObserved.length === 0 && remoteObserved.length === 0) {
       // No live capture for this origin: parse the page head once, then guess /favicon.ico.
-      for (const candidate of await this.fetchHtmlCandidates(origin)) push(candidate)
+      const htmlResult = await this.fetchHtmlCandidates(origin)
+      challenged = htmlResult.challenged
+      for (const candidate of htmlResult.urls) push(candidate)
     }
     for (const url of remoteObserved) push(url)
     push(`${origin}/favicon.ico`)
 
-    return candidates.slice(0, MAX_CANDIDATES_PER_SITE)
+    return { candidates: candidates.slice(0, MAX_CANDIDATES_PER_SITE), challenged }
   }
 
-  private async fetchHtmlCandidates(origin: string): Promise<string[]> {
+  private async fetchHtmlCandidates(
+    origin: string,
+  ): Promise<{ urls: string[]; challenged: boolean }> {
     const fetchFn = this.resolveFetchFn()
-    if (!fetchFn) return []
+    if (!fetchFn) return { urls: [], challenged: false }
     try {
       const pageUrl = `${origin}/`
       const resp = await fetchWithSafeRedirects(
@@ -614,17 +669,20 @@ export class QuickSiteFaviconService {
         },
         { allowHttp: true },
       )
-      if (!resp.ok) return []
+      if (!resp.ok) return { urls: [], challenged: isChallengeResponse(resp) }
       const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
-      if (contentType && !contentType.includes('html')) return []
+      if (contentType && !contentType.includes('html')) return { urls: [], challenged: false }
       const bytes = await readResponsePrefix(resp, HTML_MAX_BYTES)
-      return extractFaviconLinkCandidates(
-        bytes.toString('utf8'),
-        resp.url || pageUrl,
-        MAX_CANDIDATES_PER_SITE,
-      ).map((candidate) => candidate.url)
+      return {
+        urls: extractFaviconLinkCandidates(
+          bytes.toString('utf8'),
+          resp.url || pageUrl,
+          MAX_CANDIDATES_PER_SITE,
+        ).map((candidate) => candidate.url),
+        challenged: false,
+      }
     } catch {
-      return []
+      return { urls: [], challenged: false }
     }
   }
 
@@ -747,6 +805,7 @@ export class QuickSiteFaviconService {
       failedAt: 0,
     }
     this.entries.set(origin, entry)
+    this.observedCooldownResets.delete(origin)
     this.prewarm(origin, toFaviconDataUrl(png))
     this.evictIfNeeded()
     this.persist()
@@ -819,6 +878,7 @@ export class QuickSiteFaviconService {
     this.menuIcons.clear()
     this.observed.clear()
     this.browsingSessions.clear()
+    this.observedCooldownResets.clear()
     this.inFlight.clear()
     this.writer.flush()
     try {
