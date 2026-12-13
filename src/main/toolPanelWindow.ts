@@ -22,6 +22,7 @@ import {
   isImmersiveModeShortcut,
 } from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createExtensionSidePanelView } from './extensionSidePanelView'
@@ -479,6 +480,11 @@ export class ToolPanelWindow {
       shouldAutoShowWithAnchor: () => this.visibleDesired,
     })
 
+    // The detached tool panel is a local shell surface: it only shows its own document.
+    applyLocalWindowNavigationGuards(
+      win.webContents,
+      resolveLocalRendererUrl(this.rendererDir, 'toolPanel.html'),
+    )
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
       const targetUrl = new URL('toolPanel.html', rendererUrl.endsWith('/') ? rendererUrl : `${rendererUrl}/`)

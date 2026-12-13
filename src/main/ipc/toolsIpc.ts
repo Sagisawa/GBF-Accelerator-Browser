@@ -204,30 +204,34 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
   ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.activateBookmarkByIndex(
       index,
-      runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
   ipcMain.on(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (event, index: number | null) => {
     const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.setHoveredIndex(
       index,
-      runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
   ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (event, interactive: boolean) => {
     const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.setOverlayInteractive(
       Boolean(interactive),
-      runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
   ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (event, index: number | null) => {
     const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.showOverlayContextMenu(
       index,
-      runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
   ipcMain.on(
@@ -235,10 +239,11 @@ export function registerToolsIpc(ctx: IpcContext): void {
     (event, payload: { index: number | null; keymap: string }) => {
       if (!payload || typeof payload !== 'object' || typeof payload.keymap !== 'string') return
       const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
       ctx.bookmarkManager.bindHoveredKeymap(
         payload.keymap,
         payload.index,
-        runtime?.resolveInteractionRuntimeId(event.sender) ?? runtime?.profileId,
+        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
       )
     },
   )
@@ -289,7 +294,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return null
+    if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return null
     return runtime.floatingBallManager.getOverlaySnapshot(
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
@@ -359,7 +364,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
     IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION,
     (event, ballId: string, position: FloatingBallPosition) => {
       const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) return
+      if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
       runtime.floatingBallManager.commitPosition(
         ballId,
         position,
@@ -369,7 +374,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   )
   ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, (event, interactive: boolean) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.setOverlayInteractive(
       Boolean(interactive),
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
@@ -377,7 +382,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
   ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE, (event, active: boolean) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.setOverlayInteractionActive(
       Boolean(active),
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
@@ -385,7 +390,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
   ipcMain.on(IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, (event, ballId: string) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.showContextMenu(
       ballId,
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,

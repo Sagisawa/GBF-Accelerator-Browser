@@ -316,6 +316,8 @@ export function registerEngineIpc(ctx: IpcContext): void {
   })
 
   ipcMain.on(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, (event, active: unknown) => {
+    // Only shell surfaces (main shell / inline panel / detached tool panel) show log panels.
+    if (!ctx.isShellSender(event.sender)) return
     ctx.setLogStreamActive(event.sender, Boolean(active))
   })
 

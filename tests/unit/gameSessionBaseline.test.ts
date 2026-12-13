@@ -219,3 +219,61 @@ describe('GameSessionController baseline', () => {
     expect(cbSubframeDenied).toHaveBeenCalledWith(false)
   })
 })
+
+describe('GameSessionController baseline security handlers', () => {
+  it('registers certificate and permission handlers even without engine proxy configuration', async () => {
+    fake.session.setCertificateVerifyProc.mockClear()
+    fake.session.setPermissionCheckHandler.mockClear()
+    fake.session.setPermissionRequestHandler.mockClear()
+    fake.session.setProxy.mockClear()
+
+    const controller = new GameSessionController('persist:test-baseline-handlers')
+    await controller.configureBaseline()
+    await controller.configureBaseline()
+
+    expect(fake.session.setCertificateVerifyProc).toHaveBeenCalledTimes(1)
+    expect(fake.session.setPermissionCheckHandler).toHaveBeenCalledTimes(1)
+    expect(fake.session.setPermissionRequestHandler).toHaveBeenCalledTimes(1)
+    expect(fake.session.setProxy).not.toHaveBeenCalled()
+  })
+
+  it('requires both the storage-access target and the owning document to be trusted auth origins', async () => {
+    fake.session.setPermissionRequestHandler.mockClear()
+    const controller = new GameSessionController('persist:test-storage-access-doc')
+    await controller.configureBaseline()
+
+    const requestHandler = fake.session.setPermissionRequestHandler.mock.calls[0][0] as (
+      wc: { getURL: () => string },
+      permission: string,
+      callback: (granted: boolean) => void,
+      details: { requestingUrl?: string },
+    ) => void
+
+    const trustedTarget = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://game.granbluefantasy.jp/' },
+      'storage-access',
+      trustedTarget,
+      { requestingUrl: 'https://connect.mobage.jp/' },
+    )
+    expect(trustedTarget).toHaveBeenCalledWith(true)
+
+    const embeddedInUntrustedDocument = vi.fn()
+    requestHandler(
+      { getURL: () => 'https://evil.example/frame-host' },
+      'storage-access',
+      embeddedInUntrustedDocument,
+      { requestingUrl: 'https://connect.mobage.jp/' },
+    )
+    expect(embeddedInUntrustedDocument).toHaveBeenCalledWith(false)
+
+    const unknownDocument = vi.fn()
+    requestHandler(
+      { getURL: () => '' },
+      'top-level-storage-access',
+      unknownDocument,
+      { requestingUrl: 'https://connect.mobage.jp/' },
+    )
+    expect(unknownDocument).toHaveBeenCalledWith(true)
+  })
+})

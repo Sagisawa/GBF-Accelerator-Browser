@@ -100,6 +100,15 @@ export function createExtensionSidePanelView(
   panelView.webContents.on('did-create-window', (childWin) => {
     childWin.setMenuBarVisibility(false)
     childWin.webContents.setBackgroundThrottling(!options.getKeepRunningInBackground())
+    // Extension child windows are untrusted documents: they may not spawn further windows,
+    // and the same rule is re-applied should one ever be created.
+    const denyNestedWindows = (target: typeof childWin.webContents): void => {
+      target.setWindowOpenHandler(() => ({ action: 'deny' }))
+      target.on('did-create-window', (nested) => {
+        denyNestedWindows(nested.webContents)
+      })
+    }
+    denyNestedWindows(childWin.webContents)
     const isExtensionUrl = childWin.webContents.getURL().startsWith('chrome-extension://')
     options.trackPopupWindow?.(childWin, { usesAppIcon: !isExtensionUrl })
   })

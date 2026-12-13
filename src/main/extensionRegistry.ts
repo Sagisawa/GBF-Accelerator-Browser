@@ -104,7 +104,7 @@ export class ExtensionRegistry {
       throw new Error('Extension session is not available')
     }
     try {
-      return await session.extensions.loadExtension(stagedDir, { allowFileAccess: true })
+      return await session.extensions.loadExtension(stagedDir, { allowFileAccess: false })
     } catch (err) {
       throw attachLoadFailure(err, sourceDir)
     }
@@ -115,13 +115,16 @@ export class ExtensionRegistry {
       return { record: null, usedCopyFallback: false }
     }
 
+    // The bridge token is issued before staging so the staged `bridge-config.json` and the
+    // bridge's per-extension registration agree: this token authenticates only this extension.
+    const bridgeToken = this.bridge.issueBridgeToken()
     const preferCopy = Boolean(options.copyResourceDirs)
     let usedCopyFallback = false
     let staged = stageMv3Extension({
       sourceDir: options.sourceDir,
       stagedDir: options.stagedDir,
       bridgePort: this.bridge.getPort(),
-      bridgeToken: this.bridge.getToken(),
+      bridgeToken,
       initialGameTabId: options.initialGameTabId,
       requireBackgroundJs: options.requireBackgroundJs,
       allowMv2: options.allowMv2,
@@ -147,7 +150,7 @@ export class ExtensionRegistry {
         sourceDir: options.sourceDir,
         stagedDir: options.stagedDir,
         bridgePort: this.bridge.getPort(),
-        bridgeToken: this.bridge.getToken(),
+        bridgeToken,
         initialGameTabId: options.initialGameTabId,
         requireBackgroundJs: options.requireBackgroundJs,
         allowMv2: options.allowMv2,
@@ -215,6 +218,7 @@ export class ExtensionRegistry {
         extensionId: ext.id,
         extBaseUrl: ext.url,
         extensionDir: staged.stagedDir,
+        extensionSourceDir: options.sourceDir,
         extensionName: extName,
         actionPopupPath: staged.manifest.actionPopupPath,
         sidePanelPath,
@@ -223,6 +227,7 @@ export class ExtensionRegistry {
         audioEnabled,
         permissions: staged.manifest.permissions,
         hostPermissions: staged.manifest.hostPermissions,
+        bridgeToken,
         onInstalledReason: options.onInstalledReason ?? null,
         previousVersion: options.previousVersion ?? null,
         wakeWorker: staged.manifest.serviceWorker

@@ -144,10 +144,36 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         updateMainWindowDrag,
         endMainWindowDrag,
         popupToolbarMenu: vi.fn(),
+        setRightWidth: vi.fn(() => ({})),
+        setActiveTab: vi.fn(() => ({})),
+        toggleRightCollapse: vi.fn(() => ({})),
+        toggleMobageBar: vi.fn(() => ({})),
+        toggleGbfSubmenu: vi.fn(() => ({})),
+        setTarouManageOpen: vi.fn(() => ({})),
+        setSkipRaidAnimCss: vi.fn(() => ({})),
+        setGreeTouchEmulation: vi.fn(async () => ({})),
+        setGameZoomFactor: vi.fn(() => ({})),
+        toggleAlwaysOnTop: vi.fn(() => ({})),
+        toggleImmersiveMode: vi.fn(() => ({})),
+        navigate: vi.fn(),
+        goBack: vi.fn(),
+        reload: vi.fn(),
+        toggleMute: vi.fn(() => ({})),
+        toggleDevTools: vi.fn(() => ({})),
+        copyCurrentUrl: vi.fn(() => 'https://game.granbluefantasy.jp/'),
+      },
+      windowDockManager: {
+        setToolPanelMode: vi.fn(() => ({})),
+        setExtensionPopupMode: vi.fn(() => ({})),
+        setCompanionMode: vi.fn(() => ({})),
+        getState: vi.fn(() => ({ placements: {} })),
       },
       floatingBallManager,
       bookmarkManager,
       gestureManager,
+      // Overlay channels are gated on the owning overlay, not just the runtime.
+      ownsBookmarkOverlayWebContents: (wc: unknown) => wc === bookmarkOverlayWc,
+      ownsFloatingBallOverlayWebContents: (wc: unknown) => wc === floatingBallOverlayWc,
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
         handleGameMetrics: handleCompanionMetrics,
@@ -861,6 +887,132 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(closeAllCompanions).toHaveBeenCalledTimes(1)
     await ipcHandlers.get(IPC_CHANNELS.COMPANION_CLOSE_ALL)!(unknownEvent)
     expect(closeAllCompanions).toHaveBeenCalledTimes(1)
+
+    bridge.dispose()
+  })
+
+  it('gates layout, navigation, toolbar and dock mutations behind shell senders', () => {
+    const { bridge, runtime, shellEvent, gameEvent, handleOverlayEvent, unknownEvent } = setupBridge()
+
+    const throwers: Array<[string, () => unknown[]]> = [
+      [IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH, () => [320, { dragging: false }]],
+      [IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, () => ['tarou']],
+      [IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, () => []],
+      [IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, () => []],
+      [IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, () => []],
+      [IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, () => [true]],
+      [IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, () => [true]],
+      [IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, () => [true]],
+      [IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, () => [1.5]],
+      [IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP, () => []],
+      [IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE, () => []],
+      [IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, () => [true]],
+      [IPC_CHANNELS.NAV_TOGGLE_MUTE, () => []],
+      [IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, () => []],
+      [IPC_CHANNELS.NAV_COPY_CURRENT_URL, () => []],
+      [IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, () => [100]],
+      [IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, () => [100]],
+      [IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, () => ['right']],
+      [IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, () => ['right']],
+      [IPC_CHANNELS.DOCK_SET_COMPANION_MODE, () => ['right']],
+      [IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE, () => [{ profileId: 'x', mode: 'right' }]],
+    ]
+
+    for (const badEvent of [gameEvent, handleOverlayEvent, unknownEvent]) {
+      for (const [channel, buildArgs] of throwers) {
+        const handler = ipcHandlers.get(channel)!
+        expect(handler, channel).toBeTypeOf('function')
+        expect(() => handler(badEvent, ...buildArgs()), channel).toThrow('Unauthorized IPC sender')
+      }
+    }
+
+    // Fire-and-forget navigation is silently ignored for non-shell senders.
+    ipcOnListeners.get(IPC_CHANNELS.NAV_GO)!(gameEvent, 'https://example.com/')
+    ipcOnListeners.get(IPC_CHANNELS.NAV_RELOAD)!(unknownEvent)
+    ipcOnListeners.get(IPC_CHANNELS.NAV_BACK)!(handleOverlayEvent)
+    expect(runtime.windowManager.navigate).not.toHaveBeenCalled()
+    expect(runtime.windowManager.reload).not.toHaveBeenCalled()
+    expect(runtime.windowManager.goBack).not.toHaveBeenCalled()
+
+    // The shell still drives all of them.
+    expect(() =>
+      ipcHandlers.get(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION)!(shellEvent, true),
+    ).not.toThrow()
+    expect(runtime.windowManager.setGreeTouchEmulation).toHaveBeenCalledWith(true)
+    ipcOnListeners.get(IPC_CHANNELS.NAV_GO)!(shellEvent, 'https://game.granbluefantasy.jp/#quest')
+    expect(runtime.windowManager.navigate).toHaveBeenCalledWith(
+      'https://game.granbluefantasy.jp/#quest',
+    )
+    expect(ipcHandlers.get(IPC_CHANNELS.DOCK_SET_COMPANION_MODE)!(shellEvent, 'left')).toBeDefined()
+
+    bridge.dispose()
+  })
+
+  it('keeps overlay-only bookmark and floating-ball channels bound to their own overlay senders', () => {
+    const {
+      bridge,
+      shellEvent,
+      gameEvent,
+      unknownEvent,
+      bookmarkOverlayEvent,
+      floatingBallOverlayEvent,
+      bookmarkManager,
+      floatingBallManager,
+    } = setupBridge()
+
+    const overlayListeners: Array<[string, unknown[]]> = [
+      [IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, [2]],
+      [IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, [1]],
+      [IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, [true]],
+      [IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, [null]],
+      [IPC_CHANNELS.BOOKMARK_HOVER_BIND_MOUSE, [{ index: 1, keymap: 'F1' }]],
+      [IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION, ['ball-1', { x: 1, y: 2 }]],
+      [IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, [true]],
+      [IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE, [true]],
+      [IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, ['ball-1']],
+    ]
+
+    for (const badEvent of [shellEvent, gameEvent, unknownEvent]) {
+      for (const [channel, args] of overlayListeners) {
+        const listener = ipcOnListeners.get(channel)!
+        expect(listener, channel).toBeTypeOf('function')
+        listener(badEvent, ...args)
+      }
+      expect(ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(badEvent)).toBeNull()
+    }
+
+    expect(bookmarkManager.activateBookmarkByIndex).not.toHaveBeenCalled()
+    expect(bookmarkManager.setHoveredIndex).not.toHaveBeenCalled()
+    expect(bookmarkManager.setOverlayInteractive).not.toHaveBeenCalled()
+    expect(bookmarkManager.showOverlayContextMenu).not.toHaveBeenCalled()
+    expect(bookmarkManager.bindHoveredKeymap).not.toHaveBeenCalled()
+    expect(floatingBallManager.commitPosition).not.toHaveBeenCalled()
+    expect(floatingBallManager.setOverlayInteractive).not.toHaveBeenCalled()
+    expect(floatingBallManager.setOverlayInteractionActive).not.toHaveBeenCalled()
+    expect(floatingBallManager.showContextMenu).not.toHaveBeenCalled()
+
+    // Their own overlay senders keep working.
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(bookmarkOverlayEvent, 3)
+    expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(3, 'default')
+    ipcOnListeners.get(IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION)!(
+      floatingBallOverlayEvent,
+      'ball-1',
+      { x: 5, y: 6 },
+    )
+    expect(floatingBallManager.commitPosition).toHaveBeenCalledWith(
+      'ball-1',
+      { x: 5, y: 6 },
+      'default',
+    )
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(floatingBallOverlayEvent),
+    ).toEqual({ visible: true })
+
+    // BOOKMARK_GET_STATE intentionally keeps serving both shell and overlay senders.
+    expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_GET_STATE)!(shellEvent)).toEqual({
+      items: [],
+      config: {},
+    })
 
     bridge.dispose()
   })

@@ -118,6 +118,8 @@ import {
   createMenuIconFromDataUrl,
   resetAppIconCacheForTests,
   resolveAppIconPath,
+  resolveExtensionAssetFilePath,
+  resolveExtensionIconFromDir,
   resolveMacDockIconPath,
 } from '@main/appIcon'
 
@@ -410,5 +412,63 @@ describe('createMenuIconFromDataUrl', () => {
     expect(icon).toBeDefined()
     expect(icon.width).toBe(16)
     expect(icon.height).toBe(16)
+  })
+})
+
+describe('resolveExtensionAssetFilePath containment', () => {
+  function makeDirs(): { root: string; ext: string; outside: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'appicon-contain-'))
+    tempDirs.push(root)
+    const ext = path.join(root, 'ext')
+    const outside = path.join(root, 'outside')
+    fs.mkdirSync(path.join(ext, 'icons'), { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    return { root, ext, outside }
+  }
+
+  it('resolves a regular file inside the extension directory', () => {
+    const { ext } = makeDirs()
+    const icon = path.join(ext, 'icons', 'badge.png')
+    fs.writeFileSync(icon, 'png')
+    expect(resolveExtensionAssetFilePath(ext, './icons/badge.png')).toBe(icon)
+  })
+
+  it('rejects traversal and symlinks that escape the extension directory', () => {
+    const { ext, outside } = makeDirs()
+    const secret = path.join(outside, 'secret.png')
+    fs.writeFileSync(secret, 'secret')
+    expect(resolveExtensionAssetFilePath(ext, '../outside/secret.png')).toBeUndefined()
+    try {
+      fs.symlinkSync(secret, path.join(ext, 'icons', 'link.png'), 'file')
+    } catch {
+      return
+    }
+    expect(resolveExtensionAssetFilePath(ext, 'icons/link.png')).toBeUndefined()
+    // A declared read-only source root legitimately authorises the linked asset.
+    expect(
+      resolveExtensionAssetFilePath(ext, 'icons/link.png', [outside]),
+    ).toBe(path.join(ext, 'icons', 'link.png'))
+  })
+
+  it('honours extra allowed roots when resolving manifest icons', () => {
+    const { root, ext } = makeDirs()
+    const sourceIcons = path.join(root, 'source-icons')
+    fs.mkdirSync(sourceIcons, { recursive: true })
+    const sourceIcon = path.join(sourceIcons, 'icon.png')
+    fs.writeFileSync(sourceIcon, 'png')
+    fs.writeFileSync(
+      path.join(ext, 'manifest.json'),
+      JSON.stringify({ manifest_version: 3, name: 'x', icons: { '48': 'icons/icon.png' } }),
+      'utf8',
+    )
+    try {
+      fs.symlinkSync(sourceIcons, path.join(ext, 'icons'), 'dir')
+    } catch {
+      return
+    }
+    expect(resolveExtensionIconFromDir(ext)).toBeUndefined()
+    expect(resolveExtensionIconFromDir(ext, { extraAllowedRoots: [root] })).toBe(
+      path.join(ext, 'icons', 'icon.png'),
+    )
   })
 })

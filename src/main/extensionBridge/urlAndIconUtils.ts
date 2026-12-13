@@ -39,8 +39,12 @@ export function patternCoversPattern(declared: string, requested: string): boole
   const d = parseMatchPattern(declared)
   const r = parseMatchPattern(requested)
   if (!d || !r) return false
-  if (d.scheme !== '*' && d.scheme !== r.scheme) return false
-  if (r.scheme === '*' && d.scheme !== '*') return false
+  if (d.scheme === '*') {
+    // Chrome maps `*` to http/https only; a `*` declaration never covers `file:` or other schemes.
+    if (r.scheme !== '*' && r.scheme !== 'http' && r.scheme !== 'https') return false
+  } else if (r.scheme === '*' || d.scheme !== r.scheme) {
+    return false
+  }
   if (d.host !== '*') {
     if (r.host === '*') return false
     if (d.host.startsWith('*.')) {
@@ -100,26 +104,57 @@ export function normalizeStartNavigation(
   }
 }
 
+/**
+ * Chrome match-pattern evaluation for `tabs.query` filters and the `chrome.scripting` gate.
+ * Parses both sides instead of treating the pattern as a loose glob, so a pattern can never
+ * match a different scheme or a sibling host (`https://a.example.com/*` must not match
+ * `https://b.example.com/` or `https://example.com.attacker.test/`).
+ */
 export function matchesChromeUrlPattern(targetUrl: string, pattern: string): boolean {
-  if (!pattern || pattern === '<all_urls>') return true
-  if (pattern === '*://*.granbluefantasy.jp/*' || pattern === '*://gbf.game.mbga.jp/*') {
+  if (typeof pattern !== 'string') return false
+  const trimmedPattern = pattern.trim()
+  // An empty pattern matches nothing; Chrome treats `<all_urls>` as http(s) only.
+  if (!trimmedPattern) return false
+  if (trimmedPattern === '<all_urls>') {
     try {
-      const u = new URL(targetUrl)
-      if (pattern.includes('granbluefantasy.jp')) {
-        return u.hostname === 'granbluefantasy.jp' || u.hostname.endsWith('.granbluefantasy.jp')
-      }
-      return u.hostname === 'gbf.game.mbga.jp'
+      const allUrls = new URL(targetUrl)
+      return allUrls.protocol === 'http:' || allUrls.protocol === 'https:'
     } catch {
       return false
     }
   }
-  const escaped = pattern
+  const parsedPattern = parseMatchPattern(trimmedPattern)
+  if (!parsedPattern) return false
+  let target: URL
+  try {
+    target = new URL(targetUrl)
+  } catch {
+    return false
+  }
+
+  if (parsedPattern.scheme === '*') {
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+  } else if (target.protocol !== `${parsedPattern.scheme}:`) {
+    return false
+  }
+
+  const targetHost = target.hostname.toLowerCase()
+  if (parsedPattern.host === '*') {
+    if (!targetHost) return false
+  } else if (parsedPattern.host.startsWith('*.')) {
+    const baseHost = parsedPattern.host.slice(2)
+    if (!baseHost) return false
+    if (targetHost !== baseHost && !targetHost.endsWith(`.${baseHost}`)) return false
+  } else if (targetHost !== parsedPattern.host) {
+    return false
+  }
+
+  const escapedPath = parsedPattern.path
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*:\\\/\\\//g, 'https?://')
-    .replace(/\\\.\*/g, '\\.[^/]+')
     .replace(/\*/g, '.*')
   try {
-    return new RegExp(`^${escaped}$`, 'i').test(targetUrl)
+    // Chrome ignores fragments and matches the query string as part of the path.
+    return new RegExp(`^${escapedPath}$`, 'i').test(`${target.pathname}${target.search}`)
   } catch {
     return false
   }

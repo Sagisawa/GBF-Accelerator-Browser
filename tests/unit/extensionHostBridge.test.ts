@@ -181,6 +181,15 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
       openSidePanel: () => {},
       playAudioInExtension: () => {},
     })
+    // chrome.debugger is manifest-gated: register the extension that drives CDP here.
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-dbg',
+        extBaseUrl: 'chrome-extension://ext-dbg/',
+        permissions: ['debugger'],
+      },
+      { primary: true },
+    )
     const { port, token } = await bridge.start()
     activeBridges.push(bridge)
 
@@ -1346,5 +1355,88 @@ describe('IpcBridge hardening, dead channel cleanup, and SSE reconnect', () => {
     expect(() => handler.handleWsUpgrade({ url: 'http://[', headers: {} }, fakeSocket)).not.toThrow()
     expect(fakeSocket.write).toHaveBeenCalledWith(expect.stringContaining('400'))
     expect(fakeSocket.destroy).toHaveBeenCalled()
+  })
+})
+
+describe('notification icon fetching hardening', () => {
+  it('fetches only https images with an image/* content type and refuses loopback endpoints', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('html')) {
+        return new Response('<html>nope</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })
+      }
+      return new Response(new Uint8Array(Buffer.from('REMOTE-ICON-BYTES', 'utf8')), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      })
+    })
+    const desktopPayloads: Array<{ iconDataUrl?: string; sourceName?: string }> = []
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () =>
+        ({
+          fetch: fetchMock,
+          extensions: { getExtension: () => null, getAllExtensions: () => [] },
+        }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+      showDesktopNotification: (payload) => {
+        desktopPayloads.push({ iconDataUrl: payload.iconDataUrl, sourceName: payload.sourceName })
+      },
+      getNotificationPreferences: () => ({
+        inGameToastEnabled: false,
+        desktopNotificationEnabled: true,
+      }),
+    })
+    bridge.registerExtension({
+      extensionId: 'ext-remote',
+      extBaseUrl: 'chrome-extension://ext-remote/',
+      extensionName: 'Remote Icons',
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+    const token = bridge.getExtensionToken('ext-remote')!
+
+    const sendNotification = async (iconUrl: string) => {
+      const res = await fetch(`http://127.0.0.1:${bridge.getPort()}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({
+          method: 'notifications.create',
+          args: ['', { message: 'Ready', iconUrl }],
+        }),
+      })
+      expect(res.status).toBe(200)
+      await vi.waitFor(() => {
+        expect(desktopPayloads.length).toBeGreaterThan(0)
+      })
+      return desktopPayloads.at(-1)!.iconDataUrl
+    }
+
+    const imageIcon = await sendNotification('https://cdn.example/icon.png')
+    expect(imageIcon).toBe(
+      `data:image/png;base64,${Buffer.from('REMOTE-ICON-BYTES').toString('base64')}`,
+    )
+
+    fetchMock.mockClear()
+    const htmlIcon = await sendNotification('https://cdn.example/icon-html.png')
+    expect(htmlIcon ?? '').not.toContain('data:text/html')
+    expect(htmlIcon ?? '').not.toContain(Buffer.from('REMOTE-ICON-BYTES').toString('base64'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fetchMock.mockClear()
+    await sendNotification('http://127.0.0.1:65530/icon.png')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

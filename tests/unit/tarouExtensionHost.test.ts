@@ -817,6 +817,15 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
       openSidePanel: () => {},
       playAudioInExtension: () => {},
     })
+    // chrome.debugger is manifest-gated: register the extension that drives CDP here.
+    bridge.registerExtension(
+      {
+        extensionId: 'ext-cdp',
+        extBaseUrl: 'chrome-extension://ext-cdp/',
+        permissions: ['debugger'],
+      },
+      { primary: true },
+    )
     const { port, token } = await bridge.start()
     activeBridges.push(bridge)
 

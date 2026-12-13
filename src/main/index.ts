@@ -291,7 +291,9 @@ function resolveRuntimeBySender(sender: WebContents): ProfileRuntime | null {
       }
     }
   }
-  return getPrimaryRuntime()
+  // No runtime owns this sender. Never fall back to the primary runtime: an overlay, update
+  // dialog or unknown renderer must not be able to act as any profile's shell.
+  return null
 }
 
 /**

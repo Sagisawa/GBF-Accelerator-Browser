@@ -179,6 +179,12 @@ export class GameSessionController {
   async configureBaseline(): Promise<void> {
     this.applyEffectiveUserAgent()
     this.registerMobageHeaderSanitizer()
+    // Security and permission handlers must exist even when the engine is unavailable or
+    // proxy setup fails: without them the session would run with Chromium's defaults.
+    if (!this.handlersRegistered) {
+      this.handlersRegistered = true
+      this.registerSecurityAndPermissionHandlers()
+    }
     await this.clearStaleChipsMobageCookies()
     this.onDiagnostics?.({
       category: 'session',
@@ -345,7 +351,12 @@ export class GameSessionController {
       (webContents, permission, callback, details) => {
         if (permission === 'storage-access' || permission === 'top-level-storage-access') {
           const targetUrl = details.requestingUrl || webContents.getURL()
-          const allowed = isTrustedAuthOrigin(targetUrl)
+          // Both the request target and the document that owns the request must be trusted
+          // auth origins; a trusted frame embedded in an untrusted page must not get access.
+          const documentUrl = webContents.getURL()
+          const allowed =
+            isTrustedAuthOrigin(targetUrl) &&
+            (!documentUrl || isTrustedAuthOrigin(documentUrl))
           if (!allowed) {
             this.onDiagnostics?.({
               category: 'session',
@@ -353,6 +364,7 @@ export class GameSessionController {
               data: {
                 permission,
                 targetUrl: redactUrlForDiagnostics(targetUrl),
+                documentUrl: redactUrlForDiagnostics(documentUrl),
               },
             })
           }

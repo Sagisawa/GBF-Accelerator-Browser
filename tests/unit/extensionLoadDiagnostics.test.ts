@@ -147,7 +147,11 @@ describe('ExtensionRegistry failure annotation (generic, host-agnostic)', () => 
       throw new Error("Could not load icon './assets/icon-16.png' specified in 'action'.")
     })
     const registry = new ExtensionRegistry({
-      bridge: { getPort: () => 43111, getToken: () => 'probe-token' } as never,
+      bridge: {
+        getPort: () => 43111,
+        getToken: () => 'probe-token',
+        issueBridgeToken: () => 'probe-token-extension',
+      } as never,
       gameSession: { extensions: { loadExtension, getAllExtensions: () => [] } } as never,
     })
 

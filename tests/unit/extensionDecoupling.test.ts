@@ -282,7 +282,8 @@ async function postRpc(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Bridge-Token': bridge.getToken(),
+      // Tokens are per-extension now: authenticate as the extension being addressed.
+      'X-Bridge-Token': (extensionId && bridge.getExtensionToken(extensionId)) || bridge.getToken(),
     },
     body: JSON.stringify({ extensionId, method, args }),
   })
@@ -333,11 +334,14 @@ describe('Extension decoupling & multi-extension isolation', () => {
       extensionId: 'ext-a',
       extBaseUrl: 'chrome-extension://ext-a',
       extensionName: 'Ext A',
+      // chrome.debugger is manifest-gated: the bridge rejects calls otherwise.
+      permissions: ['debugger'],
     })
     bridge.registerExtension({
       extensionId: 'ext-b',
       extBaseUrl: 'chrome-extension://ext-b',
       extensionName: 'Ext B',
+      permissions: ['debugger'],
     })
 
     // Both attach to tab 7 -> native debugger.attach is only called once
@@ -776,7 +780,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
     )
 
     const ws = new WebSocket(
-      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-a`,
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getExtensionToken('ext-a')!)}&role=sw&extensionId=ext-a`,
     )
     ws.addEventListener('message', (ev) => received.push(String(ev.data)))
     await new Promise<void>((resolve, reject) => {
@@ -863,7 +867,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
 
     const received: string[] = []
     const ws = new WebSocket(
-      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-a`,
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getExtensionToken('ext-a')!)}&role=sw&extensionId=ext-a`,
     )
     ws.addEventListener('message', (ev) => received.push(String(ev.data)))
     await new Promise<void>((resolve, reject) => {
@@ -1066,7 +1070,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
 
     const received: string[] = []
     const ws = new WebSocket(
-      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=ext-b`,
+      `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getExtensionToken('ext-b')!)}&role=sw&extensionId=ext-b`,
     )
     ws.addEventListener('message', (ev) => received.push(String(ev.data)))
     await new Promise<void>((resolve, reject) => {
@@ -1121,7 +1125,7 @@ describe('Extension decoupling & multi-extension isolation', () => {
     const received = { a: [] as string[], b: [] as string[] }
     const connectWorker = async (extensionId: string, sink: string[]): Promise<WebSocket> => {
       const ws = new WebSocket(
-        `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getToken())}&role=sw&extensionId=${extensionId}`,
+        `ws://127.0.0.1:${bridge.getPort()}/ws?token=${encodeURIComponent(bridge.getExtensionToken(extensionId)!)}&role=sw&extensionId=${extensionId}`,
       )
       ws.addEventListener('message', (ev) => sink.push(String(ev.data)))
       await new Promise<void>((resolve, reject) => {

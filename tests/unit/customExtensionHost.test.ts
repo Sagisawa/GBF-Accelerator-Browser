@@ -69,7 +69,8 @@ async function postBridgeRpc(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Bridge-Token': bridge.getToken(),
+      // Tokens are per-extension now: authenticate as the extension being addressed.
+      'X-Bridge-Token': (extensionId && bridge.getExtensionToken(extensionId)) || bridge.getToken(),
     },
     body: JSON.stringify({ extensionId, method, args }),
   })

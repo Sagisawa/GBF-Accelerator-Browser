@@ -69,13 +69,13 @@ import {
   buildFrameDetails,
   extractExtensionIdFromUrl,
   getExtensionOrigin,
-  inferImageMimeFromPathOrUrl,
   matchesChromeUrlPattern,
   normalizeStartNavigation,
   patternCoversPattern,
   readImageFileAsDataUrl,
   stripUrlFragment,
 } from './extensionBridge/urlAndIconUtils'
+import { fetchWithSafeRedirects, readResponseBytesLimited } from './userscripts/remoteFetch'
 export type {
   BridgeExtensionState,
   BridgeHostAdapter,
@@ -91,6 +91,12 @@ export class ExtensionHostBridge {
   private port = 0
   private readonly defaultState: BridgeExtensionState
   private readonly extensions = new Map<string, BridgeExtensionState>()
+  /**
+   * Tokens issued by `issueBridgeToken()` before the Chromium extension id is known.
+   * A client that connects during that window is bound to a provisional state that
+   * `registerExtension()` later adopts, so no early request is silently misattributed.
+   */
+  private readonly pendingTokenStates = new Map<string, BridgeExtensionState>()
   private primaryExtensionId: string | null = null
   private popupWindows = new Map<number, PopupWindowEntry>()
   private wsClients = new Set<Socket>()
@@ -108,9 +114,9 @@ export class ExtensionHostBridge {
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
-    this.token = crypto.randomBytes(24).toString('hex')
     const initialProfile = adapter.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE
     this.defaultState = createEmptyExtensionState('__default__', initialProfile, true)
+    this.token = this.defaultState.bridgeToken
   }
 
   private getActiveState(): BridgeExtensionState {
@@ -143,23 +149,106 @@ export class ExtensionHostBridge {
     return this.getActiveState()
   }
 
+  /**
+   * Issues a fresh per-extension bridge token. The caller writes it into that extension's
+   * staged `bridge-config.json` and passes it back through `registerExtension()`.
+   */
+  issueBridgeToken(): string {
+    // Bound the map: a staging failure must not accumulate provisional states forever.
+    while (this.pendingTokenStates.size >= 8) {
+      const oldest = this.pendingTokenStates.keys().next().value
+      if (oldest === undefined) break
+      this.pendingTokenStates.delete(oldest)
+    }
+    const token = crypto.randomBytes(24).toString('hex')
+    this.pendingTokenStates.set(
+      token,
+      createEmptyExtensionState('__pending__', this.defaultState.compatProfile, this.defaultState.audioEnabled, token),
+    )
+    return token
+  }
+
+  /**
+   * Resolves the extension state that owns `candidate`. Every registered state and every
+   * pre-issued (not yet claimed) token participates; comparison is constant-time and a
+   * token can only ever resolve to its own extension.
+   */
+  private resolveExtensionStateByToken(
+    candidate: string | string[] | undefined | null,
+  ): BridgeExtensionState | null {
+    const raw = Array.isArray(candidate) ? candidate[0] : candidate
+    if (typeof raw !== 'string' || !raw) return null
+    const probe = Buffer.from(raw, 'utf8')
+    for (const state of [this.defaultState, ...this.extensions.values()]) {
+      if (this.tokenMatches(probe, state.bridgeToken)) return state
+    }
+    for (const token of this.pendingTokenStates.keys()) {
+      if (this.tokenMatches(probe, token)) {
+        return this.pendingTokenStates.get(token) ?? null
+      }
+    }
+    return null
+  }
+
+  private tokenMatches(probe: Buffer, expected: string): boolean {
+    if (!expected) return false
+    const expectedBuf = Buffer.from(expected, 'utf8')
+    return probe.length === expectedBuf.length && crypto.timingSafeEqual(probe, expectedBuf)
+  }
+
+  private hasRegisteredExtensionOrigin(origin: string): boolean {
+    if (!origin) return false
+    for (const state of [this.defaultState, ...this.extensions.values()]) {
+      if (state.extOrigin && state.extOrigin === origin) return true
+    }
+    return false
+  }
+
   registerExtension(
     reg: ExtensionRegistration,
     options?: { primary?: boolean },
   ): void {
     const extBaseUrl = reg.extBaseUrl.endsWith('/') ? reg.extBaseUrl : `${reg.extBaseUrl}/`
     const existing = this.extensions.get(reg.extensionId)
+    const issuedToken = typeof reg.bridgeToken === 'string' && reg.bridgeToken ? reg.bridgeToken : null
+    // Adopt the provisional state an early client already authenticated against, so its
+    // sockets and events survive the id becoming known.
+    const pendingState = issuedToken ? this.pendingTokenStates.get(issuedToken) ?? null : null
+    if (pendingState) {
+      this.pendingTokenStates.delete(issuedToken!)
+    }
     const state =
       existing ??
+      pendingState ??
       createEmptyExtensionState(
         reg.extensionId,
         reg.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE,
         reg.audioEnabled ?? this.defaultState.audioEnabled,
+        issuedToken ?? undefined,
       )
 
+    // A client that connected before registration keeps its sockets and waiters when the
+    // already-registered state is reused (e.g. a worker-cache reload with a fresh token).
+    if (existing && pendingState) {
+      for (const sock of pendingState.wsClients) existing.wsClients.add(sock)
+      for (const sock of pendingState.swClients) {
+        existing.swClients.add(sock)
+        this.swClients.add(sock)
+      }
+      for (const waiter of pendingState.swWaiters) existing.swWaiters.add(waiter)
+      pendingState.wsClients.clear()
+      pendingState.swClients.clear()
+      pendingState.swWaiters.clear()
+    }
+
+    state.extensionId = reg.extensionId
+    if (issuedToken) {
+      state.bridgeToken = issuedToken
+    }
     state.extBaseUrl = extBaseUrl
     state.extOrigin = getExtensionOrigin(extBaseUrl)
     state.extDir = reg.extensionDir ? path.resolve(reg.extensionDir) : null
+    state.extSourceDir = reg.extensionSourceDir ? path.resolve(reg.extensionSourceDir) : null
     state.extName = reg.extensionName?.trim() || 'Extension'
     state.actionTitle = state.extName
     state.actionPopupPath = reg.actionPopupPath ?? null
@@ -270,13 +359,7 @@ export class ExtensionHostBridge {
       if (attached && attached.delete(extensionId) && attached.size === 0) {
         this.debuggerAttachedExtensions.delete(activeWc)
         this.cdpNetworkEnabledWebContents.delete(activeWc)
-        if (!activeWc.isDestroyed() && activeWc.debugger.isAttached()) {
-          try {
-            activeWc.debugger.detach()
-          } catch {
-            // Ignore detach error during unregister
-          }
-        }
+        void this.releaseSharedCdpSession(activeWc)
       }
     }
 
@@ -398,7 +481,14 @@ export class ExtensionHostBridge {
       if (entry.win.isDestroyed()) continue
       if (entry.win.webContents.id !== requested) continue
       if (!this.canAccessPopupEntry(entry, state)) break
-      return { wc: entry.win.webContents, tabId: requested, isExtensionPage: true }
+      // Classify by the document actually loaded now: a popup created for this extension's
+      // page may have navigated elsewhere, and then it is an ordinary page (or a foreign
+      // extension's page) that must pass the regular host-permission gate.
+      const liveUrl = entry.win.webContents.getURL()
+      const isExtensionPage = Boolean(
+        state.extOrigin && liveUrl && liveUrl.startsWith(`${state.extOrigin}/`),
+      )
+      return { wc: entry.win.webContents, tabId: requested, isExtensionPage }
     }
     throw new Error(`No tab with id: ${requested}`)
   }
@@ -456,7 +546,30 @@ export class ExtensionHostBridge {
       throw new Error(`Invalid script file: ${String(rawFile)}`)
     }
     try {
-      return fs.readFileSync(abs, 'utf8')
+      // A symlink inside the staged extension could point anywhere on disk; resolve the real
+      // path and require it to stay inside the staged directory (or the read-only source dir
+      // the staging junctions point at) before reading it.
+      const realBaseDir = fs.realpathSync(baseDir)
+      const realAbs = fs.realpathSync(abs)
+      const allowedRoots = [realBaseDir]
+      if (state.extSourceDir) {
+        try {
+          allowedRoots.push(fs.realpathSync(path.resolve(state.extSourceDir)))
+        } catch {
+          // A missing source dir cannot authorise anything.
+        }
+      }
+      const contained = allowedRoots.some(
+        (root) => realAbs === root || realAbs.startsWith(root + path.sep),
+      )
+      if (!contained) {
+        throw new Error(`Invalid script file: ${String(rawFile)}`)
+      }
+      const stat = fs.statSync(realAbs)
+      if (!stat.isFile() || stat.size > MAX_SCRIPTING_SOURCE_BYTES) {
+        throw new Error(`Invalid script file: ${String(rawFile)}`)
+      }
+      return fs.readFileSync(realAbs, 'utf8')
     } catch {
       throw new Error(`Failed to read extension file: ${rel}`)
     }
@@ -470,6 +583,9 @@ export class ExtensionHostBridge {
     state: BridgeExtensionState,
     target: ScriptingTargetPayload | undefined,
   ): { wc: WebContents; tabId: number } {
+    if (!state.permissions.includes('scripting')) {
+      throw new Error('The "scripting" permission is required to inject scripts')
+    }
     const descriptor = target ?? {}
     const frameIds = Array.isArray(descriptor.frameIds) ? descriptor.frameIds : []
     if (descriptor.allFrames === true || frameIds.some((id) => id !== 0)) {
@@ -478,6 +594,19 @@ export class ExtensionHostBridge {
     const resolved = this.resolveExtensionTab(state, descriptor.tabId)
     if (!resolved.isExtensionPage) {
       const url = resolved.wc.getURL()
+      let parsed: URL | null = null
+      try {
+        parsed = new URL(url)
+      } catch {
+        parsed = null
+      }
+      // Scripting into an arbitrary `chrome-extension://` page (including another extension's)
+      // or any other non-web scheme is never allowed, even with broad host patterns.
+      if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+        throw new Error(
+          `Cannot access contents of url "${url}". Only http(s) pages can be scripted from this host.`,
+        )
+      }
       if (!this.hasScriptingAccess(state, resolved.tabId, url)) {
         throw new Error(
           `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.`,
@@ -820,8 +949,20 @@ export class ExtensionHostBridge {
     return this.port
   }
 
-  getToken(): string {
-    return this.token
+  /**
+   * Token for a specific extension, or the active (primary/default) token when omitted.
+   * Tokens are per-extension: presenting one only ever authenticates its own extension.
+   */
+  getToken(extensionId?: string): string {
+    if (extensionId) {
+      const state = this.extensions.get(extensionId)
+      if (state) return state.bridgeToken
+    }
+    return this.getActiveState().bridgeToken || this.token
+  }
+
+  getExtensionToken(extensionId: string): string | null {
+    return this.extensions.get(extensionId)?.bridgeToken ?? null
   }
 
   getBadgeText(extensionId?: string): string {
@@ -939,7 +1080,7 @@ export class ExtensionHostBridge {
 
   async start(): Promise<{ port: number; token: string }> {
     if (this.server) {
-      return { port: this.port, token: this.token }
+      return { port: this.port, token: this.getToken() }
     }
 
     const server = http.createServer((req, res) => {
@@ -977,7 +1118,7 @@ export class ExtensionHostBridge {
       this.broadcastEvent({ type: 'ping', ts: Date.now() })
     }, 20_000)
 
-    return { port: this.port, token: this.token }
+    return { port: this.port, token: this.getToken() }
   }
 
   async stop(): Promise<void> {
@@ -1338,6 +1479,7 @@ export class ExtensionHostBridge {
       session: this.adapter.getGameSession(),
       fallbackExtensionDir: state.extDir,
       preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
+      extraAllowedRoots: [state.extSourceDir],
     })
     if (iconPath) {
       resolved = readImageFileAsDataUrl(iconPath)
@@ -1370,7 +1512,7 @@ export class ExtensionHostBridge {
         return undefined
       }
     }
-    const targetPath = resolveExtensionAssetFilePath(state.extDir, relPath)
+    const targetPath = resolveExtensionAssetFilePath(state.extDir, relPath, [state.extSourceDir])
     return targetPath ? readImageFileAsDataUrl(targetPath) : undefined
   }
 
@@ -1383,7 +1525,9 @@ export class ExtensionHostBridge {
       return trimmed
     }
 
-    if (trimmed.startsWith('https://') || trimmed.startsWith('http://127.0.0.1')) {
+    // Only remote https icons are fetched. Loopback/local endpoints are refused: an extension
+    // must not be able to make the host read its own local services as a notification image.
+    if (trimmed.startsWith('https://')) {
       const cached = state.notificationIconCache.get(trimmed)
       if (cached) {
         state.notificationIconCache.delete(trimmed)
@@ -1394,29 +1538,34 @@ export class ExtensionHostBridge {
       const session = this.adapter.getGameSession()
       if (session && typeof session.fetch === 'function') {
         try {
-          const resp = await session.fetch(trimmed, {
-            signal: AbortSignal.timeout(2500),
-          })
+          const sessionFetch = session.fetch.bind(session)
+          const resp = await fetchWithSafeRedirects(
+            (url, init) => sessionFetch(url, init),
+            trimmed,
+            { signal: AbortSignal.timeout(2500) },
+            { allowHttp: false },
+          )
           if (resp.ok) {
-            const contentTypeHeader = resp.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
-            const arrBuf = await resp.arrayBuffer()
-            if (arrBuf.byteLength > 0 && arrBuf.byteLength <= MAX_NOTIFICATION_ICON_BYTES) {
-              const mime = contentTypeHeader.startsWith('image/')
-                ? contentTypeHeader
-                : inferImageMimeFromPathOrUrl(trimmed)
-              const dataUrl = `data:${mime};base64,${Buffer.from(arrBuf).toString('base64')}`
-              if (state.notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
-                const oldestKey = state.notificationIconCache.keys().next().value
-                if (oldestKey !== undefined) {
-                  state.notificationIconCache.delete(oldestKey)
+            const contentTypeHeader =
+              resp.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
+            // Non-image payloads (HTML error pages, JSON) are never rendered as an icon.
+            if (contentTypeHeader.startsWith('image/')) {
+              const bytes = await readResponseBytesLimited(resp, MAX_NOTIFICATION_ICON_BYTES)
+              if (bytes.byteLength > 0) {
+                const dataUrl = `data:${contentTypeHeader};base64,${bytes.toString('base64')}`
+                if (state.notificationIconCache.size >= MAX_NOTIFICATION_ICON_CACHE) {
+                  const oldestKey = state.notificationIconCache.keys().next().value
+                  if (oldestKey !== undefined) {
+                    state.notificationIconCache.delete(oldestKey)
+                  }
                 }
+                state.notificationIconCache.set(trimmed, dataUrl)
+                return dataUrl
               }
-              state.notificationIconCache.set(trimmed, dataUrl)
-              return dataUrl
             }
           }
         } catch {
-          // Fall back to extension icon when remote fetch fails or times out
+          // Fall back to extension icon when remote fetch fails, exceeds limits, or times out
         }
       }
       return this.getExtensionBadgeIconDataUrl(state)
@@ -1489,6 +1638,7 @@ export class ExtensionHostBridge {
           session: this.adapter.getGameSession(),
           fallbackExtensionDir: state.extDir,
           preferredSizes: DEFAULT_EXTENSION_BADGE_ICON_SIZES,
+          extraAllowedRoots: [state.extSourceDir],
         }) ?? resolveAppNotificationIconPath()
       new Notification({
         title,
@@ -1596,11 +1746,18 @@ export class ExtensionHostBridge {
     void this.dispatchWorkerContextMenuClick(state, menuItemId, extra, pageUrl, gameTab)
   }
 
-  dispatchActionClicked(extensionId?: string): void {
+  /**
+   * Dispatches a toolbar action invocation.
+   * `activeTab` is only granted for a real user gesture (host toolbar/menu click). The
+   * `chrome.action.openPopup` RPC is extension-initiated and must pass `userGesture: false`,
+   * otherwise an extension could mint its own `activeTab` grant.
+   */
+  dispatchActionClicked(extensionId?: string, options?: { userGesture?: boolean }): void {
     const state = this.resolveExtensionState({ extensionId })
     const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
-    // A user-invoked action grants `activeTab` for the game tab, matching Chrome semantics.
-    this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
+    if (options?.userGesture === true) {
+      this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
+    }
     if (state.actionPopupPath) {
       if (extensionId === undefined) {
         this.openExtensionPopup(state.actionPopupPath)
@@ -1730,29 +1887,43 @@ export class ExtensionHostBridge {
     this.writeFrameToSockets(this.wsClients, frame)
   }
 
-  private verifyToken(candidate: string | string[] | undefined | null): boolean {
-    const raw = Array.isArray(candidate) ? candidate[0] : candidate
-    if (typeof raw !== 'string' || !raw) return false
-    const a = Buffer.from(raw, 'utf8')
-    const b = Buffer.from(this.token, 'utf8')
-    return a.length === b.length && crypto.timingSafeEqual(a, b)
-  }
-
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    res.setHeader('Access-Control-Allow-Origin', '*')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Bridge-Token')
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+    const origin =
+      typeof req.headers.origin === 'string' && req.headers.origin ? req.headers.origin : ''
+    // Never emit `Access-Control-Allow-Origin: *`: the bridge is a privileged local endpoint.
+    // Only a registered extension origin is reflected, and only after it matches its own token.
+    res.setHeader('Vary', 'Origin')
 
     if (req.method === 'OPTIONS') {
+      if (origin && !this.hasRegisteredExtensionOrigin(origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
+        return
+      }
+      if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', origin)
+      }
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Bridge-Token')
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
       res.writeHead(204)
       res.end()
       return
     }
 
-    if (!this.verifyToken(req.headers['x-bridge-token'])) {
+    const extState = this.resolveExtensionStateByToken(req.headers['x-bridge-token'])
+    if (!extState) {
       res.writeHead(401, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }))
       return
+    }
+    // A request that carries an Origin must come from the extension that owns the token.
+    if (origin && origin !== extState.extOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
+      return
+    }
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin)
     }
 
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -1770,11 +1941,13 @@ export class ExtensionHostBridge {
         senderHref?: string
         extensionId?: string
       }
-      const extState = this.resolveExtensionState({
-        extensionId: typeof parsed.extensionId === 'string' ? parsed.extensionId : undefined,
-        senderHref: parsed.senderHref ?? '',
-        origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
-      })
+      // The token decides the owner. A body-supplied id may only restate it, never override it.
+      const claimedId = typeof parsed.extensionId === 'string' ? parsed.extensionId : ''
+      if (claimedId && claimedId !== extState.extensionId) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
+        return
+      }
       const result = await this.dispatchRpc(
         parsed.method ?? '',
         Array.isArray(parsed.args) ? parsed.args : [],
@@ -1810,8 +1983,17 @@ export class ExtensionHostBridge {
       return
     }
     const key = req.headers['sec-websocket-key']
-    if (!this.verifyToken(reqUrl.searchParams.get('token')) || typeof key !== 'string') {
+    const extState = this.resolveExtensionStateByToken(reqUrl.searchParams.get('token'))
+    if (!extState || typeof key !== 'string') {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    // The WebSocket `Origin` must belong to the extension the token was issued for.
+    const wsOrigin =
+      typeof req.headers.origin === 'string' && req.headers.origin ? req.headers.origin : ''
+    if (wsOrigin && wsOrigin !== extState.extOrigin) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
       socket.destroy()
       return
     }
@@ -1819,10 +2001,6 @@ export class ExtensionHostBridge {
     socket.write(buildWsHandshakeResponse(key))
 
     const role = reqUrl.searchParams.get('role')
-    const extState = this.resolveExtensionState({
-      extensionId: reqUrl.searchParams.get('extensionId'),
-      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
-    })
     this.socketExtensions.set(socket, extState.extensionId)
     this.wsClients.add(socket)
     extState.wsClients.add(socket)
@@ -1884,6 +2062,43 @@ export class ExtensionHostBridge {
       req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
       req.on('error', reject)
     })
+  }
+
+  private assertDebuggerPermission(state: BridgeExtensionState): void {
+    if (!state.permissions.includes('debugger')) {
+      throw new Error('The "debugger" permission is required to use chrome.debugger')
+    }
+  }
+
+  /**
+   * The CDP debugger is shared: GREE touch emulation (docs/p0-exceptions.md ⑤) may hold the
+   * same session. Best-effort `Network.disable` is always safe, but `detach()` is only
+   * performed while no other host consumer needs the session.
+   */
+  private canReleaseSharedDebugger(): boolean {
+    try {
+      return this.adapter.canDetachDebugger?.() !== false
+    } catch {
+      return false
+    }
+  }
+
+  private async releaseSharedCdpSession(wc: WebContents): Promise<void> {
+    if (wc.isDestroyed()) return
+    try {
+      if (wc.debugger.isAttached()) {
+        await wc.debugger.sendCommand('Network.disable')
+      }
+    } catch {
+      // Network may already be disabled or the target may be gone.
+    }
+    if (!this.canReleaseSharedDebugger()) return
+    if (wc.isDestroyed() || !wc.debugger.isAttached()) return
+    try {
+      wc.debugger.detach()
+    } catch {
+      // Ignore detach errors during teardown.
+    }
   }
 
   private async ensureCdpAttached(wc: WebContents): Promise<void> {
@@ -2019,6 +2234,7 @@ export class ExtensionHostBridge {
         }
         for (const entry of this.popupWindows.values()) {
           if (!entry.win.isDestroyed() && entry.win.webContents.id === tabId) {
+            if (!this.canAccessPopupEntry(entry, extState)) break
             return {
               id: tabId,
               windowId: entry.win.id,
@@ -2101,6 +2317,7 @@ export class ExtensionHostBridge {
       }
 
       case 'debugger.getTargets': {
+        this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
         const attached = wc ? this.debuggerAttachedExtensions.get(wc)?.has(extState.extensionId) : false
         return [
@@ -2116,6 +2333,7 @@ export class ExtensionHostBridge {
       }
 
       case 'debugger.attach': {
+        this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
         if (wc) {
           await this.ensureCdpAttached(wc)
@@ -2130,6 +2348,7 @@ export class ExtensionHostBridge {
       }
 
       case 'debugger.detach': {
+        this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
         if (wc) {
           const attached = this.debuggerAttachedExtensions.get(wc)
@@ -2138,13 +2357,7 @@ export class ExtensionHostBridge {
             if (attached.size === 0) {
               this.debuggerAttachedExtensions.delete(wc)
               this.cdpNetworkEnabledWebContents.delete(wc)
-              if (!wc.isDestroyed() && wc.debugger.isAttached()) {
-                try {
-                  wc.debugger.detach()
-                } catch {
-                  // Ignore detach error during teardown
-                }
-              }
+              await this.releaseSharedCdpSession(wc)
             }
           }
         }
@@ -2152,6 +2365,7 @@ export class ExtensionHostBridge {
       }
 
       case 'debugger.sendCommand': {
+        this.assertDebuggerPermission(extState)
         const cmdMethod = String(args[1] ?? '')
         const cmdParams = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as Record<string, unknown>
         const wc = this.adapter.getGameWebContents()
@@ -2194,7 +2408,15 @@ export class ExtensionHostBridge {
       case 'sidePanel.setOptions': {
         const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { path?: string }
         if (typeof opts.path === 'string' && opts.path.trim()) {
-          const nextPath = opts.path.trim().replace(/^(?:\.\/|\/)+/, '')
+          const rawPath = opts.path.trim()
+          // A URI scheme would escape the extension package (or reach another extension).
+          if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath)) {
+            throw new Error('sidePanel.setOptions path must stay inside the extension')
+          }
+          const nextPath = normalizeExtensionRelPath(rawPath)
+          if (!nextPath) {
+            throw new Error('Invalid side panel path')
+          }
           if (nextPath !== extState.dynamicSidePanelPath) {
             extState.dynamicSidePanelPath = nextPath
             this.adapter.onSidePanelOptionsChanged?.(extState.extensionId)
@@ -2257,6 +2479,7 @@ export class ExtensionHostBridge {
       case 'windows.getLastFocused': {
         for (const entry of this.popupWindows.values()) {
           if (!entry.win.isDestroyed() && entry.win.isFocused()) {
+            if (!this.canAccessPopupEntry(entry, extState)) continue
             const b = entry.win.getBounds()
             return {
               id: entry.win.id,
@@ -2319,6 +2542,7 @@ export class ExtensionHostBridge {
         ]
         for (const entry of this.popupWindows.values()) {
           if (entry.win.isDestroyed()) continue
+          if (!this.canAccessPopupEntry(entry, extState)) continue
           const b = entry.win.getBounds()
           list.push({
             id: entry.win.id,
@@ -2350,7 +2574,7 @@ export class ExtensionHostBridge {
       case 'windows.get': {
         const winId = Number(args[0] ?? 0)
         const entry = this.popupWindows.get(winId)
-        if (entry && !entry.win.isDestroyed()) {
+        if (entry && !entry.win.isDestroyed() && this.canAccessPopupEntry(entry, extState)) {
           const b = entry.win.getBounds()
           return {
             id: winId,
@@ -2598,8 +2822,19 @@ export class ExtensionHostBridge {
       case 'action.setPopup': {
         const opts = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { popup?: string }
         if (typeof opts.popup === 'string') {
-          const trimmed = opts.popup.trim().replace(/^(?:\.\/|\/)+/, '')
-          extState.actionPopupPath = trimmed || null
+          const rawPopup = opts.popup.trim()
+          if (!rawPopup) {
+            extState.actionPopupPath = null
+          } else {
+            if (/^[a-z][a-z0-9+.-]*:/i.test(rawPopup)) {
+              throw new Error('action.setPopup path must stay inside the extension')
+            }
+            const normalizedPopup = normalizeExtensionRelPath(rawPopup)
+            if (!normalizedPopup) {
+              throw new Error('Invalid popup path')
+            }
+            extState.actionPopupPath = normalizedPopup
+          }
         }
         return undefined
       }
@@ -2611,7 +2846,8 @@ export class ExtensionHostBridge {
       }
 
       case 'action.openPopup': {
-        this.dispatchActionClicked(targetExtId)
+        // Extension-initiated: it must not self-grant `activeTab`.
+        this.dispatchActionClicked(targetExtId, { userGesture: false })
         return undefined
       }
 
@@ -2675,6 +2911,12 @@ export class ExtensionHostBridge {
       }
 
       case 'scripting.validateContentScripts': {
+        if (extState.compatProfile.allowGenericScriptingApi !== true) {
+          throw new Error('Generic scripting API is not enabled for this extension')
+        }
+        if (!extState.permissions.includes('scripting')) {
+          throw new Error('The "scripting" permission is required')
+        }
         const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
           matches?: unknown[]
         }
@@ -2805,6 +3047,13 @@ export class ExtensionHostBridge {
       normalizedPath.startsWith('chrome-extension://')
         ? normalizedPath
         : `${state.extBaseUrl}${normalizedPath}`
+    // A popup window must never become a handle on another extension's privileged pages.
+    if (fullUrl.startsWith('chrome-extension://')) {
+      const targetOrigin = getExtensionOrigin(fullUrl)
+      if (!state.extOrigin || targetOrigin !== state.extOrigin) {
+        throw new Error('Cannot open a page outside this extension')
+      }
+    }
 
     const key = this.extractPopupKey(fullUrl)
     const dockKey = this.getPopupDockKey(key, state)
@@ -2899,6 +3148,7 @@ export class ExtensionHostBridge {
         url: fullUrl,
         session: gameSession,
         fallbackExtensionDir: state.extDir,
+        extraAllowedRoots: [state.extSourceDir],
       }) ?? resolveAppIconPath()
     const initialTitle = this.resolveExtensionDisplayName(state, fullUrl)
     const win = new BrowserWindow({
@@ -2983,6 +3233,7 @@ export class ExtensionHostBridge {
           url,
           session: this.adapter.getGameSession(),
           fallbackExtensionDir: state.extDir,
+          extraAllowedRoots: [state.extSourceDir],
         }) ?? resolveAppIconPath()
       return {
         action: 'allow',
@@ -2992,6 +3243,18 @@ export class ExtensionHostBridge {
           backgroundColor: '#0b0f17',
         },
       }
+    })
+
+    // Child windows opened from a popup are extension-controlled documents: they may not open
+    // further windows, and the same rule is re-applied should Chromium ever create one.
+    const denyChildWindows = (target: WebContents): void => {
+      target.setWindowOpenHandler(() => ({ action: 'deny' }))
+      target.on('did-create-window', (childWin) => {
+        denyChildWindows(childWin.webContents)
+      })
+    }
+    win.webContents.on('did-create-window', (childWin) => {
+      denyChildWindows(childWin.webContents)
     })
 
     win.webContents.on('context-menu', (_e, params) => {

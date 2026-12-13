@@ -118,7 +118,8 @@ async function postRpc(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Bridge-Token': bridge.getToken(),
+      // Tokens are per-extension now: authenticate as the extension being addressed.
+      'X-Bridge-Token': (extensionId && bridge.getExtensionToken(extensionId)) || bridge.getToken(),
     },
     body: JSON.stringify({ extensionId, method, args }),
   })
@@ -233,7 +234,8 @@ describe('generic chrome.scripting.executeScript support', () => {
     const before = await postRpc(bridge, 'scripting.executeScript', [injection], 'ext-a')
     expect(before.ok).toBe(false)
 
-    bridge.dispatchActionClicked('ext-a')
+    // A real user click on the toolbar grants `activeTab`; extension-initiated RPCs must not.
+    bridge.dispatchActionClicked('ext-a', { userGesture: true })
     const granted = await postRpc(bridge, 'scripting.executeScript', [injection], 'ext-a')
     expect(granted.ok).toBe(true)
 

@@ -12,6 +12,7 @@ import {
   type DiagnosticsSaveResult,
   type DiagnosticsSnapshot,
 } from '@shared/diagnostics'
+import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 
 const MAX_ENTRIES = 2000
 
@@ -329,6 +330,10 @@ export class DiagnosticsController {
       })
     })
 
+    applyLocalWindowNavigationGuards(
+      win.webContents,
+      resolveLocalRendererUrl(this.rendererDir, 'diagnostics.html'),
+    )
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
       void win.loadURL(new URL('diagnostics.html', rendererUrl).toString())

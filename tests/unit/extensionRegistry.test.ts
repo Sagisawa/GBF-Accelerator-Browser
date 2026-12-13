@@ -167,6 +167,78 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     expect(shim).toContain('extensionId')
   })
 
+  it('stages a per-extension bridge token and never grants file:// access to loaded extensions', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-reg-token-'))
+    tempDirs.push(tmp)
+    const srcDir = path.join(tmp, 'src')
+    const stagedDir = path.join(tmp, 'staged')
+    writeSampleMv3Extension(srcDir, 'Token Helper')
+
+    const loadExtension = vi.fn(async (dir: string) => ({
+      id: 'exttoken',
+      name: 'Token Helper',
+      version: '2.0.0',
+      url: 'chrome-extension://exttoken/',
+      path: dir,
+    }))
+    const mockSession = {
+      extensions: {
+        getAllExtensions: () => [],
+        loadExtension,
+      },
+    }
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => mockSession as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 3,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { token: defaultToken } = await bridge.start()
+    activeBridges.push(bridge)
+    const registry = new ExtensionRegistry({ bridge, gameSession: mockSession as never })
+
+    const { record } = await registry.loadExtension({
+      slotId: 'token',
+      sourceDir: srcDir,
+      stagedDir,
+      initialGameTabId: 3,
+    })
+    expect(record).not.toBeNull()
+    expect(loadExtension).toHaveBeenCalledWith(stagedDir, { allowFileAccess: false })
+
+    const stagedToken = bridge.getExtensionToken('exttoken')
+    expect(stagedToken).toBeTruthy()
+    const bridgeConfig = JSON.parse(
+      fs.readFileSync(path.join(stagedDir, 'bridge-config.json'), 'utf8'),
+    ) as { token?: string }
+    expect(bridgeConfig.token).toBe(stagedToken)
+    // The legacy/default token must not authenticate the new extension.
+    expect(stagedToken).not.toBe(defaultToken)
+
+    registry.unloadExtension('token')
+    const second = await registry.loadExtension({
+      slotId: 'token-2',
+      sourceDir: srcDir,
+      stagedDir,
+      initialGameTabId: 3,
+      forceRestage: true,
+    })
+    expect(second.record).not.toBeNull()
+    const secondToken = bridge.getExtensionToken('exttoken')
+    expect(secondToken).toBeTruthy()
+    expect(secondToken).not.toBe(stagedToken)
+  })
+
   it('isolates multiple simultaneously loaded extensions in ExtensionRegistry and ExtensionHostBridge', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-reg-multi-'))
     tempDirs.push(tmp)
@@ -221,6 +293,8 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     })
     const { port, token } = await bridge.start()
     activeBridges.push(bridge)
+    // Tokens are per-extension: each RPC/WS must authenticate as the extension it addresses.
+    const tokenFor = (extensionId: string): string => bridge.getExtensionToken(extensionId) ?? token
 
     const registry = new ExtensionRegistry({ bridge, gameSession: mockSession as never })
     const resAlpha = await registry.loadExtension({
@@ -258,7 +332,7 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
         const s = net.createConnection({ host: '127.0.0.1', port }, () => {
           s.write(
             [
-              `GET /ws?token=${encodeURIComponent(token)}&role=sw&extensionId=${extId} HTTP/1.1`,
+              `GET /ws?token=${encodeURIComponent(tokenFor(extId))}&role=sw&extensionId=${extId} HTTP/1.1`,
               `Host: 127.0.0.1:${port}`,
               'Upgrade: websocket',
               'Connection: Upgrade',
@@ -298,7 +372,7 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     // Register context menus independently via extensionId
     await fetch(`http://127.0.0.1:${port}/rpc`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': tokenFor('extalpha') },
       body: JSON.stringify({
         method: 'contextMenus.create',
         args: [{ id: 'alpha:translate', title: 'Translate', contexts: ['selection'] }],
@@ -307,7 +381,7 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     })
     await fetch(`http://127.0.0.1:${port}/rpc`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': tokenFor('extbeta') },
       body: JSON.stringify({
         method: 'contextMenus.create',
         args: [{ id: 'beta:timer', title: 'Start Timer', contexts: ['all'] }],
@@ -330,7 +404,7 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     // runtime.getContexts filters SIDE_PANEL to the mounted extension's origin
     const alphaCtxRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': tokenFor('extalpha') },
       body: JSON.stringify({ method: 'runtime.getContexts', args: [{}], extensionId: 'extalpha' }),
     })
     const alphaCtx = (await alphaCtxRes.json()) as { result: Array<{ contextId: string }> }
@@ -339,7 +413,7 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
 
     const betaCtxRes = await fetch(`http://127.0.0.1:${port}/rpc`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': tokenFor('extbeta') },
       body: JSON.stringify({ method: 'runtime.getContexts', args: [{}], extensionId: 'extbeta' }),
     })
     const betaCtx = (await betaCtxRes.json()) as { result: Array<{ contextId: string }> }

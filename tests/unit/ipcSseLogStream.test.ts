@@ -32,6 +32,10 @@ import type { EngineInfo } from '@shared/types'
 interface RuntimeStub {
   profileId: string
   sendToMainWindow: ReturnType<typeof vi.fn>
+  windowManager: {
+    getShellWebContents: () => object
+    getInlineToolPanelWebContents: () => null
+  }
 }
 
 const engineInfo: EngineInfo = {
@@ -47,8 +51,16 @@ const engineInfo: EngineInfo = {
 }
 
 function createBridge(): { bridge: IpcBridge; runtime: RuntimeStub; sender: object } {
-  const runtime: RuntimeStub = { profileId: 'main', sendToMainWindow: vi.fn() }
   const sender = {}
+  const runtime: RuntimeStub = {
+    profileId: 'main',
+    sendToMainWindow: vi.fn(),
+    // Log-stream activation is shell-gated now; the stub sender is the main shell view.
+    windowManager: {
+      getShellWebContents: () => sender,
+      getInlineToolPanelWebContents: () => null,
+    },
+  }
   const bridge = new IpcBridge({
     engineManager: { getInfo: () => engineInfo, getOrLoadPinnedCa: vi.fn() } as never,
     managedProxyManager: {
@@ -240,6 +252,10 @@ describe('IpcBridge SSE log stream gating', () => {
     const runtime = {
       profileId: 'main',
       sendToMainWindow: vi.fn(),
+      windowManager: {
+        getShellWebContents: () => mainWc,
+        getInlineToolPanelWebContents: () => panelWc,
+      },
       sendToShell: vi.fn((ch: string, payload: unknown) => {
         mainWc.send(ch, payload)
         panelWc.send(ch, payload)

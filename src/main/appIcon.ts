@@ -358,10 +358,15 @@ function collectManifestIconCandidates(
 /**
  * Resolves a relative asset path strictly inside an extension directory,
  * returning undefined for traversal attempts or missing files.
+ *
+ * `extraAllowedRoots` exists for staged extensions whose resource directories are junctions
+ * into the user's read-only source directory: a real path that lands there is still legitimate
+ * extension content, while any other target is a symlink escape and is rejected.
  */
 export function resolveExtensionAssetFilePath(
   extensionDir: string,
   rawRelativePath: string,
+  extraAllowedRoots?: ReadonlyArray<string | null | undefined>,
 ): string | undefined {
   let cleaned = rawRelativePath.trim().split(/[?#]/)[0]
   if (!cleaned) return undefined
@@ -379,7 +384,27 @@ export function resolveExtensionAssetFilePath(
   try {
     if (!fs.existsSync(targetPath)) return undefined
     const stat = fs.statSync(targetPath)
-    return stat.isFile() ? targetPath : undefined
+    if (!stat.isFile()) return undefined
+
+    const allowedRoots: string[] = []
+    try {
+      allowedRoots.push(fs.realpathSync(baseDir))
+    } catch {
+      return undefined
+    }
+    for (const root of extraAllowedRoots ?? []) {
+      if (!root) continue
+      try {
+        allowedRoots.push(fs.realpathSync(path.resolve(root)))
+      } catch {
+        // A missing source dir simply cannot authorise anything.
+      }
+    }
+    const realTarget = fs.realpathSync(targetPath)
+    const contained = allowedRoots.some(
+      (root) => realTarget === root || realTarget.startsWith(root + path.sep),
+    )
+    return contained ? targetPath : undefined
   } catch {
     return undefined
   }
@@ -440,6 +465,7 @@ export function resolveExtensionIconFromDir(
   options?: {
     manifest?: ExtensionManifestLike | null
     preferredSizes?: readonly number[]
+    extraAllowedRoots?: ReadonlyArray<string | null | undefined>
   },
 ): string | undefined {
   const preferredSizes = options?.preferredSizes ?? DEFAULT_EXTENSION_WINDOW_ICON_SIZES
@@ -460,7 +486,11 @@ export function resolveExtensionIconFromDir(
   }
 
   for (const relPath of collectManifestIconCandidates(manifest, preferredSizes)) {
-    const resolved = resolveExtensionAssetFilePath(extensionDir, relPath)
+    const resolved = resolveExtensionAssetFilePath(
+      extensionDir,
+      relPath,
+      options?.extraAllowedRoots,
+    )
     if (resolved) return resolved
   }
 
@@ -476,6 +506,7 @@ export function resolveExtensionWindowIconPath(options: {
   session?: ExtensionSessionLike | null
   fallbackExtensionDir?: string | null
   preferredSizes?: readonly number[]
+  extraAllowedRoots?: ReadonlyArray<string | null | undefined>
 }): string | undefined {
   const preferredSizes = options.preferredSizes ?? DEFAULT_EXTENSION_WINDOW_ICON_SIZES
   const url = options.url?.trim() ?? ''
@@ -486,13 +517,17 @@ export function resolveExtensionWindowIconPath(options: {
       const resolved = resolveExtensionIconFromDir(loaded.path, {
         manifest: loaded.manifest,
         preferredSizes,
+        extraAllowedRoots: options.extraAllowedRoots,
       })
       if (resolved) return resolved
     }
   }
 
   if (options.fallbackExtensionDir && (!url || url.startsWith('chrome-extension://'))) {
-    return resolveExtensionIconFromDir(options.fallbackExtensionDir, { preferredSizes })
+    return resolveExtensionIconFromDir(options.fallbackExtensionDir, {
+      preferredSizes,
+      extraAllowedRoots: options.extraAllowedRoots,
+    })
   }
 
   return undefined

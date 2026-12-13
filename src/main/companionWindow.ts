@@ -74,6 +74,7 @@ import {
   shouldResetGameMetricsForUrl,
 } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
+import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import { GestureOverlay } from './gestureOverlay'
 import { MacViewClipper } from './macClipHelper'
 import {
@@ -760,6 +761,12 @@ export class CompanionWindowManager {
 
     const initialTheme: AppTheme = theme === 'dark' ? 'dark' : 'light'
     const initialLang: AppLanguage = this.getLanguage()
+    // The companion window body is the local titlebar document; game content lives in its own
+    // WebContents view below and is never navigated by the titlebar itself.
+    applyLocalWindowNavigationGuards(
+      win.webContents,
+      resolveLocalRendererUrl(this.rendererDir, 'companionTitlebar.html'),
+    )
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
       const titlebarUrl = new URL(
@@ -2045,6 +2052,26 @@ export class CompanionWindowManager {
         !entry.win.isDestroyed() &&
         (entry.bookmarkOverlay.ownsWebContents(wc) || entry.floatingBallOverlay.ownsWebContents(wc))
       ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /** Bookmark overlay senders owned by any companion window. */
+  ownsBookmarkOverlayWebContents(wc: WebContents): boolean {
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed() && entry.bookmarkOverlay.ownsWebContents(wc)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /** Floating-ball overlay senders owned by any companion window. */
+  ownsFloatingBallOverlayWebContents(wc: WebContents): boolean {
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed() && entry.floatingBallOverlay.ownsWebContents(wc)) {
         return true
       }
     }

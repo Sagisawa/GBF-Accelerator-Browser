@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { BaseWindow, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
 import type { DiagnosticsSink } from './diagnostics'
+import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import {
   isMacPrimaryMouseButtonPressed,
   registerMacMouseMoveListener,
@@ -234,6 +235,10 @@ export class TransparentOverlayWindow {
     }
     this.applyIgnoreMouseEvents(overlay, false)
     overlay.setMenuBarVisibility(false)
+    applyLocalWindowNavigationGuards(
+      overlay.webContents,
+      resolveLocalRendererUrl(this.rendererDir, this.htmlFile),
+    )
     setMacWindowExcludedFromWindowsMenu(overlay, true)
 
     overlay.webContents.on('did-finish-load', () => {

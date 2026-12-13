@@ -134,10 +134,14 @@ function loadLocaleMessagesMap(
 ): Record<string, string> {
   const localesDir = path.join(sourceDir, '_locales')
   if (!fs.existsSync(localesDir)) return {}
+  const localesRoot = path.resolve(localesDir)
 
   const candidates: string[] = []
-  if (typeof defaultLocale === 'string' && defaultLocale.trim()) {
-    candidates.push(defaultLocale.trim())
+  const trimmedDefault = typeof defaultLocale === 'string' ? defaultLocale.trim() : ''
+  // `default_locale` comes from the extension manifest; a path separator or `..` here would
+  // let the host read arbitrary `messages.json` files outside the extension.
+  if (trimmedDefault && /^[A-Za-z0-9_-]{1,32}$/.test(trimmedDefault)) {
+    candidates.push(trimmedDefault)
   }
   candidates.push('en', 'en_US', 'zh_CN', 'ja')
   try {
@@ -151,7 +155,9 @@ function loadLocaleMessagesMap(
   }
 
   for (const locale of candidates) {
-    const messagesPath = path.join(localesDir, locale, 'messages.json')
+    const messagesPath = path.resolve(localesRoot, locale, 'messages.json')
+    const relCheck = path.relative(localesRoot, messagesPath)
+    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue
     if (!fs.existsSync(messagesPath)) continue
     try {
       const raw = JSON.parse(fs.readFileSync(messagesPath, 'utf8')) as Record<

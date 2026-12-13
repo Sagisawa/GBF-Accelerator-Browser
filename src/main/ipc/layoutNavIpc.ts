@@ -8,7 +8,6 @@ import {
   getImmersiveModeShortcutLabel,
 } from '@shared/platform'
 import {
-  DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ENTRY,
   DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   DEFAULT_PROFILE_NAME,
@@ -68,6 +67,17 @@ function buildMainQuickSitesMenuItems(
 }
 
 export function registerLayoutNavIpc(ctx: IpcContext): void {
+  /**
+   * Layout, navigation, toolbar-menu and dock mutations belong to the shell surfaces only
+   * (main shell view / inline tool panel / detached tool panel). Overlays and the game view
+   * have their own channels and must never drive the shell.
+   */
+  const requireShellRuntime = (sender: Electron.WebContents): ProfileRuntime => {
+    const runtime = ctx.resolveShellRuntime(sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    return runtime
+  }
+
   ipcMain.handle(IPC_CHANNELS.LAYOUT_GET_STATE, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
@@ -76,64 +86,52 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   ipcMain.handle(
     IPC_CHANNELS.LAYOUT_SET_RIGHT_WIDTH,
     (event, width: number, options?: { dragging?: boolean }) => {
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
+      const runtime = requireShellRuntime(event.sender)
       return runtime.windowManager.setRightWidth(width, options)
     },
   )
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_ACTIVE_TAB, (event, tab: ActiveRightTab) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setActiveTab(tab)
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_RIGHT_COLLAPSE, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleRightCollapse()
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_MOBAGE_BAR, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleMobageBar()
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_GBF_SUBMENU, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleGbfSubmenu()
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, (event, open: boolean) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setTarouManageOpen(open)
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, (event, enabled: boolean) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setSkipRaidAnimCss(Boolean(enabled))
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, (event, enabled: boolean) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setGreeTouchEmulation(Boolean(enabled))
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setGameZoomFactor(zoomFactor)
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleAlwaysOnTop()
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleImmersiveMode()
   })
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, (event, revealed: boolean) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setImmersiveToolbarRevealed(Boolean(revealed))
   })
   ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK, (event) => {
@@ -237,7 +235,8 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   })
 
   ipcMain.on(IPC_CHANNELS.NAV_GO, (event, url: string) => {
-    const runtime = ctx.resolveRuntime(event.sender)
+    // Navigation events are fire-and-forget: ignore non-shell senders without throwing.
+    const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return
     if (runtime.windowManager.getLayoutState().gameLoadError) {
       void ctx.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
@@ -248,10 +247,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.windowManager.navigate(url)
   })
   ipcMain.on(IPC_CHANNELS.NAV_BACK, (event) => {
-    ctx.resolveRuntime(event.sender)?.windowManager.goBack()
+    ctx.resolveShellRuntime(event.sender)?.windowManager.goBack()
   })
   ipcMain.on(IPC_CHANNELS.NAV_RELOAD, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
+    const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return
     if (runtime.windowManager.getLayoutState().gameLoadError) {
       void ctx.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
@@ -262,17 +261,15 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.windowManager.reload()
   })
   ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_MUTE, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleMute()
   })
   ipcMain.handle(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS, (event) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) throw new Error('No active profile runtime')
+    const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleDevTools()
   })
   ipcMain.handle(IPC_CHANNELS.NAV_COPY_CURRENT_URL, (event) => {
-    return ctx.resolveRuntime(event.sender)?.windowManager.copyCurrentUrl() ?? ''
+    return requireShellRuntime(event.sender).windowManager.copyCurrentUrl()
   })
   ipcMain.on(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
@@ -286,8 +283,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX?: number) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    const runtime = requireShellRuntime(event.sender)
     const layout = runtime.windowManager.getLayoutState()
     const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
     const template: MenuItemConstructorOptions[] = []
@@ -470,8 +466,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         theme?: string
       },
     ) => {
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) return
+      const runtime = requireShellRuntime(event.sender)
       const parentWin = ctx.resolveSenderWindow(event.sender, runtime)
       if (!parentWin) return
       const items: Array<{ id: string; label: string }> = []
@@ -514,8 +509,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX?: number) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
     runtime.windowManager.popupToolbarMenu(
       ctx.buildProfileMenuTemplate(runtime),
@@ -661,8 +655,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, (event, anchorX?: number) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return
+    const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
     const template = buildMainQuickSitesMenuItems(ctx, runtime)
     runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
@@ -696,27 +689,20 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     ctx.coordinator.getEffectiveDockState(ctx.resolveRuntime(event.sender)),
   )
   ipcMain.handle(IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, (event, mode: WindowDockSide) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime) return { ...DEFAULT_DOCK_STATE, placements: {} }
+    const runtime = requireShellRuntime(event.sender)
     runtime.windowDockManager.setToolPanelMode(mode)
     return ctx.coordinator.getEffectiveDockState(runtime)
   })
   ipcMain.handle(IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, (event, mode: WindowDockSide) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    return runtime
-      ? runtime.windowDockManager.setExtensionPopupMode(mode)
-      : { ...DEFAULT_DOCK_STATE, placements: {} }
+    return requireShellRuntime(event.sender).windowDockManager.setExtensionPopupMode(mode)
   })
   ipcMain.handle(IPC_CHANNELS.DOCK_SET_COMPANION_MODE, (event, mode: WindowDockSide) => {
-    const runtime = ctx.resolveRuntime(event.sender)
-    return runtime
-      ? runtime.windowDockManager.setCompanionMode(mode)
-      : { ...DEFAULT_DOCK_STATE, placements: {} }
+    return requireShellRuntime(event.sender).windowDockManager.setCompanionMode(mode)
   })
   ipcMain.handle(
     IPC_CHANNELS.DOCK_SET_PROFILE_WINDOW_MODE,
     (event, input: SetProfileDockModeInput) =>
-      ctx.coordinator.setProfileDockMode(input, ctx.resolveRuntime(event.sender)),
+      ctx.coordinator.setProfileDockMode(input, requireShellRuntime(event.sender)),
   )
   ipcMain.handle(IPC_CHANNELS.TOOL_PANEL_CLOSE, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)

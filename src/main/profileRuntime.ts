@@ -362,6 +362,8 @@ export class ProfileRuntime {
       playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
+      // GREE touch emulation shares the same CDP debugger; never detach it out from under it.
+      canDetachDebugger: () => !this.windowManager.isMobileTouchEmulationHoldingCdp(),
       compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
       onBadgeChanged: (badgeText, extensionId) => {
         if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {
@@ -895,6 +897,22 @@ export class ProfileRuntime {
       this.bookmarkOverlay.ownsWebContents(wc) ||
       this.floatingBallOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
+    )
+  }
+
+  /** Any bookmark overlay (main window or companion) that this profile owns. */
+  ownsBookmarkOverlayWebContents(wc: WebContents): boolean {
+    return (
+      this.bookmarkOverlay.ownsWebContents(wc) ||
+      this.companionWindows.ownsBookmarkOverlayWebContents(wc)
+    )
+  }
+
+  /** Any floating-ball overlay (main window or companion) that this profile owns. */
+  ownsFloatingBallOverlayWebContents(wc: WebContents): boolean {
+    return (
+      this.floatingBallOverlay.ownsWebContents(wc) ||
+      this.companionWindows.ownsFloatingBallOverlayWebContents(wc)
     )
   }
 

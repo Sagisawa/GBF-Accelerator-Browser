@@ -344,6 +344,14 @@ export class GameViewController {
   }
 
   /**
+   * True while an override is installed or still being installed. The extension bridge must
+   * not detach the shared CDP session while this is true (docs/p0-exceptions.md ⑤).
+   */
+  isMobileTouchEmulationActive(): boolean {
+    return this.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
+  }
+
+  /**
    * Applies the emulation only while the view is on a document whose interaction lives inside a
    * createjs canvas (`isGreeTouchEmulationTargetUrl`). `targetUrl` lets a navigation handler pass
    * the URL it is about to commit, since `getURL()` still reports the outgoing document at that

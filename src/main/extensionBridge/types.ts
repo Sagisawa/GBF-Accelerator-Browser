@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron'
 import type { Socket } from 'node:net'
 import type { ExtensionNotificationItem } from '@shared/extensionNotification'
@@ -13,6 +14,11 @@ export interface ExtensionRegistration {
   extensionId: string
   extBaseUrl: string
   extensionDir?: string | null
+  /**
+   * User's read-only extension source directory. Staged resource directories are junctions
+   * into it, so real-path containment checks must treat it as an allowed root.
+   */
+  extensionSourceDir?: string | null
   extensionName?: string | null
   actionPopupPath?: string | null
   sidePanelPath?: string | null
@@ -30,6 +36,12 @@ export interface ExtensionRegistration {
    */
   onInstalledReason?: 'install' | 'update' | null
   previousVersion?: string | null
+  /**
+   * Bridge token pre-issued by `ExtensionHostBridge.issueBridgeToken()` and already written
+   * into this extension's staged `bridge-config.json`. Reusing it here binds the token to
+   * this extension only.
+   */
+  bridgeToken?: string | null
 }
 
 export interface BridgeHostAdapter {
@@ -63,6 +75,12 @@ export interface BridgeHostAdapter {
   }
   /** Fired when an extension registers or replaces its runtime side panel path. */
   onSidePanelOptionsChanged?(extensionId: string): void
+  /**
+   * Optional probe for whether the host may release the shared CDP debugger session.
+   * Other host consumers (e.g. the GREE touch-emulation controller) hold the same
+   * debugger; detaching underneath them would silently drop their overrides.
+   */
+  canDetachDebugger?(): boolean
 }
 
 export interface PopupWindowEntry {
@@ -76,9 +94,12 @@ export interface PopupWindowEntry {
 
 export interface BridgeExtensionState {
   extensionId: string
+  /** Per-extension 24-byte random hex token; only this extension's clients may authenticate with it. */
+  bridgeToken: string
   extBaseUrl: string
   extOrigin: string
   extDir: string | null
+  extSourceDir: string | null
   extName: string
   actionPopupPath: string | null
   actionTitle: string
@@ -157,12 +178,15 @@ export function createEmptyExtensionState(
   extensionId: string,
   compatProfile: ExtensionCompatProfile,
   audioEnabled = true,
+  bridgeToken?: string,
 ): BridgeExtensionState {
   return {
     extensionId,
+    bridgeToken: bridgeToken ?? crypto.randomBytes(24).toString('hex'),
     extBaseUrl: '',
     extOrigin: '',
     extDir: null,
+    extSourceDir: null,
     extName: 'Extension',
     actionPopupPath: null,
     actionTitle: '',

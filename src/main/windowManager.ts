@@ -35,6 +35,7 @@ import {
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
+import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import {
   clampImmersiveHoverDelayMs,
   DEFAULT_GAME_ENTRY,
@@ -2211,6 +2212,9 @@ export class WindowManager {
     })
 
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
+    // The shell only ever shows the app's own renderer document; links never navigate it.
+    // In dev the shell loads the bare server URL (which serves index.html).
+    const shellDocumentUrl = rendererUrl || resolveLocalRendererUrl(this.rendererDir, 'index.html')
     let gameView: WebContentsView
     if (isMacOverlayMode) {
       gameView = this.gameViewCtrl.mountGameView(this.getDefaultEntryUrl(), {
@@ -2225,6 +2229,7 @@ export class WindowManager {
       shellView.setBounds({ x: 0, y: 0, width: Math.max(1, cw), height: Math.max(1, ch) })
       this.shellView = shellView
       this.attachShellWebContents(shellView.webContents, 'mac-shell')
+      applyLocalWindowNavigationGuards(shellView.webContents, shellDocumentUrl)
       if (rendererUrl) {
         void shellView.webContents.loadURL(rendererUrl)
       } else {
@@ -2234,6 +2239,7 @@ export class WindowManager {
     } else {
       const browserWin = mainWindow as BrowserWindow
       this.attachShellWebContents(browserWin.webContents, 'shell')
+      applyLocalWindowNavigationGuards(browserWin.webContents, shellDocumentUrl)
       if (rendererUrl) {
         void browserWin.loadURL(rendererUrl)
       } else {
@@ -2347,6 +2353,10 @@ export class WindowManager {
     })
     this.attachDiagnosticsToShellWebContents(wc, 'inline-tool-panel')
     this.inlineToolPanelView = panelView
+    applyLocalWindowNavigationGuards(
+      wc,
+      resolveLocalRendererUrl(this.rendererDir, 'toolPanel.html'),
+    )
 
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
@@ -3115,6 +3125,14 @@ export class WindowManager {
     sync: ((options?: { reloadOnDisable?: boolean }) => void) | null,
   ): void {
     this.companionTouchEmulationSync = sync
+  }
+
+  /**
+   * True while GREE touch emulation holds (or is installing) the shared CDP session on the
+   * main game view. Consumers that share the debugger (the extension bridge) must not detach.
+   */
+  isMobileTouchEmulationHoldingCdp(): boolean {
+    return this.gameViewCtrl.isMobileTouchEmulationActive()
   }
 
   async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {

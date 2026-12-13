@@ -576,7 +576,7 @@ export class CustomExtensionHost {
         error: this.t('settings.customExtensions.errNotFound'),
       }
     }
-    this.bridge.dispatchActionClicked(item.extensionId)
+    this.bridge.dispatchActionClicked(item.extensionId, { userGesture: true })
     return {
       ok: true,
       status: this.getStatus(),
@@ -601,7 +601,7 @@ export class CustomExtensionHost {
           userGesture: true,
         })
       } else {
-        this.bridge.dispatchActionClicked(item.extensionId)
+        this.bridge.dispatchActionClicked(item.extensionId, { userGesture: true })
       }
       return { ok: true, status: this.getStatus(), item: loadedItem }
     }
