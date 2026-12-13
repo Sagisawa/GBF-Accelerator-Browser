@@ -17,6 +17,7 @@ import type { AppLanguage, WindowDockSide } from '@shared/types'
 import {
   DEFAULT_EXTENSION_BADGE_ICON_SIZES,
   findLoadedExtensionForUrl,
+  isPathInsideRoot,
   resolveAppIconPath,
   resolveAppNotificationIconPath,
   resolveExtensionAssetFilePath,
@@ -204,6 +205,45 @@ export class ExtensionHostBridge {
     return false
   }
 
+  /**
+   * Strict `chrome-extension://<host>` origin: no path, query, fragment, port or whitespace.
+   * A booting service worker whose host id is not registered yet may still present its own
+   * origin; the token remains the actual authentication factor.
+   */
+  private isValidChromeExtensionOrigin(origin: string): boolean {
+    if (typeof origin !== 'string' || !origin || origin !== origin.trim()) return false
+    const match = /^chrome-extension:\/\/([^/?#\s]+)$/i.exec(origin)
+    return Boolean(match && match[1].length > 0)
+  }
+
+  /**
+   * Origin policy for a request authenticated by `extState`:
+   *  - a fully registered extension only accepts its own origin;
+   *  - a pre-registration pending token accepts any valid extension origin that no other
+   *    registered extension already owns, and pins it on first use.
+   * Returns null when the origin is acceptable, otherwise the rejection message.
+   */
+  private validateRequestOrigin(
+    extState: BridgeExtensionState,
+    origin: string,
+  ): string | null {
+    if (!origin) return null
+    if (extState.extensionId !== '__pending__') {
+      return origin === extState.extOrigin ? null : 'Forbidden'
+    }
+    if (
+      !this.isValidChromeExtensionOrigin(origin) ||
+      this.hasRegisteredExtensionOrigin(origin)
+    ) {
+      return 'Forbidden'
+    }
+    if (extState.extOrigin) {
+      return origin === extState.extOrigin ? null : 'Forbidden'
+    }
+    extState.extOrigin = origin
+    return null
+  }
+
   registerExtension(
     reg: ExtensionRegistration,
     options?: { primary?: boolean },
@@ -227,18 +267,51 @@ export class ExtensionHostBridge {
         issuedToken ?? undefined,
       )
 
-    // A client that connected before registration keeps its sockets and waiters when the
-    // already-registered state is reused (e.g. a worker-cache reload with a fresh token).
-    if (existing && pendingState) {
-      for (const sock of pendingState.wsClients) existing.wsClients.add(sock)
-      for (const sock of pendingState.swClients) {
-        existing.swClients.add(sock)
-        this.swClients.add(sock)
+    const nextExtOrigin = getExtensionOrigin(extBaseUrl)
+    const canAdoptPendingSockets =
+      !pendingState || !pendingState.extOrigin || pendingState.extOrigin === nextExtOrigin
+
+    if (pendingState && !canAdoptPendingSockets) {
+      // The pre-registration client spoke for a different extension origin. Never hand its
+      // sockets (or their events) to the extension that just registered under another origin.
+      for (const sock of pendingState.wsClients) {
+        try {
+          sock.destroy()
+        } catch {
+          // Ignore teardown errors
+        }
       }
-      for (const waiter of pendingState.swWaiters) existing.swWaiters.add(waiter)
+      for (const sock of pendingState.swClients) {
+        try {
+          sock.destroy()
+        } catch {
+          // Ignore teardown errors
+        }
+      }
       pendingState.wsClients.clear()
       pendingState.swClients.clear()
       pendingState.swWaiters.clear()
+    } else if (pendingState) {
+      // Sockets that connected before the id became known now belong to the real extension.
+      for (const sock of pendingState.wsClients) {
+        this.socketExtensions.set(sock, reg.extensionId)
+      }
+      for (const sock of pendingState.swClients) {
+        this.socketExtensions.set(sock, reg.extensionId)
+      }
+      // A client that connected before registration keeps its sockets and waiters when the
+      // already-registered state is reused (e.g. a worker-cache reload with a fresh token).
+      if (existing) {
+        for (const sock of pendingState.wsClients) existing.wsClients.add(sock)
+        for (const sock of pendingState.swClients) {
+          existing.swClients.add(sock)
+          this.swClients.add(sock)
+        }
+        for (const waiter of pendingState.swWaiters) existing.swWaiters.add(waiter)
+        pendingState.wsClients.clear()
+        pendingState.swClients.clear()
+        pendingState.swWaiters.clear()
+      }
     }
 
     state.extensionId = reg.extensionId
@@ -246,7 +319,7 @@ export class ExtensionHostBridge {
       state.bridgeToken = issuedToken
     }
     state.extBaseUrl = extBaseUrl
-    state.extOrigin = getExtensionOrigin(extBaseUrl)
+    state.extOrigin = nextExtOrigin
     state.extDir = reg.extensionDir ? path.resolve(reg.extensionDir) : null
     state.extSourceDir = reg.extensionSourceDir ? path.resolve(reg.extensionSourceDir) : null
     state.extName = reg.extensionName?.trim() || 'Extension'
@@ -559,9 +632,7 @@ export class ExtensionHostBridge {
           // A missing source dir cannot authorise anything.
         }
       }
-      const contained = allowedRoots.some(
-        (root) => realAbs === root || realAbs.startsWith(root + path.sep),
-      )
+      const contained = allowedRoots.some((root) => isPathInsideRoot(root, realAbs))
       if (!contained) {
         throw new Error(`Invalid script file: ${String(rawFile)}`)
       }
@@ -1140,6 +1211,7 @@ export class ExtensionHostBridge {
       }
     }
     this.wsClients.clear()
+    this.pendingTokenStates.clear()
     for (const state of [this.defaultState, ...this.extensions.values()]) {
       for (const waiter of state.swWaiters) {
         waiter(false)
@@ -1895,7 +1967,13 @@ export class ExtensionHostBridge {
     res.setHeader('Vary', 'Origin')
 
     if (req.method === 'OPTIONS') {
-      if (origin && !this.hasRegisteredExtensionOrigin(origin)) {
+      // A booting service worker may preflight before `registerExtension()` has run; its own
+      // extension origin is acceptable while a token is pending. The POST itself still needs
+      // the secret token and an exact origin binding.
+      const preflightAllowed =
+        this.hasRegisteredExtensionOrigin(origin) ||
+        (this.pendingTokenStates.size > 0 && this.isValidChromeExtensionOrigin(origin))
+      if (origin && !preflightAllowed) {
         res.writeHead(403, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
         return
@@ -1917,7 +1995,8 @@ export class ExtensionHostBridge {
       return
     }
     // A request that carries an Origin must come from the extension that owns the token.
-    if (origin && origin !== extState.extOrigin) {
+    // A pending token pins the first valid extension origin it sees.
+    if (this.validateRequestOrigin(extState, origin)) {
       res.writeHead(403, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
       return
@@ -1926,7 +2005,14 @@ export class ExtensionHostBridge {
       res.setHeader('Access-Control-Allow-Origin', origin)
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    let url: URL
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'Bad Request' }))
+      return
+    }
     if (req.method !== 'POST' || url.pathname !== '/rpc') {
       res.writeHead(404, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: 'Not found' }))
@@ -1943,10 +2029,23 @@ export class ExtensionHostBridge {
       }
       // The token decides the owner. A body-supplied id may only restate it, never override it.
       const claimedId = typeof parsed.extensionId === 'string' ? parsed.extensionId : ''
-      if (claimedId && claimedId !== extState.extensionId) {
-        res.writeHead(403, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
-        return
+      if (claimedId) {
+        if (extState.extensionId === '__pending__') {
+          // Before registration the extension id is only known from the payload; when an
+          // Origin is present it must agree with that origin's host.
+          if (origin) {
+            const originExtensionId = extractExtensionIdFromUrl(origin)
+            if (!originExtensionId || claimedId !== originExtensionId) {
+              res.writeHead(403, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
+              return
+            }
+          }
+        } else if (claimedId !== extState.extensionId) {
+          res.writeHead(403, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden' }))
+          return
+        }
       }
       const result = await this.dispatchRpc(
         parsed.method ?? '',
@@ -1992,7 +2091,7 @@ export class ExtensionHostBridge {
     // The WebSocket `Origin` must belong to the extension the token was issued for.
     const wsOrigin =
       typeof req.headers.origin === 'string' && req.headers.origin ? req.headers.origin : ''
-    if (wsOrigin && wsOrigin !== extState.extOrigin) {
+    if (this.validateRequestOrigin(extState, wsOrigin)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
       socket.destroy()
       return

@@ -116,6 +116,7 @@ import {
   applyMacDockIcon,
   applyWindowIconForTheme,
   createMenuIconFromDataUrl,
+  isPathInsideRoot,
   resetAppIconCacheForTests,
   resolveAppIconPath,
   resolveExtensionAssetFilePath,
@@ -444,10 +445,11 @@ describe('resolveExtensionAssetFilePath containment', () => {
       return
     }
     expect(resolveExtensionAssetFilePath(ext, 'icons/link.png')).toBeUndefined()
-    // A declared read-only source root legitimately authorises the linked asset.
-    expect(
-      resolveExtensionAssetFilePath(ext, 'icons/link.png', [outside]),
-    ).toBe(path.join(ext, 'icons', 'link.png'))
+    // A declared read-only source root legitimately authorises the linked asset, and the
+    // resolver hands back the real path so a later symlink swap cannot redirect the read.
+    expect(resolveExtensionAssetFilePath(ext, 'icons/link.png', [outside])).toBe(
+      fs.realpathSync(path.join(ext, 'icons', 'link.png')),
+    )
   })
 
   it('honours extra allowed roots when resolving manifest icons', () => {
@@ -468,7 +470,26 @@ describe('resolveExtensionAssetFilePath containment', () => {
     }
     expect(resolveExtensionIconFromDir(ext)).toBeUndefined()
     expect(resolveExtensionIconFromDir(ext, { extraAllowedRoots: [root] })).toBe(
-      path.join(ext, 'icons', 'icon.png'),
+      fs.realpathSync(path.join(ext, 'icons', 'icon.png')),
     )
+  })
+})
+
+describe('isPathInsideRoot containment', () => {
+  it('accepts equal and nested paths but rejects siblings and parents', () => {
+    const root = path.join(os.tmpdir(), 'contain-root')
+    expect(isPathInsideRoot(root, root)).toBe(true)
+    expect(isPathInsideRoot(root, path.join(root, 'icons', 'a.png'))).toBe(true)
+    expect(isPathInsideRoot(root, path.join(root, '..', 'escape', 'a.png'))).toBe(false)
+    expect(isPathInsideRoot(path.join(root, 'icons'), path.join(root, 'images', 'a.png'))).toBe(
+      false,
+    )
+  })
+
+  it('treats Windows drive-letter casing and drive roots case-insensitively', () => {
+    if (process.platform !== 'win32') return
+    expect(isPathInsideRoot('C:\\App\\Renderer', 'c:\\app\\RENDERER\\index.html')).toBe(true)
+    expect(isPathInsideRoot('C:\\', 'c:\\app\\index.html')).toBe(true)
+    expect(isPathInsideRoot('C:\\', 'D:\\app\\index.html')).toBe(false)
   })
 })

@@ -177,3 +177,32 @@ describe('TabOverflowMenuWindow navigation guard', () => {
     menu.dispose()
   })
 })
+
+describe('file:// navigation hardening', () => {
+  const localDocument = 'file:///C:/app/renderer/toolPanel.html'
+
+  it('rejects UNC hosts that reuse the allowed pathname', () => {
+    expect(
+      isAllowedLocalNavigation('file://attacker.evil/C:/app/renderer/toolPanel.html', localDocument),
+    ).toBe(false)
+    // The URL parser normalises `file://localhost/...` to an empty host, so only a real
+    // remote host remains distinguishable from the local bundle.
+    expect(new URL('file://LOCALHOST/C:/app/x').host).toBe('')
+    expect(isAllowedLocalNavigation('file:///C:/app/renderer/toolPanel.html', localDocument)).toBe(
+      true,
+    )
+  })
+
+  it('rejects malformed percent-encoding without throwing or letting navigation through', () => {
+    expect(
+      isAllowedLocalNavigation('file:///C:/app/renderer/%E0%A4%A.html', localDocument),
+    ).toBe(false)
+
+    const wc = createFakeWebContents()
+    applyLocalWindowNavigationGuards(wc as unknown as Electron.WebContents, localDocument)
+    const willNavigate = wc.getListener('will-navigate')!
+    const blockedEvent = { preventDefault: vi.fn() }
+    expect(() => willNavigate(blockedEvent, 'file:///C:/app/renderer/%E0%A4%A.html')).not.toThrow()
+    expect(blockedEvent.preventDefault).toHaveBeenCalledTimes(1)
+  })
+})

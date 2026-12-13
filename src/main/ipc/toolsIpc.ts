@@ -335,6 +335,14 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, (event, ballId: string) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
+    // Mirrors AGENTS.md: only the shell surfaces and the floating-ball overlay itself may
+    // write a ball's saved URL — never the game view or another overlay.
+    if (
+      !ctx.isShellSender(event.sender) &&
+      !runtime.ownsFloatingBallOverlayWebContents(event.sender)
+    ) {
+      throw new Error('Unauthorized IPC sender')
+    }
     return runtime.floatingBallManager.saveCurrentUrl(
       ballId,
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
@@ -343,6 +351,12 @@ export function registerToolsIpc(ctx: IpcContext): void {
   ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED, (event, ballId: string) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return { ok: false, navigated: false, reason: 'noRuntime' }
+    if (
+      !ctx.isShellSender(event.sender) &&
+      !runtime.ownsFloatingBallOverlayWebContents(event.sender)
+    ) {
+      throw new Error('Unauthorized IPC sender')
+    }
     return runtime.floatingBallManager.navigateSaved(
       ballId,
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,

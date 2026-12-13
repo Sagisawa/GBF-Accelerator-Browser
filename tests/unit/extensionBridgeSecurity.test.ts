@@ -275,6 +275,16 @@ function connectRawWs(
   })
 }
 
+function waitForSocketClose(socket: net.Socket): Promise<void> {
+  return new Promise((resolve) => {
+    if (socket.destroyed) {
+      resolve()
+      return
+    }
+    socket.once('close', () => resolve())
+  })
+}
+
 describe('bridge token, origin and popup boundaries', () => {
   it('reflects only a matching extension Origin and never emits a wildcard CORS header', async () => {
     const bridge = await createBridge()
@@ -327,6 +337,99 @@ describe('bridge token, origin and popup boundaries', () => {
     const override = await postRpc(bridge, 'action.getBadgeText', [], tokenA, { extensionId: 'ext-b' })
     expect(override.status).toBe(403)
     expect(override.body.ok).toBe(false)
+  })
+
+  it('accepts a booting service worker before registration and adopts it cleanly', async () => {
+    const bridge = await createBridge()
+    const token = bridge.issueBridgeToken()
+    const origin = 'chrome-extension://realextid'
+
+    const preflight = await fetch(`http://127.0.0.1:${bridge.getPort()}/rpc`, {
+      method: 'OPTIONS',
+      headers: { Origin: origin },
+    })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(origin)
+
+    const earlyPost = await postRpc(bridge, 'action.getBadgeText', [], token, {
+      origin,
+      extensionId: 'realextid',
+    })
+    expect(earlyPost.status).toBe(200)
+    expect(earlyPost.body.ok).toBe(true)
+
+    const earlyWs = await connectRawWs(bridge.getPort(), token, origin)
+    expect(earlyWs.status).toContain('101')
+
+    bridge.registerExtension({
+      extensionId: 'realextid',
+      extBaseUrl: `${origin}/`,
+      extensionName: 'Real Early Extension',
+      bridgeToken: token,
+    })
+
+    // The early worker socket is adopted by the registered extension.
+    expect(bridge.getRegisteredExtensionRuntimeInfo('realextid')).not.toBeNull()
+    expect(bridge.hasBackgroundWorkerClient('realextid')).toBe(true)
+    expect(bridge.getExtensionToken('realextid')).toBe(token)
+
+    const setBadge = await postRpc(bridge, 'action.setBadgeText', [{ text: 'P' }], token, {
+      origin,
+      extensionId: 'realextid',
+    })
+    expect(setBadge.status).toBe(200)
+    expect(bridge.getBadgeText('realextid')).toBe('P')
+
+    // Once registered, the pinned origin must match exactly.
+    const wrongOriginAfterRegister = await postRpc(bridge, 'action.getBadgeText', [], token, {
+      origin: 'chrome-extension://someoneelse',
+    })
+    expect(wrongOriginAfterRegister.status).toBe(403)
+
+    earlyWs.socket.destroy()
+  })
+
+  it('rejects registered or web origins using a pending token and destroys mismatched sockets on register', async () => {
+    const bridge = await createBridge()
+    bridge.registerExtension({ extensionId: 'ext-b', extBaseUrl: 'chrome-extension://ext-b/' })
+    const pendingToken = bridge.issueBridgeToken()
+
+    // Extension B's already-registered origin must never claim another extension's pending token.
+    const hijack = await postRpc(bridge, 'action.getBadgeText', [], pendingToken, {
+      origin: 'chrome-extension://ext-b',
+      extensionId: 'ext-b',
+    })
+    expect(hijack.status).toBe(403)
+
+    const webOrigin = await postRpc(bridge, 'action.getBadgeText', [], pendingToken, {
+      origin: 'https://evil.example',
+      extensionId: 'realextid',
+    })
+    expect(webOrigin.status).toBe(403)
+
+    const hijackWs = await connectRawWs(bridge.getPort(), pendingToken, 'chrome-extension://ext-b')
+    expect(hijackWs.status).toContain('403')
+    hijackWs.socket.destroy()
+
+    const webWs = await connectRawWs(bridge.getPort(), pendingToken, 'https://evil.example')
+    expect(webWs.status).toContain('403')
+    webWs.socket.destroy()
+
+    // A pending client that pinned one origin is dropped when another extension registers
+    // with that same token under a different origin.
+    const secondToken = bridge.issueBridgeToken()
+    const pinned = await connectRawWs(bridge.getPort(), secondToken, 'chrome-extension://pinned')
+    expect(pinned.status).toContain('101')
+    const closed = waitForSocketClose(pinned.socket)
+
+    bridge.registerExtension({
+      extensionId: 'other',
+      extBaseUrl: 'chrome-extension://other/',
+      extensionName: 'Other',
+      bridgeToken: secondToken,
+    })
+    await closed
+    expect(bridge.hasBackgroundWorkerClient('other')).toBe(false)
   })
 
   it('rejects a WebSocket upgrade whose Origin belongs to a different extension', async () => {

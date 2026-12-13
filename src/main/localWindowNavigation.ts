@@ -16,6 +16,17 @@ export function resolveLocalRendererUrl(rendererDir: string, htmlFile: string): 
   return pathToFileURL(path.join(rendererDir, htmlFile)).toString()
 }
 
+/** Lower-cased, percent-decoded pathname; null when the encoding is malformed. */
+function normalizeFileUrlPath(pathname: string): string | null {
+  try {
+    return decodeURIComponent(pathname).toLowerCase()
+  } catch {
+    // `decodeURIComponent` throws URIError on malformed escapes (e.g. `%E0%A4%A`);
+    // never let that abort the will-navigate listener before preventDefault().
+    return null
+  }
+}
+
 /** Whether `targetUrl` still points at the single local document a window is allowed to show. */
 export function isAllowedLocalNavigation(targetUrl: string, allowedUrl: string): boolean {
   if (!targetUrl || !allowedUrl) return false
@@ -29,11 +40,14 @@ export function isAllowedLocalNavigation(targetUrl: string, allowedUrl: string):
   }
   if (target.protocol !== allowed.protocol) return false
   if (target.protocol === 'file:') {
+    // A UNC host (`file://attacker.example/C:/...`) must never be treated as the local bundle:
+    // it would load remote HTML into a privileged shell window (and leak NTLM credentials).
+    if (target.host.toLowerCase() !== allowed.host.toLowerCase()) return false
+    const targetPath = normalizeFileUrlPath(target.pathname)
+    const allowedPath = normalizeFileUrlPath(allowed.pathname)
+    if (targetPath === null || allowedPath === null) return false
     // Windows drive-letter casing is not stable between Electron's loadFile and event URLs.
-    return (
-      decodeURIComponent(target.pathname).toLowerCase() ===
-      decodeURIComponent(allowed.pathname).toLowerCase()
-    )
+    return targetPath === allowedPath
   }
   return target.origin === allowed.origin && target.pathname === allowed.pathname
 }

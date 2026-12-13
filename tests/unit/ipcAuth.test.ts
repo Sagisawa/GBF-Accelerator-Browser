@@ -1017,6 +1017,55 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     bridge.dispose()
   })
 
+  it('restricts floating-ball save/navigate to the shell and the floating-ball overlay', () => {
+    const {
+      bridge,
+      shellEvent,
+      gameEvent,
+      bookmarkOverlayEvent,
+      unknownEvent,
+      floatingBallOverlayEvent,
+      floatingBallManager,
+    } = setupBridge()
+
+    for (const badEvent of [gameEvent, bookmarkOverlayEvent]) {
+      expect(() =>
+        ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(badEvent, 'ball-1'),
+      ).toThrow('Unauthorized IPC sender')
+      expect(() =>
+        ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(badEvent, 'ball-1'),
+      ).toThrow('Unauthorized IPC sender')
+    }
+    expect(floatingBallManager.saveCurrentUrl).not.toHaveBeenCalled()
+    expect(floatingBallManager.navigateSaved).not.toHaveBeenCalled()
+
+    // Unknown senders own no runtime at all; the existing fallbacks stay unchanged.
+    expect(() =>
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(unknownEvent, 'ball-1'),
+    ).toThrow('No active profile runtime')
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(unknownEvent, 'ball-1'),
+    ).toEqual({ ok: false, navigated: false, reason: 'noRuntime' })
+
+    // Shell surfaces and the floating-ball overlay itself keep working.
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(shellEvent, 'ball-1'),
+    ).toEqual({ ok: true })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(shellEvent, 'ball-1'),
+    ).toEqual({ ok: true, navigated: true })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(floatingBallOverlayEvent, 'ball-2'),
+    ).toEqual({ ok: true })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(floatingBallOverlayEvent, 'ball-2'),
+    ).toEqual({ ok: true, navigated: true })
+    expect(floatingBallManager.saveCurrentUrl).toHaveBeenCalledWith('ball-1', 'default')
+    expect(floatingBallManager.navigateSaved).toHaveBeenCalledWith('ball-1', 'default')
+
+    bridge.dispose()
+  })
+
   it('guards QUICK_SITE_FAVICONS_GET behind the shell sender and only retries saved origins', () => {
     const {
       bridge,

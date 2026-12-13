@@ -356,6 +356,20 @@ function collectManifestIconCandidates(
 }
 
 /**
+ * Case-aware (win32) containment check for two real filesystem paths.
+ * `path.relative` already normalises drive-letter casing on Windows, but a lowered comparison
+ * additionally protects against mixed-case roots and drive-root (`C:\`) edge cases.
+ */
+export function isPathInsideRoot(root: string, target: string): boolean {
+  const normalize = (value: string): string => {
+    const resolved = path.resolve(value)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  const rel = path.relative(normalize(root), normalize(target))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
  * Resolves a relative asset path strictly inside an extension directory,
  * returning undefined for traversal attempts or missing files.
  *
@@ -400,11 +414,11 @@ export function resolveExtensionAssetFilePath(
         // A missing source dir simply cannot authorise anything.
       }
     }
+    // Resolve once and hand back the real path: reading the lexical path afterwards would
+    // reopen the door to a symlink swap between the check and the read.
     const realTarget = fs.realpathSync(targetPath)
-    const contained = allowedRoots.some(
-      (root) => realTarget === root || realTarget.startsWith(root + path.sep),
-    )
-    return contained ? targetPath : undefined
+    const contained = allowedRoots.some((root) => isPathInsideRoot(root, realTarget))
+    return contained ? realTarget : undefined
   } catch {
     return undefined
   }
