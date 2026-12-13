@@ -1,5 +1,8 @@
 import 'virtual:platform-fonts'
 import type { TopToastOverlayState } from '@shared/types'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass()
 
 declare global {
   interface Window {
@@ -24,7 +27,8 @@ function renderState(state: TopToastOverlayState): void {
     return
   }
 
-  titleEl.textContent = state.title ? `${state.title}：` : ''
+  const sep = state.language === 'en' ? ': ' : '：'
+  titleEl.textContent = state.title ? `${state.title}${sep}` : ''
   messageEl.textContent = state.message
   // Restart fade-in animation smoothly on consecutive notifications.
   pill.style.animation = 'none'

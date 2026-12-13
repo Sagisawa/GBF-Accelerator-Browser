@@ -120,7 +120,7 @@ export function createShellStoreState() {
   const appMeta = ref<AppMeta>({
     name: APP_FULL_NAME,
     shortName: APP_SHORT_NAME,
-    version: '1.0.2',
+    version: '',
     repoSlug: APP_REPO_SLUG,
     repoUrl: APP_REPO_URL,
     platform: initialPlatform,
@@ -140,7 +140,7 @@ export function createShellStoreState() {
 
   const updateState = ref<UpdateStatusState>({
     phase: 'idle',
-    currentVersion: '1.0.2',
+    currentVersion: '',
     availableVersion: null,
     releaseDate: null,
     releaseNotes: null,

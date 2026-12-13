@@ -395,4 +395,50 @@ describe('App.vue inline vs detached tool panel mode', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="window-controls"]').exists()).toBe(true)
   })
+
+  it('ends splitter drag cleanly on lostpointercapture and inline panel collapse on darwin', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+    const setRightWidthSpy = vi.spyOn(store, 'setRightWidthAsync').mockResolvedValue()
+
+    store.appMeta = reactive({
+      ...store.appMeta,
+      platform: 'darwin',
+    })
+    store.appSettingsLoaded = true
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      toolPanelAttachment: 'inline',
+    })
+    store.layout = reactive({
+      ...store.layout,
+      rightWidth: 420,
+      rightCollapsed: false,
+      isStarting: false,
+      gameLoadError: null,
+    })
+
+    const wrapper = mountApp(pinia)
+    await flushPromises()
+
+    const splitter = wrapper.find('aside div[role="separator"]')
+    expect(splitter.exists()).toBe(true)
+
+    await splitter.trigger('pointerdown', { button: 0, pointerId: 7, clientX: 600 })
+    expect(setRightWidthSpy).toHaveBeenLastCalledWith(420, { dragging: true })
+
+    await splitter.trigger('lostpointercapture', { pointerId: 7 })
+    expect(setRightWidthSpy).toHaveBeenLastCalledWith(420, { dragging: false })
+
+    // Collapsing the inline panel mid-drag also clears dragging state
+    setRightWidthSpy.mockClear()
+    await splitter.trigger('pointerdown', { button: 0, pointerId: 9, clientX: 600 })
+    store.layout.rightCollapsed = true
+    await flushPromises()
+    expect(setRightWidthSpy).toHaveBeenLastCalledWith(420, { dragging: false })
+  })
 })

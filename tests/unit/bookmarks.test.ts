@@ -30,6 +30,7 @@ import {
   localizeDefaultBookmarks,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
+  sanitizeBookmarkItem,
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
 } from '../../src/shared/bookmarks'
@@ -1002,5 +1003,44 @@ describe('bookmarks', () => {
     expect(manager.getOverlayStateBySender(shellSender)).toBeNull()
 
     manager.dispose()
+  })
+
+  it('rejects 4/5-digit hex font colors and emits localized warnings for en and ja', () => {
+    expect(
+      sanitizeBookmarkItem({ name: 'Bad4', url: '#home', color: '#abcd' })?.color,
+    ).toBeUndefined()
+    expect(
+      sanitizeBookmarkItem({ name: 'Bad5', url: '#home', color: '#12345' })?.color,
+    ).toBeUndefined()
+    expect(
+      sanitizeBookmarkItem({ name: 'Good3', url: '#home', color: '#abc' })?.color,
+    ).toBe('#abc')
+    expect(
+      sanitizeBookmarkItem({ name: 'Good6', url: '#home', color: '#a1b2c3' })?.color,
+    ).toBe('#a1b2c3')
+
+    const enWarnings: string[] = []
+    sanitizeBookmarkState(
+      {
+        list: [
+          { name: 'A', url: '#a', keymap: 'F1' },
+          { name: 'B', url: '#b', keymap: 'F1' },
+        ],
+        config: { leftClickKey: 'Space' },
+      },
+      { warnings: enWarnings, language: 'en' },
+    )
+    expect(enWarnings.some((w) => w.includes('Cleared duplicate shortcut'))).toBe(true)
+    expect(enWarnings.some((w) => w.includes('Removed disallowed config leftClickKey'))).toBe(true)
+
+    const jaWarnings: string[] = []
+    sanitizeBookmarkState(
+      {
+        list: [{ name: 'A', url: '#a', keymap: '鼠标左键' }],
+        config: {},
+      },
+      { warnings: jaWarnings, language: 'ja' },
+    )
+    expect(jaWarnings.some((w) => w.includes('非対応マウスボタン'))).toBe(true)
   })
 })

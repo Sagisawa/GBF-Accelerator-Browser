@@ -1,5 +1,8 @@
 import 'virtual:platform-fonts'
 import type { GestureOverlayFrame, GesturePoint } from '@shared/gestures'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass()
 
 declare global {
   interface Window {
@@ -96,7 +99,7 @@ function renderFrame(frame: GestureOverlayFrame): void {
     labelEl.textContent =
       frame.matched && frame.actionLabel
         ? frame.actionLabel
-        : frame.unmatchedLabel || '未绑定手势'
+        : frame.unmatchedLabel || ''
   } else {
     hud.style.display = 'none'
   }

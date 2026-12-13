@@ -548,9 +548,54 @@ export function assignBookmarkKeymap(
  * Keeps the first occurrence of each non-empty keymap and clears subsequent
  * duplicates (preserving `.find()` trigger precedence).
  */
+function formatDuplicateKeymapWarning(
+  name: string,
+  keymap: string,
+  language: AppLanguage,
+): string {
+  switch (language) {
+    case 'ja':
+      return `ブックマーク「${name}」の重複ショートカット「${keymap}」を解除しました`
+    case 'en':
+      return `Cleared duplicate shortcut "${keymap}" on bookmark "${name}"`
+    default:
+      return `已清除书签「${name}」的重复快捷键「${keymap}」`
+  }
+}
+
+function formatUnsupportedMouseKeymapWarning(
+  name: string,
+  keymap: string,
+  language: AppLanguage,
+): string {
+  switch (language) {
+    case 'ja':
+      return `ブックマーク「${name}」の非対応マウスボタン「${keymap}」を無視しました（キーボードおよび中クリック・戻る/進むボタンのみ対応）`
+    case 'en':
+      return `Ignored unsupported mouse shortcut "${keymap}" on bookmark "${name}" (only keyboard keys and middle/side mouse buttons are supported)`
+    default:
+      return `已忽略书签「${name}」的不支持鼠标按键「${keymap}」（仅支持键盘按键及鼠标中键/上侧键/下侧键）`
+  }
+}
+
+function formatDisallowedLeftClickKeyWarning(
+  leftClickKey: string,
+  language: AppLanguage,
+): string {
+  switch (language) {
+    case 'ja':
+      return `禁止設定 leftClickKey（${leftClickKey}）を自動削除しました：ゲームページへの疑似クリックは禁止されています`
+    case 'en':
+      return `Removed disallowed config leftClickKey (${leftClickKey}): simulated clicks on game pages are prohibited`
+    default:
+      return `已自动移除违规配置 leftClickKey（${leftClickKey}）：项目严禁模拟点击游戏页面`
+  }
+}
+
 export function deduplicateBookmarkKeymaps(
   list: readonly BookmarkItem[],
   warnings?: string[],
+  language: AppLanguage = 'zh',
 ): BookmarkItem[] {
   const seen = new Set<string>()
   return list.map((item) => {
@@ -559,7 +604,7 @@ export function deduplicateBookmarkKeymaps(
       return item.keymap === '' ? { ...item } : { ...item, keymap: '' }
     }
     if (seen.has(cleaned)) {
-      warnings?.push(`已清除书签「${item.name}」的重复快捷键「${cleaned}」`)
+      warnings?.push(formatDuplicateKeymapWarning(item.name, cleaned, language))
       return { ...item, keymap: '' }
     }
     seen.add(cleaned)
@@ -570,6 +615,7 @@ export function deduplicateBookmarkKeymaps(
 export function sanitizeBookmarkItem(
   raw: unknown,
   warnings?: string[],
+  language: AppLanguage = 'zh',
 ): BookmarkItem | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
@@ -580,7 +626,7 @@ export function sanitizeBookmarkItem(
   const name = rawName || url.replace(/^#/, '') || 'NoName'
   const background = sanitizeBookmarkColor(rec.background, '#297fc8')
   const color =
-    typeof rec.color === 'string' && /^#[0-9a-fA-F]{3,6}$/.test(rec.color.trim())
+    typeof rec.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rec.color.trim())
       ? rec.color.trim()
       : undefined
 
@@ -595,7 +641,7 @@ export function sanitizeBookmarkItem(
     .replace(/鼠标下侧键/g, '鼠标侧键1')
     .replace(/鼠标上侧键/g, '鼠标侧键2')
   if (keymap && isUnsupportedMouseKeymap(keymap)) {
-    warnings?.push(`已忽略书签「${name}」的不支持鼠标按键「${keymap}」（仅支持键盘按键及鼠标中键/上侧键/下侧键）`)
+    warnings?.push(formatUnsupportedMouseKeymapWarning(name, keymap, language))
     keymap = ''
   }
 
@@ -607,11 +653,12 @@ export function sanitizeBookmarkItem(
 export function sanitizeBookmarkConfig(
   raw: unknown,
   warnings?: string[],
+  language: AppLanguage = 'zh',
 ): BookmarkConfig {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
 
   if (typeof src.leftClickKey === 'string' && src.leftClickKey.trim()) {
-    warnings?.push(`已自动移除违规配置 leftClickKey（${src.leftClickKey.trim()}）：项目严禁模拟点击游戏页面`)
+    warnings?.push(formatDisallowedLeftClickKeyWarning(src.leftClickKey.trim(), language))
   }
 
   const enabled = typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_BOOKMARK_CONFIG.enabled
@@ -767,20 +814,21 @@ export function sanitizeBookmarkState(
       ? src.data
       : null
 
+  const language = options?.language ?? 'zh'
   const list: BookmarkItem[] = []
   if (rawList) {
     for (const entry of rawList) {
-      const sanitized = sanitizeBookmarkItem(entry, options?.warnings)
+      const sanitized = sanitizeBookmarkItem(entry, options?.warnings, language)
       if (sanitized) list.push(sanitized)
     }
   }
 
   const finalList =
     rawList === null || (options?.fallbackToDefaultsOnEmpty && list.length === 0)
-      ? getDefaultBookmarkList(options?.language ?? 'zh')
-      : deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings)
+      ? getDefaultBookmarkList(language)
+      : deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings, language)
 
-  const config = sanitizeBookmarkConfig(src.config, options?.warnings)
+  const config = sanitizeBookmarkConfig(src.config, options?.warnings, language)
 
   return {
     list: finalList,

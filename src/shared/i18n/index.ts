@@ -41,7 +41,7 @@ function resolveNestedKey(obj: unknown, keyPath: string): string | undefined {
 function interpolate(text: string, params?: Record<string, string | number>): string {
   if (!params) return text
   return text.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in params ? String(params[key]) : match,
+    Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match,
   )
 }
 

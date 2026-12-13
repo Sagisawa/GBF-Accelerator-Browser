@@ -144,6 +144,7 @@ export const useShellStore = defineStore('shell', () => {
   const MAX_LOGS = logBuffer.maxLogs
   const stampLogEntries = logBuffer.stampLogEntries
   let initialized = false
+  let initGeneration = 0
   let pollTimer: number | null = null
   let lastSseStatusAt = 0
   let pendingSseStatus: GoRuntimeStatus | null = null
@@ -166,6 +167,9 @@ export const useShellStore = defineStore('shell', () => {
   ] as const)
 
   function isAcceleratorViewActive(): boolean {
+    if (!appSettingsLoaded.value) {
+      return false
+    }
     if (shellRole.value === 'main') {
       if (!appSettings.value.onboardingCompleted) {
         return true
@@ -315,7 +319,7 @@ export const useShellStore = defineStore('shell', () => {
       api.onManagedProxyStateChanged((nextManaged) => {
         pushTracker.markPush('managedProxyState')
         managedProxyState.value = nextManaged
-        void refreshEngineState()
+        void refreshEngineState({ includeLogs: isAcceleratorViewActive() })
       }),
       api.onSseStatus((payload) => {
         lastSseStatusAt = Date.now()
@@ -431,30 +435,45 @@ export const useShellStore = defineStore('shell', () => {
     }
     if (initialized) return
     initialized = true
+    const myGen = ++initGeneration
+    const isCurrentInit = (): boolean => initialized && initGeneration === myGen
 
     const api = window.gbfShell
-    await runOrderedShellStartup({
-      registerSubscriptions: () => registerSubscriptions(api),
-      fetchInitialSnapshots: async () => {
-        const [meta] = await Promise.all([api.getAppMeta(), refreshAllSnapshots()])
-        if (initialized) {
-          appMeta.value = meta
-        }
-      },
-      isStillInitialized: () => initialized,
-      onSnapshotsReady: () => refreshEngineState(),
-      onReady: () => {
-        pollTimer = window.setInterval(() => {
-          if (engineInfo.value.mode === 'unavailable') return
-          if (Date.now() - lastSseStatusAt < 5000) return
-          if (!isAcceleratorViewActive()) return
-          void refreshStatusOnly()
-        }, 3000)
-      },
-    })
+    try {
+      await runOrderedShellStartup({
+        registerSubscriptions: () => registerSubscriptions(api),
+        fetchInitialSnapshots: async () => {
+          const [meta] = await Promise.all([api.getAppMeta(), refreshAllSnapshots()])
+          if (isCurrentInit()) {
+            appMeta.value = meta
+          }
+        },
+        isStillInitialized: isCurrentInit,
+        onSnapshotsReady: () => refreshEngineState({ includeLogs: isAcceleratorViewActive() }),
+        onReady: () => {
+          if (!isCurrentInit()) return
+          if (pollTimer !== null) {
+            clearInterval(pollTimer)
+            pollTimer = null
+          }
+          pollTimer = window.setInterval(() => {
+            if (engineInfo.value.mode === 'unavailable') return
+            if (Date.now() - lastSseStatusAt < 5000) return
+            if (!isAcceleratorViewActive()) return
+            void refreshStatusOnly()
+          }, 3000)
+        },
+      })
+    } catch (err) {
+      if (initGeneration === myGen) {
+        dispose()
+      }
+      throw err
+    }
   }
 
   function dispose(): void {
+    initGeneration += 1
     window.gbfShell?.setEngineLogStreamActive(false)
     for (const u of unsubs) u()
     unsubs.length = 0
@@ -554,8 +573,9 @@ export const useShellStore = defineStore('shell', () => {
     }
   }
 
-  async function refreshEngineState(): Promise<void> {
+  async function refreshEngineState(options?: { includeLogs?: boolean }): Promise<void> {
     const api = window.gbfShell
+    const includeLogs = options?.includeLogs !== false
     const startEpochs = pushTracker.capture()
     const [nextInfo, nextManaged] = await Promise.all([
       api.getEngineInfo(),
@@ -567,11 +587,13 @@ export const useShellStore = defineStore('shell', () => {
     })
     if (engineInfo.value.mode === 'unavailable') return
 
-    const [statusResp, cfgResp, logsResp, taskResp] = await Promise.all([
+    const [statusResp, cfgResp, taskResp, logsResp] = await Promise.all([
       api.controlRequest<GoRuntimeStatus>({ method: 'GET', path: '/api/status' }),
       api.controlRequest<{ ok?: boolean; config?: GoConfig }>({ method: 'GET', path: '/api/config' }),
-      api.controlRequest<{ ok?: boolean; logs?: LogEntry[] }>({ method: 'GET', path: '/api/logs' }),
       api.controlRequest<GoCacheTaskStatus>({ method: 'GET', path: '/api/cache/task-status' }),
+      includeLogs
+        ? api.controlRequest<{ ok?: boolean; logs?: LogEntry[] }>({ method: 'GET', path: '/api/logs' })
+        : Promise.resolve(null),
     ])
     if (statusResp.ok && statusResp.data) {
       runtimeStatus.value = statusResp.data
@@ -579,7 +601,7 @@ export const useShellStore = defineStore('shell', () => {
     if (cfgResp.ok && cfgResp.data?.config) {
       goConfig.value = cfgResp.data.config
     }
-    if (logsResp.ok && Array.isArray(logsResp.data?.logs)) {
+    if (logsResp && logsResp.ok && Array.isArray(logsResp.data?.logs)) {
       pendingSseLogs = []
       logs.value = stampLogEntries(logsResp.data.logs.slice(-MAX_LOGS))
     }

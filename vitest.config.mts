@@ -17,9 +17,14 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text-summary', 'json-summary'],
-      // Renderer SFCs need a DOM harness that does not exist yet; gate the
-      // logic layers that unit tests can actually execute today.
-      include: ['src/shared/**/*.ts', 'src/main/**/*.ts'],
+      // Renderer SFCs need a DOM harness; gate the shared, main, and testable
+      // renderer logic layers executed by the unit test suite.
+      include: [
+        'src/shared/**/*.ts',
+        'src/main/**/*.ts',
+        'src/renderer/lib/**/*.ts',
+        'src/renderer/stores/**/*.ts',
+      ],
       exclude: ['src/shared/i18n/types.ts'],
       thresholds: {
         statements: 55,

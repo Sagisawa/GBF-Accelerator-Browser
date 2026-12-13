@@ -190,11 +190,11 @@ const canCancelNow = computed(() => isDownloadCancellable(state.value))
 async function trigger(
   action: UpdateDialogAction,
   payload?: UpdateDialogActionPayload,
-): Promise<void> {
+): Promise<boolean> {
   const isInterruptAction = action === 'close' || action === 'cancel-download'
-  if (!isInterruptAction && actionPending.value) return
-  if (installing.value && !(action === 'close' && localError.value)) return
-  if (!window.updateDialog) return
+  if (!isInterruptAction && actionPending.value) return false
+  if (installing.value && !(action === 'close' && localError.value)) return false
+  if (!window.updateDialog) return false
   if (!isInterruptAction) {
     actionPending.value = true
   }
@@ -209,10 +209,13 @@ async function trigger(
       if (res.error) {
         localError.value = res.error
       }
+      return false
     }
+    return true
   } catch (err) {
     installing.value = false
     localError.value = err instanceof Error ? err.message : String(err)
+    return false
   } finally {
     if (!isInterruptAction) {
       actionPending.value = false
@@ -221,7 +224,8 @@ async function trigger(
 }
 
 async function copyAssetUrl(assetUrl: string): Promise<void> {
-  await trigger('copy-asset-url', { assetUrl })
+  const ok = await trigger('copy-asset-url', { assetUrl })
+  if (!ok) return
   copiedAssetUrl.value = assetUrl
   if (copiedResetTimer) {
     clearTimeout(copiedResetTimer)
@@ -239,20 +243,25 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
+let receivedPushSnapshot = false
+let isUnmounted = false
+
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   const api = window.updateDialog
   if (!api) return
   unsubSnapshot = api.onSnapshot((next) => {
+    receivedPushSnapshot = true
     applySnapshot(next)
   })
   const initial = await api.getSnapshot()
-  if (initial) {
+  if (!receivedPushSnapshot && !isUnmounted && initial) {
     applySnapshot(initial)
   }
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   window.removeEventListener('keydown', handleKeydown)
   if (copiedResetTimer) {
     clearTimeout(copiedResetTimer)

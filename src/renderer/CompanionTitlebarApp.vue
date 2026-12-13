@@ -149,9 +149,15 @@ function handleOverlayOpenQuickSites(anchorX: number): void {
 let unsubscribeState: (() => void) | null = null
 let unsubscribeMaxBtn: (() => void) | null = null
 let unsubscribeFocusAddressBar: (() => void) | null = null
+let receivedPushState = false
+let isUnmounted = false
 
 onMounted(() => {
-  unsubscribeState = window.companionTitlebar?.onState?.(applyState) ?? null
+  unsubscribeState =
+    window.companionTitlebar?.onState?.((next) => {
+      receivedPushState = true
+      applyState(next)
+    }) ?? null
   unsubscribeMaxBtn =
     window.companionTitlebar?.onMaxButtonState?.((btnState: CompanionTitlebarMaxButtonState) => {
       nativeMaxBtnHovered.value = Boolean(btnState?.hovered)
@@ -163,11 +169,16 @@ onMounted(() => {
     }) ?? null
   void window.companionTitlebar
     ?.getState?.()
-    .then(applyState)
+    .then((initial) => {
+      if (!receivedPushState && !isUnmounted) {
+        applyState(initial)
+      }
+    })
     .catch(() => {})
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   unsubscribeState?.()
   unsubscribeState = null
   unsubscribeMaxBtn?.()

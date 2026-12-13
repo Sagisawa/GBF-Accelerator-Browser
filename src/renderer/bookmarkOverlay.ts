@@ -11,6 +11,9 @@ import {
   type BookmarkOverlayState,
 } from '@shared/bookmarks'
 import type { AppLanguage } from '@shared/types'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass()
 
 declare global {
   interface Window {

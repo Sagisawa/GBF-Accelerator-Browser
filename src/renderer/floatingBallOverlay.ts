@@ -15,6 +15,9 @@ import {
   type FloatingBallSaveResult,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass(window.floatingBallOverlay?.platform)
 
 declare global {
   interface Window {
@@ -536,9 +539,13 @@ window.addEventListener('blur', () => {
   setInteractiveSafe(false)
 })
 
-window.floatingBallOverlay?.onSnapshot(applySnapshot)
+let receivedPushSnapshot = false
+window.floatingBallOverlay?.onSnapshot((snapshot) => {
+  receivedPushSnapshot = true
+  applySnapshot(snapshot)
+})
 void window.floatingBallOverlay?.getSnapshot().then((snapshot) => {
-  if (snapshot) {
+  if (!receivedPushSnapshot && snapshot) {
     applySnapshot(snapshot)
   }
 })

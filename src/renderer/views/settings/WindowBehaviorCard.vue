@@ -1213,6 +1213,7 @@ function applyBossKeyPreset(acc: string): void {
               "
               @click="recordingBossKey = !recordingBossKey; bossKeyHint = null"
               @keydown="onBossKeyRecordKeydown"
+              @blur="recordingBossKey = false; bossKeyHint = null"
             >
               {{
                 recordingBossKey

@@ -63,7 +63,8 @@ export function computeTabOverflow(metrics: TabOverflowMetrics): TabOverflowResu
       // until it fits, or until only the active tab would remain.
       while (visible.length > 0 && used + cost > budget) {
         const victim = visible.pop() as string
-        used -= widthOf(victim) + gap
+        used -= widthOf(victim) + (visible.length > 0 ? gap : 0)
+        closed = true
         cost = widthOf(id) + (visible.length > 0 ? gap : 0)
       }
     }

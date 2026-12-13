@@ -86,6 +86,17 @@ function onSplitterPointerCancel(e: PointerEvent): void {
   void finishRightPaneResize(false)
 }
 
+function onSplitterLostPointerCapture(e: PointerEvent): void {
+  if (activeResizePointerId !== e.pointerId) return
+  void finishRightPaneResize(false)
+}
+
+watch(isInlinePanelExpanded, (expanded) => {
+  if (!expanded && isResizingRightPane.value) {
+    void finishRightPaneResize(false)
+  }
+})
+
 function resetRightPaneWidth(): void {
   if (!isInlinePanelExpanded.value) return
   void store.setRightWidthAsync(DEFAULT_RIGHT_WIDTH)
@@ -175,6 +186,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShellKeyDown)
+  if (isResizingRightPane.value) {
+    void finishRightPaneResize(false)
+  }
   document.documentElement.classList.remove('mac-overlay')
   mainSlotResizeObserver?.disconnect()
   mainSlotResizeObserver = null
@@ -302,7 +316,9 @@ onBeforeUnmount(() => {
           class="pointer-events-none absolute left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100%-24px)] px-3.5 py-1.5 rounded-[15px] liquid-glass text-xs leading-4 text-center break-words text-label-primary animate-fade-soft top-3"
         >
           <span class="line-clamp-3">
-            <span class="text-sys-blue font-semibold">{{ store.tarouToast.title }}：</span>
+            <span class="text-sys-blue font-semibold">
+              {{ store.tarouToast.title }}{{ store.appSettings.language === 'en' ? ': ' : '：' }}
+            </span>
             <span>{{ store.tarouToast.message }}</span>
           </span>
         </div>
@@ -327,6 +343,7 @@ onBeforeUnmount(() => {
           @pointermove="onSplitterPointerMove"
           @pointerup="onSplitterPointerUp"
           @pointercancel="onSplitterPointerCancel"
+          @lostpointercapture="onSplitterLostPointerCapture"
           @dblclick="resetRightPaneWidth"
         >
           <div

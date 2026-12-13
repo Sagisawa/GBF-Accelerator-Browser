@@ -474,4 +474,56 @@ describe('useShellStore (happy-dom)', () => {
 
     store.dispose()
   })
+
+  it('skips /api/logs before accelerator activation, avoids premature SSE stream enable, and recovers from init/dispose reentrancy or failure', async () => {
+    vi.useFakeTimers()
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    try {
+      const requestedPaths: string[] = []
+      mockApi.controlRequest.mockImplementation(async (req: { path: string }) => {
+        requestedPaths.push(req.path)
+        return { ok: true, status: 200, data: {} }
+      })
+
+      const store = useShellStore()
+      // Before appSettingsLoaded becomes true, stream must stay disabled
+      expect(mockApi.setEngineLogStreamActive).toHaveBeenCalledWith(false)
+      expect(mockApi.setEngineLogStreamActive).not.toHaveBeenCalledWith(true)
+
+      await store.init()
+      expect(requestedPaths).not.toContain('/api/logs')
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+
+      //dispose + re-init while first init was suspended in-flight must only create ONE live pollTimer
+      store.dispose()
+      const deferred = createDeferred<AppSettings>()
+      mockApi.getAppSettings.mockImplementationOnce(() => deferred.promise)
+      const firstInit = store.init()
+      store.dispose()
+      mockApi.getAppSettings.mockResolvedValue({ ...DEFAULT_APP_SETTINGS, onboardingCompleted: true })
+      const secondInit = store.init()
+      deferred.resolve({ ...DEFAULT_APP_SETTINGS, onboardingCompleted: true })
+      await Promise.all([firstInit, secondInit])
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2)
+      store.dispose()
+
+      // Failed init rolls back initialized so subsequent init retries cleanly
+      mockApi.getAppMeta.mockRejectedValueOnce(new Error('transient ipc failure'))
+      await expect(store.init()).rejects.toThrow('transient ipc failure')
+      mockApi.getAppMeta.mockResolvedValue({
+        name: 'GBF Accelerator Browser',
+        shortName: 'GBF Accel Browser',
+        version: '1.1.1',
+        repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+        repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+        platform: 'win32',
+      })
+      await store.init()
+      expect(store.appMeta.version).toBe('1.1.1')
+      store.dispose()
+    } finally {
+      setIntervalSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })

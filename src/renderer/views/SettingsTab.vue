@@ -361,7 +361,14 @@ function onPadPointerLeave(): void {
   finishModifierRecording(true)
 }
 
+function cancelPadRecording(): void {
+  if (!isRecordingPad.value) return
+  isRecordingPad.value = false
+  padRecognizer.reset()
+}
+
 function onSettingsWindowBlur(): void {
+  cancelPadRecording()
   finishModifierRecording(false)
 }
 
@@ -391,6 +398,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  isRecordingPad.value = false
   padRecognizer.reset()
   modifierRecognizer.reset()
   isModifierRecording.value = false
@@ -631,6 +639,7 @@ onBeforeUnmount(() => {
           @pointermove="onPadPointerMove"
           @pointerup="onPadPointerEnd"
           @pointercancel="onPadPointerEnd"
+          @lostpointercapture="onPadPointerEnd"
           @pointerleave="onPadPointerLeave"
         />
         <span class="pointer-events-none text-[12px] text-label-tertiary text-center px-3">

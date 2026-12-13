@@ -4,6 +4,9 @@ import type {
   ExtensionNotificationOverlaySnapshot,
 } from '@shared/extensionNotification'
 import type { AppLanguage } from '@shared/types'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass()
 
 declare global {
   interface Window {
@@ -351,9 +354,13 @@ window.addEventListener('blur', () => {
   setInteractiveSafe(false)
 })
 
-window.extensionNotificationOverlay?.onSnapshot(applySnapshot)
+let receivedPushSnapshot = false
+window.extensionNotificationOverlay?.onSnapshot((snapshot) => {
+  receivedPushSnapshot = true
+  applySnapshot(snapshot)
+})
 void window.extensionNotificationOverlay?.getSnapshot().then((snapshot) => {
-  if (snapshot) {
+  if (!receivedPushSnapshot && snapshot) {
     applySnapshot(snapshot)
   }
 })

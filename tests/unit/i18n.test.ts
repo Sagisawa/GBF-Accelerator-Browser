@@ -121,4 +121,17 @@ describe('i18n dictionaries', () => {
     ).toBe('accelerator.cacheDirErrNotWritable')
     expect(resolveCacheDirErrorKey({ error: 'unrelated error' })).toBeNull()
   })
+
+  it('ignores prototype keys like toString and constructor during interpolation', () => {
+    const out = translate('en', 'menus.toolbar.alwaysOnTopEnabledToast', {})
+    expect(out).toContain('{shortcut}')
+    expect(
+      translate('en', 'settings.window.gameZoom', {
+        percent: 120,
+      }),
+    ).toContain('120')
+    expect(
+      translate('en', 'common.unknownError', {} as Record<string, string>),
+    ).not.toContain('function')
+  })
 })

@@ -79,4 +79,21 @@ describe('computeTabOverflow', () => {
     expect(result.visibleIds).toEqual(['a', 'b'])
     expect(result.hiddenIds).toEqual([])
   })
+
+  it('does not subtract an imaginary leading gap when evicting down to 0 or allow trailing non-active tabs after eviction', () => {
+    // padding=4, gap=2, overflowButtonWidth=30 -> budget=44 (availableWidth=74).
+    // 'a'(40) fits -> used=44; active 'b'(40) needs 42 -> pops 'a' (visible becomes empty -> subtract only 40, NOT 42 -> used=4),
+    // then 'b' adds 40 -> used=44 <= 44. A tiny trailing tab 'c'(1) must stay hidden (closed=true).
+    const result = computeTabOverflow({
+      tabIds: ['a', 'b', 'c'],
+      activeId: 'b',
+      availableWidth: 74,
+      overflowButtonWidth: 30,
+      padding: 4,
+      gap: 2,
+      widths: { a: 40, b: 40, c: 1 },
+    })
+    expect(result.visibleIds).toEqual(['b'])
+    expect(result.hiddenIds).toEqual(['a', 'c'])
+  })
 })

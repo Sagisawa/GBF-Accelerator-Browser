@@ -1,4 +1,8 @@
+import 'virtual:platform-fonts'
 import type { DiagnosticsApi, DiagnosticsEntry, DiagnosticsSnapshot } from '@shared/diagnostics'
+import { applyPlatformClass } from './lib/platformClass'
+
+applyPlatformClass()
 
 declare global {
   interface Window {
@@ -96,14 +100,33 @@ async function init(): Promise<void> {
     return
   }
 
-  api.onEntry((entry) => appendEntry(entry))
+  let snapshotLoaded = false
+  const bufferedEntries: DiagnosticsEntry[] = []
+  api.onEntry((entry) => {
+    if (!snapshotLoaded) {
+      bufferedEntries.push(entry)
+      return
+    }
+    appendEntry(entry)
+  })
   const snapshot = await api.getSnapshot()
+  snapshotLoaded = true
+  const seenKeys = new Set<string>()
+  const entryKey = (e: DiagnosticsEntry): string =>
+    `${e.t}|${e.category}|${e.event}|${e.message ?? ''}`
   if (snapshot) {
     renderEnvironment(snapshot)
     for (const entry of snapshot.entries) {
+      seenKeys.add(entryKey(entry))
       appendEntry(entry)
     }
   }
+  for (const entry of bufferedEntries) {
+    if (!seenKeys.has(entryKey(entry))) {
+      appendEntry(entry)
+    }
+  }
+  bufferedEntries.length = 0
 
   copyBtn?.addEventListener('click', async () => {
     const ok = await api.copyReport()

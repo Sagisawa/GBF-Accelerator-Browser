@@ -26,6 +26,7 @@ import {
   resolveHomePageUrl,
   sanitizeCompanionStartPage,
   sanitizeCompanionStartPageUrl,
+  sanitizeHomePageUrl,
 } from '../../src/shared/types'
 
 const tempDirs: string[] = []
@@ -932,5 +933,18 @@ describe('AppSettingsManager', () => {
     expect(reloaded.resetToDefaults({ keepOnboardingCompleted: true }).companionStartPage).toEqual(
       DEFAULT_COMPANION_START_PAGE,
     )
+  })
+
+  it('sanitizeHomePageUrl rejects control chars and oversized URLs and normalizes valid ones', () => {
+    expect(sanitizeHomePageUrl('https://game.granbluefantasy.jp')).toBe(
+      'https://game.granbluefantasy.jp/',
+    )
+    expect(sanitizeHomePageUrl('https://game.granbluefantasy.jp/#mypage\n')).toBe(
+      'https://game.granbluefantasy.jp/#mypage',
+    )
+    expect(sanitizeHomePageUrl('https://game.granbluefantasy.jp/#my\u0007page')).toBe('')
+    expect(
+      sanitizeHomePageUrl(`https://game.granbluefantasy.jp/#${'a'.repeat(2050)}`),
+    ).toBe('')
   })
 })

@@ -91,6 +91,7 @@ export interface TopToastOverlayState {
   title: string
   message: string
   theme: AppTheme
+  language?: AppLanguage
 }
 
 export type ImmersiveToolbarTriggerMode = 'handle' | 'hover' | 'shortcut'
@@ -254,11 +255,13 @@ export const DEFAULT_HOME_PAGE: HomePageConfig = {
 export function sanitizeHomePageUrl(raw: unknown): string {
   if (typeof raw !== 'string') return ''
   const trimmed = raw.trim()
-  if (!trimmed) return ''
+  if (!trimmed || trimmed.length > MAX_COMPANION_START_URL_LEN || hasControlChar(trimmed)) {
+    return ''
+  }
   try {
     const parsed = new URL(trimmed)
     if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && isGBFGamePageHost(parsed.hostname)) {
-      return trimmed
+      return parsed.toString()
     }
   } catch {
     // Invalid URL falls back to the default entry

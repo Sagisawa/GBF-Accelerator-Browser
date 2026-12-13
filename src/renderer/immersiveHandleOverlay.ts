@@ -1,4 +1,6 @@
+import 'virtual:platform-fonts'
 import type { ImmersiveHandleDragSource, ImmersiveHandleOverlayState } from '@shared/types'
+import { applyPlatformClass } from './lib/platformClass'
 
 declare global {
   interface Window {
@@ -22,6 +24,7 @@ const MAX_HANDLE_OPACITY = 1
 
 const dragStrip = document.getElementById('drag-strip') as HTMLDivElement | null
 const handleBtn = document.getElementById('handle-btn') as HTMLButtonElement | null
+applyPlatformClass(window.immersiveHandleOverlay?.platform)
 const isDarwin = window.immersiveHandleOverlay?.platform === 'darwin'
 let currentVisible = false
 let dragAreaHeight = DEFAULT_DRAG_AREA_HEIGHT_PX

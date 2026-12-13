@@ -32,6 +32,16 @@ function importsEmbeddedPlatformFonts(entryScript: string): boolean {
   )
 }
 
+function setsPlatformClass(entryScript: string): boolean {
+  const sourcePath = path.join(rendererDir, entryScript)
+  if (!fs.existsSync(sourcePath)) return false
+  const src = fs.readFileSync(sourcePath, 'utf8')
+  return (
+    /applyPlatformClass\s*\(/.test(src) ||
+    (src.includes('platform-mac') && src.includes('platform-win'))
+  )
+}
+
 const htmlEntries = fs
   .readdirSync(rendererDir)
   .filter((file) => file.endsWith('.html'))
@@ -57,18 +67,13 @@ describe('renderer entry Content-Security-Policy', () => {
     }
   })
 
-  it('allows data: fonts for every entry that embeds virtual:platform-fonts', () => {
-    const entriesWithEmbeddedFonts = htmlEntries.filter((htmlFile) => {
+  it('allows data: fonts and wires virtual:platform-fonts + platform classes across every entry', () => {
+    for (const htmlFile of htmlEntries) {
       const entryScript = readEntryScript(htmlFile)
-      return entryScript ? importsEmbeddedPlatformFonts(entryScript) : false
-    })
-
-    expect(entriesWithEmbeddedFonts.length).toBeGreaterThan(0)
-    expect(entriesWithEmbeddedFonts).toContain('index.html')
-    expect(entriesWithEmbeddedFonts).toContain('toolPanel.html')
-
-    for (const htmlFile of entriesWithEmbeddedFonts) {
+      expect(entryScript, htmlFile).toBeTruthy()
       expect(readCsp(htmlFile), htmlFile).toContain("font-src 'self' data:")
+      expect(importsEmbeddedPlatformFonts(entryScript!), `${htmlFile} -> ${entryScript}`).toBe(true)
+      expect(setsPlatformClass(entryScript!), `${htmlFile} -> ${entryScript}`).toBe(true)
     }
   })
 })
