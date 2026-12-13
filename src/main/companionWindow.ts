@@ -70,6 +70,7 @@ import {
   isAllowedPopupUrl,
   isExternalBrowsingUrl,
   isGBFGameApiHost,
+  shouldIgnoreGameMetricsForUrls,
   shouldResetGameMetricsForUrl,
 } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
@@ -1973,6 +1974,11 @@ export class CompanionWindowManager {
     const entry = this.windows.get(windowKey)
     if (!entry || entry.win.isDestroyed() || entry.gameView.webContents !== sender) {
       return false
+    }
+
+    const liveUrl = sender.isDestroyed() ? '' : sender.getURL() || ''
+    if (shouldIgnoreGameMetricsForUrls(entry.currentUrl, liveUrl)) {
+      return true
     }
 
     const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())

@@ -15,11 +15,14 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
   if (protocol !== 'https:' && protocol !== 'http:') {
     return
   }
+  // Deliberately match only `steam.granbluefantasy.com` under `.granbluefantasy.com`
+  // (aligned with `isGBFGameApiHost` / `isGBFGamePageHost`) so standalone non-game sites
+  // such as `minigame.granbluefantasy.com` (which reuse `#mobage-game-container` with
+  // centered responsive layouts) are never clipped as a Mobage/Steam game column.
   const isTargetDomain =
     host === 'granbluefantasy.jp' ||
     host.endsWith('.granbluefantasy.jp') ||
-    host === 'granbluefantasy.com' ||
-    host.endsWith('.granbluefantasy.com') ||
+    host === 'steam.granbluefantasy.com' ||
     host === 'mbga.jp' ||
     host.endsWith('.mbga.jp') ||
     host === 'mobage.jp' ||

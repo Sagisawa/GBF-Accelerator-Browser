@@ -154,6 +154,25 @@ export function shouldResetGameMetricsForUrl(rawUrl: string): boolean {
 }
 
 /**
+ * Fail-closed guard for incoming `game:metricsChanged` IPC reports: ignores metrics
+ * whenever either the last committed navigation URL or live `webContents.getURL()`
+ * points outside GBF game hosts (e.g. `minigame.granbluefantasy.com`, OAuth pages),
+ * preventing non-game documents from re-entering viewport clipping after navigation reset.
+ */
+export function shouldIgnoreGameMetricsForUrls(
+  committedUrl: string | null | undefined,
+  liveUrl?: string | null,
+): boolean {
+  if (committedUrl && shouldResetGameMetricsForUrl(committedUrl)) {
+    return true
+  }
+  if (liveUrl && shouldResetGameMetricsForUrl(liveUrl)) {
+    return true
+  }
+  return false
+}
+
+/**
  * Returns true when navigating to an external web page (http/https) outside
  * both GBF game hosts and trusted auth/OAuth origins.
  */

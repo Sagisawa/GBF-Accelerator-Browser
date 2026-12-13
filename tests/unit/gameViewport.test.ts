@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isExternalBrowsingUrl, shouldResetGameMetricsForUrl } from '../../src/main/gbfDomains'
+import {
+  isExternalBrowsingUrl,
+  shouldIgnoreGameMetricsForUrls,
+  shouldResetGameMetricsForUrl,
+} from '../../src/main/gbfDomains'
 import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
@@ -691,11 +695,40 @@ describe('gameViewport', () => {
       false,
     )
     expect(shouldResetGameMetricsForUrl('https://gbf.game.mbga.jp/')).toBe(false)
+    expect(
+      shouldResetGameMetricsForUrl(
+        'https://minigame.granbluefantasy.com/event/revival016/minigame.html',
+      ),
+    ).toBe(true)
+    expect(shouldResetGameMetricsForUrl('https://granbluefantasy.com/')).toBe(true)
     expect(shouldResetGameMetricsForUrl('https://steamcommunity.com/openid/login')).toBe(true)
     expect(shouldResetGameMetricsForUrl('https://accounts.dmm.com/service/login/password/')).toBe(
       true,
     )
     expect(shouldResetGameMetricsForUrl('not-a-valid-url')).toBe(true)
+
+    // Fail-closed incoming metrics guard checks both committed and live URLs
+    expect(
+      shouldIgnoreGameMetricsForUrls(
+        'https://minigame.granbluefantasy.com/event/revival016/minigame.html',
+        'https://game.granbluefantasy.jp/',
+      ),
+    ).toBe(true)
+    expect(
+      shouldIgnoreGameMetricsForUrls(
+        'https://game.granbluefantasy.jp/#mypage',
+        'https://minigame.granbluefantasy.com/event/revival016/minigame.html',
+      ),
+    ).toBe(true)
+    expect(
+      shouldIgnoreGameMetricsForUrls(
+        'https://steam.granbluefantasy.com/#mypage',
+        'https://steam.granbluefantasy.com/#mypage',
+      ),
+    ).toBe(false)
+    expect(shouldIgnoreGameMetricsForUrls('https://game.granbluefantasy.jp/#mypage', '')).toBe(
+      false,
+    )
   })
 
   it('computes effective 320px-base game viewport scale across GBF sizes and web zoom', () => {

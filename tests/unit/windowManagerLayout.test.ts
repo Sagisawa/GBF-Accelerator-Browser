@@ -5301,3 +5301,141 @@ describe('WindowManager main window title for external pages', () => {
     }
   })
 })
+
+describe('Non-game viewport metrics guard', () => {
+  const MINIGAME_URL = 'https://minigame.granbluefantasy.com/event/revival016/minigame.html'
+  const GBF_CLIPPED_METRICS = {
+    hasGameColumn: true,
+    hasMobageBar: true,
+    leftOffsetPx: 64,
+    gameWidthPx: 480,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.5,
+  }
+  const MINIGAME_CENTERED_METRICS = {
+    hasGameColumn: true,
+    hasMobageBar: true,
+    leftOffsetPx: 416,
+    gameWidthPx: 448,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.4,
+  }
+
+  it('resets clipping on navigation to minigame.granbluefantasy.com, ignores incoming metrics there, and restores clipping on return for both main and companion windows', () => {
+    const dir = makeTempDir('wm-minigame-metrics-guard-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+
+    try {
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as InstanceType<typeof MockBrowserWindow>
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+      }
+      const gameViewMock = gameView as unknown as InstanceType<typeof MockWebContentsView>
+
+      // Main window: establish an active clipped GBF viewport first (x = -64, width = 480).
+      wm.updateGameMetrics(GBF_CLIPPED_METRICS)
+      expect(win.bounds.width).toBe(480)
+      expect(gameViewMock.bounds.x).toBe(-64)
+
+      // Navigating to minigame resets clipping back to unclipped full-view (x = 0).
+      gameWc.emit('did-navigate', {}, MINIGAME_URL)
+      expect(gameViewMock.bounds.x).toBe(0)
+      const mainWidthOnMinigame = win.bounds.width
+      win.setBoundsCalls.length = 0
+
+      // Any late/unexpected game-column metrics on the minigame host must be ignored.
+      wm.updateGameMetrics(MINIGAME_CENTERED_METRICS)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(mainWidthOnMinigame)
+      expect(gameViewMock.bounds.x).toBe(0)
+
+      // Returning to a real GBF host (e.g. steam.granbluefantasy.com) restores viewport fitting.
+      gameWc.emit('did-navigate', {}, 'https://steam.granbluefantasy.com/#mypage')
+      wm.updateGameMetrics({ ...GBF_CLIPPED_METRICS, hasMobageBar: false, leftOffsetPx: 0, gameWidthPx: 520 })
+      expect(win.bounds.width).toBe(520)
+
+      // Companion window: test both game -> minigame -> game transition and direct minigame open.
+      const companionMgr = new CompanionWindowManager({
+        profile: {
+          id: DEFAULT_PROFILE_ID,
+          name: DEFAULT_PROFILE_NAME,
+          partition: DEFAULT_PROFILE_PARTITION,
+          color: DEFAULT_PROFILE_COLOR,
+          isDefault: true,
+          isRunning: true,
+          createdAt: 0,
+        },
+        partition: DEFAULT_PROFILE_PARTITION,
+        preloadDir: dir,
+        rendererDir: dir,
+        dockManager,
+      })
+      try {
+        companionMgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })
+        const companionWin = createdCompanionWindows.at(-1)!
+        const companionGameView = createdWebContentsViews.at(-1)!
+
+        expect(
+          companionMgr.handleGameMetrics(
+            companionGameView.webContents as unknown as Electron.WebContents,
+            GBF_CLIPPED_METRICS,
+          ),
+        ).toBe(true)
+        expect(companionWin.setBoundsCalls.at(-1)?.width).toBe(480)
+        expect(companionGameView.bounds.x).toBe(-64)
+
+        companionGameView.webContents.emit('did-navigate', {}, MINIGAME_URL)
+        expect(companionGameView.bounds.x).toBe(0)
+        companionWin.setBoundsCalls.length = 0
+
+        expect(
+          companionMgr.handleGameMetrics(
+            companionGameView.webContents as unknown as Electron.WebContents,
+            MINIGAME_CENTERED_METRICS,
+          ),
+        ).toBe(true)
+        expect(companionWin.setBoundsCalls).toHaveLength(0)
+        expect(companionGameView.bounds.x).toBe(0)
+
+        companionGameView.webContents.emit(
+          'did-navigate',
+          {},
+          'https://steam.granbluefantasy.com/#mypage',
+        )
+        expect(
+          companionMgr.handleGameMetrics(
+            companionGameView.webContents as unknown as Electron.WebContents,
+            { ...GBF_CLIPPED_METRICS, hasMobageBar: false, leftOffsetPx: 0, gameWidthPx: 520 },
+          ),
+        ).toBe(true)
+        expect(companionWin.setBoundsCalls.at(-1)?.width).toBe(520)
+
+        // Direct open on minigame URL also ignores metrics immediately.
+        companionMgr.open({ url: MINIGAME_URL })
+        const directMinigameWin = createdCompanionWindows.at(-1)!
+        const directMinigameView = createdWebContentsViews.at(-1)!
+        directMinigameWin.setBoundsCalls.length = 0
+        expect(
+          companionMgr.handleGameMetrics(
+            directMinigameView.webContents as unknown as Electron.WebContents,
+            MINIGAME_CENTERED_METRICS,
+          ),
+        ).toBe(true)
+        expect(directMinigameWin.setBoundsCalls).toHaveLength(0)
+        expect(directMinigameView.bounds.x).toBe(0)
+      } finally {
+        companionMgr.closeAll()
+      }
+    } finally {
+      wm.dispose()
+    }
+  })
+})

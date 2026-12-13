@@ -30,7 +30,11 @@ import {
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
 } from '../gameViewport'
-import { isAllowedPopupUrl, shouldResetGameMetricsForUrl } from '../gbfDomains'
+import {
+  isAllowedPopupUrl,
+  shouldIgnoreGameMetricsForUrls,
+  shouldResetGameMetricsForUrl,
+} from '../gbfDomains'
 import { MacViewClipper } from '../macClipHelper'
 import {
   registerTrackpadSwipeTarget,
@@ -572,6 +576,10 @@ export class GameViewController {
     gbfSubmenuVisible: boolean,
     options?: { mobileViewportMode?: boolean },
   ): void {
+    const liveUrl = this.getAliveGameWebContents()?.getURL() || ''
+    if (shouldIgnoreGameMetricsForUrls(this.currentUrl, liveUrl)) {
+      return
+    }
     const nextMetrics = sanitizeGamePageMetrics(raw)
     const mobileViewportMode = Boolean(options?.mobileViewportMode)
     const decision = this.reloadMetricsGuard.evaluateIncomingMetrics(

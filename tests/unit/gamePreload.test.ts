@@ -999,4 +999,116 @@ describe('gamePreload', () => {
       },
     ])
   })
+
+  it('ignores non-game granbluefantasy.com hosts (such as minigame.granbluefantasy.com) while still observing steam.granbluefantasy.com', async () => {
+    const runForHost = async (hostname: string) => {
+      vi.resetModules()
+      const sentMessages: Array<{ channel: string; payload: unknown }> = []
+      vi.doMock('electron', () => ({
+        ipcRenderer: {
+          send: (channel: string, payload: unknown) => {
+            sentMessages.push({ channel, payload })
+          },
+        },
+      }))
+
+      const rafQueue: FrameRequestCallback[] = []
+      const mutationRecords: MockObserverRecord[] = []
+      const containerEl = {
+        id: 'mobage-game-container',
+        tagName: 'DIV',
+        style: { zoom: '1.5' },
+        parentElement: null as unknown,
+        contains: () => false,
+        getBoundingClientRect: () => createFakeRect(400, 480),
+      }
+      const wrapperEl = {
+        id: 'wrapper',
+        tagName: 'DIV',
+        style: {},
+        parentElement: containerEl,
+        contains: () => false,
+        getBoundingClientRect: () => createFakeRect(400, 480),
+      }
+      const bodyEl = { tagName: 'BODY', parentElement: null as unknown, children: [] }
+      const docEl = { tagName: 'HTML', parentElement: null }
+      containerEl.parentElement = bodyEl
+
+      const mockDocument = {
+        hidden: false,
+        head: { tagName: 'HEAD' },
+        body: bodyEl,
+        documentElement: docEl,
+        activeElement: null,
+        getElementById: (id: string) => {
+          if (id === 'mobage-game-container') return containerEl
+          if (id === 'wrapper') return wrapperEl
+          return null
+        },
+        querySelector: () => null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }
+      const mockWindow = {
+        location: { hostname, protocol: 'https:', hash: '' },
+        scrollX: 0,
+        requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+          rafQueue.push(cb)
+          return rafQueue.length
+        }),
+        setTimeout: vi.fn(() => 1),
+        clearTimeout: vi.fn(),
+        getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }
+
+      class MockMutationObserver {
+        private record: MockObserverRecord
+        constructor(cb: MutationCallback) {
+          this.record = { target: null, options: undefined, callback: cb, disconnected: false }
+          mutationRecords.push(this.record)
+        }
+        observe(target: unknown, options?: MutationObserverInit) {
+          this.record.target = target
+          this.record.options = options
+        }
+        disconnect() {
+          this.record.disconnected = true
+        }
+      }
+
+      Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+      Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+      Object.defineProperty(globalThis, 'MutationObserver', {
+        value: MockMutationObserver,
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+
+      await import('../../src/preload/gamePreload')
+      while (rafQueue.length > 0) {
+        rafQueue.shift()!(16)
+      }
+      return {
+        metricsMessages: sentMessages.filter((m) => m.channel === 'game:metricsChanged'),
+        observerCount: mutationRecords.length,
+      }
+    }
+
+    const minigameResult = await runForHost('minigame.granbluefantasy.com')
+    expect(minigameResult.metricsMessages).toEqual([])
+    expect(minigameResult.observerCount).toBe(0)
+
+    const rootComResult = await runForHost('granbluefantasy.com')
+    expect(rootComResult.metricsMessages).toEqual([])
+    expect(rootComResult.observerCount).toBe(0)
+
+    const steamResult = await runForHost('steam.granbluefantasy.com')
+    expect(steamResult.metricsMessages).toHaveLength(1)
+    expect(steamResult.metricsMessages[0]?.payload).toMatchObject({
+      hasGameColumn: true,
+      gameWidthPx: 480,
+    })
+  })
 })
