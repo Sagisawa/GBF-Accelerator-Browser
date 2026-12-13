@@ -41,19 +41,31 @@ export interface ExecFileFn {
   (
     file: string,
     args: readonly string[],
-    options?: { windowsHide?: boolean; timeout?: number },
+    options?: {
+      windowsHide?: boolean
+      timeout?: number
+      signal?: AbortSignal
+      env?: NodeJS.ProcessEnv
+    },
   ): Promise<{ stdout: string; stderr: string }>
 }
 
 function defaultExecFile(
   file: string,
   args: readonly string[],
-  options?: { windowsHide?: boolean; timeout?: number },
+  options?: {
+    windowsHide?: boolean
+    timeout?: number
+    signal?: AbortSignal
+    env?: NodeJS.ProcessEnv
+  },
 ): Promise<{ stdout: string; stderr: string }> {
   return execFileAsync(file, [...args], {
     windowsHide: options?.windowsHide ?? true,
     timeout: options?.timeout ?? 120_000,
     encoding: 'utf8',
+    ...(options?.signal ? { signal: options.signal } : {}),
+    ...(options?.env ? { env: options.env } : {}),
   })
 }
 
@@ -128,6 +140,18 @@ function parseSha256Digest(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const match = /^sha256:([0-9a-f]{64})$/i.exec(raw.trim())
   return match ? match[1].toLowerCase() : null
+}
+
+/** Parses a `SHA256SUMS.txt` payload (sha256sum format) for one file name. */
+export function parseSha256SumsFile(raw: string, fileName: string): string | null {
+  if (typeof raw !== 'string' || !fileName) return null
+  const wanted = fileName.trim()
+  for (const line of raw.split(/\r?\n/)) {
+    const match = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim())
+    if (!match) continue
+    if (match[2].trim() === wanted) return match[1].toLowerCase()
+  }
+  return null
 }
 
 export function classifyReleaseAssets(
@@ -224,6 +248,120 @@ export function allocateUniqueFilePath(
   return path.join(dir, `${stem}-${Date.now()}${ext}`)
 }
 
+const EOCD_SIGNATURE = 0x06054b50
+const CENTRAL_DIRECTORY_SIGNATURE = 0x02014b50
+const EOCD_MIN_SIZE = 22
+const MAX_EOCD_SEARCH = 65_557
+const MAX_ZIP_ENTRIES = 20_000
+const MAX_ZIP_TOTAL_UNCOMPRESSED = 1.5 * 1024 * 1024 * 1024
+const MAX_CENTRAL_DIRECTORY_BYTES = 32 * 1024 * 1024
+
+function normalizeZipEntryName(raw: string): string {
+  return raw.replace(/\\/g, '/')
+}
+
+/** Rejects one central-directory file name: traversal, absolute paths, drive letters. */
+function isUnsafeZipEntryName(name: string): boolean {
+  if (!name || /[\0\r\n]/.test(name)) return true
+  const normalized = normalizeZipEntryName(name)
+  if (normalized.startsWith('/')) return true
+  if (/^[A-Za-z]:/.test(normalized)) return true
+  return normalized.split('/').some((segment) => segment === '..')
+}
+
+/**
+ * Pure-Node ZIP Central Directory validation run before any extraction tool sees the file.
+ *
+ * Rejects path traversal / absolute entries, Unix symlinks, more than 20k entries, more than
+ * 1.5 GiB of declared uncompressed data, and archives whose directory cannot be parsed
+ * (fail closed instead of guessing).
+ */
+export function validatePortableZipArchive(zipPath: string): void {
+  const stat = fs.statSync(zipPath)
+  if (!stat.isFile() || stat.size < EOCD_MIN_SIZE) {
+    throw new Error('Update archive is not a valid ZIP file')
+  }
+  const tailSize = Math.min(stat.size, MAX_EOCD_SEARCH)
+  const tail = Buffer.alloc(tailSize)
+  const tailFd = fs.openSync(zipPath, 'r')
+  try {
+    fs.readSync(tailFd, tail, 0, tailSize, stat.size - tailSize)
+  } finally {
+    fs.closeSync(tailFd)
+  }
+
+  let eocdOffset = -1
+  for (let i = tail.length - EOCD_MIN_SIZE; i >= 0; i -= 1) {
+    if (tail.readUInt32LE(i) === EOCD_SIGNATURE) {
+      eocdOffset = i
+      break
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error('Update archive is missing its ZIP central directory')
+  }
+
+  const entryCount = tail.readUInt16LE(eocdOffset + 10)
+  const centralDirSize = tail.readUInt32LE(eocdOffset + 12)
+  const centralDirOffset = tail.readUInt32LE(eocdOffset + 16)
+  if (entryCount === 0xffff || centralDirSize === 0xffffffff || centralDirOffset === 0xffffffff) {
+    throw new Error('ZIP64 update archives are not supported')
+  }
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new Error(`Update archive contains too many entries (${entryCount})`)
+  }
+  if (
+    centralDirSize > MAX_CENTRAL_DIRECTORY_BYTES ||
+    centralDirOffset + centralDirSize > stat.size
+  ) {
+    throw new Error('Update archive central directory is out of bounds')
+  }
+
+  const directory = Buffer.alloc(centralDirSize)
+  if (centralDirSize > 0) {
+    const dirFd = fs.openSync(zipPath, 'r')
+    try {
+      fs.readSync(dirFd, directory, 0, centralDirSize, centralDirOffset)
+    } finally {
+      fs.closeSync(dirFd)
+    }
+  }
+
+  let offset = 0
+  let totalUncompressed = 0
+  for (let index = 0; index < entryCount; index += 1) {
+    if (offset + 46 > directory.length) {
+      throw new Error('Update archive central directory is truncated')
+    }
+    if (directory.readUInt32LE(offset) !== CENTRAL_DIRECTORY_SIGNATURE) {
+      throw new Error('Update archive central directory is malformed')
+    }
+    const uncompressedSize = directory.readUInt32LE(offset + 24)
+    const fileNameLength = directory.readUInt16LE(offset + 28)
+    const extraLength = directory.readUInt16LE(offset + 30)
+    const commentLength = directory.readUInt16LE(offset + 32)
+    const externalAttributes = directory.readUInt32LE(offset + 38)
+    const nameStart = offset + 46
+    const nameEnd = nameStart + fileNameLength
+    if (nameEnd > directory.length) {
+      throw new Error('Update archive central directory is truncated')
+    }
+    const name = directory.subarray(nameStart, nameEnd).toString('utf8')
+    if (isUnsafeZipEntryName(name)) {
+      throw new Error('Update archive contains an unsafe entry path')
+    }
+    const unixMode = (externalAttributes >>> 16) & 0o170000
+    if (unixMode === 0o120000) {
+      throw new Error('Update archive contains a symbolic link entry')
+    }
+    totalUncompressed += uncompressedSize
+    if (totalUncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED) {
+      throw new Error('Update archive expands beyond the allowed size')
+    }
+    offset = nameEnd + extraLength + commentLength
+  }
+}
+
 export interface DownloadAssetOptions {
   url: string
   destPath: string
@@ -233,6 +371,62 @@ export interface DownloadAssetOptions {
   signal?: AbortSignal
   onProgress?: (progress: UpdateProgressInfo) => void
   validateFinalUrl?: (finalUrl: string) => boolean
+}
+
+const MAX_DOWNLOAD_REDIRECTS = 5
+
+/**
+ * Fetches a GitHub/release asset URL with manual redirects so every hop can be validated
+ * against the trusted download hosts before it is followed. Intermediate hop bodies are cancelled.
+ */
+export async function fetchTrustedWithManualRedirects(options: {
+  url: string
+  fetchFn: typeof fetch
+  accept: string
+  signal?: AbortSignal
+  validateFinalUrl?: (finalUrl: string) => boolean
+}): Promise<Response> {
+  if (options.validateFinalUrl && !options.validateFinalUrl(options.url)) {
+    throw new Error('Untrusted release asset download URL')
+  }
+  let currentUrl = options.url
+  for (let hop = 0; hop <= MAX_DOWNLOAD_REDIRECTS; hop += 1) {
+    const resp = await options.fetchFn(currentUrl, {
+      headers: {
+        Accept: options.accept,
+        'User-Agent': 'gbf-accelerator-browser-updater',
+      },
+      redirect: 'manual',
+      signal: options.signal,
+    })
+    if (resp.status < 300 || resp.status >= 400) {
+      return resp
+    }
+    const location = resp.headers.get('location')
+    void resp.body?.cancel().catch(() => {})
+    if (!location) {
+      throw new Error('Download redirect is missing its Location header')
+    }
+    if (hop === MAX_DOWNLOAD_REDIRECTS) {
+      throw new Error('Too many download redirects')
+    }
+    const nextUrl = new URL(location, currentUrl).toString()
+    if (options.validateFinalUrl && !options.validateFinalUrl(nextUrl)) {
+      throw new Error('Download redirected to an untrusted host')
+    }
+    currentUrl = nextUrl
+  }
+  throw new Error('Too many download redirects')
+}
+
+async function fetchDownloadResponse(options: DownloadAssetOptions): Promise<Response> {
+  return fetchTrustedWithManualRedirects({
+    url: options.url,
+    fetchFn: options.fetchFn,
+    accept: 'application/octet-stream',
+    signal: options.signal,
+    validateFinalUrl: options.validateFinalUrl,
+  })
 }
 
 export async function downloadAssetToFile(
@@ -246,13 +440,7 @@ export async function downloadAssetToFile(
     throw new DOMException('Download aborted', 'AbortError')
   }
 
-  const resp = await options.fetchFn(options.url, {
-    headers: {
-      Accept: 'application/octet-stream',
-      'User-Agent': 'gbf-accelerator-browser-updater',
-    },
-    signal: options.signal,
-  })
+  const resp = await fetchDownloadResponse(options)
 
   if (!resp.ok) {
     // The body is never read on this path; release the connection instead of leaking it.
@@ -442,25 +630,49 @@ export async function stageWindowsPortableZip(options: {
   stagingDir: string
   expectedExeName: string
   execFileFn?: ExecFileFn
+  signal?: AbortSignal
 }): Promise<{ unpackedRootDir: string; exeName: string }> {
   const execFn = options.execFileFn ?? defaultExecFile
   const rawFs = getRawFs()
+  // Never hand an unparsed archive to an extraction tool: reject traversal, symlinks,
+  // oversized expansions and malformed directories first.
+  validatePortableZipArchive(options.zipPath)
   const unpackedDir = path.join(options.stagingDir, 'unpacked')
   await rawFs.promises.rm(unpackedDir, { recursive: true, force: true })
   await rawFs.promises.mkdir(unpackedDir, { recursive: true })
+
+  if (options.signal?.aborted) {
+    throw new DOMException('Update staging aborted', 'AbortError')
+  }
 
   try {
     await execFn('tar.exe', ['-xf', options.zipPath, '-C', unpackedDir], {
       windowsHide: true,
       timeout: 180_000,
+      ...(options.signal ? { signal: options.signal } : {}),
     })
   } catch {
-    const psQuote = (p: string) => `'${p.replace(/'/g, "''")}'`
-    const psCmd = `Expand-Archive -LiteralPath ${psQuote(options.zipPath)} -DestinationPath ${psQuote(unpackedDir)} -Force`
+    if (options.signal?.aborted) {
+      throw new DOMException('Update staging aborted', 'AbortError')
+    }
+    // A partially extracted tar.exe run must not survive into the PowerShell fallback.
+    await rawFs.promises.rm(unpackedDir, { recursive: true, force: true })
+    await rawFs.promises.mkdir(unpackedDir, { recursive: true })
+    const safeZipPath = assertSafeScriptPath(options.zipPath, 'zipPath')
+    const safeDestination = assertSafeScriptPath(unpackedDir, 'stagingDir')
+    // Paths travel through the environment so no value is ever interpolated into
+    // PowerShell source (PowerShell 5.1 also treats Unicode quotes as delimiters).
+    const psCmd =
+      "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:GBF_ZIP_PATH -DestinationPath $env:GBF_DEST_DIR -Force"
     await execFn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psCmd],
-      { windowsHide: true, timeout: 180_000 },
+      {
+        windowsHide: true,
+        timeout: 180_000,
+        env: { ...process.env, GBF_ZIP_PATH: safeZipPath, GBF_DEST_DIR: safeDestination },
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
     )
   }
 
@@ -507,7 +719,8 @@ function assertSafeScriptPath(p: string, label: string): string {
 }
 
 function escapePowerShellSingleQuoted(value: string): string {
-  return value.replace(/'/g, "''")
+  // PowerShell 5.1 treats the Unicode single-quote variants as string delimiters too.
+  return value.replace(/['\u2018\u2019\u201a\u201b]/g, (m) => m + m)
 }
 
 export function buildWindowsPortableSwapScript(options: {
@@ -520,9 +733,12 @@ export function buildWindowsPortableSwapScript(options: {
   if (!Number.isInteger(options.pid) || options.pid <= 0) {
     throw new Error('Invalid process PID')
   }
-  const targetDir = escapePowerShellSingleQuoted(
-    assertSafeScriptPath(options.targetDir, 'targetDir'),
-  )
+  const rawTargetDir = assertSafeScriptPath(options.targetDir, 'targetDir')
+  if (/^[A-Za-z]:[\\/]?$/.test(rawTargetDir)) {
+    throw new Error('targetDir must not be a drive root')
+  }
+  // Trailing separators would make robocopy treat the destination as a child of itself.
+  const targetDir = escapePowerShellSingleQuoted(rawTargetDir.replace(/[\\/]+$/, ''))
   const unpackedDir = escapePowerShellSingleQuoted(
     assertSafeScriptPath(options.unpackedDir, 'unpackedDir'),
   )
@@ -543,6 +759,8 @@ export function buildWindowsPortableSwapScript(options: {
     `$StagingDir = '${stagingDir}'`,
     `$ExeName = '${exeName}'`,
     "$TargetDirPrefix = $TargetDir.TrimEnd('\\') + '\\'",
+    "$BackupDir = Join-Path $TargetDir '_update_backup'",
+    '$SwapStarted = $false',
     'try {',
     '  $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue',
     '  if ($proc) {',
@@ -557,6 +775,19 @@ export function buildWindowsPortableSwapScript(options: {
     '    Start-Sleep -Milliseconds 250',
     '  }',
     '  Start-Sleep -Milliseconds 400',
+    "  if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force }",
+    '  New-Item -ItemType Directory -Path $BackupDir | Out-Null',
+    "  foreach ($sub in @('resources', 'locales')) {",
+    '    $src = Join-Path $TargetDir $sub',
+    '    if (Test-Path -LiteralPath $src) {',
+    '      & robocopy.exe $src (Join-Path $BackupDir $sub) /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+    '      if ($LASTEXITCODE -ge 8) { throw "backup $sub failed: $LASTEXITCODE" }',
+    '    }',
+    '  }',
+    '  Get-ChildItem -LiteralPath $TargetDir -File | Where-Object { $_.Name -notlike \'_update_*\' } | ForEach-Object {',
+    '    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $BackupDir $_.Name) -Force',
+    '  }',
+    '  $SwapStarted = $true',
     "  $resSrc = Join-Path $UnpackedDir 'resources'",
     "  $resDst = Join-Path $TargetDir 'resources'",
     '  if (Test-Path -LiteralPath $resSrc) {',
@@ -569,14 +800,30 @@ export function buildWindowsPortableSwapScript(options: {
     '    & robocopy.exe $locSrc $locDst /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
     '    if ($LASTEXITCODE -ge 8) { throw "robocopy locales failed: $LASTEXITCODE" }',
     '  }',
-    '  & robocopy.exe $UnpackedDir $TargetDir /E /R:8 /W:1 /XD data resources locales /NFL /NDL /NJH /NJS /NP | Out-Null',
+    '  & robocopy.exe $UnpackedDir $TargetDir /E /R:8 /W:1 /XD data resources locales _update_backup /NFL /NDL /NJH /NJS /NP | Out-Null',
     '  if ($LASTEXITCODE -ge 8) { throw "robocopy root failed: $LASTEXITCODE" }',
     '  if (Test-Path -LiteralPath $StagingDir) {',
     '    Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue',
     '  }',
+    '  if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue }',
     '  $exePath = Join-Path $TargetDir $ExeName',
     '  Start-Process -FilePath $exePath -WorkingDirectory $TargetDir',
     '} catch {',
+    '  try {',
+    '    if ($SwapStarted -and (Test-Path -LiteralPath $BackupDir)) {',
+    "      foreach ($sub in @('resources', 'locales')) {",
+    '        $backupSub = Join-Path $BackupDir $sub',
+    '        if (Test-Path -LiteralPath $backupSub) {',
+    '          & robocopy.exe $backupSub (Join-Path $TargetDir $sub) /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+    '        }',
+    '      }',
+    '      Get-ChildItem -LiteralPath $BackupDir -File | ForEach-Object {',
+    '        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force',
+    '      }',
+    '    } elseif (Test-Path -LiteralPath $BackupDir) {',
+    '      Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue',
+    '    }',
+    '  } catch {}',
     '  try {',
     "    $logPath = Join-Path $env:TEMP 'gbf-portable-update-error.log'",
     '    $_ | Out-String | Set-Content -LiteralPath $logPath -Encoding UTF8',
@@ -618,10 +865,19 @@ export function launchWindowsPortableSwapper(options: {
       timeout: 15_000,
     },
   )
+  const cleanupScript = (): void => {
+    try {
+      fs.rmSync(scriptPath, { force: true })
+    } catch {
+      // The swapper itself removes the script on its success path.
+    }
+  }
   if (launchRes.error) {
+    cleanupScript()
     throw launchRes.error
   }
   if (typeof launchRes.status === 'number' && launchRes.status !== 0) {
+    cleanupScript()
     throw new Error(`Failed to launch portable updater (exit ${launchRes.status})`)
   }
   return scriptPath

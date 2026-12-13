@@ -8,6 +8,7 @@ import type {
   ExtensionContextMenuItem,
 } from '../extensionCompatProfile'
 import { DEFAULT_MAX_WS_BUFFER_BYTES, DEFAULT_MAX_WS_FRAME_BYTES } from '../wsCodec'
+import type { SafeRedirectLookup } from '../userscripts/remoteFetch'
 import type { WindowDockManager } from '../windowDockManager'
 
 export interface ExtensionRegistration {
@@ -81,6 +82,8 @@ export interface BridgeHostAdapter {
    * debugger; detaching underneath them would silently drop their overrides.
    */
   canDetachDebugger?(): boolean
+  /** Injectable DNS resolver for remote icon fetches (tests pass a stub). */
+  lookupHostname?: SafeRedirectLookup
 }
 
 export interface PopupWindowEntry {

@@ -1,0 +1,187 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  buildWindowsPortableSwapScript,
+  downloadAssetToFile,
+  isTrustedGithubDownloadUrl,
+  stageWindowsPortableZip,
+  validatePortableZipArchive,
+} from '../../src/main/portableUpdater'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'portable-wave2-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function writeEmptyZip(zipPath: string): void {
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  fs.writeFileSync(zipPath, eocd)
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('PowerShell smart-quote injection defense', () => {
+  it('doubles every Unicode single-quote variant in the swap script', () => {
+    const hostile = "D:\\Games\\\u2018quo\u2019\\\u201alow\u201b"
+    const ps = buildWindowsPortableSwapScript({
+      pid: 42,
+      targetDir: hostile,
+      unpackedDir: 'D:\\Games\\stage\\unpacked',
+      stagingDir: 'D:\\Games\\stage',
+      exeName: 'GBF Accelerator Browser.exe',
+    })
+    expect(ps).toContain('\u2018\u2018quo\u2019\u2019')
+    expect(ps).toContain('\u201a\u201alow\u201b\u201b')
+  })
+
+  it('rejects a drive-root target directory', () => {
+    expect(() =>
+      buildWindowsPortableSwapScript({
+        pid: 42,
+        targetDir: 'D:\\',
+        unpackedDir: 'D:\\stage\\unpacked',
+        stagingDir: 'D:\\stage',
+        exeName: 'GBF.exe',
+      }),
+    ).toThrow(/drive root/)
+  })
+
+  it('backs up resources, locales and root files and restores them in the catch block', () => {
+    const ps = buildWindowsPortableSwapScript({
+      pid: 42,
+      targetDir: 'D:\\Game',
+      unpackedDir: 'D:\\Game\\data\\_update_staging\\unpacked',
+      stagingDir: 'D:\\Game\\data\\_update_staging',
+      exeName: 'GBF.exe',
+    })
+    expect(ps).toContain("$BackupDir = Join-Path $TargetDir '_update_backup'")
+    expect(ps).toContain('$SwapStarted = $false')
+    expect(ps).toContain('$SwapStarted = $true')
+    expect(ps).toContain("foreach ($sub in @('resources', 'locales'))")
+    expect(ps).toContain("$_.Name -notlike '_update_*'")
+    expect(ps).toContain('backup $sub failed')
+    // Failure path must restore from the backup only after the backup phase finished.
+    const catchIdx = ps.indexOf('} catch {')
+    expect(catchIdx).toBeGreaterThan(0)
+    const catchBlock = ps.slice(catchIdx)
+    expect(catchBlock).toContain('if ($SwapStarted -and (Test-Path -LiteralPath $BackupDir))')
+    expect(catchBlock).toContain('robocopy.exe $backupSub')
+    expect(catchBlock).toContain('Copy-Item -LiteralPath $_.FullName')
+    expect(ps).toContain('/XD data resources locales _update_backup')
+  })
+})
+
+describe('portable staging PowerShell fallback', () => {
+  it('passes archive paths through environment variables instead of interpolating source', async () => {
+    const stagingDir = makeTempDir()
+    const zipPath = path.join(stagingDir, "app'\u2018zip.zip")
+    writeEmptyZip(zipPath)
+    const calls: Array<{ file: string; args: readonly string[]; options?: Record<string, unknown> }> = []
+
+    await stageWindowsPortableZip({
+      zipPath,
+      stagingDir,
+      expectedExeName: 'GBF.exe',
+      execFileFn: async (file, args, options) => {
+        calls.push({ file, args, options: options as Record<string, unknown> })
+        if (file === 'tar.exe') throw new Error('tar unavailable')
+        const outDir = String((options as { env?: Record<string, string> }).env?.GBF_DEST_DIR)
+        fs.mkdirSync(path.join(outDir, 'resources'), { recursive: true })
+        fs.writeFileSync(path.join(outDir, 'GBF.exe'), 'exe')
+        fs.writeFileSync(path.join(outDir, 'resources', 'app.asar'), 'asar')
+        return { stdout: '', stderr: '' }
+      },
+    })
+
+    expect(calls).toHaveLength(2)
+    const psCall = calls[1]
+    expect(psCall.file).toBe('powershell.exe')
+    expect(psCall.args.join(' ')).toContain('$env:GBF_ZIP_PATH')
+    expect(psCall.args.join(' ')).not.toContain(zipPath)
+    const env = (psCall.options as { env?: Record<string, string> }).env
+    expect(env?.GBF_ZIP_PATH).toBe(zipPath)
+    expect(env?.GBF_DEST_DIR).toBe(path.join(stagingDir, 'unpacked'))
+  })
+})
+
+describe('download redirect validation', () => {
+  it('follows only trusted GitHub redirect hops and cancels each hop body', async () => {
+    const dir = makeTempDir()
+    const dest = path.join(dir, 'update.zip')
+    const payload = Buffer.from('archive-bytes')
+    const hops: string[] = []
+    const fetchFn = (async (url: string | URL | Request) => {
+      const target = String(url)
+      hops.push(target)
+      if (hops.length === 1) {
+        return new Response('redirect-body', {
+          status: 302,
+          headers: {
+            location:
+              'https://objects.githubusercontent.com/releases/asset.zip',
+          },
+        })
+      }
+      if (hops.length === 2) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example/asset.zip' },
+        })
+      }
+      return new Response(payload, { status: 200 })
+    }) as typeof fetch
+
+    await expect(
+      downloadAssetToFile({
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1/app.zip',
+        destPath: dest,
+        fetchFn,
+        expectedSha256: crypto.createHash('sha256').update(payload).digest('hex'),
+        validateFinalUrl: (finalUrl) => isTrustedGithubDownloadUrl(finalUrl),
+      }),
+    ).rejects.toThrow(/untrusted host/)
+    expect(hops).toHaveLength(2)
+    expect(fs.existsSync(dest)).toBe(false)
+  })
+
+  it('rejects a redirect chain longer than five hops', async () => {
+    const dir = makeTempDir()
+    const dest = path.join(dir, 'update.zip')
+    const fetchFn = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          location: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1/again.zip',
+        },
+      })) as typeof fetch
+
+    await expect(
+      downloadAssetToFile({
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1/app.zip',
+        destPath: dest,
+        fetchFn,
+        validateFinalUrl: (finalUrl) => isTrustedGithubDownloadUrl(finalUrl),
+      }),
+    ).rejects.toThrow(/Too many download redirects/)
+  })
+})
+
+describe('ZIP validation entry points', () => {
+  it('exposes validation before extraction', () => {
+    const dir = makeTempDir()
+    const zipPath = path.join(dir, 'app.zip')
+    writeEmptyZip(zipPath)
+    expect(() => validatePortableZipArchive(zipPath)).not.toThrow()
+  })
+})

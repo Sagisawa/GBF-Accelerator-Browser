@@ -74,6 +74,8 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { EngineInfo } from '@shared/types'
 
 const activeBridges: ExtensionHostBridge[] = []
+/** Deterministic DNS stub for remote-icon fetches (never touch live DNS in unit tests). */
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }]
 const activeServers: http.Server[] = []
 const tempDirs: string[] = []
 
@@ -931,6 +933,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
       onNotification,
       showDesktopNotification,
       getNotificationPreferences: () => prefs,
+      lookupHostname: publicLookup,
     })
 
     const { port, token } = await bridge.start()
@@ -1052,6 +1055,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
       onNotification,
       showDesktopNotification,
       getNotificationPreferences: () => prefs,
+      lookupHostname: publicLookup,
     })
 
     const { port, token } = await bridge.start()
@@ -1398,6 +1402,7 @@ describe('notification icon fetching hardening', () => {
         inGameToastEnabled: false,
         desktopNotificationEnabled: true,
       }),
+      lookupHostname: publicLookup,
     })
     bridge.registerExtension({
       extensionId: 'ext-remote',

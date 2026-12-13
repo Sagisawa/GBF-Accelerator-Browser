@@ -114,6 +114,8 @@ const hibernatedProfiles = new Set<string>()
 let primaryProfileId: string | null = null
 let switchingProfile = false
 let isQuitting = false
+/** Set once shutdown() finishes; `before-quit` stops suppressing the quit from then on. */
+let shutdownCompleted = false
 let shutdownPromise: Promise<void> | null = null
 let bootstrapCompleted = false
 let isRestarting = false
@@ -975,7 +977,8 @@ async function bootstrap(): Promise<void> {
 
   profileManager = new ProfileManager({
     userDataDir,
-    isRunningChecker: (id) => runtimes.has(id),
+    // A profile being torn down still owns its directory/partition until dispose() settles.
+    isRunningChecker: (id) => runtimes.has(id) || disposingRuntimes.has(id),
     onCorruptStorage: reportCorruptStorage,
     onProfilesChanged: (profiles) => {
       broadcastToAllShells(IPC_CHANNELS.PROFILE_LIST_CHANGED, profiles)
@@ -1277,6 +1280,7 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
   isQuitting = true
 
   shutdownPromise = (async () => {
+    try {
     appSettingsManager?.dispose()
     appSettingsManager = null
 
@@ -1317,6 +1321,9 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
       engineManager = null
     }
     managedProxyManager = null
+    } finally {
+      shutdownCompleted = true
+    }
   })()
 
   return shutdownPromise
@@ -1359,18 +1366,23 @@ if (gotLock) {
   })
 
   app.on('before-quit', (event) => {
-    if (!isQuitting) {
+    // An update installer owns the quit sequence; never intercept it there.
+    if (isInstallingUpdate) return
+    // Suppress the quit until asynchronous teardown has actually finished. A second quit request
+    // (window close, second-instance, menu) must not abort the in-flight cleanup.
+    if (!shutdownCompleted) {
       event.preventDefault()
-      // If any teardown await hangs (extension bridge, engine sidecar), make
-      // sure the process still exits instead of leaving an orphaned instance
-      // holding the single-instance lock.
-      const forceQuitTimer = setTimeout(() => app.exit(0), 8000)
-      forceQuitTimer.unref?.()
-      void shutdown().finally(() => {
-        clearTimeout(forceQuitTimer)
-        app.exit(0)
-      })
     }
+    if (shutdownPromise) return
+    // If any teardown await hangs (extension bridge, engine sidecar), make
+    // sure the process still exits instead of leaving an orphaned instance
+    // holding the single-instance lock.
+    const forceQuitTimer = setTimeout(() => app.exit(0), 8000)
+    forceQuitTimer.unref?.()
+    void shutdown().finally(() => {
+      clearTimeout(forceQuitTimer)
+      app.exit(0)
+    })
   })
 
   app.on('window-all-closed', () => {

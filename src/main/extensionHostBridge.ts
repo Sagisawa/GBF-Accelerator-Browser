@@ -1615,7 +1615,10 @@ export class ExtensionHostBridge {
             (url, init) => sessionFetch(url, init),
             trimmed,
             { signal: AbortSignal.timeout(2500) },
-            { allowHttp: false },
+            {
+              allowHttp: false,
+              ...(this.adapter.lookupHostname ? { lookup: this.adapter.lookupHostname } : {}),
+            },
           )
           if (resp.ok) {
             const contentTypeHeader =

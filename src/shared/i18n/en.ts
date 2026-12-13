@@ -532,6 +532,8 @@ export const en: TranslationSchema = {
       errOperationFailed: 'Operation failed: {error}',
       errInvalidJson: 'Selected file is not valid JSON',
       errInvalidBundle: 'Invalid configuration bundle structure',
+      errDefaultProfileUnavailable: 'The default account could not be opened; reset aborted',
+      errFileTooLarge: 'Import file is too large (10 MB limit)',
       errWrongBrowserFormat: 'File is not a supported configuration backup bundle',
       errAccountsDisabledForImport: 'This file only contains account profiles; enable "Include account list & per-account preferences" first',
     },

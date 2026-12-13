@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -454,6 +455,7 @@ describe('UpdaterManager lifecycle & user choices', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-portable-e2e-'))
     try {
       const zipPayload = Buffer.from('portable-zip-bytes')
+      const zipDigest = crypto.createHash('sha256').update(zipPayload).digest('hex')
       const callOrder: string[] = []
       const swapCalls: Array<{ pid: number; targetDir: string; exeName: string }> = []
 
@@ -502,6 +504,7 @@ describe('UpdaterManager lifecycle & user choices', () => {
                     browser_download_url:
                       'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-win.zip',
                     size: zipPayload.byteLength,
+                    digest: `sha256:${zipDigest}`,
                   },
                 ],
               }),
@@ -1116,5 +1119,283 @@ describe('UpdaterManager lifecycle & user choices', () => {
     expect(finalState.phase).toBe('checking')
     expect(finalState.availableVersion).toBeNull()
     expect(finalState.error).toBeNull()
+  })
+})
+
+describe('UpdaterManager Wave 2 hardening', () => {
+  class FakeAutoUpdater {
+    autoDownload = false
+    autoInstallOnAppQuit = false
+    autoRunAppAfterInstall = false
+    forceDevUpdateConfig = false
+    private handlers = new Map<string, Array<(...args: unknown[]) => void>>()
+    private resolveDownload: (() => void) | null = null
+    cancelled = false
+
+    setFeedURL(): void {}
+    async checkForUpdates(): Promise<unknown> {
+      this.emit('checking-for-update')
+      this.emit('update-available', { version: '1.2.0', releaseNotes: 'notes' })
+      return null
+    }
+    createCancellationToken(): unknown {
+      return {
+        cancel: () => {
+          this.cancelled = true
+          this.resolveDownload?.()
+        },
+      }
+    }
+    async downloadUpdate(): Promise<unknown> {
+      return new Promise<void>((resolve) => {
+        this.resolveDownload = resolve
+      })
+    }
+    quitAndInstall(): void {}
+    on(event: string, listener: (...args: unknown[]) => void): unknown {
+      const list = this.handlers.get(event) ?? []
+      list.push(listener)
+      this.handlers.set(event, list)
+      return this
+    }
+    removeListener(event: string, listener: (...args: unknown[]) => void): unknown {
+      this.handlers.set(event, (this.handlers.get(event) ?? []).filter((h) => h !== listener))
+      return this
+    }
+    emit(event: string, ...args: unknown[]): void {
+      for (const handler of this.handlers.get(event) ?? []) handler(...args)
+    }
+    finishDownload(): void {
+      this.resolveDownload?.()
+    }
+  }
+
+  function makePortableManager(options: {
+    userDataPath: string
+    execPath: string
+    fetchFn: typeof fetch
+    stageFn: typeof import('../../src/main/portableUpdater').stageWindowsPortableZip
+    onShutdown?: () => void
+  }) {
+    return new UpdaterManager({
+      currentVersion: '1.0.0',
+      isPackaged: true,
+      platform: 'win32',
+      execPath: options.execPath,
+      userDataPath: options.userDataPath,
+      fsExistsSync: (p) => fs.existsSync(p),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'handled',
+      onBeforeInstallShutdown: async () => {
+        options.onShutdown?.()
+      },
+      onAfterDetachedLaunch: () => {},
+      stagePortableZipFn: options.stageFn,
+      launchPortableSwapperFn: () => 'mock.cmd',
+      fetchFn: options.fetchFn,
+    })
+  }
+
+  function githubReleaseFetch(payload: Buffer, digest?: string): typeof fetch {
+    return (async (url: string | URL | Request) => {
+      const target = String(url)
+      if (target.includes('api.github.com')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v1.2.0',
+            assets: [
+              {
+                name: 'GBF-Accelerator-Browser-1.2.0-win.zip',
+                browser_download_url:
+                  'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.2.0/GBF-Accelerator-Browser-1.2.0-win.zip',
+                size: payload.byteLength,
+                ...(digest ? { digest: `sha256:${digest}` } : {}),
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (target.includes('SHA256SUMS.txt')) {
+        return new Response('missing', { status: 404 })
+      }
+      return new Response(new Uint8Array(payload), { status: 200 })
+    }) as typeof fetch
+  }
+
+  it('fails closed when a portable update has no SHA-256 digest or checksum asset', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-wave2-digest-'))
+    try {
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn: githubReleaseFetch(Buffer.from('zip-bytes')),
+        stageFn: async () => {
+          throw new Error('must not stage without a digest')
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+      const result = await mgr.downloadUpdate()
+      expect(result.phase).toBe('error')
+      expect(result.error).toMatch(/integrity/i)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts a digest provided by the sibling SHA256SUMS.txt asset', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-wave2-sums-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      const digest = crypto.createHash('sha256').update(payload).digest('hex')
+      const base = githubReleaseFetch(payload)
+      const fetchFn = (async (url: string | URL | Request) => {
+        const target = String(url)
+        if (target.includes('SHA256SUMS.txt')) {
+          return new Response(
+            `${digest}  GBF-Accelerator-Browser-1.2.0-win.zip\n`,
+            { status: 200 },
+          )
+        }
+        return base(url)
+      }) as typeof fetch
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn,
+        stageFn: async ({ stagingDir, expectedExeName }) => ({
+          unpackedRootDir: path.join(stagingDir, 'unpacked'),
+          exeName: expectedExeName,
+        }),
+      })
+      await mgr.checkForUpdates({ manual: true })
+      const result = await mgr.downloadUpdate()
+      expect(result.phase).toBe('downloaded')
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects untrusted redirects when fetching SHA256SUMS.txt', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-wave2-sums-redirect-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      const base = githubReleaseFetch(payload)
+      const fetchFn = (async (url: string | URL | Request) => {
+        const target = String(url)
+        if (target.includes('SHA256SUMS.txt')) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://evil.example/SHA256SUMS.txt' },
+          })
+        }
+        return base(url)
+      }) as typeof fetch
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn,
+        stageFn: async () => {
+          throw new Error('must not stage on untrusted SHA256SUMS redirect')
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+      const result = await mgr.downloadUpdate()
+      expect(result.phase).toBe('error')
+      expect(result.error).toMatch(/integrity/i)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('cancels an electron-updater download and ignores late progress events', async () => {
+    const updater = new FakeAutoUpdater()
+    const mgr = new UpdaterManager({
+      currentVersion: '1.0.0',
+      isPackaged: true,
+      customFeedUrl: 'http://127.0.0.1:9/feed',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'handled',
+      updaterAdapter: updater,
+    })
+    await mgr.checkForUpdates({ manual: true })
+    const pending = mgr.downloadUpdate()
+    expect(mgr.getState().phase).toBe('downloading')
+    mgr.cancelDownload()
+    expect(mgr.getState().phase).toBe('available')
+    updater.emit('download-progress', { percent: 50, transferred: 5, total: 10 })
+    updater.emit('update-downloaded', { version: '1.2.0' })
+    expect(mgr.getState().phase).toBe('available')
+    updater.finishDownload()
+    await pending
+    expect(mgr.getState().phase).toBe('available')
+    expect(updater.cancelled).toBe(true)
+    mgr.dispose()
+  })
+
+  it('removes the portable staging directory when extraction fails', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-wave2-stage-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      const digest = crypto.createHash('sha256').update(payload).digest('hex')
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        fetchFn: githubReleaseFetch(payload, digest),
+        stageFn: async () => {
+          throw new Error('zip extraction failed')
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+      const result = await mgr.downloadUpdate()
+      expect(result.phase).toBe('error')
+      expect(fs.existsSync(path.join(tempDir, '_update_staging'))).toBe(false)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates swapper inputs before tearing the app down', async () => {
+    if (process.platform !== 'win32') return
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-wave2-swap-'))
+    try {
+      const payload = Buffer.from('zip-bytes')
+      const digest = crypto.createHash('sha256').update(payload).digest('hex')
+      let shutdownCalled = false
+      const mgr = makePortableManager({
+        userDataPath: tempDir,
+        // A drive root target makes the swapper input invalid.
+        execPath: 'D:\\',
+        fetchFn: githubReleaseFetch(payload, digest),
+        stageFn: async ({ stagingDir, expectedExeName }) => ({
+          unpackedRootDir: path.join(stagingDir, 'unpacked'),
+          exeName: expectedExeName,
+        }),
+        onShutdown: () => {
+          shutdownCalled = true
+        },
+      })
+      await mgr.checkForUpdates({ manual: true })
+      expect((await mgr.downloadUpdate()).phase).toBe('downloaded')
+      const res = await mgr.installUpdate()
+      expect(res.ok).toBe(false)
+      expect(res.error).toMatch(/drive root/)
+      expect(shutdownCalled).toBe(false)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

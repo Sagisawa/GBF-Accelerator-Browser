@@ -530,6 +530,8 @@ export const zh = {
       errOperationFailed: '操作失败：{error}',
       errInvalidJson: '配置文件不是有效的 JSON 格式',
       errInvalidBundle: '配置文件结构无效',
+      errDefaultProfileUnavailable: '默认账号不可用，已中止清空操作',
+      errFileTooLarge: '导入文件过大（上限 10 MB）',
       errWrongBrowserFormat: '文件不是受支持的配置文件备份包',
       errAccountsDisabledForImport: '该文件仅包含账号配置，请先勾选「包含多账号配置与独立偏好」后再导入',
     },

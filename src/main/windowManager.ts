@@ -815,7 +815,7 @@ export class WindowManager {
     }
   }
 
-  private savePersistedLayout(): void {
+  private savePersistedLayout(force = false): void {
     try {
       const persistedBounds = this.boundsCtrl.getPersistedWindowBounds()
       const payload: PersistedLayout = {
@@ -832,7 +832,7 @@ export class WindowManager {
         immersiveMode: this.immersiveMode,
         ...(persistedBounds ? { windowBounds: persistedBounds } : {}),
       }
-      writeJsonAtomicSync(this.layoutPath, payload)
+      writeJsonAtomicSync(this.layoutPath, payload, 2, force ? { force: true } : undefined)
     } catch (err) {
       this.diagnosticsSink?.({
         category: 'error',
@@ -3153,7 +3153,7 @@ export class WindowManager {
     gameZoomFactor?: number
     alwaysOnTop?: boolean
     immersiveMode?: boolean
-  }): Promise<LayoutState> {
+  }, options?: { force?: boolean }): Promise<LayoutState> {
     this.boundsCtrl.clearInlineExpandSnapshot()
     if (typeof prefs.rightWidth === 'number' && Number.isFinite(prefs.rightWidth)) {
       this.rightWidth = Math.round(Math.min(MAX_RIGHT_WIDTH, Math.max(MIN_RIGHT_WIDTH, prefs.rightWidth)))
@@ -3222,7 +3222,7 @@ export class WindowManager {
         this.toolPanelDelegate?.show({ focus: false })
       }
     }
-    this.savePersistedLayout()
+    this.savePersistedLayout(options?.force === true)
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
       allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
     })
@@ -3249,7 +3249,7 @@ export class WindowManager {
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,
       immersiveMode: false,
-    })
+    }, { force: true })
   }
 
   commitGameNavigation(url?: string): void {

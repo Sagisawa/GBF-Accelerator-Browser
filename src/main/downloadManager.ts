@@ -308,6 +308,7 @@ export class DownloadManager {
         state: doneState,
         updatedAt: doneNow,
       }
+      this.pruneHistory()
       this.emitChanged()
       if (doneState === 'completed' || doneState === 'interrupted') {
         this.onLifecycleEvent?.({ type: doneState, item: { ...current.info } })
@@ -324,11 +325,24 @@ export class DownloadManager {
   }
 
   private resolveDisplayFilename(savePath: string, fallbackName: string): string {
+    // Display only: never let a separator or control character leak into a menu label.
+    const isUnsafe = (ch: string): boolean => {
+      const code = ch.codePointAt(0) ?? 0
+      if (code < 0x20 || code === 0x7f) return true
+      return '<>:"/\\|?*'.includes(ch)
+    }
+    const clean = (value: string): string => {
+      let out = ''
+      for (const ch of value) {
+        if (!isUnsafe(ch)) out += ch
+      }
+      return out.trim()
+    }
     if (savePath) {
-      const base = path.basename(savePath)
+      const base = clean(path.basename(savePath))
       if (base) return base
     }
-    return fallbackName?.trim() || 'download'
+    return clean(fallbackName ?? '') || 'download'
   }
 
   private pruneHistory(): void {

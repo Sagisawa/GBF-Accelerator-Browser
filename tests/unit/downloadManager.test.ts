@@ -298,3 +298,48 @@ describe('download helpers and DownloadManager', () => {
     ])
   })
 })
+
+describe('DownloadManager Wave 2 hygiene', () => {
+  it('prunes history as soon as downloads finish beyond the cap', () => {
+    const ses = new FakeSession()
+    const mgr = new DownloadManager()
+    mgr.attachSession(ses)
+    for (let i = 0; i < 25; i += 1) {
+      const item = new FakeDownloadItem({
+        filename: `file-${i}.bin`,
+        url: `https://example.com/file-${i}.bin`,
+        savePath: path.join(os.tmpdir(), `file-${i}.bin`),
+        totalBytes: 10,
+      })
+      ses.emit('will-download', {}, item)
+      item.receivedBytes = 10
+      item.state = 'completed'
+      item.emit('done', {}, 'completed')
+    }
+    expect(mgr.getDownloads().length).toBeLessThanOrEqual(20)
+    mgr.dispose()
+  })
+
+  it('strips path separators and control characters from display names', () => {
+    const ses = new FakeSession()
+    const snapshots: Array<Array<{ filename: string }>> = []
+    const mgr = new DownloadManager({ onChanged: (items) => snapshots.push(items) })
+    mgr.attachSession(ses)
+    const item = new FakeDownloadItem({
+      filename: '..\\evil\u0007/name?.zip',
+      url: 'https://example.com/x.zip',
+      savePath: '',
+      totalBytes: 10,
+    })
+    ses.emit('will-download', {}, item)
+    item.savePath = path.join(os.tmpdir(), 'safe.zip')
+    item.emit('updated', {}, 'progressing')
+    const filename = snapshots.at(-1)?.[0]?.filename ?? ''
+    const hasUnsafe = Array.from(filename).some((ch) => {
+      const code = ch.codePointAt(0) ?? 0
+      return code < 0x20 || code === 0x7f || '<>:"/\\|?*'.includes(ch)
+    })
+    expect(hasUnsafe).toBe(false)
+    mgr.dispose()
+  })
+})

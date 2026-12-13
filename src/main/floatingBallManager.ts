@@ -124,8 +124,8 @@ export class FloatingBallManager {
     return createDefaultFloatingBallState()
   }
 
-  private saveState(): void {
-    this.writer.schedule(() => this.state)
+  private saveState(force = false): void {
+    this.writer.schedule(() => this.state, force ? { force: true } : undefined)
   }
 
   flush(): void {
@@ -243,14 +243,14 @@ export class FloatingBallManager {
 
   replaceState(raw: unknown): FloatingBallState {
     this.state = sanitizeFloatingBallState(raw)
-    this.saveState()
+    this.saveState(true)
     this.broadcastState()
     return this.getState()
   }
 
   resetDefaults(): FloatingBallState {
     this.state = createDefaultFloatingBallState()
-    this.saveState()
+    this.saveState(true)
     this.broadcastState()
     return this.getState()
   }

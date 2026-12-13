@@ -4,6 +4,7 @@ import path from 'node:path'
 import {
   isPlainJsonObject,
   readJsonFileWithQuarantine,
+  unfreezeStoragePath,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -407,8 +408,9 @@ export class TarouExtensionHost {
       if (fs.existsSync(this.configPath)) {
         fs.rmSync(this.configPath, { force: true })
       }
+      unfreezeStoragePath(this.configPath)
     } catch {
-      this.saveConfig()
+      this.saveConfig(true)
     }
     this.status = {
       enabled: false,
@@ -673,9 +675,9 @@ export class TarouExtensionHost {
     }
   }
 
-  private saveConfig(): void {
+  private saveConfig(force = false): void {
     try {
-      writeJsonAtomicSync(this.configPath, this.config)
+      writeJsonAtomicSync(this.configPath, this.config, 2, force ? { force: true } : undefined)
     } catch {
       // Ignore write error
     }

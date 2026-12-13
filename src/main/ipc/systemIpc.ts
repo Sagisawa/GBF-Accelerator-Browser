@@ -468,6 +468,15 @@ export function registerSystemIpc(ctx: IpcContext): void {
         return { ok: false, canceled: true }
       }
       try {
+        const MAX_IMPORT_BYTES = 10 * 1024 * 1024
+        const stat = fs.statSync(result.filePaths[0])
+        if (!stat.isFile() || stat.size > MAX_IMPORT_BYTES) {
+          return {
+            ok: false,
+            canceled: false,
+            error: ctx.t('settings.dataManagement.errFileTooLarge'),
+          }
+        }
         const content = fs.readFileSync(result.filePaths[0], 'utf8')
         const imported = await ctx.dataManagementService.importBrowserConfigFromJsonText(
           content,

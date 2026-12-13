@@ -29,3 +29,22 @@ describe('diagnostics redaction', () => {
     expect(redactUrlForDiagnostics('not-a-url')).toBe('<invalid-url>')
   })
 })
+
+describe('diagnostics redaction (Wave 2)', () => {
+  it('redacts proxy credentials, bearer tokens, cookies and JSON secrets', () => {
+    expect(redactDiagnosticsText('upstream socks5://user:pass@127.0.0.1:1080 failed', 500)).toBe(
+      'upstream socks5://<redacted>@127.0.0.1:1080 failed',
+    )
+    expect(redactDiagnosticsText('Authorization: Bearer abc.def.ghi', 500)).toBe(
+      'Authorization: Bearer <redacted>',
+    )
+    expect(redactDiagnosticsText('Cookie: SID=abc; secret=x', 500)).toBe('Cookie: <redacted>')
+    expect(redactDiagnosticsText('Set-Cookie: SID=abc', 500)).toBe('Set-Cookie: <redacted>')
+    expect(redactDiagnosticsText('{"token":"abc123","keep":"ok"}', 500)).toBe(
+      '{"token":"<redacted>","keep":"ok"}',
+    )
+    expect(redactDiagnosticsText('{"password":"x","authorization":"Bearer y"}', 500)).toBe(
+      '{"password":"<redacted>","authorization":"<redacted>"}',
+    )
+  })
+})

@@ -88,6 +88,11 @@ export function writeFileAtomicSync(
       fs.writeFileSync(tmpPath, data)
     }
     fs.renameSync(tmpPath, filePath)
+    // An explicit import/reset just proved the file is writable again; drop the session
+    // freeze so ordinary background saves resume working.
+    if (options?.force) {
+      unfreezeStoragePath(filePath)
+    }
   } catch (err) {
     cleanupTempFileSync(tmpPath)
     throw err
@@ -126,6 +131,9 @@ export async function writeFileAtomic(
       await fs.promises.writeFile(tmpPath, data)
     }
     await fs.promises.rename(tmpPath, filePath)
+    if (options?.force) {
+      unfreezeStoragePath(filePath)
+    }
   } catch (err) {
     await cleanupTempFile(tmpPath)
     throw err
@@ -249,6 +257,7 @@ export class AtomicJsonWriter<T> {
   private readonly onError?: (err: unknown) => void
   private timer: NodeJS.Timeout | null = null
   private pendingGetter: (() => T) | null = null
+  private pendingForce = false
 
   constructor(filePath: string, options?: AtomicJsonWriterOptions) {
     this.filePath = filePath
@@ -256,10 +265,11 @@ export class AtomicJsonWriter<T> {
     this.onError = options?.onError
   }
 
-  schedule(getValue: () => T): void {
+  schedule(getValue: () => T, options?: WriteFileAtomicOptions): void {
     this.pendingGetter = getValue
+    if (options?.force) this.pendingForce = true
     if (this.debounceMs <= 0) {
-      this.flush()
+      this.flush(options)
       return
     }
     if (this.timer) {
@@ -272,16 +282,18 @@ export class AtomicJsonWriter<T> {
     this.timer.unref?.()
   }
 
-  flush(): void {
+  flush(options?: WriteFileAtomicOptions): void {
     if (this.timer) {
       clearTimeout(this.timer)
       this.timer = null
     }
     const getter = this.pendingGetter
     if (!getter) return
+    const force = Boolean(options?.force || this.pendingForce)
     this.pendingGetter = null
+    this.pendingForce = false
     try {
-      writeJsonAtomicSync(this.filePath, getter())
+      writeJsonAtomicSync(this.filePath, getter(), 2, force ? { force: true } : undefined)
     } catch (err) {
       this.onError?.(err)
     }
@@ -292,6 +304,7 @@ export class AtomicJsonWriter<T> {
   }
 
   dispose(): void {
+    // Never force on dispose: that path is automatic, not a user import/reset.
     this.flush()
   }
 }

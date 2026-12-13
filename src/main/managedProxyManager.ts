@@ -192,6 +192,8 @@ export class ManagedProxyManager {
   private noteCode: ManagedProxyNoteCode | null = null
   private noteDetail: string | null = null
   private inFlightSync: Promise<ManagedProxySyncResult> | null = null
+  /** Bumped by explicit follow-mode changes; stale in-flight syncs must not apply. */
+  private syncGeneration = 0
 
   constructor(options: ManagedProxyManagerOptions) {
     this.statePath = path.join(options.userDataDir, 'engine', 'managed-proxy.json')
@@ -241,7 +243,7 @@ export class ManagedProxyManager {
   private persistFollowSetting(value: boolean): void {
     try {
       const payload: PersistedManagedProxyConfig = { followSystemProxy: value }
-      writeJsonAtomicSync(this.statePath, payload)
+      writeJsonAtomicSync(this.statePath, payload, 2, { force: true })
     } catch {
       // Ignore persistence write errors
     }
@@ -273,6 +275,8 @@ export class ManagedProxyManager {
       return { state: this.getState(), changed: false }
     }
 
+    // Any sync that started before this toggle now reports against stale settings.
+    this.syncGeneration += 1
     const next = Boolean(enabled)
     const toggled = this.followSystemProxy !== next
     this.followSystemProxy = next
@@ -290,11 +294,25 @@ export class ManagedProxyManager {
   }
 
   async syncIfNeeded(options?: { force?: boolean }): Promise<ManagedProxySyncResult> {
-    if (this.inFlightSync) {
-      return this.inFlightSync
+    const generation = this.syncGeneration
+    const previous = this.inFlightSync
+    if (previous && !options?.force) {
+      // Background polls coalesce onto the run already in flight.
+      return previous
+    }
+    if (previous) {
+      // A forced refresh chains a fresh run after the older one settles, so toggling during a
+      // live sync never gets swallowed by the previous run's early return.
+      await previous.catch(() => {})
+      if (generation !== this.syncGeneration) {
+        return { state: this.getState(), changed: false }
+      }
     }
 
     const run = async (): Promise<ManagedProxySyncResult> => {
+      if (generation !== this.syncGeneration) {
+        return { state: this.getState(), changed: false }
+      }
       const info = this.getEngineInfo()
       if (info.mode !== 'spawned') {
         return { state: this.getState(), changed: false }
@@ -314,6 +332,9 @@ export class ManagedProxyManager {
       }
 
       const resolved = await this.resolveForGameTargets([info.proxyPort, info.controlPort])
+      if (generation !== this.syncGeneration) {
+        return { state: this.getState(), changed: false }
+      }
       this.lastCheckedAt = this.nowFn()
       this.resolvedProxyUrl = resolved.proxyUrl
       this.noteCode = null
@@ -350,6 +371,9 @@ export class ManagedProxyManager {
         }
       }
 
+      if (generation !== this.syncGeneration) {
+        return { state: this.getState(), changed: false }
+      }
       const currentCfg = await this.fetchGoConfig(info.controlPort)
       const currentDirect = Boolean(currentCfg?.direct_mode)
       const currentUpstream = (currentCfg?.upstream_proxy ?? '').trim()
@@ -369,6 +393,9 @@ export class ManagedProxyManager {
         changed = true
       }
 
+      if (generation !== this.syncGeneration) {
+        return { state: this.getState(), changed: false }
+      }
       const prevMode = this.appliedMode
       const prevUpstream = this.appliedUpstreamProxy
       const prevDirect = this.appliedDirectMode

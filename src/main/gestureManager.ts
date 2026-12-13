@@ -198,8 +198,8 @@ export class GestureManager {
     }
   }
 
-  private saveConfig(): void {
-    this.writer.schedule(() => this.config)
+  private saveConfig(force = false): void {
+    this.writer.schedule(() => this.config, force ? { force: true } : undefined)
   }
 
   flush(): void {
@@ -272,7 +272,7 @@ export class GestureManager {
       bindings: DEFAULT_GESTURE_BINDINGS.map((b) => ({ ...b })),
     }
     this.syncPrewarmTimers(wasPrewarmEligible)
-    this.saveConfig()
+    this.saveConfig(true)
     this.emitConfigChanged()
     return this.getConfig()
   }

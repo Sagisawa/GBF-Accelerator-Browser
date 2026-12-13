@@ -188,8 +188,8 @@ export class BookmarkManager {
     }
   }
 
-  private saveState(): void {
-    this.writer.schedule(() => this.state)
+  private saveState(force = false): void {
+    this.writer.schedule(() => this.state, force ? { force: true } : undefined)
   }
 
   flush(): void {
@@ -261,7 +261,7 @@ export class BookmarkManager {
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
     }
-    this.saveState()
+    this.saveState(true)
     this.broadcastState()
     return this.getState()
   }
@@ -274,7 +274,7 @@ export class BookmarkManager {
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
     }
-    this.saveState()
+    this.saveState(true)
     this.broadcastState()
     return this.getState()
   }
@@ -323,7 +323,7 @@ export class BookmarkManager {
       for (const ctx of this.runtimes.values()) {
         ctx.hoveredBookmarkIndex = null
       }
-      this.saveState()
+      this.saveState(true)
       this.broadcastState()
 
       return {

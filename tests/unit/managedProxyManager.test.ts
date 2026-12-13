@@ -306,3 +306,39 @@ describe('ManagedProxyManager storage recovery', () => {
     expect(mgr.getState().followSystemProxy).toBe(true)
   })
 })
+
+describe('ManagedProxyManager sync generations', () => {
+  it('ignores a stale in-flight sync after the follow setting is toggled off', async () => {
+    const dir = makeTempDir()
+    let releaseResolve!: (value: string) => void
+    const resolveProxyFn = () =>
+      new Promise<string>((resolve) => {
+        releaseResolve = resolve
+      })
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn,
+      fetchFn: (async (url: string | URL) => {
+        const target = String(url)
+        if (target.endsWith('/api/config')) {
+          return new Response(JSON.stringify({ direct_mode: true, upstream_proxy: '' }), {
+            status: 200,
+          })
+        }
+        return new Response('{}', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const stale = mgr.syncIfNeeded({ force: true })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const toggled = await mgr.setFollowSystemProxy(false)
+    expect(toggled.state.followSystemProxy).toBe(false)
+
+    releaseResolve('PROXY 127.0.0.1:7890')
+    const staleResult = await stale
+    expect(staleResult.state.followSystemProxy).toBe(false)
+    expect(staleResult.state.resolvedProxyUrl).toBeNull()
+    expect(mgr.getState().followSystemProxy).toBe(false)
+  })
+})

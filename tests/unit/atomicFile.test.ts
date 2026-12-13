@@ -215,3 +215,45 @@ describe('storage freeze after a failed quarantine', () => {
     expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ a: 1 })
   })
 })
+
+describe('force writes unfreeze a quarantined path', () => {
+  const canChmod = process.platform !== 'win32' && (process.getuid?.() ?? 1) !== 0
+  it.skipIf(!canChmod)('clears the session freeze after an explicit forced write', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'frozen2.json')
+    fs.writeFileSync(target, '{oops', 'utf8')
+    fs.chmodSync(dir, 0o500)
+    try {
+      const result = readJsonFileWithQuarantine(target)
+      expect(result.status).toBe('corrupt')
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+    expect(isStoragePathFrozen(target)).toBe(true)
+    writeJsonAtomicSync(target, { a: 1 }, 2, { force: true })
+    expect(isStoragePathFrozen(target)).toBe(false)
+    expect(() => writeJsonAtomicSync(target, { a: 2 })).not.toThrow()
+    expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ a: 2 })
+  })
+
+  it('AtomicJsonWriter force flush unfreezes the path', () => {
+    const dir = makeTempDir()
+    const target = path.join(dir, 'writer-frozen.json')
+    fs.writeFileSync(target, '{oops', 'utf8')
+    fs.chmodSync(dir, 0o500)
+    try {
+      const result = readJsonFileWithQuarantine(target)
+      expect(result.status).toBe('corrupt')
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+    if (process.platform === 'win32') {
+      // The quarantine rename succeeds on Windows, so there is no freeze to clear.
+      return
+    }
+    expect(isStoragePathFrozen(target)).toBe(true)
+    const writer = new AtomicJsonWriter<{ ok: boolean }>(target, { debounceMs: 0 })
+    writer.schedule(() => ({ ok: true }), { force: true })
+    expect(isStoragePathFrozen(target)).toBe(false)
+  })
+})

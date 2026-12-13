@@ -15,6 +15,43 @@ import {
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 
 const MAX_ENTRIES = 2000
+const MAX_DIAGNOSTICS_STRING = 4000
+const MAX_DIAGNOSTICS_DEPTH = 4
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Redacts secrets and the OS home directory from one diagnostics string. */
+function sanitizeDiagnosticsString(value: string): string {
+  let text = redactDiagnosticsText(value, MAX_DIAGNOSTICS_STRING)
+  try {
+    const home = os.homedir()
+    if (home) {
+      const flags = process.platform === 'win32' ? 'gi' : 'g'
+      text = text.replace(new RegExp(escapeRegExp(home), flags), '<home>')
+    }
+  } catch {
+    // A missing home directory must never break logging.
+  }
+  return text
+}
+
+/** Recursively sanitizes string values inside a diagnostics `data` payload. */
+function sanitizeDiagnosticsData(
+  value: unknown,
+  depth = MAX_DIAGNOSTICS_DEPTH,
+): unknown {
+  if (typeof value === 'string') return sanitizeDiagnosticsString(value)
+  if (!value || typeof value !== 'object') return value
+  if (depth <= 0) return '[truncated]'
+  if (Array.isArray(value)) return value.map((entry) => sanitizeDiagnosticsData(entry, depth - 1))
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = sanitizeDiagnosticsData(entry, depth - 1)
+  }
+  return out
+}
 
 export interface DiagnosticsSink {
   (input: DiagnosticsEntryInput): void
@@ -183,8 +220,10 @@ export class DiagnosticsController {
       uptimeMs: Math.round(process.uptime() * 1000),
       category: input.category,
       event: input.event,
-      ...(input.message ? { message: redactDiagnosticsText(input.message) } : {}),
-      ...(input.data ? { data: input.data } : {}),
+      ...(input.message ? { message: sanitizeDiagnosticsString(input.message) } : {}),
+      ...(input.data
+        ? { data: sanitizeDiagnosticsData(input.data) as Record<string, unknown> }
+        : {}),
     }
     this.entries.push(entry)
     if (this.entries.length > MAX_ENTRIES) {
@@ -217,7 +256,14 @@ export class DiagnosticsController {
 
   private safeEnvironment(): DiagnosticsEnvironment {
     try {
-      return { ...emptyEnvironment(), ...this.getEnvironment() }
+      const merged: DiagnosticsEnvironment = { ...emptyEnvironment(), ...this.getEnvironment() }
+      const record = merged as unknown as Record<string, unknown>
+      for (const [key, value] of Object.entries(record)) {
+        if (typeof value === 'string') {
+          record[key] = sanitizeDiagnosticsString(value)
+        }
+      }
+      return merged
     } catch {
       return emptyEnvironment()
     }

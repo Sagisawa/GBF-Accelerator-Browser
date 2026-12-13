@@ -59,7 +59,10 @@ afterEach(() => {
   }
 })
 
-function createTestHarness(userDataDir: string) {
+function createTestHarness(
+  userDataDir: string,
+  options?: { openProfile?: (id: string) => Promise<unknown> },
+) {
   const clearedSessions: Array<{ partition: string; includeExtensionData?: boolean }> = []
   const runtimes = new Map<string, DataManagementRuntimeLike>()
   const navigatedHome: string[] = []
@@ -265,6 +268,7 @@ function createTestHarness(userDataDir: string) {
       getRuntime: (id) => runtimes.get(id) ?? null,
       listRuntimes: () => Array.from(runtimes.values()),
       openProfile: async (id) => {
+        if (options?.openProfile) return options.openProfile(id)
         const p = profileManager.getProfile(id)
         if (p && !runtimes.has(id)) {
           runtimes.set(id, makeMockRuntime(p))
@@ -788,5 +792,90 @@ describe('DataManagementService', () => {
     )
     expect(sanitizedImport.ok).toBe(true)
     expect(h.appSettingsManager.getSettings().homePage).toEqual({ mode: 'custom', customUrl: '' })
+  })
+})
+
+describe('DataManagementService Wave 2 safety', () => {
+  it('applies primaryLayout/floatingBall imports to the default profile, never the active primary window', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const alt = h.profileManager.createProfile({ name: 'AltActive' }).profile!
+    const altRuntime = h.makeMockRuntime(alt)
+    h.runtimes.set(alt.id, altRuntime)
+    // Only the secondary account is running; `getPrimaryRuntime()` returns it.
+    expect(h.runtimes.has(DEFAULT_PROFILE_ID)).toBe(false)
+
+    const bundle = {
+      format: BROWSER_CONFIG_BUNDLE_FORMAT,
+      version: DATA_BUNDLE_VERSION,
+      primaryLayout: {
+        rightWidth: 520,
+        activeTab: 'settings',
+        rightCollapsed: false,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        skipRaidAnimCss: false,
+        greeTouchEmulation: false,
+        gameZoomFactor: 1,
+        alwaysOnTop: false,
+      },
+      floatingBall: {
+        enabled: false,
+        reloadOnSameUrl: false,
+        balls: [],
+      },
+    }
+    const res = await h.service.importBrowserConfigFromJsonText(JSON.stringify(bundle), {
+      includeAccounts: false,
+    })
+    expect(res.ok).toBe(true)
+    // The running secondary account keeps its own layout and floating-ball config.
+    expect(altRuntime.windowManager.getLayoutState().rightWidth).toBe(400)
+    expect(altRuntime.floatingBallManager.getState().enabled).toBe(true)
+    // The default profile's on-disk layout still received the imported values.
+    const diskLayout = JSON.parse(
+      fs.readFileSync(path.join(dir, 'layout.json'), 'utf8'),
+    ) as { rightWidth: number }
+    expect(diskLayout.rightWidth).toBe(520)
+  })
+
+  it('caps imported accounts instead of creating an unbounded number of profiles', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const accounts = Array.from({ length: 60 }, (_, index) => ({
+      id: `acc-${index}`,
+      isDefault: false,
+      name: `Account ${index}`,
+      color: '#64748b',
+    }))
+    const res = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: ACCOUNTS_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        accounts,
+      }),
+    )
+    expect(res.ok).toBe(true)
+    expect(res.accountsAdded).toBe(50)
+    expect(res.accountsSkipped).toBeGreaterThanOrEqual(10)
+    expect(h.profileManager.listProfiles().length).toBe(51)
+  })
+
+  it('aborts clearAllData when the default profile cannot be opened instead of wiping a secondary survivor', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir, {
+      openProfile: async () => {
+        throw new Error('default profile unavailable')
+      },
+    })
+    const alt = h.profileManager.createProfile({ name: 'AltSurvivor' }).profile!
+    h.runtimes.set(alt.id, h.makeMockRuntime(alt))
+
+    const res = await h.service.clearAllData({ clearEngineDiskCache: false })
+    expect(res.ok).toBe(false)
+    expect(res.error).toBeTruthy()
+    // Nothing was torn down: the secondary profile still exists untouched.
+    expect(h.disposedRuntimes).toEqual([])
+    expect(h.profileManager.listProfiles().some((p) => p.id === alt.id)).toBe(true)
   })
 })

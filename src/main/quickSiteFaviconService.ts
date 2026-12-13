@@ -23,6 +23,7 @@ import {
   fetchWithSafeRedirects,
   isBlockedRemoteHostname,
   readResponseBytesLimited,
+  type SafeRedirectLookup,
 } from './userscripts/remoteFetch'
 
 /** Directory (under `userData`) holding the normalized PNGs plus `index.json`. */
@@ -129,6 +130,8 @@ export interface QuickSiteFaviconServiceOptions {
   readLocalAppIconPng?: () => Buffer | null
   now?: () => number
   changeDebounceMs?: number
+  /** Injectable DNS resolver for the pre-connect SSRF screen (tests use a stub). */
+  lookupFn?: SafeRedirectLookup
 }
 
 function defaultLocalAppIconPng(): Buffer | null {
@@ -234,6 +237,7 @@ export class QuickSiteFaviconService {
   private readonly readLocalAppIconPng: () => Buffer | null
   private readonly now: () => number
   private readonly changeDebounceMs: number
+  private readonly lookupFn?: SafeRedirectLookup
 
   private readonly entries = new Map<string, IndexEntry>()
   private readonly dataUrls = new Map<string, string>()
@@ -272,6 +276,7 @@ export class QuickSiteFaviconService {
     this.readLocalAppIconPng = options.readLocalAppIconPng ?? defaultLocalAppIconPng
     this.now = options.now ?? (() => Date.now())
     this.changeDebounceMs = Math.max(0, options.changeDebounceMs ?? CHANGE_DEBOUNCE_MS)
+    this.lookupFn = options.lookupFn
     this.writer = new AtomicJsonWriter<IndexPayload>(this.indexPath, {
       debounceMs: 200,
       onError: () => {
@@ -308,7 +313,10 @@ export class QuickSiteFaviconService {
       if (!isPlainJsonObject(raw)) continue
       const origin = typeof raw.origin === 'string' ? raw.origin : ''
       if (!origin || !isHttpUrl(origin)) continue
-      const file = typeof raw.file === 'string' ? raw.file : ''
+      const rawFile = typeof raw.file === 'string' ? raw.file : ''
+      // `index.json` is user-writable on disk: never let a crafted `file` escape this.dir
+      // before hydrateFromDisk()/evictIfNeeded() touch the filesystem.
+      const file = /^[0-9a-f]{16}\.png$/.test(rawFile) ? rawFile : ''
       const fetchedAt = Number(raw.fetchedAt) || 0
       const failedAt = Number(raw.failedAt) || 0
       const cooldownUntil = Number(raw.cooldownUntil) || 0
@@ -323,6 +331,11 @@ export class QuickSiteFaviconService {
   }
 
   private hydrateFromDisk(entry: IndexEntry): void {
+    if (!/^[0-9a-f]{16}\.png$/.test(entry.file)) {
+      entry.file = ''
+      entry.fetchedAt = 0
+      return
+    }
     try {
       const png = fs.readFileSync(path.join(this.dir, entry.file))
       if (!png || png.length === 0) return
@@ -520,6 +533,7 @@ export class QuickSiteFaviconService {
           const secondPass = await this.tryCandidates(
             candidates.slice(0, MAX_CANDIDATES_PER_SITE),
             browsingSession,
+            origin,
           )
           png = secondPass.png
           challenged = challenged || secondPass.challenged
@@ -613,6 +627,9 @@ export class QuickSiteFaviconService {
         continue
       }
       if (!isHttpUrl(candidate)) continue
+      // The passive pool feeds both the isolated fetch partition and (for saved origins) the
+      // browsing session. Game/auth origins must never enter either path.
+      if (!isExternalBrowsingUrl(candidate)) continue
       try {
         const parsed = new URL(candidate)
         if (isBlockedRemoteHostname(parsed.hostname)) continue
@@ -843,7 +860,7 @@ export class QuickSiteFaviconService {
         // reach this branch, so their traffic keeps using the isolated fetch partition.
         const browsingSession = this.browsingSessions.get(origin)
         if (browsingSession && !this.disposed && generation === this.cacheGeneration) {
-          const secondPass = await this.tryCandidates(candidates, browsingSession)
+          const secondPass = await this.tryCandidates(candidates, browsingSession, origin)
           png = secondPass.png
           challenged = challenged || secondPass.challenged
         }
@@ -912,7 +929,7 @@ export class QuickSiteFaviconService {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' },
         },
-        { allowHttp: true },
+        this.safeRedirectOptions(true),
       )
       if (!resp.ok) return { urls: [], challenged: isChallengeResponse(resp) }
       const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
@@ -934,11 +951,12 @@ export class QuickSiteFaviconService {
   private async tryCandidates(
     candidates: readonly string[],
     browsingSession?: Electron.Session,
+    sessionOrigin?: string,
   ): Promise<{ png: Buffer | null; challenged: boolean }> {
     let challenged = false
     for (const candidate of candidates) {
       if (this.disposed) return { png: null, challenged }
-      const result = await this.tryCandidate(candidate, browsingSession)
+      const result = await this.tryCandidate(candidate, browsingSession, sessionOrigin)
       if (result.png) return { png: result.png, challenged }
       challenged = challenged || result.challenged
     }
@@ -953,9 +971,20 @@ export class QuickSiteFaviconService {
   private async tryCandidate(
     url: string,
     browsingSession?: Electron.Session,
+    sessionOrigin?: string,
   ): Promise<{ png: Buffer | null; challenged: boolean }> {
     if (url.startsWith('data:')) {
       return { png: this.decodeDataUrl(url), challenged: false }
+    }
+    // The browsing session carries the user's cookies: it may only ever fetch the origin of
+    // the page that reported the icon, and may not follow a redirect off that origin.
+    if (browsingSession) {
+      if (!sessionOrigin) return { png: null, challenged: false }
+      try {
+        if (new URL(url).origin !== sessionOrigin) return { png: null, challenged: false }
+      } catch {
+        return { png: null, challenged: false }
+      }
     }
     const fetchFn = this.resolveTransport(browsingSession)
     if (!fetchFn) return { png: null, challenged: false }
@@ -967,13 +996,22 @@ export class QuickSiteFaviconService {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           headers: { accept: 'image/png,image/jpeg,image/x-icon,image/*;q=0.8,*/*;q=0.5' },
         },
-        { allowHttp: true },
+        this.safeRedirectOptions(true, browsingSession ? sessionOrigin : undefined),
       )
       if (!resp.ok) return { png: null, challenged: isChallengeResponse(resp) }
       const bytes = await readResponseBytesLimited(resp, MAX_FAVICON_SOURCE_BYTES)
       return { png: normalizeFaviconToPngBuffer(bytes), challenged: false }
     } catch {
       return { png: null, challenged: false }
+    }
+  }
+
+  private safeRedirectOptions(allowHttp: boolean, allowedOrigin?: string) {
+    return {
+      allowHttp,
+      validateHopUrl: (url: string) => isExternalBrowsingUrl(url),
+      ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
+      ...(allowedOrigin ? { allowedOrigin } : {}),
     }
   }
 
@@ -1083,7 +1121,7 @@ export class QuickSiteFaviconService {
       this.entries.delete(entry.origin)
       this.dataUrls.delete(entry.origin)
       this.menuIcons.delete(entry.origin)
-      if (entry.file) {
+      if (entry.file && /^[0-9a-f]{16}\.png$/.test(entry.file)) {
         try {
           fs.rmSync(path.join(this.dir, entry.file), { force: true })
         } catch {

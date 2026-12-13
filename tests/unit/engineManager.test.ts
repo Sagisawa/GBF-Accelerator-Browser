@@ -832,3 +832,29 @@ describe('EngineManager', () => {
     expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(true)
   })
 })
+
+describe('EngineManager stop memoization', () => {
+  it('shares one teardown between concurrent stop() callers', async () => {
+    const root = makeTempDir('gbf-em-stop-shared-')
+    const manager = new EngineManager({
+      userDataDir: path.join(root, 'userdata'),
+      appRootDir: path.join(root, 'app'),
+      deps: { probeFn: async () => null },
+    })
+    const child = new FakeChildProcess()
+    let kills = 0
+    const originalKill = child.kill.bind(child)
+    child.kill = (() => {
+      kills += 1
+      return originalKill()
+    }) as typeof child.kill
+    // Simulate an attached/spawned child without going through start().
+    ;(manager as unknown as { child: FakeChildProcess }).child = child
+    const p1 = manager.stop()
+    const p2 = manager.stop()
+    await Promise.all([p1, p2])
+    expect(child.exitCode).toBe(0)
+    // The shared teardown kills the child exactly once, not once per caller.
+    expect(kills).toBe(1)
+  }, 10_000)
+})

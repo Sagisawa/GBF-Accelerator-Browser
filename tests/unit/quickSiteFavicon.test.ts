@@ -108,6 +108,20 @@ function encodePng(width: number, height: number, rgba: Buffer): Buffer {
 
 const ONE_PX_PNG = encodePng(1, 1, Buffer.from([255, 0, 0, 255]))
 
+/** Deterministic DNS stub: the SSRF screen must never hit live DNS in unit tests. */
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }]
+
+/** Minimal baseline JPEG markers carrying a SOF0 1x1 frame header. */
+function encodeJpeg(width = 1, height = 1): Buffer {
+  const sof = Buffer.from([
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+  ])
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), sof, Buffer.from([0xff, 0xd9])])
+}
+
 interface DibSpec {
   width: number
   height: number
@@ -354,7 +368,7 @@ describe('selectIcoFrame', () => {
 describe('normalizeFaviconToPngBuffer', () => {
   it('normalizes PNG, JPEG and ICO payloads through nativeImage', () => {
     expect(normalizeFaviconToPngBuffer(ONE_PX_PNG)).not.toBeNull()
-    expect(normalizeFaviconToPngBuffer(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]))).not.toBeNull()
+    expect(normalizeFaviconToPngBuffer(encodeJpeg(1, 1))).not.toBeNull()
 
     const ico = build32bppIco()
     const png = normalizeFaviconToPngBuffer(ico)
@@ -456,7 +470,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('does no disk or network work until the first cache access', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     expect(fs.existsSync(path.join(userDataDir, 'quick-site-favicons'))).toBe(false)
     expect(fetchFn).not.toHaveBeenCalled()
@@ -481,7 +495,7 @@ describe('QuickSiteFaviconService', () => {
       return makeResponse({ status: 404 })
     })
     const onChanged = vi.fn()
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       onChanged,
@@ -505,7 +519,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('reloads the cached map from disk on the next start without refetching', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const first = new QuickSiteFaviconService({
+    const first = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -514,7 +528,7 @@ describe('QuickSiteFaviconService', () => {
     first.dispose()
 
     const secondFetch = vi.fn(async () => makeResponse({ status: 500 }))
-    const second = new QuickSiteFaviconService({
+    const second = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: secondFetch,
       getQuickSites: () => [site('https://site.test/')],
@@ -528,7 +542,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('records the observed icon URLs without downloading for unsaved origins', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     service.observePageFavicons('https://random.test/page', ['https://random.test/a.png'])
     await new Promise((resolve) => setTimeout(resolve, 5))
@@ -544,7 +558,7 @@ describe('QuickSiteFaviconService', () => {
       calls.push(url)
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -564,7 +578,7 @@ describe('QuickSiteFaviconService', () => {
   it('uses the bundled app icon for GBF entries and never touches the network', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
     const localIcon = Buffer.from('local-app-icon')
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       readLocalAppIconPng: () => localIcon,
@@ -583,7 +597,7 @@ describe('QuickSiteFaviconService', () => {
   it('applies a six hour cooldown only after every candidate failed, and clearFailureForUrls lifts it', async () => {
     let now = 1_000_000
     const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -621,7 +635,7 @@ describe('QuickSiteFaviconService', () => {
       await blocked
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -646,7 +660,7 @@ describe('QuickSiteFaviconService', () => {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'index.json'), '{not json', 'utf8')
     const onCorruptStorage = vi.fn()
-    const service = new QuickSiteFaviconService({ userDataDir, onCorruptStorage })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, onCorruptStorage })
 
     expect(service.getFaviconDataUrlMap()).toEqual({})
     expect(onCorruptStorage).toHaveBeenCalledTimes(1)
@@ -656,7 +670,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('clearCache removes every cached artifact', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -679,7 +693,7 @@ describe('QuickSiteFaviconService', () => {
       await blocked
       return makeResponse({ status: 200, body: ONE_PX_PNG })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -712,7 +726,7 @@ describe('QuickSiteFaviconService', () => {
       url: `https://s${index}.test/`,
     }))
     const activeSite = manySites[0]!
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -734,7 +748,7 @@ describe('QuickSiteFaviconService', () => {
     // gate uses — with the six hour default it would wrongly keep every record.
     now += 3 * 60 * 1000
     succeed = true
-    const second = new QuickSiteFaviconService({
+    const second = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -757,7 +771,7 @@ describe('QuickSiteFaviconService', () => {
         : makeResponse({ status: 403 }),
     )
     const fakeSession = { fetch: sessionFetch } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       getQuickSites: () => [site('https://protected.test/')],
@@ -785,7 +799,7 @@ describe('QuickSiteFaviconService', () => {
     const isolatedFetch = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
     const sessionFetch = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
     const fakeSession = { fetch: sessionFetch } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       getQuickSites: () => [site('https://healthy.test/')],
@@ -806,7 +820,7 @@ describe('QuickSiteFaviconService', () => {
   it('clears the failure cooldown once the origin gains an authenticated session', async () => {
     const now = 1_000_000
     const isolatedFetch = vi.fn(async () => makeResponse({ status: 403 }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       now: () => now,
@@ -845,7 +859,7 @@ describe('QuickSiteFaviconService', () => {
         ? makeResponse({ status: 200, body: ONE_PX_PNG })
         : makeResponse({ status: 403 }),
     )
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       getQuickSites: () => [site('https://protected.test/')],
@@ -872,7 +886,7 @@ describe('QuickSiteFaviconService', () => {
       calls.push(url)
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://vector.test/')],
@@ -908,7 +922,7 @@ describe('QuickSiteFaviconService', () => {
       }
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://big.test/')],
@@ -923,7 +937,7 @@ describe('QuickSiteFaviconService', () => {
   it('retries a bot-challenge failure in minutes instead of hours', async () => {
     let now = 1_000_000
     const fetchFn = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -949,7 +963,7 @@ describe('QuickSiteFaviconService', () => {
       calls.push(url)
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://order.test/')],
@@ -971,7 +985,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('prefers an inline data: icon over a remote one', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://inline.test/')],
@@ -995,7 +1009,7 @@ describe('QuickSiteFaviconService', () => {
   it('keeps the short challenge cooldown across a restart', async () => {
     let now = 1_000_000
     const failing = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
-    const first = new QuickSiteFaviconService({
+    const first = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: failing,
       now: () => now,
@@ -1007,7 +1021,7 @@ describe('QuickSiteFaviconService', () => {
     // Three minutes later: past the challenge cooldown, long before the six hour one.
     now += 3 * 60 * 1000
     const retry = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const second = new QuickSiteFaviconService({
+    const second = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: retry,
       now: () => now,
@@ -1031,7 +1045,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('does not let undecodable inline icons occupy the attempt slots', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://mixed.test/')],
@@ -1056,7 +1070,7 @@ describe('QuickSiteFaviconService', () => {
   it('retries a saved origin immediately when a page reports no usable icon', async () => {
     const now = 1_000_000
     const isolatedFetch = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       now: () => now,
@@ -1096,7 +1110,7 @@ describe('QuickSiteFaviconService', () => {
         : makeResponse({ status: 403, contentType: 'text/html' }),
     )
     const fakeSession = { fetch: sessionFetch } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       now: () => now,
@@ -1129,7 +1143,7 @@ describe('QuickSiteFaviconService', () => {
         : makeResponse({ status: 404 }),
     )
     const fakeSession = { fetch: isolatedFetch } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       now: () => now,
@@ -1159,7 +1173,7 @@ describe('QuickSiteFaviconService', () => {
     const now = 1_000_000
     const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
     const fakeSession = { fetch: fetchFn } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -1203,7 +1217,7 @@ describe('QuickSiteFaviconService', () => {
       }
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -1224,7 +1238,7 @@ describe('QuickSiteFaviconService', () => {
 
   it('stops fetching after dispose', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://site.test/')],
@@ -1260,7 +1274,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
 
   it('reads only from memory: a cold service answers null without touching the disk', () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://saved.test/')],
@@ -1282,7 +1296,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
       }
       return makeResponse({ status: 404 })
     })
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     const resolved = await service.resolvePageFavicon('https://wiki.test/page', [
       'https://wiki.test/icon.png',
@@ -1307,7 +1321,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
       await new Promise<void>((resolve) => releases.push(resolve))
       return makeResponse({ status: 200, body: ONE_PX_PNG })
     })
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     const first = service.resolvePageFavicon('https://slow.test/', ['https://slow.test/a.png'])
     const second = service.resolvePageFavicon('https://slow.test/', ['https://slow.test/a.png'])
@@ -1326,7 +1340,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
         ? makeResponse({ status: 200, body: ONE_PX_PNG })
         : makeResponse({ status: 404 }),
     )
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       getQuickSites: () => [site('https://saved.test/')],
@@ -1350,7 +1364,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
         ? makeResponse({ status: 200, body: ONE_PX_PNG })
         : makeResponse({ status: 403, contentType: 'text/html' }),
     )
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       getQuickSites: () => [],
@@ -1370,7 +1384,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
   it('honours the transient failure cooldown and lifts it for a newly reported icon', async () => {
     let now = 1_000_000
     const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       now: () => now,
@@ -1407,7 +1421,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
     const fetchFn = vi.fn(async (url: string) =>
       url.endsWith('/favicon.ico') ? makeResponse({ status: 200, body: ONE_PX_PNG }) : makeResponse({ status: 404 }),
     )
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     for (let i = 0; i < 33; i += 1) {
       await service.resolvePageFavicon(`https://s${i}.test/`, [])
@@ -1429,7 +1443,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
       await new Promise<void>((resolve) => releases.push(resolve))
       return makeResponse({ status: 200, body: ONE_PX_PNG })
     })
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     const pending = service.resolvePageFavicon('https://late.test/', ['https://late.test/a.png'])
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1443,7 +1457,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
 
   it('never resolves a GBF-family URL', async () => {
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     expect(await service.resolvePageFavicon('https://game.granbluefantasy.jp/#quest', [])).toBeNull()
     expect(await service.resolvePageFavicon('https://gbf.wiki/', [])).not.toBeNull()
@@ -1461,7 +1475,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
         : makeResponse({ status: 403, contentType: 'text/html' }),
     )
     const browsingSession = { fetch: sessionFetch } as unknown as Electron.Session
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn: isolatedFetch,
       now: () => now,
@@ -1489,7 +1503,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
     fs.writeFileSync(path.join(faviconDir(), 'index.json'), '{not-json', 'utf8')
     const onCorruptStorage = vi.fn()
     const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
-    const service = new QuickSiteFaviconService({
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup,
       userDataDir,
       fetchFn,
       onCorruptStorage,
@@ -1507,7 +1521,7 @@ describe('QuickSiteFaviconService transient page favicons', () => {
       await new Promise<void>((resolve) => releases.push(resolve))
       return makeResponse({ status: 200, body: ONE_PX_PNG })
     })
-    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+    const service = new QuickSiteFaviconService({ lookupFn: publicLookup, userDataDir, fetchFn, getQuickSites: () => [] })
 
     const stale = service.resolvePageFavicon('https://race.test/', ['https://race.test/a.png'])
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1530,5 +1544,127 @@ describe('QuickSiteFaviconService transient page favicons', () => {
     expect(await freshA).toBe(dataUrlOf(ONE_PX_PNG))
     expect(await freshB).toBe(dataUrlOf(ONE_PX_PNG))
     service.dispose()
+  })
+})
+
+describe('favicon hardening (Wave 2)', () => {
+  it('ignores index.json entries whose file name escapes the cache directory', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-favicon-wave2-'))
+    const dir = path.join(userDataDir, 'quick-site-favicons')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, 'index.json'),
+      JSON.stringify({
+        version: 1,
+        items: [
+          { origin: 'https://site.test', file: '../../evil.png', fetchedAt: 1, failedAt: 0 },
+          { origin: 'https://other.test', file: 'notahash.png', fetchedAt: 1, failedAt: 0 },
+        ],
+      }),
+      'utf8',
+    )
+    const service = new QuickSiteFaviconService({
+      lookupFn: publicLookup,
+      userDataDir,
+      fetchFn: vi.fn(async () => makeResponse({ status: 404 })),
+      getQuickSites: () => [],
+    })
+    const map = service.getFaviconDataUrlMap()
+    expect(map['https://site.test']).toBeUndefined()
+    expect(map['https://other.test']).toBeUndefined()
+    service.dispose()
+    fs.rmSync(userDataDir, { recursive: true, force: true })
+  })
+
+  it('rejects PNG and JPEG decompression bombs before nativeImage', () => {
+    const pngBomb = Buffer.alloc(33)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngBomb, 0)
+    pngBomb.writeUInt32BE(13, 8)
+    pngBomb.write('IHDR', 12, 'ascii')
+    pngBomb.writeUInt32BE(6000, 16)
+    pngBomb.writeUInt32BE(6000, 20)
+    expect(normalizeFaviconToPngBuffer(pngBomb)).toBeNull()
+
+    expect(normalizeFaviconToPngBuffer(encodeJpeg(3000, 3000))).toBeNull()
+    // PNG frame embedded inside an ICO must be screened the same way.
+    const icoBomb = buildIco([{ width: 32, height: 32, bitCount: 32, data: pngBomb }])
+    expect(normalizeFaviconToPngBuffer(icoBomb)).toBeNull()
+  })
+
+  it('restricts the browsing-session fallback to the reporting page origin', async () => {
+    const siteItem = (url: string): QuickSiteItem => ({ id: 'wave2-site', title: 'Site', url })
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-favicon-wave2-'))
+    const redirectToCdn = () =>
+      ({
+        ok: false,
+        status: 302,
+        url: '',
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === 'location' ? 'https://cdn.other/icon.png' : null,
+        },
+        body: null,
+      }) as unknown as Response
+    const isolatedFetch = vi.fn(async () => redirectToCdn())
+    const sessionCalls: string[] = []
+    const sessionFetch = vi.fn(async (url: string) => {
+      sessionCalls.push(url)
+      return redirectToCdn()
+    })
+    const service = new QuickSiteFaviconService({
+      lookupFn: publicLookup,
+      userDataDir,
+      fetchFn: isolatedFetch,
+      getQuickSites: () => [siteItem('https://site.test/')],
+    })
+
+    service.observePageFavicons(
+      'https://site.test/page',
+      ['https://cdn.other/icon.png'],
+      { fetch: sessionFetch } as unknown as Electron.Session,
+    )
+    await service.ensureMissingForSites([siteItem('https://site.test/')])
+
+    // The session carries cookies: it may only be asked for same-origin URLs, and a redirect
+    // leaving that origin is refused.
+    expect(sessionCalls.length).toBeGreaterThan(0)
+    expect(sessionCalls.every((url) => url.startsWith('https://site.test/'))).toBe(true)
+    expect(service.getFaviconDataUrlMap()['https://site.test']).toBeUndefined()
+    service.dispose()
+    fs.rmSync(userDataDir, { recursive: true, force: true })
+  })
+
+  it('blocks isolated-session redirects onto game or auth origins', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-favicon-wave2-'))
+    const visited: string[] = []
+    const isolatedFetch = vi.fn(async (url: string) => {
+      visited.push(url)
+      return {
+        ok: false,
+        status: 302,
+        url: '',
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === 'location'
+              ? 'https://game.granbluefantasy.jp/favicon.ico'
+              : null,
+        },
+        body: null,
+      } as unknown as Response
+    })
+    const service = new QuickSiteFaviconService({
+      lookupFn: publicLookup,
+      userDataDir,
+      fetchFn: isolatedFetch,
+      getQuickSites: () => [],
+    })
+
+    const resolved = await service.resolvePageFavicon('https://site.test/', [
+      'https://site.test/icon.png',
+    ])
+    expect(resolved).toBeNull()
+    expect(visited.some((url) => url.includes('granbluefantasy.jp'))).toBe(false)
+    service.dispose()
+    fs.rmSync(userDataDir, { recursive: true, force: true })
   })
 })

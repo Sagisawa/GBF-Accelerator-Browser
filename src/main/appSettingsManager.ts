@@ -314,7 +314,7 @@ export class AppSettingsManager {
     return migrated
   }
 
-  private persist(target: AppSettings = this.settings): void {
+  private persist(target: AppSettings = this.settings, force = false): void {
     this.writer.schedule(() => ({
       onboardingCompleted: target.onboardingCompleted,
       gameEntry: target.gameEntry,
@@ -345,7 +345,7 @@ export class AppSettingsManager {
       addressBarVisible: target.addressBarVisible,
       addressBarSearchEngine: target.addressBarSearchEngine,
       addressBarQuickSites: target.addressBarQuickSites.map((item) => ({ ...item })),
-    }))
+    }), force ? { force: true } : undefined)
   }
 
   flush(): void {
@@ -992,9 +992,10 @@ export class AppSettingsManager {
         ...this.settings.bossKey,
         ...input.bossKey,
       })
-      return this.applyBossKeyConfig(mergedBossKey, true)
+      return this.applyBossKeyConfig(mergedBossKey, true, true)
     }
-    this.persist()
+    // Explicit user import must recover a quarantine-frozen settings file.
+    this.persist(this.settings, true)
     this.emitChanged()
     return this.getSettings()
   }
@@ -1015,7 +1016,7 @@ export class AppSettingsManager {
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
       addressBarQuickSites: [],
     }
-    return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true)
+    return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, true)
   }
 
   /**
@@ -1100,7 +1101,7 @@ export class AppSettingsManager {
     }
   }
 
-  private applyBossKeyConfig(nextConfig: BossKeyConfig, persistOnSuccess: boolean): AppSettings {
+  private applyBossKeyConfig(nextConfig: BossKeyConfig, persistOnSuccess: boolean, forcePersist = false): AppSettings {
     const prevConfig: BossKeyConfig = { ...this.settings.bossKey }
     const prevRegisteredAccel = this.registeredAccelerator
 
@@ -1114,7 +1115,7 @@ export class AppSettingsManager {
         bossKeyError: null,
       }
       if (persistOnSuccess) {
-        this.persist()
+        this.persist(this.settings, forcePersist)
       }
       this.emitChanged()
       return this.getSettings()
@@ -1130,7 +1131,7 @@ export class AppSettingsManager {
         bossKeyError: null,
       }
       if (persistOnSuccess) {
-        this.persist()
+        this.persist(this.settings, forcePersist)
       }
       this.emitChanged()
       return this.getSettings()

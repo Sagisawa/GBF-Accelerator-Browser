@@ -145,6 +145,16 @@ export function redactDiagnosticsText(raw: string, maxLength = 1200): string {
     /(code|state|token|sid|access_token|refresh_token|id_token|sig|key|secret)=([^\s&;,"']+)/gi,
     '$1=<redacted>',
   )
+  // Proxy credentials (socks4/5 user:pass@).
+  text = text.replace(/\b(socks4a?|socks5h?):\/\/([^\s/@]+)@/gi, '$1://<redacted>@')
+  // Authorization / Cookie headers pasted from engine or network logs.
+  text = text.replace(/\b(Authorization:\s*Bearer)\s+[^\s"',;]+/gi, '$1 <redacted>')
+  text = text.replace(/\b(Set-Cookie|Cookie):\s*[^\r\n]+/gi, '$1: <redacted>')
+  // JSON-shaped secrets.
+  text = text.replace(
+    /("(?:token|cookie|password|secret|authorization)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
+    '$1"<redacted>"',
+  )
   if (text.length > maxLength) {
     return `${text.slice(0, maxLength)}…`
   }

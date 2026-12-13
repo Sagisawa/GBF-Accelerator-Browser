@@ -10,11 +10,43 @@ import {
   classifyReleaseAssets,
   downloadAssetToFile,
   isTrustedGithubDownloadUrl,
+  parseSha256SumsFile,
   pickPreferredAsset,
   stageWindowsPortableZip,
+  validatePortableZipArchive,
 } from '../../src/main/portableUpdater'
 
 const tempDirs: string[] = []
+
+/** Writes a minimal valid (empty) ZIP central directory so the pre-check accepts it. */
+function writeEmptyZip(zipPath: string): void {
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  fs.writeFileSync(zipPath, eocd)
+}
+
+/** Writes a ZIP with one central-directory entry using the given name and unix mode. */
+function writeZipWithEntry(
+  zipPath: string,
+  name: string,
+  options?: { unixMode?: number; uncompressedSize?: number },
+): void {
+  const nameBuf = Buffer.from(name, 'utf8')
+  const central = Buffer.alloc(46 + nameBuf.length)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt32LE(options?.uncompressedSize ?? 16, 24)
+  central.writeUInt16LE(nameBuf.length, 28)
+  central.writeUInt32LE(((options?.unixMode ?? 0o100644) << 16) >>> 0, 38)
+  nameBuf.copy(central, 46)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(central.length, 12)
+  eocd.writeUInt32LE(0, 16)
+  fs.writeFileSync(zipPath, Buffer.concat([central, eocd]))
+}
 
 function makeTempDir(prefix = 'portable-updater-test-'): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -308,7 +340,7 @@ describe('portableUpdater download, staging, and swap script', () => {
   it('stages extracted portable files and unwraps single top-level directory', async () => {
     const stagingDir = makeTempDir()
     const zipPath = path.join(stagingDir, 'app-win.zip')
-    fs.writeFileSync(zipPath, 'fake-zip')
+    writeEmptyZip(zipPath)
 
     const staged = await stageWindowsPortableZip({
       zipPath,
@@ -376,4 +408,44 @@ describe('portableUpdater download, staging, and swap script', () => {
       }),
     ).toThrow(/unsafe characters/)
   }, 20_000)
+})
+
+describe('validatePortableZipArchive', () => {
+  it('accepts an empty central directory', () => {
+    const dir = makeTempDir()
+    const zipPath = path.join(dir, 'app.zip')
+    writeEmptyZip(zipPath)
+    expect(() => validatePortableZipArchive(zipPath)).not.toThrow()
+  })
+
+  it('rejects traversal, absolute, drive-letter and symlink entries', () => {
+    const dir = makeTempDir()
+    const cases: Array<[string, { unixMode?: number }]> = [
+      ['../evil.exe', {}],
+      ['/abs/evil.exe', {}],
+      ['C:/evil.exe', {}],
+      ['link.exe', { unixMode: 0o120777 }],
+    ]
+    for (const [name, options] of cases) {
+      const zipPath = path.join(dir, `bad-${crypto.randomBytes(3).toString('hex')}.zip`)
+      writeZipWithEntry(zipPath, name, options)
+      expect(() => validatePortableZipArchive(zipPath), name).toThrow()
+    }
+  })
+
+  it('rejects archives whose declared expansion exceeds the cap', () => {
+    const dir = makeTempDir()
+    const zipPath = path.join(dir, 'bomb.zip')
+    writeZipWithEntry(zipPath, 'huge.bin', { uncompressedSize: 0xffffffff })
+    expect(() => validatePortableZipArchive(zipPath)).toThrow(/expands/)
+  })
+
+  it('parses SHA256SUMS.txt entries for one file', () => {
+    const hash = 'a'.repeat(64)
+    const text = `deadbeef
+${hash} *GBF.zip
+`
+    expect(parseSha256SumsFile(text, 'GBF.zip')).toBe(hash)
+    expect(parseSha256SumsFile(text, 'missing.zip')).toBeNull()
+  })
 })

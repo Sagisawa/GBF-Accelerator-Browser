@@ -496,9 +496,9 @@ export class WindowDockManager {
     return sanitizeDockState(null)
   }
 
-  private saveStateNow(): void {
+  private saveStateNow(force = false): void {
     try {
-      writeJsonAtomicSync(this.dockStatePath, this.state)
+      writeJsonAtomicSync(this.dockStatePath, this.state, 2, force ? { force: true } : undefined)
     } catch {
       // Ignore write error
     }
@@ -1773,6 +1773,8 @@ export class WindowDockManager {
     this.setExtensionPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
     this.setProfileWindowMode(DEFAULT_DOCK_STATE.profileWindowMode)
     this.setCompanionMode(DEFAULT_DOCK_STATE.companionMode)
+    // Reset is an explicit user action: bypass any quarantine freeze.
+    this.saveStateNow(true)
     return this.getState()
   }
 

@@ -14,10 +14,13 @@ import {
 } from '@shared/types'
 import {
   allocateUniqueFilePath,
+  buildWindowsPortableSwapScript,
   classifyReleaseAssets,
   downloadAssetToFile,
+  fetchTrustedWithManualRedirects,
   isTrustedGithubDownloadUrl,
   launchWindowsPortableSwapper,
+  parseSha256SumsFile,
   pickPreferredAsset,
   stageWindowsPortableZip,
 } from './portableUpdater'
@@ -33,7 +36,8 @@ export interface AutoUpdaterLike {
   forceDevUpdateConfig: boolean
   setFeedURL(options: string | { provider: 'generic'; url: string }): void
   checkForUpdates(): Promise<unknown>
-  downloadUpdate(): Promise<unknown>
+  downloadUpdate(cancellationToken?: unknown): Promise<unknown>
+  createCancellationToken?(): unknown
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
   on(event: string, listener: (...args: unknown[]) => void): unknown
   removeListener?(event: string, listener: (...args: unknown[]) => void): unknown
@@ -328,6 +332,10 @@ export class UpdaterManager {
   private installInProgress = false
   private releasePageUrl: string
   private downloadAbortController: AbortController | null = null
+  /** Monotonic id of the active download; late events from older runs are ignored. */
+  private downloadRun = 0
+  private cancelledRun: number | null = null
+  private activeDownloadCancel: (() => void) | null = null
   private stagedPortable: {
     targetDir: string
     unpackedDir: string
@@ -458,6 +466,47 @@ export class UpdaterManager {
     })
   }
 
+  /**
+   * Resolves the archive SHA-256 from the release asset `digest` or the sibling
+   * `SHA256SUMS.txt` asset. Returns null when neither is available or verifiable.
+   */
+  private async resolveAssetSha256(asset: UpdateReleaseAssetInfo): Promise<string | null> {
+    if (asset.sha256) return asset.sha256
+    let sumsUrl: string
+    try {
+      sumsUrl = new URL('SHA256SUMS.txt', asset.url).toString()
+    } catch {
+      return null
+    }
+    if (!isTrustedGithubDownloadUrl(sumsUrl, this.customFeedUrl)) return null
+    try {
+      const resp = await fetchTrustedWithManualRedirects({
+        url: sumsUrl,
+        fetchFn: this.fetchFn,
+        accept: 'text/plain',
+        signal: AbortSignal.timeout(10_000),
+        validateFinalUrl: (hopUrl) => isTrustedGithubDownloadUrl(hopUrl, this.customFeedUrl),
+      })
+      if (!resp.ok) {
+        void resp.body?.cancel().catch(() => {})
+        return null
+      }
+      const text = await resp.text()
+      if (!text || text.length > 256 * 1024) return null
+      return parseSha256SumsFile(text, path.basename(asset.name))
+    } catch {
+      return null
+    }
+  }
+
+  private removePortableStaging(stagingDir: string): void {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true })
+    } catch {
+      // Staging cleanup is best effort; a leftover directory is removed on the next update.
+    }
+  }
+
   private ensureAutoUpdater(): AutoUpdaterLike {
     if (!this.updater) {
       this.updater = this.updaterAdapterFactory()
@@ -474,6 +523,15 @@ export class UpdaterManager {
       this.listenersBound = true
     }
     return this.updater
+  }
+
+  /** Whether the currently finishing run was explicitly cancelled by the user. */
+  private isCancelledRun(): boolean {
+    return this.cancelledRun !== null && this.cancelledRun === this.downloadRun
+  }
+
+  private clearCancelledRun(): void {
+    this.cancelledRun = null
   }
 
   private bindUpdaterEvents(updater: AutoUpdaterLike): void {
@@ -529,7 +587,7 @@ export class UpdaterManager {
       total?: number
       bytesPerSecond?: number
     }) => {
-      if (this.disposed) return
+      if (this.disposed || this.isCancelledRun()) return
       this.setState({
         phase: 'downloading',
         progress: {
@@ -543,7 +601,7 @@ export class UpdaterManager {
       })
     }
     const onDownloaded = (info: { version?: unknown }) => {
-      if (this.disposed) return
+      if (this.disposed || this.isCancelledRun()) return
       const downloadedVer =
         normalizeVersionString(info?.version) ?? this.state.availableVersion ?? this.currentVersion
       this.setState({
@@ -563,7 +621,7 @@ export class UpdaterManager {
       })
     }
     const onError = (err: unknown) => {
-      if (this.disposed) return
+      if (this.disposed || this.isCancelledRun()) return
       const msg = err instanceof Error ? err.message : String(err)
       this.setState({
         phase: 'error',
@@ -1030,14 +1088,32 @@ export class UpdaterManager {
         error: null,
       })
 
+      this.downloadRun += 1
+      this.clearCancelledRun()
+      const token = updater.createCancellationToken?.()
+      let cancelledLocally = false
+      this.activeDownloadCancel = () => {
+        cancelledLocally = true
+        // electron-updater's CancellationToken exposes `cancel()`; anything else is ignored.
+        const maybeCancel = token as { cancel?: () => void } | undefined
+        try {
+          maybeCancel?.cancel?.()
+        } catch {
+          // Ignore cancellation errors from the adapter
+        }
+      }
       try {
-        await updater.downloadUpdate()
+        await updater.downloadUpdate(token)
       } catch (err) {
-        this.setState({
-          phase: 'error',
-          stageNote: null,
-          error: err instanceof Error ? err.message : String(err),
-        })
+        if (!cancelledLocally && !this.isCancelledRun()) {
+          this.setState({
+            phase: 'error',
+            stageNote: null,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
+      } finally {
+        if (this.activeDownloadCancel) this.activeDownloadCancel = null
       }
       return this.getState()
     }
@@ -1057,6 +1133,18 @@ export class UpdaterManager {
     }
 
     const isPortableSelfUpdate = this.installMode === 'portable'
+    // A portable self-update replaces the installed binaries in place, so it must always be
+    // digest-verified. A plain download-only archive may fall back to the release metadata.
+    const expectedSha256 = isPortableSelfUpdate
+      ? await this.resolveAssetSha256(asset)
+      : asset.sha256
+    if (isPortableSelfUpdate && !expectedSha256) {
+      return this.setState({
+        phase: 'error',
+        stageNote: null,
+        error: 'Update integrity metadata (SHA-256) is unavailable; refusing to install',
+      })
+    }
     const stagingDir = path.join(this.userDataPath || os.tmpdir(), '_update_staging')
     const destPath = isPortableSelfUpdate
       ? path.join(stagingDir, path.basename(asset.name))
@@ -1090,7 +1178,7 @@ export class UpdaterManager {
         url: asset.url,
         destPath,
         expectedSize: asset.size,
-        expectedSha256: asset.sha256,
+        expectedSha256,
         fetchFn: this.fetchFn,
         signal: controller.signal,
         validateFinalUrl: (finalUrl) => isTrustedGithubDownloadUrl(finalUrl, this.customFeedUrl),
@@ -1127,6 +1215,7 @@ export class UpdaterManager {
           zipPath: downloaded.filePath,
           stagingDir,
           expectedExeName,
+          signal: controller.signal,
         })
         if (this.disposed || this.downloadAbortController !== controller) {
           return this.getState()
@@ -1154,8 +1243,12 @@ export class UpdaterManager {
         error: null,
       })
     } catch (err) {
+      if (isPortableSelfUpdate) {
+        this.stagedPortable = null
+        this.removePortableStaging(stagingDir)
+      }
       if (this.disposed || this.downloadAbortController !== controller) return this.getState()
-      if (isAbortError(err) || controller.signal.aborted) {
+      if (isAbortError(err) || controller.signal.aborted || this.isCancelledRun()) {
         this.setState({
           phase: 'available',
           progress: null,
@@ -1182,9 +1275,23 @@ export class UpdaterManager {
     if (this.disposed || this.state.phase !== 'downloading') {
       return this.getState()
     }
+    // Invalidate the current run so late `download-progress` / `update-downloaded` events from
+    // electron-updater cannot resurrect a cancelled download.
+    this.cancelledRun = this.downloadRun
+    const activeCancel = this.activeDownloadCancel
+    this.activeDownloadCancel = null
+    try {
+      activeCancel?.()
+    } catch {
+      // Cancellation is best effort; the generation guard above is authoritative.
+    }
     if (this.downloadAbortController) {
       this.downloadAbortController.abort()
       this.downloadAbortController = null
+    }
+    if (this.installMode === 'portable') {
+      this.stagedPortable = null
+      this.removePortableStaging(path.join(this.userDataPath || os.tmpdir(), '_update_staging'))
     }
     return this.setState({
       phase: 'available',
@@ -1211,8 +1318,19 @@ export class UpdaterManager {
         return { ok: false, error: 'Portable staging directory unavailable' }
       }
       this.installInProgress = true
+      let tornDown = false
       try {
+        // Validate every swapper input while the app is still alive: a bad path must not
+        // surface only after windows have been torn down.
+        buildWindowsPortableSwapScript({
+          pid: process.pid,
+          targetDir: staged.targetDir,
+          unpackedDir: staged.unpackedDir,
+          stagingDir: staged.stagingDir,
+          exeName: staged.exeName,
+        })
         await this.onBeforeInstallShutdown?.()
+        tornDown = true
         this.launchPortableSwapperFn({
           pid: process.pid,
           targetDir: staged.targetDir,
@@ -1226,6 +1344,7 @@ export class UpdaterManager {
         this.installInProgress = false
         const msg = err instanceof Error ? err.message : String(err)
         this.setState({ phase: 'error', error: msg })
+        if (tornDown) this.showPostShutdownError(msg)
         return { ok: false, error: msg }
       }
     }
@@ -1235,8 +1354,10 @@ export class UpdaterManager {
     }
 
     this.installInProgress = true
+    let tornDown = false
     try {
       await this.onBeforeInstallShutdown?.()
+      tornDown = true
       const updater = this.ensureAutoUpdater()
       updater.quitAndInstall(false, true)
       return { ok: true }
@@ -1247,7 +1368,17 @@ export class UpdaterManager {
         phase: 'error',
         error: msg,
       })
+      // Windows are gone at this point, so a dialog is the only way to surface the failure.
+      if (tornDown) this.showPostShutdownError(msg)
       return { ok: false, error: msg }
+    }
+  }
+
+  private showPostShutdownError(message: string): void {
+    try {
+      dialog.showErrorBox('GBF Accelerator Browser', message)
+    } catch {
+      // Dialog availability differs in headless/unit environments.
     }
   }
 
@@ -1375,5 +1506,8 @@ export class UpdaterManager {
       }
     }
     this.boundHandlers = []
+    this.activeDownloadCancel = null
+    this.stagedPortable = null
+    this.removePortableStaging(path.join(this.userDataPath || os.tmpdir(), '_update_staging'))
   }
 }

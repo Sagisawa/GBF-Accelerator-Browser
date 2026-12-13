@@ -1,11 +1,12 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import type { AddressInfo, Socket } from 'node:net'
+import type { Socket } from 'node:net'
 import path from 'node:path'
 import {
   isPlainJsonObject,
   readJsonFileWithQuarantine,
+  unfreezeStoragePath,
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -42,8 +43,10 @@ import {
   buildUserscriptRunner,
   type UserscriptRequireSource,
 } from './userscripts/mv3Templates'
+import { pickSafePort } from './extensionBridge/netPorts'
 import {
   fetchWithSafeRedirects,
+  type SafeRedirectLookup,
   getElectronNetFetch,
   getElectronUserscriptRelayFetch,
   isBlockedRemoteHostname,
@@ -88,6 +91,7 @@ export class UserscriptHost {
   private readonly scriptsDir: string
   private readonly stagedDir: string
   private readonly customFetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  private readonly lookupFn?: SafeRedirectLookup
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
   private loadedExtension: Extension | null = null
@@ -126,6 +130,7 @@ export class UserscriptHost {
     userDataDir: string
     getLanguage?: () => AppLanguage
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+    lookupFn?: SafeRedirectLookup
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
   }) {
     this.onCorruptStorage = options.onCorruptStorage
@@ -133,6 +138,7 @@ export class UserscriptHost {
     this.scriptsDir = path.join(options.userDataDir, 'userscripts')
     this.stagedDir = path.join(options.userDataDir, 'userscripts-staged')
     this.customFetchFn = options.fetchFn
+    this.lookupFn = options.lookupFn
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
   }
@@ -269,9 +275,9 @@ export class UserscriptHost {
     }
   }
 
-  private saveConfig(): void {
+  private saveConfig(force = false): void {
     try {
-      writeJsonAtomicSync(this.configPath, this.config)
+      writeJsonAtomicSync(this.configPath, this.config, 2, force ? { force: true } : undefined)
     } catch {
       // Ignore write error
     }
@@ -378,6 +384,13 @@ export class UserscriptHost {
     )
   }
 
+  private safeRedirectOptions(allowHttp: boolean) {
+    return {
+      allowHttp,
+      ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
+    }
+  }
+
   private async fetchTextWithTimeout(
     fetcher: (url: string, init?: RequestInit) => Promise<Response>,
     url: string,
@@ -401,7 +414,7 @@ export class UserscriptHost {
           method: 'GET',
           signal: controller.signal,
         },
-        { allowHttp: false },
+        this.safeRedirectOptions(false),
       )
       if (!resp.ok) {
         return {
@@ -823,6 +836,8 @@ export class UserscriptHost {
     } catch {
       // Ignore cleanup errors
     }
+    // The explicit reset removed the unreadable file; let later saves work again.
+    unfreezeStoragePath(this.configPath)
     this.config = {
       schemaVersion: USERSCRIPTS_CONFIG_SCHEMA_VERSION,
       masterEnabled: false,
@@ -1077,15 +1092,28 @@ export class UserscriptHost {
         this.handleRelayUpgrade(req, socket as Socket)
       })
       server.unref()
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(0, '127.0.0.1', () => {
-          server.removeListener('error', reject)
-          resolve()
-        })
+      const port = await pickSafePort({
+        listenOnce: () =>
+          new Promise<number>((resolve, reject) => {
+            const onError = (err: Error): void => reject(err)
+            server.once('error', onError)
+            server.listen(0, '127.0.0.1', () => {
+              server.off('error', onError)
+              const addr = server.address()
+              if (!addr || typeof addr === 'string') {
+                reject(new Error('Userscript relay failed to bind a TCP port'))
+                return
+              }
+              resolve(addr.port)
+            })
+          }),
+        close: () =>
+          new Promise<void>((resolve) => {
+            server.close(() => resolve())
+          }),
       })
       this.relayServer = server
-      this.relayPort = (server.address() as AddressInfo).port
+      this.relayPort = port
       return this.relayPort
     })()
     try {
@@ -1275,6 +1303,7 @@ export class UserscriptHost {
 
       const resp = await fetchWithSafeRedirects(fetcher, targetUrl.toString(), fetchInit, {
         allowHttp: true,
+        ...(this.lookupFn ? { lookup: this.lookupFn } : {}),
       })
       const responseHeadersArray: Array<[string, string]> = []
       const headerLines: string[] = []

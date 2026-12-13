@@ -193,6 +193,8 @@ export class EngineManager {
   private resolveBootstrapDispatched: (() => void) | null = null
   private spawnedControlPort: number | null = null
   private stopping = false
+  /** Memoized teardown so concurrent stop() callers await the real child exit. */
+  private stopPromise: Promise<void> | null = null
   private unexpectedExitHandler:
     | ((details: { code: number | null; signal: string | null }) => void)
     | null = null
@@ -824,6 +826,14 @@ export class EngineManager {
   }
 
   async stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise
+    this.stopPromise = this.performStop().finally(() => {
+      this.stopPromise = null
+    })
+    return this.stopPromise
+  }
+
+  private async performStop(): Promise<void> {
     this.stopping = true
     this.cachedCaBundle = null
     this.caFetchInFlight = null
@@ -869,7 +879,24 @@ export class EngineManager {
         } catch {
           // Ignore
         }
-        resolve()
+        if (process.platform === 'win32') {
+          resolve()
+          return
+        }
+        // POSIX: escalate if the sidecar ignored SIGTERM.
+        const killTimer = setTimeout(() => {
+          try {
+            child.kill('SIGKILL')
+          } catch {
+            // Ignore
+          }
+          resolve()
+        }, 1500)
+        killTimer.unref?.()
+        child.once('exit', () => {
+          clearTimeout(killTimer)
+          resolve()
+        })
       }, 2500)
       child.once('exit', () => {
         clearTimeout(timer)

@@ -21,6 +21,11 @@ import type { ProfileRuntime } from '../profileRuntime'
 import { isPlainTextOnlyClipboardItems } from '../raidIdAutoPaste'
 import type { IpcContext } from './context'
 
+/** Electron menus treat `&` as a mnemonic marker; user file names must be escaped. */
+function escapeMenuLabel(value: string): string {
+  return value.replace(/&/g, '&&')
+}
+
 export function buildDownloadsMenuTemplate(
   ctx: IpcContext,
   runtime: ProfileRuntime,
@@ -39,7 +44,7 @@ export function buildDownloadsMenuTemplate(
       const speedText =
         item.speedBytesPerSec > 0 ? ` · ${formatDownloadBytes(item.speedBytesPerSec)}/s` : ''
       template.push({
-        label: `${item.filename} — ${pctText}${speedText}`,
+        label: escapeMenuLabel(`${item.filename} — ${pctText}${speedText}`),
         submenu: [
           {
             label: ctx.t('menus.downloads.cancelDownload'),
@@ -52,7 +57,7 @@ export function buildDownloadsMenuTemplate(
     } else if (item.state === 'completed') {
       const sizeText = formatDownloadBytes(item.totalBytes || item.receivedBytes)
       template.push({
-        label: `${item.filename} — ${ctx.t('menus.downloads.completed')} (${sizeText})`,
+        label: escapeMenuLabel(`${item.filename} — ${ctx.t('menus.downloads.completed')} (${sizeText})`),
         submenu: [
           {
             label: ctx.t('menus.downloads.openFile'),
@@ -74,7 +79,7 @@ export function buildDownloadsMenuTemplate(
           ? ctx.t('menus.downloads.cancelled')
           : ctx.t('menus.downloads.interrupted')
       template.push({
-        label: `${item.filename} — ${stateLabel}`,
+        label: escapeMenuLabel(`${item.filename} — ${stateLabel}`),
         enabled: false,
       })
     }
@@ -163,6 +168,19 @@ export function registerToolsIpc(ctx: IpcContext): void {
       return { canceled: true }
     }
     try {
+      const MAX_IMPORT_BYTES = 10 * 1024 * 1024
+      const stat = fs.statSync(result.filePaths[0])
+      if (!stat.isFile() || stat.size > MAX_IMPORT_BYTES) {
+        return {
+          canceled: false,
+          result: {
+            ok: false,
+            state: ctx.bookmarkManager.getState(),
+            warnings: [],
+            error: ctx.t('settings.dataManagement.errFileTooLarge'),
+          },
+        }
+      }
       const content = fs.readFileSync(result.filePaths[0], 'utf8')
       return { canceled: false, result: ctx.bookmarkManager.importFromJsonText(content) }
     } catch (err) {

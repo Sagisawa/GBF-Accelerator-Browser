@@ -217,13 +217,13 @@ export class ProfileManager {
     this.saveProfiles()
   }
 
-  private saveProfiles(): void {
+  private saveProfiles(force = false): void {
     try {
       fs.mkdirSync(this.userDataDir, { recursive: true })
       const payload: PersistedProfilesFile = {
         profiles: this.profiles.map((p) => ({ ...p })),
       }
-      writeJsonAtomicSync(this.profilesPath, payload)
+      writeJsonAtomicSync(this.profilesPath, payload, 2, force ? { force: true } : undefined)
     } catch {
       // Ignore write failure
     }
@@ -506,7 +506,7 @@ export class ProfileManager {
       } else {
         delete def.gameEntry
       }
-      this.saveProfiles()
+      this.saveProfiles(true)
       this.emitChanged()
       return { status: 'updated', profile: this.toProfileInfo(def) }
     }
@@ -527,7 +527,7 @@ export class ProfileManager {
         delete existing.gameEntry
       }
       this.ensureProfileDataDir(existing.id)
-      this.saveProfiles()
+      this.saveProfiles(true)
       this.emitChanged()
       return { status: 'updated', profile: this.toProfileInfo(existing) }
     }
@@ -587,7 +587,7 @@ export class ProfileManager {
     }
 
     this.profiles = [createDefaultEntry()]
-    this.saveProfiles()
+    this.saveProfiles(true)
     this.emitChanged()
   }
 }

@@ -83,7 +83,10 @@ export interface DataManagementRuntimeLike {
       immersiveMode?: boolean
     }
     getGameTabInfo(): { id: number }
-    applyLayoutPreferences(prefs: Partial<BrowserLayoutSnapshot>): Promise<unknown>
+    applyLayoutPreferences(
+      prefs: Partial<BrowserLayoutSnapshot>,
+      options?: { force?: boolean },
+    ): Promise<unknown>
     resetLayoutPreferences(options?: { clearWindowBounds?: boolean }): Promise<unknown>
     mountPrimarySidePanel?(sidePanelUrl: string | null, gameSession: unknown): void
     /** @deprecated use mountPrimarySidePanel */
@@ -485,8 +488,13 @@ export class DataManagementService {
     let addedCount = 0
     let updatedCount = 0
     let skippedCount = 0
+    // A hostile or corrupted bundle must not be able to create thousands of profiles
+    // (each one owns a Chromium partition directory).
+    const MAX_IMPORTED_ACCOUNTS = 50
+    const accountsToApply = rawAccounts.slice(0, MAX_IMPORTED_ACCOUNTS)
+    skippedCount += Math.max(0, rawAccounts.length - accountsToApply.length)
 
-    for (const rawItem of rawAccounts) {
+    for (const rawItem of accountsToApply) {
       if (!isPlainObject(rawItem)) {
         skippedCount++
         continue
@@ -538,7 +546,8 @@ export class DataManagementService {
           await running.windowManager.applyLayoutPreferences(layoutPrefs)
         } else {
           const layoutPath = path.join(dataDir, 'layout.json')
-          const existing = readJsonFileSafe<Record<string, unknown>>(layoutPath) ?? {}
+          const rawExisting = readJsonFileSafe<unknown>(layoutPath)
+          const existing = isPlainObject(rawExisting) ? rawExisting : {}
           writeJsonFileSafe(layoutPath, { ...existing, ...layoutPrefs })
         }
       }
@@ -548,7 +557,8 @@ export class DataManagementService {
           running.setTarouSoundEnabled(rawItem.tarouSoundEnabled)
         } else {
           const tarouPath = path.join(dataDir, 'tarou-host.json')
-          const existingTarou = readJsonFileSafe<Record<string, unknown>>(tarouPath) ?? {}
+          const rawExistingTarou = readJsonFileSafe<unknown>(tarouPath)
+          const existingTarou = isPlainObject(rawExistingTarou) ? rawExistingTarou : {}
           writeJsonFileSafe(tarouPath, {
             ...existingTarou,
             soundEnabled: rawItem.tarouSoundEnabled,
@@ -679,20 +689,30 @@ export class DataManagementService {
         return { ok: false, error: this.t('settings.dataManagement.errAccountsDisabledForImport') }
       }
       const backupPath = await this.createAutoBackup('accounts-import')
-      const counts = await this.applyAccountsEntries(parsed.accounts as unknown[])
-      return {
-        ok: true,
-        ...(backupPath ? { backupPath } : {}),
-        accountsAdded: counts.addedCount,
-        accountsUpdated: counts.updatedCount,
-        accountsSkipped: counts.skippedCount,
+      try {
+        const counts = await this.applyAccountsEntries(parsed.accounts as unknown[])
+        return {
+          ok: true,
+          ...(backupPath ? { backupPath } : {}),
+          accountsAdded: counts.addedCount,
+          accountsUpdated: counts.updatedCount,
+          accountsSkipped: counts.skippedCount,
+        }
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
+        return {
+          ok: false,
+          ...(backupPath ? { backupPath } : {}),
+          error: backupPath ? `${detail} (backup: ${backupPath})` : detail,
+        }
       }
     }
 
     const warnings: string[] = []
     const backupPath = await this.createAutoBackup('config-import')
 
-    if (isPlainObject(parsed.appSettings)) {
+    try {
+      if (isPlainObject(parsed.appSettings)) {
       const s = parsed.appSettings
       const theme: AppTheme | undefined =
         s.theme === 'light' || s.theme === 'dark' ? s.theme : undefined
@@ -835,14 +855,14 @@ export class DataManagementService {
 
     if (isPlainObject(parsed.primaryLayout)) {
       const layoutPrefs = sanitizeLayoutPrefs(parsed.primaryLayout)
-      const defaultRuntime =
-        this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
-        this.deps.coordinator.getPrimaryRuntime()
+      // Imports always target the default profile, never whichever account is active.
+      const defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
       if (defaultRuntime) {
-        await defaultRuntime.windowManager.applyLayoutPreferences(layoutPrefs)
+        await defaultRuntime.windowManager.applyLayoutPreferences(layoutPrefs, { force: true })
       }
       const defaultLayoutPath = path.join(this.userDataDir, 'layout.json')
-      const existingLayout = readJsonFileSafe<Record<string, unknown>>(defaultLayoutPath) ?? {}
+      const rawExistingLayout = readJsonFileSafe<unknown>(defaultLayoutPath)
+      const existingLayout = isPlainObject(rawExistingLayout) ? rawExistingLayout : {}
       writeJsonFileSafe(defaultLayoutPath, {
         ...existingLayout,
         ...layoutPrefs,
@@ -851,9 +871,7 @@ export class DataManagementService {
 
     if (isPlainObject(parsed.floatingBall)) {
       const nextBalls = sanitizeFloatingBallState(parsed.floatingBall)
-      const defaultRuntime =
-        this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
-        this.deps.coordinator.getPrimaryRuntime()
+      const defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
       if (defaultRuntime) {
         defaultRuntime.floatingBallManager.replaceState(nextBalls)
       } else {
@@ -890,6 +908,14 @@ export class DataManagementService {
         : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
     }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        ...(backupPath ? { backupPath } : {}),
+        error: backupPath ? `${detail} (backup: ${backupPath})` : detail,
+      }
+    }
   }
 
   async resetBrowserSettings(): Promise<ResetBrowserSettingsResult> {
@@ -898,9 +924,8 @@ export class DataManagementService {
     this.deps.bookmarkManager.resetDefaults()
     this.deps.gestureManager.resetConfig()
 
-    const defaultRuntime =
-      this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID) ??
-      this.deps.coordinator.getPrimaryRuntime()
+    // Never reset the layout/overlays of a secondary account that happens to be active.
+    const defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
     if (defaultRuntime) {
       await defaultRuntime.windowManager.resetLayoutPreferences()
       await defaultRuntime.userscriptHost?.setClipboardReadEnabled?.(false).catch(() => {})
@@ -988,11 +1013,28 @@ export class DataManagementService {
 
     let defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
     if (!defaultRuntime && this.deps.coordinator.listRuntimes().length > 0 && this.deps.coordinator.openProfile) {
-      await this.deps.coordinator.openProfile(DEFAULT_PROFILE_ID).catch(() => {})
+      try {
+        await this.deps.coordinator.openProfile(DEFAULT_PROFILE_ID)
+      } catch {
+        // Never fall back to a secondary profile: resetAllProfilesToDefault() below deletes the
+        // surviving profile's directory/partition, which would leave the app on a wiped account.
+        return {
+          ok: false,
+          ...(backupPath ? { backupPath } : {}),
+          error: this.t('settings.dataManagement.errDefaultProfileUnavailable'),
+        }
+      }
       defaultRuntime = this.deps.coordinator.getRuntime(DEFAULT_PROFILE_ID)
+      if (!defaultRuntime) {
+        return {
+          ok: false,
+          ...(backupPath ? { backupPath } : {}),
+          error: this.t('settings.dataManagement.errDefaultProfileUnavailable'),
+        }
+      }
     }
 
-    const survivor = defaultRuntime ?? this.deps.coordinator.getPrimaryRuntime()
+    const survivor = defaultRuntime
     for (const rt of [...this.deps.coordinator.listRuntimes()]) {
       if (rt !== survivor) {
         await rt.dispose().catch(() => {})

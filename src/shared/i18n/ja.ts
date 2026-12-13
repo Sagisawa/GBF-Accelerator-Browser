@@ -532,6 +532,8 @@ export const ja: TranslationSchema = {
       errOperationFailed: '操作に失敗しました：{error}',
       errInvalidJson: '有効な JSON ファイルではありません',
       errInvalidBundle: '設定ファイルの構造が無効です',
+      errDefaultProfileUnavailable: '既定のアカウントを開けないため、初期化を中止しました',
+      errFileTooLarge: 'インポートファイルが大きすぎます（上限 10 MB）',
       errWrongBrowserFormat: '対応していない設定バックアップ形式です',
       errAccountsDisabledForImport: 'アカウント設定のみのファイルです。「アカウント一覧と個別設定を含める」を有効にしてから読み込んでください',
     },

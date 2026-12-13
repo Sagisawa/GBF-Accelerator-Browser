@@ -259,20 +259,127 @@ function syncFromLocal(candidatePath, destPath, metaPath, opts) {
   console.log(`[sync-engine] Copied local engine: ${candidatePath} -> ${destPath}`)
 }
 
-function buildGithubHeaders(accept = 'application/vnd.github+json') {
+const TRUSTED_GITHUB_HOSTS = new Set([
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+  'codeload.github.com',
+])
+
+/** Only GitHub-owned HTTPS hosts may receive the Authorization header. */
+function isTrustedGithubUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl))
+    return parsed.protocol === 'https:' && TRUSTED_GITHUB_HOSTS.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+function buildGithubHeaders(accept = 'application/vnd.github+json', requestUrl = '') {
   const headers = {
     'User-Agent': 'gbf-accelerator-browser-sync-engine',
     Accept: accept,
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN
-  if (token) {
+  if (token && isTrustedGithubUrl(requestUrl)) {
     headers.Authorization = `Bearer ${token}`
   }
   return headers
 }
 
 function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`
+  // PowerShell 5.1 treats the Unicode single-quote variants as string delimiters too.
+  return `'${String(value).replace(/['\u2018\u2019\u201a\u201b]/g, (m) => m + m)}'`
+}
+
+const ZIP_EOCD_SIGNATURE = 0x06054b50
+const ZIP_CENTRAL_SIGNATURE = 0x02014b50
+const MAX_ZIP_ENTRIES = 20000
+const MAX_ZIP_TOTAL_UNCOMPRESSED = 1.5 * 1024 * 1024 * 1024
+
+function isUnsafeZipEntryName(name) {
+  if (!name || /[\0\r\n]/.test(name)) return true
+  const normalized = name.replace(/\\/g, '/')
+  if (normalized.startsWith('/')) return true
+  if (/^[A-Za-z]:/.test(normalized)) return true
+  return normalized.split('/').some((segment) => segment === '..')
+}
+
+/**
+ * Validates the ZIP central directory before any extraction tool sees the archive.
+ * Mirrors `validatePortableZipArchive` in the Electron updater.
+ */
+function validateZipEntries(zipPath) {
+  const stat = fs.statSync(zipPath)
+  if (!stat.isFile() || stat.size < 22) {
+    throw new Error('Engine archive is not a valid ZIP file')
+  }
+  const tailSize = Math.min(stat.size, 65557)
+  const tail = Buffer.alloc(tailSize)
+  const fd = fs.openSync(zipPath, 'r')
+  try {
+    fs.readSync(fd, tail, 0, tailSize, stat.size - tailSize)
+  } finally {
+    fs.closeSync(fd)
+  }
+  let eocd = -1
+  for (let i = tail.length - 22; i >= 0; i -= 1) {
+    if (tail.readUInt32LE(i) === ZIP_EOCD_SIGNATURE) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) throw new Error('Engine archive is missing its ZIP central directory')
+  const entryCount = tail.readUInt16LE(eocd + 10)
+  const centralSize = tail.readUInt32LE(eocd + 12)
+  const centralOffset = tail.readUInt32LE(eocd + 16)
+  if (entryCount === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff) {
+    throw new Error('ZIP64 engine archives are not supported')
+  }
+  if (entryCount > MAX_ZIP_ENTRIES) throw new Error('Engine archive contains too many entries')
+  if (centralSize > 32 * 1024 * 1024 || centralOffset + centralSize > stat.size) {
+    throw new Error('Engine archive central directory is out of bounds')
+  }
+  const dir = Buffer.alloc(centralSize)
+  if (centralSize > 0) {
+    const dirFd = fs.openSync(zipPath, 'r')
+    try {
+      fs.readSync(dirFd, dir, 0, centralSize, centralOffset)
+    } finally {
+      fs.closeSync(dirFd)
+    }
+  }
+  let offset = 0
+  let totalUncompressed = 0
+  for (let index = 0; index < entryCount; index += 1) {
+    if (offset + 46 > dir.length) throw new Error('Engine archive central directory is truncated')
+    if (dir.readUInt32LE(offset) !== ZIP_CENTRAL_SIGNATURE) {
+      throw new Error('Engine archive central directory is malformed')
+    }
+    const uncompressedSize = dir.readUInt32LE(offset + 24)
+    const nameLength = dir.readUInt16LE(offset + 28)
+    const extraLength = dir.readUInt16LE(offset + 30)
+    const commentLength = dir.readUInt16LE(offset + 32)
+    const externalAttributes = dir.readUInt32LE(offset + 38)
+    const nameStart = offset + 46
+    const nameEnd = nameStart + nameLength
+    if (nameEnd > dir.length) throw new Error('Engine archive central directory is truncated')
+    const name = dir.subarray(nameStart, nameEnd).toString('utf8')
+    if (isUnsafeZipEntryName(name)) {
+      throw new Error('Engine archive contains an unsafe entry path')
+    }
+    if (((externalAttributes >>> 16) & 0o170000) === 0o120000) {
+      throw new Error('Engine archive contains a symbolic link entry')
+    }
+    totalUncompressed += uncompressedSize
+    if (totalUncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED) {
+      throw new Error('Engine archive expands beyond the allowed size')
+    }
+    offset = nameEnd + extraLength + commentLength
+  }
 }
 
 async function fetchJsonWithTimeout(url, options, timeoutMs) {
@@ -318,7 +425,7 @@ async function downloadFile(url, destPath) {
   try {
     const buffer = await fetchBufferWithTimeout(
       url,
-      { headers: buildGithubHeaders('application/octet-stream') },
+      { headers: buildGithubHeaders('application/octet-stream', url) },
       25_000,
     )
     fs.writeFileSync(destPath, buffer)
@@ -343,7 +450,7 @@ async function downloadFile(url, destPath) {
   )
   const buffer = await fetchBufferWithTimeout(
     url,
-    { headers: buildGithubHeaders('application/octet-stream') },
+    { headers: buildGithubHeaders('application/octet-stream', url) },
     60_000,
   )
   fs.writeFileSync(destPath, buffer)
@@ -355,7 +462,7 @@ async function fetchReleaseMetadata(tag) {
       ? `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`
       : `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${encodeURIComponent(tag)}`
 
-  return fetchJsonWithTimeout(endpoint, { headers: buildGithubHeaders() }, 20_000)
+  return fetchJsonWithTimeout(endpoint, { headers: buildGithubHeaders('application/vnd.github+json', endpoint) }, 20_000)
 }
 
 function selectReleaseAsset(release, platform) {
@@ -373,13 +480,14 @@ function selectReleaseAsset(release, platform) {
 }
 
 function extractZip(zipPath, extractDir) {
+  validateZipEntries(zipPath)
   fs.mkdirSync(extractDir, { recursive: true })
   if (process.platform === 'win32') {
-    const escapedZip = zipPath.replace(/'/g, "''")
-    const escapedDest = extractDir.replace(/'/g, "''")
-    const psCmd = `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${escapedZip}', '${escapedDest}')`
+    const psCmd =
+      '$ErrorActionPreference = \'Stop\'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:GBF_ENGINE_ZIP, $env:GBF_ENGINE_DEST)'
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
       stdio: 'inherit',
+      env: { ...process.env, GBF_ENGINE_ZIP: zipPath, GBF_ENGINE_DEST: extractDir },
     })
   } else {
     execFileSync('unzip', ['-q', '-o', zipPath, '-d', extractDir], { stdio: 'inherit' })
@@ -420,6 +528,9 @@ async function syncFromRelease(destPath, metaPath, opts) {
     )
   }
 
+  if (!isTrustedGithubUrl(asset.browser_download_url)) {
+    throw new Error('Release asset download URL is not a trusted GitHub host')
+  }
   const assetDigest = typeof asset.digest === 'string' ? asset.digest.toLowerCase() : null
   const existingMeta = readMeta(metaPath)
   const metaMatchesRelease =
@@ -462,7 +573,7 @@ async function syncFromRelease(destPath, metaPath, opts) {
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-engine-sync-'))
   try {
-    const zipPath = path.join(tempDir, asset.name)
+    const zipPath = path.join(tempDir, path.basename(asset.name))
     const extractDir = path.join(tempDir, 'extracted')
 
     console.log(`[sync-engine] Downloading ${asset.name} (${asset.size ?? '?'} bytes)...`)

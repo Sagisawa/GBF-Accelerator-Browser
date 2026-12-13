@@ -25,6 +25,8 @@ import {
 } from '@shared/userscripts'
 
 const tempDirs: string[] = []
+/** Deterministic DNS stub so relay/source fetches never hit live DNS in unit tests. */
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }]
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -133,7 +135,7 @@ GM_setValue('hello', 'world');`
     fs.writeFileSync(sourceFile, originalBody, 'utf8')
 
     const { session, loadExtension, removeExtension } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
 
     expect(host.getStatus().masterEnabled).toBe(false)
@@ -220,7 +222,7 @@ GM_setValue('hello', 'world');`
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
 
     const badRes = await host.importFile(badFile)
@@ -277,7 +279,7 @@ GM_setValue('hello', 'world');`
     })
 
     const { session, loadExtension } = createMockSession()
-    const host = new UserscriptHost({ userDataDir, fetchFn })
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
     await host.init(session)
 
     const htmlRes = await host.importUrl('https://example.com/wiki.html')
@@ -317,7 +319,7 @@ GM_setValue('hello', 'world');`
       })
     })
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir, fetchFn })
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
     await host.init(session)
     await host.importFile(scriptFile)
     await host.setMasterEnabled(true, { riskAcknowledged: true })
@@ -397,7 +399,7 @@ GM_setValue('hello', 'world');`
     })
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir, fetchFn })
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
     await host.init(session)
     await host.importFile(scriptFile)
     await host.setMasterEnabled(true, { riskAcknowledged: true })
@@ -454,7 +456,7 @@ GM_setValue('hello', 'world');`
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
     const imported = await host.importFile(scriptFile)
     const scriptId = imported.item!.id
@@ -529,7 +531,7 @@ GM_setValue('hello', 'world');`
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
     const resA = await host.importFile(scriptA)
     const resB = await host.importFile(scriptB)
@@ -700,7 +702,7 @@ globalThis.__menuTest = { id1, id1Dup, id2, id2Upd, calls, unregister: GM_unregi
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
     const imported = await host.importFile(scriptFile)
     const scriptId = imported.item!.id
@@ -910,7 +912,7 @@ globalThis.__grantNoneCheck = {
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
     const grantedImported = await host.importFile(grantedFile)
     const noneImported = await host.importFile(grantNoneFile)
@@ -1149,7 +1151,7 @@ globalThis.__grantNoneCheck = {
     })
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir, fetchFn })
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
     await host.init(session)
 
     const goodScript = path.join(tmp, 'with-require.user.js')
@@ -1305,7 +1307,7 @@ globalThis.__fdElCheck = { styleEl, divEl, spanPromise, fdReq, binReq };
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir, fetchFn })
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
     await host.init(session)
     const imported = await host.importFile(scriptFile)
     const scriptId = imported.item!.id
@@ -1487,7 +1489,7 @@ globalThis.__fdElCheck = { styleEl, divEl, spanPromise, fdReq, binReq };
 
     const userDataDir = path.join(tmp, 'profile-data')
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
 
     const refused = await host.setMasterEnabled(true)
@@ -1677,7 +1679,7 @@ window.__noSlashRuns = (window.__noSlashRuns || 0) + 1;`,
     )
 
     const { session } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
     const raidImported = await host.importFile(raidFile)
     const excludeImported = await host.importFile(excludeFile)
@@ -1802,7 +1804,7 @@ window.__noSlashRuns = (window.__noSlashRuns || 0) + 1;`,
     )
 
     const { session, loadExtension } = createMockSession()
-    const host = new UserscriptHost({ userDataDir })
+    const host = new UserscriptHost({ userDataDir, lookupFn: publicLookup })
     await host.init(session)
 
     const impA = await host.importFile(scriptA)

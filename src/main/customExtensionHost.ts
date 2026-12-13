@@ -420,7 +420,8 @@ export class CustomExtensionHost {
         updatedAt: now,
       }
       this.config.extensions.push(entry)
-      this.saveConfig()
+      // Explicit user import must recover a quarantine-frozen config file.
+      this.saveConfig({ force: true })
 
       await this.syncEntrySerialized(entry, initialGameTabId, { forceRestage: true })
       this.emitStatus()

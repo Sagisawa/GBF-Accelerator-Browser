@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import dns from 'node:dns'
 import { isIP } from 'node:net'
 
 const MAX_SAFE_REDIRECTS = 5
@@ -11,6 +12,8 @@ function isBlockedIpv4Tuple(a: number, b: number): boolean {
   if (a === 172 && b >= 16 && b <= 31) return true
   if (a === 192 && b === 168) return true
   if (a === 100 && b >= 64 && b <= 127) return true
+  // 224.0.0.0/4 multicast and 240.0.0.0/4 reserved.
+  if (a >= 224) return true
   return false
 }
 
@@ -87,6 +90,23 @@ export function isBlockedRemoteHostname(rawHost: string): boolean {
   if (ipVersion === 6 || host.includes(':')) {
     const words = expandIpv6ToWords(host)
     if (!words) return true
+    // IPv6 multicast ff00::/8.
+    if ((words[0] & 0xff00) === 0xff00) return true
+    // NAT64 64:ff9b::/96.
+    if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0) {
+      return true
+    }
+    // IPv4-translated ::ffff:0:0/96 (including dotted forms).
+    if (
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0xffff &&
+      words[5] === 0
+    ) {
+      return true
+    }
     const allZeroPrefix = words.slice(0, 7).every((w) => w === 0)
     if (allZeroPrefix && (words[7] === 0 || words[7] === 1)) {
       return true
@@ -143,12 +163,69 @@ export async function readResponseBytesLimited(resp: Response, maxBytes: number)
   return buf
 }
 
+export interface SafeRedirectLookupAddress {
+  address: string
+  family?: number
+}
+
+export type SafeRedirectLookup = (
+  hostname: string,
+) => Promise<ReadonlyArray<SafeRedirectLookupAddress>>
+
+export interface SafeRedirectOptions {
+  allowHttp: boolean
+  /**
+   * Injectible DNS resolver. Production uses `dns.promises.lookup(..., { all: true })`;
+   * tests pass a stub so synthetic hostnames never trigger live lookups.
+   */
+  lookup?: SafeRedirectLookup
+  /** When set, every hop (including redirects) must stay on this origin. */
+  allowedOrigin?: string
+  /** Optional per-hop URL predicate enforced before connecting or following redirects. */
+  validateHopUrl?: (url: string) => boolean
+}
+
+const defaultSafeRedirectLookup: SafeRedirectLookup = async (hostname) =>
+  dns.promises.lookup(hostname, { all: true })
+
+/**
+ * Rejects a hostname that either is itself a reserved address or resolves to one, before the
+ * request is allowed to connect. This closes the DNS-rebinding window where a public name
+ * resolves to loopback/private space only at connect time.
+ */
+async function assertSafeRemoteHostname(
+  hostname: string,
+  lookup: SafeRedirectLookup,
+): Promise<void> {
+  const bareHost = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!bareHost) throw new Error('Blocked redirect target')
+  if (isIP(bareHost) !== 0) {
+    if (isBlockedRemoteHostname(bareHost)) throw new Error('Blocked redirect target')
+    return
+  }
+  let addresses: ReadonlyArray<SafeRedirectLookupAddress>
+  try {
+    addresses = await lookup(bareHost)
+  } catch {
+    throw new Error('Blocked redirect target')
+  }
+  if (!addresses || addresses.length === 0) {
+    throw new Error('Blocked redirect target')
+  }
+  for (const entry of addresses) {
+    if (!entry || typeof entry.address !== 'string' || isBlockedRemoteHostname(entry.address)) {
+      throw new Error('Blocked redirect target')
+    }
+  }
+}
+
 export async function fetchWithSafeRedirects(
   fetcher: (url: string, init?: RequestInit) => Promise<Response>,
   initialUrl: string,
   init: RequestInit,
-  options: { allowHttp: boolean },
+  options: SafeRedirectOptions,
 ): Promise<Response> {
+  const lookup = options.lookup ?? defaultSafeRedirectLookup
   let currentUrl = initialUrl
   let currentInit: RequestInit = { ...init, redirect: 'manual' }
 
@@ -160,11 +237,20 @@ export async function fetchWithSafeRedirects(
     if (!protocolOk || isBlockedRemoteHostname(parsed.hostname)) {
       throw new Error('Blocked redirect target')
     }
+    if (options.allowedOrigin && parsed.origin !== options.allowedOrigin) {
+      throw new Error('Blocked redirect target')
+    }
+    if (options.validateHopUrl && !options.validateHopUrl(currentUrl)) {
+      throw new Error('Blocked redirect target')
+    }
+    await assertSafeRemoteHostname(parsed.hostname, lookup)
 
     const resp = await fetcher(currentUrl, currentInit)
     if (resp.status >= 300 && resp.status < 400) {
       const location = resp.headers?.get?.('location')
       if (!location) return resp
+      // The hop body is never read; release the connection before following.
+      await resp.body?.cancel?.().catch?.(() => {})
       if (hop >= MAX_SAFE_REDIRECTS) {
         throw new Error('Too many redirects')
       }
