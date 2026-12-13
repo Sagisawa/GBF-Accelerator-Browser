@@ -69,6 +69,20 @@ export interface CompanionWindowManagerOptions {
     favicons: readonly string[],
     session?: Electron.Session | null,
   ) => void
+  /**
+   * Synchronous, memory-only page-icon lookup (saved cache + transient LRU). Never performs I/O,
+   * so it is safe inside `open()` before the window is shown.
+   */
+  getFaviconDataUrl?: (url: string) => string | null
+  /**
+   * Resolves a live `data:image/png;base64,...` icon for an external page, including sites that
+   * are not in the saved quick-site list. Also feeds the passive observation pool.
+   */
+  resolvePageFavicon?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => Promise<string | null>
   getKeepRunningInBackground?: () => boolean
   getOverlayPersistentWhenUnfocused?: () => boolean
   getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
@@ -125,6 +139,19 @@ export interface CompanionWindowEntry {
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
   currentUrl: string
+  /**
+   * Sanitized `<title>` of the external document currently shown; empty while loading, after a
+   * navigation, or when the document advertises no title (the host label is used instead).
+   */
+  pageTitle: string
+  /** Normalized `data:image/png;base64,...` icon for the current external page, if any. */
+  pageFaviconDataUrl: string | null
+  /** Last OS window title actually applied, so identical updates never reach DWM/WM. */
+  lastAppliedWindowTitle: string
+  /** Pending trailing edge of the 120ms title-sync throttle. */
+  titleSyncTimer: NodeJS.Timeout | null
+  /** True when a title arrived during the current throttle window. */
+  titleSyncPending: boolean
   isProgrammaticResize: boolean
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null

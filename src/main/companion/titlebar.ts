@@ -16,6 +16,10 @@ export interface CompanionTitlebarStateInput {
   theme: 'dark' | 'light'
   language: AppLanguage
   title: string
+  /** Hover tooltip for the title slot; falls back to `title` in the renderer when omitted. */
+  titleTooltip?: string
+  /** External-page favicon as `data:image/png;base64,...`; null on GBF-family pages. */
+  pageFaviconDataUrl?: string | null
   profileColor: string
   currentUrl: string
   mobileViewportMode: boolean
@@ -35,6 +39,10 @@ export function buildCompanionTitlebarState(
     theme: input.theme,
     language: input.language,
     title: input.title,
+    ...(input.titleTooltip !== undefined ? { titleTooltip: input.titleTooltip } : {}),
+    ...(input.pageFaviconDataUrl !== undefined
+      ? { pageFaviconDataUrl: input.pageFaviconDataUrl }
+      : {}),
     profileColor: input.profileColor,
     isMuted: input.isMuted,
     alwaysOnTop: winAlive && input.win.isAlwaysOnTop(),

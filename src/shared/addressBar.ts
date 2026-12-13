@@ -251,6 +251,156 @@ export function isExternalBrowsingUrl(rawUrl: string): boolean {
   }
 }
 
+/**
+ * Upper bound for a page title copied into a native window title.
+ *
+ * Windows truncates taskbar/Alt+Tab labels long before this, but the tooltip and the macOS
+ * window menu show the full string, so an unbounded `<title>` from a hostile or runaway page
+ * would still be pinned in memory and pushed over IPC on every update.
+ */
+export const MAX_EXTERNAL_WINDOW_TITLE_LEN = 120
+
+/**
+ * Collapses whitespace/control characters into single spaces and truncates.
+ *
+ * Shared by quick-site labels and page titles: both are free-form strings scraped from a
+ * document and both end up in places (native menus, window titles) where a raw newline or a
+ * 4 KB title is at best ugly and at worst breaks the OS surface.
+ */
+function collapseTitleWhitespace(rawTitle: string | undefined, maxLen: number): string {
+  if (typeof rawTitle !== 'string' || maxLen <= 0) return ''
+  let out = ''
+  let codePointCount = 0
+  let prevSpace = false
+  for (const ch of rawTitle) {
+    const code = ch.codePointAt(0)!
+    const isWhitespaceOrControl = code < 0x20 || code === 0x7f || /\s/.test(ch)
+    if (isWhitespaceOrControl) {
+      if (out.length > 0 && !prevSpace) {
+        if (codePointCount >= maxLen) break
+        out += ' '
+        codePointCount += 1
+        prevSpace = true
+      }
+      continue
+    }
+    if (codePointCount >= maxLen) break
+    out += ch
+    codePointCount += 1
+    prevSpace = false
+  }
+  return out.trim()
+}
+
+/**
+ * Sanitizes a real document `<title>` for display in a window title / titlebar.
+ *
+ * Returns an empty string when nothing usable is left, which callers treat as "fall back to
+ * the host label" rather than rendering a blank title.
+ */
+export function sanitizeExternalPageTitle(
+  rawTitle: string | undefined,
+  maxLen: number = MAX_EXTERNAL_WINDOW_TITLE_LEN,
+): string {
+  return collapseTitleWhitespace(rawTitle, Math.max(0, maxLen))
+}
+
+function safeDecodeUri(value: string): string {
+  try {
+    return decodeURI(value)
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Sanitizes a title recovered from a committed navigation history entry (e.g. BFCache back/forward
+ * restore where Chromium commits `did-navigate` without always re-firing `page-title-updated`).
+ *
+ * Rejects URL-shaped placeholders that Chromium synthesizes for documents without an explicit
+ * `<title>`, so those continue falling back to the compact host label.
+ */
+export function sanitizeRestoredExternalPageTitle(
+  rawTitle: string | undefined,
+  rawUrl: string,
+  maxLen: number = MAX_EXTERNAL_WINDOW_TITLE_LEN,
+): string {
+  const cleaned = sanitizeExternalPageTitle(rawTitle, maxLen)
+  if (!cleaned) return ''
+  if (!isExternalBrowsingUrl(rawUrl)) return ''
+
+  const normalizedTitle = cleaned.toLowerCase()
+  const compact = formatCompactAddressDisplay(rawUrl)
+  const candidates = new Set<string>()
+  const addVariant = (value: string): void => {
+    if (!value) return
+    const trimmed = value.trim()
+    if (!trimmed) return
+    for (const form of [
+      trimmed,
+      trimmed.replace(/\/+$/, ''),
+      safeDecodeUri(trimmed),
+      safeDecodeUri(trimmed).replace(/\/+$/, ''),
+    ]) {
+      const normalized = sanitizeExternalPageTitle(form, maxLen).toLowerCase()
+      if (normalized) candidates.add(normalized)
+    }
+  }
+
+  addVariant(rawUrl)
+  addVariant(compact)
+  try {
+    const parsed = new URL(rawUrl)
+    addVariant(parsed.host)
+    addVariant(parsed.hostname)
+    addVariant(parsed.hostname.replace(/^www\./i, ''))
+    const withoutWwwCompact = compact.replace(/^www\./i, '')
+    addVariant(withoutWwwCompact)
+  } catch {
+    // Ignore malformed URLs (already rejected by isExternalBrowsingUrl above)
+  }
+
+  return candidates.has(normalizedTitle) ? '' : cleaned
+}
+
+/**
+ * Compact host label for an external page (`https://www.gbf.wiki/x` → `gbf.wiki`).
+ *
+ * Used as the placeholder while the document has no title yet (loading, `explicitSet === false`
+ * or an empty `<title>`), which is what Chrome does as well.
+ */
+export function extractExternalHostLabel(rawUrl: string): string {
+  if (typeof rawUrl !== 'string' || !rawUrl) return ''
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    const host = parsed.hostname.replace(/^www\./i, '').trim()
+    return host ? host.slice(0, MAX_EXTERNAL_WINDOW_TITLE_LEN) : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Display title for a companion / main window currently sitting on `currentUrl`.
+ *
+ * Non-external URLs (GBF, Mobage, GREE, DMM, Yahoo) always keep the caller's branded fallback,
+ * so switching back from a wiki restores the account-labelled title instead of leaking the last
+ * page title.
+ */
+export function resolveExternalPageDisplayTitle(options: {
+  currentUrl: string
+  pageTitle?: string
+  fallbackTitle: string
+}): string {
+  if (!isExternalBrowsingUrl(options.currentUrl)) return options.fallbackTitle
+  return (
+    sanitizeExternalPageTitle(options.pageTitle) ||
+    extractExternalHostLabel(options.currentUrl) ||
+    options.fallbackTitle
+  )
+}
+
 export const MAX_QUICK_SITE_TITLE_LEN = 64
 export const MAX_QUICK_SITE_URL_LEN = 2048
 export const MAX_QUICK_SITE_ID_LEN = 64
@@ -264,24 +414,7 @@ export const GBF_QUICK_SITE_PRESETS: ReadonlyArray<{ title: string; url: string 
 ]
 
 function sanitizeQuickSiteTitleText(rawTitle: string | undefined): string {
-  if (typeof rawTitle !== 'string') return ''
-  let out = ''
-  let prevSpace = false
-  for (let i = 0; i < rawTitle.length; i += 1) {
-    const ch = rawTitle[i]!
-    const code = ch.charCodeAt(0)
-    const isWhitespaceOrControl = code < 0x20 || code === 0x7f || /\s/.test(ch)
-    if (isWhitespaceOrControl) {
-      if (out.length > 0 && !prevSpace) {
-        out += ' '
-        prevSpace = true
-      }
-      continue
-    }
-    out += ch
-    prevSpace = false
-  }
-  return out.trim().slice(0, MAX_QUICK_SITE_TITLE_LEN).trim()
+  return collapseTitleWhitespace(rawTitle, MAX_QUICK_SITE_TITLE_LEN)
 }
 
 export function normalizeQuickSiteUrl(rawUrl: string): string | null {

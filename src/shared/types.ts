@@ -804,6 +804,20 @@ export interface CompanionTitlebarState {
   theme: AppTheme
   language: AppLanguage
   title: string
+  /**
+   * Hover tooltip for the title slot; defaults to `title` when omitted.
+   *
+   * External pages get ` · <account name>` appended here for non-default profiles so several
+   * companion windows on the same wiki stay distinguishable without widening the 34px bar.
+   */
+  titleTooltip?: string
+  /**
+   * Normalized `data:image/png;base64,...` favicon of the external page being shown.
+   *
+   * `null` (or absent) on GBF / Mobage / GREE / DMM / Yahoo pages, and whenever no decodable
+   * icon could be produced — the renderer then falls back to a `<Globe>` glyph.
+   */
+  pageFaviconDataUrl?: string | null
   profileColor: string
   isMuted: boolean
   alwaysOnTop?: boolean

@@ -176,6 +176,7 @@ const {
     ) {
       super()
       this.ctorOpts = { ...opts }
+      this.title = typeof opts.title === 'string' ? opts.title : ''
       this.backgroundColor = opts.backgroundColor ?? ''
       this.bounds = {
         x: opts.x ?? 100,
@@ -240,7 +241,12 @@ const {
     setBackgroundColor(color: string): void {
       this.backgroundColor = color
     }
-    setTitle(): void {}
+    titleCalls: string[] = []
+    title = ''
+    setTitle(next: string): void {
+      this.title = next
+      this.titleCalls.push(next)
+    }
     setMinimumSize(width: number, height: number): void {
       this.setMinimumSizeCalls.push({ width, height })
     }
@@ -4881,6 +4887,417 @@ describe('External browsing companion window sizing and GBF restore', () => {
     } finally {
       companionMgr.closeAll()
       dockManager.dispose()
+    }
+  })
+})
+
+describe('CompanionWindowManager external page title and favicon', () => {
+  const DEFAULT_PROFILE = {
+    id: DEFAULT_PROFILE_ID,
+    name: DEFAULT_PROFILE_NAME,
+    partition: DEFAULT_PROFILE_PARTITION,
+    color: '#38bdf8',
+    isDefault: true,
+    isRunning: true,
+    createdAt: 0,
+  }
+
+  function createManager(
+    dir: string,
+    dockManager: WindowDockManager,
+    extra: {
+      profile?: typeof DEFAULT_PROFILE
+      getFaviconDataUrl?: (url: string) => string | null
+      resolvePageFavicon?: (
+        pageUrl: string,
+        favicons: readonly string[],
+        session?: Electron.Session | null,
+      ) => Promise<string | null>
+    } = {},
+  ) {
+    return new CompanionWindowManager({
+      profile: extra.profile ?? DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+      ...(extra.getFaviconDataUrl ? { getFaviconDataUrl: extra.getFaviconDataUrl } : {}),
+      ...(extra.resolvePageFavicon ? { resolvePageFavicon: extra.resolvePageFavicon } : {}),
+    })
+  }
+
+  /** Companion window + its game/titlebar webContents, with the URL the page reports. */
+  function openExternal(
+    mgr: CompanionWindowManager,
+    url: string,
+  ): {
+    win: InstanceType<typeof MockBrowserWindow>
+    gameWc: {
+      urlOverride: string | null
+      emit: (event: string, ...args: unknown[]) => boolean
+    }
+    titlebarWc: Electron.WebContents
+  } {
+    mgr.open({ url })
+    const record = createdCompanionWindows.at(-1)!
+    const view = createdWebContentsViews.at(-1)!
+    const gameWc = view.webContents as unknown as {
+      urlOverride: string | null
+      emit: (event: string, ...args: unknown[]) => boolean
+    }
+    gameWc.urlOverride = url
+    return {
+      win: record.win,
+      gameWc,
+      titlebarWc: record.win.webContents as unknown as Electron.WebContents,
+    }
+  }
+
+  it('opens an external companion window with the host label, and GBF windows unchanged', () => {
+    const dir = makeTempDir('companion-ext-title-init-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      mgr.open({ url: 'https://gbf.wiki/Main_Page' })
+      expect(createdCompanionWindows.at(-1)!.win.ctorOpts.title).toBe('gbf.wiki')
+
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      expect(createdCompanionWindows.at(-1)!.win.ctorOpts.title).toBe('GBF 伴随窗 · 主账号')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('prefills the titlebar icon from the memory cache when opening a saved site', () => {
+    const dir = makeTempDir('companion-ext-title-prefill-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager, {
+      getFaviconDataUrl: (url) =>
+        url.includes('gbf.wiki') ? 'data:image/png;base64,cached' : null,
+    })
+
+    try {
+      const { titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.pageFaviconDataUrl).toBe(
+        'data:image/png;base64,cached',
+      )
+
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const gbfTitlebar = createdCompanionWindows.at(-1)!.win.webContents as unknown as Electron.WebContents
+      expect(mgr.getTitlebarStateBySender(gbfTitlebar)?.pageFaviconDataUrl).toBeNull()
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('mirrors page-title-updated into the OS title and the titlebar, falling back to the host label', () => {
+    const dir = makeTempDir('companion-ext-title-sync-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      const { win, gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      vi.useFakeTimers()
+      try {
+        gameWc.emit('page-title-updated', {}, '  碧蓝幻想中文维基\u0000- 灰机wiki ', true)
+        expect(win.title).toBe('碧蓝幻想中文维基 - 灰机wiki')
+        expect(mgr.getTitlebarStateBySender(titlebarWc)).toMatchObject({
+          title: '碧蓝幻想中文维基 - 灰机wiki',
+          titleTooltip: '碧蓝幻想中文维基 - 灰机wiki',
+        })
+        vi.advanceTimersByTime(120)
+
+        // `explicitSet === false` means the title was derived from the URL: show the host instead.
+        gameWc.emit('page-title-updated', {}, 'https://gbf.wiki/Main_Page', false)
+        expect(win.title).toBe('gbf.wiki')
+        expect(mgr.getTitlebarStateBySender(titlebarWc)?.title).toBe('gbf.wiki')
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // GBF-family documents never contribute a title.
+      gameWc.urlOverride = 'https://game.granbluefantasy.jp/#quest/assist'
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest/assist')
+      expect(win.title).toBe('GBF 伴随窗 · 主账号')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('throttles a burst of title updates with a leading + trailing edge', () => {
+    const dir = makeTempDir('companion-ext-title-throttle-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      const { win, gameWc } = openExternal(mgr, 'https://timer.test/page')
+      vi.useFakeTimers()
+      try {
+        gameWc.emit('page-title-updated', {}, 'tick 1', true)
+        expect(win.title).toBe('tick 1')
+
+        gameWc.emit('page-title-updated', {}, 'tick 2', true)
+        gameWc.emit('page-title-updated', {}, 'tick 3', true)
+        // Inside the 120ms window the burst is coalesced, not applied one by one.
+        expect(win.title).toBe('tick 1')
+
+        vi.advanceTimersByTime(120)
+        expect(win.title).toBe('tick 3')
+      } finally {
+        vi.useRealTimers()
+      }
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('drops a favicon that resolves after the window navigated to another origin', async () => {
+    const dir = makeTempDir('companion-ext-favicon-race-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const resolvers: Array<(value: string | null) => void> = []
+    const mgr = createManager(dir, dockManager, {
+      resolvePageFavicon: () => new Promise<string | null>((resolve) => resolvers.push(resolve)),
+    })
+
+    try {
+      const { gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      gameWc.emit('page-favicon-updated', {}, ['https://gbf.wiki/icon.png'])
+      await Promise.resolve()
+
+      // The page is replaced before the icon arrives: the late result must not be applied.
+      gameWc.urlOverride = 'https://kamigame.jp/granblue/'
+      gameWc.emit('did-navigate', {}, 'https://kamigame.jp/granblue/')
+      resolvers[0]?.('data:image/png;base64,stale')
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.pageFaviconDataUrl).toBeNull()
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('applies a resolved favicon for the page that is still on screen', async () => {
+    const dir = makeTempDir('companion-ext-favicon-apply-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager, {
+      resolvePageFavicon: async () => 'data:image/png;base64,fresh',
+    })
+
+    try {
+      const { gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      gameWc.emit('page-favicon-updated', {}, ['https://gbf.wiki/icon.png'])
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.pageFaviconDataUrl).toBe(
+        'data:image/png;base64,fresh',
+      )
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('keeps the icon across same-origin navigation and clears it when returning to GBF', () => {
+    const dir = makeTempDir('companion-ext-favicon-nav-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager, {
+      // Only the entry page has a cached icon, so a naive "always ask the cache" implementation
+      // would drop the icon on the same-origin hop and fail the assertion below.
+      getFaviconDataUrl: (url) =>
+        url.includes('Main_Page') ? 'data:image/png;base64,kept' : null,
+    })
+
+    try {
+      const { win, gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.pageFaviconDataUrl).toBe(
+        'data:image/png;base64,kept',
+      )
+
+      // Same origin: the icon survives without a round trip (no flicker between wiki pages).
+      gameWc.urlOverride = 'https://gbf.wiki/Other_Page'
+      gameWc.emit('did-navigate', {}, 'https://gbf.wiki/Other_Page')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.pageFaviconDataUrl).toBe(
+        'data:image/png;base64,kept',
+      )
+
+      // Back to the game: branded title, no page icon.
+      gameWc.urlOverride = 'https://game.granbluefantasy.jp/#quest/assist'
+      gameWc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest/assist')
+      expect(win.title).toBe('GBF 伴随窗 · 主账号')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)).toMatchObject({
+        title: '伴随窗 · 主账号',
+        pageFaviconDataUrl: null,
+      })
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('keeps the external title through language/profile syncs and labels non-default accounts', () => {
+    const dir = makeTempDir('companion-ext-title-profile-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      const { win, gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.wiki/Main_Page')
+      gameWc.emit('page-title-updated', {}, 'GBF Wiki', true)
+      expect(win.title).toBe('GBF Wiki')
+
+      // Switching the UI language must not reset a window that is sitting on an external page.
+      mgr.syncLanguage()
+      expect(win.title).toBe('GBF Wiki')
+
+      mgr.setProfile({ ...DEFAULT_PROFILE, name: '小号', isDefault: false })
+      expect(win.title).toBe('GBF Wiki · 小号')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)).toMatchObject({
+        title: 'GBF Wiki',
+        titleTooltip: 'GBF Wiki · 小号',
+      })
+
+      // The non-default suffix also applies to the loading placeholder.
+      gameWc.emit('did-navigate', {}, 'https://gbf.wiki/Main_Page')
+      expect(win.title).toBe('gbf.wiki · 小号')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('recovers the saved history title on BFCache did-navigate without waiting for page-title-updated', () => {
+    const dir = makeTempDir('companion-ext-bfcache-title-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      const { win, gameWc, titlebarWc } = openExternal(mgr, 'https://gbf.huijiwiki.com/wiki/PageB')
+      const wcWithHistory = gameWc as unknown as {
+        navigationHistory?: {
+          getActiveIndex: () => number
+          getEntryAtIndex: (idx: number) => { url: string; title: string } | undefined
+        }
+      }
+      wcWithHistory.navigationHistory = {
+        getActiveIndex: () => 0,
+        getEntryAtIndex: () => ({
+          url: 'https://gbf.huijiwiki.com/wiki/PageA',
+          title: 'Page A - 灰机wiki',
+        }),
+      }
+
+      gameWc.urlOverride = 'https://gbf.huijiwiki.com/wiki/PageA'
+      gameWc.emit('did-navigate', {}, 'https://gbf.huijiwiki.com/wiki/PageA')
+      expect(win.title).toBe('Page A - 灰机wiki')
+      expect(mgr.getTitlebarStateBySender(titlebarWc)?.title).toBe('Page A - 灰机wiki')
+
+      // URL-shaped placeholder titles in history entries are ignored in favour of the host label.
+      wcWithHistory.navigationHistory = {
+        getActiveIndex: () => 0,
+        getEntryAtIndex: () => ({
+          url: 'https://gbf.wiki/No_Title_Page',
+          title: 'gbf.wiki/No_Title_Page',
+        }),
+      }
+      gameWc.urlOverride = 'https://gbf.wiki/No_Title_Page'
+      gameWc.emit('did-navigate', {}, 'https://gbf.wiki/No_Title_Page')
+      expect(win.title).toBe('gbf.wiki')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+})
+
+describe('WindowManager main window title for external pages', () => {
+  it('shows the page title in the OS title and restores the branded title on GBF', () => {
+    const dir = makeTempDir('wm-main-title-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+
+    try {
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as InstanceType<typeof MockBrowserWindow>
+      const wc = (gameView as unknown as { webContents: { emit: (event: string, ...args: unknown[]) => boolean } })
+        .webContents
+
+      expect(win.title).toBe('GBF Accelerator Browser')
+
+      wc.emit('did-navigate', {}, 'https://gbf.wiki/Main_Page')
+      expect(win.title).toBe('gbf.wiki - GBF Accelerator Browser')
+
+      wc.emit('page-title-updated', {}, '碧蓝幻想中文维基 - 灰机wiki', true)
+      expect(win.title).toBe('碧蓝幻想中文维基 - 灰机wiki - GBF Accelerator Browser')
+
+      wc.emit('did-navigate', {}, 'https://game.granbluefantasy.jp/#quest/assist')
+      expect(win.title).toBe('GBF Accelerator Browser')
+
+      // A GBF document title never leaks into the branded window title.
+      wc.emit('page-title-updated', {}, 'Granblue Fantasy', true)
+      expect(win.title).toBe('GBF Accelerator Browser')
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('clears the title throttle timer on navigation and recovers BFCache history titles', () => {
+    const dir = makeTempDir('wm-main-title-nav-reset-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+
+    try {
+      const { mainWindow, gameView } = wm.createWindows()
+      const win = mainWindow as unknown as InstanceType<typeof MockBrowserWindow>
+      const wc = (
+        gameView as unknown as {
+          webContents: {
+            emit: (event: string, ...args: unknown[]) => boolean
+            navigationHistory?: {
+              getActiveIndex: () => number
+              getEntryAtIndex: (idx: number) => { url: string; title: string } | undefined
+            }
+          }
+        }
+      ).webContents
+
+      vi.useFakeTimers()
+      try {
+        wc.emit('did-navigate', {}, 'https://site-a.test/page')
+        wc.emit('page-title-updated', {}, 'Site A Tick 1', true)
+        wc.emit('page-title-updated', {}, 'Site A Tick 2', true)
+        expect(win.title).toBe('Site A Tick 1 - GBF Accelerator Browser')
+
+        // Navigating to Site B mid-throttle cancels Site A's cooldown so Site B's first title
+        // applies immediately (leading edge) instead of waiting for Site A's 120ms timer.
+        wc.emit('did-navigate', {}, 'https://site-b.test/page')
+        expect(win.title).toBe('site-b.test - GBF Accelerator Browser')
+
+        // Omitting explicitSet (undefined) matches companionWindow (`explicitSet !== false`).
+        wc.emit('page-title-updated', {}, 'Site B Immediate')
+        expect(win.title).toBe('Site B Immediate - GBF Accelerator Browser')
+
+        // BFCache restore via navigationHistory recovers the title immediately on did-navigate.
+        wc.navigationHistory = {
+          getActiveIndex: () => 0,
+          getEntryAtIndex: () => ({
+            url: 'https://site-a.test/page',
+            title: 'Site A Restored',
+          }),
+        }
+        wc.emit('did-navigate', {}, 'https://site-a.test/page')
+        expect(win.title).toBe('Site A Restored - GBF Accelerator Browser')
+      } finally {
+        vi.useRealTimers()
+      }
+    } finally {
+      wm.dispose()
     }
   })
 })

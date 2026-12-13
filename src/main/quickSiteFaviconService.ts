@@ -40,6 +40,22 @@ const MAX_OBSERVED_URLS_PER_ORIGIN = 8
 const MAX_OBSERVED_INLINE_URL_CHARS = 64 * 1024
 const MAX_OBSERVED_INLINE_PER_ORIGIN = 2
 const MAX_CANDIDATES_PER_SITE = 3
+/**
+ * Bounded in-memory LRU for icons of sites the user did **not** save.
+ *
+ * Visiting a wiki from the address bar must still show its icon, but these origins must never
+ * reach `index.json` / the disk PNG directory: they are not part of the saved list, would eat
+ * the 64-entry quota and would show up in the settings-page snapshot.
+ */
+const MAX_TRANSIENT_FAVICONS = 32
+/**
+ * Transient failures only guard against hammering one origin while the user navigates around
+ * it. Much shorter than `FAILURE_COOLDOWN_MS` because nothing is persisted: a reload is enough
+ * to be worth another try, and a stale in-memory cooldown dies with the process anyway.
+ */
+const TRANSIENT_FAILURE_COOLDOWN_MS = 10 * 60 * 1000
+/** Bounded cooldown lifts, mirroring `MAX_OBSERVED_COOLDOWN_RESETS` for unsaved origins. */
+const MAX_TRANSIENT_COOLDOWN_RESETS = 2
 const SUCCESS_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const FAILURE_COOLDOWN_MS = 6 * 60 * 60 * 1000
 /**
@@ -80,6 +96,25 @@ interface IndexPayload {
 interface ObservedOrigin {
   urls: string[]
   at: number
+}
+
+/** Outcome of `observePageFavicons`, consumed by `resolvePageFavicon` for cooldown decisions. */
+export interface ObservedPageFaviconsInfo {
+  origin: string
+  /** True when the origin is in the user's saved quick-site list. */
+  isSaved: boolean
+  /** True when the caller supplied a reporting session capable of authenticated fallback fetch. */
+  hasReportingSession: boolean
+  /** True when this call registered a reporting session for the first time this run. */
+  sessionGained: boolean
+  /** True when the page advertised an icon URL not seen before for this origin. */
+  hasNewCandidate: boolean
+}
+
+interface TransientFailure {
+  failedAt: number
+  cooldownUntil: number
+  resetsUsed: number
 }
 
 export interface QuickSiteFaviconServiceOptions {
@@ -209,6 +244,10 @@ export class QuickSiteFaviconService {
   /** Bounded counter of cooldown lifts triggered by follow-up `page-favicon-updated` events. */
   private readonly observedCooldownResets = new Map<string, number>()
   private readonly inFlight = new Map<string, Promise<void>>()
+  /** Memory-only icons for unsaved origins, in access order (oldest first). */
+  private readonly transientDataUrls = new Map<string, string>()
+  private readonly transientFailures = new Map<string, TransientFailure>()
+  private readonly transientInFlight = new Map<string, Promise<string | null>>()
   private activeOrigins = new Set<string>()
 
   private loaded = false
@@ -326,6 +365,209 @@ export class QuickSiteFaviconService {
     return icon
   }
 
+  /**
+   * Synchronous, memory-only lookup for a page icon (companion titlebar / main window title).
+   *
+   * Deliberately never calls `ensureLoaded()`: this runs inside `open()` and `did-navigate`, and
+   * a cold start would otherwise synchronously read the index plus up to 64 PNGs while the user
+   * is waiting for a window to appear. A miss simply renders the `<Globe>` fallback for one
+   * frame, then `resolvePageFavicon` fills it in.
+   */
+  getCachedFaviconDataUrl(rawUrl: string): string | null {
+    if (this.disposed) return null
+    const origin = resolveQuickSiteFaviconKey(rawUrl)
+    if (!origin) return null
+    const saved = this.dataUrls.get(origin)
+    if (saved) return saved
+    const transient = this.transientDataUrls.get(origin)
+    if (!transient) return null
+    // Refresh LRU position on hit.
+    this.transientDataUrls.delete(origin)
+    this.transientDataUrls.set(origin, transient)
+    return transient
+  }
+
+  /**
+   * Resolves a live icon for the page the user is currently looking at, including sites that
+   * are **not** in the saved quick-site list.
+   *
+   * Saved origins go through the existing persisted pipeline (`observePageFavicons` →
+   * `ensureForOrigin` → `inFlight` → disk PNG) and therefore cost nothing extra. Unsaved
+   * origins are fetched at most once per origin per cooldown window and kept in a bounded
+   * in-memory LRU, so a wiki visited from the address bar gets an icon without polluting the
+   * saved list, `index.json` or the settings-page snapshot.
+   */
+  async resolvePageFavicon(
+    pageUrl: string,
+    favicons: readonly string[],
+    browsingSession?: Electron.Session | null,
+  ): Promise<string | null> {
+    if (this.disposed || !isExternalBrowsingUrl(pageUrl)) return null
+    const origin = resolveQuickSiteFaviconKey(pageUrl)
+    if (!origin) return null
+    const generation = this.cacheGeneration
+    const info = this.observePageFavicons(pageUrl, favicons, browsingSession)
+    if (!info) return null
+
+    if (info.isSaved) {
+      // `observePageFavicons` already called `ensureLoaded()` and kicked a background fill when
+      // one was due; await that same task instead of issuing a second request for the same origin.
+      const pending = this.inFlight.get(origin)
+      if (pending) await pending.catch(() => {})
+      if (this.disposed || generation !== this.cacheGeneration) return null
+      return this.dataUrls.get(origin) ?? null
+    }
+
+    // Reuse an already-hydrated icon in memory (e.g., an origin recently removed from saved quick
+    // sites) without triggering a synchronous cold disk read for ordinary unsaved browsing.
+    const inMemorySaved = this.dataUrls.get(origin)
+    if (inMemorySaved) return inMemorySaved
+
+    const cached = this.transientDataUrls.get(origin)
+    if (cached) {
+      this.transientDataUrls.delete(origin)
+      this.transientDataUrls.set(origin, cached)
+      return cached
+    }
+    const pendingTransient = this.transientInFlight.get(origin)
+    if (pendingTransient) return pendingTransient
+    if (!this.shouldRetryTransient(origin, info)) return null
+
+    const task: Promise<string | null> = this.withSlot(() =>
+      this.fetchTransientFavicon(origin, generation),
+    ).then(
+      (dataUrl) => {
+        if (this.transientInFlight.get(origin) === task) {
+          this.transientInFlight.delete(origin)
+        }
+        return dataUrl
+      },
+      () => {
+        if (this.transientInFlight.get(origin) === task) {
+          this.transientInFlight.delete(origin)
+        }
+        return null
+      },
+    )
+    this.transientInFlight.set(origin, task)
+    return task
+  }
+
+  private isTransientChallengeCooldown(failure: TransientFailure): boolean {
+    return (
+      failure.failedAt > 0 &&
+      failure.cooldownUntil > failure.failedAt &&
+      failure.cooldownUntil - failure.failedAt <= CHALLENGE_COOLDOWN_MS
+    )
+  }
+
+  /** Whether an unsaved origin may be (re)fetched, honouring its short-lived failure cooldown. */
+  private shouldRetryTransient(origin: string, info: ObservedPageFaviconsInfo): boolean {
+    const failure = this.transientFailures.get(origin)
+    if (!failure) return true
+    if (failure.cooldownUntil <= this.now()) {
+      this.transientFailures.delete(origin)
+      return true
+    }
+    // Mirror the saved-origin path: gaining an authenticated session for the first time drops
+    // the cooldown outright (without burning a bounded lift slot).
+    if (info.sessionGained) {
+      this.transientFailures.delete(origin)
+      return true
+    }
+    // A brand new icon URL or a follow-up visit after a bot-challenge interstitial on an
+    // authenticated session is real new information — allow a bounded number of lifts.
+    if (
+      (info.hasNewCandidate ||
+        (info.hasReportingSession && this.isTransientChallengeCooldown(failure))) &&
+      failure.resetsUsed < MAX_TRANSIENT_COOLDOWN_RESETS
+    ) {
+      failure.resetsUsed += 1
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Fetches an icon for an unsaved origin.
+   *
+   * Skips the HTML head request on purpose: `page-favicon-updated` already delivered the real
+   * icon links of the page that is on screen, so the only extra guess needed is `/favicon.ico`.
+   */
+  private async fetchTransientFavicon(origin: string, generation: number): Promise<string | null> {
+    if (this.disposed) return null
+    const candidates: string[] = []
+    const seen = new Set<string>()
+    for (const url of this.observed.get(origin)?.urls ?? []) {
+      if (seen.has(url)) continue
+      seen.add(url)
+      candidates.push(url)
+    }
+    const fallback = `${origin}/favicon.ico`
+    if (!seen.has(fallback)) candidates.push(fallback)
+
+    let png: Buffer | null = null
+    let challenged = false
+    try {
+      const firstPass = await this.tryCandidates(candidates.slice(0, MAX_CANDIDATES_PER_SITE))
+      png = firstPass.png
+      challenged = firstPass.challenged
+      if (!png && !this.disposed && generation === this.cacheGeneration) {
+        // Same fallback transport as saved origins: the window's own session is the only client
+        // holding a challenge clearance (Cloudflare `cf_clearance`) for this origin.
+        const browsingSession = this.browsingSessions.get(origin)
+        if (browsingSession) {
+          const secondPass = await this.tryCandidates(
+            candidates.slice(0, MAX_CANDIDATES_PER_SITE),
+            browsingSession,
+          )
+          png = secondPass.png
+          challenged = challenged || secondPass.challenged
+        }
+      }
+    } catch {
+      png = null
+    }
+    // A reset (clear cached favicons / clear all data) may have happened while on the wire.
+    if (this.disposed || generation !== this.cacheGeneration) return null
+
+    if (png) {
+      const dataUrl = toFaviconDataUrl(png)
+      this.transientFailures.delete(origin)
+      this.rememberTransientFavicon(origin, dataUrl)
+      return dataUrl
+    }
+    const now = this.now()
+    const resetsUsed = this.transientFailures.get(origin)?.resetsUsed ?? 0
+    // Re-insert so the map's iteration order stays "least recently touched first".
+    this.transientFailures.delete(origin)
+    this.transientFailures.set(origin, {
+      failedAt: now,
+      cooldownUntil: now + (challenged ? CHALLENGE_COOLDOWN_MS : TRANSIENT_FAILURE_COOLDOWN_MS),
+      resetsUsed,
+    })
+    this.evictTransientFailures()
+    return null
+  }
+
+  private rememberTransientFavicon(origin: string, dataUrl: string): void {
+    this.transientDataUrls.delete(origin)
+    this.transientDataUrls.set(origin, dataUrl)
+    while (this.transientDataUrls.size > MAX_TRANSIENT_FAVICONS) {
+      const oldest = this.transientDataUrls.keys().next().value
+      if (oldest === undefined) break
+      this.transientDataUrls.delete(oldest)
+    }
+  }
+
+  private evictTransientFailures(): void {
+    while (this.transientFailures.size > MAX_TRANSIENT_FAVICONS) {
+      const oldest = this.transientFailures.keys().next().value
+      if (oldest === undefined) break
+      this.transientFailures.delete(oldest)
+    }
+  }
+
   // ------------------------------------------------------------ passive capture
 
   /**
@@ -343,13 +585,13 @@ export class QuickSiteFaviconService {
     pageUrl: string,
     favicons: readonly string[],
     browsingSession?: Electron.Session | null,
-  ): void {
-    if (this.disposed) return
+  ): ObservedPageFaviconsInfo | null {
+    if (this.disposed) return null
     // Cheapest rejection first: this runs on every game-page load, and GBF / Mobage pages are
     // the common case that must cost as little as possible.
-    if (!isExternalBrowsingUrl(pageUrl)) return
+    if (!isExternalBrowsingUrl(pageUrl)) return null
     const origin = resolveQuickSiteFaviconKey(pageUrl)
-    if (!origin) return
+    if (!origin) return null
 
     const accepted: string[] = []
     let inlineCount = 0
@@ -431,7 +673,9 @@ export class QuickSiteFaviconService {
       }
     }
 
-    if (!isSaved) return
+    if (!isSaved) {
+      return { origin, isSaved, hasReportingSession, sessionGained, hasNewCandidate }
+    }
     // Saved origin: consult the on-disk cache before spending a request on a refresh.
     //
     // Reached even when the page reported nothing usable: a session was just registered and the
@@ -457,6 +701,7 @@ export class QuickSiteFaviconService {
     if (this.needsFetch(origin)) {
       void this.ensureForOrigin(origin)
     }
+    return { origin, isSaved, hasReportingSession, sessionGained, hasNewCandidate }
   }
 
   private isChallengeCooldown(entry: IndexEntry): boolean {
@@ -806,6 +1051,9 @@ export class QuickSiteFaviconService {
     }
     this.entries.set(origin, entry)
     this.observedCooldownResets.delete(origin)
+    // The origin is now persisted; the memory-only copy would otherwise shadow it forever.
+    this.transientDataUrls.delete(origin)
+    this.transientFailures.delete(origin)
     this.prewarm(origin, toFaviconDataUrl(png))
     this.evictIfNeeded()
     this.persist()
@@ -880,6 +1128,9 @@ export class QuickSiteFaviconService {
     this.browsingSessions.clear()
     this.observedCooldownResets.clear()
     this.inFlight.clear()
+    this.transientDataUrls.clear()
+    this.transientFailures.clear()
+    this.transientInFlight.clear()
     this.writer.flush()
     try {
       fs.rmSync(this.dir, { recursive: true, force: true })
@@ -900,6 +1151,9 @@ export class QuickSiteFaviconService {
     // Release queued slot waiters instead of dropping them: an unresolved promise would leave
     // `ensureMissingForSites()` pending forever for anyone still awaiting it.
     for (const release of this.slotWaiters.splice(0)) release()
+    this.transientDataUrls.clear()
+    this.transientFailures.clear()
+    this.transientInFlight.clear()
     this.resolvedFetchFn = null
   }
 }

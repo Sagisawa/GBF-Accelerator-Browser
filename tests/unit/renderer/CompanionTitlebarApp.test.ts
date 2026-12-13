@@ -273,4 +273,142 @@ describe('CompanionTitlebarApp.vue', () => {
       document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
     }
   })
+
+  it('renders the external page favicon and title in place of the account dot', async () => {
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+    const sendAction = vi.fn()
+    const initialState: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'light',
+      language: 'zh',
+      title: '伴随窗 · 主账号',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+    }
+
+    const previousApi = window.companionTitlebar
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(async () => initialState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return vi.fn()
+        }),
+        onMaxButtonState: vi.fn(() => vi.fn()),
+        onFocusAddressBar: vi.fn(() => vi.fn()),
+        sendAction,
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await Promise.resolve()
+      await wrapper.vm.$nextTick()
+
+      // GBF pages keep the account colour dot and the branded title.
+      expect(wrapper.find('span.w-2.rounded-full').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="companion-page-favicon"]').exists()).toBe(false)
+
+      onStateListener!({
+        ...initialState,
+        currentUrl: 'https://gbf.huijiwiki.com/wiki/首页',
+        title: '碧蓝幻想中文维基 - 灰机wiki',
+        titleTooltip: '碧蓝幻想中文维基 - 灰机wiki · 小号',
+        pageFaviconDataUrl: 'data:image/png;base64,AAAA',
+      })
+      await wrapper.vm.$nextTick()
+
+      const favicon = wrapper.get('[data-testid="companion-page-favicon"]')
+      expect(favicon.attributes('src')).toBe('data:image/png;base64,AAAA')
+      expect(favicon.attributes('draggable')).toBe('false')
+      // The identity dot is replaced, not merely hidden.
+      expect(wrapper.find('span.w-2.rounded-full').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="companion-window-title"]').text()).toBe(
+        '碧蓝幻想中文维基 - 灰机wiki',
+      )
+      expect(wrapper.get('[data-testid="companion-window-title"]').attributes('title')).toBe(
+        '碧蓝幻想中文维基 - 灰机wiki · 小号',
+      )
+
+      // No decodable icon yet: a Globe stands in.
+      onStateListener!({
+        ...initialState,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        title: 'gbf.wiki',
+        pageFaviconDataUrl: null,
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="companion-page-favicon"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="companion-page-favicon-fallback"]').exists()).toBe(true)
+
+      // Anything that is not a data: image is refused rather than rendered.
+      onStateListener!({
+        ...initialState,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        title: 'gbf.wiki',
+        pageFaviconDataUrl: 'https://tracker.test/pixel.png',
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="companion-page-favicon"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="companion-page-favicon-fallback"]').exists()).toBe(true)
+
+      // Persistent address bar: icon + responsive title + inline address bar coexist.
+      onStateListener!({
+        ...initialState,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        title: 'GBF Wiki',
+        pageFaviconDataUrl: 'data:image/png;base64,BBBB',
+        addressBarVisible: true,
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="companion-page-favicon"]').exists()).toBe(true)
+      const inlineTitle = wrapper.get('[data-testid="companion-window-title"]')
+      expect(inlineTitle.text()).toBe('GBF Wiki')
+      expect(inlineTitle.classes()).toContain('hidden')
+      expect(inlineTitle.classes()).toContain('min-[640px]:inline')
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-address-star"]').exists()).toBe(true)
+
+      // No competing sibling `flex-1` filler may steal 50% of the inline address bar's width.
+      const addressWrapper = wrapper.get('[data-testid="toolbar-address-bar"]').element.parentElement!
+      const flex1Siblings = Array.from(addressWrapper.parentElement!.children).filter((el) =>
+        el.classList.contains('flex-1'),
+      )
+      expect(flex1Siblings).toEqual([addressWrapper])
+
+      // Below 380px with persistent address bar on and no site favicon, hide the fallback Globe so
+      // it never duplicates the narrow Globe address-bar trigger button next to it.
+      onStateListener!({
+        ...initialState,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        title: 'GBF Wiki',
+        pageFaviconDataUrl: null,
+        addressBarVisible: true,
+      })
+      await wrapper.vm.$nextTick()
+      const narrowFallback = wrapper.get('[data-testid="companion-page-favicon-fallback"]')
+      expect(narrowFallback.classes()).toContain('hidden')
+      expect(narrowFallback.classes()).toContain('min-[380px]:block')
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
 })

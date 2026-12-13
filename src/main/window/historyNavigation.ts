@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron'
+import { isExternalBrowsingUrl, sanitizeRestoredExternalPageTitle } from '@shared/addressBar'
 import { isGBFGameApiHost } from '../gbfDomains'
 
 function isGbfGameUrl(rawUrl: string | undefined | null): boolean {
@@ -95,4 +96,35 @@ export function navigateHistoryForward(wc: WebContents): boolean {
     return true
   }
   return false
+}
+
+/**
+ * Reads the committed navigation history entry's saved `<title>` for an external URL.
+ *
+ * Used on `did-navigate` so BFCache back/forward restores (which may not re-emit
+ * `page-title-updated`) recover their real page title immediately, while fresh network
+ * navigations (empty entry title) and URL-only placeholders return `''`.
+ */
+export function getCommittedExternalNavigationTitle(
+  wc: WebContents,
+  committedUrl: string,
+): string {
+  if (wc.isDestroyed() || !isExternalBrowsingUrl(committedUrl)) return ''
+  const history = wc.navigationHistory
+  if (
+    !history ||
+    typeof history.getActiveIndex !== 'function' ||
+    typeof history.getEntryAtIndex !== 'function'
+  ) {
+    return ''
+  }
+  try {
+    const activeIndex = history.getActiveIndex()
+    if (!Number.isInteger(activeIndex) || activeIndex < 0) return ''
+    const navEntry = history.getEntryAtIndex(activeIndex)
+    if (!navEntry || navEntry.url !== committedUrl) return ''
+    return sanitizeRestoredExternalPageTitle(navEntry.title, committedUrl)
+  } catch {
+    return ''
+  }
 }

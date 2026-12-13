@@ -56,6 +56,18 @@ const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.
 const alwaysOnTopShortcutLabel = computed(() => getAlwaysOnTopShortcutLabel(state.value.platform))
 const isExternalCurrentUrl = computed(() => isExternalBrowsingUrl(state.value.currentUrl))
 
+/**
+ * Only ever a `data:image/...` URL may reach the `<img>`: the value crosses an IPC boundary and
+ * the CSP allows `img-src 'self' data:`, so anything else is dropped rather than rendered.
+ */
+const safeFaviconUrl = computed(() => {
+  if (!isExternalCurrentUrl.value) return null
+  const raw = state.value.pageFaviconDataUrl
+  return typeof raw === 'string' && raw.startsWith('data:image/') ? raw : null
+})
+
+const titleTooltipText = computed(() => state.value.titleTooltip || state.value.title)
+
 function t(key: string, params?: Record<string, string | number>): string {
   return translate(state.value.language, key, params)
 }
@@ -197,13 +209,46 @@ onBeforeUnmount(() => {
           <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
 
-        <div class="min-w-0 flex items-center gap-1.5 ml-0.5 flex-1">
+        <div class="min-w-0 h-full flex items-center gap-1.5 ml-0.5 flex-1">
+          <!-- Identity slot: account colour dot on GBF-family pages, the site icon on external
+               pages. Kept outside `titlebar-no-drag` so the whole cluster stays draggable. -->
+          <template v-if="isExternalCurrentUrl">
+            <img
+              v-if="safeFaviconUrl"
+              data-testid="companion-page-favicon"
+              :src="safeFaviconUrl"
+              alt=""
+              draggable="false"
+              class="w-4 h-4 rounded-[3px] object-contain shrink-0 pointer-events-none"
+            />
+            <Globe
+              v-else
+              data-testid="companion-page-favicon-fallback"
+              class="w-3.5 h-3.5 text-label-tertiary shrink-0"
+              :class="state.addressBarVisible && !addressBarExpanded ? 'hidden min-[380px]:block' : ''"
+              :stroke-width="1.75"
+            />
+          </template>
           <span
+            v-else
             class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
             :style="{ backgroundColor: state.profileColor || '#38bdf8' }"
           />
           <template v-if="state.addressBarVisible && !addressBarExpanded">
-            <div class="hidden min-[380px]:flex flex-1 min-w-0 items-center">
+            <!-- Wide external windows show `[icon] page title` left of the inline address bar;
+                 below 640px the text yields so the address bar keeps usable width. -->
+            <span
+              v-if="isExternalCurrentUrl"
+              data-testid="companion-window-title"
+              class="hidden min-[640px]:inline truncate text-[12px] font-medium text-label-primary max-w-[180px] min-[820px]:max-w-[280px] shrink-0 mr-1"
+              :title="titleTooltipText"
+            >
+              {{ state.title }}
+            </span>
+            <div
+              class="hidden min-[380px]:flex flex-1 min-w-0 items-center"
+              :class="isExternalCurrentUrl ? 'max-w-[460px]' : ''"
+            >
               <ToolbarAddressBar
                 ref="inlineAddressBarRef"
                 mode="inline"
@@ -237,8 +282,10 @@ onBeforeUnmount(() => {
           </template>
           <span
             v-else
-            class="truncate text-[12px] font-medium text-label-secondary"
-            :title="state.title"
+            data-testid="companion-window-title"
+            class="truncate text-[12px] font-medium"
+            :class="isExternalCurrentUrl ? 'text-label-primary' : 'text-label-secondary'"
+            :title="titleTooltipText"
           >
             {{ state.title }}
           </span>

@@ -319,6 +319,11 @@ export class ProfileRuntime {
       onPageFaviconUpdated: (pageUrl, favicons, session) => {
         options.quickSiteFaviconService?.observePageFavicons(pageUrl, favicons, session)
       },
+      getFaviconDataUrl: (url) =>
+        options.quickSiteFaviconService?.getCachedFaviconDataUrl(url) ?? null,
+      resolvePageFavicon: (pageUrl, favicons, session) =>
+        options.quickSiteFaviconService?.resolvePageFavicon(pageUrl, favicons, session) ??
+        Promise.resolve(null),
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,

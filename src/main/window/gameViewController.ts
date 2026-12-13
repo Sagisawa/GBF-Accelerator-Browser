@@ -48,6 +48,7 @@ import { RaidNoAnimCssController } from '../raidNoAnimCss'
 import {
   canNavigateHistoryBack,
   canNavigateHistoryForward,
+  getCommittedExternalNavigationTitle,
   navigateHistoryBack,
   navigateHistoryForward,
 } from './historyNavigation'
@@ -98,6 +99,10 @@ export interface GameViewCallbacks {
     favicons: readonly string[],
     session?: Electron.Session | null,
   ): void
+  /** Main-frame `<title>` of the document in the game view (external pages only matter). */
+  onPageTitleUpdated?(title: string, explicitSet: boolean): void
+  /** A main-frame navigation committed; `restoredTitle` is non-empty for BFCache history restores. */
+  onMainFrameNavigated?(url: string, restoredTitle: string): void
   onStateChanged(): void
   onSyncVisibility(): void
   onUpdateViewBounds(): void
@@ -697,6 +702,7 @@ export class GameViewController {
 
     wc.on('did-navigate', (_e, url) => {
       this.currentUrl = url
+      this.callbacks.onMainFrameNavigated?.(url, getCommittedExternalNavigationTitle(wc, url))
       const resetMetrics = shouldResetGameMetricsForUrl(url)
       this.reloadMetricsGuard.onNavigationCommitted(resetMetrics)
       if (resetMetrics) {
@@ -797,8 +803,9 @@ export class GameViewController {
       this.callbacks.onOverlayBoundsChanged?.()
       this.callbacks.onStateChanged()
     })
-    wc.on('page-title-updated', (_e, title) => {
+    wc.on('page-title-updated', (_e, title, explicitSet) => {
       if (title) this.currentTitle = title
+      this.callbacks.onPageTitleUpdated?.(typeof title === 'string' ? title : '', explicitSet !== false)
     })
     // External pages opened in the main view feed the quick-site favicon pool; GBF pages
     // are filtered out by the handler itself, so this costs one string compare per load.

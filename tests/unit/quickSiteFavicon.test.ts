@@ -1235,3 +1235,300 @@ describe('QuickSiteFaviconService', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 })
+
+// ---------------------------------------------------------------------------------------
+// transient (unsaved) page favicons — the companion titlebar icon path
+// ---------------------------------------------------------------------------------------
+
+describe('QuickSiteFaviconService transient page favicons', () => {
+  let userDataDir: string
+
+  const site = (url: string, id = 'site-1'): QuickSiteItem => ({ id, title: 'T', url })
+  const dataUrlOf = (png: Buffer): string => `data:image/png;base64,${png.toString('base64')}`
+  const faviconDir = (): string => path.join(userDataDir, 'quick-site-favicons')
+
+  beforeEach(() => {
+    userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-favicon-transient-'))
+    nativeImageMock.createFromBitmap.mockClear()
+    nativeImageMock.createFromBuffer.mockClear()
+    menuIconMock.mockClear()
+  })
+
+  afterEach(() => {
+    fs.rmSync(userDataDir, { recursive: true, force: true })
+  })
+
+  it('reads only from memory: a cold service answers null without touching the disk', () => {
+    const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      getQuickSites: () => [site('https://saved.test/')],
+    })
+
+    expect(service.getCachedFaviconDataUrl('https://saved.test/page')).toBeNull()
+    // No `ensureLoaded()` behind the scenes: nothing was read or written yet.
+    expect(fs.existsSync(faviconDir())).toBe(false)
+    expect(fetchFn).not.toHaveBeenCalled()
+    service.dispose()
+  })
+
+  it('resolves an unsaved page icon into memory only, without polluting the saved cache', async () => {
+    const calls: string[] = []
+    const fetchFn = vi.fn(async (url: string) => {
+      calls.push(url)
+      if (url === 'https://wiki.test/favicon.ico') {
+        return makeResponse({ status: 200, body: ONE_PX_PNG })
+      }
+      return makeResponse({ status: 404 })
+    })
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    const resolved = await service.resolvePageFavicon('https://wiki.test/page', [
+      'https://wiki.test/icon.png',
+    ])
+
+    expect(resolved).toBe(dataUrlOf(ONE_PX_PNG))
+    // The live `page-favicon-updated` list is authoritative, so no HTML head request is wasted.
+    expect(calls).not.toContain('https://wiki.test/')
+    expect(calls).toContain('https://wiki.test/icon.png')
+    expect(calls).toContain('https://wiki.test/favicon.ico')
+
+    // Memory-only: nothing on disk, nothing in the settings-page snapshot.
+    expect(service.getFaviconDataUrlMap()).toEqual({})
+    expect(fs.existsSync(faviconDir())).toBe(false)
+    expect(service.getCachedFaviconDataUrl('https://wiki.test/other')).toBe(dataUrlOf(ONE_PX_PNG))
+    service.dispose()
+  })
+
+  it('reuses an in-flight transient request instead of firing a second one', async () => {
+    const releases: Array<() => void> = []
+    const fetchFn = vi.fn(async () => {
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return makeResponse({ status: 200, body: ONE_PX_PNG })
+    })
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    const first = service.resolvePageFavicon('https://slow.test/', ['https://slow.test/a.png'])
+    const second = service.resolvePageFavicon('https://slow.test/', ['https://slow.test/a.png'])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releases[0]?.()
+
+    expect(await first).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(await second).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    service.dispose()
+  })
+
+  it('awaits the saved-origin in-flight fetch instead of issuing a duplicate request', async () => {
+    const fetchFn = vi.fn(async (url: string) =>
+      url.endsWith('/favicon.ico')
+        ? makeResponse({ status: 200, body: ONE_PX_PNG })
+        : makeResponse({ status: 404 }),
+    )
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      getQuickSites: () => [site('https://saved.test/')],
+    })
+
+    const resolved = await service.resolvePageFavicon('https://saved.test/page', [
+      'https://saved.test/favicon.ico',
+    ])
+    const callsAfterFirst = fetchFn.mock.calls.length
+
+    expect(resolved).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(service.getFaviconDataUrlMap()['https://saved.test']).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(callsAfterFirst).toBe(1)
+    service.dispose()
+  })
+
+  it('falls back to the reporting session when the isolated partition is challenged', async () => {
+    const isolatedFetch = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
+    const sessionFetch = vi.fn(async (url: string) =>
+      url.endsWith('/favicon.ico')
+        ? makeResponse({ status: 200, body: ONE_PX_PNG })
+        : makeResponse({ status: 403, contentType: 'text/html' }),
+    )
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn: isolatedFetch,
+      getQuickSites: () => [],
+    })
+
+    const resolved = await service.resolvePageFavicon(
+      'https://cf.test/page',
+      [],
+      { fetch: sessionFetch } as unknown as Electron.Session,
+    )
+
+    expect(resolved).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(sessionFetch).toHaveBeenCalledWith('https://cf.test/favicon.ico', expect.anything())
+    service.dispose()
+  })
+
+  it('honours the transient failure cooldown and lifts it for a newly reported icon', async () => {
+    let now = 1_000_000
+    const fetchFn = vi.fn(async () => makeResponse({ status: 404 }))
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      now: () => now,
+      getQuickSites: () => [],
+    })
+
+    expect(await service.resolvePageFavicon('https://broken.test/', ['https://broken.test/a.png'])).toBeNull()
+    const afterFailure = fetchFn.mock.calls.length
+    expect(afterFailure).toBeGreaterThan(0)
+
+    // Same page again, same candidates: the cooldown must swallow the retry.
+    now += 1000
+    expect(await service.resolvePageFavicon('https://broken.test/', ['https://broken.test/a.png'])).toBeNull()
+    expect(fetchFn.mock.calls.length).toBe(afterFailure)
+
+    // A brand new icon URL is real new information, so one bounded retry is allowed.
+    now += 1000
+    expect(await service.resolvePageFavicon('https://broken.test/', ['https://broken.test/b.png'])).toBeNull()
+    expect(fetchFn.mock.calls.length).toBeGreaterThan(afterFailure)
+
+    // …but not indefinitely: the reset budget is exhausted after two lifts.
+    now += 1000
+    expect(await service.resolvePageFavicon('https://broken.test/', ['https://broken.test/c.png'])).toBeNull()
+    const afterSecondLift = fetchFn.mock.calls.length
+    expect(afterSecondLift).toBeGreaterThan(afterFailure)
+
+    now += 1000
+    expect(await service.resolvePageFavicon('https://broken.test/', ['https://broken.test/d.png'])).toBeNull()
+    expect(fetchFn.mock.calls.length).toBe(afterSecondLift)
+    service.dispose()
+  })
+
+  it('evicts the least recently used transient icon beyond the 32-origin cap', async () => {
+    const fetchFn = vi.fn(async (url: string) =>
+      url.endsWith('/favicon.ico') ? makeResponse({ status: 200, body: ONE_PX_PNG }) : makeResponse({ status: 404 }),
+    )
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    for (let i = 0; i < 33; i += 1) {
+      await service.resolvePageFavicon(`https://s${i}.test/`, [])
+    }
+    expect(service.getCachedFaviconDataUrl('https://s0.test/')).toBeNull()
+    expect(service.getCachedFaviconDataUrl('https://s32.test/')).toBe(dataUrlOf(ONE_PX_PNG))
+
+    // A hit refreshes the LRU position, so the refreshed origin survives the next insertion.
+    expect(service.getCachedFaviconDataUrl('https://s1.test/')).toBe(dataUrlOf(ONE_PX_PNG))
+    await service.resolvePageFavicon('https://s33.test/', [])
+    expect(service.getCachedFaviconDataUrl('https://s1.test/')).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(service.getCachedFaviconDataUrl('https://s2.test/')).toBeNull()
+    service.dispose()
+  })
+
+  it('drops an in-flight transient result after clearCache()', async () => {
+    const releases: Array<() => void> = []
+    const fetchFn = vi.fn(async () => {
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return makeResponse({ status: 200, body: ONE_PX_PNG })
+    })
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    const pending = service.resolvePageFavicon('https://late.test/', ['https://late.test/a.png'])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    service.clearCache()
+    releases[0]?.()
+
+    expect(await pending).toBeNull()
+    expect(service.getCachedFaviconDataUrl('https://late.test/')).toBeNull()
+    service.dispose()
+  })
+
+  it('never resolves a GBF-family URL', async () => {
+    const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    expect(await service.resolvePageFavicon('https://game.granbluefantasy.jp/#quest', [])).toBeNull()
+    expect(await service.resolvePageFavicon('https://gbf.wiki/', [])).not.toBeNull()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    service.dispose()
+  })
+
+  it('lifts a transient challenge cooldown on a follow-up visit with the same reporting session', async () => {
+    let now = 2_000_000
+    let cleared = false
+    const isolatedFetch = vi.fn(async () => makeResponse({ status: 403, contentType: 'text/html' }))
+    const sessionFetch = vi.fn(async () =>
+      cleared
+        ? makeResponse({ status: 200, body: ONE_PX_PNG })
+        : makeResponse({ status: 403, contentType: 'text/html' }),
+    )
+    const browsingSession = { fetch: sessionFetch } as unknown as Electron.Session
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn: isolatedFetch,
+      now: () => now,
+      getQuickSites: () => [],
+    })
+
+    // First visit: Cloudflare interstitial blocks both isolated and session transports,
+    // registering the reporting session and recording a 2-minute challenge cooldown.
+    expect(await service.resolvePageFavicon('https://cf-unsaved.test/', [], browsingSession)).toBeNull()
+    expect(sessionFetch).toHaveBeenCalledTimes(1)
+
+    // Seconds later the user clears the challenge and lands on a page relying on /favicon.ico
+    // (no new candidate URL and sessionGained === false). The challenge cooldown must lift.
+    now += 3_000
+    cleared = true
+    expect(await service.resolvePageFavicon('https://cf-unsaved.test/', [], browsingSession)).toBe(
+      dataUrlOf(ONE_PX_PNG),
+    )
+    expect(sessionFetch).toHaveBeenCalledTimes(2)
+    service.dispose()
+  })
+
+  it('does not trigger a cold disk load when resolving an unsaved origin', async () => {
+    fs.mkdirSync(faviconDir(), { recursive: true })
+    fs.writeFileSync(path.join(faviconDir(), 'index.json'), '{not-json', 'utf8')
+    const onCorruptStorage = vi.fn()
+    const fetchFn = vi.fn(async () => makeResponse({ status: 200, body: ONE_PX_PNG }))
+    const service = new QuickSiteFaviconService({
+      userDataDir,
+      fetchFn,
+      onCorruptStorage,
+      getQuickSites: () => [],
+    })
+
+    expect(await service.resolvePageFavicon('https://unsaved.test/', [])).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(onCorruptStorage).not.toHaveBeenCalled()
+    service.dispose()
+  })
+
+  it('keeps the replacement transientInFlight entry when a pre-clearCache fetch finishes late', async () => {
+    const releases: Array<() => void> = []
+    const fetchFn = vi.fn(async () => {
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return makeResponse({ status: 200, body: ONE_PX_PNG })
+    })
+    const service = new QuickSiteFaviconService({ userDataDir, fetchFn, getQuickSites: () => [] })
+
+    const stale = service.resolvePageFavicon('https://race.test/', ['https://race.test/a.png'])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    service.clearCache()
+
+    const freshA = service.resolvePageFavicon('https://race.test/', ['https://race.test/a.png'])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+
+    // Stale pre-clearCache fetch settles while `freshA` is still in flight; it must not remove
+    // `freshA` from `transientInFlight`, so a concurrent caller still coalesces onto `freshA`.
+    releases[0]?.()
+    expect(await stale).toBeNull()
+
+    const freshB = service.resolvePageFavicon('https://race.test/', ['https://race.test/a.png'])
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+
+    releases[1]?.()
+    expect(await freshA).toBe(dataUrlOf(ONE_PX_PNG))
+    expect(await freshB).toBe(dataUrlOf(ONE_PX_PNG))
+    service.dispose()
+  })
+})

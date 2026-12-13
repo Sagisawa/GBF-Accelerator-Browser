@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildDefaultQuickSiteTitle,
+  extractExternalHostLabel,
   findQuickSiteByUrl,
   formatCompactAddressDisplay,
   GBF_QUICK_SITE_PRESETS,
   isExternalBrowsingUrl,
   MAX_ADDRESS_BAR_QUICK_SITES,
+  MAX_EXTERNAL_WINDOW_TITLE_LEN,
   mergeQuickSitePresets,
   normalizeQuickSiteUrl,
   resolveAddressBarInput,
+  resolveExternalPageDisplayTitle,
   sanitizeAddressBarQuickSites,
   sanitizeAddressBarSearchEngine,
+  sanitizeExternalPageTitle,
+  sanitizeRestoredExternalPageTitle,
   toggleQuickSiteInList,
 } from '@shared/addressBar'
 
@@ -256,5 +261,104 @@ describe('quick site helpers', () => {
     expect(removed.added).toBe(false)
     expect(removed.sites).toHaveLength(GBF_QUICK_SITE_PRESETS.length - 1)
     expect(findQuickSiteByUrl(removed.sites, 'https://gbf.wiki/')).toBeNull()
+  })
+})
+
+describe('external page title helpers', () => {
+  it('collapses control characters and whitespace into single spaces', () => {
+    expect(sanitizeExternalPageTitle('  碧蓝幻想\u0000中文\u001f维基  \n')).toBe('碧蓝幻想 中文 维基')
+    expect(sanitizeExternalPageTitle('a\t\tb\n\nc')).toBe('a b c')
+    expect(sanitizeExternalPageTitle(undefined)).toBe('')
+    expect(sanitizeExternalPageTitle('   ')).toBe('')
+  })
+
+  it('truncates to the window-title limit and trims the cut edge', () => {
+    const long = 'x'.repeat(MAX_EXTERNAL_WINDOW_TITLE_LEN + 40)
+    expect(sanitizeExternalPageTitle(long)).toHaveLength(MAX_EXTERNAL_WINDOW_TITLE_LEN)
+    // A cut that lands on a space must not leave a trailing blank in the OS title.
+    expect(sanitizeExternalPageTitle(`${'a'.repeat(119)} b`)).toBe('a'.repeat(119))
+    expect(sanitizeExternalPageTitle('short', 3)).toBe('sho')
+    // Surrogate-pair emoji on the cut boundary must never be split into a lone surrogate.
+    const withEmoji = sanitizeExternalPageTitle(`${'a'.repeat(119)}🔥extra`, 120)
+    expect(Array.from(withEmoji)).toHaveLength(120)
+    expect(withEmoji.endsWith('🔥')).toBe(true)
+  })
+
+  it('recovers real titles from history entries while filtering URL-shaped placeholders', () => {
+    expect(
+      sanitizeRestoredExternalPageTitle(
+        '碧蓝幻想中文维基 - 灰机wiki',
+        'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5',
+      ),
+    ).toBe('碧蓝幻想中文维基 - 灰机wiki')
+
+    // URL-like auto-titles (encoded, decoded, compact, bare host) are dropped so the host fallback applies.
+    expect(
+      sanitizeRestoredExternalPageTitle(
+        'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5',
+        'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5',
+      ),
+    ).toBe('')
+    expect(
+      sanitizeRestoredExternalPageTitle(
+        'gbf.huijiwiki.com/wiki/首页',
+        'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5',
+      ),
+    ).toBe('')
+    expect(
+      sanitizeRestoredExternalPageTitle('www.gbf.wiki/Main_Page', 'https://www.gbf.wiki/Main_Page'),
+    ).toBe('')
+    expect(sanitizeRestoredExternalPageTitle('gbf.wiki', 'https://www.gbf.wiki/')).toBe('')
+    const longUrl = `https://gbf.wiki/${'segment/'.repeat(25)}`
+    expect(sanitizeRestoredExternalPageTitle(longUrl, longUrl)).toBe('')
+    expect(
+      sanitizeRestoredExternalPageTitle(
+        'Granblue Fantasy',
+        'https://game.granbluefantasy.jp/#mypage',
+      ),
+    ).toBe('')
+  })
+
+  it('extracts a www-less host label for http(s) URLs only', () => {
+    expect(extractExternalHostLabel('https://www.gbf.wiki/Main_Page')).toBe('gbf.wiki')
+    expect(extractExternalHostLabel('https://bbs.nga.cn/thread.php?fid=560')).toBe('bbs.nga.cn')
+    expect(extractExternalHostLabel('not a url')).toBe('')
+    expect(extractExternalHostLabel('javascript:alert(1)')).toBe('')
+    expect(extractExternalHostLabel('file:///etc/passwd')).toBe('')
+  })
+
+  it('prefers the page title, then the host label, then the branded fallback', () => {
+    expect(
+      resolveExternalPageDisplayTitle({
+        currentUrl: 'https://gbf.huijiwiki.com/wiki/首页',
+        pageTitle: ' 碧蓝幻想中文维基 - 灰机wiki ',
+        fallbackTitle: '伴随窗 · 主账号',
+      }),
+    ).toBe('碧蓝幻想中文维基 - 灰机wiki')
+
+    // Loading state: no title yet, so the host stands in for it.
+    expect(
+      resolveExternalPageDisplayTitle({
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        pageTitle: '',
+        fallbackTitle: '伴随窗 · 主账号',
+      }),
+    ).toBe('gbf.wiki')
+
+    // GBF-family and auth domains always keep the branded title.
+    for (const url of [
+      'https://game.granbluefantasy.jp/#quest/assist',
+      'https://gbf.game.mbga.jp/',
+      'https://www.dmm.com/',
+      'https://login.yahoo.co.jp/',
+    ]) {
+      expect(
+        resolveExternalPageDisplayTitle({
+          currentUrl: url,
+          pageTitle: 'Granblue Fantasy',
+          fallbackTitle: '伴随窗 · 主账号',
+        }),
+      ).toBe('伴随窗 · 主账号')
+    }
   })
 })

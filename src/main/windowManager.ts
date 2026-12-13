@@ -24,6 +24,7 @@ import type {
   ToolPanelAttachmentMode,
 } from '@shared/types'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
+import { isExternalBrowsingUrl, resolveExternalPageDisplayTitle, sanitizeExternalPageTitle } from '@shared/addressBar'
 import { translate } from '@shared/i18n'
 import {
   getAlwaysOnTopShortcutLabel,
@@ -111,6 +112,11 @@ const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
 const IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX = 8
 const IMMERSIVE_HOVER_TOP_INNER_PX = 4
 const MAIN_WINDOW_DRAG_THRESHOLD_PX = 4
+/**
+ * Leading + trailing throttle for the main window's OS title. Countdown / marquee pages rewrite
+ * `<title>` several times per second; the first update of a burst applies immediately.
+ */
+const WINDOW_TITLE_SYNC_THROTTLE_MS = 120
 
 function getWindowBgForTheme(theme: AppTheme): string {
   return theme === 'light' ? '#eef2f7' : '#0a101c'
@@ -324,6 +330,15 @@ export class WindowManager {
   private onToastNotification?: (payload: { title: string; message: string }) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private diagnosticsSink?: DiagnosticsSink
+  /**
+   * `<title>` of the external document shown in the game view. Empty on GBF-family pages, which
+   * always use the branded window title.
+   */
+  private externalPageTitle = ''
+  /** Last OS window title actually applied, so identical updates never reach DWM/WM. */
+  private lastAppliedWindowTitle = ''
+  private windowTitleSyncTimer: NodeJS.Timeout | null = null
+  private windowTitleSyncPending = false
 
   private readonly boundsHost: BoundsControllerHost = {
     getMainWindow: () => this.mainWindow,
@@ -494,6 +509,23 @@ export class WindowManager {
         onGreeAuthPreconnectRequested: () => this.onGreeAuthPreconnectRequested?.(),
         onPageFaviconUpdated: (pageUrl, favicons, session) =>
           this.onPageFaviconUpdated?.(pageUrl, favicons, session),
+        onPageTitleUpdated: (title, explicitSet) => {
+          const currentUrl = this.gameViewCtrl.getCurrentUrl()
+          if (!isExternalBrowsingUrl(currentUrl)) return
+          // `explicitSet === false` means the title was inferred from the URL; treat it as empty
+          // so the host label is used, exactly like the companion window does.
+          const nextTitle = explicitSet ? sanitizeExternalPageTitle(title) : ''
+          if (nextTitle === this.externalPageTitle) return
+          this.externalPageTitle = nextTitle
+          this.scheduleMainWindowTitleSync()
+        },
+        onMainFrameNavigated: (_url, restoredTitle) => {
+          // The committed document owns its own title from here on; cancel any queued trailing
+          // sync from the outgoing document so the new page's first title applies immediately.
+          this.clearMainWindowTitleSyncTimer()
+          this.externalPageTitle = restoredTitle
+          this.syncMainWindowTitle()
+        },
         onReloadMetricsSettled: (committedMetrics) => {
           if (committedMetrics) {
             this.updateGameMetrics(committedMetrics)
@@ -643,11 +675,61 @@ export class WindowManager {
       : `GBF Accel Browser · ${this.profile.name}`
   }
 
+  /**
+   * OS title actually applied to the main window.
+   *
+   * External pages are rare here (they only appear via "open in main window"), but when they do
+   * the taskbar / Alt+Tab entry should name the page, matching Chrome's
+   * `<page title> - Google Chrome`. GBF-family pages keep the branded title untouched.
+   */
+  private buildEffectiveWindowTitle(): string {
+    const base = this.buildWindowTitle()
+    const currentUrl = this.gameViewCtrl.getCurrentUrl()
+    if (!isExternalBrowsingUrl(currentUrl)) return base
+    const pageLabel = resolveExternalPageDisplayTitle({
+      currentUrl,
+      pageTitle: this.externalPageTitle,
+      fallbackTitle: '',
+    })
+    return pageLabel ? `${pageLabel} - ${base}` : base
+  }
+
+  private syncMainWindowTitle(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    const nextTitle = this.buildEffectiveWindowTitle()
+    if (nextTitle === this.lastAppliedWindowTitle) return
+    this.lastAppliedWindowTitle = nextTitle
+    this.mainWindow.setTitle(nextTitle)
+  }
+
+  /** Leading + trailing throttled title sync (see `WINDOW_TITLE_SYNC_THROTTLE_MS`). */
+  private scheduleMainWindowTitleSync(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+    if (this.windowTitleSyncTimer) {
+      this.windowTitleSyncPending = true
+      return
+    }
+    this.syncMainWindowTitle()
+    this.windowTitleSyncTimer = setTimeout(() => {
+      this.windowTitleSyncTimer = null
+      if (!this.windowTitleSyncPending) return
+      this.windowTitleSyncPending = false
+      this.scheduleMainWindowTitleSync()
+    }, WINDOW_TITLE_SYNC_THROTTLE_MS)
+    this.windowTitleSyncTimer.unref?.()
+  }
+
+  private clearMainWindowTitleSyncTimer(): void {
+    if (this.windowTitleSyncTimer) {
+      clearTimeout(this.windowTitleSyncTimer)
+      this.windowTitleSyncTimer = null
+    }
+    this.windowTitleSyncPending = false
+  }
+
   setProfile(profile: ProfileInfo): void {
     this.profile = { ...profile }
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.setTitle(this.buildWindowTitle())
-    }
+    this.syncMainWindowTitle()
     this.toolPanelDelegate?.setProfile(this.profile)
     this.emitLayoutState()
   }
@@ -1602,6 +1684,7 @@ export class WindowManager {
 
   private clearPendingLifecycleTasks(): void {
     this.stopImmersiveHoverWatch()
+    this.clearMainWindowTitleSyncTimer()
     this.boundsCtrl.clearPendingLifecycleTasks()
     this.gameViewCtrl.clearPendingTasks()
   }
@@ -1991,6 +2074,8 @@ export class WindowManager {
       : new BrowserWindow({ ...baseWindowOptions, webPreferences: shellWebPreferences })
 
     this.mainWindow = mainWindow
+    this.lastAppliedWindowTitle = baseWindowOptions.title
+    this.externalPageTitle = ''
     this.shellView = null
     this.inlineToolPanelView = null
     this.lastInlineToolPanelBounds = null

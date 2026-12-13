@@ -12,7 +12,12 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
-import { findQuickSiteByUrl } from '@shared/addressBar'
+import {
+  findQuickSiteByUrl,
+  resolveExternalPageDisplayTitle,
+  resolveQuickSiteFaviconKey,
+  sanitizeExternalPageTitle,
+} from '@shared/addressBar'
 import {
   clampGameZoomFactor,
   DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
@@ -95,6 +100,7 @@ import {
 import {
   canNavigateHistoryBack,
   canNavigateHistoryForward,
+  getCommittedExternalNavigationTitle,
   navigateHistoryBack,
   navigateHistoryForward,
 } from './window/historyNavigation'
@@ -135,6 +141,16 @@ import {
 
 export { COMPANION_TITLE_BAR_HEIGHT } from './companion/types'
 export { resolveCompanionEntryReloadAction } from './companion/geometry'
+
+/**
+ * Leading + trailing throttle for OS window titles.
+ *
+ * Countdown / marquee pages rewrite `<title>` several times per second; forwarding each one
+ * would push an IPC payload and a `setTitle` (which DWM treats as a taskbar change) at that
+ * rate. The first update of a burst is applied immediately so the title never feels laggy.
+ */
+const COMPANION_TITLE_SYNC_THROTTLE_MS = 120
+
 export class CompanionWindowManager {
   private profile: ProfileInfo
   private readonly partition: string
@@ -171,6 +187,12 @@ export class CompanionWindowManager {
     favicons: readonly string[],
     session?: Electron.Session | null,
   ) => void
+  private readonly getFaviconDataUrl?: (url: string) => string | null
+  private readonly resolvePageFavicon?: (
+    pageUrl: string,
+    favicons: readonly string[],
+    session?: Electron.Session | null,
+  ) => Promise<string | null>
   private readonly getKeepRunningInBackground?: () => boolean
   private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -211,6 +233,8 @@ export class CompanionWindowManager {
     this.getQuickSiteIcon = options.getQuickSiteIcon
     this.ensureQuickSiteFavicons = options.ensureQuickSiteFavicons
     this.onPageFaviconUpdated = options.onPageFaviconUpdated
+    this.getFaviconDataUrl = options.getFaviconDataUrl
+    this.resolvePageFavicon = options.resolvePageFavicon
     this.getKeepRunningInBackground = options.getKeepRunningInBackground
     this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
@@ -228,15 +252,94 @@ export class CompanionWindowManager {
   }
 
   private buildWindowTitle(): string {
-    const profileLabel =
-      this.profile.isDefault && this.profile.name === DEFAULT_PROFILE_NAME
-        ? this.t('menus.companionWindow.defaultAccount')
-        : this.profile.name
+    const profileLabel = this.usesDefaultAccountLabel()
+      ? this.t('menus.companionWindow.defaultAccount')
+      : this.profile.name
     return this.t('menus.companionWindow.title', { name: profileLabel })
   }
 
   private buildTitlebarTitle(): string {
     return this.buildWindowTitle().replace(/^GBF\s+/i, '')
+  }
+
+  /** True when the profile still carries the generic "主账号" label (no account distinction). */
+  private usesDefaultAccountLabel(): boolean {
+    return this.profile.isDefault && this.profile.name === DEFAULT_PROFILE_NAME
+  }
+
+  /**
+   * Titlebar text: the page's own title on external sites, the branded companion title
+   * everywhere else. Kept account-free on purpose — the account distinction lives in the OS
+   * title and the hover tooltip, so a 34px bar does not spend width on ` · 小号`.
+   */
+  private buildEntryTitlebarTitle(currentUrl: string, pageTitle: string): string {
+    return resolveExternalPageDisplayTitle({
+      currentUrl,
+      pageTitle,
+      fallbackTitle: this.buildTitlebarTitle(),
+    })
+  }
+
+  /**
+   * OS window title: `<page title> · <account>` on external sites, the branded title elsewhere.
+   *
+   * The account suffix is what keeps several companion windows on the same wiki apart in
+   * Alt+Tab / the taskbar preview / the macOS Window menu.
+   */
+  private buildEntryOsWindowTitle(currentUrl: string, pageTitle: string): string {
+    const base = this.buildWindowTitle()
+    if (!isExternalBrowsingUrl(currentUrl)) return base
+    const display = resolveExternalPageDisplayTitle({ currentUrl, pageTitle, fallbackTitle: base })
+    return this.usesDefaultAccountLabel() ? display : `${display} · ${this.profile.name}`
+  }
+
+  private buildEntryTitleTooltip(currentUrl: string, displayTitle: string): string {
+    if (!isExternalBrowsingUrl(currentUrl) || this.usesDefaultAccountLabel()) return displayTitle
+    return `${displayTitle} · ${this.profile.name}`
+  }
+
+  private syncEntryWindowTitle(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    const nextTitle = this.buildEntryOsWindowTitle(
+      this.getEntryCurrentUrl(entry),
+      entry.pageTitle,
+    )
+    if (nextTitle === entry.lastAppliedWindowTitle) return
+    entry.lastAppliedWindowTitle = nextTitle
+    entry.win.setTitle(nextTitle)
+  }
+
+  /** Applies the current title to the OS window and the titlebar renderer right away. */
+  private applyEntryTitleSync(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    this.syncEntryWindowTitle(entry)
+    this.pushEntryTitlebarState(entry)
+  }
+
+  /** Leading + trailing throttled title sync (see `COMPANION_TITLE_SYNC_THROTTLE_MS`). */
+  private scheduleEntryTitleSync(entry: CompanionWindowEntry): void {
+    if (entry.win.isDestroyed()) return
+    if (entry.titleSyncTimer) {
+      entry.titleSyncPending = true
+      return
+    }
+    this.applyEntryTitleSync(entry)
+    entry.titleSyncTimer = setTimeout(() => {
+      entry.titleSyncTimer = null
+      if (entry.titleSyncPending) {
+        entry.titleSyncPending = false
+        this.scheduleEntryTitleSync(entry)
+      }
+    }, COMPANION_TITLE_SYNC_THROTTLE_MS)
+    entry.titleSyncTimer.unref?.()
+  }
+
+  private clearEntryTitleSyncTimer(entry: CompanionWindowEntry): void {
+    if (entry.titleSyncTimer) {
+      clearTimeout(entry.titleSyncTimer)
+      entry.titleSyncTimer = null
+    }
+    entry.titleSyncPending = false
   }
 
   setProfile(profile: ProfileInfo): void {
@@ -335,10 +438,11 @@ export class CompanionWindowManager {
   }
 
   syncLanguage(): void {
-    const title = this.buildWindowTitle()
     for (const entry of this.windows.values()) {
       if (!entry.win.isDestroyed()) {
-        entry.win.setTitle(title)
+        // Re-derives from the live URL: a window sitting on an external wiki must keep its page
+        // title instead of being reset to the branded companion title.
+        this.syncEntryWindowTitle(entry)
         this.applyWindowMenu(entry)
         this.pushEntryTitlebarState(entry)
       }
@@ -463,6 +567,11 @@ export class CompanionWindowManager {
           : (this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR)),
     )
 
+    // External URLs start with the host label as a placeholder (exactly what Chrome shows while
+    // a page loads); the real `<title>` replaces it as soon as the document reports one.
+    const initialWindowTitle = isExternalInitialUrl
+      ? this.buildEntryOsWindowTitle(targetUrl, '')
+      : this.buildWindowTitle()
     const theme = this.getTheme()
     const bg = getCompanionBgForTheme(theme)
     const iconPath = resolveAppIconPath(theme)
@@ -476,7 +585,7 @@ export class CompanionWindowManager {
       ...(iconPath ? { icon: iconPath } : {}),
       autoHideMenuBar: true,
       backgroundColor: bg,
-      title: this.buildWindowTitle(),
+      title: initialWindowTitle,
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 10, y: 8 } } : {}),
       webPreferences: {
@@ -587,6 +696,15 @@ export class CompanionWindowManager {
         options?.gbfSubmenuVisible ?? this.getDefaultGbfSubmenuVisible?.() ?? false,
       ),
       currentUrl: targetUrl,
+      pageTitle: '',
+      // Prefill from the memory cache so opening a saved quick site shows its icon on the very
+      // first frame instead of flashing the generic companion chrome.
+      pageFaviconDataUrl: isExternalInitialUrl
+        ? (this.getFaviconDataUrl?.(targetUrl) ?? null)
+        : null,
+      lastAppliedWindowTitle: initialWindowTitle,
+      titleSyncTimer: null,
+      titleSyncPending: false,
       isProgrammaticResize: false,
       disposeTrackpadSwipe: null,
       disposeModifierGesture: null,
@@ -753,6 +871,7 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('close', () => {
+      this.clearEntryTitleSyncTimer(entry)
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
@@ -765,6 +884,7 @@ export class CompanionWindowManager {
       }
     })
     win.on('closed', () => {
+      this.clearEntryTitleSyncTimer(entry)
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
@@ -1070,13 +1190,45 @@ export class CompanionWindowManager {
   private attachWebContentsListeners(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
 
-    // Passive favicon capture: only external pages are reported, and the handler never
-    // downloads anything by itself (see `QuickSiteFaviconService.observePageFavicons`).
+    // Chrome-style title: only external documents contribute their own `<title>`. GBF-family
+    // pages keep the branded, account-labelled companion title.
+    wc.on('page-title-updated', (_e, title, explicitSet) => {
+      if (wc.isDestroyed()) return
+      if (!isExternalBrowsingUrl(this.getEntryCurrentUrl(entry))) return
+      // `explicitSet === false` means the title was inferred from the URL/file name; Chrome
+      // shows the host label in that case, which `resolveExternalPageDisplayTitle` does for ''.
+      const nextTitle = explicitSet === false ? '' : sanitizeExternalPageTitle(title)
+      if (nextTitle === entry.pageTitle) return
+      entry.pageTitle = nextTitle
+      this.scheduleEntryTitleSync(entry)
+    })
+
+    // Passive favicon capture plus live titlebar icon: only external pages are reported, and the
+    // resolver never blocks the caller (see `QuickSiteFaviconService.resolvePageFavicon`).
     wc.on('page-favicon-updated', (_e, favicons) => {
-      if (!this.onPageFaviconUpdated || wc.isDestroyed()) return
+      if (wc.isDestroyed()) return
       const pageUrl = wc.getURL()
       if (!isExternalBrowsingUrl(pageUrl)) return
-      this.onPageFaviconUpdated(pageUrl, favicons, wc.session)
+      const resolver = this.resolvePageFavicon
+      if (!resolver) {
+        this.onPageFaviconUpdated?.(pageUrl, favicons, wc.session)
+        return
+      }
+      const targetOrigin = resolveQuickSiteFaviconKey(pageUrl)
+      void resolver(pageUrl, favicons, wc.session)
+        .then((dataUrl) => {
+          if (!dataUrl) return
+          // Race guard: the window may have navigated away (or been closed) while the icon was
+          // in flight, in which case the result belongs to a page that is no longer on screen.
+          if (entry.win.isDestroyed() || wc.isDestroyed()) return
+          const liveUrl = wc.getURL()
+          if (!isExternalBrowsingUrl(liveUrl)) return
+          if (!targetOrigin || resolveQuickSiteFaviconKey(liveUrl) !== targetOrigin) return
+          if (entry.pageFaviconDataUrl === dataUrl) return
+          entry.pageFaviconDataUrl = dataUrl
+          this.pushEntryTitlebarState(entry)
+        })
+        .catch(() => {})
     })
 
     wc.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
@@ -1102,7 +1254,23 @@ export class CompanionWindowManager {
     })
 
     wc.on('did-navigate', (_e, url) => {
+      const previousUrl = entry.currentUrl
       entry.currentUrl = url
+      // A committed navigation owns its own title/icon from now on: drop any queued sync for the
+      // outgoing document before it can overwrite the new state, and recover any saved title
+      // immediately for BFCache back/forward restores that may not re-emit `page-title-updated`.
+      this.clearEntryTitleSyncTimer(entry)
+      entry.pageTitle = getCommittedExternalNavigationTitle(wc, url)
+      const previousOrigin = resolveQuickSiteFaviconKey(previousUrl)
+      const nextOrigin = resolveQuickSiteFaviconKey(url)
+      if (!isExternalBrowsingUrl(url)) {
+        entry.pageFaviconDataUrl = null
+      } else if (!(nextOrigin && nextOrigin === previousOrigin && entry.pageFaviconDataUrl)) {
+        // Same-origin navigation keeps the current icon (no flicker between wiki pages);
+        // a cross-origin hop asks the cache synchronously and otherwise waits for the page's
+        // own `page-favicon-updated`.
+        entry.pageFaviconDataUrl = this.getFaviconDataUrl?.(url) ?? null
+      }
       const resetMetrics = shouldResetGameMetricsForUrl(url)
       entry.reloadGuard.onNavigationCommitted(resetMetrics)
       // Reset game viewport clipping only AFTER navigation commits so resizing
@@ -1120,6 +1288,7 @@ export class CompanionWindowManager {
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      this.syncEntryWindowTitle(entry)
       this.pushEntryTitlebarState(entry)
       if (!wc.isDestroyed()) {
         void entry.mobileScrollbarCssCtrl.sync(wc)
@@ -1133,6 +1302,10 @@ export class CompanionWindowManager {
       // A subframe hash change never changes what the main document is showing.
       if (!isMainFrame) return
       entry.currentUrl = url
+      // SPA route changes keep the document (and therefore its title / icon): the page's own
+      // `page-title-updated` drives the update. Re-derive anyway so a hash change that the app
+      // handles by swapping the document cannot leave a stale OS title behind.
+      this.syncEntryWindowTitle(entry)
       this.pushEntryTitlebarState(entry)
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })
@@ -1309,6 +1482,7 @@ export class CompanionWindowManager {
   private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
     const currentUrl = this.getEntryCurrentUrl(entry)
     const quickSites = this.getAddressBarQuickSites?.() ?? []
+    const title = this.buildEntryTitlebarTitle(currentUrl, entry.pageTitle)
     return buildCompanionTitlebarState({
       win: entry.win,
       isMuted: entry.isMuted,
@@ -1317,7 +1491,9 @@ export class CompanionWindowManager {
       platform: process.platform,
       theme: this.getTheme() === 'dark' ? 'dark' : 'light',
       language: this.getLanguage(),
-      title: this.buildTitlebarTitle(),
+      title,
+      titleTooltip: this.buildEntryTitleTooltip(currentUrl, title),
+      pageFaviconDataUrl: isExternalBrowsingUrl(currentUrl) ? entry.pageFaviconDataUrl : null,
       profileColor: this.profile.color || '#38bdf8',
       currentUrl,
       mobileViewportMode: isMobileGameEntry(this.getDefaultGameEntry()),
