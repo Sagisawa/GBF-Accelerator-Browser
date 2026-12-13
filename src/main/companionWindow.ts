@@ -714,6 +714,7 @@ export class CompanionWindowManager {
       wasVisibleBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
       externalExpandRestoreSnapshot: null,
+      programmaticResizeUntil: 0,
     }
 
     this.windows.set(windowKey, entry)
@@ -795,6 +796,7 @@ export class CompanionWindowManager {
     win.on('resize', () => {
       if (
         !entry.isProgrammaticResize &&
+        Date.now() >= entry.programmaticResizeUntil &&
         !this.dockManager.isSyncingBounds() &&
         entry.externalExpandRestoreSnapshot &&
         sizeDiffers(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
@@ -828,6 +830,7 @@ export class CompanionWindowManager {
     const syncEntryOverlaysOnMove = (): void => {
       if (
         !entry.isProgrammaticResize &&
+        Date.now() >= entry.programmaticResizeUntil &&
         !this.dockManager.isSyncingBounds() &&
         entry.dockSide === 'none' &&
         entry.externalExpandRestoreSnapshot &&
@@ -1256,6 +1259,11 @@ export class CompanionWindowManager {
       }
     })
     wc.on('focus', () => {
+      if (entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
+    })
+    wc.on('blur', () => {
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -1712,23 +1720,27 @@ export class CompanionWindowManager {
     currentBounds: Rectangle,
     currentContentHeight: number,
   ): Rectangle {
+    const baseHeight =
+      process.platform === 'win32'
+        ? Math.max(MIN_COMPANION_HEIGHT, currentContentHeight)
+        : currentBounds.height
     entry.isProgrammaticResize = true
-    let appliedHeight = currentBounds.height
+    let appliedHeight = baseHeight
     try {
       entry.win.setBounds({
         x: target.x,
         y: target.y,
         width: target.width,
-        height: currentBounds.height,
+        height: baseHeight,
       })
       const [, afterCH] = entry.win.getContentSize()
       const heightDrift = afterCH - currentContentHeight
-      if (heightDrift > 0) {
+      if (heightDrift !== 0) {
         const compensatedHeight = Math.max(
           MIN_COMPANION_HEIGHT,
-          currentBounds.height - heightDrift,
+          baseHeight - heightDrift,
         )
-        if (compensatedHeight < currentBounds.height) {
+        if (compensatedHeight !== baseHeight) {
           appliedHeight = compensatedHeight
           entry.win.setBounds({
             x: target.x,
@@ -1738,8 +1750,12 @@ export class CompanionWindowManager {
           })
         }
       }
+      if (process.platform === 'win32') {
+        appliedHeight = entry.win.getBounds().height || appliedHeight
+      }
     } finally {
       entry.isProgrammaticResize = false
+      entry.programmaticResizeUntil = Date.now() + 80
     }
     this.dockManager.syncWindowSize(entry.windowKey, {
       width: target.width,
@@ -1840,7 +1856,7 @@ export class CompanionWindowManager {
   ): void {
     if (entry.win.isDestroyed()) return
 
-    if (!entry.win.isMaximized() && !entry.win.isFullScreen()) {
+    if (!entry.win.isMaximized() && !entry.win.isFullScreen() && !this.isEntrySnapped(entry)) {
       const [outerW] = entry.win.getSize()
       const [contentW, contentH] = entry.win.getContentSize()
       const frameExtraW = Math.max(0, outerW - contentW)
@@ -2002,6 +2018,7 @@ export class CompanionWindowManager {
     }
 
     const prevHasGameColumn = entry.metrics.hasGameColumn
+    const prevHasModalOverlay = entry.metrics.hasModalOverlay
     const prevDesiredClipWidth = computeDesiredClipWidth(
       entry.mobageBarVisible,
       entry.gbfSubmenuVisible,
@@ -2019,6 +2036,7 @@ export class CompanionWindowManager {
     )
     if (
       (!prevHasGameColumn && entry.metrics.hasGameColumn) ||
+      prevHasModalOverlay !== entry.metrics.hasModalOverlay ||
       (entry.metrics.hasGameColumn && prevDesiredClipWidth !== nextDesiredClipWidth)
     ) {
       this.syncWindowFitWidth(entry, { allowShrink: !decision.suppressShrink })
@@ -2267,8 +2285,10 @@ export class CompanionWindowManager {
 
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
+      this.clearEntryTitleSyncTimer(entry)
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
+      entry.macClipper.reset(entry.win)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
@@ -2280,6 +2300,7 @@ export class CompanionWindowManager {
       entry.bookmarkOverlay.dispose()
       entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
+      this.dockManager.unregisterWindow(entry.windowKey)
       if (!entry.win.isDestroyed()) {
         entry.win.close()
       }

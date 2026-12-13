@@ -56,7 +56,6 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { isPlainJsonObject, readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
-import type { TarouContextMenuItem } from './extensionHostBridge'
 import { GAME_PARTITION } from './gameSession'
 import {
   clampWindowBoundsToWorkArea,
@@ -70,17 +69,19 @@ import {
   isMacMouseMoveMonitorActive,
   isMacPrimaryMouseButtonPressed,
   MacViewClipper,
+  moveMacWindowByDelta,
   performMacWindowDrag,
   registerMacMouseDragListener,
   registerMacMouseMoveListener,
 } from './macClipHelper'
 import {
+  moveWinWindowByDelta,
   performWinWindowDrag,
   registerWinCursorMoveListener,
   WinSnapMaximizeController,
   type WinMaxButtonState,
 } from './winSnapHelper'
-import type { ExtensionCompatProfile } from './extensionCompatProfile'
+import type { ExtensionCompatProfile, ExtensionContextMenuItem } from './extensionCompatProfile'
 import { createExtensionSidePanelView } from './extensionSidePanelView'
 import {
   TOOL_PANEL_DEFAULT_WIDTH,
@@ -180,6 +181,7 @@ export interface WindowManagerOptions {
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  onDisplayMetricsChanged?: () => void
   onGreeAuthPreconnectRequested?: () => void
   /** Passive favicon capture for external pages opened in the main game view. */
   onPageFaviconUpdated?: (
@@ -322,6 +324,8 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private onDisplayMetricsChanged?: () => void
+  private cleanupScreenDisplayListeners: (() => void) | null = null
   private onGreeAuthPreconnectRequested?: () => void
   private onPageFaviconUpdated?: (
     pageUrl: string,
@@ -421,6 +425,7 @@ export class WindowManager {
       options.appSettingsManager?.getSettings().immersiveHoverArea === 'full' ? 'full' : 'center'
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
+    this.onDisplayMetricsChanged = options.onDisplayMetricsChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
     this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
     this.onPageFaviconUpdated = options.onPageFaviconUpdated
@@ -448,7 +453,6 @@ export class WindowManager {
         getAlwaysOnTop: () => this.alwaysOnTop,
         getKeepRunningInBackground: () => this.keepRunningInBackground,
         getTarouAudioMuted: () => this.gameViewCtrl.isMutedState() || !this.primarySidePanelAudioEnabled,
-        getTarouSidePanelWebContents: () => this.getPrimarySidePanelWebContents(),
         setTarouSidePanelMuted: (muted) => {
           const sideWc = this.getPrimarySidePanelWebContents()
           if (sideWc) sideWc.setAudioMuted(muted)
@@ -660,14 +664,15 @@ export class WindowManager {
 
   setExtensionContextMenuItems(
     extensionId: string | undefined,
-    items: TarouContextMenuItem[],
+    items: ExtensionContextMenuItem[],
     extensionName?: string,
   ): void {
     this.gameViewCtrl.setExtensionContextMenuItems(extensionId, items, extensionName)
   }
 
-  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
-    this.gameViewCtrl.setTarouContextMenuItems(items, extensionName)
+  /** @deprecated use setExtensionContextMenuItems */
+  setTarouContextMenuItems(items: ExtensionContextMenuItem[], extensionName?: string): void {
+    this.gameViewCtrl.setExtensionContextMenuItems(undefined, items, extensionName)
   }
 
   private buildWindowTitle(): string {
@@ -1457,7 +1462,7 @@ export class WindowManager {
       this.boundsCtrl.clearInlineExpandSnapshot()
       const wasRevealed = this.immersiveToolbarRevealed
       this.immersiveToolbarRevealed = false
-      this.endMainWindowDrag()
+      this.endMainWindowDrag({ force: true })
       this.onGestureCancel?.()
       if (this.toolPanelAttachment !== 'inline') {
         this.toolPanelDelegate?.hide()
@@ -1575,8 +1580,9 @@ export class WindowManager {
    */
   private commitZoomLayout(): void {
     this.boundsCtrl.clearInlineExpandSnapshot()
-    const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
     this.savePersistedLayout()
+    if (this.isClosing || this.isDisposed) return
+    const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
@@ -1608,7 +1614,7 @@ export class WindowManager {
   }
 
   hideForBossKey(muteOnHide = true): void {
-    this.endMainWindowDrag()
+    this.endMainWindowDrag({ force: true })
     this.wasVisibleBeforeBossKey = Boolean(
       this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible(),
     )
@@ -1655,6 +1661,7 @@ export class WindowManager {
     const hideCenter =
       this.isDragging ||
       this.onboardingActive ||
+      this.gameViewCtrl.isStartupPending() ||
       this.gameViewCtrl.getGameLoadError() !== null ||
       this.gameViewCtrl.isStartupPending()
     this.gameViewCtrl.syncVisibility(hideCenter)
@@ -1927,8 +1934,37 @@ export class WindowManager {
     }
   }
 
+  private attachDisplayMetricsListeners(): void {
+    this.detachDisplayMetricsListeners()
+    if (
+      typeof screen?.on !== 'function' ||
+      typeof screen?.removeListener !== 'function'
+    ) {
+      return
+    }
+    const handleDisplayChange = (): void => {
+      if (this.isClosing || this.isDisposed) return
+      this.boundsCtrl.refreshMinimumWindowSize(this.mainWindow, this.boundsHost)
+      this.updateViewBounds()
+      this.onDisplayMetricsChanged?.()
+      this.onOverlayBoundsChanged?.()
+    }
+    screen.on('display-metrics-changed', handleDisplayChange)
+    screen.on('display-removed', handleDisplayChange)
+    this.cleanupScreenDisplayListeners = () => {
+      screen.removeListener('display-metrics-changed', handleDisplayChange)
+      screen.removeListener('display-removed', handleDisplayChange)
+    }
+  }
+
+  private detachDisplayMetricsListeners(): void {
+    this.cleanupScreenDisplayListeners?.()
+    this.cleanupScreenDisplayListeners = null
+  }
+
   dispose(): void {
     this.isDisposed = true
+    this.detachDisplayMetricsListeners()
     this.endMainWindowDrag({ force: true })
     this.clearPendingLifecycleTasks()
     this.gameViewCtrl.releaseTrackpadSwipe()
@@ -2114,6 +2150,7 @@ export class WindowManager {
     }
 
     this.boundsCtrl.attachToWindow(mainWindow, this.boundsHost)
+    this.attachDisplayMetricsListeners()
 
     mainWindow.on('maximize', () => {
       if (!this.isMaximized) {
@@ -2504,7 +2541,7 @@ export class WindowManager {
       this.syncInlinePrimarySidePanel()
       this.updateViewBounds()
     } else {
-      this.endMainWindowDrag()
+      this.endMainWindowDrag({ force: true })
       this.unmountInlinePrimarySidePanel(true)
       this.unmountInlineToolPanelView()
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -2834,13 +2871,76 @@ export class WindowManager {
 
     const nextX = Math.round(drag.startBounds.x + dx)
     const nextY = Math.round(drag.startBounds.y + dy)
+    const currentBounds = typeof win.getBounds === 'function' ? win.getBounds() : drag.startBounds
+    const deltaDipX = Math.round(nextX - currentBounds.x)
+    const deltaDipY = Math.round(nextY - currentBounds.y)
+    if (deltaDipX === 0 && deltaDipY === 0) {
+      return
+    }
+    if (process.platform === 'win32') {
+      if (typeof screen.dipToScreenRect === 'function') {
+        try {
+          const curPhys = screen.dipToScreenRect(null, currentBounds)
+          const tgtPhys = screen.dipToScreenRect(null, {
+            ...currentBounds,
+            x: nextX,
+            y: nextY,
+          })
+          if (
+            curPhys &&
+            tgtPhys &&
+            Number.isFinite(curPhys.x) &&
+            Number.isFinite(curPhys.y) &&
+            Number.isFinite(tgtPhys.x) &&
+            Number.isFinite(tgtPhys.y) &&
+            moveWinWindowByDelta(
+              win,
+              Math.round(tgtPhys.x - curPhys.x),
+              Math.round(tgtPhys.y - curPhys.y),
+            )
+          ) {
+            return
+          }
+        } catch {
+          // Fall back to setBounds
+        }
+      }
+    } else if (process.platform === 'darwin') {
+      if (moveMacWindowByDelta(win, deltaDipX, deltaDipY)) {
+        return
+      }
+    }
     if (typeof win.setBounds === 'function') {
-      win.setBounds({
-        x: nextX,
-        y: nextY,
-        width: drag.startBounds.width,
-        height: drag.startBounds.height,
-      })
+      if (process.platform === 'win32' && typeof win.getContentSize === 'function') {
+        const [, contentH] = win.getContentSize()
+        const baseHeight = Math.max(MIN_WINDOW_HEIGHT, contentH)
+        win.setBounds({
+          x: nextX,
+          y: nextY,
+          width: currentBounds.width,
+          height: baseHeight,
+        })
+        const [, afterCH] = win.getContentSize()
+        const drift = afterCH - contentH
+        if (drift !== 0) {
+          const compensated = Math.max(MIN_WINDOW_HEIGHT, baseHeight - drift)
+          if (compensated !== baseHeight) {
+            win.setBounds({
+              x: nextX,
+              y: nextY,
+              width: currentBounds.width,
+              height: compensated,
+            })
+          }
+        }
+      } else {
+        win.setBounds({
+          x: nextX,
+          y: nextY,
+          width: currentBounds.width,
+          height: currentBounds.height,
+        })
+      }
     } else if (typeof win.setPosition === 'function') {
       // eslint-disable-next-line no-restricted-syntax -- fallback only when setBounds is unavailable
       win.setPosition(nextX, nextY)
@@ -2944,7 +3044,7 @@ export class WindowManager {
     this.immersiveHoverEnterAt = null
     this.immersiveToolbarLeaveAt = null
     if (next) {
-      this.endMainWindowDrag()
+      this.endMainWindowDrag({ force: true })
     } else {
       this.addressBarFocused = false
       this.clearShellHoverState()
@@ -3014,7 +3114,7 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
-  setTarouManageOpen(open: boolean): LayoutState {
+  setPrimaryManageOpen(open: boolean): LayoutState {
     const wasCollapsed = this.rightCollapsed
     this.sidePanelManageOpen = Boolean(open)
     if (this.activeTab !== 'tarou') {
@@ -3038,10 +3138,15 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  /** @deprecated use setPrimaryManageOpen */
+  setTarouManageOpen(open: boolean): LayoutState {
+    return this.setPrimaryManageOpen(open)
+  }
+
   toggleRightCollapse(): LayoutState {
     this.rightCollapsed = !this.rightCollapsed
     if (this.rightCollapsed) {
-      this.endMainWindowDrag()
+      this.endMainWindowDrag({ force: true })
     }
     if (this.toolPanelAttachment === 'inline') {
       this.savePersistedLayout()
@@ -3377,6 +3482,7 @@ export class WindowManager {
     const hideCenter =
       this.isDragging ||
       this.onboardingActive ||
+      this.gameViewCtrl.isStartupPending() ||
       this.gameViewCtrl.getGameLoadError() !== null
     this.gameViewCtrl.applyLayoutBounds(
       this.mainWindow,

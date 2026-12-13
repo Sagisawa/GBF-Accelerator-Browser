@@ -34,6 +34,7 @@ execFileSync(
   'clang++',
   [
     '-shared',
+    '-std=c++17',
     '-fPIC',
     '-fobjc-arc',
     '-O2',

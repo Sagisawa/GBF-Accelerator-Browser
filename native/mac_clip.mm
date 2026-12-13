@@ -260,6 +260,9 @@ static void ensureWrapperZOrder(NSView* top, GBFMacClipContainerView* wrapper) {
 
 static void applyWrapperGeometry(GBFMacClipContainerView* wrapper, NSView* top,
                                  double x, double y, double w, double h, bool visible) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+    return;
+  }
   NSRect topBounds = [top bounds];
   CGFloat topH = topBounds.size.height;
   CGFloat safeW = w > 0 ? (CGFloat)w : 0;
@@ -303,6 +306,11 @@ static napi_value ListSubviewPointers(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (![NSThread isMainThread]) {
+    napi_value empty;
+    napi_create_array_with_length(env, 0, &empty);
+    return empty;
+  }
   NSView* top = argc >= 1 ? resolveContentView(env, args[0]) : nil;
   if (!top) {
     napi_value empty;
@@ -330,7 +338,7 @@ static napi_value WrapAddedSubview(napi_env env, napi_callback_info info) {
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 8) return retFalse;
+  if (argc < 8 || ![NSThread isMainThread]) return retFalse;
 
   NSView* top = resolveContentView(env, args[0]);
   if (!top) return retFalse;
@@ -350,10 +358,13 @@ static napi_value WrapAddedSubview(napi_env env, napi_callback_info info) {
   double x = 0, y = 0, w = 0, h = 0;
   bool visible = true;
   bool isHole = false;
-  napi_get_value_double(env, args[3], &x);
-  napi_get_value_double(env, args[4], &y);
-  napi_get_value_double(env, args[5], &w);
-  napi_get_value_double(env, args[6], &h);
+  if (napi_get_value_double(env, args[3], &x) != 0 ||
+      napi_get_value_double(env, args[4], &y) != 0 ||
+      napi_get_value_double(env, args[5], &w) != 0 ||
+      napi_get_value_double(env, args[6], &h) != 0 ||
+      !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+    return retFalse;
+  }
   napi_get_value_bool(env, args[7], &visible);
   if (argc >= 9) {
     napi_get_value_bool(env, args[8], &isHole);
@@ -404,7 +415,7 @@ static napi_value UpdateClipContainer(napi_env env, napi_callback_info info) {
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 7) return retFalse;
+  if (argc < 7 || ![NSThread isMainThread]) return retFalse;
 
   NSView* top = resolveContentView(env, args[0]);
   if (!top) return retFalse;
@@ -415,10 +426,13 @@ static napi_value UpdateClipContainer(napi_env env, napi_callback_info info) {
 
   double x = 0, y = 0, w = 0, h = 0;
   bool visible = true;
-  napi_get_value_double(env, args[2], &x);
-  napi_get_value_double(env, args[3], &y);
-  napi_get_value_double(env, args[4], &w);
-  napi_get_value_double(env, args[5], &h);
+  if (napi_get_value_double(env, args[2], &x) != 0 ||
+      napi_get_value_double(env, args[3], &y) != 0 ||
+      napi_get_value_double(env, args[4], &w) != 0 ||
+      napi_get_value_double(env, args[5], &h) != 0 ||
+      !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+    return retFalse;
+  }
   napi_get_value_bool(env, args[6], &visible);
 
   ensureWrapperZOrder(top, wrapper);
@@ -436,7 +450,7 @@ static napi_value RemoveClipContainer(napi_env env, napi_callback_info info) {
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 2) return retFalse;
+  if (argc < 2 || ![NSThread isMainThread]) return retFalse;
 
   NSView* top = resolveContentView(env, args[0]);
   if (!top) return retFalse;
@@ -526,9 +540,20 @@ static NSWindow* resolveWindowFromBufferArg(napi_env env, napi_value arg) {
 }
 
 static id gLeftMouseDownMonitor = nil;
+static id gLeftMouseResignObserver = nil;
 static NSEvent* gLastLeftMouseDownEvent = nil;
 
 static void ensureLeftMouseDownMonitor() {
+  if (!gLeftMouseResignObserver) {
+    gLeftMouseResignObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSApplicationDidResignActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification* note) {
+                  (void)note;
+                  gLastLeftMouseDownEvent = nil;
+                }];
+  }
   if (gLeftMouseDownMonitor) return;
   NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp;
   gLeftMouseDownMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
@@ -548,6 +573,10 @@ static void stopLeftMouseDownMonitorInternal() {
     [NSEvent removeMonitor:gLeftMouseDownMonitor];
     gLeftMouseDownMonitor = nil;
   }
+  if (gLeftMouseResignObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:gLeftMouseResignObserver];
+    gLeftMouseResignObserver = nil;
+  }
   gLastLeftMouseDownEvent = nil;
 }
 
@@ -558,7 +587,7 @@ static napi_value SetWindowAcceptsMouseMoved(napi_env env, napi_callback_info in
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 2) return retFalse;
+  if (argc < 2 || ![NSThread isMainThread]) return retFalse;
 
   NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
   if (!win) return retFalse;
@@ -1024,7 +1053,8 @@ static void dismissActiveSwipeIndicator(NSWindow* eventWindow, bool triggered, d
     gLastSwipeTriggerTsByWin[gSwipeIndicatorWinNum] = endTs;
   }
   NSWindow* targetWin = eventWindow;
-  if (!targetWin && gSwipeIndicatorWinNum > 0 && NSApp) {
+  if (gSwipeIndicatorWinNum > 0 && NSApp &&
+      (!targetWin || static_cast<int64_t>([targetWin windowNumber]) != gSwipeIndicatorWinNum)) {
     targetWin = [NSApp windowWithWindowNumber:gSwipeIndicatorWinNum];
   }
   GBFSwipeIndicatorView* indicator =
@@ -1356,7 +1386,7 @@ static napi_value SyncSwipeOverlayState(napi_env env, napi_callback_info info) {
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 10) return retFalse;
+  if (argc < 10 || ![NSThread isMainThread]) return retFalse;
 
   NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
   if (!win) return retFalse;
@@ -1369,13 +1399,17 @@ static napi_value SyncSwipeOverlayState(napi_env env, napi_callback_info info) {
   double dirSign = 1.0;
 
   napi_get_value_bool(env, args[1], &enabled);
-  napi_get_value_double(env, args[2], &x);
-  napi_get_value_double(env, args[3], &y);
-  napi_get_value_double(env, args[4], &width);
-  napi_get_value_double(env, args[5], &height);
+  if (napi_get_value_double(env, args[2], &x) != 0 ||
+      napi_get_value_double(env, args[3], &y) != 0 ||
+      napi_get_value_double(env, args[4], &width) != 0 ||
+      napi_get_value_double(env, args[5], &height) != 0 ||
+      napi_get_value_double(env, args[8], &dirSign) != 0 ||
+      !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+      !std::isfinite(height) || !std::isfinite(dirSign)) {
+    return retFalse;
+  }
   napi_get_value_bool(env, args[6], &canGoBack);
   napi_get_value_bool(env, args[7], &canGoForward);
-  napi_get_value_double(env, args[8], &dirSign);
   napi_get_value_bool(env, args[9], &isDark);
 
   if (!enabled || width <= 0.0 || height <= 0.0) {
@@ -1424,7 +1458,7 @@ static napi_value RemoveSwipeOverlay(napi_env env, napi_callback_info info) {
 
   napi_value retFalse;
   napi_get_boolean(env, false, &retFalse);
-  if (argc < 1) return retFalse;
+  if (argc < 1 || ![NSThread isMainThread]) return retFalse;
 
   NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
   int64_t winNum = win ? static_cast<int64_t>([win windowNumber]) : 0;

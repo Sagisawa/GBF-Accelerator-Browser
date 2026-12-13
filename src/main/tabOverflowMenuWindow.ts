@@ -91,6 +91,16 @@ export class TabOverflowMenuWindow {
     win.webContents.removeAllListeners('did-finish-load')
     win.webContents.once('did-finish-load', () => {
       if (seq !== this.openSeq || this.win !== win || win.isDestroyed()) return
+      const parent = this.parent
+      if (
+        !parent ||
+        parent.isDestroyed() ||
+        (typeof parent.isVisible === 'function' && !parent.isVisible()) ||
+        (typeof parent.isMinimized === 'function' && parent.isMinimized())
+      ) {
+        this.close({ focusParent: false })
+        return
+      }
       win.show()
       win.focus()
     })
@@ -106,11 +116,19 @@ export class TabOverflowMenuWindow {
 
   close(options?: { focusParent?: boolean }): void {
     const win = this.win
+    const parent = this.parent
+    this.parent = null
+    this.onSelect = null
     if (!win || win.isDestroyed()) return
     this.win = null
     win.destroy()
-    const parent = this.parent
-    if (options?.focusParent !== false && parent && !parent.isDestroyed()) {
+    if (
+      options?.focusParent !== false &&
+      parent &&
+      !parent.isDestroyed() &&
+      (typeof parent.isVisible !== 'function' || parent.isVisible()) &&
+      (typeof parent.isMinimized !== 'function' || !parent.isMinimized())
+    ) {
       parent.focus()
     }
   }
@@ -173,6 +191,8 @@ export class TabOverflowMenuWindow {
     win.on('closed', () => {
       if (this.win === win) {
         this.win = null
+        this.parent = null
+        this.onSelect = null
       }
     })
     this.win = win

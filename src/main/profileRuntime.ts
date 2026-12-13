@@ -206,6 +206,9 @@ export class ProfileRuntime {
         this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
         this.immersiveHandleOverlay.syncAlwaysOnTop(alwaysOnTop)
       },
+      onDisplayMetricsChanged: () => {
+        this.windowDockManager.handleDisplayMetricsChanged()
+      },
       onGreeAuthPreconnectRequested: () => {
         this.sessionCtrl.preconnectGreeAuthOrigins()
       },
@@ -226,7 +229,7 @@ export class ProfileRuntime {
       gameEntry: this.getEffectiveGameEntry(),
       initialWidth: initialLayout.rightWidth,
       initialActiveTab: initialLayout.activeTab,
-      initialTarouManageOpen: initialLayout.tarouManageOpen,
+      initialPrimaryManageOpen: initialLayout.tarouManageOpen,
       initialVisible: !initialLayout.rightCollapsed,
       alwaysOnTop: initialLayout.alwaysOnTop,
       keepRunningInBackground: initialSettings.keepRunningInBackground,
@@ -331,7 +334,7 @@ export class ProfileRuntime {
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
-      onOpenTarouWindowPanel: () => {
+      onOpenPrimaryQuickPanel: () => {
         const status = this.tarouHost.getStatus()
         if (!status.loaded) return
         const gameTabId = this.windowManager.getGameTabInfo().id
@@ -719,7 +722,7 @@ export class ProfileRuntime {
         getWindow: () => this.windowManager.getMainWindow(),
         getWebContents: () => this.windowManager.getAliveGameWebContents(),
         getGameBounds: () => this.windowManager.getGameClipScreenBounds(),
-        isGameVisible: () => this.windowManager.shouldShowGameOverlay(),
+        isGameVisible: () => this.windowManager.shouldShowFloatingBallOverlay(),
         getDiagnostics: () => this.diagnosticsSink ?? null,
       })
     }
@@ -1024,6 +1027,7 @@ export class ProfileRuntime {
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
     this.topToastOverlay?.hideImmediate()
+    this.bookmarkOverlay.hideImmediate()
     this.immersiveHandleOverlay.hideImmediate()
     this.floatingBallOverlay.hideImmediate()
     this.toolPanelWindow.hideForBossKey()

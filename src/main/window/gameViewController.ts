@@ -22,7 +22,7 @@ import {
 } from '@shared/types'
 import { resolveAppIconPath } from '../appIcon'
 import type { DiagnosticsSink } from '../diagnostics'
-import type { TarouContextMenuItem } from '../extensionHostBridge'
+import type { ExtensionContextMenuItem } from '../extensionCompatProfile'
 import {
   computeDesiredClipWidth,
   computeGameViewportScale,
@@ -69,7 +69,8 @@ export interface GameViewCallbacks {
   getAlwaysOnTop(): boolean
   getKeepRunningInBackground(): boolean
   getTarouAudioMuted(): boolean
-  getTarouSidePanelWebContents(): WebContents | null
+  /** @deprecated unused; kept optional only for legacy test callbacks */
+  getTarouSidePanelWebContents?(): WebContents | null
   setTarouSidePanelMuted(muted: boolean): void
   trackPopupWindow(popup: BrowserWindow, options?: { usesAppIcon?: boolean }): void
   onBeforeInputEvent?(input: Electron.Input, source: 'game' | 'shell'): boolean
@@ -169,7 +170,7 @@ export class GameViewController {
   private disposeTrackpadSwipe: (() => void) | null = null
   private extensionContextMenuGroups = new Map<
     string,
-    { extensionId?: string; title: string; items: TarouContextMenuItem[] }
+    { extensionId?: string; title: string; items: ExtensionContextMenuItem[] }
   >()
 
   constructor(options: {
@@ -431,7 +432,7 @@ export class GameViewController {
 
   setExtensionContextMenuItems(
     extensionId: string | undefined,
-    items: TarouContextMenuItem[],
+    items: ExtensionContextMenuItem[],
     extensionName?: string,
   ): void {
     const key = extensionId || '__default__'
@@ -448,7 +449,8 @@ export class GameViewController {
     })
   }
 
-  setTarouContextMenuItems(items: TarouContextMenuItem[], extensionName?: string): void {
+  /** @deprecated use setExtensionContextMenuItems */
+  setTarouContextMenuItems(items: ExtensionContextMenuItem[], extensionName?: string): void {
     this.setExtensionContextMenuItems(undefined, items, extensionName)
   }
 
@@ -1304,7 +1306,7 @@ export class GameViewController {
         const matchingGroups: Array<{
           extensionId?: string
           title: string
-          items: TarouContextMenuItem[]
+          items: ExtensionContextMenuItem[]
         }> = []
         for (const group of this.extensionContextMenuGroups.values()) {
           const matched = group.items.filter((item) => {

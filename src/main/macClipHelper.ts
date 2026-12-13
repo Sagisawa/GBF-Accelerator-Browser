@@ -461,15 +461,15 @@ export function detachMacChildWindow(
   ) {
     return false
   }
-  if (parent && (parent.isDestroyed() || typeof parent.getNativeWindowHandle !== 'function')) {
-    return false
-  }
   const addon = loadMacClipAddon()
   if (!addon?.detachChildWindow) {
     return false
   }
   try {
-    const parentHandle = parent ? parent.getNativeWindowHandle() : Buffer.alloc(0)
+    const parentHandle =
+      parent && !parent.isDestroyed() && typeof parent.getNativeWindowHandle === 'function'
+        ? parent.getNativeWindowHandle()
+        : Buffer.alloc(0)
     return Boolean(addon.detachChildWindow(parentHandle, child.getNativeWindowHandle()))
   } catch {
     return false

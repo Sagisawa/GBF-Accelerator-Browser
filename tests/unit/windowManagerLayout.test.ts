@@ -5438,4 +5438,75 @@ describe('Non-game viewport metrics guard', () => {
       wm.dispose()
     }
   })
+
+  it('refreshes bounds on display-metrics-changed, commits zoom when closing, and force-ends native drag on collapse', () => {
+    const dir = makeTempDir('wm-display-metrics-')
+    const screenMod = screen as unknown as {
+      listeners?: Map<string, Set<() => void>>
+      on?: (ev: string, cb: () => void) => void
+      removeListener?: (ev: string, cb: () => void) => void
+    }
+    const listeners = new Map<string, Set<() => void>>()
+    screenMod.on = vi.fn((ev: string, cb: () => void) => {
+      let set = listeners.get(ev)
+      if (!set) {
+        set = new Set()
+        listeners.set(ev, set)
+      }
+      set.add(cb)
+    })
+    screenMod.removeListener = vi.fn((ev: string, cb: () => void) => {
+      listeners.get(ev)?.delete(cb)
+    })
+
+    const onDisplayMetricsChanged = vi.fn()
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      onDisplayMetricsChanged,
+    })
+
+    try {
+      const { mainWindow } = wm.createWindows()
+      const winMock = mainWindow as unknown as {
+        setMinimumSizeCalls: Array<{ width: number; height: number }>
+      }
+      const prevCalls = winMock.setMinimumSizeCalls.length
+      for (const cb of listeners.get('display-metrics-changed') ?? []) {
+        cb()
+      }
+      expect(onDisplayMetricsChanged).toHaveBeenCalledTimes(1)
+      expect(winMock.setMinimumSizeCalls.length).toBeGreaterThan(prevCalls)
+
+      // Force-ends native Win32 drag on panel collapse instead of leaving activeMainWindowDrag wedged
+      wm.setToolPanelAttachmentMode('inline')
+      wm.toggleImmersiveMode()
+      ;(wm as unknown as {
+        activeMainWindowDrag: { startCursor: { x: number; y: number }; startBounds: Rectangle; canMove: boolean; moved: boolean; nativeDrag: boolean } | null
+      }).activeMainWindowDrag = {
+        startCursor: { x: 100, y: 100 },
+        startBounds: { x: 100, y: 100, width: 600, height: 800 },
+        canMove: true,
+        moved: true,
+        nativeDrag: true,
+      }
+      wm.toggleRightCollapse()
+      expect((wm as unknown as { activeMainWindowDrag: unknown }).activeMainWindowDrag).toBeNull()
+
+      // commitZoomLayout still persists new zoom when isClosing is true
+      ;(wm as unknown as { isClosing: boolean }).isClosing = true
+      wm.setGameZoomFactor(1.25)
+      const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+        gameZoomFactor?: number
+      }
+      expect(persisted.gameZoomFactor).toBe(1.25)
+    } finally {
+      wm.dispose()
+      expect(listeners.get('display-metrics-changed')?.size ?? 0).toBe(0)
+      expect(listeners.get('display-removed')?.size ?? 0).toBe(0)
+      delete screenMod.on
+      delete screenMod.removeListener
+    }
+  })
 })

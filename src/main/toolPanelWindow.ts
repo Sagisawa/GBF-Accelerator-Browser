@@ -30,7 +30,9 @@ import type { WindowDockManager } from './windowDockManager'
 
 export const TOOL_PANEL_TOP_BAR_HEIGHT = 34
 export const TOOL_PANEL_TAB_BAR_HEIGHT = 44
-export const TOOL_PANEL_TAROU_TOP_OFFSET = TOOL_PANEL_TOP_BAR_HEIGHT + TOOL_PANEL_TAB_BAR_HEIGHT
+export const TOOL_PANEL_PRIMARY_HEADER_HEIGHT = TOOL_PANEL_TOP_BAR_HEIGHT + TOOL_PANEL_TAB_BAR_HEIGHT
+/** @deprecated use TOOL_PANEL_PRIMARY_HEADER_HEIGHT */
+export const TOOL_PANEL_TAROU_TOP_OFFSET = TOOL_PANEL_PRIMARY_HEADER_HEIGHT
 export const TOOL_PANEL_MIN_WIDTH = 300
 export const TOOL_PANEL_MAX_WIDTH = 960
 export const TOOL_PANEL_DEFAULT_WIDTH = 400
@@ -61,6 +63,8 @@ export interface ToolPanelWindowOptions {
   gameEntry?: GameEntryId
   initialWidth?: number
   initialActiveTab?: ActiveRightTab
+  initialPrimaryManageOpen?: boolean
+  /** @deprecated use initialPrimaryManageOpen */
   initialTarouManageOpen?: boolean
   initialVisible?: boolean
   alwaysOnTop?: boolean
@@ -130,7 +134,9 @@ export class ToolPanelWindow {
     this.gameEntry = options.gameEntry ?? DEFAULT_GAME_ENTRY
     this.panelWidth = clampPanelWidth(options.initialWidth ?? TOOL_PANEL_DEFAULT_WIDTH)
     this.activeTab = options.initialActiveTab ?? 'tarou'
-    this.sidePanelManageOpen = Boolean(options.initialTarouManageOpen)
+    this.sidePanelManageOpen = Boolean(
+      options.initialPrimaryManageOpen ?? options.initialTarouManageOpen,
+    )
     this.visibleDesired = Boolean(options.initialVisible)
     this.alwaysOnTop = Boolean(options.alwaysOnTop)
     this.keepRunningInBackground = options.keepRunningInBackground ?? true
@@ -307,11 +313,16 @@ export class ToolPanelWindow {
     if (!win) return
 
     const currentBounds = win.getBounds()
-    const [, ch] = win.getContentSize()
-    const [cw] = win.getContentSize()
+    const [cw, ch] = win.getContentSize()
     const frameWidth = Math.max(0, currentBounds.width - cw)
     const targetOuterWidth = nextWidth + frameWidth
     if (currentBounds.width === targetOuterWidth) return
+
+    const baseHeight =
+      process.platform === 'win32'
+        ? Math.max(TOOL_PANEL_MIN_HEIGHT, ch)
+        : currentBounds.height || Math.max(TOOL_PANEL_MIN_HEIGHT, ch)
+    let appliedHeight = baseHeight
 
     this.suppressingWidthCommit = true
     try {
@@ -319,9 +330,29 @@ export class ToolPanelWindow {
         x: currentBounds.x,
         y: currentBounds.y,
         width: targetOuterWidth,
-        height: currentBounds.height || Math.max(TOOL_PANEL_MIN_HEIGHT, ch),
+        height: baseHeight,
       })
-      this.dockManager.syncWindowSize(TOOL_PANEL_WINDOW_KEY, { width: targetOuterWidth })
+      if (process.platform === 'win32') {
+        const [, afterCH] = win.getContentSize()
+        const heightDrift = afterCH - ch
+        if (heightDrift !== 0) {
+          const compensatedHeight = Math.max(TOOL_PANEL_MIN_HEIGHT, baseHeight - heightDrift)
+          if (compensatedHeight !== baseHeight) {
+            appliedHeight = compensatedHeight
+            win.setBounds({
+              x: currentBounds.x,
+              y: currentBounds.y,
+              width: targetOuterWidth,
+              height: compensatedHeight,
+            })
+          }
+        }
+        appliedHeight = win.getBounds().height || appliedHeight
+      }
+      this.dockManager.syncWindowSize(TOOL_PANEL_WINDOW_KEY, {
+        width: targetOuterWidth,
+        height: appliedHeight,
+      })
       this.dockManager.syncAllDockedWindows()
     } finally {
       this.suppressingWidthCommit = false
@@ -672,9 +703,9 @@ export class ToolPanelWindow {
     const [cw, ch] = win.getContentSize()
     const target: Rectangle = {
       x: 0,
-      y: TOOL_PANEL_TAROU_TOP_OFFSET,
+      y: TOOL_PANEL_PRIMARY_HEADER_HEIGHT,
       width: Math.max(0, cw),
-      height: Math.max(0, ch - TOOL_PANEL_TAROU_TOP_OFFSET),
+      height: Math.max(0, ch - TOOL_PANEL_PRIMARY_HEADER_HEIGHT),
     }
 
     if (target.width <= 0 || target.height <= 0) {

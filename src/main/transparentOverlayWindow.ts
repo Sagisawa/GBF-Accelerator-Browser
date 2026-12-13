@@ -38,6 +38,7 @@ export class CursorPollRegistry {
     this.listeners.add(listener)
     if (!this.timer) {
       this.timer = setInterval(() => this.tick(), this.intervalMs)
+      this.timer.unref?.()
     }
     return () => {
       this.listeners.delete(listener)

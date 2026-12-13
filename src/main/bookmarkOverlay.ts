@@ -19,6 +19,13 @@ export class BookmarkOverlay {
   private lastGameScale = 1
   private lastLanguage: AppLanguage = 'zh'
   private pendingState: BookmarkOverlayState | null = null
+  private lastLayoutParams: {
+    visible: boolean
+    clipBounds: Rectangle | null
+    state: BookmarkState
+    gameScale?: number
+    language?: AppLanguage
+  } | null = null
   private onInteractiveBlurOrHide?: () => void
 
   constructor(options: {
@@ -43,6 +50,8 @@ export class BookmarkOverlay {
           const next = this.pendingState
           this.pendingState = null
           this.sendState(next, true)
+        } else if (this.lastLayoutParams?.visible) {
+          this.syncLayout(this.lastLayoutParams)
         }
       },
       onClosed: () => {
@@ -76,6 +85,17 @@ export class BookmarkOverlay {
     gameScale?: number
     language?: AppLanguage
   }): void {
+    this.lastLayoutParams = {
+      visible: params.visible,
+      clipBounds: params.clipBounds ? { ...params.clipBounds } : null,
+      state: {
+        ...params.state,
+        config: { ...params.state.config },
+        list: params.state.list.map((item) => ({ ...item })),
+      },
+      gameScale: params.gameScale,
+      language: params.language,
+    }
     const { visible, clipBounds, state } = params
     const gameScale =
       typeof params.gameScale === 'number' &&
@@ -134,6 +154,9 @@ export class BookmarkOverlay {
   }
 
   hideImmediate(): void {
+    if (this.lastLayoutParams) {
+      this.lastLayoutParams.visible = false
+    }
     if (!this.host.isAlive()) return
     this.setInteractive(false)
     this.onInteractiveBlurOrHide?.()
@@ -145,6 +168,7 @@ export class BookmarkOverlay {
     this.parentWindow = null
     this.lastSerializedState = ''
     this.pendingState = null
+    this.lastLayoutParams = null
   }
 
   /**

@@ -7,7 +7,9 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -159,6 +161,7 @@ struct SubclassState {
 
 struct CursorWatchState {
   HWND hwnd = nullptr;
+  uint64_t generation = 0;
   napi_threadsafe_function tsfn = nullptr;
   bool notifyPending = false;
   bool trailingTimerArmed = false;
@@ -169,8 +172,14 @@ struct CursorWatchState {
   std::unordered_set<HWND> armedLeaveChildren;
 };
 
+struct CursorWatchCallbackCtx {
+  HWND hwnd = nullptr;
+  uint64_t generation = 0;
+};
+
 static std::unordered_map<HWND, SubclassState*> g_states;
 static std::unordered_map<HWND, CursorWatchState*> g_cursorStates;
+static std::atomic<uint64_t> g_cursorWatchGen{0};
 
 static bool isPrimaryMouseButtonDown() {
   const int primaryVk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
@@ -739,10 +748,16 @@ static bool armClientMouseLeave(HWND target) {
   return TrackMouseEvent(&tme) != FALSE;
 }
 
+static void finalizeCursorWatchCtx(napi_env /*env*/, void* finalize_data, void* finalize_hint) {
+  auto* ctx = static_cast<CursorWatchCallbackCtx*>(finalize_data ? finalize_data : finalize_hint);
+  delete ctx;
+}
+
 static void callCursorJs(napi_env env, napi_value js_callback, void* context, void* /*data*/) {
-  HWND hwnd = reinterpret_cast<HWND>(context);
-  auto it = g_cursorStates.find(hwnd);
-  if (it == g_cursorStates.end() || !it->second) {
+  auto* ctx = static_cast<CursorWatchCallbackCtx*>(context);
+  if (!ctx) return;
+  auto it = g_cursorStates.find(ctx->hwnd);
+  if (it == g_cursorStates.end() || !it->second || it->second->generation != ctx->generation) {
     return;
   }
   it->second->notifyPending = false;
@@ -1166,6 +1181,9 @@ static napi_value attachCursorWatch(napi_env env, napi_callback_info info) {
 
   auto* state = new CursorWatchState();
   state->hwnd = hwnd;
+  state->generation = ++g_cursorWatchGen;
+
+  auto* cbCtx = new CursorWatchCallbackCtx{hwnd, state->generation};
 
   if (g_napi.create_threadsafe_function(env,
                                         argv[1],
@@ -1173,11 +1191,12 @@ static napi_value attachCursorWatch(napi_env env, napi_callback_info info) {
                                         asyncName,
                                         1,
                                         1,
-                                        nullptr,
-                                        nullptr,
-                                        reinterpret_cast<void*>(hwnd),
+                                        cbCtx,
+                                        finalizeCursorWatchCtx,
+                                        cbCtx,
                                         callCursorJs,
                                         &state->tsfn) != napi_ok) {
+    delete cbCtx;
     delete state;
     return makeBool(env, false);
   }

@@ -48,6 +48,8 @@ export class FloatingBallOverlay {
           const next = this.pendingSnapshot
           this.pendingSnapshot = null
           this.sendSnapshot(next, true)
+        } else if (this.lastLayoutParams?.visible) {
+          this.syncLayout(this.lastLayoutParams)
         }
       },
       onClosed: () => {
@@ -84,6 +86,8 @@ export class FloatingBallOverlay {
     this.host.setInteractionActive(active)
     if (process.platform === 'darwin' && active) {
       this.startMacDragTracking()
+    } else if (process.platform === 'darwin' && !active && !this.host.isInteractive()) {
+      this.stopMacDragTracking()
     }
   }
 

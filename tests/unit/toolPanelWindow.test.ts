@@ -710,4 +710,56 @@ describe('ToolPanelWindow', () => {
     panel.dispose()
     dockManager.dispose()
   })
+
+  it('preserves content height and compensates win32 DPI drift during setPanelWidth', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir, platform: 'win32' })
+    try {
+      const panel = new ToolPanelWindow({
+        preloadDir: dir,
+        rendererDir: dir,
+        dockManager,
+        profile: {
+          id: DEFAULT_PROFILE_ID,
+          name: DEFAULT_PROFILE_NAME,
+          partition: DEFAULT_PROFILE_PARTITION,
+          color: DEFAULT_PROFILE_COLOR,
+          isDefault: true,
+          isRunning: true,
+          createdAt: 0,
+        },
+        initialWidth: 420,
+        initialVisible: true,
+        getGameMuted: () => false,
+        getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+        navigateGame: vi.fn(),
+        onUserHidden: vi.fn(),
+        onPanelWidthCommitted: vi.fn(),
+      })
+      const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+      // Simulate Windows titlebar/border overhead (outer 836 vs content 820) and +2px fractional DPI drift on first setBounds
+      win.bounds = { x: 100, y: 100, width: 436, height: 836 }
+      let frameOffsetH = 16
+      let setBoundsAttempt = 0
+      win.getContentSize = (): [number, number] => [win.bounds.width - 16, win.bounds.height - frameOffsetH]
+      win.setBounds = vi.fn((next: { x: number; y: number; width: number; height: number }) => {
+        setBoundsAttempt += 1
+        // Simulate fractional scaling: first setBounds shrinks client by 2px extra; compensated call lands at 820 content height
+        frameOffsetH = setBoundsAttempt === 1 ? 2 : 0
+        win.bounds = { ...next }
+      })
+
+      panel.setPanelWidth(500)
+
+      expect(win.setBounds).toHaveBeenNthCalledWith(1, { x: 100, y: 100, width: 516, height: 820 })
+      expect(win.setBounds).toHaveBeenNthCalledWith(2, { x: 100, y: 100, width: 516, height: 822 })
+      expect(win.getContentSize()[1]).toBe(822)
+      panel.dispose()
+    } finally {
+      dockManager.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

@@ -153,6 +153,7 @@ export interface CompanionWindowEntry {
   /** True when a title arrived during the current throttle window. */
   titleSyncPending: boolean
   isProgrammaticResize: boolean
+  programmaticResizeUntil: number
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>

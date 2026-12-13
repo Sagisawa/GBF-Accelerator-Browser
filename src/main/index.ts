@@ -459,6 +459,7 @@ function handleBossKeyTriggered(): void {
   extensionNotificationOverlay?.setBossKeyHidden(shouldHide)
 
   if (shouldHide) {
+    ipcBridge?.closeTabOverflowMenu()
     for (const runtime of runtimes.values()) {
       runtime.hideForBossKey(muteOnHide)
     }

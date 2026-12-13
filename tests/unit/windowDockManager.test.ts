@@ -1744,4 +1744,113 @@ describe('WindowDockManager anchor sync and persistence', () => {
     mgr.dispose()
     narrowMgr.dispose()
   })
+
+  it('skips fullscreen/maximized windows, honors child alwaysOnTop mismatch, re-snaps drifted lastSyncedBounds, and guards placement/lifecycle/metrics', () => {
+    vi.useFakeTimers()
+    const attached = new Set<Electron.BaseWindow>()
+    const frameSpy = vi.fn(() => null)
+    const mgr = new WindowDockManager({
+      profileDataDir: makeTempDir(),
+      platform: 'darwin',
+      nativeFrameInsetsProvider: frameSpy,
+      nativeAttachChildWindow: (_p, c) => {
+        attached.add(c)
+        return true
+      },
+      nativeDetachChildWindow: (_p, c) => {
+        attached.delete(c)
+        return true
+      },
+      nativeIsChildWindowAttached: (_p, c) => attached.has(c),
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 520, height: 700 })
+    const childWin = new MockBrowserWindow({ x: 820, y: 100, width: 320, height: 700 }) as MockBrowserWindow & {
+      maximizedState?: boolean
+      fullScreenState?: boolean
+      isMaximized: () => boolean
+      isFullScreen: () => boolean
+    }
+    childWin.maximizedState = false
+    childWin.fullScreenState = false
+    childWin.isMaximized = () => Boolean(childWin.maximizedState)
+    childWin.isFullScreen = () => Boolean(childWin.fullScreenState)
+
+    let allowPersist = true
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:hardening',
+      kind: 'companion',
+      win: childWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+      shouldPersistPlacement: () => allowPersist,
+    })
+
+    // Child always-on-top mismatch detaches child instead of binding wrong z-order
+    childWin.setAlwaysOnTop(true)
+    childWin.emit('always-on-top-changed', {}, true)
+    expect(attached.has(childWin as unknown as Electron.BaseWindow)).toBe(false)
+    childWin.setAlwaysOnTop(false)
+    childWin.emit('always-on-top-changed', {}, false)
+    expect(attached.has(childWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Maximized child does not get yanked back by syncAllDockedWindows and resize while maximized does not mutate desiredSize
+    childWin.maximizedState = true
+    ;(childWin as unknown as { bounds: WindowBounds }).bounds = { x: 0, y: 0, width: 1920, height: 1040 }
+    childWin.emit('resize')
+    childWin.setBounds.mockClear()
+    mgr.syncAllDockedWindows()
+    expect(childWin.setBounds).not.toHaveBeenCalled()
+    expect(attached.has(childWin as unknown as Electron.BaseWindow)).toBe(false)
+    childWin.maximizedState = false
+    childWin.emit('unmaximize')
+    expect(mgr.getPlacement('companion:hardening')?.bounds?.width).toBe(320)
+
+    // Stale lastSyncedBounds still re-snaps when OS moved window away from target without invalidating cache
+    const expectedDockedBounds = childWin.getBounds()
+    ;(childWin as unknown as { bounds: WindowBounds }).bounds = {
+      ...expectedDockedBounds,
+      x: expectedDockedBounds.x + 120,
+    }
+    childWin.setBounds.mockClear()
+    mgr.syncAllDockedWindows()
+    expect(childWin.getBounds()).toEqual(expectedDockedBounds)
+
+    // shouldPersistPlacement() === false prevents syncAllDockedWindows & setCompanionMode from overwriting saved width
+    allowPersist = false
+    mgr.syncWindowSize('companion:hardening', { width: 960, height: 700 })
+    mgr.syncAllDockedWindows()
+    expect(mgr.getPlacement('companion:hardening')?.bounds?.width).toBe(320)
+    mgr.setCompanionMode('left')
+    expect(mgr.getPlacement('companion:hardening')?.bounds?.width).toBe(320)
+    expect(mgr.getPlacement('companion:hardening')?.dockSide).toBe('left')
+    mgr.setCompanionMode('right')
+    allowPersist = true
+    mgr.syncWindowSize('companion:hardening', { width: 320, height: 700 })
+    mgr.syncAllDockedWindows()
+
+    // M-19: Releasing dragged child far away and focusing anchor before 120ms settle settles to 'none' instead of yanking back
+    ;(childWin as unknown as { bounds: WindowBounds }).bounds = { x: 1500, y: 200, width: 320, height: 700 }
+    childWin.emit('move')
+    anchorWin.emit('focus')
+    expect(mgr.getPlacement('companion:hardening')?.dockSide).toBe('none')
+
+    // H-17 & M-15: stale window closed after re-registration does not delete new entry; handleDisplayMetricsChanged re-syncs
+    const replacementWin = new MockBrowserWindow({ x: 820, y: 100, width: 320, height: 700 })
+    mgr.registerWindow({
+      windowKey: 'companion:hardening',
+      kind: 'companion',
+      win: replacementWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    childWin.emit('closed')
+    expect(mgr.getPlacement('companion:hardening')?.dockSide).toBe('right')
+    replacementWin.setBounds({ x: 1000, y: 200, width: 320, height: 700 })
+    frameSpy.mockClear()
+    mgr.handleDisplayMetricsChanged()
+    expect(frameSpy).toHaveBeenCalled()
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
 })

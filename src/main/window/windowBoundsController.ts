@@ -1016,8 +1016,9 @@ export class WindowBoundsController {
     host.updateViewBounds()
   }
 
-  private refreshMinimumWindowSize(mainWindow: BaseWindow, host: BoundsControllerHost): void {
+  refreshMinimumWindowSize(mainWindow: BaseWindow | null, host: BoundsControllerHost): void {
     if (
+      !mainWindow ||
       mainWindow.isDestroyed() ||
       mainWindow.isMaximized() ||
       mainWindow.isFullScreen() ||

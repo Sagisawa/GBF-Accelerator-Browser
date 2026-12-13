@@ -167,5 +167,14 @@ describe('macClipHelper window helpers', () => {
     expect(detachChildWindow).toHaveBeenNthCalledWith(1, Buffer.from('handle'), childHandle)
     expect(detachChildWindow).toHaveBeenNthCalledWith(2, Buffer.alloc(0), childHandle)
     expect(isChildWindowAttached).toHaveBeenCalledWith(Buffer.from('handle'), childHandle)
+
+    const destroyedParentHandle = vi.fn(() => Buffer.from('destroyed-parent'))
+    const destroyedParent = {
+      isDestroyed: () => true,
+      getNativeWindowHandle: destroyedParentHandle,
+    } as unknown as BaseWindow
+    expect(modWithElectron.detachMacChildWindow(destroyedParent, childWin)).toBe(true)
+    expect(destroyedParentHandle).not.toHaveBeenCalled()
+    expect(detachChildWindow).toHaveBeenNthCalledWith(3, Buffer.alloc(0), childHandle)
   })
 })

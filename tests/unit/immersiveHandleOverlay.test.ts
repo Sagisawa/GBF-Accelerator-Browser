@@ -8,12 +8,16 @@ const { createdWindows, cursorPoint, macHelperState, winHelperState, MockBrowser
   const macState = {
     primaryPressed: false,
     performDragResult: false,
+    moveDeltaResult: false,
     enableMonitor: vi.fn(() => true),
     performDrag: vi.fn((_win?: unknown) => macState.performDragResult),
+    moveByDelta: vi.fn((_win?: unknown, _dx?: number, _dy?: number) => macState.moveDeltaResult),
   }
   const winState = {
     performDragResult: false,
+    moveDeltaResult: false,
     performDrag: vi.fn((_win?: unknown) => winState.performDragResult),
+    moveByDelta: vi.fn((_win?: unknown, _dx?: number, _dy?: number) => winState.moveDeltaResult),
     registerCursor: vi.fn(() => null as (() => void) | null),
   }
 
@@ -87,6 +91,8 @@ const { createdWindows, cursorPoint, macHelperState, winHelperState, MockBrowser
 })
 
 vi.mock('@main/winSnapHelper', () => ({
+  moveWinWindowByDelta: (win: unknown, dx: number, dy: number) =>
+    winHelperState.moveByDelta(win, dx, dy),
   performWinWindowDrag: (win: unknown) => winHelperState.performDrag(win),
   registerWinCursorMoveListener: () => winHelperState.registerCursor(),
 }))
@@ -96,12 +102,20 @@ vi.mock('electron', () => ({
   BrowserWindow: MockBrowserWindow,
   screen: {
     getCursorScreenPoint: () => ({ ...cursorPoint }),
+    dipToScreenRect: (_win: unknown, rect: { x: number; y: number; width: number; height: number }) => ({
+      x: Math.round(rect.x * 1.5),
+      y: Math.round(rect.y * 1.5),
+      width: Math.round(rect.width * 1.5),
+      height: Math.round(rect.height * 1.5),
+    }),
   },
 }))
 
 vi.mock('@main/macClipHelper', () => ({
   enableMacWindowDragMonitor: () => macHelperState.enableMonitor(),
   isMacPrimaryMouseButtonPressed: () => macHelperState.primaryPressed,
+  moveMacWindowByDelta: (win: unknown, dx: number, dy: number) =>
+    macHelperState.moveByDelta(win, dx, dy),
   performMacWindowDrag: (win: unknown) => macHelperState.performDrag(win),
   registerMacMouseDragListener: () => () => {},
   registerMacMouseMoveListener: () => () => {},
@@ -124,10 +138,14 @@ describe('ImmersiveHandleOverlay', () => {
     cursorPoint.y = 0
     macHelperState.primaryPressed = false
     macHelperState.performDragResult = false
+    macHelperState.moveDeltaResult = false
     macHelperState.enableMonitor.mockClear()
     macHelperState.performDrag.mockClear()
+    macHelperState.moveByDelta.mockClear()
     winHelperState.performDragResult = false
+    winHelperState.moveDeltaResult = false
     winHelperState.performDrag.mockClear()
+    winHelperState.moveByDelta.mockClear()
     winHelperState.registerCursor.mockReset()
     winHelperState.registerCursor.mockReturnValue(null)
   })
@@ -735,6 +753,60 @@ describe('ImmersiveHandleOverlay', () => {
       expect(dragStates).toEqual([true, false, true, false, true, false, true, false])
     } finally {
       overlay.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('prefers native delta move helpers before setBounds during fallback drag on win32 and darwin', () => {
+    const originalPlatform = process.platform
+    try {
+      for (const plat of ['win32', 'darwin'] as const) {
+        Object.defineProperty(process, 'platform', { value: plat, configurable: true })
+        const parent = new MockBrowserWindow({})
+        parent.setBounds({ x: 200, y: 150, width: 640, height: 800 })
+        parent.showInactive()
+        winHelperState.performDragResult = false
+        winHelperState.moveDeltaResult = true
+        winHelperState.moveByDelta.mockClear()
+        macHelperState.performDragResult = false
+        macHelperState.moveDeltaResult = true
+        macHelperState.moveByDelta.mockClear()
+
+        const overlay = new ImmersiveHandleOverlay({
+          preloadDir: 'C:/preload',
+          rendererDir: 'C:/renderer',
+          onRequestReveal: vi.fn(),
+        })
+        overlay.init(parent as unknown as Electron.BrowserWindow)
+        overlay.syncLayout({
+          visible: true,
+          showHandlePill: true,
+          dragAreaHeight: 12,
+          handleOpacity: 0.5,
+          anchorBounds: { x: 200, y: 150, width: 640, height: 800 },
+          theme: 'light',
+          title: 'Handle',
+        })
+
+        cursorPoint.x = 300
+        cursorPoint.y = 160
+        overlay.beginDrag('strip')
+        parent.setBounds.mockClear()
+        cursorPoint.x = 320
+        cursorPoint.y = 170
+        overlay.updateDrag()
+
+        if (plat === 'win32') {
+          // 200->220 & 150->160 at mocked 1.5x scale -> physical delta (30, 15)
+          expect(winHelperState.moveByDelta).toHaveBeenCalledWith(parent, 30, 15)
+        } else {
+          expect(macHelperState.moveByDelta).toHaveBeenCalledWith(parent, 20, 10)
+        }
+        expect(parent.setBounds).not.toHaveBeenCalled()
+        overlay.endDrag(false)
+        overlay.dispose()
+      }
+    } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })

@@ -96,6 +96,7 @@ interface ManagedDockWindow {
   shouldAutoShowWithAnchor?: () => boolean
   shouldPersistPlacement?: () => boolean
   clearPendingSettle: () => void
+  flushPendingSettle: () => void
   cleanup: () => void
 }
 
@@ -917,10 +918,66 @@ export class WindowDockManager {
     }
   }
 
+  private isWindowFullScreen(win: BaseWindow | null): boolean {
+    return Boolean(
+      win && !win.isDestroyed() && typeof win.isFullScreen === 'function' && win.isFullScreen(),
+    )
+  }
+
+  private isWindowMaximized(win: BaseWindow | null): boolean {
+    return Boolean(
+      win && !win.isDestroyed() && typeof win.isMaximized === 'function' && win.isMaximized(),
+    )
+  }
+
+  private isWindowAlwaysOnTop(win: BaseWindow | null): boolean {
+    return Boolean(
+      win && !win.isDestroyed() && typeof win.isAlwaysOnTop === 'function' && win.isAlwaysOnTop(),
+    )
+  }
+
+  private isAlwaysOnTopMatched(anchor: BaseWindow | null, child: BaseWindow | null): boolean {
+    return this.isWindowAlwaysOnTop(anchor) === this.isWindowAlwaysOnTop(child)
+  }
+
+  private invalidateEntrySyncCache(entry: ManagedDockWindow): void {
+    entry.lastSyncedBounds = null
+    entry.lastObservedBoundsAfterSync = null
+    entry.lastAnchorBoundsAfterSync = null
+    entry.lastSyncedSize = null
+    entry.lastObservedSizeAfterSync = null
+  }
+
+  private updateModePlacementPreserveNonPersisted(
+    entry: ManagedDockWindow,
+    dockSide: WindowDockSide,
+  ): void {
+    const allowPersist = !entry.shouldPersistPlacement || entry.shouldPersistPlacement()
+    if (allowPersist) {
+      this.state.placements[entry.windowKey] = {
+        windowKey: entry.windowKey,
+        kind: entry.kind,
+        dockSide,
+        bounds: this.snapshotLogicalBounds(entry),
+        updatedAt: Date.now(),
+      }
+      return
+    }
+    const existing = this.state.placements[entry.windowKey]
+    this.state.placements[entry.windowKey] = {
+      windowKey: entry.windowKey,
+      kind: entry.kind,
+      dockSide,
+      ...(existing?.bounds ? { bounds: { ...existing.bounds } } : {}),
+      updatedAt: Date.now(),
+    }
+  }
+
   private isWindowAttachEligible(win: BaseWindow | null): boolean {
     if (!win || win.isDestroyed()) return false
     if (typeof win.isVisible === 'function' && !win.isVisible()) return false
     if (typeof win.isMinimized === 'function' && win.isMinimized()) return false
+    if (typeof win.isMaximized === 'function' && win.isMaximized()) return false
     if (typeof win.isFullScreen === 'function' && win.isFullScreen()) return false
     return true
   }
@@ -931,7 +988,8 @@ export class WindowDockManager {
       entry.dockSide === 'none' ||
       entry.suppressNativeAttach ||
       !this.isWindowAttachEligible(this.anchorWindow) ||
-      !this.isWindowAttachEligible(entry.win)
+      !this.isWindowAttachEligible(entry.win) ||
+      !this.isAlwaysOnTopMatched(this.anchorWindow, entry.win)
     ) {
       this.detachEntryChildWindow(entry)
       return
@@ -979,7 +1037,7 @@ export class WindowDockManager {
       if (this.isSyncing || win.isMinimized()) return
       for (const entry of this.managedWindows.values()) {
         entry.suppressNativeAttach = false
-        entry.clearPendingSettle()
+        entry.flushPendingSettle()
       }
       this.syncAllDockedWindows()
     }
@@ -1051,6 +1109,9 @@ export class WindowDockManager {
       this.detachAllChildWindows()
     }
     const onLeaveFullScreen = (): void => {
+      for (const entry of this.managedWindows.values()) {
+        this.invalidateEntrySyncCache(entry)
+      }
       this.syncAllDockedWindows()
     }
     const onAlwaysOnTopChanged = (_e: unknown, isAlwaysOnTop: boolean): void => {
@@ -1171,6 +1232,13 @@ export class WindowDockManager {
       if (current) {
         current.isUserDragging = false
       }
+    }
+    const flushPendingSettle = (): void => {
+      if ((hasPendingMoveAfterDrag || hasPendingResizeAfterDrag) && !isDragStillActive()) {
+        finalizePendingInteraction()
+        return
+      }
+      clearPendingSettle()
     }
     const persistPlacement = (): void => {
       if (options.win.isDestroyed()) return
@@ -1388,6 +1456,13 @@ export class WindowDockManager {
 
     const onResize = (): void => {
       if (this.isSyncing || options.win.isDestroyed()) return
+      if (
+        (typeof options.win.isMinimized === 'function' && options.win.isMinimized()) ||
+        this.isWindowMaximized(options.win) ||
+        this.isWindowFullScreen(options.win)
+      ) {
+        return
+      }
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
         const b = options.win.getBounds()
@@ -1439,7 +1514,23 @@ export class WindowDockManager {
     const onChildAttachRefresh = (): void => {
       if (this.isSyncing || options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
-      if (current && current.dockSide !== 'none') {
+      if (current) {
+        this.invalidateEntrySyncCache(current)
+        if (current.dockSide !== 'none') {
+          this.syncAllDockedWindows()
+        }
+      }
+    }
+
+    const onChildAlwaysOnTopChanged = (): void => {
+      if (this.isSyncing || options.win.isDestroyed()) return
+      const current = this.managedWindows.get(options.windowKey)
+      if (!current) return
+      if (!this.isAlwaysOnTopMatched(this.anchorWindow, options.win)) {
+        this.detachEntryChildWindow(current)
+        return
+      }
+      if (current.dockSide !== 'none') {
         this.syncAllDockedWindows()
       }
     }
@@ -1447,7 +1538,7 @@ export class WindowDockManager {
     const onClosed = (): void => {
       clearPendingSettle()
       const current = this.managedWindows.get(options.windowKey)
-      if (current) {
+      if (current && current.win === options.win) {
         current.cleanup()
         this.managedWindows.delete(options.windowKey)
         if (current.dockSide !== 'none') {
@@ -1496,11 +1587,14 @@ export class WindowDockManager {
     options.win.on('focus', onChildFocus)
     options.win.on('hide', onChildHideOrClose)
     options.win.on('minimize', onChildHideOrClose)
+    options.win.on('maximize', onChildDetachTrigger)
     options.win.on('enter-full-screen', onChildDetachTrigger)
     options.win.on('close', onChildHideOrClose)
     options.win.on('show', onChildAttachRefresh)
     options.win.on('restore', onChildAttachRefresh)
+    options.win.on('unmaximize', onChildAttachRefresh)
     options.win.on('leave-full-screen', onChildAttachRefresh)
+    options.win.on('always-on-top-changed', onChildAlwaysOnTopChanged)
     options.win.on('closed', onClosed)
 
     const managed: ManagedDockWindow = {
@@ -1523,6 +1617,7 @@ export class WindowDockManager {
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
       shouldPersistPlacement: options.shouldPersistPlacement,
       clearPendingSettle,
+      flushPendingSettle,
       cleanup: () => {
         clearPendingSettle()
         this.detachEntryChildWindow(managed)
@@ -1545,11 +1640,14 @@ export class WindowDockManager {
           options.win.removeListener('focus', onChildFocus)
           options.win.removeListener('hide', onChildHideOrClose)
           options.win.removeListener('minimize', onChildHideOrClose)
+          options.win.removeListener('maximize', onChildDetachTrigger)
           options.win.removeListener('enter-full-screen', onChildDetachTrigger)
           options.win.removeListener('close', onChildHideOrClose)
           options.win.removeListener('show', onChildAttachRefresh)
           options.win.removeListener('restore', onChildAttachRefresh)
+          options.win.removeListener('unmaximize', onChildAttachRefresh)
           options.win.removeListener('leave-full-screen', onChildAttachRefresh)
+          options.win.removeListener('always-on-top-changed', onChildAlwaysOnTopChanged)
           options.win.removeListener('closed', onClosed)
         }
       },
@@ -1643,13 +1741,7 @@ export class WindowDockManager {
       if (entry.kind === 'toolPanel') {
         this.applyEntryDockSideUpdate(entry, dockSide)
         if (!entry.win.isDestroyed()) {
-          this.state.placements[entry.windowKey] = {
-            windowKey: entry.windowKey,
-            kind: entry.kind,
-            dockSide,
-            bounds: this.snapshotLogicalBounds(entry),
-            updatedAt: Date.now(),
-          }
+          this.updateModePlacementPreserveNonPersisted(entry, dockSide)
         }
       }
     }
@@ -1665,13 +1757,7 @@ export class WindowDockManager {
       if (entry.kind === 'tarouPopup' || entry.kind === 'extensionPopup') {
         this.applyEntryDockSideUpdate(entry, dockSide)
         if (!entry.win.isDestroyed()) {
-          this.state.placements[entry.windowKey] = {
-            windowKey: entry.windowKey,
-            kind: entry.kind,
-            dockSide,
-            bounds: this.snapshotLogicalBounds(entry),
-            updatedAt: Date.now(),
-          }
+          this.updateModePlacementPreserveNonPersisted(entry, dockSide)
         }
       }
     }
@@ -1692,13 +1778,7 @@ export class WindowDockManager {
       if (entry.kind === 'companion') {
         this.applyEntryDockSideUpdate(entry, dockSide)
         if (!entry.win.isDestroyed()) {
-          this.state.placements[entry.windowKey] = {
-            windowKey: entry.windowKey,
-            kind: entry.kind,
-            dockSide,
-            bounds: this.snapshotLogicalBounds(entry),
-            updatedAt: Date.now(),
-          }
+          this.updateModePlacementPreserveNonPersisted(entry, dockSide)
         }
       }
     }
@@ -1719,13 +1799,7 @@ export class WindowDockManager {
       matchedOpenWindow = true
       this.applyEntryDockSideUpdate(entry, dockSide)
       if (!entry.win.isDestroyed()) {
-        this.state.placements[entry.windowKey] = {
-          windowKey: entry.windowKey,
-          kind: entry.kind,
-          dockSide,
-          bounds: this.snapshotLogicalBounds(entry),
-          updatedAt: Date.now(),
-        }
+        this.updateModePlacementPreserveNonPersisted(entry, dockSide)
       }
     }
     if (profileWindowKey && !matchedOpenWindow) {
@@ -1845,10 +1919,11 @@ export class WindowDockManager {
         workAreaInset: childInsets,
       })
 
-      if (
-        !boundsEqual(currentBounds, target) &&
-        !boundsEqual(entry.lastSyncedBounds, target)
-      ) {
+      const matchesLastSynced =
+        boundsEqual(entry.lastSyncedBounds, target) &&
+        entry.lastObservedBoundsAfterSync !== null &&
+        boundsEqual(currentBounds, entry.lastObservedBoundsAfterSync)
+      if (!boundsEqual(currentBounds, target) && !matchesLastSynced) {
         this.applyDockedWindowBounds(entry, currentBounds, target)
       }
       entry.lastSyncedBounds = { ...target }
@@ -1860,12 +1935,14 @@ export class WindowDockManager {
         width: observedBounds.width,
         height: observedBounds.height,
       }
-      this.state.placements[entry.windowKey] = {
-        windowKey: entry.windowKey,
-        kind: entry.kind,
-        dockSide: side,
-        bounds: { ...target },
-        updatedAt: Date.now(),
+      if (!entry.shouldPersistPlacement || entry.shouldPersistPlacement()) {
+        this.state.placements[entry.windowKey] = {
+          windowKey: entry.windowKey,
+          kind: entry.kind,
+          dockSide: side,
+          bounds: { ...target },
+          updatedAt: Date.now(),
+        }
       }
     })
 
@@ -1875,7 +1952,22 @@ export class WindowDockManager {
     }
   }
 
+  handleDisplayMetricsChanged(): void {
+    if (this.anchorWindow) {
+      frameInsetsCache.delete(this.anchorWindow)
+    }
+    for (const entry of this.managedWindows.values()) {
+      frameInsetsCache.delete(entry.win)
+      this.invalidateEntrySyncCache(entry)
+    }
+    this.syncAllDockedWindows()
+  }
+
   syncAllDockedWindows(): void {
+    if (this.isWindowFullScreen(this.anchorWindow)) {
+      this.detachAllChildWindows()
+      return
+    }
     const anchorBounds = this.getAnchorBounds()
     if (!anchorBounds) return
     const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
@@ -1893,6 +1985,8 @@ export class WindowDockManager {
           entry.dockSide === 'none' ||
           entry.win.isDestroyed() ||
           entry.win.isMinimized() ||
+          this.isWindowMaximized(entry.win) ||
+          this.isWindowFullScreen(entry.win) ||
           !entry.win.isVisible() ||
           entry.isUserDragging
         ) {
@@ -1946,15 +2040,18 @@ export class WindowDockManager {
           anchorAttachEligible &&
           !entry.suppressNativeAttach &&
           !sideClamped[side] &&
-          this.isWindowAttachEligible(entry.win)
+          this.isWindowAttachEligible(entry.win) &&
+          this.isAlwaysOnTopMatched(this.anchorWindow, entry.win)
 
         if (!shouldAttachChild) {
           this.detachEntryChildWindow(entry)
         }
 
-        const didApply =
-          !boundsEqual(currentBounds, target) &&
-          !boundsEqual(entry.lastSyncedBounds, target)
+        const matchesLastSynced =
+          boundsEqual(entry.lastSyncedBounds, target) &&
+          entry.lastObservedBoundsAfterSync !== null &&
+          boundsEqual(currentBounds, entry.lastObservedBoundsAfterSync)
+        const didApply = !boundsEqual(currentBounds, target) && !matchesLastSynced
         if (didApply) {
           this.applyDockedWindowBounds(entry, currentBounds, target)
         }
@@ -1971,12 +2068,14 @@ export class WindowDockManager {
           width: observedBounds.width,
           height: observedBounds.height,
         }
-        this.state.placements[entry.windowKey] = {
-          windowKey: entry.windowKey,
-          kind: entry.kind,
-          dockSide: side,
-          bounds: { ...target },
-          updatedAt: Date.now(),
+        if (!entry.shouldPersistPlacement || entry.shouldPersistPlacement()) {
+          this.state.placements[entry.windowKey] = {
+            windowKey: entry.windowKey,
+            kind: entry.kind,
+            dockSide: side,
+            bounds: { ...target },
+            updatedAt: Date.now(),
+          }
         }
       }
     })

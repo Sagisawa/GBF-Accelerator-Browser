@@ -10,11 +10,12 @@ import {
 import {
   enableMacWindowDragMonitor,
   isMacPrimaryMouseButtonPressed,
+  moveMacWindowByDelta,
   performMacWindowDrag,
   registerMacMouseDragListener,
 } from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
-import { performWinWindowDrag } from './winSnapHelper'
+import { moveWinWindowByDelta, performWinWindowDrag } from './winSnapHelper'
 
 export const IMMERSIVE_HANDLE_MIN_WIDTH = 48
 export const IMMERSIVE_HANDLE_EDGE_MARGIN = 16
@@ -251,13 +252,75 @@ export class ImmersiveHandleOverlay {
 
     const nextX = Math.round(drag.startBounds.x + dx)
     const nextY = Math.round(drag.startBounds.y + dy)
+    const currentBounds = typeof win.getBounds === 'function' ? win.getBounds() : drag.startBounds
+    const deltaDipX = Math.round(nextX - currentBounds.x)
+    const deltaDipY = Math.round(nextY - currentBounds.y)
+    if (deltaDipX === 0 && deltaDipY === 0) {
+      return
+    }
+    if (process.platform === 'win32') {
+      if (typeof screen.dipToScreenRect === 'function') {
+        try {
+          const curPhys = screen.dipToScreenRect(null, currentBounds)
+          const tgtPhys = screen.dipToScreenRect(null, {
+            ...currentBounds,
+            x: nextX,
+            y: nextY,
+          })
+          if (
+            curPhys &&
+            tgtPhys &&
+            Number.isFinite(curPhys.x) &&
+            Number.isFinite(curPhys.y) &&
+            Number.isFinite(tgtPhys.x) &&
+            Number.isFinite(tgtPhys.y) &&
+            moveWinWindowByDelta(
+              win,
+              Math.round(tgtPhys.x - curPhys.x),
+              Math.round(tgtPhys.y - curPhys.y),
+            )
+          ) {
+            return
+          }
+        } catch {
+          // Fall back to setBounds
+        }
+      }
+    } else if (process.platform === 'darwin') {
+      if (moveMacWindowByDelta(win, deltaDipX, deltaDipY)) {
+        return
+      }
+    }
     if (typeof win.setBounds === 'function') {
-      win.setBounds({
-        x: nextX,
-        y: nextY,
-        width: drag.startBounds.width,
-        height: drag.startBounds.height,
-      })
+      if (process.platform === 'win32' && typeof win.getContentSize === 'function') {
+        const [, contentH] = win.getContentSize()
+        win.setBounds({
+          x: nextX,
+          y: nextY,
+          width: currentBounds.width,
+          height: contentH,
+        })
+        const [, afterCH] = win.getContentSize()
+        const drift = afterCH - contentH
+        if (drift !== 0) {
+          const compensated = Math.max(1, contentH - drift)
+          if (compensated !== contentH) {
+            win.setBounds({
+              x: nextX,
+              y: nextY,
+              width: currentBounds.width,
+              height: compensated,
+            })
+          }
+        }
+      } else {
+        win.setBounds({
+          x: nextX,
+          y: nextY,
+          width: currentBounds.width,
+          height: currentBounds.height,
+        })
+      }
     } else if (typeof win.setPosition === 'function') {
       // eslint-disable-next-line no-restricted-syntax -- fallback only when setBounds is unavailable
       win.setPosition(nextX, nextY)

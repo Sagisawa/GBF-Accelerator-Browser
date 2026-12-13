@@ -1530,4 +1530,53 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('BookmarkOverlay recovers content via lastLayoutParams after render-process-gone and CursorPollRegistry unrefs its timer', () => {
+    vi.useFakeTimers()
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const unrefSpy = vi.fn()
+    setIntervalSpy.mockImplementation(((fn: (...args: unknown[]) => void, ms?: number) => {
+      const handle = { unref: unrefSpy, [Symbol.toPrimitive]: () => 1 } as unknown as NodeJS.Timeout
+      void fn
+      void ms
+      return handle
+    }) as typeof setInterval)
+    const registry = new CursorPollRegistry(() => ({ x: 0, y: 0 }), 50)
+    const unsub = registry.subscribe(() => {})
+    expect(unrefSpy).toHaveBeenCalledTimes(1)
+    unsub()
+    setIntervalSpy.mockRestore()
+    vi.useRealTimers()
+
+    const overlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    try {
+      overlay.init(parent)
+      overlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 0, width: 640, height: 900 },
+        state: { list: DEFAULT_BOOKMARK_LIST, config: { ...DEFAULT_BOOKMARK_CONFIG } },
+      })
+      const firstWin = createdWindows[1]
+      firstWin.webContents.emit('did-finish-load')
+      expect(firstWin.webContents.send).toHaveBeenCalledTimes(1)
+
+      vi.useFakeTimers()
+      firstWin.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+      vi.advanceTimersByTime(100)
+      const recreatedWin = createdWindows[createdWindows.length - 1]
+      expect(recreatedWin).not.toBe(firstWin)
+      recreatedWin.webContents.emit('did-finish-load')
+      expect(recreatedWin.webContents.send).toHaveBeenCalledWith(
+        'bookmark:stateChanged',
+        expect.objectContaining({ list: expect.any(Array) }),
+      )
+    } finally {
+      overlay.dispose()
+      vi.useRealTimers()
+    }
+  })
 })

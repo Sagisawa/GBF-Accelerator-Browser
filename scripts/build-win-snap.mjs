@@ -70,7 +70,7 @@ try {
       '@echo off',
       `call "${vcvars64}" >nul`,
       'if errorlevel 1 exit /b %errorlevel%',
-      `cl.exe /nologo /LD /O2 /EHsc /W3 /MT /DUNICODE /D_UNICODE "${SRC_PATH}" /Fe:"${OUT_PATH}" /link /IMPLIB:"${implibPath}" user32.lib comctl32.lib`,
+      `cl.exe /nologo /LD /O2 /EHsc /W3 /MT /std:c++17 /DUNICODE /D_UNICODE "${SRC_PATH}" /Fe:"${OUT_PATH}" /link /IMPLIB:"${implibPath}" user32.lib comctl32.lib`,
       'if errorlevel 1 exit /b %errorlevel%',
     ].join('\r\n')
     fs.writeFileSync(batchPath, batchContent, 'utf8')
@@ -83,6 +83,7 @@ try {
       'g++',
       [
         '-shared',
+        '-std=c++17',
         '-O2',
         '-Wall',
         '-DUNICODE',
