@@ -59,6 +59,7 @@ interface MacClipNativeModule {
   attachChildWindow?: (parentHandle: Buffer, childHandle: Buffer) => boolean
   detachChildWindow?: (parentHandle: Buffer, childHandle: Buffer) => boolean
   isChildWindowAttached?: (parentHandle: Buffer, childHandle: Buffer) => boolean
+  isWindowInLiveResize?: (windowHandle: Buffer) => boolean | undefined
 }
 
 export interface MacSwipeOverlayState {
@@ -502,6 +503,31 @@ export function isMacChildWindowAttached(
     )
   } catch {
     return false
+  }
+}
+
+/**
+ * Queries AppKit `-[NSWindow inLiveResize]` via `mac_clip.node`.
+ * Returns `true`/`false` on macOS when available, or `null` when unavailable.
+ */
+export function queryMacWindowInLiveResize(win: BaseWindow | null): boolean | null {
+  if (
+    process.platform !== 'darwin' ||
+    !win ||
+    win.isDestroyed() ||
+    typeof win.getNativeWindowHandle !== 'function'
+  ) {
+    return null
+  }
+  const addon = loadMacClipAddon()
+  if (!addon?.isWindowInLiveResize) {
+    return null
+  }
+  try {
+    const result = addon.isWindowInLiveResize(win.getNativeWindowHandle())
+    return typeof result === 'boolean' ? result : null
+  } catch {
+    return null
   }
 }
 

@@ -8,8 +8,10 @@ import {
   computeWindowFitPlan,
   isWindows11Release,
   isWindowSnappedToWorkArea,
+  MacTilingResizeTracker,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from '../gameViewport'
+import { isMacPrimaryMouseButtonPressed, queryMacWindowInLiveResize } from '../macClipHelper'
 import { queryWinWindowArranged } from '../winSnapHelper'
 
 const IS_WINDOWS_11 = isWindows11Release(process.platform, os.release())
@@ -27,6 +29,7 @@ const IGNORED_RESIZE_LOG_INTERVAL_MS = 500
 const WINDOW_GEOMETRY_QUIET_MS = 400
 const PROGRAMMATIC_RESIZE_ECHO_MS = 80
 const PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX = 2
+const EXTERNAL_FIT_REVERT_WINDOW_MS = 120
 const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
 const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
@@ -101,17 +104,31 @@ export class WindowBoundsController {
     expandedBounds: Rectangle
     wasSnappedBeforeExpand: boolean
   } | null = null
+  private readonly macTilingTracker = new MacTilingResizeTracker()
+  private lastFitWrite: {
+    fromContentWidth: number
+    targetContentWidth: number
+    writtenAt: number
+  } | null = null
   private readonly queryNativeWindowArranged: (win: BaseWindow) => boolean | null
+  private readonly queryMacLiveResize: (win: BaseWindow) => boolean | null
+  private readonly queryMacPrimaryMousePressed: () => boolean
 
   constructor(options: {
     persistedWindowBounds?: PersistedWindowBounds
     diagnosticsSink?: DiagnosticsSink
     queryNativeWindowArranged?: (win: BaseWindow) => boolean | null
+    queryMacWindowInLiveResize?: (win: BaseWindow) => boolean | null
+    queryMacPrimaryMouseButtonPressed?: () => boolean
   }) {
     this.persistedWindowBounds = options.persistedWindowBounds
     this.diagnosticsSink = options.diagnosticsSink
     this.queryNativeWindowArranged =
       options.queryNativeWindowArranged ?? ((win) => queryWinWindowArranged(win))
+    this.queryMacLiveResize =
+      options.queryMacWindowInLiveResize ?? ((win) => queryMacWindowInLiveResize(win))
+    this.queryMacPrimaryMousePressed =
+      options.queryMacPrimaryMouseButtonPressed ?? (() => isMacPrimaryMouseButtonPressed())
   }
 
   getPersistedWindowBounds(): PersistedWindowBounds | undefined {
@@ -141,6 +158,8 @@ export class WindowBoundsController {
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
     this.nonConvergentFit = null
+    this.macTilingTracker.reset()
+    this.lastFitWrite = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
@@ -159,6 +178,9 @@ export class WindowBoundsController {
     })
     mainWindow.on('move', () => {
       this.trackUserGeometryChange(mainWindow)
+      if (!this.isProgrammaticResize && !this.isMatchingProgrammaticResizeEcho(mainWindow)) {
+        this.macTilingTracker.onMove(() => this.isWindowSnapped(mainWindow))
+      }
       this.scheduleBoundsPersist(host)
       this.logWindowMove(mainWindow)
     })
@@ -169,10 +191,14 @@ export class WindowBoundsController {
       }
       this.autoFitSuppressedUntil = 0
       this.inlineExpandRestoreSnapshot = null
+      this.lastFitWrite = null
+      this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
     mainWindow.on('unmaximize', () => {
+      this.lastFitWrite = null
+      this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
       host.updateViewBounds()
@@ -302,6 +328,7 @@ export class WindowBoundsController {
       contentBounds,
       workArea,
       platform: process.platform,
+      allowDarwinEdgeTiling: this.macTilingTracker.shouldAllowEdgeTiling(process.platform),
     })
   }
 
@@ -325,6 +352,8 @@ export class WindowBoundsController {
     this.programmaticNonSnappedBounds = null
     this.inlineExpandRestoreSnapshot = null
     this.nonConvergentFit = null
+    this.macTilingTracker.reset()
+    this.lastFitWrite = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
@@ -477,6 +506,44 @@ export class WindowBoundsController {
     }
 
     const [contentWidth, contentHeight] = mainWindow.getContentSize()
+    const macInLiveResize =
+      process.platform === 'darwin' ? this.queryMacLiveResize(mainWindow) : null
+    const macManualBorderDrag = this.macTilingTracker.onResize(
+      macInLiveResize,
+      macInLiveResize === true ? this.queryMacPrimaryMousePressed() : false,
+      () => this.isWindowSnapped(mainWindow),
+    )
+
+    if (this.lastFitWrite) {
+      if (Date.now() - this.lastFitWrite.writtenAt > EXTERNAL_FIT_REVERT_WINDOW_MS) {
+        this.lastFitWrite = null
+      } else if (!this.isNativeSizeMoveActive && !macManualBorderDrag) {
+        const { fromContentWidth, targetContentWidth } = this.lastFitWrite
+        if (
+          Math.abs(contentWidth - fromContentWidth) <= WINDOW_FIT_WIDTH_TOLERANCE_PX &&
+          Math.abs(contentWidth - targetContentWidth) > WINDOW_FIT_WIDTH_TOLERANCE_PX
+        ) {
+          this.nonConvergentFit = {
+            targetContentWidth,
+            observedContentWidth: contentWidth,
+          }
+          this.diagnosticsSink?.({
+            category: 'viewport',
+            event: 'window-fit-loop-guard',
+            data: {
+              reason: 'external-revert',
+              targetContentWidth,
+              contentWidth,
+              contentHeight,
+            },
+          })
+          this.lastFitWrite = null
+          host.updateViewBounds()
+          return
+        }
+      }
+    }
+
     const inputs = host.getLayoutInputs()
     if (
       !inputs.rightCollapsed &&
@@ -535,6 +602,10 @@ export class WindowBoundsController {
         this.pendingSettleAfterSizeMove = true
         return
       }
+      if (process.platform === 'darwin' && this.queryMacLiveResize(mainWindow) === true) {
+        this.scheduleResizeSettle(host)
+        return
+      }
       if (Date.now() < this.autoFitSuppressedUntil) {
         this.diagnosticsSink?.({
           category: 'viewport',
@@ -554,6 +625,7 @@ export class WindowBoundsController {
           return
         }
         const snapped = this.isWindowSnapped(mainWindow)
+        this.macTilingTracker.onResizeSettled(snapped, process.platform)
         this.syncWindowToLayout(host, {
           allowShrink: !snapped,
           allowGrow: !snapped,
@@ -881,6 +953,7 @@ export class WindowBoundsController {
           this.resizeSettleTimer = null
         }
         this.nonConvergentFit = null
+        this.lastFitWrite = null
         const ctx = this.buildWindowFitPlan(mainWindow, host, true)
         const frameExtraW =
           ctx?.frameExtraW ?? Math.max(0, currentBounds.width - mainWindow.getContentSize()[0])
@@ -998,6 +1071,15 @@ export class WindowBoundsController {
               targetContentWidth: plan.targetContentWidth,
               observedContentWidth: contentSizeAfter[0],
             }
+            this.lastFitWrite = null
+          } else if (options?.fromResizeSettle) {
+            this.lastFitWrite = {
+              fromContentWidth: ctx.contentW,
+              targetContentWidth: plan.targetContentWidth,
+              writtenAt: Date.now(),
+            }
+          } else {
+            this.lastFitWrite = null
           }
           this.reportWindowFit(ctx, targetOuterWidth, options, {
             requestedBounds,
@@ -1068,6 +1150,8 @@ export class WindowBoundsController {
       data: {
         allowShrink: options?.allowShrink ?? true,
         nativeArranged: write?.nativeArranged ?? null,
+        macResizeSource: this.macTilingTracker.resizeSource,
+        macExternalTiled: this.macTilingTracker.isExternalTiled,
         currentContentWidth: ctx.contentW,
         currentContentHeight: ctx.contentH,
         targetContentWidth: ctx.plan.targetContentWidth,

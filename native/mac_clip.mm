@@ -2062,6 +2062,20 @@ static napi_value IsChildWindowAttached(napi_env env, napi_callback_info info) {
   return makeBool(env, [childWin parentWindow] == parentWin);
 }
 
+static napi_value IsWindowInLiveResize(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  napi_value undef = nullptr;
+  napi_get_undefined(env, &undef);
+  if (argc < 1 || ![NSThread isMainThread]) return undef;
+
+  NSWindow* win = resolveWindowFromBufferArg(env, args[0]);
+  if (!win) return undef;
+  return makeBool(env, [win inLiveResize]);
+}
+
 extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_api_version_v1(void) {
   return 8;
 }
@@ -2070,8 +2084,9 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
       fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnEnableWinDragMon, fnPerformWinDrag,
-      fnMoveWinDelta, fnAttachChild, fnDetachChild, fnIsChildAttached, fnStartSwipe, fnStopSwipe,
-      fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay, fnStartGlide, fnStopGlide;
+      fnMoveWinDelta, fnAttachChild, fnDetachChild, fnIsChildAttached, fnIsInLiveResize,
+      fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay,
+      fnStartGlide, fnStopGlide;
   napi_create_function(env, "listSubviewPointers", NAPI_AUTO_LENGTH, ListSubviewPointers, nullptr, &fnList);
   napi_create_function(env, "wrapAddedSubview", NAPI_AUTO_LENGTH, WrapAddedSubview, nullptr, &fnWrap);
   napi_create_function(env, "updateClipContainer", NAPI_AUTO_LENGTH, UpdateClipContainer, nullptr, &fnUpdate);
@@ -2089,6 +2104,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "attachChildWindow", NAPI_AUTO_LENGTH, AttachChildWindow, nullptr, &fnAttachChild);
   napi_create_function(env, "detachChildWindow", NAPI_AUTO_LENGTH, DetachChildWindow, nullptr, &fnDetachChild);
   napi_create_function(env, "isChildWindowAttached", NAPI_AUTO_LENGTH, IsChildWindowAttached, nullptr, &fnIsChildAttached);
+  napi_create_function(env, "isWindowInLiveResize", NAPI_AUTO_LENGTH, IsWindowInLiveResize, nullptr, &fnIsInLiveResize);
   napi_create_function(env, "startScrollSwipeMonitor", NAPI_AUTO_LENGTH, StartScrollSwipeMonitor, nullptr, &fnStartSwipe);
   napi_create_function(env, "stopScrollSwipeMonitor", NAPI_AUTO_LENGTH, StopScrollSwipeMonitor, nullptr, &fnStopSwipe);
   napi_create_function(env, "getWindowNumber", NAPI_AUTO_LENGTH, GetWindowNumber, nullptr, &fnGetWinNum);
@@ -2113,6 +2129,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "attachChildWindow", fnAttachChild);
   napi_set_named_property(env, exports, "detachChildWindow", fnDetachChild);
   napi_set_named_property(env, exports, "isChildWindowAttached", fnIsChildAttached);
+  napi_set_named_property(env, exports, "isWindowInLiveResize", fnIsInLiveResize);
   napi_set_named_property(env, exports, "startScrollSwipeMonitor", fnStartSwipe);
   napi_set_named_property(env, exports, "stopScrollSwipeMonitor", fnStopSwipe);
   napi_set_named_property(env, exports, "getWindowNumber", fnGetWinNum);

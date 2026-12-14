@@ -177,4 +177,62 @@ describe('macClipHelper window helpers', () => {
     expect(destroyedParentHandle).not.toHaveBeenCalled()
     expect(detachChildWindow).toHaveBeenNthCalledWith(3, Buffer.alloc(0), childHandle)
   })
+
+  it('queries NSWindow inLiveResize safely across platforms, guards, missing exports, and live handles', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const win32Mod = await import('../../src/main/macClipHelper')
+    const handleSpy = vi.fn(() => Buffer.from('live-win'))
+    const liveWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: handleSpy,
+    } as unknown as BaseWindow
+    expect(win32Mod.queryMacWindowInLiveResize(liveWin)).toBeNull()
+    expect(handleSpy).not.toHaveBeenCalled()
+
+    vi.resetModules()
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const macNoElectron = await import('../../src/main/macClipHelper')
+    expect(macNoElectron.queryMacWindowInLiveResize(null)).toBeNull()
+    expect(
+      macNoElectron.queryMacWindowInLiveResize({
+        isDestroyed: () => true,
+        getNativeWindowHandle: handleSpy,
+      } as unknown as BaseWindow),
+    ).toBeNull()
+    expect(macNoElectron.queryMacWindowInLiveResize(liveWin)).toBeNull()
+    expect(handleSpy).not.toHaveBeenCalled()
+
+    vi.resetModules()
+    Object.defineProperty(process, 'versions', {
+      value: { ...originalVersions, electron: '45.7.0' },
+      configurable: true,
+    })
+    const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false)
+    const macNoBinary = await import('../../src/main/macClipHelper')
+    expect(macNoBinary.queryMacWindowInLiveResize(liveWin)).toBeNull()
+    expect(handleSpy).not.toHaveBeenCalled()
+
+    vi.resetModules()
+    existsSpy.mockImplementation((p) => String(p).endsWith('mac_clip.node'))
+    const isWindowInLiveResize = vi
+      .fn<() => boolean | undefined>()
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(undefined)
+    vi.spyOn(process, 'dlopen').mockImplementation((mod) => {
+      ;(mod as { exports: Record<string, unknown> }).exports = {
+        listSubviewPointers: vi.fn(() => []),
+        wrapAddedSubview: vi.fn(() => true),
+        updateClipContainer: vi.fn(() => true),
+        removeClipContainer: vi.fn(() => true),
+        isWindowInLiveResize,
+      }
+    })
+    const macWithAddon = await import('../../src/main/macClipHelper')
+    expect(macWithAddon.queryMacWindowInLiveResize(liveWin)).toBe(true)
+    expect(macWithAddon.queryMacWindowInLiveResize(liveWin)).toBe(false)
+    expect(macWithAddon.queryMacWindowInLiveResize(liveWin)).toBeNull()
+    expect(handleSpy).toHaveBeenCalledTimes(3)
+    expect(isWindowInLiveResize).toHaveBeenCalledWith(Buffer.from('live-win'))
+  })
 })

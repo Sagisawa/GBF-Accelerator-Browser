@@ -62,6 +62,7 @@ import {
   DEFAULT_GAME_METRICS,
   EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
   isWindowSnappedToWorkArea,
+  MacTilingResizeTracker,
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
@@ -76,7 +77,11 @@ import {
 import type { GestureManager } from './gestureManager'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import { GestureOverlay } from './gestureOverlay'
-import { MacViewClipper } from './macClipHelper'
+import {
+  isMacPrimaryMouseButtonPressed,
+  MacViewClipper,
+  queryMacWindowInLiveResize,
+} from './macClipHelper'
 import {
   cancelModifierGesture,
   registerModifierGestureTarget,
@@ -715,6 +720,7 @@ export class CompanionWindowManager {
       wasMutedBeforeBossKey: false,
       externalExpandRestoreSnapshot: null,
       programmaticResizeUntil: 0,
+      macTilingTracker: new MacTilingResizeTracker(),
     }
 
     this.windows.set(windowKey, entry)
@@ -797,25 +803,39 @@ export class CompanionWindowManager {
       if (
         !entry.isProgrammaticResize &&
         Date.now() >= entry.programmaticResizeUntil &&
-        !this.dockManager.isSyncingBounds() &&
-        entry.externalExpandRestoreSnapshot &&
-        sizeDiffers(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+        !this.dockManager.isSyncingBounds()
       ) {
-        entry.externalExpandRestoreSnapshot = null
+        if (process.platform === 'darwin') {
+          const macInLiveResize = queryMacWindowInLiveResize(entry.win)
+          entry.macTilingTracker.onResize(
+            macInLiveResize,
+            macInLiveResize === true ? isMacPrimaryMouseButtonPressed() : false,
+            () => this.isEntrySnapped(entry),
+          )
+        }
+        if (
+          entry.externalExpandRestoreSnapshot &&
+          sizeDiffers(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+        ) {
+          entry.externalExpandRestoreSnapshot = null
+        }
       }
       this.updateEntryViewBounds(entry)
     })
     win.on('maximize', () => {
       entry.externalExpandRestoreSnapshot = null
+      entry.macTilingTracker.reset()
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
     win.on('unmaximize', () => {
+      entry.macTilingTracker.reset()
       this.syncWindowFitWidth(entry, { allowShrink: false })
       this.pushEntryTitlebarState(entry)
     })
     win.on('enter-full-screen', () => {
       entry.externalExpandRestoreSnapshot = null
+      entry.macTilingTracker.reset()
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
@@ -831,12 +851,16 @@ export class CompanionWindowManager {
       if (
         !entry.isProgrammaticResize &&
         Date.now() >= entry.programmaticResizeUntil &&
-        !this.dockManager.isSyncingBounds() &&
-        entry.dockSide === 'none' &&
-        entry.externalExpandRestoreSnapshot &&
-        boundsDiffer(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+        !this.dockManager.isSyncingBounds()
       ) {
-        entry.externalExpandRestoreSnapshot = null
+        entry.macTilingTracker.onMove(() => this.isEntrySnapped(entry))
+        if (
+          entry.dockSide === 'none' &&
+          entry.externalExpandRestoreSnapshot &&
+          boundsDiffer(entry.win.getBounds(), entry.externalExpandRestoreSnapshot.expandedBounds, 4)
+        ) {
+          entry.externalExpandRestoreSnapshot = null
+        }
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -1711,6 +1735,7 @@ export class CompanionWindowManager {
       contentBounds,
       workArea,
       platform: process.platform,
+      allowDarwinEdgeTiling: entry.macTilingTracker.shouldAllowEdgeTiling(process.platform),
     })
   }
 

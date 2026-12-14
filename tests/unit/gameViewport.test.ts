@@ -17,6 +17,7 @@ import {
   getWindowVerticalSnapBand,
   isWindows11Release,
   isWindowSnappedToWorkArea,
+  MacTilingResizeTracker,
   MAX_OS_MIN_WINDOW_CONTENT_WIDTH,
   POST_LOAD_SHRINK_SETTLE_MS,
   ReloadMetricsGuard,
@@ -668,6 +669,140 @@ describe('gameViewport', () => {
         platform: 'win32',
       }),
     ).toBe(false)
+  })
+
+  it('detects macOS native Window Tiling (arbitrary edge splits, 8px margins, and 1/4–3/4 columns) only when allowDarwinEdgeTiling is enabled', () => {
+    const macWorkArea = { x: 0, y: 30, width: 1440, height: 794 }
+
+    // 1. User debug-log geometry: right edge-anchored native tiling (x=1076, width=364, y=30/31)
+    //    and mid-animation frame (seq 79: x=1000, y=33, width=440, height=797 on workArea y=30, h=797)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1076, y: 30, width: 364, height: 794 },
+        normalBounds: { x: 1076, y: 30, width: 364, height: 794 },
+        contentBounds: { x: 1076, y: 30, width: 364, height: 794 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1076, y: 31, width: 364, height: 794 },
+        normalBounds: { x: 1076, y: 31, width: 364, height: 794 },
+        contentBounds: { x: 1076, y: 31, width: 364, height: 794 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1000, y: 33, width: 440, height: 797 },
+        normalBounds: { x: 1000, y: 33, width: 440, height: 797 },
+        contentBounds: { x: 1000, y: 33, width: 440, height: 797 },
+        workArea: { x: 0, y: 30, width: 1440, height: 797 },
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+
+    // 2. macOS Sequoia+ default 8px tiling margins (full-height right quarter & top/bottom half)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1072, y: 38, width: 360, height: 778 },
+        normalBounds: { x: 1072, y: 38, width: 360, height: 778 },
+        contentBounds: { x: 1072, y: 38, width: 360, height: 778 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 1072, y: 38, width: 360, height: 385 },
+        normalBounds: { x: 1072, y: 38, width: 360, height: 385 },
+        contentBounds: { x: 1072, y: 38, width: 360, height: 385 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+
+    // 3. Center 50% (25%|50%|25%) and center 1/3 columns match when allowDarwinEdgeTiling is true
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 360, y: 30, width: 720, height: 794 },
+        normalBounds: { x: 360, y: 30, width: 720, height: 794 },
+        contentBounds: { x: 360, y: 30, width: 720, height: 794 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 480, y: 30, width: 480, height: 794 },
+        normalBounds: { x: 480, y: 30, width: 480, height: 794 },
+        contentBounds: { x: 480, y: 30, width: 480, height: 794 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(true)
+
+    // 4. Floating and off-edge windows remain false even with allowDarwinEdgeTiling=true
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 819, y: 144, width: 320, height: 712 },
+        normalBounds: { x: 819, y: 144, width: 320, height: 712 },
+        contentBounds: { x: 819, y: 144, width: 320, height: 712 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(false)
+    expect(
+      isWindowSnappedToWorkArea({
+        bounds: { x: 500, y: 30, width: 364, height: 794 },
+        normalBounds: { x: 500, y: 30, width: 364, height: 794 },
+        contentBounds: { x: 500, y: 30, width: 364, height: 794 },
+        workArea: macWorkArea,
+        platform: 'darwin',
+        allowDarwinEdgeTiling: true,
+      }),
+    ).toBe(false)
+  })
+
+  it('tracks macOS resize source transitions cleanly in MacTilingResizeTracker', () => {
+    const tracker = new MacTilingResizeTracker()
+
+    // 1. Native tiling animation after mouse-up keeps edge-tiling enabled until settle
+    expect(tracker.onResize(true, false, () => false)).toBe(false)
+    expect(tracker.shouldAllowEdgeTiling('darwin')).toBe(true)
+    expect(tracker.isExternalTiled).toBe(false)
+    tracker.onResizeSettled(true, 'darwin')
+    expect(tracker.isExternalTiled).toBe(true)
+
+    // 2. Non-snapped external settle clears both externalTiled and edge-tiling source
+    tracker.onResizeSettled(false, 'darwin')
+    expect(tracker.resizeSource).toBeNull()
+    expect(tracker.isExternalTiled).toBe(false)
+
+    // 3. Starting a manual border drag while already on a standard half-tile runs checkSnapped once
+    const checkHalfSnap = vi.fn(() => true)
+    expect(tracker.onResize(true, true, checkHalfSnap)).toBe(true)
+    expect(checkHalfSnap).toHaveBeenCalledTimes(1)
+    expect(tracker.resizeSource).toBe('external')
+    expect(tracker.isExternalTiled).toBe(true)
+
+    // 4. Moving off-edge unlatches via onMove; manual floating drag stays 'live'
+    tracker.onMove(() => false)
+    expect(tracker.resizeSource).toBeNull()
+    expect(tracker.isExternalTiled).toBe(false)
+    expect(tracker.onResize(true, true, () => false)).toBe(true)
+    expect(tracker.resizeSource).toBe('live')
+    expect(tracker.shouldAllowEdgeTiling('darwin')).toBe(false)
   })
 
   it('classifies vertical Snap bands tightly without matching offset floating windows', () => {

@@ -19,7 +19,7 @@ import { MobileTouchEmulationController } from '../mobileTouchEmulation'
 import { BookmarkOverlay } from '../bookmarkOverlay'
 import { FloatingBallOverlay } from '../floatingBallOverlay'
 import { GestureOverlay } from '../gestureOverlay'
-import { ReloadMetricsGuard } from '../gameViewport'
+import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
 import type { TrackpadSwipeConfig } from '../macTrackpadSwipeBack'
 import { WinSnapMaximizeController } from '../winSnapHelper'
 import { type GestureManager } from '../gestureManager'
@@ -154,6 +154,7 @@ export interface CompanionWindowEntry {
   titleSyncPending: boolean
   isProgrammaticResize: boolean
   programmaticResizeUntil: number
+  macTilingTracker: MacTilingResizeTracker
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null
   childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>

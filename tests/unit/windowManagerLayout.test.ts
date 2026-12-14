@@ -391,6 +391,9 @@ vi.mock('../../src/main/macClipHelper', async (importOriginal) => {
       actual.performMacWindowDrag(win),
     ),
     isMacPrimaryMouseButtonPressed: vi.fn(() => actual.isMacPrimaryMouseButtonPressed()),
+    queryMacWindowInLiveResize: vi.fn((win: Parameters<typeof actual.queryMacWindowInLiveResize>[0]) =>
+      actual.queryMacWindowInLiveResize(win),
+    ),
   }
 })
 
@@ -420,6 +423,7 @@ import { resolveTarouGbfWindowOpenUrl } from '../../src/main/gbfDomains'
 import {
   isMacPrimaryMouseButtonPressed,
   performMacWindowDrag,
+  queryMacWindowInLiveResize,
 } from '../../src/main/macClipHelper'
 import { queryWinWindowArranged } from '../../src/main/winSnapHelper'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
@@ -3931,6 +3935,176 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       expect(win.bounds.width).toBe(480)
     } finally {
       arrangedMock.mockImplementation(() => null)
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves macOS native edge-tiling and split divider live-resizes while keeping manual floating border drags auto-shrinking', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    const liveResizeMock = vi.mocked(queryMacWindowInLiveResize)
+    const primaryMouseMock = vi.mocked(isMacPrimaryMouseButtonPressed)
+    let macInLiveResize: boolean | null = false
+    let primaryMousePressed = false
+    liveResizeMock.mockImplementation(() => macInLiveResize)
+    primaryMouseMock.mockImplementation(() => primaryMousePressed)
+    displayMock.mockReturnValue({
+      workArea: { x: 0, y: 30, width: 1440, height: 797 },
+    } as unknown as Electron.Display)
+
+    const dir = makeTempDir('mac-native-tiling-')
+    const events: Array<{ event: string; data?: Record<string, unknown> }> = []
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: Object.assign(
+        (input: { event: string; data?: Record<string, unknown> }) => {
+          events.push(input)
+        },
+        { isEnabled: () => true },
+      ),
+    })
+    const { mainWindow } = wm.createWindows()
+    const win = mainWindow as unknown as SnapTestWindow & {
+      onSetBounds:
+        | ((next: { x: number; y: number; width: number; height: number }) => {
+            x: number
+            y: number
+            width: number
+            height: number
+          })
+        | null
+    }
+    try {
+      wm.setToolPanelAttachmentMode('inline')
+      wm.toggleRightCollapse()
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+
+      // 1. Round 1 from debug log (seq 78 -> 79 -> 80): macOS native tiling animation sets
+      //    inLiveResize=true AFTER mouse-up (primaryMousePressed=false), animates {1000,33,440,797}
+      //    -> {999,30,441,797}, defers settle until animation ends, and keeps 441px with 0 setBounds.
+      macInLiveResize = true
+      primaryMousePressed = false
+      win.bounds = { x: 1000, y: 33, width: 440, height: 797 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      win.bounds = { x: 999, y: 30, width: 441, height: 797 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      macInLiveResize = false
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(441)
+
+      // 2. Round 2 from debug log (seq 84 -> 85): native tiling snaps to right half {720,30,720,797},
+      //    then user holds primary mouse button to drag the split divider to {1096,30,344,797} -> stays 344px.
+      vi.advanceTimersByTime(2500)
+      macInLiveResize = true
+      primaryMousePressed = false
+      win.bounds = { x: 720, y: 30, width: 720, height: 797 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      macInLiveResize = false
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(720)
+
+      macInLiveResize = true
+      primaryMousePressed = true
+      win.bounds = { x: 1096, y: 30, width: 344, height: 797 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(160)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      macInLiveResize = false
+      primaryMousePressed = false
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds.width).toBe(344)
+
+      // 3. Dragging the tiled window off the screen edge into a floating rect exits tiling and shrinks to 320px
+      win.bounds = { x: 500, y: 120, width: 344, height: 712 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(320)
+
+      // 4. Manual floating border drag on macOS MacBook (1440x805 workArea, y=30, h=804) with
+      //    mouse held (inLiveResize=true, primaryMousePressed=true): defers while dragging,
+      //    then auto-shrinks once released (inLiveResize=false, primaryMousePressed=false).
+      vi.advanceTimersByTime(2500)
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 30, width: 1440, height: 805 },
+      } as unknown as Electron.Display)
+      win.bounds = { x: 393, y: 30, width: 480, height: 804 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(320)
+
+      macInLiveResize = true
+      primaryMousePressed = true
+      win.bounds = { x: 393, y: 30, width: 1046, height: 804 }
+      win.setBoundsCalls.length = 0
+      win.emit('resize')
+      vi.advanceTimersByTime(400)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      macInLiveResize = false
+      primaryMousePressed = false
+      vi.advanceTimersByTime(200)
+      expect(win.bounds.width).toBe(320)
+
+      // 5. Async external-revert circuit breaker: when queryMacWindowInLiveResize returns null
+      //    and window-fit shrinks 364 -> 320, an async revert back to 364 trips external-revert.
+      vi.advanceTimersByTime(2500)
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 30, width: 1440, height: 794 },
+      } as unknown as Electron.Display)
+      macInLiveResize = null
+      primaryMousePressed = false
+      win.bounds = { x: 1076, y: 30, width: 364, height: 794 }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.setBoundsCalls).toHaveLength(1)
+      expect(win.bounds.width).toBe(320)
+
+      // 24ms later OS animation pushes width back to 364 -> trips external-revert, no further setBounds
+      vi.advanceTimersByTime(24)
+      win.bounds = { x: 1076, y: 30, width: 364, height: 794 }
+      win.emit('resize')
+      vi.advanceTimersByTime(400)
+      expect(win.setBoundsCalls).toHaveLength(1)
+      expect(
+        events.some(
+          (e) =>
+            e.event === 'window-fit-loop-guard' && e.data?.reason === 'external-revert',
+        ),
+      ).toBe(true)
+    } finally {
+      liveResizeMock.mockImplementation(() => null)
+      primaryMouseMock.mockImplementation(() => false)
       displayMock.mockImplementation(() => ({
         workArea: { x: 0, y: 0, width: 1920, height: 1080 },
       }) as unknown as Electron.Display)

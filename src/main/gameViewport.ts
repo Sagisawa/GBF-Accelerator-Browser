@@ -310,6 +310,98 @@ export interface WindowSnapCheckInput {
   contentBounds?: WindowBounds | null
   workArea: WindowBounds
   platform?: NodeJS.Platform
+  /**
+   * On macOS, enables edge-anchored & 8px-margin native Window Tiling detection for
+   * non-manual-drag resizes (native Window Tiling animations after mouse-up where
+   * `inLiveResize` is `true` with `primaryMousePressed === false`, third-party tilers
+   * where `inLiveResize` is `false`, or split-divider drags on an already-tiled window).
+   */
+  allowDarwinEdgeTiling?: boolean
+}
+
+export type MacResizeSource = 'external' | 'live' | null
+
+/**
+ * Tracks whether a macOS window's recent resize activity originated from OS/external
+ * Window Tiling versus a manual floating border drag, eliminating redundant snapped
+ * checks and keeping main and companion windows consistent.
+ */
+export class MacTilingResizeTracker {
+  private source: MacResizeSource = null
+  private externalTiled = false
+
+  get resizeSource(): MacResizeSource {
+    return this.source
+  }
+
+  get isExternalTiled(): boolean {
+    return this.externalTiled
+  }
+
+  shouldAllowEdgeTiling(platform: NodeJS.Platform = process.platform): boolean {
+    return platform === 'darwin' && this.source === 'external'
+  }
+
+  /**
+   * Updates tracker state from a native `resize` observation.
+   * Returns `true` when the resize is an active manual border drag (`inLiveResize` with
+   * primary mouse button held down).
+   */
+  onResize(
+    inLiveResize: boolean | null,
+    primaryMousePressed: boolean,
+    checkSnapped: () => boolean,
+  ): boolean {
+    if (inLiveResize === null) {
+      return false
+    }
+    const isManualBorderDrag = inLiveResize && primaryMousePressed
+    if (isManualBorderDrag) {
+      if (this.externalTiled) {
+        this.source = 'external'
+        this.externalTiled = checkSnapped()
+        if (!this.externalTiled) {
+          this.source = 'live'
+        }
+      } else {
+        this.source = 'live'
+        if (checkSnapped()) {
+          this.source = 'external'
+          this.externalTiled = true
+        } else {
+          this.externalTiled = false
+        }
+      }
+      return true
+    }
+
+    // Native macOS Window Tiling animations set `inLiveResize = YES` after mouse-up
+    // (`pressedMouseButtons === 0`), and third-party tilers resize with `inLiveResize = NO`.
+    // Keep `source = 'external'` until resize-settle evaluates the final resting bounds.
+    this.source = 'external'
+    this.externalTiled = checkSnapped()
+    return false
+  }
+
+  onMove(checkSnapped: () => boolean): void {
+    if (this.externalTiled && !checkSnapped()) {
+      this.reset()
+    }
+  }
+
+  onResizeSettled(snapped: boolean, platform: NodeJS.Platform = process.platform): void {
+    if (platform === 'darwin' && this.source === 'external') {
+      this.externalTiled = snapped
+      if (!snapped) {
+        this.source = null
+      }
+    }
+  }
+
+  reset(): void {
+    this.source = null
+    this.externalTiled = false
+  }
 }
 
 function boundsDiffer(a: WindowBounds, b: WindowBounds, tolerancePx = 4): boolean {
@@ -382,9 +474,9 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
   // Windows Snap / Snap Groups (including divider-resized splits like 30%/70%) sit flush against
   // the top/bottom/side edges of workArea within 0–3px, whereas floating tall windows leave a
   // visible offset and do not hug the outer screen edge unless aligned to standard Snap columns.
-  // macOS window tiling uses standard columns (halves/thirds/full/quarters) and does not have
-  // arbitrary-width Snap Group dividers, while MacBook workAreas often clamp default heights
-  // to full workArea height (e.g. 804px on 805px); keep darwin on strict column alignment.
+  // Without `allowDarwinEdgeTiling`, macOS stays on strict half/full column alignment so manual
+  // floating border drags on compact MacBook displays (e.g. 804px on 805px) still auto-shrink,
+  // while `allowDarwinEdgeTiling` handles macOS 15+ arbitrary-width native tiling and 8px margins.
   if (input.platform !== 'darwin') {
     const tightBand = getWindowVerticalSnapBand(visible, workArea)
     if (tightBand !== null && (touchesLeft || touchesRight)) {
@@ -392,15 +484,33 @@ export function isWindowSnappedToWorkArea(input: WindowSnapCheckInput): boolean 
     }
   }
 
+  let darwinTileVerticallyMatched = false
+  if (input.platform === 'darwin' && input.allowDarwinEdgeTiling) {
+    const topGap = visible.y - workArea.y
+    const bottomGap = workBottom - visibleBottom
+    const leftGap = visible.x - workArea.x
+    const rightGap = workRight - visibleRight
+    const inDarwinTileGap = (gap: number): boolean => gap >= -3 && gap <= 10
+    const darwinFullHeight =
+      inDarwinTileGap(topGap) && inDarwinTileGap(bottomGap) && Math.abs(topGap - bottomGap) <= 6
+    const darwinHalfHeight =
+      (inDarwinTileGap(topGap) || inDarwinTileGap(bottomGap)) && isHalfHeight
+    darwinTileVerticallyMatched = darwinFullHeight || darwinHalfHeight
+    if (darwinTileVerticallyMatched && (inDarwinTileGap(leftGap) || inDarwinTileGap(rightGap))) {
+      return true
+    }
+  }
+
   const verticallySnappedLoose =
     (touchesTopLoose && touchesBottomLoose) ||
-    ((touchesTopLoose || touchesBottomLoose) && isHalfHeight)
+    ((touchesTopLoose || touchesBottomLoose) && isHalfHeight) ||
+    darwinTileVerticallyMatched
   if (!verticallySnappedLoose) {
     return false
   }
 
   const snapEdgesX =
-    input.platform === 'darwin'
+    input.platform === 'darwin' && !input.allowDarwinEdgeTiling
       ? [workArea.x, workArea.x + workArea.width / 2, workRight]
       : [
           workArea.x,
