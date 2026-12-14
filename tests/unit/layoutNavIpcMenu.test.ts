@@ -42,9 +42,11 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentDownloads: DownloadItemInfo[]
   let popupTargetWinArg: unknown
   let tabOverflowOpen: ReturnType<typeof vi.fn>
+  let tabOverflowSetAvailable: ReturnType<typeof vi.fn>
   const senderWin = { id: 42, isDestroyed: () => false }
   const mainShellSender = { id: 101 }
   const toolPanelSender = { id: 102 }
+  const unauthorizedSender = { id: 999 }
   let minimizeMainWindow: ReturnType<typeof vi.fn>
   let toggleMaximizeMainWindow: ReturnType<typeof vi.fn>
   let closeMainWindow: ReturnType<typeof vi.fn>
@@ -80,6 +82,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     currentDownloads = []
     popupTargetWinArg = undefined
     tabOverflowOpen = vi.fn()
+    tabOverflowSetAvailable = vi.fn()
     minimizeMainWindow = vi.fn()
     toggleMaximizeMainWindow = vi.fn()
     closeMainWindow = vi.fn()
@@ -169,12 +172,14 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
 
     const fakeCtx = {
       resolveRuntime: () => fakeRuntime,
-      resolveShellRuntime: () => fakeRuntime,
+      resolveShellRuntime: (sender: unknown) =>
+        sender === unauthorizedSender ? null : fakeRuntime,
       resolveSenderWindow: () => senderWin,
       resolveSenderContentOffset: (sender: unknown) =>
         sender === toolPanelSender ? { x: 480, y: 34 } : { x: 0, y: 0 },
       tabOverflowMenu: {
         open: tabOverflowOpen,
+        setOverflowAvailable: tabOverflowSetAvailable,
         owns: () => false,
         close: vi.fn(),
         handleSelect: vi.fn(),
@@ -643,5 +648,19 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     const companionExternal = companionSub.find((item) => item.label === 'Wiki && Guide')
     companionExternal!.click?.({} as never, undefined, {} as never)
     expect(companionOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it('forwards TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE only for authorized shell senders', () => {
+    const setAvailable = ipcOnListeners.get(IPC_CHANNELS.TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE)
+    expect(setAvailable).toBeTypeOf('function')
+
+    setAvailable!({ sender: unauthorizedSender }, true)
+    expect(tabOverflowSetAvailable).not.toHaveBeenCalled()
+
+    setAvailable!({ sender: toolPanelSender }, true)
+    expect(tabOverflowSetAvailable).toHaveBeenLastCalledWith(toolPanelSender, true, senderWin)
+
+    setAvailable!({ sender: toolPanelSender }, false)
+    expect(tabOverflowSetAvailable).toHaveBeenLastCalledWith(toolPanelSender, false, senderWin)
   })
 })

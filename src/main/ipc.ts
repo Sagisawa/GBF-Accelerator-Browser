@@ -171,8 +171,9 @@ export class IpcBridge {
     return this.sseController.waitSseRetry(ms)
   }
 
-  prewarmTabOverflowMenu(): void {
-    this.tabOverflowMenu.prewarm()
+  prewarmTabOverflowMenuForWindow(win: BrowserWindow | null): void {
+    if (!win || win.isDestroyed()) return
+    this.tabOverflowMenu.prewarmForSenderIfOverflowAvailable(win.webContents, win)
   }
 
   closeTabOverflowMenu(): void {

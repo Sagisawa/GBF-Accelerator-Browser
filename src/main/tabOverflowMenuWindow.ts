@@ -70,6 +70,7 @@ export class TabOverflowMenuWindow {
     theme: 'light' | 'dark'
   } | null = null
   private idleTimer: NodeJS.Timeout | null = null
+  private readonly overflowAvailableSenders = new WeakSet<WebContents>()
 
   constructor(options: { preloadDir: string; rendererDir: string; idleDestroyMs?: number }) {
     this.preloadDir = options.preloadDir
@@ -92,6 +93,32 @@ export class TabOverflowMenuWindow {
     }
     const win = this.ensureWindow()
     this.startInitialLoad(win)
+  }
+
+  setOverflowAvailable(
+    sender: WebContents,
+    available: boolean,
+    parent?: BaseWindow | null,
+  ): void {
+    if (this.isDisposed) return
+    if (!available) {
+      this.overflowAvailableSenders.delete(sender)
+      return
+    }
+    this.overflowAvailableSenders.add(sender)
+    if (parent && this.isParentPresentable(parent)) {
+      this.prewarm()
+    }
+  }
+
+  prewarmForSenderIfOverflowAvailable(
+    sender: WebContents | null | undefined,
+    parent?: BaseWindow | null,
+  ): void {
+    if (this.isDisposed || !sender || sender.isDestroyed()) return
+    if (!this.overflowAvailableSenders.has(sender)) return
+    if (parent && !this.isParentPresentable(parent)) return
+    this.prewarm()
   }
 
   open(options: TabOverflowMenuOpenOptions): void {

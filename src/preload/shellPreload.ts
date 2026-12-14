@@ -218,6 +218,7 @@ export interface GbfShellApi {
     anchor: { left: number; top: number; right: number; bottom: number },
     theme: 'light' | 'dark',
   ): Promise<void>
+  setTabOverflowAvailable(available: boolean): void
 
   getTarouStatus(): Promise<TarouHostStatus>
   selectTarouDir(): Promise<{ canceled: boolean; status: TarouHostStatus }>
@@ -489,6 +490,8 @@ const api: GbfShellApi = {
   clearFinishedDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED),
   openTabOverflowMenu: (items, anchor, theme) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW, { items, anchor, theme }),
+  setTabOverflowAvailable: (available) =>
+    ipcRenderer.send(IPC_CHANNELS.TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE, Boolean(available)),
 
   getTarouStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_GET_STATUS),
   selectTarouDir: () => ipcRenderer.invoke(IPC_CHANNELS.TAROU_SELECT_DIR),

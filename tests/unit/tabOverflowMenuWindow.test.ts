@@ -302,4 +302,66 @@ describe('TabOverflowMenuWindow', () => {
     expect(win.hide).toHaveBeenCalledTimes(1)
     menu.dispose()
   })
+
+  it('prewarms only for senders with overflow tabs available and clears availability on reset', () => {
+    const parent = new MockBrowserWindow()
+    parent.visible = true
+    const hiddenParent = new MockBrowserWindow()
+    hiddenParent.visible = false
+    const sender = new MockBrowserWindow().webContents
+    createdWindows.length = 0
+
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+
+    // Wide panel without '...': sender has not reported overflow availability -> never prewarms
+    menu.prewarmForSenderIfOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      parent as unknown as Electron.BaseWindow,
+    )
+    expect(createdWindows).toHaveLength(0)
+
+    // Reporting available while parent is hidden/minimized records availability without prewarming yet
+    menu.setOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      true,
+      hiddenParent as unknown as Electron.BaseWindow,
+    )
+    expect(createdWindows).toHaveLength(0)
+
+    // Reopening detached tool panel while available prewarms silently
+    menu.prewarmForSenderIfOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      parent as unknown as Electron.BaseWindow,
+    )
+    expect(createdWindows).toHaveLength(1)
+    const firstWin = createdWindows[0]
+    expect(firstWin.show).not.toHaveBeenCalled()
+
+    // Reporting available=false clears sender availability; after window is destroyed, reopen stays cold
+    menu.setOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      false,
+      parent as unknown as Electron.BaseWindow,
+    )
+    firstWin.destroy()
+    menu.prewarmForSenderIfOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      parent as unknown as Electron.BaseWindow,
+    )
+    expect(createdWindows).toHaveLength(1)
+
+    // Reporting available=true when parent is visible immediately prewarms
+    menu.setOverflowAvailable(
+      sender as unknown as Electron.WebContents,
+      true,
+      parent as unknown as Electron.BaseWindow,
+    )
+    expect(createdWindows).toHaveLength(2)
+    expect(createdWindows[1].show).not.toHaveBeenCalled()
+
+    menu.dispose()
+  })
 })

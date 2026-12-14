@@ -497,6 +497,13 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     },
   )
 
+  ipcMain.on(IPC_CHANNELS.TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE, (event, available?: unknown) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return
+    const parentWin = ctx.resolveSenderWindow(event.sender, runtime)
+    ctx.tabOverflowMenu.setOverflowAvailable?.(event.sender, available === true, parentWin)
+  })
+
   ipcMain.on(IPC_CHANNELS.TAB_OVERFLOW_SELECT, (event, id?: unknown) => {
     if (typeof id !== 'string') return
     ctx.tabOverflowMenu.handleSelect(event.sender, id)

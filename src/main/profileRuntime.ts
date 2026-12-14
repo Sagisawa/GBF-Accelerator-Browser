@@ -70,7 +70,7 @@ export interface ProfileRuntimeOptions {
    */
   quickSiteFaviconService?: QuickSiteFaviconService
   onClosed?: (profileId: string, closedByDispose: boolean) => void
-  onToolPanelShown?: () => void
+  onToolPanelShown?: (win: BrowserWindow) => void
   onToolPanelHidden?: (win: BrowserWindow) => void
   diagnosticsSink?: DiagnosticsSink
   /**

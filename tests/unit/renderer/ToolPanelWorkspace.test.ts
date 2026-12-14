@@ -403,4 +403,97 @@ describe('ToolPanelWorkspace.vue', () => {
       input.remove()
     }
   })
+
+  it('reports tab overflow availability only when overflow tabs exist and clears it on unmount', async () => {
+    vi.useFakeTimers()
+    const resizeCallbacks: Array<() => void> = []
+    class MockResizeObserver {
+      constructor(cb: () => void) {
+        resizeCallbacks.push(cb)
+      }
+      observe(): void {}
+      disconnect(): void {}
+    }
+    const previousResizeObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
+
+    const setTabOverflowAvailable = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setTabOverflowAvailable,
+        setEngineLogStreamActive: vi.fn(),
+      },
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    installLoadedTarouState(store)
+
+    let currentWidth = 800
+    try {
+      const wrapper = mount(ToolPanelWorkspace, {
+        global: { plugins: [pinia] },
+      })
+      activeWrapper = wrapper
+
+      const rootEl = wrapper.element as HTMLElement
+      const headerEl = wrapper.get('[data-testid="tool-panel-header"]').element as HTMLElement
+      const navEl = wrapper.get('nav[role="tablist"]').element as HTMLElement
+      for (const el of [rootEl, headerEl, navEl]) {
+        Object.defineProperty(el, 'clientWidth', {
+          configurable: true,
+          get: () => currentWidth,
+        })
+      }
+
+      // Trigger resize observer at wide width (800px -> no compact mode, no '...')
+      resizeCallbacks.forEach((cb) => cb())
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(setTabOverflowAvailable).not.toHaveBeenCalled()
+
+      // Shrink to narrow width (200px -> compact mode + '...' appears)
+      currentWidth = 200
+      resizeCallbacks.forEach((cb) => cb())
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(setTabOverflowAvailable).toHaveBeenCalledTimes(1)
+      expect(setTabOverflowAvailable).toHaveBeenLastCalledWith(true)
+
+      // Widen back to 800px ('...' disappears)
+      currentWidth = 800
+      resizeCallbacks.forEach((cb) => cb())
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(setTabOverflowAvailable).toHaveBeenCalledTimes(2)
+      expect(setTabOverflowAvailable).toHaveBeenLastCalledWith(false)
+
+      // Shrink again and unmount while overflowing -> resets availability to false
+      currentWidth = 200
+      resizeCallbacks.forEach((cb) => cb())
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(setTabOverflowAvailable).toHaveBeenLastCalledWith(true)
+
+      wrapper.unmount()
+      activeWrapper = null
+      expect(setTabOverflowAvailable).toHaveBeenLastCalledWith(false)
+    } finally {
+      vi.useRealTimers()
+      globalThis.ResizeObserver = previousResizeObserver
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

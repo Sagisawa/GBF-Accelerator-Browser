@@ -78,7 +78,7 @@ export interface ToolPanelWindowOptions {
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onUserHidden: () => void
-  onShown?: () => void
+  onShown?: (win: BrowserWindow) => void
   onHidden?: (win: BrowserWindow) => void
   onPanelWidthCommitted: (width: number) => void
   onBeforeSidePanelExpand?: () => void
@@ -549,7 +549,7 @@ export class ToolPanelWindow {
     this.updateSidePanelBounds()
     this.ensureSidePanelMountedWhenVisible()
     if (!isVisible) {
-      this.options.onShown?.()
+      this.options.onShown?.(win)
     }
   }
 

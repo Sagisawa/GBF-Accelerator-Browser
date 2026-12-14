@@ -799,6 +799,7 @@ describe('ToolPanelWindow', () => {
     const win = panel.getWindow()
     expect(win).not.toBeNull()
     expect(onShown).toHaveBeenCalledTimes(1)
+    expect(onShown).toHaveBeenLastCalledWith(win)
 
     // Showing again while already visible should not re-trigger onShown
     panel.show({ focus: true })
@@ -810,6 +811,7 @@ describe('ToolPanelWindow', () => {
 
     panel.show({ focus: true })
     expect(onShown).toHaveBeenCalledTimes(2)
+    expect(onShown).toHaveBeenLastCalledWith(win)
 
     panel.dispose()
     dockManager.dispose()

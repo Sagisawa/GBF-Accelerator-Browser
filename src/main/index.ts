@@ -368,8 +368,8 @@ async function launchProfileRuntime(
     quickSiteFaviconService: quickSiteFaviconService ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
-    onToolPanelShown: () => {
-      ipcBridge?.prewarmTabOverflowMenu()
+    onToolPanelShown: (win) => {
+      ipcBridge?.prewarmTabOverflowMenuForWindow(win)
     },
     onToolPanelHidden: (win) => {
       ipcBridge?.closeTabOverflowMenuForParent(win)

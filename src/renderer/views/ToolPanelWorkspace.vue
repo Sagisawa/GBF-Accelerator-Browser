@@ -268,6 +268,11 @@ const hiddenTabs = computed(() => {
   const ids = visibleTabIds.value
   return ids ? RIGHT_TABS.value.filter((tab) => !ids.has(tab.id)) : []
 })
+const hasOverflowTabs = computed(() => hiddenTabs.value.length > 0)
+
+watch(hasOverflowTabs, (available) => {
+  window.gbfShell?.setTabOverflowAvailable?.(available)
+})
 
 const overflowButtonRef = ref<HTMLButtonElement | null>(null)
 const tarouMoreButtonRef = ref<HTMLButtonElement | null>(null)
@@ -392,6 +397,9 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (hasOverflowTabs.value) {
+    window.gbfShell?.setTabOverflowAvailable?.(false)
+  }
   window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('keydown', onPanelTabShortcutKeyDown)
   finishMainWindowDrag()
