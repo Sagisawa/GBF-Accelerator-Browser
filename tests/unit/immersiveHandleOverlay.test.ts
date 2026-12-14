@@ -888,4 +888,65 @@ describe('ImmersiveHandleOverlay', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('defers re-showing hidden handle overlay on darwin when toolbar collapses while main window is unfocused, and restores on focus', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    try {
+      const parent = new MockBrowserWindow({})
+      parent.focused = true
+      parent.setBounds({ x: 100, y: 80, width: 820, height: 600 })
+
+      const overlay = new ImmersiveHandleOverlay({
+        preloadDir: '/tmp/preload',
+        rendererDir: '/tmp/renderer',
+      })
+      overlay.init(parent as unknown as Electron.BrowserWindow)
+
+      const layoutParams = {
+        visible: true,
+        showHandlePill: true,
+        dragAreaHeight: 12,
+        handleOpacity: 0.5,
+        anchorBounds: { x: 100, y: 80, width: 820, height: 600 },
+        theme: 'dark' as const,
+        title: 'Handle',
+      }
+
+      // Initial focused show materialises and raises the overlay
+      overlay.syncLayout(layoutParams)
+      const overlayWin = createdWindows[1]
+      overlayWin.webContents.emit('did-finish-load')
+      expect(overlayWin.showInactive).toHaveBeenCalledTimes(1)
+      expect(overlayWin.moveTop).toHaveBeenCalledTimes(1)
+      expect(overlayWin.isVisible()).toBe(true)
+
+      // Revealing the immersive toolbar hides the handle overlay
+      overlay.hideImmediate()
+      expect(overlayWin.isVisible()).toBe(false)
+
+      // External window opens (parent blurs) and 200ms later toolbar collapses -> must NOT re-show or moveTop
+      parent.focused = false
+      overlayWin.webContents.send.mockClear()
+      overlay.syncLayout(layoutParams)
+      expect(overlayWin.showInactive).toHaveBeenCalledTimes(1)
+      expect(overlayWin.moveTop).toHaveBeenCalledTimes(1)
+      expect(overlayWin.isVisible()).toBe(false)
+      expect(overlayWin.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.IMMERSIVE_HANDLE_STATE,
+        expect.objectContaining({ visible: true, showHandlePill: true }),
+      )
+
+      // Focusing the main window triggers syncLayout again and shows the handle overlay
+      parent.focused = true
+      overlay.syncLayout(layoutParams)
+      expect(overlayWin.showInactive).toHaveBeenCalledTimes(2)
+      expect(overlayWin.moveTop).toHaveBeenCalledTimes(2)
+      expect(overlayWin.isVisible()).toBe(true)
+
+      overlay.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

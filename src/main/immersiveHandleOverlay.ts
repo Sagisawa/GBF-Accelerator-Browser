@@ -100,6 +100,7 @@ export class ImmersiveHandleOverlay {
       htmlFile: 'immersiveHandleOverlay.html',
       forwardMouseEvents: true,
       raiseOnShow: true,
+      deferShowWhenParentUnfocusedOnMac: true,
       preArmInteractiveFromCursorPoll: true,
       shouldBeInteractiveAt: (pt) => this.isPointOverHandle(pt.x, pt.y),
       onStaleInteractionEnd: () => {

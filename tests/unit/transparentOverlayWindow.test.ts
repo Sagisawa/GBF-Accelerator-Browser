@@ -1579,4 +1579,121 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       vi.useRealTimers()
     }
   })
+
+  it('suppresses moveTop when raiseOnShow is enabled and parent window is unfocused', () => {
+    const originalPlatform = process.platform
+    try {
+      for (const plat of ['win32', 'darwin'] as const) {
+        Object.defineProperty(process, 'platform', { value: plat, configurable: true })
+        const parent = new MockOverlayBrowserWindow({})
+        parent.isFocused.mockReturnValue(false)
+
+        const host = new TransparentOverlayWindow({
+          preloadDir: 'C:/app/preload',
+          rendererDir: 'C:/app/renderer',
+          preloadFile: 'gestureOverlayPreload.js',
+          htmlFile: 'gestureOverlay.html',
+          forwardMouseEvents: false,
+          raiseOnShow: true,
+        })
+
+        try {
+          host.init(parent as unknown as Electron.BrowserWindow)
+          const win = createdWindows[createdWindows.length - 1]
+
+          // Unfocused parent: shows inactive without calling moveTop
+          host.showInactive()
+          expect(win.showInactive).toHaveBeenCalledTimes(1)
+          expect(win.moveTop).not.toHaveBeenCalled()
+
+          // Focused parent: next hidden->visible transition calls moveTop
+          host.hide()
+          parent.isFocused.mockReturnValue(true)
+          host.showInactive()
+          expect(win.showInactive).toHaveBeenCalledTimes(2)
+          expect(win.moveTop).toHaveBeenCalledTimes(1)
+        } finally {
+          host.dispose()
+        }
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('defers showing a hidden overlay while parent is unfocused on darwin when deferShowWhenParentUnfocusedOnMac is set', () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const parent = new MockOverlayBrowserWindow({})
+      parent.isFocused.mockReturnValue(false)
+
+      const host = new TransparentOverlayWindow({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        preloadFile: 'immersiveHandleOverlayPreload.js',
+        htmlFile: 'immersiveHandleOverlay.html',
+        forwardMouseEvents: true,
+        raiseOnShow: true,
+        deferShowWhenParentUnfocusedOnMac: true,
+      })
+
+      try {
+        host.init(parent as unknown as Electron.BrowserWindow)
+        const win = createdWindows[createdWindows.length - 1]
+        const beforeListeners = macMouseListeners.size
+
+        // Hidden + unfocused on darwin: defer showInactive, moveTop, and cursor tracking
+        host.showInactive()
+        expect(win.showInactive).not.toHaveBeenCalled()
+        expect(win.moveTop).not.toHaveBeenCalled()
+        expect(host.isVisible()).toBe(false)
+        expect(macMouseListeners.size).toBe(beforeListeners)
+
+        // Once parent regains focus, showInactive materialises, raises, and tracks cursor
+        parent.isFocused.mockReturnValue(true)
+        host.showInactive()
+        expect(win.showInactive).toHaveBeenCalledTimes(1)
+        expect(win.moveTop).toHaveBeenCalledTimes(1)
+        expect(host.isVisible()).toBe(true)
+        expect(macMouseListeners.size).toBe(beforeListeners + 1)
+
+        // Already visible before parent blurs: stays visible without re-showing or hiding
+        parent.isFocused.mockReturnValue(false)
+        host.showInactive()
+        expect(win.showInactive).toHaveBeenCalledTimes(1)
+        expect(win.moveTop).toHaveBeenCalledTimes(1)
+        expect(win.hide).not.toHaveBeenCalled()
+        expect(host.isVisible()).toBe(true)
+      } finally {
+        host.dispose()
+      }
+
+      // On win32, deferShowWhenParentUnfocusedOnMac still shows while unfocused (without moveTop)
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      const winParent = new MockOverlayBrowserWindow({})
+      winParent.isFocused.mockReturnValue(false)
+      const winHost = new TransparentOverlayWindow({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        preloadFile: 'immersiveHandleOverlayPreload.js',
+        htmlFile: 'immersiveHandleOverlay.html',
+        forwardMouseEvents: false,
+        raiseOnShow: true,
+        deferShowWhenParentUnfocusedOnMac: true,
+      })
+      try {
+        winHost.init(winParent as unknown as Electron.BrowserWindow)
+        const winOverlay = createdWindows[createdWindows.length - 1]
+        winHost.showInactive()
+        expect(winOverlay.showInactive).toHaveBeenCalledTimes(1)
+        expect(winOverlay.moveTop).not.toHaveBeenCalled()
+        expect(winHost.isVisible()).toBe(true)
+      } finally {
+        winHost.dispose()
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

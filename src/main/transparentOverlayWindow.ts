@@ -98,6 +98,12 @@ export interface TransparentOverlayWindowOptions {
   forwardMouseEvents?: boolean
   backgroundThrottling?: boolean
   raiseOnShow?: boolean
+  /**
+   * macOS only: defer showing a hidden `{ parent }` overlay while the parent window is
+   * unfocused. Re-attaching/showing a hidden AppKit child window orders the parent group
+   * forward above sibling windows (e.g. a newly opened external-site companion window).
+   */
+  deferShowWhenParentUnfocusedOnMac?: boolean
   alwaysOnTop?: boolean
   alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
   visibleOnAllWorkspaces?: boolean
@@ -128,6 +134,7 @@ export class TransparentOverlayWindow {
   private readonly forwardMouseEvents: boolean
   private readonly backgroundThrottling: boolean
   private readonly raiseOnShow: boolean
+  private readonly deferShowWhenParentUnfocusedOnMac: boolean
   private readonly alwaysOnTop: boolean
   private readonly alwaysOnTopLevel?: 'floating' | 'pop-up-menu'
   private readonly visibleOnAllWorkspaces: boolean
@@ -170,6 +177,7 @@ export class TransparentOverlayWindow {
     this.forwardMouseEvents = options.forwardMouseEvents ?? true
     this.backgroundThrottling = options.backgroundThrottling ?? true
     this.raiseOnShow = options.raiseOnShow ?? false
+    this.deferShowWhenParentUnfocusedOnMac = options.deferShowWhenParentUnfocusedOnMac ?? false
     this.alwaysOnTop = options.alwaysOnTop ?? false
     this.alwaysOnTopLevel = options.alwaysOnTopLevel
     this.visibleOnAllWorkspaces = options.visibleOnAllWorkspaces ?? false
@@ -594,8 +602,26 @@ export class TransparentOverlayWindow {
     return true
   }
 
+  private isParentWindowUnfocused(): boolean {
+    return Boolean(
+      this.parentWindow &&
+        !this.parentWindow.isDestroyed() &&
+        typeof this.parentWindow.isFocused === 'function' &&
+        !this.parentWindow.isFocused(),
+    )
+  }
+
   showInactive(): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    const wasVisible = this.overlayWindow.isVisible()
+    if (
+      !wasVisible &&
+      this.deferShowWhenParentUnfocusedOnMac &&
+      process.platform === 'darwin' &&
+      this.isParentWindowUnfocused()
+    ) {
+      return
+    }
     if (
       !this.alwaysOnTop &&
       this.parentWindow &&
@@ -608,10 +634,13 @@ export class TransparentOverlayWindow {
         this.overlayWindow.setAlwaysOnTop(parentOnTop, this.alwaysOnTopLevel ?? 'floating')
       }
     }
-    const wasVisible = this.overlayWindow.isVisible()
     if (!wasVisible) {
       this.overlayWindow.showInactive()
-      if (this.raiseOnShow && typeof this.overlayWindow.moveTop === 'function') {
+      if (
+        this.raiseOnShow &&
+        typeof this.overlayWindow.moveTop === 'function' &&
+        !this.isParentWindowUnfocused()
+      ) {
         this.overlayWindow.moveTop()
       }
     }
