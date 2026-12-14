@@ -24,6 +24,7 @@ import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiRange from '../components/ui/UiRange.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
@@ -215,18 +216,13 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
         <div class="flex items-center justify-between gap-2">
           <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.opacityLabel') }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
-            <input
-              type="range"
+            <UiRange
               :min="FLOATING_BALL_MIN_OPACITY"
               :max="FLOATING_BALL_MAX_OPACITY"
-              step="0.02"
-              :value="ball.opacity"
-              class="ui-range flex-1 min-w-0"
-              @input="
-                store.updateFloatingBall(ball.id, {
-                  opacity: Number(($event.target as HTMLInputElement).value),
-                })
-              "
+              :step="0.02"
+              :model-value="ball.opacity"
+              class="flex-1 min-w-0"
+              @update:model-value="store.updateFloatingBall(ball.id, { opacity: $event })"
             />
             <span class="w-9 text-right font-mono tnum text-label-secondary">
               {{ Math.round(ball.opacity * 100) }}%

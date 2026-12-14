@@ -20,6 +20,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiRange from '../components/ui/UiRange.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
@@ -512,14 +513,13 @@ onBeforeUnmount(() => {
 
         <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2.5 text-[12.5px] text-label-primary">
           <span class="font-medium tnum shrink-0">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
-          <input
-            type="range"
-            min="1"
-            max="8"
-            step="1"
-            :value="config.trailWidth"
-            class="ui-range w-28 min-w-0 ml-auto"
-            @input="updatePatch({ trailWidth: Number(($event.target as HTMLInputElement).value) })"
+          <UiRange
+            :min="1"
+            :max="8"
+            :step="1"
+            :model-value="config.trailWidth"
+            class="w-28 min-w-0 ml-auto"
+            @update:model-value="updatePatch({ trailWidth: $event })"
           />
         </div>
       </div>

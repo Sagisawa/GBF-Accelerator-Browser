@@ -40,6 +40,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiRange from '../components/ui/UiRange.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
@@ -895,18 +896,13 @@ onBeforeUnmount(() => {
             <div class="flex items-center justify-between gap-2">
               <span class="text-label-secondary shrink-0">{{ t('bookmarks.customWidthLabel') }}</span>
               <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
-                <input
-                  type="range"
-                  min="40"
-                  max="120"
-                  step="1"
-                  :value="config.customWidth"
-                  class="ui-range flex-1 min-w-0"
-                  @input="
-                    updateConfigPatch({
-                      customWidth: Number(($event.target as HTMLInputElement).value),
-                    })
-                  "
+                <UiRange
+                  :min="40"
+                  :max="120"
+                  :step="1"
+                  :model-value="config.customWidth"
+                  class="flex-1 min-w-0"
+                  @update:model-value="updateConfigPatch({ customWidth: $event })"
                 />
                 <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
                   {{ config.customWidth }}px
@@ -917,18 +913,13 @@ onBeforeUnmount(() => {
             <div class="flex items-center justify-between gap-2">
               <span class="text-label-secondary shrink-0">{{ t('bookmarks.customHeightLabel') }}</span>
               <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
-                <input
-                  type="range"
-                  min="16"
-                  max="48"
-                  step="1"
-                  :value="config.customHeight"
-                  class="ui-range flex-1 min-w-0"
-                  @input="
-                    updateConfigPatch({
-                      customHeight: Number(($event.target as HTMLInputElement).value),
-                    })
-                  "
+                <UiRange
+                  :min="16"
+                  :max="48"
+                  :step="1"
+                  :model-value="config.customHeight"
+                  class="flex-1 min-w-0"
+                  @update:model-value="updateConfigPatch({ customHeight: $event })"
                 />
                 <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
                   {{ config.customHeight }}px
@@ -990,18 +981,13 @@ onBeforeUnmount(() => {
             t('bookmarks.scaleLabel')
           }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-            <input
-              type="range"
-              min="0.5"
-              max="2.5"
-              step="0.05"
-              :value="config.scale ?? 1"
-              class="ui-range flex-1 min-w-0"
-              @input="
-                updateConfigPatch({
-                  scale: Number(($event.target as HTMLInputElement).value),
-                })
-              "
+            <UiRange
+              :min="0.5"
+              :max="2.5"
+              :step="0.05"
+              :model-value="config.scale ?? 1"
+              class="flex-1 min-w-0"
+              @update:model-value="updateConfigPatch({ scale: $event })"
             />
             <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
               {{ Math.round((config.scale ?? 1) * 100) }}%
@@ -1014,19 +1000,14 @@ onBeforeUnmount(() => {
             t('bookmarks.opacityLabel')
           }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-            <input
-              type="range"
+            <UiRange
               data-testid="bookmarks-opacity-slider"
               :min="MIN_BOOKMARK_OPACITY"
               :max="MAX_BOOKMARK_OPACITY"
-              step="0.05"
-              :value="config.opacity"
-              class="ui-range flex-1 min-w-0"
-              @input="
-                updateConfigPatch({
-                  opacity: Number(($event.target as HTMLInputElement).value),
-                })
-              "
+              :step="0.05"
+              :model-value="config.opacity ?? 1"
+              class="flex-1 min-w-0"
+              @update:model-value="updateConfigPatch({ opacity: $event })"
             />
             <span class="w-10 shrink-0 text-right font-mono tnum text-label-secondary">
               {{ Math.round((config.opacity ?? 1) * 100) }}%

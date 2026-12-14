@@ -63,6 +63,7 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
+import UiRange from '../../components/ui/UiRange.vue'
 import UiSegmentedControl from '../../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
@@ -893,18 +894,15 @@ function applyBossKeyPreset(acc: string): void {
                   t('settings.window.immersiveHandleOpacityLabel')
                 }}</span>
                 <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-                  <input
-                    type="range"
+                  <UiRange
                     data-testid="immersive-handle-opacity-range"
                     :min="MIN_IMMERSIVE_HANDLE_OPACITY"
                     :max="MAX_IMMERSIVE_HANDLE_OPACITY"
                     :step="IMMERSIVE_HANDLE_OPACITY_STEP"
-                    :value="immersiveHandleOpacity"
-                    class="ui-range flex-1 min-w-0"
-                    @input="
-                      store.setImmersiveHandleOpacity(
-                        clampImmersiveHandleOpacity(Number(($event.target as HTMLInputElement).value)),
-                      )
+                    :model-value="immersiveHandleOpacity"
+                    class="flex-1 min-w-0"
+                    @update:model-value="
+                      store.setImmersiveHandleOpacity(clampImmersiveHandleOpacity($event))
                     "
                   />
                   <button

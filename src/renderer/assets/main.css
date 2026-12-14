@@ -562,13 +562,35 @@
     color: var(--text-muted);
   }
 
-  /* Unified Skyline Cockpit range slider: crisp 4px track + floating glass-rimmed thumb */
+  /* Unified Skyline Cockpit range slider: sky-filled progress left of thumb + crisp glass-rimmed thumb */
   .ui-range {
     -webkit-appearance: none;
     appearance: none;
+    --range-ratio: 0;
+    --range-fill: #0284c7;
+    --range-fill-end: #0ea5e9;
+    --range-track: rgba(100, 116, 139, 0.24);
     height: 18px;
     background: transparent;
     cursor: pointer;
+  }
+
+  html.dark .ui-range {
+    --range-fill: #0ea5e9;
+    --range-fill-end: #38bdf8;
+    --range-track: rgba(148, 163, 184, 0.24);
+  }
+
+  .ui-range:hover {
+    --range-fill: #0369a1;
+    --range-fill-end: #0284c7;
+    --range-track: rgba(100, 116, 139, 0.32);
+  }
+
+  html.dark .ui-range:hover {
+    --range-fill: #38bdf8;
+    --range-fill-end: #7dd3fc;
+    --range-track: rgba(148, 163, 184, 0.32);
   }
 
   .ui-range:focus {
@@ -576,20 +598,21 @@
   }
 
   .ui-range::-webkit-slider-runnable-track {
-    height: 4px;
+    height: 6px;
     border-radius: 9999px;
-    background: rgba(100, 116, 139, 0.24);
-    box-shadow: inset 0 1px 1px rgba(15, 23, 42, 0.12);
-    transition: background-color 150ms ease;
+    --range-pos: calc(7px + (100% - 14px) * var(--range-ratio, 0));
+    background: linear-gradient(
+      90deg,
+      var(--range-fill) 0%,
+      var(--range-fill-end) var(--range-pos),
+      var(--range-track) var(--range-pos),
+      var(--range-track) 100%
+    );
+    box-shadow: inset 0 1px 1px rgba(15, 23, 42, 0.14);
   }
 
   html.dark .ui-range::-webkit-slider-runnable-track {
-    background: rgba(148, 163, 184, 0.24);
-    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.35);
-  }
-
-  .ui-range:hover::-webkit-slider-runnable-track {
-    background: rgba(14, 165, 233, 0.32);
+    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.32);
   }
 
   .ui-range::-webkit-slider-thumb {
@@ -597,7 +620,7 @@
     appearance: none;
     width: 14px;
     height: 14px;
-    margin-top: -5px;
+    margin-top: -4px;
     border-radius: 9999px;
     background: #ffffff;
     border: 1.5px solid #0284c7;
