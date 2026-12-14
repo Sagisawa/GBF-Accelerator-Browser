@@ -1,6 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, Ellipsis, Globe, Pin, RefreshCw, VolumeX } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Ellipsis,
+  Globe,
+  Loader2,
+  Pin,
+  Plus,
+  RefreshCw,
+  VolumeX,
+  X,
+} from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared/i18n'
 import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
@@ -55,6 +66,12 @@ const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
 const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.value.platform))
 const alwaysOnTopShortcutLabel = computed(() => getAlwaysOnTopShortcutLabel(state.value.platform))
 const isExternalCurrentUrl = computed(() => isExternalBrowsingUrl(state.value.currentUrl))
+const isTabbedExternalMode = computed(
+  () =>
+    state.value.windowKind === 'external' &&
+    Array.isArray(state.value.tabs) &&
+    state.value.tabs.length > 0,
+)
 
 /**
  * Only ever a `data:image/...` URL may reach the `<img>`: the value crosses an IPC boundary and
@@ -91,15 +108,41 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
   }
 }
 
-function sendAction(action: CompanionTitlebarAction, anchorX?: number, url?: string): void {
+function sendAction(
+  action: CompanionTitlebarAction,
+  anchorX?: number,
+  url?: string,
+  tabId?: string,
+): void {
   window.companionTitlebar?.sendAction({
     action,
     ...(typeof anchorX === 'number' ? { anchorX } : {}),
     ...(typeof url === 'string' ? { url } : {}),
+    ...(typeof tabId === 'string' ? { tabId } : {}),
   })
 }
 
+function openTabContextMenu(tabId: string, event: MouseEvent): void {
+  const anchorX = Math.round(event.clientX)
+  sendAction('popupTabContextMenu', anchorX, undefined, tabId)
+}
+
+watch(
+  () => state.value.focusAddressBarSeq ?? 0,
+  (seq, prevSeq) => {
+    if (seq > 0 && seq !== prevSeq && isTabbedExternalMode.value) {
+      void nextTick(() => {
+        inlineAddressBarRef.value?.focusAndSelect()
+      })
+    }
+  },
+)
+
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
+  if (isTabbedExternalMode.value) {
+    inlineAddressBarRef.value?.focusAndSelect()
+    return
+  }
   const narrowWindow =
     typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 380
   if (!state.value.addressBarVisible || options?.forceOverlay || narrowWindow) {
@@ -190,6 +233,192 @@ onBeforeUnmount(() => {
 
 <template>
   <header
+    v-if="isTabbedExternalMode"
+    data-testid="companion-external-chrome"
+    class="relative h-[66px] w-full shrink-0 top-chrome-bar flex flex-col overflow-hidden select-none"
+  >
+    <!-- Row 1 (32px): Tab Strip + New Tab + Window Caption Buttons -->
+    <div
+      class="h-[32px] w-full titlebar-drag flex items-center justify-between gap-1 overflow-hidden hairline-b"
+      :class="isMac ? (isMacWindowed ? 'pl-[76px] pr-2' : 'pl-2 pr-2') : 'pl-1.5 pr-0'"
+    >
+      <div
+        data-testid="companion-tab-strip"
+        role="tablist"
+        class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar pr-1"
+      >
+        <div
+          v-for="tab in state.tabs"
+          :key="tab.id"
+          data-testid="companion-tab"
+          :data-active="tab.isActive ? 'true' : 'false'"
+          role="tab"
+          :aria-selected="tab.isActive"
+          :title="tab.title"
+          class="titlebar-no-drag group h-[24px] min-w-[92px] max-w-[176px] flex-1 basis-0 rounded-lg px-2 flex items-center gap-1.5 text-[12px] transition-colors cursor-pointer border"
+          :class="
+            tab.isActive
+              ? 'bg-white/85 dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.12] shadow-xs'
+              : 'text-label-secondary border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-label-primary'
+          "
+          @click="sendAction('activateTab', undefined, undefined, tab.id)"
+          @auxclick.middle="sendAction('closeTab', undefined, undefined, tab.id)"
+          @contextmenu.prevent="openTabContextMenu(tab.id, $event)"
+        >
+          <Loader2
+            v-if="tab.isLoading"
+            class="w-3 h-3 shrink-0 animate-spin text-sys-blue"
+            :stroke-width="2"
+          />
+          <img
+            v-else-if="tab.faviconUrl && tab.faviconUrl.startsWith('data:image/')"
+            :src="tab.faviconUrl"
+            alt=""
+            draggable="false"
+            class="w-3.5 h-3.5 rounded-[3px] object-contain shrink-0 pointer-events-none"
+          />
+          <Globe
+            v-else
+            class="w-3 h-3 shrink-0 text-label-tertiary"
+            :stroke-width="1.75"
+          />
+          <span class="truncate flex-1 min-w-0 font-medium leading-none">{{ tab.title }}</span>
+          <button
+            type="button"
+            data-testid="companion-tab-close"
+            class="w-4 h-4 rounded flex items-center justify-center shrink-0 text-label-tertiary hover:text-label-primary hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition-opacity"
+            :class="tab.isActive ? 'opacity-80 hover:opacity-100' : 'opacity-0 group-hover:opacity-80 hover:!opacity-100'"
+            :title="t('menus.companionWindow.closeTab')"
+            :aria-label="t('menus.companionWindow.closeTab')"
+            @click.stop="sendAction('closeTab', undefined, undefined, tab.id)"
+          >
+            <X class="w-2.5 h-2.5" :stroke-width="2" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          data-testid="companion-new-tab-btn"
+          class="titlebar-no-drag w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :disabled="state.canOpenNewTab === false"
+          :title="t('menus.companionWindow.newTab')"
+          :aria-label="t('menus.companionWindow.newTab')"
+          @click="sendAction('newTab')"
+        >
+          <Plus class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+      </div>
+
+      <WindowCaptionButtons
+        v-if="!isMac"
+        :is-maximized="state.isMaximized"
+        :native-max-hovered="nativeMaxBtnHovered"
+        :native-max-active="nativeMaxBtnActive"
+        :minimize-title="t('toolbar.windowMinimize')"
+        :maximize-title="t('toolbar.windowMaximize')"
+        :restore-title="t('toolbar.windowRestore')"
+        :close-title="t('toolbar.windowClose')"
+        @minimize="sendAction('minimize')"
+        @toggle-maximize="sendAction('toggleMaximize')"
+        @close="sendAction('close')"
+      />
+    </div>
+
+    <!-- Row 2 (34px): Back / Forward / Reload + Persistent Address Bar + Tools -->
+    <div class="h-[34px] w-full px-1.5 titlebar-no-drag flex items-center gap-1">
+      <div class="flex items-center gap-0.5 shrink-0">
+        <button
+          type="button"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all cursor-pointer"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :title="t('menus.companionWindow.back')"
+          :aria-label="t('menus.companionWindow.back')"
+          @click="sendAction('back')"
+        >
+          <ArrowLeft class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <button
+          type="button"
+          data-testid="companion-forward-btn"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :disabled="state.canGoForward === false"
+          :title="t('menus.companionWindow.forward')"
+          :aria-label="t('menus.companionWindow.forward')"
+          @click="sendAction('forward')"
+        >
+          <ArrowRight class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <button
+          type="button"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all cursor-pointer"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :title="t('menus.companionWindow.reload')"
+          :aria-label="t('menus.companionWindow.reload')"
+          @click="sendAction('reload')"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+      </div>
+
+      <div class="flex-1 min-w-0 flex items-center">
+        <ToolbarAddressBar
+          ref="inlineAddressBarRef"
+          mode="inline"
+          :current-url="state.currentUrl"
+          :game-entry="state.gameEntry"
+          :search-engine="state.addressBarSearchEngine"
+          :language="state.language"
+          :platform="state.platform"
+          show-quick-sites-trigger
+          show-quick-site-star
+          :is-quick-site="state.isCurrentUrlQuickSite"
+          @navigate="handleAddressNavigate"
+          @open-quick-sites="(x) => sendAction('popupQuickSites', x)"
+          @toggle-quick-site="sendAction('toggleQuickSite')"
+          @cancel="handleAddressCancel"
+          @focus-change="handleAddressFocusChange"
+        />
+      </div>
+
+      <div class="flex items-center gap-0.5 shrink-0">
+        <button
+          v-if="state.isMuted"
+          type="button"
+          class="flex w-7 h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 transition-all cursor-pointer shrink-0"
+          :title="t('menus.companionWindow.unmute')"
+          :aria-label="t('menus.companionWindow.unmute')"
+          @click="sendAction('toggleMute')"
+        >
+          <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <button
+          v-if="state.alwaysOnTop"
+          type="button"
+          class="flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 transition-all cursor-pointer shrink-0"
+          :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          :aria-label="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          @click="sendAction('toggleAlwaysOnTop')"
+        >
+          <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <button
+          type="button"
+          class="relative w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all cursor-pointer shrink-0"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :title="t('toolbar.moreToolsTip')"
+          :aria-label="t('toolbar.moreToolsTip')"
+          @click="openMoreMenu"
+        >
+          <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <header
+    v-else
     class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
     :class="isMac ? (isMacWindowed ? 'pl-[76px] pr-2' : 'pl-2 pr-2') : 'pl-1 pr-0'"
   >

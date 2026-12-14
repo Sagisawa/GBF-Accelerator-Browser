@@ -780,10 +780,24 @@ export interface AppMeta {
 export interface OpenCompanionInput {
   url?: string
   dockSide?: WindowDockSide
+  /** Force opening a separate external companion window instead of adding a tab to an existing one. */
+  forceNewWindow?: boolean
+}
+
+export type CompanionWindowKind = 'game' | 'external'
+
+export interface CompanionTabSummary {
+  id: string
+  title: string
+  url: string
+  faviconUrl?: string
+  isLoading?: boolean
+  isActive: boolean
 }
 
 export type CompanionTitlebarAction =
   | 'back'
+  | 'forward'
   | 'reload'
   | 'toggleMute'
   | 'toggleAlwaysOnTop'
@@ -792,6 +806,10 @@ export type CompanionTitlebarAction =
   | 'toggleQuickSite'
   | 'navigate'
   | 'focusGame'
+  | 'newTab'
+  | 'activateTab'
+  | 'closeTab'
+  | 'popupTabContextMenu'
   | 'minimize'
   | 'toggleMaximize'
   | 'close'
@@ -800,12 +818,14 @@ export interface CompanionTitlebarActionPayload {
   action: CompanionTitlebarAction
   anchorX?: number
   url?: string
+  tabId?: string
 }
 
 export interface CompanionTitlebarState {
   platform: NodeJS.Platform
   theme: AppTheme
   language: AppLanguage
+  windowKind?: CompanionWindowKind
   title: string
   /**
    * Hover tooltip for the title slot; defaults to `title` when omitted.
@@ -832,6 +852,11 @@ export interface CompanionTitlebarState {
   addressBarVisible: boolean
   addressBarSearchEngine: AddressBarSearchEngine
   isCurrentUrlQuickSite: boolean
+  canGoForward?: boolean
+  tabs?: CompanionTabSummary[]
+  activeTabId?: string
+  canOpenNewTab?: boolean
+  focusAddressBarSeq?: number
 }
 
 export interface CompanionTitlebarMaxButtonState {

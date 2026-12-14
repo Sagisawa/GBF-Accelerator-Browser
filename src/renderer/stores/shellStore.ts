@@ -1000,6 +1000,9 @@ export const useShellStore = defineStore('shell', () => {
       ? {
           ...(input.url !== undefined ? { url: String(input.url) } : {}),
           ...(input.dockSide !== undefined ? { dockSide: input.dockSide } : {}),
+          ...(input.forceNewWindow !== undefined
+            ? { forceNewWindow: Boolean(input.forceNewWindow) }
+            : {}),
         }
       : undefined
     await window.gbfShell.openCompanionUrl(plainInput)

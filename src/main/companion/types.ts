@@ -2,6 +2,7 @@ import type { BaseWindow, BrowserWindow, NativeImage, Rectangle, View, WebConten
 import type {
   AppLanguage,
   AppTheme,
+  CompanionWindowKind,
   GameEntryId,
   GamePageMetrics,
   ProfileInfo,
@@ -26,6 +27,9 @@ import { type GestureManager } from '../gestureManager'
 import type { WindowDockManager } from '../windowDockManager'
 
 export const COMPANION_TITLE_BAR_HEIGHT = 34
+export const COMPANION_EXTERNAL_TAB_BAR_HEIGHT = 32
+export const COMPANION_EXTERNAL_CHROME_HEIGHT = 66
+export const MAX_EXTERNAL_COMPANION_TABS = 12
 export const DEFAULT_COMPANION_HASH = '#quest/assist'
 export const DEFAULT_COMPANION_WIDTH = 360
 export const DEFAULT_COMPANION_HEIGHT = 780
@@ -102,6 +106,23 @@ export interface OpenCompanionWindowOptions {
   zoomFactor?: number
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
+  forceNewWindow?: boolean
+}
+
+export interface ExternalCompanionTab {
+  id: string
+  view: WebContentsView
+  currentUrl: string
+  pageTitle: string
+  pageFaviconDataUrl: string | null
+  isLoading: boolean
+  isMuted: boolean
+  wasMutedBeforeBossKey: boolean
+  zoomFactor: number
+  titleSyncTimer: NodeJS.Timeout | null
+  titleSyncPending: boolean
+  disposeTrackpadSwipe: (() => void) | null
+  disposeModifierGesture: (() => void) | null
 }
 
 export interface CompanionWindowSummary {
@@ -116,9 +137,15 @@ export interface CompanionWindowSummary {
 export interface CompanionWindowEntry {
   windowKey: string
   runtimeKey: string
+  windowKind: CompanionWindowKind
+  topBarHeight: number
   win: BrowserWindow
   gameClipView: View
   gameView: WebContentsView
+  tabs: ExternalCompanionTab[]
+  activeTabId: string | null
+  nextTabSeq: number
+  focusAddressBarSeq: number
   leftMaskView: View | null
   rightMaskView: View | null
   macClipper: MacViewClipper

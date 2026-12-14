@@ -134,17 +134,23 @@ import {
   type CompanionTitlebarActionHooks,
 } from './companion/titlebar'
 import {
+  COMPANION_EXTERNAL_CHROME_HEIGHT,
+  COMPANION_EXTERNAL_TAB_BAR_HEIGHT,
   COMPANION_TITLE_BAR_HEIGHT,
   DEFAULT_COMPANION_HEIGHT,
   DEFAULT_COMPANION_WIDTH,
+  MAX_EXTERNAL_COMPANION_TABS,
   MIN_COMPANION_HEIGHT,
   MIN_COMPANION_WIDTH,
   WORK_AREA_OVERFLOW_TOLERANCE_PX,
   type CompanionWindowEntry,
   type CompanionWindowManagerOptions,
   type CompanionWindowSummary,
+  type ExternalCompanionTab,
   type OpenCompanionWindowOptions,
 } from './companion/types'
+import { buildExternalTabContextMenuTemplate } from './companion/menus'
+import type { CompanionTabSummary, CompanionWindowKind } from '@shared/types'
 
 export { COMPANION_TITLE_BAR_HEIGHT } from './companion/types'
 export { resolveCompanionEntryReloadAction } from './companion/geometry'
@@ -359,6 +365,17 @@ export class CompanionWindowManager {
     const targetEntry = this.getDefaultGameEntry()
     const mobileViewportMode = isMobileGameEntry(targetEntry)
     for (const entry of this.windows.values()) {
+      if (entry.windowKind === 'external') {
+        for (const tab of entry.tabs) {
+          const tWc = tab.view.webContents
+          if (!tWc.isDestroyed() && tWc.getUserAgent() !== ua) {
+            tWc.setUserAgent(ua)
+          }
+        }
+        this.applyWindowMenu(entry)
+        this.pushEntryTitlebarState(entry)
+        continue
+      }
       const wc = entry.gameView.webContents
       if (wc.isDestroyed()) continue
       void entry.mobileScrollbarCssCtrl.setEnabled(mobileViewportMode, wc)
@@ -475,7 +492,13 @@ export class CompanionWindowManager {
         applyWindowIconForTheme(entry.win, normalized)
         this.pushEntryTitlebarState(entry)
       }
-      if (
+      if (entry.windowKind === 'external') {
+        for (const tab of entry.tabs) {
+          if (!tab.view.webContents.isDestroyed() && typeof tab.view.setBackgroundColor === 'function') {
+            tab.view.setBackgroundColor(bg)
+          }
+        }
+      } else if (
         !entry.gameView.webContents.isDestroyed() &&
         typeof entry.gameView.setBackgroundColor === 'function'
       ) {
@@ -505,12 +528,39 @@ export class CompanionWindowManager {
     return `companion:${idx}`
   }
 
+  private findReusableExternalWindow(): CompanionWindowEntry | null {
+    for (const entry of this.windows.values()) {
+      if (
+        !entry.win.isDestroyed() &&
+        entry.windowKind === 'external' &&
+        entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS
+      ) {
+        return entry
+      }
+    }
+    return null
+  }
+
   open(options?: OpenCompanionWindowOptions): CompanionWindowSummary | null {
     const targetUrl = normalizeCompanionUrl(options?.url, this.getDefaultGameEntry())
+    const isExternalInitialUrl = isExternalBrowsingUrl(targetUrl)
+    const windowKind: CompanionWindowKind = isExternalInitialUrl ? 'external' : 'game'
+    if (windowKind === 'external' && !options?.forceNewWindow) {
+      const existing = this.findReusableExternalWindow()
+      if (existing) {
+        this.openExternalTab(existing, targetUrl, { activate: true })
+        if (!existing.win.isDestroyed()) {
+          if (existing.win.isMinimized()) existing.win.restore()
+          existing.win.show()
+          existing.win.focus()
+        }
+        return this.toSummary(existing)
+      }
+    }
+
     const windowKey = this.allocateWindowKey()
     const runtimeKey = `${this.profile.id}::${windowKey}`
     const anchorWin = this.getAnchorWindow?.()
-    const isExternalInitialUrl = isExternalBrowsingUrl(targetUrl)
     const anchorInsets = getWindowFrameInsets(anchorWin ?? null)
     const estFrameExtraW = anchorInsets.left + anchorInsets.right
     let initial: { bounds: Rectangle; dockSide: WindowDockSide }
@@ -617,7 +667,7 @@ export class CompanionWindowManager {
     const gameView = new WebContentsView({
       webPreferences: {
         partition: this.partition,
-        preload: path.join(this.preloadDir, 'gamePreload.js'),
+        ...(windowKind === 'game' ? { preload: path.join(this.preloadDir, 'gamePreload.js') } : {}),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -662,12 +712,38 @@ export class CompanionWindowManager {
     wc.setBackgroundThrottling(!keepRunningInBackground)
     wc.setZoomFactor(initialZoom)
 
+    const initialTab: ExternalCompanionTab | null =
+      windowKind === 'external'
+        ? {
+            id: 'tab-1',
+            view: gameView,
+            currentUrl: targetUrl,
+            pageTitle: '',
+            pageFaviconDataUrl: this.getFaviconDataUrl?.(targetUrl) ?? null,
+            isLoading: true,
+            isMuted: false,
+            wasMutedBeforeBossKey: false,
+            zoomFactor: initialZoom,
+            titleSyncTimer: null,
+            titleSyncPending: false,
+            disposeTrackpadSwipe: null,
+            disposeModifierGesture: null,
+          }
+        : null
+
     const entry: CompanionWindowEntry = {
       windowKey,
       runtimeKey,
+      windowKind,
+      topBarHeight:
+        windowKind === 'external' ? COMPANION_EXTERNAL_CHROME_HEIGHT : COMPANION_TITLE_BAR_HEIGHT,
       win,
       gameClipView,
       gameView,
+      tabs: initialTab ? [initialTab] : [],
+      activeTabId: initialTab ? initialTab.id : null,
+      nextTabSeq: initialTab ? 1 : 0,
+      focusAddressBarSeq: 0,
       leftMaskView,
       rightMaskView,
       macClipper,
@@ -743,6 +819,10 @@ export class CompanionWindowManager {
         event.preventDefault()
       })
       winWc.on('before-input-event', (event, input) => {
+        if (this.handleExternalTabShortcut(entry, input)) {
+          event.preventDefault()
+          return
+        }
         if (isAlwaysOnTopShortcut(input, process.platform)) {
           event.preventDefault()
           this.toggleEntryAlwaysOnTop(entry)
@@ -796,7 +876,11 @@ export class CompanionWindowManager {
 
     this.registerOverlayManagers(entry)
     this.configureWindowOpenHandler(wc, entry)
-    this.attachWebContentsListeners(entry)
+    if (entry.windowKind === 'external' && initialTab) {
+      this.attachExternalTabListeners(entry, initialTab)
+    } else {
+      this.attachWebContentsListeners(entry)
+    }
     this.applyWindowMenu(entry)
 
     win.on('resize', () => {
@@ -911,7 +995,14 @@ export class CompanionWindowManager {
       this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
       try {
-        if (!entry.gameView.webContents.isDestroyed()) {
+        if (entry.windowKind === 'external') {
+          for (const tab of entry.tabs) {
+            this.clearTabTitleSyncTimer(tab)
+            if (!tab.view.webContents.isDestroyed()) {
+              tab.view.webContents.setAudioMuted(true)
+            }
+          }
+        } else if (!entry.gameView.webContents.isDestroyed()) {
           entry.gameView.webContents.setAudioMuted(true)
         }
       } catch {
@@ -925,8 +1016,7 @@ export class CompanionWindowManager {
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
-      void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
-      this.destroyEntryGameView(entry)
+      this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -1175,13 +1265,25 @@ export class CompanionWindowManager {
   }
 
   private configureWindowOpenHandler(wc: WebContents, entry: CompanionWindowEntry): void {
-    wc.setWindowOpenHandler(({ url }) => {
+    wc.setWindowOpenHandler(({ url, disposition }) => {
       if (!isAllowedPopupUrl(url)) {
+        return { action: 'deny' }
+      }
+      if (
+        entry.windowKind === 'external' &&
+        (disposition === 'foreground-tab' || disposition === 'background-tab') &&
+        isExternalBrowsingUrl(url)
+      ) {
+        if (entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS) {
+          this.openExternalTab(entry, url, { activate: disposition === 'foreground-tab' })
+        } else {
+          this.open({ url })
+        }
         return { action: 'deny' }
       }
       try {
         const parsed = new URL(url)
-        if (isGBFGameApiHost(parsed.hostname)) {
+        if (entry.windowKind === 'game' && isGBFGameApiHost(parsed.hostname)) {
           if (!entry.gameView.webContents.isDestroyed()) {
             void entry.gameView.webContents.loadURL(url)
           }
@@ -1219,6 +1321,516 @@ export class CompanionWindowManager {
       childWin.webContents.setBackgroundThrottling(!(this.getKeepRunningInBackground?.() ?? true))
       this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
+    })
+  }
+
+  private clearTabTitleSyncTimer(tab: ExternalCompanionTab): void {
+    if (tab.titleSyncTimer) {
+      clearTimeout(tab.titleSyncTimer)
+      tab.titleSyncTimer = null
+    }
+    tab.titleSyncPending = false
+  }
+
+  private scheduleTabTitleSync(entry: CompanionWindowEntry, tab: ExternalCompanionTab): void {
+    if (entry.win.isDestroyed()) return
+    if (tab.id === entry.activeTabId) {
+      entry.pageTitle = tab.pageTitle
+      this.scheduleEntryTitleSync(entry)
+      return
+    }
+    if (tab.titleSyncTimer) {
+      tab.titleSyncPending = true
+      return
+    }
+    this.pushEntryTitlebarState(entry)
+    tab.titleSyncTimer = setTimeout(() => {
+      tab.titleSyncTimer = null
+      if (tab.titleSyncPending) {
+        tab.titleSyncPending = false
+        this.scheduleTabTitleSync(entry, tab)
+      }
+    }, COMPANION_TITLE_SYNC_THROTTLE_MS)
+    tab.titleSyncTimer.unref?.()
+  }
+
+  private getActiveExternalTab(entry: CompanionWindowEntry): ExternalCompanionTab | null {
+    if (entry.windowKind !== 'external') return null
+    return (
+      entry.tabs.find((t) => t.id === entry.activeTabId) ??
+      entry.tabs[0] ??
+      null
+    )
+  }
+
+  private buildExternalTabDisplayTitle(tab: ExternalCompanionTab): string {
+    const url =
+      !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL()
+        ? tab.view.webContents.getURL()
+        : tab.currentUrl
+    if (!url || url === 'about:blank') {
+      return this.t('menus.companionWindow.newTabTitle')
+    }
+    return resolveExternalPageDisplayTitle({
+      currentUrl: url,
+      pageTitle: tab.pageTitle,
+      fallbackTitle: this.t('menus.companionWindow.newTabTitle'),
+    })
+  }
+
+  private handleExternalTabShortcut(
+    entry: CompanionWindowEntry,
+    input: Electron.Input,
+  ): boolean {
+    if (entry.windowKind !== 'external' || input.type !== 'keyDown') return false
+    const key = input.key.toLowerCase()
+    if (input.key === 'Tab' && input.control && !input.alt && !input.meta) {
+      this.cycleExternalTab(entry, input.shift ? -1 : 1)
+      return true
+    }
+    const primaryMod =
+      process.platform === 'darwin'
+        ? input.meta && !input.control && !input.alt
+        : input.control && !input.meta && !input.alt
+    if (!primaryMod) return false
+    if (key === 't') {
+      this.openNewBlankExternalTab(entry)
+      return true
+    }
+    if (key === 'w') {
+      const active = this.getActiveExternalTab(entry)
+      if (active) {
+        this.closeExternalTab(entry, active.id)
+      } else if (!entry.win.isDestroyed()) {
+        entry.win.close()
+      }
+      return true
+    }
+    if (/^[1-9]$/.test(key) && entry.tabs.length > 0) {
+      const idx = key === '9' ? entry.tabs.length - 1 : Math.min(Number(key) - 1, entry.tabs.length - 1)
+      const target = entry.tabs[idx]
+      if (target) this.activateExternalTab(entry, target.id)
+      return true
+    }
+    return false
+  }
+
+  private openExternalTab(
+    entry: CompanionWindowEntry,
+    rawUrl: string,
+    options?: { activate?: boolean; focusAddressBar?: boolean },
+  ): ExternalCompanionTab | null {
+    if (entry.windowKind !== 'external' || entry.win.isDestroyed()) return null
+    if (entry.tabs.length >= MAX_EXTERNAL_COMPANION_TABS) return null
+
+    const targetUrl = rawUrl === 'about:blank' ? 'about:blank' : normalizeCompanionUrl(rawUrl, this.getDefaultGameEntry())
+    const bg = getCompanionBgForTheme(this.getTheme())
+    const keepRunningInBackground = this.getKeepRunningInBackground?.() ?? true
+    const tabId = `tab-${++entry.nextTabSeq}`
+
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: this.partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: !keepRunningInBackground,
+      },
+    })
+    view.setBackgroundColor(bg)
+    entry.gameClipView.addChildView(view)
+
+    const wc = view.webContents
+    wc.setBackgroundThrottling(!keepRunningInBackground)
+    wc.setZoomFactor(entry.zoomFactor)
+    this.wcToKey.set(wc.id, entry.windowKey)
+
+    const tab: ExternalCompanionTab = {
+      id: tabId,
+      view,
+      currentUrl: targetUrl,
+      pageTitle: '',
+      pageFaviconDataUrl:
+        targetUrl === 'about:blank' ? null : (this.getFaviconDataUrl?.(targetUrl) ?? null),
+      isLoading: targetUrl !== 'about:blank',
+      isMuted: false,
+      wasMutedBeforeBossKey: false,
+      zoomFactor: entry.zoomFactor,
+      titleSyncTimer: null,
+      titleSyncPending: false,
+      disposeTrackpadSwipe: null,
+      disposeModifierGesture: null,
+    }
+    entry.tabs.push(tab)
+
+    this.configureWindowOpenHandler(wc, entry)
+    this.attachExternalTabListeners(entry, tab)
+
+    if (options?.activate !== false) {
+      if (options?.focusAddressBar) {
+        entry.focusAddressBarSeq += 1
+      }
+      this.activateExternalTab(entry, tab.id)
+    } else {
+      view.setVisible(false)
+      this.pushEntryTitlebarState(entry)
+    }
+
+    if (targetUrl === 'about:blank') {
+      void wc.loadURL('about:blank')
+    } else {
+      void wc.loadURL(targetUrl)
+    }
+    return tab
+  }
+
+  private openNewBlankExternalTab(entry: CompanionWindowEntry): void {
+    const tab = this.openExternalTab(entry, 'about:blank', {
+      activate: true,
+      focusAddressBar: true,
+    })
+    if (tab && !entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+      entry.win.webContents.focus()
+    }
+  }
+
+  private activateExternalTab(entry: CompanionWindowEntry, tabId: string): void {
+    if (entry.windowKind !== 'external') return
+    const target = entry.tabs.find((t) => t.id === tabId)
+    if (!target) return
+
+    entry.activeTabId = target.id
+    entry.gameView = target.view
+    entry.currentUrl =
+      !target.view.webContents.isDestroyed() && target.view.webContents.getURL()
+        ? target.view.webContents.getURL()
+        : target.currentUrl
+    entry.pageTitle = target.pageTitle
+    entry.pageFaviconDataUrl = target.pageFaviconDataUrl
+    entry.isMuted = target.isMuted
+    entry.zoomFactor = target.zoomFactor
+
+    for (const tab of entry.tabs) {
+      const isActive = tab.id === target.id
+      try {
+        tab.view.setVisible(isActive)
+      } catch {
+        // Ignore destroyed view visibility toggle
+      }
+    }
+    if (!target.view.webContents.isDestroyed()) {
+      target.view.webContents.setZoomFactor(target.zoomFactor)
+    }
+    this.updateEntryViewBounds(entry)
+    this.syncEntryWindowTitle(entry)
+    this.applyWindowMenu(entry)
+    this.pushEntryTitlebarState(entry)
+    if (entry.disposeTrackpadSwipe) {
+      this.releaseEntryTrackpadSwipe(entry)
+      this.syncEntryTrackpadSwipe(entry)
+    }
+  }
+
+  private cycleExternalTab(entry: CompanionWindowEntry, delta: 1 | -1): void {
+    if (entry.windowKind !== 'external' || entry.tabs.length <= 1) return
+    const currentIdx = entry.tabs.findIndex((t) => t.id === entry.activeTabId)
+    const baseIdx = currentIdx >= 0 ? currentIdx : 0
+    const nextIdx = (baseIdx + delta + entry.tabs.length) % entry.tabs.length
+    const target = entry.tabs[nextIdx]
+    if (target) {
+      this.activateExternalTab(entry, target.id)
+    }
+  }
+
+  private destroyExternalTabView(entry: CompanionWindowEntry, tab: ExternalCompanionTab): void {
+    this.clearTabTitleSyncTimer(tab)
+    try {
+      entry.gameClipView.removeChildView(tab.view)
+    } catch {
+      // Ignore if already detached
+    }
+    const wc = tab.view.webContents
+    if (wc) {
+      this.wcToKey.delete(wc.id)
+      if (!wc.isDestroyed()) {
+        try {
+          wc.setAudioMuted(true)
+        } catch {
+          // Ignore mute error
+        }
+        try {
+          wc.close()
+        } catch {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
+  private closeExternalTab(entry: CompanionWindowEntry, tabId: string): void {
+    if (entry.windowKind !== 'external') return
+    const idx = entry.tabs.findIndex((t) => t.id === tabId)
+    if (idx === -1) return
+    const [removed] = entry.tabs.splice(idx, 1)
+    if (removed) {
+      this.destroyExternalTabView(entry, removed)
+    }
+    if (entry.tabs.length === 0) {
+      if (!entry.win.isDestroyed()) entry.win.close()
+      return
+    }
+    if (entry.activeTabId === tabId) {
+      const next = entry.tabs[Math.min(idx, entry.tabs.length - 1)]
+      if (next) {
+        this.activateExternalTab(entry, next.id)
+        return
+      }
+    }
+    this.pushEntryTitlebarState(entry)
+  }
+
+  private closeOtherExternalTabs(entry: CompanionWindowEntry, keepTabId: string): void {
+    if (entry.windowKind !== 'external') return
+    const keeper = entry.tabs.find((t) => t.id === keepTabId)
+    if (!keeper) return
+    const others = entry.tabs.filter((t) => t.id !== keepTabId)
+    entry.tabs = [keeper]
+    for (const tab of others) {
+      this.destroyExternalTabView(entry, tab)
+    }
+    this.activateExternalTab(entry, keeper.id)
+  }
+
+  private closeExternalTabsToRight(entry: CompanionWindowEntry, tabId: string): void {
+    if (entry.windowKind !== 'external') return
+    const idx = entry.tabs.findIndex((t) => t.id === tabId)
+    if (idx === -1 || idx >= entry.tabs.length - 1) return
+    const toRemove = entry.tabs.splice(idx + 1)
+    const activeRemoved = toRemove.some((t) => t.id === entry.activeTabId)
+    for (const tab of toRemove) {
+      this.destroyExternalTabView(entry, tab)
+    }
+    if (activeRemoved) {
+      const fallback = entry.tabs[idx] ?? entry.tabs[entry.tabs.length - 1]
+      if (fallback) {
+        this.activateExternalTab(entry, fallback.id)
+        return
+      }
+    }
+    this.pushEntryTitlebarState(entry)
+  }
+
+  private duplicateExternalTab(entry: CompanionWindowEntry, tabId: string): void {
+    const tab = entry.tabs.find((t) => t.id === tabId)
+    if (!tab) return
+    const url =
+      !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL()
+        ? tab.view.webContents.getURL()
+        : tab.currentUrl
+    this.openExternalTab(entry, url || 'about:blank', { activate: true })
+  }
+
+  private openExternalTabInNewWindow(entry: CompanionWindowEntry, tabId: string): void {
+    const tab = entry.tabs.find((t) => t.id === tabId)
+    if (!tab) return
+    const url =
+      !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL()
+        ? tab.view.webContents.getURL()
+        : tab.currentUrl
+    if (!isExternalBrowsingUrl(url)) return
+    this.open({ url, forceNewWindow: true })
+  }
+
+  private popupExternalTabContextMenu(
+    entry: CompanionWindowEntry,
+    tabId: string,
+    anchorX?: number,
+  ): void {
+    if (entry.win.isDestroyed() || entry.windowKind !== 'external') return
+    const idx = entry.tabs.findIndex((t) => t.id === tabId)
+    if (idx === -1) return
+    const tab = entry.tabs[idx]!
+    const url =
+      !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL()
+        ? tab.view.webContents.getURL()
+        : tab.currentUrl
+    const template = buildExternalTabContextMenuTemplate({
+      t: (key, params) => this.t(key, params),
+      canDuplicate: entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS,
+      hasOtherTabs: entry.tabs.length > 1,
+      hasTabsToRight: idx < entry.tabs.length - 1,
+      canOpenInNewWindow: isExternalBrowsingUrl(url),
+      onReloadTab: () => {
+        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload()
+      },
+      onDuplicateTab: () => this.duplicateExternalTab(entry, tabId),
+      onCloseTab: () => this.closeExternalTab(entry, tabId),
+      onCloseOtherTabs: () => this.closeOtherExternalTabs(entry, tabId),
+      onCloseTabsToRight: () => this.closeExternalTabsToRight(entry, tabId),
+      onOpenTabInNewWindow: () => this.openExternalTabInNewWindow(entry, tabId),
+    })
+    const [contentWidth] = entry.win.getContentSize()
+    const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
+    if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
+      popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
+      popupOptions.y = COMPANION_EXTERNAL_TAB_BAR_HEIGHT
+    }
+    Menu.buildFromTemplate(template).popup(popupOptions)
+  }
+
+  private attachExternalTabListeners(
+    entry: CompanionWindowEntry,
+    tab: ExternalCompanionTab,
+  ): void {
+    const wc = tab.view.webContents
+    const isActiveTab = () => entry.activeTabId === tab.id
+
+    wc.on('page-title-updated', (_e, title, explicitSet) => {
+      if (wc.isDestroyed()) return
+      const nextTitle = explicitSet === false ? '' : sanitizeExternalPageTitle(title)
+      if (nextTitle === tab.pageTitle) return
+      tab.pageTitle = nextTitle
+      this.scheduleTabTitleSync(entry, tab)
+    })
+
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      if (wc.isDestroyed()) return
+      const pageUrl = wc.getURL()
+      if (!isExternalBrowsingUrl(pageUrl)) return
+      const resolver = this.resolvePageFavicon
+      if (!resolver) {
+        this.onPageFaviconUpdated?.(pageUrl, favicons, wc.session)
+        return
+      }
+      const targetOrigin = resolveQuickSiteFaviconKey(pageUrl)
+      void resolver(pageUrl, favicons, wc.session)
+        .then((dataUrl) => {
+          if (!dataUrl || entry.win.isDestroyed() || wc.isDestroyed()) return
+          const liveUrl = wc.getURL()
+          if (!isExternalBrowsingUrl(liveUrl)) return
+          if (!targetOrigin || resolveQuickSiteFaviconKey(liveUrl) !== targetOrigin) return
+          if (tab.pageFaviconDataUrl === dataUrl) return
+          tab.pageFaviconDataUrl = dataUrl
+          if (isActiveTab()) {
+            entry.pageFaviconDataUrl = dataUrl
+          }
+          this.pushEntryTitlebarState(entry)
+        })
+        .catch(() => {})
+    })
+
+    wc.on('did-start-loading', () => {
+      tab.isLoading = true
+      this.pushEntryTitlebarState(entry)
+    })
+
+    wc.on('did-stop-loading', () => {
+      tab.isLoading = false
+      this.pushEntryTitlebarState(entry)
+    })
+
+    wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      cancelModifierGesture(entry.runtimeKey)
+    })
+
+    wc.on('did-navigate', (_e, url) => {
+      const previousUrl = tab.currentUrl
+      tab.currentUrl = url
+      this.clearTabTitleSyncTimer(tab)
+      tab.pageTitle = url === 'about:blank' ? '' : getCommittedExternalNavigationTitle(wc, url)
+      const previousOrigin = resolveQuickSiteFaviconKey(previousUrl)
+      const nextOrigin = resolveQuickSiteFaviconKey(url)
+      if (!isExternalBrowsingUrl(url)) {
+        tab.pageFaviconDataUrl = null
+      } else if (!(nextOrigin && nextOrigin === previousOrigin && tab.pageFaviconDataUrl)) {
+        tab.pageFaviconDataUrl = this.getFaviconDataUrl?.(url) ?? null
+      }
+      if (isActiveTab()) {
+        entry.currentUrl = url
+        entry.pageTitle = tab.pageTitle
+        entry.pageFaviconDataUrl = tab.pageFaviconDataUrl
+        this.syncEntryWindowTitle(entry)
+      }
+      this.pushEntryTitlebarState(entry)
+      if (isActiveTab() && entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
+    })
+
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (!isMainFrame) return
+      tab.currentUrl = url
+      if (isActiveTab()) {
+        entry.currentUrl = url
+        this.syncEntryWindowTitle(entry)
+      }
+      this.pushEntryTitlebarState(entry)
+    })
+
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(tab.zoomFactor)
+      }
+    })
+
+    wc.on('before-input-event', (event, input) => {
+      if (this.handleExternalTabShortcut(entry, input)) {
+        event.preventDefault()
+        return
+      }
+      if (isAlwaysOnTopShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.toggleEntryAlwaysOnTop(entry)
+        return
+      }
+      if (isFocusAddressBarShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.focusEntryAddressBar(entry)
+        return
+      }
+      if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
+        event.preventDefault()
+        return
+      }
+      if (
+        isWindowsF5ReloadShortcut(input, process.platform) &&
+        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+      ) {
+        event.preventDefault()
+        this.reloadEntry(entry)
+        return
+      }
+      if (input.type !== 'keyDown') return
+      if (!(input.control || input.meta) || input.alt) return
+      if (input.key === '=' || input.key === '+') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
+      } else if (input.key === '-' || input.key === '_') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+      } else if (input.key === '0') {
+        event.preventDefault()
+        this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
+      }
+    })
+
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (this.bookmarkManager?.handleBeforeMouseEvent(mouse, 'game', entry.runtimeKey)) {
+        event.preventDefault()
+      }
+    })
+
+    wc.on('context-menu', (_e, params) => {
+      const showMenu = () => {
+        if (entry.win.isDestroyed() || wc.isDestroyed()) return
+        const template = buildWebContentsContextMenuTemplate(this.menuModel(entry), params)
+        Menu.buildFromTemplate(template).popup({ window: entry.win })
+      }
+      if (this.gestureManager?.deferContextMenuIfTracking(showMenu, entry.runtimeKey)) return
+      if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
+      showMenu()
     })
   }
 
@@ -1455,10 +2067,19 @@ export class CompanionWindowManager {
     const wc = entry.gameView.webContents
     const currentUrl = this.getEntryCurrentUrl(entry)
     const quickSites = this.getAddressBarQuickSites?.() ?? []
+    const newWindowTarget =
+      entry.windowKind === 'external'
+        ? isExternalBrowsingUrl(currentUrl)
+          ? currentUrl
+          : entry.tabs.find((t) => isExternalBrowsingUrl(t.currentUrl))?.currentUrl
+        : undefined
     return {
       entry,
       t: (key, params) => this.t(key, params),
       language: this.getLanguage(),
+      windowKind: entry.windowKind,
+      canOpenNewTab:
+        entry.windowKind === 'external' ? entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS : false,
       currentUrl,
       getCurrentUrl: () => this.getEntryCurrentUrl(entry),
       quickSites,
@@ -1472,6 +2093,18 @@ export class CompanionWindowManager {
       shortcutAlwaysOnTop: getAlwaysOnTopShortcutLabel(process.platform),
       shortcutFocusAddressBar: getAddressBarShortcutLabel(process.platform),
       onNavigateMain: this.onNavigateMainWindow,
+      onOpenNewTab:
+        entry.windowKind === 'external'
+          ? (url) => {
+              this.openExternalTab(entry, url, { activate: true })
+            }
+          : undefined,
+      onOpenNewExternalWindow:
+        newWindowTarget
+          ? () => {
+              this.open({ url: newWindowTarget, forceNewWindow: true })
+            }
+          : undefined,
       canOpenExternalLink: (url) => isAllowedPopupUrl(url),
       onFocusAddressBar: () => this.focusEntryAddressBar(entry),
       onCopy: (text) => clipboard.writeText(text),
@@ -1520,11 +2153,32 @@ export class CompanionWindowManager {
   }
 
   private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
-    const currentUrl = this.getEntryCurrentUrl(entry)
+    const rawCurrentUrl = this.getEntryCurrentUrl(entry)
+    const currentUrl =
+      entry.windowKind === 'external' && rawCurrentUrl === 'about:blank' ? '' : rawCurrentUrl
     const quickSites = this.getAddressBarQuickSites?.() ?? []
-    const title = this.buildEntryTitlebarTitle(currentUrl, entry.pageTitle)
+    const title = this.buildEntryTitlebarTitle(rawCurrentUrl, entry.pageTitle)
+    const wc = entry.gameView.webContents
+    const canGoForward = !wc.isDestroyed() && canNavigateHistoryForward(wc)
+    const externalTabSummaries: CompanionTabSummary[] | undefined =
+      entry.windowKind === 'external'
+        ? entry.tabs.map((tab) => {
+            const tabLiveUrl = !tab.view.webContents.isDestroyed()
+              ? tab.view.webContents.getURL() || tab.currentUrl
+              : tab.currentUrl
+            return {
+              id: tab.id,
+              title: this.buildExternalTabDisplayTitle(tab),
+              url: tabLiveUrl === 'about:blank' ? '' : tabLiveUrl,
+              ...(tab.pageFaviconDataUrl ? { faviconUrl: tab.pageFaviconDataUrl } : {}),
+              isLoading: tab.isLoading,
+              isActive: tab.id === entry.activeTabId,
+            }
+          })
+        : undefined
     return buildCompanionTitlebarState({
       win: entry.win,
+      windowKind: entry.windowKind,
       isMuted: entry.isMuted,
       mobageBarVisible: entry.mobageBarVisible,
       gbfSubmenuVisible: entry.gbfSubmenuVisible,
@@ -1532,16 +2186,26 @@ export class CompanionWindowManager {
       theme: this.getTheme() === 'dark' ? 'dark' : 'light',
       language: this.getLanguage(),
       title,
-      titleTooltip: this.buildEntryTitleTooltip(currentUrl, title),
-      pageFaviconDataUrl: isExternalBrowsingUrl(currentUrl) ? entry.pageFaviconDataUrl : null,
+      titleTooltip: this.buildEntryTitleTooltip(rawCurrentUrl, title),
+      pageFaviconDataUrl: isExternalBrowsingUrl(rawCurrentUrl) ? entry.pageFaviconDataUrl : null,
       profileColor: this.profile.color || '#38bdf8',
       currentUrl,
       mobileViewportMode: isMobileGameEntry(this.getDefaultGameEntry()),
-      addressBarVisible: Boolean(this.getAddressBarVisible?.()),
+      addressBarVisible:
+        entry.windowKind === 'external' ? true : Boolean(this.getAddressBarVisible?.()),
       addressBarSearchEngine:
         this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
-      isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, currentUrl)),
+      isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, rawCurrentUrl)),
       gameEntry: this.getDefaultGameEntry(),
+      ...(entry.windowKind === 'external'
+        ? {
+            canGoForward,
+            tabs: externalTabSummaries,
+            activeTabId: entry.activeTabId ?? undefined,
+            canOpenNewTab: entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS,
+            focusAddressBarSeq: entry.focusAddressBarSeq,
+          }
+        : {}),
     })
   }
 
@@ -1594,6 +2258,7 @@ export class CompanionWindowManager {
     if (!entry) return
     const hooks: CompanionTitlebarActionHooks = {
       back: () => this.goBackEntry(entry),
+      forward: () => this.goForwardEntry(entry),
       reload: () => this.reloadEntry(entry),
       toggleMute: () => this.toggleEntryMute(entry),
       toggleAlwaysOnTop: () => this.toggleEntryAlwaysOnTop(entry),
@@ -1602,6 +2267,10 @@ export class CompanionWindowManager {
       toggleQuickSite: () => this.toggleEntryQuickSite(entry),
       navigate: (url) => this.navigateEntry(entry, url),
       focusGame: () => this.focusEntryGameView(entry),
+      newTab: () => this.openNewBlankExternalTab(entry),
+      activateTab: (tabId) => this.activateExternalTab(entry, tabId),
+      closeTab: (tabId) => this.closeExternalTab(entry, tabId),
+      popupTabContextMenu: (tabId, anchorX) => this.popupExternalTabContextMenu(entry, tabId, anchorX),
       minimize: () => {
         if (!entry.win.isDestroyed()) entry.win.minimize()
       },
@@ -1638,7 +2307,7 @@ export class CompanionWindowManager {
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
     if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
       popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
-      popupOptions.y = COMPANION_TITLE_BAR_HEIGHT
+      popupOptions.y = entry.topBarHeight
     }
     Menu.buildFromTemplate(template).popup(popupOptions)
   }
@@ -1665,7 +2334,7 @@ export class CompanionWindowManager {
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
     if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
       popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
-      popupOptions.y = COMPANION_TITLE_BAR_HEIGHT
+      popupOptions.y = entry.topBarHeight
     }
     Menu.buildFromTemplate(template).popup(popupOptions)
   }
@@ -1694,6 +2363,10 @@ export class CompanionWindowManager {
     } else {
       entry.isMuted = !entry.isMuted
     }
+    const activeTab = this.getActiveExternalTab(entry)
+    if (activeTab) {
+      activeTab.isMuted = entry.isMuted
+    }
     this.applyWindowMenu(entry)
     this.pushEntryTitlebarState(entry)
   }
@@ -1702,11 +2375,17 @@ export class CompanionWindowManager {
     entry.externalExpandRestoreSnapshot = null
     const nextZoom = clampGameZoomFactor(rawZoom)
     entry.zoomFactor = nextZoom
+    const activeTab = this.getActiveExternalTab(entry)
+    if (activeTab) {
+      activeTab.zoomFactor = nextZoom
+    }
     const wc = entry.gameView.webContents
     if (!wc.isDestroyed()) {
       wc.setZoomFactor(nextZoom)
     }
-    this.syncWindowFitWidth(entry)
+    if (entry.windowKind === 'game') {
+      this.syncWindowFitWidth(entry)
+    }
     this.applyWindowMenu(entry)
   }
 
@@ -1934,6 +2613,42 @@ export class CompanionWindowManager {
     if (wc.isDestroyed()) return
 
     const [contentWidth, contentHeight] = entry.win.getContentSize()
+    if (entry.windowKind === 'external') {
+      const clipBounds: Rectangle = {
+        x: 0,
+        y: COMPANION_EXTERNAL_CHROME_HEIGHT,
+        width: Math.max(1, contentWidth),
+        height: Math.max(1, contentHeight - COMPANION_EXTERNAL_CHROME_HEIGHT),
+      }
+      const gameBounds: Rectangle = {
+        x: 0,
+        y: 0,
+        width: clipBounds.width,
+        height: clipBounds.height,
+      }
+      const clipChanged = !boundsEqual(entry.lastClipBounds, clipBounds)
+      if (clipChanged) {
+        entry.gameClipView.setBounds(clipBounds)
+      }
+      entry.gameView.setBounds(gameBounds)
+      entry.lastClipBounds = { ...clipBounds }
+      entry.lastGameBounds = { ...gameBounds }
+      entry.macClipper.sync(entry.win, clipBounds, true)
+      if (clipChanged && entry.disposeTrackpadSwipe) {
+        syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
+      }
+      entry.leftMaskView?.setVisible(false)
+      entry.rightMaskView?.setVisible(false)
+      entry.winSnapCtrl.syncRect(entry.win, {
+        contentWidth,
+        topBarHeight: COMPANION_EXTERNAL_TAB_BAR_HEIGHT,
+        isFullScreen: entry.win.isFullScreen(),
+      })
+      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      return
+    }
+
     const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
     const layout = computeGameViewportLayout({
       contentWidth,
@@ -2073,6 +2788,7 @@ export class CompanionWindowManager {
     const entry = this.windows.get(key)
     return Boolean(
       entry &&
+        entry.windowKind === 'game' &&
         !entry.win.isDestroyed() &&
         !entry.gameView.webContents.isDestroyed() &&
         entry.gameView.webContents === wc,
@@ -2084,7 +2800,13 @@ export class CompanionWindowManager {
   }
 
   ownsWebContents(wc: WebContents): boolean {
-    if (this.isAliveGameWebContents(wc)) return true
+    const tabKey = this.wcToKey.get(wc.id)
+    if (tabKey) {
+      const tabEntry = this.windows.get(tabKey)
+      if (tabEntry && !tabEntry.win.isDestroyed()) {
+        return true
+      }
+    }
     if (this.resolveEntryByWindowWebContents(wc) !== null) return true
     for (const entry of this.windows.values()) {
       if (
@@ -2219,7 +2941,13 @@ export class CompanionWindowManager {
   setKeepRunningInBackground(enabled: boolean): void {
     const allowThrottling = !enabled
     for (const entry of this.windows.values()) {
-      if (!entry.gameView.webContents.isDestroyed()) {
+      if (entry.windowKind === 'external') {
+        for (const tab of entry.tabs) {
+          if (!tab.view.webContents.isDestroyed()) {
+            tab.view.webContents.setBackgroundThrottling(allowThrottling)
+          }
+        }
+      } else if (!entry.gameView.webContents.isDestroyed()) {
         entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
       }
       for (const popup of entry.childPopups.keys()) {
@@ -2253,12 +2981,29 @@ export class CompanionWindowManager {
         }
       }
       entry.wasVisibleBeforeBossKey = entry.win.isVisible()
-      const wc = entry.gameView.webContents
-      entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : entry.isMuted
-      if (muteOnHide && !wc.isDestroyed()) {
-        wc.setAudioMuted(true)
-        entry.isMuted = true
-        this.pushEntryTitlebarState(entry)
+      if (entry.windowKind === 'external') {
+        for (const tab of entry.tabs) {
+          const tWc = tab.view.webContents
+          tab.wasMutedBeforeBossKey = !tWc.isDestroyed() ? tWc.isAudioMuted() : tab.isMuted
+          if (muteOnHide && !tWc.isDestroyed()) {
+            tWc.setAudioMuted(true)
+            tab.isMuted = true
+          }
+        }
+        const activeTab = this.getActiveExternalTab(entry)
+        entry.wasMutedBeforeBossKey = activeTab ? activeTab.wasMutedBeforeBossKey : entry.isMuted
+        if (muteOnHide) {
+          entry.isMuted = true
+          this.pushEntryTitlebarState(entry)
+        }
+      } else {
+        const wc = entry.gameView.webContents
+        entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : entry.isMuted
+        if (muteOnHide && !wc.isDestroyed()) {
+          wc.setAudioMuted(true)
+          entry.isMuted = true
+          this.pushEntryTitlebarState(entry)
+        }
       }
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.hide()
@@ -2269,11 +3014,22 @@ export class CompanionWindowManager {
   restoreFromBossKey(): void {
     for (const entry of this.windows.values()) {
       if (entry.win.isDestroyed()) continue
-      const wc = entry.gameView.webContents
-      if (!wc.isDestroyed()) {
-        wc.setAudioMuted(entry.wasMutedBeforeBossKey)
+      if (entry.windowKind === 'external') {
+        for (const tab of entry.tabs) {
+          if (!tab.view.webContents.isDestroyed()) {
+            tab.view.webContents.setAudioMuted(tab.wasMutedBeforeBossKey)
+          }
+          tab.isMuted = tab.wasMutedBeforeBossKey
+        }
+        const activeTab = this.getActiveExternalTab(entry)
+        entry.isMuted = activeTab ? activeTab.isMuted : entry.wasMutedBeforeBossKey
+      } else {
+        const wc = entry.gameView.webContents
+        if (!wc.isDestroyed()) {
+          wc.setAudioMuted(entry.wasMutedBeforeBossKey)
+        }
+        entry.isMuted = entry.wasMutedBeforeBossKey
       }
-      entry.isMuted = entry.wasMutedBeforeBossKey
       this.pushEntryTitlebarState(entry)
       if (entry.wasVisibleBeforeBossKey) {
         entry.win.showInactive()
@@ -2312,8 +3068,7 @@ export class CompanionWindowManager {
       entry.macClipper.reset(entry.win)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
-      void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
-      this.destroyEntryGameView(entry)
+      this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
@@ -2329,6 +3084,19 @@ export class CompanionWindowManager {
     this.windows.clear()
     this.wcToKey.clear()
     this.winWcToKey.clear()
+  }
+
+  private destroyAllEntryViews(entry: CompanionWindowEntry): void {
+    if (entry.windowKind === 'external') {
+      const tabs = [...entry.tabs]
+      entry.tabs = []
+      for (const tab of tabs) {
+        this.destroyExternalTabView(entry, tab)
+      }
+      return
+    }
+    void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
+    this.destroyEntryGameView(entry)
   }
 
   private destroyEntryGameView(entry: CompanionWindowEntry): void {

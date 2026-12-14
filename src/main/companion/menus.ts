@@ -1,5 +1,5 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
-import type { AppLanguage, QuickSiteItem } from '@shared/types'
+import type { AppLanguage, CompanionWindowKind, QuickSiteItem } from '@shared/types'
 import { DEFAULT_GAME_ZOOM_FACTOR } from '@shared/types'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
 import { ZOOM_PRESETS, type CompanionWindowEntry } from './types'
@@ -97,12 +97,16 @@ export interface CompanionMenuModel extends CompanionMenuContext {
   canSaveQuickSite: boolean
   isCurrentUrlQuickSite: boolean
   isMobileEntry: boolean
+  windowKind?: CompanionWindowKind
+  canOpenNewTab?: boolean
   canGoBack: boolean
   canGoForward: boolean
   alwaysOnTop: boolean
   shortcutAlwaysOnTop: string
   shortcutFocusAddressBar: string
   onNavigateMain?: (url: string) => void
+  onOpenNewTab?: (url: string) => void
+  onOpenNewExternalWindow?: () => void
   canOpenExternalLink(url: string): boolean
   onFocusAddressBar(): void
   onCopy(text: string): void
@@ -237,8 +241,16 @@ export function buildToolbarMenuTemplate(
       submenu: buildZoomMenuItems(model),
     },
     { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
-    ...(!model.isMobileEntry
+    ...(!model.isMobileEntry && model.windowKind !== 'external'
       ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      : []),
+    ...(model.windowKind === 'external' && model.onOpenNewExternalWindow
+      ? [
+          {
+            label: t('menus.companionWindow.newExternalWindow'),
+            click: () => model.onOpenNewExternalWindow?.(),
+          } satisfies MenuItemConstructorOptions,
+        ]
       : []),
     { type: 'separator' },
     ...(model.onNavigateMain
@@ -273,7 +285,15 @@ export function buildWebContentsContextMenuTemplate(
 
   if (params.linkURL) {
     const linkUrl = params.linkURL
-    template.push(
+    const linkItems: MenuItemConstructorOptions[] = []
+    if (model.windowKind === 'external' && model.onOpenNewTab && model.canOpenExternalLink(linkUrl)) {
+      linkItems.push({
+        label: t('menus.companionWindow.openLinkInNewTab'),
+        enabled: model.canOpenNewTab !== false,
+        click: () => model.onOpenNewTab?.(linkUrl),
+      })
+    }
+    linkItems.push(
       {
         label: t('menus.companionWindow.openLinkInMain'),
         enabled: Boolean(model.onNavigateMain) && model.canOpenExternalLink(linkUrl),
@@ -282,6 +302,7 @@ export function buildWebContentsContextMenuTemplate(
       { label: t('menus.companionWindow.copyLinkUrl'), click: () => model.onCopy(linkUrl) },
       { type: 'separator' },
     )
+    template.push(...linkItems)
   }
 
   template.push(
@@ -300,7 +321,7 @@ export function buildWebContentsContextMenuTemplate(
       submenu: buildZoomMenuItems(model),
     },
     { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
-    ...(!model.isMobileEntry
+    ...(!model.isMobileEntry && model.windowKind !== 'external'
       ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
       : []),
     { type: 'separator' },
@@ -335,4 +356,56 @@ export function buildWebContentsContextMenuTemplate(
     },
   )
   return template
+}
+
+export interface ExternalTabContextMenuOptions {
+  t(key: string, params?: Record<string, string | number>): string
+  canDuplicate: boolean
+  hasOtherTabs: boolean
+  hasTabsToRight: boolean
+  canOpenInNewWindow: boolean
+  onReloadTab: () => void
+  onDuplicateTab: () => void
+  onCloseTab: () => void
+  onCloseOtherTabs: () => void
+  onCloseTabsToRight: () => void
+  onOpenTabInNewWindow: () => void
+}
+
+export function buildExternalTabContextMenuTemplate(
+  options: ExternalTabContextMenuOptions,
+): MenuItemConstructorOptions[] {
+  const { t } = options
+  return [
+    {
+      label: t('menus.companionWindow.reload'),
+      click: () => options.onReloadTab(),
+    },
+    {
+      label: t('menus.companionWindow.duplicateTab'),
+      enabled: options.canDuplicate,
+      click: () => options.onDuplicateTab(),
+    },
+    { type: 'separator' },
+    {
+      label: t('menus.companionWindow.closeTab'),
+      click: () => options.onCloseTab(),
+    },
+    {
+      label: t('menus.companionWindow.closeOtherTabs'),
+      enabled: options.hasOtherTabs,
+      click: () => options.onCloseOtherTabs(),
+    },
+    {
+      label: t('menus.companionWindow.closeTabsToRight'),
+      enabled: options.hasTabsToRight,
+      click: () => options.onCloseTabsToRight(),
+    },
+    { type: 'separator' },
+    {
+      label: t('menus.companionWindow.openTabInNewWindow'),
+      enabled: options.canOpenInNewWindow,
+      click: () => options.onOpenTabInNewWindow(),
+    },
+  ]
 }

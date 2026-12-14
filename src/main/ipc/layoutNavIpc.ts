@@ -686,6 +686,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.companionWindows.open({
       url: targetUrl,
       dockSide: input?.dockSide,
+      ...(input?.forceNewWindow ? { forceNewWindow: true } : {}),
     })
   })
   ipcMain.handle(IPC_CHANNELS.COMPANION_CLOSE_ALL, (event) => {

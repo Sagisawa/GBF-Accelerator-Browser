@@ -1,0 +1,537 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const {
+  createdCompanionWindows,
+  createdWebContentsViews,
+  MockBrowserWindow,
+  MockView,
+  MockWebContentsView,
+} = vi.hoisted(() => {
+  const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
+  const createdWindows: Array<{ win: MockBrowserWindow }> = []
+  const createdViews: MockWebContentsView[] = []
+
+  class MockWebContents extends EE {
+    private static nextId = 100
+    readonly id = MockWebContents.nextId++
+    readonly navigationHistory = {
+      canGoBack: () => false,
+      canGoForward: () => false,
+      goBack: () => {},
+      goForward: () => {},
+    }
+    private destroyed = false
+    private zoomFactor = 1
+    private muted = false
+    windowOpenHandler: ((details: { url: string; disposition?: string }) => { action: string }) | null = null
+    loadUrlCalls: string[] = []
+    reloadCalls = 0
+    focusCalls = 0
+    urlOverride: string | null = null
+    sentMessages: Array<{ channel: string; payload: unknown }> = []
+
+    isDestroyed(): boolean {
+      return this.destroyed
+    }
+    setBackgroundThrottling(): void {}
+    setZoomFactor(z: number): void {
+      this.zoomFactor = z
+    }
+    getZoomFactor(): number {
+      return this.zoomFactor
+    }
+    isAudioMuted(): boolean {
+      return this.muted
+    }
+    setAudioMuted(m: boolean): void {
+      this.muted = m
+    }
+    setWindowOpenHandler(
+      handler: (details: { url: string; disposition?: string }) => { action: string },
+    ): void {
+      this.windowOpenHandler = handler
+    }
+    setUserAgent(): void {}
+    getUserAgent(): string {
+      return 'Mozilla/5.0'
+    }
+    async insertCSS(): Promise<string> {
+      return ''
+    }
+    getURL(): string {
+      return this.urlOverride ?? 'https://gbf.wiki/'
+    }
+    getTitle(): string {
+      return ''
+    }
+    async loadURL(url: string): Promise<void> {
+      this.urlOverride = url
+      this.loadUrlCalls.push(url)
+    }
+    reload(): void {
+      this.reloadCalls += 1
+    }
+    async loadFile(): Promise<void> {}
+    send(channel: string, payload?: unknown): void {
+      this.sentMessages.push({ channel, payload })
+    }
+    focus(): void {
+      this.focusCalls += 1
+    }
+    close(): void {
+      this.destroyed = true
+    }
+  }
+
+  class MockView {
+    bounds = { x: 0, y: 0, width: 0, height: 0 }
+    visible = true
+    backgroundColor = ''
+    children: MockView[] = []
+    addChildView(child: MockView): void {
+      this.children.push(child)
+    }
+    removeChildView(child: MockView): void {
+      this.children = this.children.filter((c) => c !== child)
+    }
+    setBackgroundColor(color: string): void {
+      this.backgroundColor = color
+    }
+    setBounds(b: { x: number; y: number; width: number; height: number }): void {
+      this.bounds = { ...b }
+    }
+    getBounds() {
+      return { ...this.bounds }
+    }
+    setVisible(v: boolean): void {
+      this.visible = v
+    }
+  }
+
+  class MockWebContentsView extends MockView {
+    readonly webContents = new MockWebContents()
+    readonly ctorOpts: Record<string, unknown>
+    constructor(opts: Record<string, unknown> = {}) {
+      super()
+      this.ctorOpts = opts
+      createdViews.push(this)
+    }
+  }
+
+  class MockBrowserWindow extends EE {
+    private static nextId = 1
+    readonly id = MockBrowserWindow.nextId++
+    readonly webContents = new MockWebContents()
+    readonly contentView = new MockView()
+    bounds: { x: number; y: number; width: number; height: number }
+    backgroundColor = ''
+    readonly ctorOpts: Record<string, unknown>
+    visible = true
+    minimized = false
+    maximized = false
+    focused = true
+    alwaysOnTop = false
+    title = ''
+    closeCalls = 0
+    private destroyed = false
+
+    constructor(
+      opts: { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string } & Record<string, unknown> = {},
+    ) {
+      super()
+      this.ctorOpts = { ...opts }
+      this.title = typeof opts.title === 'string' ? opts.title : ''
+      this.backgroundColor = opts.backgroundColor ?? ''
+      this.bounds = {
+        x: opts.x ?? 100,
+        y: opts.y ?? 100,
+        width: opts.width ?? 600,
+        height: opts.height ?? 800,
+      }
+      createdWindows.push({ win: this })
+    }
+
+    isDestroyed(): boolean {
+      return this.destroyed
+    }
+    isMaximized(): boolean {
+      return this.maximized
+    }
+    isMinimized(): boolean {
+      return this.minimized
+    }
+    isFullScreen(): boolean {
+      return false
+    }
+    isVisible(): boolean {
+      return this.visible
+    }
+    show(): void {
+      this.visible = true
+      this.emit('show')
+    }
+    showInactive(): void {
+      this.visible = true
+      this.emit('show')
+    }
+    hide(): void {
+      this.visible = false
+      this.emit('hide')
+    }
+    restore(): void {
+      this.minimized = false
+      this.emit('restore')
+    }
+    isFocused(): boolean {
+      return this.focused
+    }
+    isAlwaysOnTop(): boolean {
+      return this.alwaysOnTop
+    }
+    setAlwaysOnTop(flag: boolean): void {
+      this.alwaysOnTop = Boolean(flag)
+    }
+    setMenuBarVisibility(): void {}
+    setMenu(): void {}
+    setBackgroundColor(color: string): void {
+      this.backgroundColor = color
+    }
+    setTitle(next: string): void {
+      this.title = next
+    }
+    setMinimumSize(): void {}
+    setTitleBarOverlay(): void {}
+    minimize(): void {
+      this.minimized = true
+      this.emit('minimize')
+    }
+    maximize(): void {
+      this.maximized = true
+      this.emit('maximize')
+    }
+    unmaximize(): void {
+      this.maximized = false
+      this.emit('unmaximize')
+    }
+    setWindowButtonVisibility(): void {}
+    hookWindowMessage(): void {}
+    focus(): void {}
+    async loadFile(): Promise<void> {}
+    async loadURL(): Promise<void> {}
+    getChildWindows(): MockBrowserWindow[] {
+      return []
+    }
+    getBounds() {
+      return { ...this.bounds }
+    }
+    getContentBounds() {
+      return { ...this.bounds }
+    }
+    getSize(): [number, number] {
+      return [this.bounds.width, this.bounds.height]
+    }
+    getContentSize(): [number, number] {
+      return [this.bounds.width, this.bounds.height]
+    }
+    setBounds(next: { x: number; y: number; width: number; height: number }): void {
+      this.bounds = { ...next }
+    }
+    close(): void {
+      this.closeCalls += 1
+      this.destroyed = true
+      this.emit('closed')
+    }
+    destroy(): void {
+      if (this.destroyed) return
+      this.destroyed = true
+      this.emit('closed')
+    }
+  }
+
+  return {
+    createdCompanionWindows: createdWindows,
+    createdWebContentsViews: createdViews,
+    MockBrowserWindow,
+    MockView,
+    MockWebContentsView,
+  }
+})
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => os.tmpdir(),
+    isPackaged: false,
+  },
+  BaseWindow: MockBrowserWindow,
+  BrowserWindow: MockBrowserWindow,
+  View: MockView,
+  WebContentsView: MockWebContentsView,
+  clipboard: { writeText: vi.fn() },
+  Menu: {
+    buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
+  },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
+    getPrimaryDisplay: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
+    getCursorScreenPoint: vi.fn(() => ({ x: 500, y: 500 })),
+  },
+}))
+
+vi.mock('../../src/main/bookmarkOverlay', () => ({
+  BookmarkOverlay: class {
+    init(): void {}
+    syncAlwaysOnTop(): void {}
+    ownsWebContents(): boolean {
+      return false
+    }
+    hideImmediate(): void {}
+    dispose(): void {}
+  },
+}))
+
+vi.mock('../../src/main/floatingBallOverlay', () => ({
+  FloatingBallOverlay: class {
+    init(): void {}
+    syncAlwaysOnTop(): void {}
+    ownsWebContents(): boolean {
+      return false
+    }
+    hideImmediate(): void {}
+    dispose(): void {}
+  },
+}))
+
+vi.mock('../../src/main/gestureOverlay', () => ({
+  GestureOverlay: class {
+    init(): void {}
+    dispose(): void {}
+  },
+}))
+
+import { CompanionWindowManager } from '../../src/main/companionWindow'
+import {
+  COMPANION_EXTERNAL_CHROME_HEIGHT,
+  COMPANION_TITLE_BAR_HEIGHT,
+  MAX_EXTERNAL_COMPANION_TABS,
+} from '../../src/main/companion/types'
+import { WindowDockManager } from '../../src/main/windowDockManager'
+import { DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
+
+const DEFAULT_PROFILE = {
+  id: DEFAULT_PROFILE_ID,
+  name: DEFAULT_PROFILE_NAME,
+  partition: DEFAULT_PROFILE_PARTITION,
+  color: '#38bdf8',
+  isDefault: true,
+  isRunning: true,
+  createdAt: 0,
+}
+
+describe('CompanionWindowManager external multi-tab', () => {
+  const tempDirs: string[] = []
+
+  function makeTempDir(prefix: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  afterEach(() => {
+    createdCompanionWindows.length = 0
+    createdWebContentsViews.length = 0
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  function createManager(dir: string, dockManager: WindowDockManager): CompanionWindowManager {
+    return new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+    })
+  }
+
+  it('reuses existing external window for tabs, honors forceNewWindow, and keeps GBF companion 34px + gamePreload', () => {
+    const dir = makeTempDir('ext-tabs-reuse-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      mgr.open({ url: 'https://gbf.wiki/Main_Page' })
+      expect(createdCompanionWindows).toHaveLength(1)
+      const extWin = createdCompanionWindows[0].win
+      const extView1 = createdWebContentsViews[0]
+      expect((extView1.ctorOpts.webPreferences as { preload?: string })?.preload).toBeUndefined()
+      expect(extWin.contentView.children[0].bounds.y).toBe(COMPANION_EXTERNAL_CHROME_HEIGHT)
+
+      // Opening another external URL appends a tab in the same window
+      mgr.open({ url: 'https://gbf.huijiwiki.com/wiki/Home' })
+      expect(createdCompanionWindows).toHaveLength(1)
+      const extTitlebarWc = extWin.webContents as unknown as Electron.WebContents
+      const stateAfterTwo = mgr.getTitlebarStateBySender(extTitlebarWc)!
+      expect(stateAfterTwo.windowKind).toBe('external')
+      expect(stateAfterTwo.tabs).toHaveLength(2)
+      expect(stateAfterTwo.activeTabId).toBe('tab-2')
+      expect(createdWebContentsViews[0].visible).toBe(false)
+      expect(createdWebContentsViews[1].visible).toBe(true)
+
+      // forceNewWindow opens a separate external BrowserWindow
+      mgr.open({ url: 'https://kamigame.jp/gbf/', forceNewWindow: true })
+      expect(createdCompanionWindows).toHaveLength(2)
+
+      // GBF game companion window remains single-row 34px and keeps gamePreload.js
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      expect(createdCompanionWindows).toHaveLength(3)
+      const gbfWin = createdCompanionWindows[2].win
+      const gbfView = createdWebContentsViews.at(-1)!
+      expect(String((gbfView.ctorOpts.webPreferences as { preload?: string }).preload)).toContain(
+        'gamePreload.js',
+      )
+      expect(gbfWin.contentView.children[0].bounds.y).toBe(COMPANION_TITLE_BAR_HEIGHT)
+      const gbfState = mgr.getTitlebarStateBySender(gbfWin.webContents as unknown as Electron.WebContents)!
+      expect(gbfState.windowKind).toBe('game')
+      expect(gbfState.tabs).toBeUndefined()
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('supports newTab, activateTab, closeTab, shortcuts, 12-tab cap, and disposition tab handling', () => {
+    const dir = makeTempDir('ext-tabs-actions-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      mgr.open({ url: 'https://gbf.wiki/Page1' })
+      const win = createdCompanionWindows[0].win
+      const titlebarWc = win.webContents as unknown as Electron.WebContents
+      const view1 = createdWebContentsViews[0]
+
+      // windowOpenHandler foreground-tab vs background-tab vs new-window
+      const resFg = view1.webContents.windowOpenHandler!({
+        url: 'https://gbf.wiki/FgPage',
+        disposition: 'foreground-tab',
+      })
+      expect(resFg.action).toBe('deny')
+      let state = mgr.getTitlebarStateBySender(titlebarWc)!
+      expect(state.tabs).toHaveLength(2)
+      expect(state.activeTabId).toBe('tab-2')
+
+      const resBg = view1.webContents.windowOpenHandler!({
+        url: 'https://gbf.wiki/BgPage',
+        disposition: 'background-tab',
+      })
+      expect(resBg.action).toBe('deny')
+      state = mgr.getTitlebarStateBySender(titlebarWc)!
+      expect(state.tabs).toHaveLength(3)
+      expect(state.activeTabId).toBe('tab-2')
+
+      const resWin = view1.webContents.windowOpenHandler!({
+        url: 'https://gbf.wiki/Popup',
+        disposition: 'new-window',
+      })
+      expect(resWin.action).toBe('allow')
+
+      // Blank newTab increments focusAddressBarSeq
+      const prevSeq = state.focusAddressBarSeq ?? 0
+      mgr.handleTitlebarAction(titlebarWc, { action: 'newTab' })
+      state = mgr.getTitlebarStateBySender(titlebarWc)!
+      expect(state.tabs).toHaveLength(4)
+      expect(state.focusAddressBarSeq).toBe(prevSeq + 1)
+
+      // Activate & cycle shortcuts (Ctrl+1, Ctrl+Tab, Ctrl+W)
+      const preventDefault = vi.fn()
+      win.webContents.emit(
+        'before-input-event',
+        { preventDefault },
+        { type: 'keyDown', key: '1', control: true, meta: false, alt: false, shift: false },
+      )
+      expect(preventDefault).toHaveBeenCalled()
+      expect(mgr.getTitlebarStateBySender(titlebarWc)!.activeTabId).toBe('tab-1')
+
+      win.webContents.emit(
+        'before-input-event',
+        { preventDefault },
+        { type: 'keyDown', key: 'Tab', control: true, meta: false, alt: false, shift: false },
+      )
+      expect(mgr.getTitlebarStateBySender(titlebarWc)!.activeTabId).toBe('tab-2')
+
+      // Cap at MAX_EXTERNAL_COMPANION_TABS (12)
+      while ((mgr.getTitlebarStateBySender(titlebarWc)!.tabs?.length ?? 0) < MAX_EXTERNAL_COMPANION_TABS) {
+        mgr.handleTitlebarAction(titlebarWc, { action: 'newTab' })
+      }
+      state = mgr.getTitlebarStateBySender(titlebarWc)!
+      expect(state.tabs).toHaveLength(MAX_EXTERNAL_COMPANION_TABS)
+      expect(state.canOpenNewTab).toBe(false)
+
+      // Further newTab is ignored once capped
+      mgr.handleTitlebarAction(titlebarWc, { action: 'newTab' })
+      expect(mgr.getTitlebarStateBySender(titlebarWc)!.tabs).toHaveLength(MAX_EXTERNAL_COMPANION_TABS)
+
+      // Foreground-tab link once at cap spills cleanly into a new external companion window
+      const overflowRes = view1.webContents.windowOpenHandler!({
+        url: 'https://gbf.wiki/OverflowTab',
+        disposition: 'foreground-tab',
+      })
+      expect(overflowRes.action).toBe('deny')
+      expect(createdCompanionWindows).toHaveLength(2)
+
+      // Close tabs down to 1, then closing last tab closes the window
+      while ((mgr.getTitlebarStateBySender(titlebarWc)!.tabs?.length ?? 0) > 1) {
+        const tabs = mgr.getTitlebarStateBySender(titlebarWc)!.tabs!
+        mgr.handleTitlebarAction(titlebarWc, { action: 'closeTab', tabId: tabs.at(-1)!.id })
+      }
+      expect(win.isDestroyed()).toBe(false)
+      const lastTabId = mgr.getTitlebarStateBySender(titlebarWc)!.tabs![0].id
+      mgr.handleTitlebarAction(titlebarWc, { action: 'closeTab', tabId: lastTabId })
+      expect(win.closeCalls).toBe(1)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('mutes and restores all tabs on BossKey hide/show and cleans up all views on closeAll', () => {
+    const dir = makeTempDir('ext-tabs-bosskey-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      mgr.open({ url: 'https://gbf.wiki/One' })
+      mgr.open({ url: 'https://gbf.wiki/Two' })
+      const win = createdCompanionWindows[0].win
+      const view1 = createdWebContentsViews[0]
+      const view2 = createdWebContentsViews[1]
+
+      mgr.hideForBossKey(true)
+      expect(win.visible).toBe(false)
+      expect(view1.webContents.isAudioMuted()).toBe(true)
+      expect(view2.webContents.isAudioMuted()).toBe(true)
+
+      mgr.restoreFromBossKey()
+      expect(win.visible).toBe(true)
+      expect(view1.webContents.isAudioMuted()).toBe(false)
+      expect(view2.webContents.isAudioMuted()).toBe(false)
+
+      mgr.closeAll()
+      expect(view1.webContents.isDestroyed()).toBe(true)
+      expect(view2.webContents.isDestroyed()).toBe(true)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+})

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { translate } from '@shared/i18n'
 import { getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import type { CompanionTitlebarMaxButtonState, CompanionTitlebarState } from '@shared/types'
@@ -400,6 +400,100 @@ describe('CompanionTitlebarApp.vue', () => {
       const narrowFallback = wrapper.get('[data-testid="companion-page-favicon-fallback"]')
       expect(narrowFallback.classes()).toContain('hidden')
       expect(narrowFallback.classes()).toContain('min-[380px]:block')
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
+
+  it('renders 2-row tabbed chrome for external companion windows, disables + at cap, and opens inline URL on focusAddressBarSeq', async () => {
+    const previousApi = (window as unknown as { companionTitlebar?: unknown }).companionTitlebar
+    const actionSpy = vi.fn()
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+
+    const externalState: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'dark',
+      language: 'zh',
+      windowKind: 'external',
+      title: 'GBF Wiki',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      alwaysOnTop: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://gbf.wiki/Main_Page',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+      canGoForward: true,
+      canOpenNewTab: true,
+      focusAddressBarSeq: 0,
+      activeTabId: 'tab-1',
+      tabs: [
+        { id: 'tab-1', title: 'GBF Wiki', url: 'https://gbf.wiki/Main_Page', isLoading: false, isActive: true },
+        { id: 'tab-2', title: 'Huiji', url: 'https://gbf.huijiwiki.com/', isLoading: true, isActive: false },
+      ],
+    }
+
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(async () => externalState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return () => {}
+        }),
+        onMaxButtonState: vi.fn(() => () => {}),
+        onFocusAddressBar: vi.fn(() => () => {}),
+        sendAction: actionSpy,
+        getAddressBarSuggestions: vi.fn(async () => []),
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="companion-external-chrome"]').exists()).toBe(true)
+      const tabEls = wrapper.findAll('[data-testid="companion-tab"]')
+      expect(tabEls).toHaveLength(2)
+
+      // Forward button enabled when canGoForward is true, newTab + works
+      const forwardBtn = wrapper.get('[data-testid="companion-forward-btn"]')
+      expect(forwardBtn.attributes('disabled')).toBeUndefined()
+      await forwardBtn.trigger('click')
+      expect(actionSpy).toHaveBeenCalledWith({ action: 'forward' })
+
+      const newTabBtn = wrapper.get('[data-testid="companion-new-tab-btn"]')
+      await newTabBtn.trigger('click')
+      expect(actionSpy).toHaveBeenCalledWith({ action: 'newTab' })
+
+      // Close specific tab
+      await wrapper.findAll('[data-testid="companion-tab-close"]')[1]!.trigger('click')
+      expect(actionSpy).toHaveBeenCalledWith({ action: 'closeTab', tabId: 'tab-2' })
+
+      // At tab cap + canGoForward false + focusAddressBarSeq increments
+      onStateListener!({
+        ...externalState,
+        canOpenNewTab: false,
+        canGoForward: false,
+        focusAddressBarSeq: 1,
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="companion-new-tab-btn"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-testid="companion-forward-btn"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
 
       wrapper.unmount()
     } finally {

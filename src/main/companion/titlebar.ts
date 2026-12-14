@@ -2,13 +2,16 @@ import type { BrowserWindow } from 'electron'
 import type {
   AddressBarSearchEngine,
   AppLanguage,
+  CompanionTabSummary,
   CompanionTitlebarActionPayload,
   CompanionTitlebarState,
+  CompanionWindowKind,
   GameEntryId,
 } from '@shared/types'
 
 export interface CompanionTitlebarStateInput {
   win: BrowserWindow
+  windowKind?: CompanionWindowKind
   isMuted: boolean
   mobageBarVisible: boolean
   gbfSubmenuVisible: boolean
@@ -27,6 +30,11 @@ export interface CompanionTitlebarStateInput {
   addressBarSearchEngine: AddressBarSearchEngine
   isCurrentUrlQuickSite: boolean
   gameEntry: GameEntryId
+  canGoForward?: boolean
+  tabs?: CompanionTabSummary[]
+  activeTabId?: string
+  canOpenNewTab?: boolean
+  focusAddressBarSeq?: number
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -38,6 +46,7 @@ export function buildCompanionTitlebarState(
     platform: input.platform,
     theme: input.theme,
     language: input.language,
+    ...(input.windowKind !== undefined ? { windowKind: input.windowKind } : {}),
     title: input.title,
     ...(input.titleTooltip !== undefined ? { titleTooltip: input.titleTooltip } : {}),
     ...(input.pageFaviconDataUrl !== undefined
@@ -55,11 +64,19 @@ export function buildCompanionTitlebarState(
     addressBarVisible: input.addressBarVisible,
     addressBarSearchEngine: input.addressBarSearchEngine,
     isCurrentUrlQuickSite: input.isCurrentUrlQuickSite,
+    ...(input.canGoForward !== undefined ? { canGoForward: input.canGoForward } : {}),
+    ...(input.tabs !== undefined ? { tabs: input.tabs } : {}),
+    ...(input.activeTabId !== undefined ? { activeTabId: input.activeTabId } : {}),
+    ...(input.canOpenNewTab !== undefined ? { canOpenNewTab: input.canOpenNewTab } : {}),
+    ...(input.focusAddressBarSeq !== undefined
+      ? { focusAddressBarSeq: input.focusAddressBarSeq }
+      : {}),
   }
 }
 
 export interface CompanionTitlebarActionHooks {
   back(): void
+  forward?(): void
   reload(): void
   toggleMute(): void
   toggleAlwaysOnTop(): void
@@ -68,6 +85,10 @@ export interface CompanionTitlebarActionHooks {
   toggleQuickSite(): void
   navigate(url: string): void
   focusGame(): void
+  newTab?(): void
+  activateTab?(tabId: string): void
+  closeTab?(tabId: string): void
+  popupTabContextMenu?(tabId: string, anchorX?: number): void
   minimize(): void
   toggleMaximize(): void
   close(): void
@@ -82,6 +103,9 @@ export function dispatchCompanionTitlebarAction(
   switch (payload.action) {
     case 'back':
       hooks.back()
+      return
+    case 'forward':
+      hooks.forward?.()
       return
     case 'reload':
       hooks.reload()
@@ -106,6 +130,20 @@ export function dispatchCompanionTitlebarAction(
       return
     case 'focusGame':
       hooks.focusGame()
+      return
+    case 'newTab':
+      hooks.newTab?.()
+      return
+    case 'activateTab':
+      if (typeof payload.tabId === 'string') hooks.activateTab?.(payload.tabId)
+      return
+    case 'closeTab':
+      if (typeof payload.tabId === 'string') hooks.closeTab?.(payload.tabId)
+      return
+    case 'popupTabContextMenu':
+      if (typeof payload.tabId === 'string') {
+        hooks.popupTabContextMenu?.(payload.tabId, payload.anchorX)
+      }
       return
     case 'minimize':
       hooks.minimize()

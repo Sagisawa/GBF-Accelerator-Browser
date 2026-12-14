@@ -64,7 +64,7 @@ export function navigateHistoryBack(wc: WebContents): boolean {
     wc.navigationHistory.goToOffset(-1)
     return true
   }
-  if (wc.navigationHistory?.canGoBack()) {
+  if (typeof wc.navigationHistory?.canGoBack === 'function' && wc.navigationHistory.canGoBack()) {
     wc.navigationHistory.goBack()
     return true
   }
@@ -78,7 +78,9 @@ export function navigateHistoryBack(wc: WebContents): boolean {
 export function canNavigateHistoryForward(wc: WebContents): boolean {
   if (wc.isDestroyed()) return false
   if (shouldUseExactOffsetStep(wc, 1)) return true
-  return Boolean(wc.navigationHistory?.canGoForward())
+  return Boolean(
+    typeof wc.navigationHistory?.canGoForward === 'function' && wc.navigationHistory.canGoForward(),
+  )
 }
 
 /**
@@ -91,7 +93,10 @@ export function navigateHistoryForward(wc: WebContents): boolean {
     wc.navigationHistory.goToOffset(1)
     return true
   }
-  if (wc.navigationHistory?.canGoForward()) {
+  if (
+    typeof wc.navigationHistory?.canGoForward === 'function' &&
+    wc.navigationHistory.canGoForward()
+  ) {
     wc.navigationHistory.goForward()
     return true
   }
