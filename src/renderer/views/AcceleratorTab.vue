@@ -299,6 +299,7 @@ const totalApisText = computed(() => {
               fill="none"
               stroke="var(--spark-stroke)"
               stroke-width="1.5"
+              vector-effect="non-scaling-stroke"
               stroke-linecap="round"
               stroke-linejoin="round"
             />

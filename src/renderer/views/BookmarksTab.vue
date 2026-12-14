@@ -225,6 +225,8 @@ function extractCurrentHashOrUrl(): string {
 }
 
 function openAddModal(): void {
+  confirmDeleteIndex.value = null
+  confirmResetDefaults.value = false
   editorMode.value = 'add'
   editingListIndex.value = -1
   draft.name = ''
@@ -240,6 +242,8 @@ function openAddModal(): void {
 function openEditModal(listIndex: number): void {
   const item = bookmarks.value[listIndex]
   if (!item) return
+  confirmDeleteIndex.value = null
+  confirmResetDefaults.value = false
   editorMode.value = 'edit'
   editingListIndex.value = listIndex
   draft.name = item.name
@@ -377,6 +381,8 @@ async function handleImport(): Promise<void> {
     showFeedback('error', t('bookmarks.importFailed', { error: resp.result.error ?? t('common.unknownError') }), 6000)
     return
   }
+  confirmDeleteIndex.value = null
+  confirmResetDefaults.value = false
   if (resp.result.warnings.length > 0) {
     showFeedback(
       'warn',
@@ -553,10 +559,10 @@ onBeforeUnmount(() => {
             :key="preset"
             type="button"
             data-testid="bookmark-color-swatch"
-            class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
+            class="w-4 h-4 rounded-full border transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
             :class="
               draft.background.toLowerCase() === preset.toLowerCase()
-                ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white'
+                ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900 scale-110 border-white'
                 : 'border-black/20 hover:scale-105'
             "
             :style="{ backgroundColor: preset }"
@@ -741,7 +747,7 @@ onBeforeUnmount(() => {
           >
             <button
               type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
+              class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               :title="t('bookmarks.editTip')"
               :aria-label="t('bookmarks.editTip')"
               @click.stop="openEditModal(entry.listIndex)"
@@ -750,7 +756,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
+              class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               :title="t('bookmarks.deleteTip')"
               :aria-label="t('bookmarks.deleteTip')"
               @click.stop="requestRemoveBookmark(entry.listIndex)"
@@ -807,7 +813,7 @@ onBeforeUnmount(() => {
           >
             <button
               type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
+              class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               :title="t('bookmarks.editTip')"
               :aria-label="t('bookmarks.editTip')"
               @click.stop="openEditModal(entry.listIndex)"
@@ -816,7 +822,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
+              class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               :title="t('bookmarks.deleteTip')"
               :aria-label="t('bookmarks.deleteTip')"
               @click.stop="requestRemoveBookmark(entry.listIndex)"

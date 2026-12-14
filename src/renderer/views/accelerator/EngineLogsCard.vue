@@ -88,7 +88,7 @@ watch(
     if (!autoScroll.value) return
     void nextTick(scrollToBottom)
   },
-  { flush: 'post' },
+  { flush: 'post', immediate: true },
 )
 
 onBeforeUnmount(() => {

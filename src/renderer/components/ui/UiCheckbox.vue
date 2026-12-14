@@ -66,7 +66,7 @@ function onChange(event: Event): void {
       />
       <span
         aria-hidden="true"
-        class="flex h-4 w-4 items-center justify-center rounded-[5px] border transition-[background-color,border-color,box-shadow,transform] duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-1"
+        class="flex h-4 w-4 items-center justify-center rounded-[5px] border transition-[background-color,border-color,box-shadow,transform] duration-150 peer-focus-visible:ring-2"
         :class="[
           focusRingClass,
           modelValue

@@ -720,7 +720,7 @@
 }
 
 .animate-tab-in {
-  animation: ui-tab-enter 145ms var(--ease-fluid) both;
+  animation: ui-tab-enter 145ms var(--ease-fluid) backwards;
 }
 
 @keyframes section-focus-flash {
