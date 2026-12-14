@@ -428,6 +428,7 @@
      underneath the bar. */
   .panel-scroll {
     padding-top: 52px;
+    scroll-padding-top: 52px;
     scrollbar-gutter: stable;
   }
 
@@ -435,6 +436,25 @@
     width: 100%;
     max-width: 580px;
     margin-inline: auto;
+  }
+
+  /* Settings sub-tab pill bar sticks just below the floating 44px main tab bar
+     (5px beneath its 34px pill) once the hero scrolls away. Keeping padding-top: 0
+     on the scroll container prevents Chromium from offsetting sticky children by the
+     52px container padding. Falls back to normal flow in very short windows. */
+  .panel-scroll-with-subtabs {
+    padding-top: 0;
+  }
+
+  @media (min-height: 400px) {
+    .panel-scroll-with-subtabs {
+      scroll-padding-top: 86px;
+    }
+
+    .panel-sticky-subtabs {
+      position: sticky;
+      top: 44px;
+    }
   }
 
   .code-chip {

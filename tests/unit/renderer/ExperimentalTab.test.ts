@@ -354,4 +354,105 @@ describe('ExperimentalTab.vue', () => {
       vi.useRealTimers()
     }
   })
+
+  it('places the sub-tab bar in a sticky direct-child wrapper of .panel-scroll', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const wrapper = mount(ExperimentalTab, {
+      global: {
+        plugins: [pinia],
+        stubs: cardStubs,
+      },
+    })
+
+    const scrollContainer = wrapper.get('.panel-scroll')
+    const heroUnit = scrollContainer.element.firstElementChild as HTMLElement
+    const stickyWrapper = wrapper.get('[data-testid="settings-subtabs-sticky"]')
+    const subTabsNav = wrapper.get('[data-testid="settings-subtabs"]')
+
+    expect(scrollContainer.classes()).toContain('panel-scroll-with-subtabs')
+    expect(heroUnit.classList.contains('pt-[52px]')).toBe(true)
+    expect(stickyWrapper.element.parentElement).toBe(scrollContainer.element)
+    expect(stickyWrapper.classes()).toContain('panel-sticky-subtabs')
+    expect(stickyWrapper.classes()).toContain('pointer-events-none')
+    expect(subTabsNav.element.parentElement).toBe(stickyWrapper.element)
+    expect(subTabsNav.classes()).toContain('pointer-events-auto')
+    expect(subTabsNav.classes()).toContain('w-fit')
+    expect(subTabsNav.classes()).toContain('shrink-0')
+
+    wrapper.unmount()
+  })
+
+  it('resets scrollTop to the post-switch sticky threshold only when already stuck', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    // Show HeroUpdateBanner on non-maintenance tabs so hero height differs between general and maintenance
+    store.updateState = {
+      ...store.updateState,
+      phase: 'available',
+      availableVersion: '2.0.0',
+    }
+
+    const wrapper = mount(ExperimentalTab, {
+      global: {
+        plugins: [pinia],
+        stubs: cardStubs,
+      },
+    })
+    await nextTick()
+
+    const scrollContainer = wrapper.get('.panel-scroll').element as HTMLElement
+    const stickyWrapper = wrapper.get('[data-testid="settings-subtabs-sticky"]').element as HTMLElement
+    const heroUnit = scrollContainer.firstElementChild as HTMLElement
+
+    // Mock hero height including its pt-[52px] (162px with banner, 100px without banner)
+    Object.defineProperty(heroUnit, 'offsetHeight', {
+      configurable: true,
+      get: () => (wrapper.find('[data-testid="hero-update-banner"]').exists() ? 162 : 100),
+    })
+
+    const origGetComputedStyle = window.getComputedStyle
+    const computedStyleSpy = vi
+      .spyOn(window, 'getComputedStyle')
+      .mockImplementation((el: Element, pseudoElt?: string | null) => {
+        if (el === stickyWrapper) {
+          return { position: 'sticky', top: '44px' } as CSSStyleDeclaration
+        }
+        if (el === scrollContainer) {
+          return { paddingTop: '0px', rowGap: '16px' } as CSSStyleDeclaration
+        }
+        return origGetComputedStyle(el, pseudoElt)
+      })
+
+    try {
+      // Threshold on general (with banner): 162 + 16 - 44 = 134
+      // 1. Not stuck (scrollTop = 0): switching sub-tab keeps scrollTop unchanged
+      scrollContainer.scrollTop = 0
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+      expect(scrollContainer.scrollTop).toBe(0)
+
+      // 2. Clicking already-active sub-tab while scrolled does not change scrollTop
+      scrollContainer.scrollTop = 260
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+      expect(scrollContainer.scrollTop).toBe(260)
+
+      // 3. Stuck on extensions (threshold 134) -> switch to maintenance (no banner, hero=100 => threshold 100+16-44 = 72)
+      scrollContainer.scrollTop = 260
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.maintenance'))
+      await nextTick()
+      expect(scrollContainer.scrollTop).toBe(72)
+
+      // 4. Stuck on maintenance (threshold 72) -> switch back to general (banner returns => threshold 134)
+      scrollContainer.scrollTop = 180
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.general'))
+      await nextTick()
+      expect(scrollContainer.scrollTop).toBe(134)
+
+      wrapper.unmount()
+    } finally {
+      computedStyleSpy.mockRestore()
+    }
+  })
 })

@@ -91,8 +91,44 @@ const subTabOptions = computed<
     dot: updateSubTabDot.value,
   },
 ])
+const scrollContainerRef = ref<HTMLElement | null>(null)
+const heroUnitRef = ref<HTMLElement | null>(null)
+const subTabStickyRef = ref<HTMLElement | null>(null)
+
+function getSubTabStickyThreshold(): number | null {
+  const container = scrollContainerRef.value
+  const hero = heroUnitRef.value
+  const stickyWrapper = subTabStickyRef.value
+  if (!container || !hero || !stickyWrapper) return null
+  const stickyStyle = getComputedStyle(stickyWrapper)
+  if (stickyStyle.position !== 'sticky') return null
+  const stickyTop = Number.parseFloat(stickyStyle.top)
+  if (!Number.isFinite(stickyTop)) return null
+  const containerStyle = getComputedStyle(container)
+  const rowGap = Number.parseFloat(containerStyle.rowGap)
+  const safeRowGap = Number.isFinite(rowGap) ? rowGap : 0
+  return Math.max(0, hero.offsetHeight + safeRowGap - stickyTop)
+}
+
 function onSelectSubTab(next: SettingsSubTab): void {
+  if (next === activeSubTab.value) return
+  const container = scrollContainerRef.value
+  const prevThreshold = getSubTabStickyThreshold()
+  const wasStuck =
+    container !== null &&
+    prevThreshold !== null &&
+    prevThreshold > 0 &&
+    container.scrollTop >= prevThreshold - 1
   activeSubTab.value = next
+  if (wasStuck && container) {
+    void nextTick().then(() => {
+      if (activeSubTab.value !== next) return
+      const nextThreshold = getSubTabStickyThreshold()
+      if (nextThreshold !== null) {
+        container.scrollTop = Math.round(nextThreshold)
+      }
+    })
+  }
 }
 
 const subTabNavRef = ref<HTMLElement | null>(null)
@@ -345,9 +381,12 @@ watch(
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12px]">
-    <!-- Upper header unit: Brand Hero + conditional update notice + section tabs -->
-    <div class="flex flex-col gap-4 shrink-0">
+  <div
+    ref="scrollContainerRef"
+    class="panel-scroll panel-scroll-with-subtabs h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12px]"
+  >
+    <!-- Upper header unit: Brand Hero + conditional update notice -->
+    <div ref="heroUnitRef" class="flex flex-col gap-4 pt-[52px] shrink-0">
       <!-- Brand Hero (always visible on first screen) -->
       <div class="flex items-center gap-3 pt-0.5">
         <BrandLogo
@@ -376,12 +415,18 @@ watch(
       </div>
 
       <HeroUpdateBanner v-if="activeSubTab !== 'maintenance'" />
+    </div>
 
-      <!-- Settings Section Tab Bar (matches workspace top nav-glass bar) -->
+    <!-- Settings Section Tab Bar (sticks below floating top nav-glass bar once scrolled) -->
+    <div
+      ref="subTabStickyRef"
+      data-testid="settings-subtabs-sticky"
+      class="panel-sticky-subtabs z-20 shrink-0 pointer-events-none"
+    >
       <nav
         ref="subTabNavRef"
         data-testid="settings-subtabs"
-        class="nav-glass nav-specular shrink-0 w-fit max-w-full rounded-full p-0.5 flex items-center gap-0.5 overflow-hidden cursor-default select-none"
+        class="nav-glass nav-specular pointer-events-auto shrink-0 w-fit max-w-full rounded-full p-0.5 flex items-center gap-0.5 overflow-hidden cursor-default select-none"
         @pointermove="onSubTabNavPointerMove"
         @pointerleave="onSubTabNavPointerLeave"
       >
