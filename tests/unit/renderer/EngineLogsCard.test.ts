@@ -95,4 +95,23 @@ describe('EngineLogsCard.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('keeps card non-shrinking inside vertical scroll panels and renders log box without double padding', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(EngineLogsCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const card = wrapper.find('section')
+    expect(card.classes()).toContain('shrink-0')
+    expect(card.classes()).not.toContain('flex-1')
+
+    const scrollBox = wrapper.get('[data-testid="logs-scroll-container"]')
+    expect(scrollBox.classes()).toContain('soft-tile')
+    expect(scrollBox.classes()).toContain('overflow-y-auto')
+    expect(scrollBox.element.parentElement).toBe(card.element)
+
+    wrapper.unmount()
+  })
 })

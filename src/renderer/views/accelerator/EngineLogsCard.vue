@@ -7,7 +7,6 @@ import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
-import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 
 type LogLevelFilter = 'all' | 'warn' | 'error'
 
@@ -101,7 +100,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UiCard class="min-h-[180px] flex-1">
+  <UiCard class="shrink-0">
     <UiCardHeader :title="t('accelerator.logsTitle')">
       <template #icon><Terminal class="w-4 h-4 text-label-secondary" /></template>
       <template #badge>
@@ -109,7 +108,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             data-testid="logs-autoscroll-toggle"
-            class="w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+            class="w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
             :class="
               autoScroll
                 ? 'bg-sys-blueBg text-sys-blue'
@@ -155,7 +154,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         data-testid="logs-filter-all"
-        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer"
+        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
         :class="
           logFilter === 'all'
             ? 'bg-sys-blueBg text-sys-blue'
@@ -169,7 +168,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         data-testid="logs-filter-warn"
-        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
+        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/45"
         :class="
           logFilter === 'warn'
             ? 'bg-sys-amberBg text-sys-amber'
@@ -189,7 +188,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         data-testid="logs-filter-error"
-        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer inline-flex items-center gap-1"
+        class="px-2 py-0.5 rounded-full font-medium transition-colors cursor-pointer inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/45"
         :class="
           logFilter === 'error'
             ? 'bg-sys-redBg text-sys-red'
@@ -208,58 +207,56 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <UiInsetPanel borderless class="flex-1 min-h-[116px] p-0 overflow-hidden flex flex-col">
+    <div
+      ref="logContainerRef"
+      data-testid="logs-scroll-container"
+      class="soft-tile rounded-xl min-h-[132px] max-h-[240px] overflow-y-auto font-mono text-[11px] leading-relaxed space-y-1.5 px-3 py-2.5"
+      @scroll="onLogScroll"
+    >
       <div
-        ref="logContainerRef"
-        data-testid="logs-scroll-container"
-        class="flex-1 min-h-[116px] max-h-[260px] overflow-y-auto font-mono text-[11px] leading-relaxed space-y-1.5 px-3 py-2.5"
-        @scroll="onLogScroll"
+        v-if="store.logs.length === 0"
+        class="text-label-tertiary py-3 text-center text-[12px] font-sans"
       >
-        <div
-          v-if="store.logs.length === 0"
-          class="text-label-tertiary py-3 text-center text-[12px] font-sans"
-        >
-          {{ t('accelerator.noLogs') }}
-        </div>
-        <div
-          v-else-if="visibleLogs.length === 0"
-          class="text-label-tertiary py-3 text-center text-[12px] font-sans"
-        >
-          {{ t('accelerator.logsNoFilteredLogs') }}
-        </div>
-        <div
-          v-for="(item, idx) in visibleLogs"
-          :key="item._seq ?? idx"
-          data-testid="engine-log-row"
-          class="break-all flex items-start gap-2"
-        >
-          <span v-if="item.time" class="text-label-tertiary tnum shrink-0">[{{ item.time }}]</span>
-          <span
-            v-if="item.level"
-            class="px-1.5 py-0.5 rounded text-[10px] leading-none font-semibold shrink-0 mt-0.5"
-            :class="
-              item.level === 'ERROR'
-                ? 'bg-sys-redBg text-sys-red'
-                : item.level === 'WARN'
-                  ? 'bg-sys-amberBg text-sys-amber'
-                  : 'bg-sys-blueBg text-sys-blue'
-            "
-          >
-            {{ item.level }}
-          </span>
-          <span
-            :class="
-              item.level === 'ERROR'
-                ? 'text-sys-red'
-                : item.level === 'WARN'
-                  ? 'text-sys-amber'
-                  : 'text-label-secondary'
-            "
-          >
-            {{ item.msg || item.message || item.raw || JSON.stringify(item) }}
-          </span>
-        </div>
+        {{ t('accelerator.noLogs') }}
       </div>
-    </UiInsetPanel>
+      <div
+        v-else-if="visibleLogs.length === 0"
+        class="text-label-tertiary py-3 text-center text-[12px] font-sans"
+      >
+        {{ t('accelerator.logsNoFilteredLogs') }}
+      </div>
+      <div
+        v-for="(item, idx) in visibleLogs"
+        :key="item._seq ?? idx"
+        data-testid="engine-log-row"
+        class="break-all flex items-start gap-2"
+      >
+        <span v-if="item.time" class="text-label-tertiary tnum shrink-0">[{{ item.time }}]</span>
+        <span
+          v-if="item.level"
+          class="px-1.5 py-0.5 rounded text-[10px] leading-none font-semibold shrink-0 mt-0.5"
+          :class="
+            item.level === 'ERROR'
+              ? 'bg-sys-redBg text-sys-red'
+              : item.level === 'WARN'
+                ? 'bg-sys-amberBg text-sys-amber'
+                : 'bg-sys-blueBg text-sys-blue'
+          "
+        >
+          {{ item.level }}
+        </span>
+        <span
+          :class="
+            item.level === 'ERROR'
+              ? 'text-sys-red'
+              : item.level === 'WARN'
+                ? 'text-sys-amber'
+                : 'text-label-secondary'
+          "
+        >
+          {{ item.msg || item.message || item.raw || JSON.stringify(item) }}
+        </span>
+      </div>
+    </div>
   </UiCard>
 </template>
