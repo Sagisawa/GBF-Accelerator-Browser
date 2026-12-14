@@ -431,7 +431,7 @@ describe('resolveExtensionAssetFilePath containment', () => {
     const { ext } = makeDirs()
     const icon = path.join(ext, 'icons', 'badge.png')
     fs.writeFileSync(icon, 'png')
-    expect(resolveExtensionAssetFilePath(ext, './icons/badge.png')).toBe(icon)
+    expect(resolveExtensionAssetFilePath(ext, './icons/badge.png')).toBe(fs.realpathSync(icon))
   })
 
   it('rejects traversal and symlinks that escape the extension directory', () => {

@@ -473,8 +473,12 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
       'utf8',
     )
 
-    expect(resolveExtensionIconFromDir(extA)).toBe(path.join(extA, 'images', 'logo-128.png'))
-    expect(resolveExtensionIconFromDir(extB)).toBe(path.join(extB, 'icons', 'action.png'))
+    expect(resolveExtensionIconFromDir(extA)).toBe(
+      fs.realpathSync(path.join(extA, 'images', 'logo-128.png')),
+    )
+    expect(resolveExtensionIconFromDir(extB)).toBe(
+      fs.realpathSync(path.join(extB, 'icons', 'action.png')),
+    )
 
     const fakeSession = {
       extensions: {
@@ -501,7 +505,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
         session: fakeSession,
         fallbackExtensionDir: extA,
       }),
-    ).toBe(path.join(extB, 'icons', 'action.png'))
+    ).toBe(fs.realpathSync(path.join(extB, 'icons', 'action.png')))
 
     expect(
       resolveExtensionWindowIconPath({
@@ -601,7 +605,7 @@ describe('ExtensionHostBridge hardening & per-WebContents CDP tracking', () => {
 
     bridge.openExtensionPopup('src/views/popup/main.html?WindowPanel1')
     expect(capturedOptions).toBeDefined()
-    expect(capturedOptions?.icon).toBe(customIconPath)
+    expect(capturedOptions?.icon).toBe(fs.realpathSync(customIconPath))
     expect(capturedOptions?.title).toBe('Generic Helper')
   })
 
