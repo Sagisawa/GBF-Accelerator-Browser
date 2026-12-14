@@ -982,12 +982,19 @@ export class WindowDockManager {
     return true
   }
 
+  private isWindowFocusedOrUnknown(win: BaseWindow | null): boolean {
+    if (!win || win.isDestroyed()) return false
+    if (typeof win.isFocused !== 'function') return true
+    return win.isFocused()
+  }
+
   private attachEntryChildWindow(entry: ManagedDockWindow, anchorBounds: WindowBounds): void {
     if (!this.supportsNativeChildDock) return
     if (
       entry.dockSide === 'none' ||
       entry.suppressNativeAttach ||
       !this.isWindowAttachEligible(this.anchorWindow) ||
+      !this.isWindowFocusedOrUnknown(this.anchorWindow) ||
       !this.isWindowAttachEligible(entry.win) ||
       !this.isAlwaysOnTopMatched(this.anchorWindow, entry.win)
     ) {
@@ -1049,6 +1056,10 @@ export class WindowDockManager {
     const onAnchorFocus = (): void => {
       if (!this.supportsNativeChildDock) return
       syncFromAnchorActivity()
+    }
+    const onAnchorBlur = (): void => {
+      if (!this.supportsNativeChildDock) return
+      this.detachAllChildWindows()
     }
     const onMinimize = (): void => {
       this.detachAllChildWindows()
@@ -1133,6 +1144,7 @@ export class WindowDockManager {
     }
     win.on('resize', onAnchorResize)
     win.on('focus', onAnchorFocus)
+    win.on('blur', onAnchorBlur)
     win.on('minimize', onMinimize)
     win.on('restore', onRestore)
     win.on('show', onShow)
@@ -1151,6 +1163,7 @@ export class WindowDockManager {
         }
         win.removeListener('resize', onAnchorResize)
         win.removeListener('focus', onAnchorFocus)
+        win.removeListener('blur', onAnchorBlur)
         win.removeListener('minimize', onMinimize)
         win.removeListener('restore', onRestore)
         win.removeListener('show', onShow)
@@ -2038,6 +2051,7 @@ export class WindowDockManager {
         const shouldAttachChild =
           this.supportsNativeChildDock &&
           anchorAttachEligible &&
+          this.isWindowFocusedOrUnknown(this.anchorWindow) &&
           !entry.suppressNativeAttach &&
           !sideClamped[side] &&
           this.isWindowAttachEligible(entry.win) &&

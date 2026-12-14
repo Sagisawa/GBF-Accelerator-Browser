@@ -1853,4 +1853,72 @@ describe('WindowDockManager anchor sync and persistence', () => {
     vi.useRealTimers()
     mgr.dispose()
   })
+
+  it('detaches macOS native child windows on anchor blur, keeps them detached while unfocused, and re-attaches on focus', () => {
+    const dir = makeTempDir()
+    const attachedChildren = new Set<Electron.BaseWindow>()
+
+    const nativeAttachChildWindow = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) => {
+      attachedChildren.add(child)
+      return true
+    })
+    const nativeDetachChildWindow = vi.fn((_parent: Electron.BaseWindow | null, child: Electron.BaseWindow) => {
+      attachedChildren.delete(child)
+      return true
+    })
+    const nativeIsChildWindowAttached = vi.fn((_parent: Electron.BaseWindow, child: Electron.BaseWindow) =>
+      attachedChildren.has(child),
+    )
+
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'darwin',
+      nativeAttachChildWindow,
+      nativeDetachChildWindow,
+      nativeIsChildWindowAttached,
+    })
+
+    let anchorFocused = true
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 600, height: 700 }) as MockBrowserWindow & {
+      isFocused: () => boolean
+    }
+    anchorWin.isFocused = () => anchorFocused
+
+    const toolPanelWin = new MockBrowserWindow({ x: 0, y: 0, width: 400, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: toolPanelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    expect(attachedChildren.has(toolPanelWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Losing anchor focus detaches the native child window immediately.
+    anchorFocused = false
+    anchorWin.emit('blur')
+    expect(attachedChildren.has(toolPanelWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Syncing while anchor is unfocused still aligns bounds if anchor moved, but stays detached natively.
+    anchorWin.setBounds({ x: 360, y: 100, width: 600, height: 700 })
+    mgr.syncAllDockedWindows()
+    expect(toolPanelWin.getBounds()).toEqual({ x: 960, y: 100, width: 400, height: 700 })
+    expect(attachedChildren.has(toolPanelWin as unknown as Electron.BaseWindow)).toBe(false)
+
+    // Regaining anchor focus re-attaches cleanly.
+    anchorFocused = true
+    anchorWin.emit('focus')
+    expect(attachedChildren.has(toolPanelWin as unknown as Electron.BaseWindow)).toBe(true)
+
+    // Disposing unregisters the blur listener so subsequent blur events do not call nativeDetachChildWindow.
+    nativeDetachChildWindow.mockClear()
+    mgr.dispose()
+    expect(nativeDetachChildWindow).toHaveBeenCalledTimes(1)
+    nativeDetachChildWindow.mockClear()
+    anchorFocused = false
+    anchorWin.emit('blur')
+    expect(nativeDetachChildWindow).not.toHaveBeenCalled()
+  })
 })

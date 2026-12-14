@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <atomic>
 #include <cmath>
+#include <dispatch/dispatch.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1872,7 +1873,10 @@ static napi_value MoveWindowByDelta(napi_env env, napi_callback_info info) {
 
 static NSMapTable<NSWindow*, NSWindow*>* gAttachedDockChildToParent = nil;
 static NSMapTable<NSWindow*, NSWindow*>* gPreDetachedDockChildToParent = nil;
+static NSMapTable<NSWindow*, NSWindow*>* gPendingDockChildToParent = nil;
 static id gDockChildPreDetachMonitor = nil;
+static id gDockAppActiveObserver = nil;
+static bool gPendingDockFlushScheduled = false;
 
 static bool isWindowDockAttachEligible(NSWindow* win) {
   return win && [win isVisible] && ![win isMiniaturized] &&
@@ -1886,6 +1890,17 @@ static void ensureDockTables() {
   if (!gPreDetachedDockChildToParent) {
     gPreDetachedDockChildToParent = [NSMapTable weakToWeakObjectsMapTable];
   }
+  if (!gPendingDockChildToParent) {
+    gPendingDockChildToParent = [NSMapTable weakToWeakObjectsMapTable];
+  }
+}
+
+static bool hasPendingDockChildren() {
+  if (!gPendingDockChildToParent) return false;
+  for (NSWindow* w in gPendingDockChildToParent) {
+    if (w) return true;
+  }
+  return false;
 }
 
 static bool hasAnyDockTrackedChild() {
@@ -1899,19 +1914,114 @@ static bool hasAnyDockTrackedChild() {
       if (w) return true;
     }
   }
+  if (hasPendingDockChildren()) {
+    return true;
+  }
   return false;
+}
+
+static void cleanupDockMonitorsIfIdle() {
+  if (hasAnyDockTrackedChild()) return;
+  if (gDockChildPreDetachMonitor) {
+    [NSEvent removeMonitor:gDockChildPreDetachMonitor];
+    gDockChildPreDetachMonitor = nil;
+  }
+  if (gDockAppActiveObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:gDockAppActiveObserver];
+    gDockAppActiveObserver = nil;
+  }
+}
+
+static bool applyNativeChildAttachNow(NSWindow* parentWin, NSWindow* childWin) {
+  if (!isWindowDockAttachEligible(parentWin) || !isWindowDockAttachEligible(childWin)) {
+    return false;
+  }
+  if (![NSApp isActive] || ![parentWin isKeyWindow]) {
+    return false;
+  }
+  if ([childWin level] != [parentWin level]) {
+    return false;
+  }
+  NSWindow* currentParent = [childWin parentWindow];
+  if (currentParent && currentParent != parentWin) {
+    [currentParent removeChildWindow:childWin];
+  }
+  if ([childWin parentWindow] != parentWin) {
+    // Raise the child to the anchor's z-slot right before binding so WindowServer does not
+    // pull the anchor down toward a stale background child window.
+    [childWin orderWindow:NSWindowAbove relativeTo:[parentWin windowNumber]];
+    [parentWin addChildWindow:childWin ordered:NSWindowAbove];
+  }
+  [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
+  return true;
+}
+
+static void flushPendingDockChildren() {
+  gPendingDockFlushScheduled = false;
+  if (!gPendingDockChildToParent) {
+    cleanupDockMonitorsIfIdle();
+    return;
+  }
+  NSMutableArray<NSWindow*>* pendingChildren = nil;
+  for (NSWindow* childWin in gPendingDockChildToParent) {
+    if (childWin) {
+      if (!pendingChildren) pendingChildren = [NSMutableArray array];
+      [pendingChildren addObject:childWin];
+    }
+  }
+  if (!pendingChildren) {
+    cleanupDockMonitorsIfIdle();
+    return;
+  }
+  const bool mouseDown = ([NSEvent pressedMouseButtons] & 1) != 0;
+  const bool appActive = [NSApp isActive];
+  for (NSWindow* childWin in pendingChildren) {
+    NSWindow* parentWin = [gPendingDockChildToParent objectForKey:childWin];
+    if (!parentWin || !isWindowDockAttachEligible(parentWin) || !isWindowDockAttachEligible(childWin)) {
+      [gPendingDockChildToParent removeObjectForKey:childWin];
+      continue;
+    }
+    if (!appActive || ![parentWin isKeyWindow] || mouseDown) {
+      continue;
+    }
+    [gPendingDockChildToParent removeObjectForKey:childWin];
+    applyNativeChildAttachNow(parentWin, childWin);
+  }
+  cleanupDockMonitorsIfIdle();
+}
+
+static void schedulePendingDockAttachFlush() {
+  if (gPendingDockFlushScheduled || !hasPendingDockChildren()) return;
+  gPendingDockFlushScheduled = true;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    flushPendingDockChildren();
+  });
+}
+
+static void ensureDockAppActiveObserver() {
+  if (gDockAppActiveObserver) return;
+  gDockAppActiveObserver = [[NSNotificationCenter defaultCenter]
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:NSApp
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(__unused NSNotification* note) {
+                if (hasPendingDockChildren()) {
+                  schedulePendingDockAttachFlush();
+                }
+              }];
 }
 
 static void preDetachTrackedDockChild(NSWindow* childWin, NSWindow* parentWin) {
   if (!childWin || !parentWin) return;
   [gAttachedDockChildToParent removeObjectForKey:childWin];
+  [gPendingDockChildToParent removeObjectForKey:childWin];
   if ([childWin parentWindow] == parentWin) {
     [parentWin removeChildWindow:childWin];
   }
   [gPreDetachedDockChildToParent setObject:parentWin forKey:childWin];
 }
 
-static void reattachPreDetachedChildrenForParent(NSWindow* parentWin) {
+static void reattachPreDetachedChildrenForParent(NSWindow* parentWin, bool allowImmediate) {
   if (!parentWin || !gPreDetachedDockChildToParent || !isWindowDockAttachEligible(parentWin)) return;
   NSMutableArray<NSWindow*>* toReattach = nil;
   for (NSWindow* childWin in gPreDetachedDockChildToParent) {
@@ -1923,17 +2033,20 @@ static void reattachPreDetachedChildrenForParent(NSWindow* parentWin) {
     }
   }
   if (!toReattach) return;
+  const bool canAttachNow =
+      allowImmediate && [NSApp isActive] && [parentWin isKeyWindow] && ([NSEvent pressedMouseButtons] & 1) == 0;
   for (NSWindow* childWin in toReattach) {
     [gPreDetachedDockChildToParent removeObjectForKey:childWin];
     if (!isWindowDockAttachEligible(childWin)) continue;
-    NSWindow* currentParent = [childWin parentWindow];
-    if (currentParent && currentParent != parentWin) {
-      [currentParent removeChildWindow:childWin];
+    if (canAttachNow) {
+      applyNativeChildAttachNow(parentWin, childWin);
+    } else {
+      [gPendingDockChildToParent setObject:parentWin forKey:childWin];
     }
-    if ([childWin parentWindow] != parentWin) {
-      [parentWin addChildWindow:childWin ordered:NSWindowAbove];
-    }
-    [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
+  }
+  if (!canAttachNow && hasPendingDockChildren()) {
+    ensureDockAppActiveObserver();
+    schedulePendingDockAttachFlush();
   }
 }
 
@@ -1942,31 +2055,46 @@ static void stopDockChildPreDetachMonitorInternal() {
     [NSEvent removeMonitor:gDockChildPreDetachMonitor];
     gDockChildPreDetachMonitor = nil;
   }
+  if (gDockAppActiveObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:gDockAppActiveObserver];
+    gDockAppActiveObserver = nil;
+  }
+  gPendingDockFlushScheduled = false;
   [gAttachedDockChildToParent removeAllObjects];
   [gPreDetachedDockChildToParent removeAllObjects];
-}
-
-static void syncDockPreDetachStateForEventWindow(NSWindow* evWin) {
-  if (!evWin) return;
-  NSWindow* attachedParent =
-      gAttachedDockChildToParent ? [gAttachedDockChildToParent objectForKey:evWin] : nil;
-  if (attachedParent) {
-    preDetachTrackedDockChild(evWin, attachedParent);
-    return;
-  }
-  reattachPreDetachedChildrenForParent(evWin);
+  [gPendingDockChildToParent removeAllObjects];
 }
 
 static void ensureDockChildPreDetachMonitor() {
   if (gDockChildPreDetachMonitor) return;
-  NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskMouseMoved;
+  NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskMouseMoved;
   gDockChildPreDetachMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
                                                                       handler:^NSEvent*(NSEvent* event) {
+    NSEventType type = [event type];
+    if (type == NSEventTypeLeftMouseUp) {
+      if (hasPendingDockChildren()) {
+        schedulePendingDockAttachFlush();
+      }
+      return event;
+    }
     NSWindow* evWin = [event window];
     if (!evWin) return event;
-    NSEventType type = [event type];
     if (type == NSEventTypeLeftMouseDown) {
-      syncDockPreDetachStateForEventWindow(evWin);
+      NSWindow* attachedParent =
+          gAttachedDockChildToParent ? [gAttachedDockChildToParent objectForKey:evWin] : nil;
+      if (attachedParent) {
+        preDetachTrackedDockChild(evWin, attachedParent);
+        return event;
+      }
+      NSWindow* pendingParent =
+          gPendingDockChildToParent ? [gPendingDockChildToParent objectForKey:evWin] : nil;
+      if (pendingParent) {
+        [gPendingDockChildToParent removeObjectForKey:evWin];
+        [gPreDetachedDockChildToParent setObject:pendingParent forKey:evWin];
+        return event;
+      }
+      // LeftMouseDown always defers addChildWindow until AppKit finishes ordering and mouse-up.
+      reattachPreDetachedChildrenForParent(evWin, false);
       return event;
     }
     // Chromium `-webkit-app-region: drag` / WindowServer drag regions can start moving a window
@@ -1977,7 +2105,28 @@ static void ensureDockChildPreDetachMonitor() {
       NSPoint loc = [event locationInWindow];
       if (loc.x >= 0.0 && loc.x <= frame.size.width && loc.y >= frame.size.height - 48.0 &&
           loc.y <= frame.size.height) {
-        syncDockPreDetachStateForEventWindow(evWin);
+        NSWindow* attachedParent =
+            gAttachedDockChildToParent ? [gAttachedDockChildToParent objectForKey:evWin] : nil;
+        if (attachedParent) {
+          preDetachTrackedDockChild(evWin, attachedParent);
+          return event;
+        }
+        NSWindow* pendingParent =
+            gPendingDockChildToParent ? [gPendingDockChildToParent objectForKey:evWin] : nil;
+        if (pendingParent) {
+          [gPendingDockChildToParent removeObjectForKey:evWin];
+          [gPreDetachedDockChildToParent setObject:pendingParent forKey:evWin];
+          return event;
+        }
+        if ([NSApp isActive] && [evWin isKeyWindow]) {
+          reattachPreDetachedChildrenForParent(evWin, true);
+          if (hasPendingDockChildren()) {
+            flushPendingDockChildren();
+          }
+        }
+      } else if ([NSApp isActive] && [evWin isKeyWindow] && hasPendingDockChildren()) {
+        // Fallback if WindowServer swallowed LeftMouseUp during a native titlebar drag.
+        schedulePendingDockAttachFlush();
       }
     }
     return event;
@@ -2001,18 +2150,21 @@ static napi_value AttachChildWindow(napi_env env, napi_callback_info info) {
   }
 
   ensureDockTables();
-  [gPreDetachedDockChildToParent removeObjectForKey:childWin];
-  [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
   ensureDockChildPreDetachMonitor();
+  ensureDockAppActiveObserver();
 
   NSWindow* currentParent = [childWin parentWindow];
   if (currentParent == parentWin) {
+    [gPreDetachedDockChildToParent removeObjectForKey:childWin];
+    [gPendingDockChildToParent removeObjectForKey:childWin];
+    [gAttachedDockChildToParent setObject:parentWin forKey:childWin];
     return makeBool(env, true);
   }
-  if (currentParent) {
-    [currentParent removeChildWindow:childWin];
-  }
-  [parentWin addChildWindow:childWin ordered:NSWindowAbove];
+
+  [gPreDetachedDockChildToParent removeObjectForKey:childWin];
+  [gAttachedDockChildToParent removeObjectForKey:childWin];
+  [gPendingDockChildToParent setObject:parentWin forKey:childWin];
+  schedulePendingDockAttachFlush();
   return makeBool(env, true);
 }
 
@@ -2033,10 +2185,10 @@ static napi_value DetachChildWindow(napi_env env, napi_callback_info info) {
   if (gPreDetachedDockChildToParent) {
     [gPreDetachedDockChildToParent removeObjectForKey:childWin];
   }
-  if (gDockChildPreDetachMonitor && !hasAnyDockTrackedChild()) {
-    [NSEvent removeMonitor:gDockChildPreDetachMonitor];
-    gDockChildPreDetachMonitor = nil;
+  if (gPendingDockChildToParent) {
+    [gPendingDockChildToParent removeObjectForKey:childWin];
   }
+  cleanupDockMonitorsIfIdle();
 
   NSWindow* currentParent = [childWin parentWindow];
   if (!currentParent) {
