@@ -78,6 +78,8 @@ export interface ToolPanelWindowOptions {
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onUserHidden: () => void
+  onShown?: () => void
+  onHidden?: (win: BrowserWindow) => void
   onPanelWidthCommitted: (width: number) => void
   onBeforeSidePanelExpand?: () => void
   onToggleImmersiveMode?: () => void
@@ -546,6 +548,9 @@ export class ToolPanelWindow {
     this.dockManager.syncAllDockedWindows()
     this.updateSidePanelBounds()
     this.ensureSidePanelMountedWhenVisible()
+    if (!isVisible) {
+      this.options.onShown?.()
+    }
   }
 
   hide(): void {
@@ -557,6 +562,7 @@ export class ToolPanelWindow {
       win.hide()
     }
     this.dockManager.syncAllDockedWindows()
+    this.options.onHidden?.(win)
   }
 
   hideForBossKey(): void {

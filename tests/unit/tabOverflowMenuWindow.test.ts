@@ -9,6 +9,7 @@ const { MockBrowserWindow } = vi.hoisted(() => {
     private destroyed = false
     loadURL = vi.fn(async () => {})
     loadFile = vi.fn(async () => {})
+    send = vi.fn()
     setWindowOpenHandler = vi.fn()
     isDestroyed = () => this.destroyed
     destroyMock(): void {
@@ -18,12 +19,15 @@ const { MockBrowserWindow } = vi.hoisted(() => {
 
   class MockBrowserWindow extends EE {
     readonly webContents = new MockWC()
-    visible = true
+    visible = false
     minimized = false
     destroyed = false
     bounds = { x: 100, y: 100, width: 520, height: 760 }
     show = vi.fn(() => {
       this.visible = true
+    })
+    hide = vi.fn(() => {
+      this.visible = false
     })
     focus = vi.fn()
     loadURL = vi.fn(async () => {})
@@ -65,16 +69,19 @@ vi.mock('../../src/main/macClipHelper', () => ({
   setMacWindowExcludedFromWindowsMenu: vi.fn(),
 }))
 
+import { IPC_CHANNELS } from '../../src/shared/ipcChannels'
 import { TabOverflowMenuWindow } from '../../src/main/tabOverflowMenuWindow'
 
 afterEach(() => {
+  vi.useRealTimers()
   createdWindows.length = 0
   vi.clearAllMocks()
 })
 
 describe('TabOverflowMenuWindow', () => {
-  it('closes instead of stealing focus if parent hides or minimizes before did-finish-load', () => {
+  it('closes instead of stealing focus if parent hides before did-finish-load, then reuses window immediately on reopen', () => {
     const parent = new MockBrowserWindow()
+    parent.visible = true
     createdWindows.length = 0
     const menu = new TabOverflowMenuWindow({
       preloadDir: 'C:/preload',
@@ -90,14 +97,16 @@ describe('TabOverflowMenuWindow', () => {
       onSelect,
     })
     const menuWin = createdWindows[0]
+    expect(menuWin.loadFile).toHaveBeenCalledTimes(1)
+
     parent.visible = false
     menuWin.webContents.emit('did-finish-load')
 
     expect(menuWin.show).not.toHaveBeenCalled()
-    expect(menuWin.destroy).toHaveBeenCalledTimes(1)
+    expect(menuWin.destroy).not.toHaveBeenCalled()
     expect(parent.focus).not.toHaveBeenCalled()
 
-    // Reopen when visible, then test handleSelect invokes callback and skips focusing minimized parent
+    // Reopen when visible: reuses the loaded BrowserWindow via IPC without creating a second window or reloading
     parent.visible = true
     menu.open({
       parent: parent as unknown as Electron.BaseWindow,
@@ -106,13 +115,191 @@ describe('TabOverflowMenuWindow', () => {
       theme: 'light',
       onSelect,
     })
+    expect(createdWindows).toHaveLength(1)
+    expect(menuWin.loadFile).toHaveBeenCalledTimes(1)
+    expect(menuWin.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.TAB_OVERFLOW_RENDER, {
+      items: [{ id: 'tarou', label: 'Tarou' }],
+      theme: 'light',
+      visible: true,
+    })
+    expect(menuWin.show).toHaveBeenCalledTimes(1)
+
+    parent.minimized = true
+    menu.handleSelect(menuWin.webContents as unknown as Electron.WebContents, 'tarou')
+    expect(onSelect).toHaveBeenCalledWith('tarou')
+    expect(menuWin.hide).toHaveBeenCalledTimes(1)
+    expect(menuWin.destroy).not.toHaveBeenCalled()
+    expect(parent.focus).not.toHaveBeenCalled()
+    menu.dispose()
+  })
+
+  it('prewarms silently and opens immediately via IPC once loaded', () => {
+    const parent = new MockBrowserWindow()
+    parent.visible = true
+    createdWindows.length = 0
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+
+    menu.prewarm()
+    expect(createdWindows).toHaveLength(1)
+    const win = createdWindows[0]
+    expect(win.loadFile).toHaveBeenCalledTimes(1)
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+
+    win.webContents.emit('did-finish-load')
+    expect(win.show).not.toHaveBeenCalled()
+
+    const onSelect = vi.fn()
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      items: [{ id: 'settings', label: 'Gestures' }],
+      anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+      theme: 'dark',
+      onSelect,
+    })
+
+    expect(createdWindows).toHaveLength(1)
+    expect(win.loadFile).toHaveBeenCalledTimes(1)
+    expect(win.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.TAB_OVERFLOW_RENDER, {
+      items: [{ id: 'settings', label: 'Gestures' }],
+      theme: 'dark',
+      visible: true,
+    })
+    expect(win.show).toHaveBeenCalledTimes(1)
+    expect(win.focus).toHaveBeenCalledTimes(1)
+    menu.dispose()
+  })
+
+  it('does not restart an in-flight prewarm load when open is called before did-finish-load', () => {
+    const parent = new MockBrowserWindow()
+    parent.visible = true
+    createdWindows.length = 0
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+
+    menu.prewarm()
+    const win = createdWindows[0]
+    expect(win.loadFile).toHaveBeenCalledTimes(1)
+
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      items: [{ id: 'accounts', label: 'Accounts' }],
+      anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+      theme: 'light',
+      onSelect: vi.fn(),
+    })
+
+    expect(createdWindows).toHaveLength(1)
+    expect(win.loadFile).toHaveBeenCalledTimes(1)
+    expect(win.show).not.toHaveBeenCalled()
+
+    win.webContents.emit('did-finish-load')
+    expect(win.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.TAB_OVERFLOW_RENDER, {
+      items: [{ id: 'accounts', label: 'Accounts' }],
+      theme: 'light',
+      visible: true,
+    })
+    expect(win.show).toHaveBeenCalledTimes(1)
+    menu.dispose()
+  })
+
+  it('destroys idle window after timeout, cancels idle timer on reopen, and recreates cleanly afterward', () => {
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow()
+    parent.visible = true
+    createdWindows.length = 0
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+      idleDestroyMs: 5000,
+    })
+
+    menu.prewarm()
+    const firstWin = createdWindows[0]
+    firstWin.webContents.emit('did-finish-load')
+
+    // Reopening before timeout cancels idle destruction
+    vi.advanceTimersByTime(4000)
+    expect(firstWin.destroy).not.toHaveBeenCalled()
+
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      items: [{ id: 'tarou', label: 'Tarou' }],
+      anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+      theme: 'light',
+      onSelect: vi.fn(),
+    })
+    vi.advanceTimersByTime(10_000)
+    expect(firstWin.destroy).not.toHaveBeenCalled()
+
+    menu.close({ focusParent: false })
+    expect(firstWin.hide).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(4999)
+    expect(firstWin.destroy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(firstWin.destroy).toHaveBeenCalledTimes(1)
+
+    // Subsequent open recreates a fresh window cleanly
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      items: [{ id: 'tarou', label: 'Tarou' }],
+      anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+      theme: 'dark',
+      onSelect: vi.fn(),
+    })
+    expect(createdWindows).toHaveLength(2)
     const secondWin = createdWindows[1]
     secondWin.webContents.emit('did-finish-load')
     expect(secondWin.show).toHaveBeenCalledTimes(1)
+    menu.dispose()
+  })
 
-    parent.minimized = true
-    menu.handleSelect(secondWin.webContents as unknown as Electron.WebContents, 'tarou')
-    expect(onSelect).toHaveBeenCalledWith('tarou')
-    expect(parent.focus).not.toHaveBeenCalled()
+  it('clears renderer on close, ignores blur when already closed, and scopes closeIfParent', () => {
+    const parentA = new MockBrowserWindow()
+    const parentB = new MockBrowserWindow()
+    parentA.visible = true
+    parentB.visible = true
+    createdWindows.length = 0
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+
+    menu.open({
+      parent: parentA as unknown as Electron.BaseWindow,
+      items: [{ id: 'tarou', label: 'Tarou' }],
+      anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+      theme: 'dark',
+      onSelect: vi.fn(),
+    })
+    const win = createdWindows[0]
+    win.webContents.emit('did-finish-load')
+    win.webContents.send.mockClear()
+
+    // Non-matching parent does not close
+    menu.closeIfParent(parentB as unknown as Electron.BaseWindow)
+    expect(win.hide).not.toHaveBeenCalled()
+
+    // Matching parent closes without stealing focus and clears renderer state
+    menu.closeIfParent(parentA as unknown as Electron.BaseWindow)
+    expect(win.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.TAB_OVERFLOW_RENDER, {
+      items: [],
+      theme: 'dark',
+      visible: false,
+    })
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(parentA.focus).not.toHaveBeenCalled()
+
+    // Blur while already closed is a no-op
+    win.webContents.send.mockClear()
+    win.emit('blur')
+    expect(win.webContents.send).not.toHaveBeenCalled()
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    menu.dispose()
   })
 })

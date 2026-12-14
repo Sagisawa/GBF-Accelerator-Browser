@@ -368,6 +368,12 @@ async function launchProfileRuntime(
     quickSiteFaviconService: quickSiteFaviconService ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
+    onToolPanelShown: () => {
+      ipcBridge?.prewarmTabOverflowMenu()
+    },
+    onToolPanelHidden: (win) => {
+      ipcBridge?.closeTabOverflowMenuForParent(win)
+    },
     onClosed: (closedId, closedByDispose) => {
       // Hibernate / account switch deletes the runtime from `runtimes` *before* awaiting
       // `dispose()`, so a re-launch for the same id can already own the slot when this stale

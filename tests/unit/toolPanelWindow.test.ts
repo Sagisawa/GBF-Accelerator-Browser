@@ -766,4 +766,52 @@ describe('ToolPanelWindow', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('invokes onShown when opening a hidden panel and onHidden when hiding it', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir, platform: 'darwin' })
+    const onShown = vi.fn()
+    const onHidden = vi.fn()
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: false,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onShown,
+      onHidden,
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    panel.show({ focus: false })
+    const win = panel.getWindow()
+    expect(win).not.toBeNull()
+    expect(onShown).toHaveBeenCalledTimes(1)
+
+    // Showing again while already visible should not re-trigger onShown
+    panel.show({ focus: true })
+    expect(onShown).toHaveBeenCalledTimes(1)
+
+    panel.hide()
+    expect(onHidden).toHaveBeenCalledTimes(1)
+    expect(onHidden).toHaveBeenCalledWith(win)
+
+    panel.show({ focus: true })
+    expect(onShown).toHaveBeenCalledTimes(2)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
 })

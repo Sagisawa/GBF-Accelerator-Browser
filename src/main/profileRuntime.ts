@@ -70,6 +70,8 @@ export interface ProfileRuntimeOptions {
    */
   quickSiteFaviconService?: QuickSiteFaviconService
   onClosed?: (profileId: string, closedByDispose: boolean) => void
+  onToolPanelShown?: () => void
+  onToolPanelHidden?: (win: BrowserWindow) => void
   diagnosticsSink?: DiagnosticsSink
   /**
    * Resolves once the engine is settled and startup proxies are applied.
@@ -249,6 +251,8 @@ export class ProfileRuntime {
       onUserHidden: () => {
         this.windowManager.markUserHiddenToolPanel()
       },
+      onShown: options.onToolPanelShown,
+      onHidden: options.onToolPanelHidden,
       onPanelWidthCommitted: (width) => {
         this.windowManager.setRightWidth(width, { fromPanelWindow: true })
       },

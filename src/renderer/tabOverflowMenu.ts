@@ -6,6 +6,13 @@ applyPlatformClass()
 declare global {
   interface Window {
     tabOverflowMenu?: {
+      onRender(
+        cb: (payload: {
+          items: Array<{ id: string; label: string }>
+          theme: 'light' | 'dark'
+          visible: boolean
+        }) => void,
+      ): () => void
       select(id: string): void
       close(): void
     }
@@ -143,31 +150,31 @@ function createMenuIcon(id: string): SVGSVGElement {
   return svg
 }
 
-const params = new URLSearchParams(window.location.search)
-const theme = params.get('theme')
-if (theme === 'dark') {
-  document.documentElement.classList.add('dark')
-}
-
-let items: TabOverflowItem[] = []
-try {
-  const parsed: unknown = JSON.parse(params.get('items') ?? '[]')
-  if (Array.isArray(parsed)) {
-    items = parsed.filter(
-      (item): item is TabOverflowItem =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as TabOverflowItem).id === 'string' &&
-        typeof (item as TabOverflowItem).label === 'string',
-    )
-  }
-} catch {
-  items = []
-}
-
 const root = document.getElementById('tab-overflow-menu')
 
-if (root) {
+function parseItems(raw: unknown): TabOverflowItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(
+    (item): item is TabOverflowItem =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as TabOverflowItem).id === 'string' &&
+      typeof (item as TabOverflowItem).label === 'string',
+  )
+}
+
+function renderMenu(payload: { items?: unknown; theme?: string; visible?: boolean }): void {
+  document.documentElement.classList.toggle('dark', payload.theme === 'dark')
+  if (!root) return
+
+  const items = parseItems(payload.items)
+  if (!payload.visible || items.length === 0) {
+    root.hidden = true
+    root.replaceChildren()
+    return
+  }
+
+  const buttons: HTMLButtonElement[] = []
   for (const item of items) {
     const button = document.createElement('button')
     button.type = 'button'
@@ -183,10 +190,19 @@ if (root) {
     button.addEventListener('click', () => {
       window.tabOverflowMenu?.select(item.id)
     })
-    root.appendChild(button)
+    buttons.push(button)
   }
 
+  root.replaceChildren(...buttons)
+  root.hidden = false
+  root.style.animation = 'none'
+  void root.offsetWidth
+  root.style.animation = ''
 }
+
+window.tabOverflowMenu?.onRender((payload) => {
+  renderMenu(payload)
+})
 
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {

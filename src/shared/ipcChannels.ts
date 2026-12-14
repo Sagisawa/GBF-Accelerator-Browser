@@ -29,6 +29,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_COMPANION_MENU: 'toolbar:popupCompanionMenu',
   TOOLBAR_POPUP_QUICK_SITES_MENU: 'toolbar:popupQuickSitesMenu',
   TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
+  TAB_OVERFLOW_RENDER: 'tabOverflow:render',
   TAB_OVERFLOW_SELECT: 'tabOverflow:select',
   TAB_OVERFLOW_CLOSE: 'tabOverflow:close',
   GAME_STATE_CHANGED: 'game:stateChanged',

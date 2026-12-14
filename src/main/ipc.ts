@@ -171,8 +171,16 @@ export class IpcBridge {
     return this.sseController.waitSseRetry(ms)
   }
 
+  prewarmTabOverflowMenu(): void {
+    this.tabOverflowMenu.prewarm()
+  }
+
   closeTabOverflowMenu(): void {
     this.tabOverflowMenu.close({ focusParent: false })
+  }
+
+  closeTabOverflowMenuForParent(parent: BaseWindow | null): void {
+    this.tabOverflowMenu.closeIfParent(parent)
   }
 
   dispose(): void {

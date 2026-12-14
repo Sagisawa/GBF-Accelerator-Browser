@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { BrowserWindow, screen, type BaseWindow, type WebContents } from 'electron'
+import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import { setMacWindowExcludedFromWindowsMenu } from './macClipHelper'
 
@@ -24,37 +25,80 @@ export interface TabOverflowMenuOpenOptions {
   onSelect: (id: string) => void
 }
 
+interface TabOverflowRenderPayload {
+  items: TabOverflowMenuItem[]
+  theme: 'light' | 'dark'
+  visible: boolean
+}
+
 const MENU_WIDTH = 176
 const ITEM_HEIGHT = 32
 const MENU_PADDING = 10
 const EDGE_MARGIN = 4
 // Transparent margin so the CSS drop shadow is not clipped by the window edge.
 const SHADOW_PAD = 10
+export const DEFAULT_IDLE_DESTROY_MS = 30_000
 
 /**
  * A tiny frameless window used as the tab overflow menu.
  *
- * A DOM popup cannot be used here: the Tarou side panel is a WebContentsView
+ * A DOM popup cannot be used here: the extension side panel is a WebContentsView
  * covering everything below the 44px header, and DOM layers are always painted
  * underneath native views. A separate window sits above them and can match the
  * app's visual language.
+ *
+ * To avoid cold-start lag on click without keeping a permanent resident process,
+ * the window can be prewarmed when the detached tool panel opens, hidden for
+ * instant reuse across clicks, and automatically destroyed after an idle timeout.
  */
 export class TabOverflowMenuWindow {
   private readonly preloadDir: string
   private readonly rendererDir: string
+  private readonly idleDestroyMs: number
   private win: BrowserWindow | null = null
   private parent: BaseWindow | null = null
   private onSelect: ((id: string) => void) | null = null
   private openSeq = 0
+  private isLoaded = false
+  private isLoading = false
+  private isOpen = false
+  private isDisposed = false
+  private lastTheme: 'light' | 'dark' = 'light'
+  private pendingRender: {
+    seq: number
+    items: TabOverflowMenuItem[]
+    theme: 'light' | 'dark'
+  } | null = null
+  private idleTimer: NodeJS.Timeout | null = null
 
-  constructor(options: { preloadDir: string; rendererDir: string }) {
+  constructor(options: { preloadDir: string; rendererDir: string; idleDestroyMs?: number }) {
     this.preloadDir = options.preloadDir
     this.rendererDir = options.rendererDir
+    this.idleDestroyMs =
+      typeof options.idleDestroyMs === 'number' &&
+      Number.isFinite(options.idleDestroyMs) &&
+      options.idleDestroyMs >= 0
+        ? options.idleDestroyMs
+        : DEFAULT_IDLE_DESTROY_MS
+  }
+
+  prewarm(): void {
+    if (this.isDisposed) return
+    if (this.win && !this.win.isDestroyed()) {
+      if (!this.isOpen && this.isLoaded) {
+        this.scheduleIdleDestroy()
+      }
+      return
+    }
+    const win = this.ensureWindow()
+    this.startInitialLoad(win)
   }
 
   open(options: TabOverflowMenuOpenOptions): void {
-    if (options.parent.isDestroyed()) return
+    if (this.isDisposed || options.parent.isDestroyed()) return
     const seq = ++this.openSeq
+    this.clearIdleTimer()
+
     const menuWidth =
       typeof options.width === 'number' && Number.isFinite(options.width)
         ? Math.max(MENU_WIDTH, Math.min(320, Math.round(options.width)))
@@ -79,57 +123,70 @@ export class TabOverflowMenuWindow {
 
     this.parent = options.parent
     this.onSelect = options.onSelect
+    this.isOpen = true
+    this.lastTheme = options.theme
 
     const win = this.ensureWindow()
     win.setBounds({ x, y, width, height })
 
-    const query = {
-      items: JSON.stringify(options.items),
-      theme: options.theme,
-    }
-    const baseUrl = process.env.ELECTRON_RENDERER_URL
-    win.webContents.removeAllListeners('did-finish-load')
-    win.webContents.once('did-finish-load', () => {
-      if (seq !== this.openSeq || this.win !== win || win.isDestroyed()) return
-      const parent = this.parent
-      if (
-        !parent ||
-        parent.isDestroyed() ||
-        (typeof parent.isVisible === 'function' && !parent.isVisible()) ||
-        (typeof parent.isMinimized === 'function' && parent.isMinimized())
-      ) {
+    if (this.isLoaded) {
+      this.pendingRender = null
+      if (!this.isParentPresentable(this.parent)) {
         this.close({ focusParent: false })
         return
       }
+      this.sendRenderPayload(win, {
+        items: options.items,
+        theme: options.theme,
+        visible: true,
+      })
       win.show()
       win.focus()
-    })
-    if (baseUrl) {
-      const url = new URL('tabOverflowMenu.html', baseUrl)
-      url.searchParams.set('items', query.items)
-      url.searchParams.set('theme', query.theme)
-      void win.loadURL(url.toString())
-    } else {
-      void win.loadFile(path.join(this.rendererDir, 'tabOverflowMenu.html'), { query })
+      return
+    }
+
+    this.pendingRender = {
+      seq,
+      items: options.items,
+      theme: options.theme,
+    }
+    if (!this.isLoading) {
+      this.startInitialLoad(win)
     }
   }
 
   close(options?: { focusParent?: boolean }): void {
     const win = this.win
     const parent = this.parent
+    const wasOpen = this.isOpen
+    this.openSeq += 1
+    this.pendingRender = null
     this.parent = null
     this.onSelect = null
-    if (!win || win.isDestroyed()) return
-    this.win = null
-    win.destroy()
-    if (
-      options?.focusParent !== false &&
-      parent &&
-      !parent.isDestroyed() &&
-      (typeof parent.isVisible !== 'function' || parent.isVisible()) &&
-      (typeof parent.isMinimized !== 'function' || !parent.isMinimized())
-    ) {
+    this.isOpen = false
+
+    if (win && !win.isDestroyed()) {
+      if (this.isLoaded) {
+        this.sendRenderPayload(win, {
+          items: [],
+          theme: this.lastTheme,
+          visible: false,
+        })
+      }
+      if (typeof win.hide === 'function' && (typeof win.isVisible !== 'function' || win.isVisible())) {
+        win.hide()
+      }
+      this.scheduleIdleDestroy()
+    }
+
+    if (wasOpen && options?.focusParent !== false && this.isParentPresentable(parent)) {
       parent.focus()
+    }
+  }
+
+  closeIfParent(parent: BaseWindow | null): void {
+    if (parent && this.isOpen && this.parent === parent) {
+      this.close({ focusParent: false })
     }
   }
 
@@ -145,19 +202,106 @@ export class TabOverflowMenuWindow {
   }
 
   dispose(): void {
-    this.onSelect = null
-    this.parent = null
-    if (this.win && !this.win.isDestroyed()) {
-      this.win.destroy()
+    this.isDisposed = true
+    this.clearIdleTimer()
+    this.destroyWindow()
+  }
+
+  private isParentPresentable(parent: BaseWindow | null): parent is BaseWindow {
+    return Boolean(
+      parent &&
+        !parent.isDestroyed() &&
+        (typeof parent.isVisible !== 'function' || parent.isVisible()) &&
+        (typeof parent.isMinimized !== 'function' || !parent.isMinimized()),
+    )
+  }
+
+  private sendRenderPayload(win: BrowserWindow, payload: TabOverflowRenderPayload): void {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return
+    if (typeof win.webContents.send === 'function') {
+      win.webContents.send(IPC_CHANNELS.TAB_OVERFLOW_RENDER, payload)
     }
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private scheduleIdleDestroy(): void {
+    this.clearIdleTimer()
+    if (this.isDisposed || this.isOpen || !this.win || this.win.isDestroyed()) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if (!this.isOpen) {
+        this.destroyWindow()
+      }
+    }, this.idleDestroyMs)
+    this.idleTimer.unref?.()
+  }
+
+  private destroyWindow(): void {
+    this.clearIdleTimer()
+    const win = this.win
     this.win = null
+    this.parent = null
+    this.onSelect = null
+    this.isLoaded = false
+    this.isLoading = false
+    this.isOpen = false
+    this.pendingRender = null
+    if (win && !win.isDestroyed()) {
+      win.destroy()
+    }
+  }
+
+  private startInitialLoad(win: BrowserWindow): void {
+    this.isLoading = true
+    win.webContents.removeAllListeners('did-finish-load')
+    win.webContents.once('did-finish-load', () => {
+      if (this.win !== win || win.isDestroyed() || this.isDisposed) return
+      this.isLoading = false
+      this.isLoaded = true
+      const pending = this.pendingRender
+      this.pendingRender = null
+      if (!pending || pending.seq !== this.openSeq || !this.isOpen) {
+        this.scheduleIdleDestroy()
+        return
+      }
+      if (!this.isParentPresentable(this.parent)) {
+        this.close({ focusParent: false })
+        return
+      }
+      this.sendRenderPayload(win, {
+        items: pending.items,
+        theme: pending.theme,
+        visible: true,
+      })
+      win.show()
+      win.focus()
+    })
+
+    const baseUrl = process.env.ELECTRON_RENDERER_URL
+    if (baseUrl) {
+      const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+      const url = new URL('tabOverflowMenu.html', normalizedBase)
+      void win.loadURL(url.toString()).catch(() => {})
+    } else {
+      void win.loadFile(path.join(this.rendererDir, 'tabOverflowMenu.html')).catch(() => {})
+    }
   }
 
   private ensureWindow(): BrowserWindow {
     if (this.win && !this.win.isDestroyed()) {
       return this.win
     }
+    this.isLoaded = false
+    this.isLoading = false
     const win = new BrowserWindow({
+      width: MENU_WIDTH + SHADOW_PAD * 2,
+      height: ITEM_HEIGHT + MENU_PADDING + SHADOW_PAD * 2,
       show: false,
       frame: false,
       transparent: true,
@@ -186,13 +330,36 @@ export class TabOverflowMenuWindow {
     setMacWindowExcludedFromWindowsMenu(win, true)
     win.setAlwaysOnTop(true, 'pop-up-menu')
     win.on('blur', () => {
-      this.close({ focusParent: false })
+      if (this.isOpen) {
+        this.close({ focusParent: false })
+      }
     })
+    if (typeof win.webContents.on === 'function') {
+      win.webContents.on(
+        'did-fail-load',
+        (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+          if (isMainFrame === false) return
+          if (this.win === win) {
+            this.destroyWindow()
+          }
+        },
+      )
+      win.webContents.on('render-process-gone', () => {
+        if (this.win === win) {
+          this.destroyWindow()
+        }
+      })
+    }
     win.on('closed', () => {
       if (this.win === win) {
+        this.clearIdleTimer()
         this.win = null
         this.parent = null
         this.onSelect = null
+        this.isLoaded = false
+        this.isLoading = false
+        this.isOpen = false
+        this.pendingRender = null
       }
     })
     this.win = win
