@@ -30,6 +30,7 @@ const WINDOW_GEOMETRY_QUIET_MS = 400
 const PROGRAMMATIC_RESIZE_ECHO_MS = 80
 const PROGRAMMATIC_RESIZE_ECHO_TOLERANCE_PX = 2
 const EXTERNAL_FIT_REVERT_WINDOW_MS = 120
+const RESIZE_ANCHOR_TOLERANCE_PX = 3
 const POST_RESTORE_FIT_MAX_WAIT_MS = 10_000
 const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
@@ -89,6 +90,8 @@ export class WindowBoundsController {
   private resizeSyncBurst = 0
   private lastResizeSyncAt = 0
   private lastObservedWindowSize: { width: number; height: number } | null = null
+  private lastObservedBounds: Rectangle | null = null
+  private resizeBurstStartBounds: Rectangle | null = null
   private autoFitSuppressedUntil = 0
   private unmaximizeFitTimer: NodeJS.Timeout | null = null
   private lastUserGeometryAt = 0
@@ -152,6 +155,8 @@ export class WindowBoundsController {
     this.resizeSyncBurst = 0
     this.lastResizeSyncAt = 0
     this.lastObservedWindowSize = null
+    this.lastObservedBounds = null
+    this.resizeBurstStartBounds = null
     this.autoFitSuppressedUntil = 0
     this.lastUserGeometryAt = 0
     this.programmaticResizeEcho = null
@@ -160,6 +165,8 @@ export class WindowBoundsController {
     this.nonConvergentFit = null
     this.macTilingTracker.reset()
     this.lastFitWrite = null
+    this.lastObservedBounds = null
+    this.resizeBurstStartBounds = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
@@ -171,14 +178,18 @@ export class WindowBoundsController {
   }
 
   attachToWindow(mainWindow: BaseWindow, host: BoundsControllerHost): void {
+    this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
+    this.resizeBurstStartBounds = null
     mainWindow.on('resize', () => {
       this.trackUserGeometryChange(mainWindow)
+      this.trackResizeAnchorBounds(mainWindow)
       this.handleWindowResize(host)
       this.scheduleBoundsPersist(host)
     })
     mainWindow.on('move', () => {
       this.trackUserGeometryChange(mainWindow)
       if (!this.isProgrammaticResize && !this.isMatchingProgrammaticResizeEcho(mainWindow)) {
+        this.trackResizeAnchorBounds(mainWindow)
         this.macTilingTracker.onMove(() => this.isWindowSnapped(mainWindow))
       }
       this.scheduleBoundsPersist(host)
@@ -192,12 +203,16 @@ export class WindowBoundsController {
       this.autoFitSuppressedUntil = 0
       this.inlineExpandRestoreSnapshot = null
       this.lastFitWrite = null
+      this.resizeBurstStartBounds = null
+      this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
       this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
     mainWindow.on('unmaximize', () => {
       this.lastFitWrite = null
+      this.resizeBurstStartBounds = null
+      this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
       this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
@@ -354,6 +369,8 @@ export class WindowBoundsController {
     this.nonConvergentFit = null
     this.macTilingTracker.reset()
     this.lastFitWrite = null
+    this.lastObservedBounds = null
+    this.resizeBurstStartBounds = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
@@ -438,6 +455,8 @@ export class WindowBoundsController {
       expiresAt: Date.now() + PROGRAMMATIC_RESIZE_ECHO_MS,
     }
     this.lastObservedWindowSize = { width: boundsAfter.width, height: boundsAfter.height }
+    this.lastObservedBounds = { ...boundsAfter }
+    this.resizeBurstStartBounds = null
     if (persistAfter && !host.isClosingOrDisposed()) {
       this.captureCurrentWindowBounds(win, host, true)
     }
@@ -633,6 +652,42 @@ export class WindowBoundsController {
         })
       }
     }, 160)
+  }
+
+  private trackResizeAnchorBounds(mainWindow: BaseWindow): void {
+    if (
+      mainWindow.isDestroyed() ||
+      this.isProgrammaticResize ||
+      this.isMatchingProgrammaticResizeEcho(mainWindow) ||
+      mainWindow.isMaximized() ||
+      mainWindow.isFullScreen() ||
+      mainWindow.isMinimized() ||
+      this.isRestoreTransitionActive()
+    ) {
+      return
+    }
+    const current = mainWindow.getBounds()
+    const previous = this.lastObservedBounds
+    if (!previous) {
+      this.lastObservedBounds = { ...current }
+      return
+    }
+    if (
+      current.x === previous.x &&
+      current.y === previous.y &&
+      current.width === previous.width &&
+      current.height === previous.height
+    ) {
+      return
+    }
+    if (current.width !== previous.width) {
+      if (!this.resizeBurstStartBounds) {
+        this.resizeBurstStartBounds = { ...previous }
+      }
+    } else {
+      this.resizeBurstStartBounds = null
+    }
+    this.lastObservedBounds = { ...current }
   }
 
   private trackObservedWindowSize(mainWindow: BaseWindow): boolean {
@@ -1005,6 +1060,10 @@ export class WindowBoundsController {
     if (!options?.fromResizeSettle) {
       this.nonConvergentFit = null
     }
+    const resizeStart = options?.fromResizeSettle ? this.resizeBurstStartBounds : null
+    if (options?.fromResizeSettle) {
+      this.resizeBurstStartBounds = null
+    }
 
     if (!mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
       const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
@@ -1044,9 +1103,19 @@ export class WindowBoundsController {
           const clampedX =
             currentBounds.x + targetOuterWidth > workRight &&
             overflowBefore <= WORK_AREA_OVERFLOW_TOLERANCE_PX
-          const targetX = clampedX
-            ? Math.max(workArea.x, workRight - targetOuterWidth)
-            : currentBounds.x
+          const anchorRightEdge = Boolean(
+            resizeStart &&
+              targetOuterWidth < currentBounds.width &&
+              Math.abs(currentBounds.x - resizeStart.x) > RESIZE_ANCHOR_TOLERANCE_PX &&
+              Math.abs(
+                currentBounds.x + currentBounds.width - (resizeStart.x + resizeStart.width),
+              ) <= RESIZE_ANCHOR_TOLERANCE_PX,
+          )
+          const targetX = anchorRightEdge
+            ? currentBounds.x + currentBounds.width - targetOuterWidth
+            : clampedX
+              ? Math.max(workArea.x, workRight - targetOuterWidth)
+              : currentBounds.x
           const wasSnappedBeforeFit = this.isWindowSnapped(mainWindow)
           const { requestedBounds, boundsAfter, contentSizeAfter } =
             this.writeBoundsPreservingContentHeight(

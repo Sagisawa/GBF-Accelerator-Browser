@@ -4114,6 +4114,86 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     }
   })
 
+  it('anchors the unchanged right edge when shrinking back from a left-border drag while preserving left-edge anchor on right-border drags', () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    const liveResizeMock = vi.mocked(queryMacWindowInLiveResize)
+    const primaryMouseMock = vi.mocked(isMacPrimaryMouseButtonPressed)
+    let macInLiveResize = false
+    let primaryMousePressed = false
+    liveResizeMock.mockImplementation(() => macInLiveResize)
+    primaryMouseMock.mockImplementation(() => primaryMousePressed)
+    displayMock.mockReturnValue({
+      workArea: { x: 0, y: 30, width: 1440, height: 794 },
+    } as unknown as Electron.Display)
+
+    const { wm, win } = setupInlineWindow('left-border-anchor-')
+    try {
+      wm.toggleRightCollapse()
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+
+      // Establish floating resting bounds at { x: 628, y: 56, width: 320, height: 650 } (right edge 948)
+      win.bounds = { x: 628, y: 56, width: 320, height: 650 }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(win.bounds).toEqual({ x: 628, y: 56, width: 320, height: 650 })
+
+      // 1. Left-border drag leftward (seq 98 from debug log): 1px initial move+resize, then full drag to x=263, w=685
+      macInLiveResize = true
+      primaryMousePressed = true
+      win.bounds = { x: 627, y: 56, width: 321, height: 650 }
+      win.emit('move')
+      win.emit('resize')
+      win.bounds = { x: 263, y: 56, width: 685, height: 650 }
+      win.emit('move')
+      win.emit('resize')
+      macInLiveResize = false
+      primaryMousePressed = false
+      vi.advanceTimersByTime(200)
+      expect(win.bounds).toEqual({ x: 628, y: 56, width: 320, height: 650 })
+
+      // 2. Right-border drag rightward (seq 95 from debug log): x stays 628, width grows to 725 -> returns to 628
+      vi.advanceTimersByTime(2500)
+      macInLiveResize = true
+      primaryMousePressed = true
+      win.bounds = { x: 628, y: 56, width: 725, height: 650 }
+      win.emit('resize')
+      macInLiveResize = false
+      primaryMousePressed = false
+      vi.advanceTimersByTime(200)
+      expect(win.bounds).toEqual({ x: 628, y: 56, width: 320, height: 650 })
+
+      // 3. Pure titlebar move (628 -> 400, width unchanged) followed by right-border drag -> anchors x=400
+      vi.advanceTimersByTime(2500)
+      win.bounds = { x: 400, y: 56, width: 320, height: 650 }
+      win.emit('move')
+      macInLiveResize = true
+      primaryMousePressed = true
+      win.bounds = { x: 400, y: 56, width: 600, height: 650 }
+      win.emit('resize')
+      macInLiveResize = false
+      primaryMousePressed = false
+      vi.advanceTimersByTime(200)
+      expect(win.bounds).toEqual({ x: 400, y: 56, width: 320, height: 650 })
+    } finally {
+      liveResizeMock.mockImplementation(() => null)
+      primaryMouseMock.mockImplementation(() => false)
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('restores pre-expand floating position and size after inline panel expand & collapse', () => {
     const { wm, win, gv } = setupInlineWindow('inline-restore-floating-')
     try {
