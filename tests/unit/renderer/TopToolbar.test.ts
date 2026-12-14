@@ -981,4 +981,51 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders a narrow-window profile color-dot button (360px–519px) that opens the profile menu', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.layout = reactive({
+      ...store.layout,
+      profileId: 'alt-1',
+      profileName: '小号A',
+      profileColor: '#f472b6',
+    })
+
+    const popupToolbarProfileMenu = vi.fn(async () => {})
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { popupToolbarProfileMenu },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const dotBtn = wrapper.get('[data-testid="toolbar-profile-dot"]')
+      expect(dotBtn.classes()).toContain('min-[360px]:flex')
+      expect(dotBtn.classes()).toContain('min-[520px]:hidden')
+      expect(dotBtn.attributes('title')).toBe(
+        translate('zh', 'toolbar.profileTitle', { name: '小号A' }),
+      )
+      expect((dotBtn.find('span').element as HTMLElement).style.backgroundColor).toBe(
+        '#f472b6',
+      )
+
+      await dotBtn.trigger('click')
+      expect(popupToolbarProfileMenu).toHaveBeenCalledTimes(1)
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

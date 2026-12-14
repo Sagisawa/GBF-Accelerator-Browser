@@ -9,21 +9,23 @@
     <title>Tab Overflow Menu</title>
     <style>
       :root {
-        --menu-bg: rgba(255, 255, 255, 0.97);
-        --menu-border: rgba(15, 23, 42, 0.08);
-        --menu-text: #1f2937;
+        --menu-bg: rgba(250, 252, 255, 0.96);
+        --menu-border: rgba(15, 23, 42, 0.09);
+        --menu-highlight: rgba(255, 255, 255, 0.95);
+        --menu-text: #0f172a;
         --menu-muted: #64748b;
         --menu-hover: rgba(15, 23, 42, 0.06);
-        --menu-shadow: 0 10px 36px rgba(15, 23, 42, 0.16);
+        --menu-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.2), 0 2px 6px rgba(15, 23, 42, 0.06);
       }
 
       html.dark {
-        --menu-bg: rgba(15, 23, 42, 0.97);
-        --menu-border: rgba(255, 255, 255, 0.12);
-        --menu-text: #e2e8f0;
-        --menu-muted: #94a3b8;
-        --menu-hover: rgba(255, 255, 255, 0.08);
-        --menu-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+        --menu-bg: rgba(14, 21, 35, 0.95);
+        --menu-border: rgba(148, 163, 184, 0.16);
+        --menu-highlight: rgba(255, 255, 255, 0.09);
+        --menu-text: #f1f5f9;
+        --menu-muted: #9fb0c6;
+        --menu-hover: rgba(255, 255, 255, 0.09);
+        --menu-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.68), 0 2px 8px rgba(0, 0, 0, 0.42);
       }
 
       html,
@@ -52,9 +54,29 @@
         gap: 1px;
         background: var(--menu-bg);
         border: 1px solid var(--menu-border);
-        border-radius: 12px;
-        box-shadow: var(--menu-shadow);
-        backdrop-filter: blur(18px) saturate(160%);
+        border-radius: 13px;
+        box-shadow: inset 0 1px 0 var(--menu-highlight), var(--menu-shadow);
+        backdrop-filter: blur(20px) saturate(170%);
+        -webkit-backdrop-filter: blur(20px) saturate(170%);
+        animation: menu-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        transform-origin: top center;
+      }
+
+      @keyframes menu-pop {
+        from {
+          opacity: 0;
+          transform: translate3d(0, -4px, 0) scale(0.97);
+        }
+        to {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #tab-overflow-menu {
+          animation: none;
+        }
       }
 
       .tab-overflow-item {

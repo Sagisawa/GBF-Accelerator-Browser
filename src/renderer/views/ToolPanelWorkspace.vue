@@ -26,6 +26,8 @@ import type { ActiveRightTab, TarouMenuActionId } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import { computeTabOverflow } from '../lib/tabOverflow'
+import { useGlassTabBar } from '../composables/useGlassTabBar'
+import { isEditableKeyboardTarget } from '../utils/shellKeyboard'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 import UiThemeToggle from '../components/ui/UiThemeToggle.vue'
 import TarouHostPanel from './TarouHostPanel.vue'
@@ -141,8 +143,25 @@ watch(canDragMainWindowFromHeader, (enabled) => {
   }
 })
 
+function onPanelTabShortcutKeyDown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey) return
+  const primaryModifier = isDarwin.value
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey
+  if (!primaryModifier) return
+  if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return
+  if (isEditableKeyboardTarget(event.target)) return
+  if (!/^[1-7]$/.test(event.key)) return
+  const idx = Number(event.key) - 1
+  const targetTab = RIGHT_TABS.value[idx]
+  if (!targetTab) return
+  event.preventDefault()
+  store.setActiveTab(targetTab.id)
+}
+
 onMounted(() => {
   window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('keydown', onPanelTabShortcutKeyDown)
 })
 
 const rootRef = ref<HTMLElement | null>(null)
@@ -176,103 +195,29 @@ const isCompactTabs = computed(
     (hasTarouHeaderActions.value ? compactBaseThreshold.value + 92 : compactBaseThreshold.value),
 )
 
-const tabNavRef = ref<HTMLElement | null>(null)
-const tabButtonRefs: Partial<Record<ActiveRightTab, HTMLButtonElement | null>> = {}
-const tabIndicator = ref<{ x: number; width: number; ready: boolean; animate: boolean }>({
-  x: 0,
-  width: 0,
-  ready: false,
-  animate: false,
-})
-let tabResizeObserver: ResizeObserver | null = null
-
-/**
- * 液态玻璃的表面高光：指针在导航条上移动时，用一个极淡的径向光斑跟随光标，模拟玻璃板的反光。
- * 只向宿主元素写入自定义属性（--specular-x/y/opacity），不进入响应式系统、不改几何样式，
- * 因此每帧不触发重排；光标位置按动画帧合批，每帧最多采样一次。
- * 触控没有悬停语义，pointerType === 'touch' 直接跳过。
- */
-let navSpecularFrame: number | null = null
-let navSpecularPoint: { x: number; y: number } | null = null
-
-function onNavPointerMove(event: PointerEvent): void {
-  if (event.pointerType === 'touch') return
-  navSpecularPoint = { x: event.clientX, y: event.clientY }
-  if (navSpecularFrame !== null) return
-  navSpecularFrame = requestAnimationFrame(() => {
-    navSpecularFrame = null
-    const nav = tabNavRef.value
-    const point = navSpecularPoint
-    if (!nav || !point) return
-    const rect = nav.getBoundingClientRect()
-    nav.style.setProperty('--specular-x', `${Math.round(point.x - rect.left)}px`)
-    nav.style.setProperty('--specular-y', `${Math.round(point.y - rect.top)}px`)
-    nav.style.setProperty('--specular-opacity', '1')
-  })
-}
-
-function onNavPointerLeave(): void {
-  navSpecularPoint = null
-  if (navSpecularFrame !== null) {
-    cancelAnimationFrame(navSpecularFrame)
-    navSpecularFrame = null
-  }
-  tabNavRef.value?.style.setProperty('--specular-opacity', '0')
-}
-
-function setTabButtonRef(id: ActiveRightTab, el: unknown): void {
-  tabButtonRefs[id] = el instanceof HTMLButtonElement ? el : null
-}
-
-function updateTabIndicator(animate: boolean): void {
-  const nav = tabNavRef.value
-  const btn = tabButtonRefs[store.layout.activeTab]
-  if (!nav || !btn || btn.offsetWidth <= 0) {
-    tabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
-    return
-  }
-  const shouldAnimate = animate && tabIndicator.value.ready
-  tabIndicator.value = {
-    x: btn.offsetLeft,
-    width: btn.offsetWidth,
-    ready: true,
-    animate: shouldAnimate,
-  }
-}
-
-watch(
-  tabNavRef,
-  async (nav) => {
-    tabResizeObserver?.disconnect()
-    tabResizeObserver = null
-    if (!nav) {
-      tabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
-      return
-    }
-    if (typeof ResizeObserver !== 'undefined') {
-      tabResizeObserver = new ResizeObserver(() => {
-        updateTabIndicator(false)
-      })
-      tabResizeObserver.observe(nav)
-    }
-    await nextTick()
-    updateTabIndicator(false)
-  },
-  { flush: 'post' },
-)
-
-watch(
-  [
-    () => store.layout.activeTab,
+const {
+  navRef: tabNavRef,
+  buttonRefs: tabButtonRefs,
+  indicator: tabIndicator,
+  setButtonRef: setTabButtonRef,
+  updateIndicator: updateTabIndicator,
+  onNavPointerMove,
+  onNavPointerLeave,
+  handleTablistKeydown,
+} = useGlassTabBar<ActiveRightTab>({
+  activeId: () => store.layout.activeTab,
+  animateDeps: [
     isCompactTabs,
     () => store.tarouStatus.badgeText,
     () => store.appSettings.language,
   ],
-  async () => {
-    await nextTick()
-    updateTabIndicator(true)
-  },
-  { flush: 'post' },
+})
+
+const showTopFade = computed(
+  () =>
+    store.layout.activeTab !== 'tarou' ||
+    !store.tarouStatus.loaded ||
+    store.layout.tarouManageOpen,
 )
 
 const RIGHT_TABS = computed<
@@ -448,20 +393,14 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('blur', onWindowBlur)
+  window.removeEventListener('keydown', onPanelTabShortcutKeyDown)
   finishMainWindowDrag()
-  if (navSpecularFrame !== null) {
-    cancelAnimationFrame(navSpecularFrame)
-    navSpecularFrame = null
-  }
-  navSpecularPoint = null
   if (tabOverflowTimer) {
     clearTimeout(tabOverflowTimer)
     tabOverflowTimer = null
   }
   rootResizeObserver?.disconnect()
   rootResizeObserver = null
-  tabResizeObserver?.disconnect()
-  tabResizeObserver = null
   tabOverflowResizeObserver?.disconnect()
   tabOverflowResizeObserver = null
 })
@@ -490,9 +429,18 @@ onBeforeUnmount(() => {
     >
       <nav
         ref="tabNavRef"
+        role="tablist"
+        :aria-label="t('tabs.tablistLabel')"
         class="nav-glass nav-specular pointer-events-auto rounded-full p-0.5 flex items-center gap-0.5 min-w-0 overflow-hidden cursor-default"
         @pointermove="onNavPointerMove"
         @pointerleave="onNavPointerLeave"
+        @keydown="
+          handleTablistKeydown(
+            $event,
+            visibleTabs.map((tab) => tab.id),
+            (id) => store.setActiveTab(id),
+          )
+        "
       >
         <div
           v-if="tabIndicator.ready"
@@ -513,7 +461,10 @@ onBeforeUnmount(() => {
           :key="tab.id"
           :ref="(el) => setTabButtonRef(tab.id, el)"
           type="button"
-          class="relative z-10 h-7 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none"
+          role="tab"
+          :aria-selected="store.layout.activeTab === tab.id"
+          :tabindex="store.layout.activeTab === tab.id ? 0 : -1"
+          class="relative z-10 h-7 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
           :class="[
             !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2.5' : 'w-7 px-0',
             store.layout.activeTab === tab.id
@@ -632,10 +583,19 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div
+      v-if="showTopFade"
+      aria-hidden="true"
+      class="panel-top-fade pointer-events-none absolute inset-x-0 top-0 z-20 h-11"
+    />
+
     <div class="flex-1 min-h-0 overflow-hidden">
       <template v-if="store.layout.activeTab === 'tarou'">
         <!-- When Tarou is loaded and not managing, native tarouSidePanelView covers this region -->
-        <TarouHostPanel v-if="!store.tarouStatus.loaded || store.layout.tarouManageOpen" />
+        <TarouHostPanel
+          v-if="!store.tarouStatus.loaded || store.layout.tarouManageOpen"
+          class="animate-tab-in"
+        />
         <div
           v-else
           class="h-full flex items-center justify-center text-xs text-label-tertiary"
@@ -643,12 +603,36 @@ onBeforeUnmount(() => {
           {{ t('tabs.sidePanelPlaceholder') }}
         </div>
       </template>
-      <AcceleratorTab v-else-if="store.layout.activeTab === 'accelerator'" />
-      <BookmarksTab v-else-if="store.layout.activeTab === 'bookmarks'" />
-      <FloatingBallSettingsPanel v-else-if="store.layout.activeTab === 'floatingBall'" />
-      <AccountsTab v-else-if="store.layout.activeTab === 'accounts'" />
-      <ExperimentalTab v-else-if="store.layout.activeTab === 'experimental'" />
-      <SettingsTab v-else />
+      <AcceleratorTab
+        v-else-if="store.layout.activeTab === 'accelerator'"
+        key="accelerator"
+        class="animate-tab-in"
+      />
+      <BookmarksTab
+        v-else-if="store.layout.activeTab === 'bookmarks'"
+        key="bookmarks"
+        class="animate-tab-in"
+      />
+      <FloatingBallSettingsPanel
+        v-else-if="store.layout.activeTab === 'floatingBall'"
+        key="floatingBall"
+        class="animate-tab-in"
+      />
+      <AccountsTab
+        v-else-if="store.layout.activeTab === 'accounts'"
+        key="accounts"
+        class="animate-tab-in"
+      />
+      <ExperimentalTab
+        v-else-if="store.layout.activeTab === 'experimental'"
+        key="experimental"
+        class="animate-tab-in"
+      />
+      <SettingsTab
+        v-else
+        key="settings"
+        class="animate-tab-in"
+      />
     </div>
   </div>
 </template>

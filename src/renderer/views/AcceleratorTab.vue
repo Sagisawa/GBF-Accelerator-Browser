@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { useShellStore } from '../stores/shellStore'
 import { useI18n } from '../i18n'
@@ -49,13 +49,79 @@ const missPct = computed(() =>
   totalStaticReq.value > 0 ? Math.max(0, 100 - ramPct.value - diskPct.value) : 0,
 )
 
-const apiP50Text = computed(() => {
+const apiP50Ms = computed<number | null>(() => {
   const samples = store.runtimeStatus?.telemetry?.percentiles?.samples ?? 0
   const p50 = store.runtimeStatus?.telemetry?.percentiles?.p50_ms
   if (samples > 0 && typeof p50 === 'number' && Number.isFinite(p50)) {
-    return `${Math.round(p50)} ms`
+    return Math.round(p50)
   }
-  return '--'
+  return null
+})
+
+const apiP50Text = computed(() => (apiP50Ms.value !== null ? `${apiP50Ms.value} ms` : '--'))
+
+const apiP50ToneClass = computed(() => {
+  const ms = apiP50Ms.value
+  if (ms === null) return 'text-label-primary'
+  if (ms <= 250) return 'text-sys-green'
+  if (ms <= 600) return 'text-sys-amber'
+  return 'text-sys-red'
+})
+
+const apiP50Tooltip = computed(() => {
+  const pct = store.runtimeStatus?.telemetry?.percentiles
+  const samples = pct?.samples ?? 0
+  if (samples <= 0 || typeof pct?.p50_ms !== 'number' || !Number.isFinite(pct.p50_ms)) {
+    return undefined
+  }
+  const p50 = Math.round(pct.p50_ms)
+  const p95 = typeof pct.p95_ms === 'number' && Number.isFinite(pct.p95_ms) ? Math.round(pct.p95_ms) : p50
+  const p99 = typeof pct.p99_ms === 'number' && Number.isFinite(pct.p99_ms) ? Math.round(pct.p99_ms) : p95
+  return t('accelerator.apiP50Tip', { p50, p95, p99, samples })
+})
+
+const MAX_SPARK_POINTS = 24
+const p50History = ref<number[]>([])
+let lastRecordedSampleCount = -1
+
+watch(
+  () => [
+    store.runtimeStatus?.telemetry?.percentiles?.samples ?? 0,
+    store.runtimeStatus?.telemetry?.percentiles?.p50_ms ?? null,
+  ] as const,
+  ([samples, p50]) => {
+    if (samples <= 0 || typeof p50 !== 'number' || !Number.isFinite(p50)) return
+    const rounded = Math.round(p50)
+    if (samples === lastRecordedSampleCount && p50History.value[p50History.value.length - 1] === rounded) {
+      return
+    }
+    lastRecordedSampleCount = samples
+    const next = [...p50History.value, rounded]
+    p50History.value = next.length > MAX_SPARK_POINTS ? next.slice(-MAX_SPARK_POINTS) : next
+  },
+  { immediate: true },
+)
+
+const p50SparkGeometry = computed<{ linePath: string; areaPath: string } | null>(() => {
+  const pts = p50History.value
+  if (pts.length < 2) return null
+  const width = 96
+  const height = 16
+  const padY = 2
+  const minVal = Math.min(...pts)
+  const maxVal = Math.max(...pts)
+  const span = Math.max(1, maxVal - minVal)
+  const coords = pts.map((v, idx) => {
+    const x = (idx / (pts.length - 1)) * width
+    const normalized = maxVal === minVal ? 0.5 : (v - minVal) / span
+    const y = height - padY - normalized * (height - padY * 2)
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) }
+  })
+  const linePath = coords
+    .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x} ${c.y}`)
+    .join(' ')
+  const areaPath = `${linePath} L${width} ${height} L0 ${height} Z`
+  return { linePath, areaPath }
 })
 
 const connReuseText = computed(() => {
@@ -206,11 +272,37 @@ const totalApisText = computed(() => {
 
       <!-- Mini Telemetry Strip -->
       <div class="grid grid-cols-3 gap-2">
-        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
+        <div
+          data-testid="accel-api-p50-tile"
+          class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2 flex flex-col justify-between"
+          :title="apiP50Tooltip"
+        >
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiP50') }}</div>
-          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
+          <div
+            data-testid="accel-api-p50-value"
+            class="font-mono tnum text-[14px] font-bold mt-0.5 truncate"
+            :class="apiP50ToneClass"
+          >
             {{ apiP50Text }}
           </div>
+          <svg
+            v-if="p50SparkGeometry"
+            data-testid="accel-p50-sparkline"
+            viewBox="0 0 96 16"
+            preserveAspectRatio="none"
+            class="w-full h-3.5 mt-1 overflow-visible"
+            aria-hidden="true"
+          >
+            <path :d="p50SparkGeometry.areaPath" fill="var(--spark-fill)" />
+            <path
+              :d="p50SparkGeometry.linePath"
+              fill="none"
+              stroke="var(--spark-stroke)"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
         </div>
         <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
           <div class="text-label-tertiary text-[11px]">{{ t('accelerator.connReuse') }}</div>

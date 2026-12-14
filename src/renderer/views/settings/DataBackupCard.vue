@@ -7,6 +7,7 @@ import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiCheckbox from '../../components/ui/UiCheckbox.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 
@@ -120,14 +121,13 @@ async function handleConfirmClearAllData(): Promise<void> {
       <p class="text-[11.5px] text-label-tertiary leading-relaxed">
         {{ t('settings.dataManagement.configSectionDesc') }}
       </p>
-      <label class="flex items-start gap-2 text-[11.5px] text-label-secondary cursor-pointer select-none">
-        <input
-          v-model="includeAccountsInBackup"
-          type="checkbox"
-          class="mt-0.5 accent-sky-500 cursor-pointer"
-        />
-        <span>{{ t('settings.dataManagement.includeAccountsOption') }}</span>
-      </label>
+      <UiCheckbox
+        v-model="includeAccountsInBackup"
+        tone="sky"
+        class="text-[11.5px] text-label-secondary"
+      >
+        {{ t('settings.dataManagement.includeAccountsOption') }}
+      </UiCheckbox>
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <UiButton
           size="xs"
@@ -190,22 +190,20 @@ async function handleConfirmClearAllData(): Promise<void> {
       <p class="text-[11.5px] text-label-tertiary leading-relaxed">
         {{ t('settings.dataManagement.dangerSectionDesc') }}
       </p>
-      <label class="flex items-start gap-2 text-[11.5px] text-label-secondary cursor-pointer select-none">
-        <input
-          v-model="resetTarouHostOnClear"
-          type="checkbox"
-          class="mt-0.5 accent-rose-500 cursor-pointer"
-        />
-        <span>{{ t('settings.dataManagement.resetTarouOption') }}</span>
-      </label>
-      <label class="flex items-start gap-2 text-[11.5px] text-label-secondary cursor-pointer select-none">
-        <input
-          v-model="clearEngineDiskCache"
-          type="checkbox"
-          class="mt-0.5 accent-rose-500 cursor-pointer"
-        />
-        <span>{{ t('settings.dataManagement.clearEngineCacheOption') }}</span>
-      </label>
+      <UiCheckbox
+        v-model="resetTarouHostOnClear"
+        tone="rose"
+        class="text-[11.5px] text-label-secondary"
+      >
+        {{ t('settings.dataManagement.resetTarouOption') }}
+      </UiCheckbox>
+      <UiCheckbox
+        v-model="clearEngineDiskCache"
+        tone="rose"
+        class="text-[11.5px] text-label-secondary"
+      >
+        {{ t('settings.dataManagement.clearEngineCacheOption') }}
+      </UiCheckbox>
       <div class="pt-0.5">
         <UiButton
           size="xs"

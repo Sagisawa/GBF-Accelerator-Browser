@@ -238,4 +238,77 @@ describe('UserscriptsCard.vue', () => {
         .some((b) => b.text().includes(translate('zh', 'settings.userscripts.reloadGameNowBtn'))),
     ).toBe(true)
   })
+
+  it('requires inline confirmation before removing a userscript', async () => {
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      store.userscriptStatus = reactive({
+        masterEnabled: true,
+        clipboardReadEnabled: false,
+        loaded: true,
+        extensionId: 'ext-1',
+        scripts: [
+          {
+            id: '0123456789abcdef',
+            fileName: 'test.user.js',
+            sourcePath: null,
+            sourceUrl: null,
+            enabled: true,
+            meta: {
+              name: 'Safe Script',
+              version: '1.0.0',
+              description: '',
+              author: '',
+              namespace: '',
+              matches: [],
+              includes: [],
+              excludes: [],
+              grants: [],
+              connects: [],
+              requires: [],
+              runAt: 'document-end',
+            },
+            effectiveMatches: ['https://game.granbluefantasy.jp/*'],
+            warnings: [],
+            sizeBytes: 64,
+            updatedAt: 1,
+          },
+        ],
+        error: null,
+      })
+
+      const removeSpy = vi.spyOn(store, 'removeUserscript').mockResolvedValue({
+        ok: true,
+        status: { ...store.userscriptStatus, scripts: [] },
+      })
+
+      const wrapper = mount(UserscriptsCard, {
+        global: { plugins: [pinia] },
+      })
+
+      await wrapper.get('[data-testid="userscript-delete-btn"]').trigger('click')
+      expect(removeSpy).not.toHaveBeenCalled()
+
+      await wrapper.get('[data-testid="userscript-delete-confirm"]').trigger('click')
+      await flushPromises()
+      expect(removeSpy).toHaveBeenCalledWith('0123456789abcdef')
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

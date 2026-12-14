@@ -38,6 +38,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
+import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
@@ -107,6 +108,74 @@ const editorMode = ref<'add' | 'edit'>('add')
 const editingListIndex = ref<number>(-1)
 const awaitingKeyCapture = ref(false)
 const keyInputRef = ref<HTMLInputElement | null>(null)
+const confirmResetDefaults = ref(false)
+const confirmDeleteIndex = ref<number | null>(null)
+
+const positionOptions = computed<ReadonlyArray<{ value: BookmarkPosition; label: string }>>(() => [
+  { value: 'left', label: t('bookmarks.posLeftShort') },
+  { value: 'right', label: t('bookmarks.posRightShort') },
+])
+
+const alignOptions = computed<ReadonlyArray<{ value: BookmarkAlign; label: string }>>(() => [
+  { value: 'left', label: t('bookmarks.alignLeft') },
+  { value: 'center', label: t('bookmarks.alignCenter') },
+  { value: 'right', label: t('bookmarks.alignRight') },
+])
+
+const sizeOptions = computed<ReadonlyArray<{ value: string; label: string }>>(() => [
+  { value: '1', label: t('bookmarks.sizeLargeShort') },
+  { value: '2', label: t('bookmarks.sizeMediumShort') },
+  { value: '3', label: t('bookmarks.sizeSmallShort') },
+  { value: '4', label: t('bookmarks.sizeCustomShort') },
+])
+
+const sizeDimensionHint = computed(() => {
+  switch (config.value.size) {
+    case 1:
+      return t('bookmarks.sizeLarge')
+    case 2:
+      return t('bookmarks.sizeMedium')
+    case 3:
+      return t('bookmarks.sizeSmall')
+    default:
+      return t('bookmarks.sizeCustom')
+  }
+})
+
+const mixedOptions = computed<ReadonlyArray<{ value: BookmarkMixed; label: string }>>(() => [
+  { value: 'no', label: t('bookmarks.mixedAlignedShort') },
+  { value: 'yes', label: t('bookmarks.mixedStaggeredShort') },
+])
+
+const parentOptions = computed<ReadonlyArray<{ value: number; label: string }>>(() => {
+  const opts: Array<{ value: number; label: string }> = [
+    { value: 0, label: t('bookmarks.parentTopLevel') },
+  ]
+  const seenIds = new Set<number>([0])
+  for (const entry of groupedBookmarks.value.topLevel) {
+    if (editorMode.value === 'edit' && entry.listIndex === editingListIndex.value) continue
+    if (seenIds.has(entry.item.index)) continue
+    seenIds.add(entry.item.index)
+    opts.push({
+      value: entry.item.index,
+      label: t('bookmarks.parentGroupOption', { id: entry.item.index, name: entry.item.name }),
+    })
+  }
+  const currentParent = draft.parent | 0
+  if (currentParent > 0 && !seenIds.has(currentParent)) {
+    opts.push({
+      value: currentParent,
+      label: t('bookmarks.parentTag', { id: currentParent }),
+    })
+  }
+  return opts
+})
+
+const pendingDeleteEntry = computed(() => {
+  if (confirmDeleteIndex.value === null) return null
+  const item = bookmarks.value[confirmDeleteIndex.value]
+  return item ? { listIndex: confirmDeleteIndex.value, item } : null
+})
 
 const draft = reactive({
   name: '',
@@ -273,6 +342,7 @@ async function saveDraft(): Promise<void> {
 }
 
 async function removeBookmark(listIndex: number): Promise<void> {
+  confirmDeleteIndex.value = null
   const nextList = bookmarks.value
     .filter((_item, idx) => idx !== listIndex)
     .map((item) => ({ ...item }))
@@ -284,6 +354,16 @@ async function removeBookmark(listIndex: number): Promise<void> {
       editingListIndex.value -= 1
     }
   }
+}
+
+function requestRemoveBookmark(listIndex: number): void {
+  confirmResetDefaults.value = false
+  confirmDeleteIndex.value = confirmDeleteIndex.value === listIndex ? null : listIndex
+}
+
+function requestResetDefaults(): void {
+  confirmDeleteIndex.value = null
+  confirmResetDefaults.value = !confirmResetDefaults.value
 }
 
 function updateConfigPatch(patch: Partial<BookmarkConfig>): void {
@@ -322,6 +402,8 @@ async function handleExport(): Promise<void> {
 }
 
 async function handleResetDefaults(): Promise<void> {
+  confirmResetDefaults.value = false
+  confirmDeleteIndex.value = null
   await store.resetBookmarkDefaults()
   closeEditor()
   showFeedback('info', t('bookmarks.resetToast'), 3000)
@@ -465,11 +547,27 @@ onBeforeUnmount(() => {
         </div>
 
         <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+          <button
+            v-for="preset in BOOKMARK_PRESET_COLORS"
+            :key="preset"
+            type="button"
+            data-testid="bookmark-color-swatch"
+            class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
+            :class="
+              draft.background.toLowerCase() === preset.toLowerCase()
+                ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white'
+                : 'border-black/20 hover:scale-105'
+            "
+            :style="{ backgroundColor: preset }"
+            :title="t('bookmarks.presetColorTip', { color: preset })"
+            :aria-label="t('bookmarks.presetColorTip', { color: preset })"
+            @click="draft.background = preset"
+          />
           <input
             v-model="draft.background"
             type="color"
-            class="w-7 h-6 rounded-md bg-transparent border-0 p-0 cursor-pointer"
+            class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer ml-0.5"
           />
           <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
             <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
@@ -487,13 +585,19 @@ onBeforeUnmount(() => {
             class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-[12px]"
           />
           <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
-          <input
+          <select
             v-model.number="draft.parent"
-            type="number"
-            min="0"
-            max="100"
-            class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-[12px]"
-          />
+            data-testid="bookmark-parent-select"
+            class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-[12px] cursor-pointer"
+          >
+            <option
+              v-for="opt in parentOptions"
+              :key="opt.value"
+              :value="opt.value"
+            >
+              {{ opt.label }}
+            </option>
+          </select>
         </div>
 
         <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
@@ -550,12 +654,54 @@ onBeforeUnmount(() => {
             <template #icon><Download class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.exportBtn') }}
           </UiButton>
-          <UiButton variant="desktop" :title="t('bookmarks.defaultsTip')" @click="handleResetDefaults">
+          <UiButton
+            variant="desktop"
+            data-testid="bookmarks-reset-defaults-btn"
+            :title="t('bookmarks.defaultsTip')"
+            @click="requestResetDefaults"
+          >
             <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
             {{ t('bookmarks.defaultsBtn') }}
           </UiButton>
         </div>
       </div>
+
+      <UiInsetPanel
+        v-if="confirmResetDefaults"
+        data-testid="bookmarks-reset-confirm"
+        tone="amber"
+        class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+      >
+        <div class="font-semibold">{{ t('bookmarks.confirmResetTitle') }}</div>
+        <p class="opacity-90 leading-snug">{{ t('bookmarks.confirmResetDesc') }}</p>
+        <div class="flex items-center justify-end gap-2">
+          <UiButton size="xs" variant="desktop" @click="confirmResetDefaults = false">
+            {{ t('common.cancel') }}
+          </UiButton>
+          <UiButton size="xs" variant="danger" @click="handleResetDefaults">
+            {{ t('bookmarks.confirmResetBtn') }}
+          </UiButton>
+        </div>
+      </UiInsetPanel>
+
+      <UiInsetPanel
+        v-if="pendingDeleteEntry"
+        data-testid="bookmarks-delete-confirm"
+        tone="rose"
+        class="flex flex-wrap items-center justify-between gap-2 text-[12px] animate-fade-soft"
+      >
+        <span class="font-medium truncate min-w-0">
+          {{ t('bookmarks.deleteTip') }}: #{{ pendingDeleteEntry.item.index }} {{ pendingDeleteEntry.item.name }}
+        </span>
+        <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+          <UiButton size="xs" variant="desktop" @click="confirmDeleteIndex = null">
+            {{ t('common.cancel') }}
+          </UiButton>
+          <UiButton size="xs" variant="danger" @click="removeBookmark(pendingDeleteEntry.listIndex)">
+            {{ t('bookmarks.confirmDeleteBtn') }}
+          </UiButton>
+        </div>
+      </UiInsetPanel>
 
       <!-- Top-level tags -->
       <UiInsetPanel borderless class="flex flex-wrap gap-1.5">
@@ -568,27 +714,37 @@ onBeforeUnmount(() => {
         <div
           v-for="entry in groupedBookmarks.topLevel"
           :key="`top-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15"
+          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
+          :class="confirmDeleteIndex === entry.listIndex ? 'ring-2 ring-rose-500/80' : ''"
           :style="{
             backgroundColor: entry.item.background,
             color: getBookmarkFontColor(entry.item.background),
           }"
           :title="`${entry.item.name} (${entry.item.url})`"
         >
-          <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
-          <span class="font-medium">{{ entry.item.name }}</span>
-          <span
-            v-if="entry.item.keymap"
-            class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
+            @click="openEditModal(entry.listIndex)"
           >
-            {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
-          </span>
-          <span class="inline-flex items-center gap-0.5 ml-0.5 opacity-80 group-hover:opacity-100">
+            <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+            <span class="font-medium">{{ entry.item.name }}</span>
+            <span
+              v-if="entry.item.keymap"
+              class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+            >
+              {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
+            </span>
+          </button>
+          <span
+            class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
+          >
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
               :title="t('bookmarks.editTip')"
-              @click="openEditModal(entry.listIndex)"
+              :aria-label="t('bookmarks.editTip')"
+              @click.stop="openEditModal(entry.listIndex)"
             >
               <Edit3 class="w-2.5 h-2.5" />
             </button>
@@ -596,7 +752,8 @@ onBeforeUnmount(() => {
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
               :title="t('bookmarks.deleteTip')"
-              @click="removeBookmark(entry.listIndex)"
+              :aria-label="t('bookmarks.deleteTip')"
+              @click.stop="requestRemoveBookmark(entry.listIndex)"
             >
               <Trash2 class="w-2.5 h-2.5" />
             </button>
@@ -623,27 +780,37 @@ onBeforeUnmount(() => {
         <div
           v-for="entry in group.items"
           :key="`sub-item-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15"
+          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
+          :class="confirmDeleteIndex === entry.listIndex ? 'ring-2 ring-rose-500/80' : ''"
           :style="{
             backgroundColor: entry.item.background,
             color: getBookmarkFontColor(entry.item.background),
           }"
           :title="`${entry.item.name} (${entry.item.url})`"
         >
-          <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
-          <span class="font-medium">{{ entry.item.name }}</span>
-          <span
-            v-if="entry.item.keymap"
-            class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
+            @click="openEditModal(entry.listIndex)"
           >
-            {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
-          </span>
-          <span class="inline-flex items-center gap-0.5 ml-0.5 opacity-80 group-hover:opacity-100">
+            <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+            <span class="font-medium">{{ entry.item.name }}</span>
+            <span
+              v-if="entry.item.keymap"
+              class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+            >
+              {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
+            </span>
+          </button>
+          <span
+            class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
+          >
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer"
               :title="t('bookmarks.editTip')"
-              @click="openEditModal(entry.listIndex)"
+              :aria-label="t('bookmarks.editTip')"
+              @click.stop="openEditModal(entry.listIndex)"
             >
               <Edit3 class="w-2.5 h-2.5" />
             </button>
@@ -651,7 +818,8 @@ onBeforeUnmount(() => {
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer"
               :title="t('bookmarks.deleteTip')"
-              @click="removeBookmark(entry.listIndex)"
+              :aria-label="t('bookmarks.deleteTip')"
+              @click.stop="requestRemoveBookmark(entry.listIndex)"
             >
               <Trash2 class="w-2.5 h-2.5" />
             </button>
@@ -664,226 +832,239 @@ onBeforeUnmount(() => {
     <UiCard>
       <UiCardHeader :title="t('bookmarks.appearanceTitle')" />
 
-      <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
-        <span class="text-label-secondary">{{ t('bookmarks.positionLabel') }}</span>
-        <select
-          :value="config.position"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              position: ($event.target as HTMLSelectElement).value as BookmarkPosition,
-            })
-          "
+      <div class="flex flex-col text-[12px]">
+        <div
+          class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          :title="config.position === 'left' ? t('bookmarks.posLeft') : t('bookmarks.posRight')"
         >
-          <option value="left">{{ t('bookmarks.posLeft') }}</option>
-          <option value="right">{{ t('bookmarks.posRight') }}</option>
-        </select>
-
-        <span class="text-label-secondary">{{ t('bookmarks.marginLabel') }}</span>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-          <input
-            type="number"
-            min="0"
-            max="100"
-            :value="config.margin"
-            class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
-            @change="
-              updateConfigPatch({
-                margin: Number(($event.target as HTMLInputElement).value),
-              })
-            "
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.positionLabel')
+          }}</span>
+          <UiSegmentedControl
+            data-testid="bookmarks-position-control"
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="config.position"
+            :options="positionOptions"
+            @update:model-value="updateConfigPatch({ position: $event as BookmarkPosition })"
           />
-          <span class="text-label-tertiary shrink-0">{{ t('bookmarks.marginUnit') }}</span>
         </div>
 
-        <span class="text-label-secondary">{{ t('bookmarks.alignLabel') }}</span>
-        <select
-          :value="config.align"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              align: ($event.target as HTMLSelectElement).value as BookmarkAlign,
-            })
-          "
-        >
-          <option value="left">{{ t('bookmarks.alignLeft') }}</option>
-          <option value="center">{{ t('bookmarks.alignCenter') }}</option>
-          <option value="right">{{ t('bookmarks.alignRight') }}</option>
-        </select>
+        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.alignLabel')
+          }}</span>
+          <UiSegmentedControl
+            data-testid="bookmarks-align-control"
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="config.align"
+            :options="alignOptions"
+            @update:model-value="updateConfigPatch({ align: $event as BookmarkAlign })"
+          />
+        </div>
 
-        <span class="text-label-secondary">{{ t('bookmarks.animationLabel') }}</span>
-        <select
-          :value="config.animation ? 'open' : 'close'"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              animation: ($event.target as HTMLSelectElement).value === 'open',
-            })
-          "
-        >
-          <option value="open">{{ t('bookmarks.animEnabled') }}</option>
-          <option value="close">{{ t('bookmarks.animDisabled') }}</option>
-        </select>
+        <div class="py-2.5 hairline-b flex flex-col gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <div class="min-w-0">
+              <div class="text-[13px] font-medium text-label-primary">{{ t('bookmarks.sizeLabel') }}</div>
+              <div class="text-[11px] text-label-tertiary font-mono tnum">{{ sizeDimensionHint }}</div>
+            </div>
+            <UiSegmentedControl
+              data-testid="bookmarks-size-control"
+              class="max-w-full ml-auto"
+              size="xs"
+              :model-value="String(config.size)"
+              :options="sizeOptions"
+              @update:model-value="updateConfigPatch({ size: Number($event) as BookmarkSize })"
+            />
+          </div>
 
-        <span class="text-label-secondary">{{ t('bookmarks.sizeLabel') }}</span>
-        <select
-          :value="config.size"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              size: Number(($event.target as HTMLSelectElement).value) as BookmarkSize,
-            })
-          "
-        >
-          <option :value="1">{{ t('bookmarks.sizeLarge') }}</option>
-          <option :value="2">{{ t('bookmarks.sizeMedium') }}</option>
-          <option :value="3">{{ t('bookmarks.sizeSmall') }}</option>
-          <option :value="4">{{ t('bookmarks.sizeCustom') }}</option>
-        </select>
+          <UiInsetPanel
+            v-if="config.size === 4"
+            class="flex flex-col gap-2.5 p-2.5 animate-fade-soft"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-label-secondary shrink-0">{{ t('bookmarks.customWidthLabel') }}</span>
+              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
+                <input
+                  type="range"
+                  min="40"
+                  max="120"
+                  step="1"
+                  :value="config.customWidth"
+                  class="ui-range flex-1 min-w-0"
+                  @input="
+                    updateConfigPatch({
+                      customWidth: Number(($event.target as HTMLInputElement).value),
+                    })
+                  "
+                />
+                <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
+                  {{ config.customWidth }}px
+                </span>
+              </div>
+            </div>
 
-        <template v-if="config.size === 4">
-          <span class="text-label-secondary">{{ t('bookmarks.customWidthLabel') }}</span>
-          <div class="flex items-center gap-2 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-label-secondary shrink-0">{{ t('bookmarks.customHeightLabel') }}</span>
+              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
+                <input
+                  type="range"
+                  min="16"
+                  max="48"
+                  step="1"
+                  :value="config.customHeight"
+                  class="ui-range flex-1 min-w-0"
+                  @input="
+                    updateConfigPatch({
+                      customHeight: Number(($event.target as HTMLInputElement).value),
+                    })
+                  "
+                />
+                <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
+                  {{ config.customHeight }}px
+                </span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 hairline-t">
+              <span class="text-label-secondary shrink-0">{{ t('bookmarks.customSizeLabel') }}</span>
+              <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span
+                  class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white font-medium text-black shadow-sm"
+                  :style="{
+                    width: `${config.customWidth}px`,
+                    height: `${config.customHeight}px`,
+                    lineHeight: `${config.customHeight}px`,
+                    fontSize: `${customPreviewFontSize}px`,
+                    padding: '0 4px',
+                    boxSizing: 'border-box',
+                  }"
+                >Abc</span>
+                <span class="font-mono tnum text-label-tertiary">
+                  {{ config.customWidth }}×{{ config.customHeight }} / {{ customPreviewFontSize }}px
+                </span>
+              </div>
+            </div>
+          </UiInsetPanel>
+        </div>
+
+        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.mixedLabel')
+          }}</span>
+          <UiSegmentedControl
+            data-testid="bookmarks-mixed-control"
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="config.mixed"
+            :options="mixedOptions"
+            @update:model-value="updateConfigPatch({ mixed: $event as BookmarkMixed })"
+          />
+        </div>
+
+        <UiSettingRow
+          :label="t('bookmarks.animationLabel')"
+          :model-value="config.animation"
+          @update:model-value="updateConfigPatch({ animation: $event })"
+        />
+
+        <UiSettingRow
+          :label="t('bookmarks.followGameZoomLabel')"
+          :description="config.followGameZoom ? t('bookmarks.followGameZoomOn') : t('bookmarks.followGameZoomOff')"
+          :model-value="config.followGameZoom"
+          @update:model-value="updateConfigPatch({ followGameZoom: $event })"
+        />
+
+        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.scaleLabel')
+          }}</span>
+          <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
             <input
               type="range"
-              min="40"
-              max="120"
-              step="1"
-              :value="config.customWidth"
-              class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
+              min="0.5"
+              max="2.5"
+              step="0.05"
+              :value="config.scale ?? 1"
+              class="ui-range flex-1 min-w-0"
               @input="
                 updateConfigPatch({
-                  customWidth: Number(($event.target as HTMLInputElement).value),
+                  scale: Number(($event.target as HTMLInputElement).value),
                 })
               "
             />
             <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
-              {{ config.customWidth }}px
+              {{ Math.round((config.scale ?? 1) * 100) }}%
             </span>
           </div>
+        </div>
 
-          <span class="text-label-secondary">{{ t('bookmarks.customHeightLabel') }}</span>
-          <div class="flex items-center gap-2 min-w-0">
+        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.opacityLabel')
+          }}</span>
+          <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
             <input
               type="range"
-              min="16"
-              max="48"
-              step="1"
-              :value="config.customHeight"
-              class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
+              min="0.3"
+              max="1"
+              step="0.05"
+              :value="config.opacity"
+              class="ui-range flex-1 min-w-0"
               @input="
                 updateConfigPatch({
-                  customHeight: Number(($event.target as HTMLInputElement).value),
+                  opacity: Number(($event.target as HTMLInputElement).value),
                 })
               "
             />
-            <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
-              {{ config.customHeight }}px
+            <span class="w-10 shrink-0 text-right font-mono tnum text-label-secondary">
+              {{ Math.round((config.opacity ?? 1) * 100) }}%
             </span>
           </div>
+        </div>
 
-          <span class="text-label-secondary">{{ t('bookmarks.customSizeLabel') }}</span>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-            <span
-              class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white font-medium text-black shadow-sm"
-              :style="{
-                width: `${config.customWidth}px`,
-                height: `${config.customHeight}px`,
-                lineHeight: `${config.customHeight}px`,
-                fontSize: `${customPreviewFontSize}px`,
-                padding: '0 4px',
-                boxSizing: 'border-box',
-              }"
-            >Abc</span>
-            <span class="font-mono tnum text-label-tertiary">
-              {{ config.customWidth }}×{{ config.customHeight }} / {{ customPreviewFontSize }}px
-            </span>
+        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.marginLabel')
+          }}</span>
+          <div class="flex items-center gap-2 ml-auto">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              :value="config.margin"
+              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
+              @change="
+                updateConfigPatch({
+                  margin: Number(($event.target as HTMLInputElement).value),
+                })
+              "
+            />
+            <span class="text-label-tertiary shrink-0">{{ t('bookmarks.marginUnit') }}</span>
           </div>
-        </template>
-
-        <span class="text-label-secondary">{{ t('bookmarks.followGameZoomLabel') }}</span>
-        <select
-          :value="config.followGameZoom ? 'follow' : 'fixed'"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              followGameZoom: ($event.target as HTMLSelectElement).value === 'follow',
-            })
-          "
-        >
-          <option value="follow">{{ t('bookmarks.followGameZoomOn') }}</option>
-          <option value="fixed">{{ t('bookmarks.followGameZoomOff') }}</option>
-        </select>
-
-        <span class="text-label-secondary">{{ t('bookmarks.scaleLabel') }}</span>
-        <div class="flex items-center gap-2 min-w-0">
-          <input
-            type="range"
-            min="0.5"
-            max="2.5"
-            step="0.05"
-            :value="config.scale ?? 1"
-            class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
-            @input="
-              updateConfigPatch({
-                scale: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-          />
-          <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
-            {{ Math.round((config.scale ?? 1) * 100) }}%
-          </span>
         </div>
 
-        <span class="text-label-secondary">{{ t('bookmarks.mixedLabel') }}</span>
-        <select
-          :value="config.mixed"
-          class="ui-select w-full min-w-0 rounded-lg px-2.5 py-1.5 cursor-pointer"
-          @change="
-            updateConfigPatch({
-              mixed: ($event.target as HTMLSelectElement).value as BookmarkMixed,
-            })
-          "
-        >
-          <option value="no">{{ t('bookmarks.mixedAligned') }}</option>
-          <option value="yes">{{ t('bookmarks.mixedStaggered') }}</option>
-        </select>
-
-        <span class="text-label-secondary">{{ t('bookmarks.opacityLabel') }}</span>
-        <div class="flex items-center gap-2 min-w-0">
-          <input
-            type="range"
-            min="0.3"
-            max="1"
-            step="0.05"
-            :value="config.opacity"
-            class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
-            @input="
-              updateConfigPatch({
-                opacity: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-          />
-          <span class="w-10 shrink-0 text-right font-mono tnum text-label-secondary">
-            {{ Math.round((config.opacity ?? 1) * 100) }}%
-          </span>
-        </div>
-
-        <span class="text-label-secondary">{{ t('bookmarks.hideDelayLabel') }}</span>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-          <input
-            type="number"
-            min="-2"
-            max="60"
-            :value="config.hideDelay"
-            class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
-            @change="
-              updateConfigPatch({
-                hideDelay: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-          />
-          <span class="text-label-tertiary shrink-0">{{ t('bookmarks.hideDelayUnit') }}</span>
+        <div class="pt-2.5 pb-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            t('bookmarks.hideDelayLabel')
+          }}</span>
+          <div class="flex items-center gap-2 ml-auto">
+            <input
+              type="number"
+              min="-2"
+              max="60"
+              :value="config.hideDelay"
+              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
+              @change="
+                updateConfigPatch({
+                  hideDelay: Number(($event.target as HTMLInputElement).value),
+                })
+              "
+            />
+            <span class="text-label-tertiary shrink-0">{{ t('bookmarks.hideDelayUnit') }}</span>
+          </div>
         </div>
       </div>
 

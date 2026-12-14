@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
+import { translate } from '@shared/i18n'
+import { useShellStore } from '@renderer/stores/shellStore'
+import AcceleratorTab from '@renderer/views/AcceleratorTab.vue'
+
+vi.mock('@renderer/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
+  }),
+}))
+
+describe('AcceleratorTab.vue', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('color-codes API P50 by latency threshold, provides P95/P99 tooltip, and renders sparkline after 2 samples', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.engineInfo.mode = 'spawned'
+    store.runtimeStatus = {
+      telemetry: {
+        percentiles: {
+          p50_ms: 120,
+          p95_ms: 210,
+          p99_ms: 340,
+          samples: 10,
+        },
+      },
+    }
+
+    const wrapper = mount(AcceleratorTab, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          CacheControlCard: true,
+          ProxyStrategyCard: true,
+          EngineLogsCard: true,
+        },
+      },
+    })
+
+    const tile = wrapper.get('[data-testid="accel-api-p50-tile"]')
+    const val = wrapper.get('[data-testid="accel-api-p50-value"]')
+    expect(val.text()).toBe('120 ms')
+    expect(val.classes()).toContain('text-sys-green')
+    expect(tile.attributes('title')).toBe(
+      translate('zh', 'accelerator.apiP50Tip', { p50: 120, p95: 210, p99: 340, samples: 10 }),
+    )
+    expect(wrapper.find('[data-testid="accel-p50-sparkline"]').exists()).toBe(false)
+
+    // Second sample pushes history length >= 2 and switches tone to amber
+    store.runtimeStatus = {
+      telemetry: {
+        percentiles: {
+          p50_ms: 420,
+          p95_ms: 610,
+          p99_ms: 820,
+          samples: 15,
+        },
+      },
+    }
+    await nextTick()
+    expect(val.text()).toBe('420 ms')
+    expect(val.classes()).toContain('text-sys-amber')
+    expect(wrapper.find('[data-testid="accel-p50-sparkline"]').exists()).toBe(true)
+
+    // High latency switches tone to red
+    store.runtimeStatus = {
+      telemetry: {
+        percentiles: {
+          p50_ms: 750,
+          p95_ms: 980,
+          p99_ms: 1200,
+          samples: 20,
+        },
+      },
+    }
+    await nextTick()
+    expect(val.classes()).toContain('text-sys-red')
+
+    wrapper.unmount()
+  })
+})

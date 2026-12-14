@@ -443,6 +443,21 @@ const TOOLBAR_BTN_SURFACE_CLASS =
 
       <button
         type="button"
+        data-testid="toolbar-profile-dot"
+        class="titlebar-no-drag hidden min-[360px]:flex min-[520px]:hidden w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center transition-all duration-150 cursor-pointer shrink-0"
+        :class="TOOLBAR_BTN_SURFACE_CLASS"
+        :title="t('toolbar.profileTitle', { name: displayProfileName })"
+        :aria-label="t('toolbar.profileTitle', { name: displayProfileName })"
+        @click="openProfileMenu"
+      >
+        <span
+          class="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-black/10 dark:ring-white/25"
+          :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
+        />
+      </button>
+
+      <button
+        type="button"
         class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[520px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px] shrink-0"
         :title="t('toolbar.profileTitle', { name: displayProfileName })"
         @click="openProfileMenu"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { CheckCircle2, ChevronDown, ChevronUp, Gauge, Globe, Loader2, RefreshCw, Search, X } from 'lucide-vue-next'
+import { CheckCircle2, ChevronDown, Gauge, Globe, Loader2, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
   useShellStore,
   type GoConfig,
@@ -699,15 +699,18 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
+      :aria-expanded="showAdvanced"
       class="flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-[12px] font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
       @click="showAdvanced = !showAdvanced"
     >
       <span>{{ t('accelerator.advancedToggle') }}</span>
-      <ChevronUp v-if="showAdvanced" class="w-4 h-4" />
-      <ChevronDown v-else class="w-4 h-4" />
+      <ChevronDown
+        class="w-4 h-4 transition-transform duration-200 ease-fluid"
+        :class="showAdvanced ? 'rotate-180' : ''"
+      />
     </button>
 
-    <div v-if="showAdvanced" class="flex flex-col pl-1">
+    <div v-if="showAdvanced" class="flex flex-col pl-1 animate-fade-soft">
       <UiSettingRow
         :model-value="enableRamWarmup"
         :disabled="!isConnected"

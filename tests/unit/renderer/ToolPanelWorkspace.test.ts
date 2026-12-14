@@ -364,4 +364,43 @@ describe('ToolPanelWorkspace.vue', () => {
     nav.dispatchEvent(pointerEvent('pointerleave', 'mouse', 120, 14))
     expect(nav.style.getPropertyValue('--specular-opacity')).toBe('0')
   })
+
+  it('exposes tablist semantics and supports ArrowRight and Cmd/Ctrl+1..7 keyboard switching', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    installLoadedTarouState(store)
+    store.appMeta = { ...store.appMeta, platform: 'win32' }
+    store.appSettingsLoaded = true
+    store.appSettings.onboardingCompleted = true
+    const setTabSpy = vi.spyOn(store, 'setActiveTab').mockImplementation(async (tab) => {
+      store.layout.activeTab = tab
+    })
+
+    const wrapper = mount(ToolPanelWorkspace, {
+      global: { plugins: [pinia] },
+    })
+    activeWrapper = wrapper
+
+    const nav = wrapper.get('nav[role="tablist"]')
+    const tabs = nav.findAll('button[role="tab"]')
+    expect(tabs.length).toBe(7)
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+
+    await nav.trigger('keydown', { key: 'ArrowRight' })
+    expect(setTabSpy).toHaveBeenLastCalledWith('accelerator')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', ctrlKey: true, cancelable: true }))
+    expect(setTabSpy).toHaveBeenLastCalledWith('bookmarks')
+
+    // Shortcuts inside an editable input must be ignored
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    try {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: '1', ctrlKey: true, bubbles: true }))
+      expect(setTabSpy).toHaveBeenLastCalledWith('bookmarks')
+    } finally {
+      input.remove()
+    }
+  })
 })

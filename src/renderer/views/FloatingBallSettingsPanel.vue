@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   Bookmark,
   CircleDot,
@@ -33,6 +33,16 @@ const { t } = useI18n()
 const balls = computed(() => store.floatingBallState.balls)
 const activeCount = computed(() => balls.value.filter((b) => b.enabled).length)
 const canAddMore = computed(() => balls.value.length < FLOATING_BALL_MAX_COUNT)
+const confirmDeleteBallId = ref<string | null>(null)
+
+function handleDeleteBall(ballId: string): void {
+  if (confirmDeleteBallId.value !== ballId) {
+    confirmDeleteBallId.value = ballId
+    return
+  }
+  confirmDeleteBallId.value = null
+  void store.removeFloatingBall(ballId)
+}
 
 function buildGlassPreviewStyle(ball: FloatingBallItem): Record<string, string> {
   const { r, g, b } = hexToRgb(ball.color)
@@ -211,7 +221,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
               :max="FLOATING_BALL_MAX_OPACITY"
               step="0.02"
               :value="ball.opacity"
-              class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
+              class="ui-range flex-1 min-w-0"
               @input="
                 store.updateFloatingBall(ball.id, {
                   opacity: Number(($event.target as HTMLInputElement).value),
@@ -255,15 +265,36 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           </UiButton>
         </div>
 
-        <UiButton
-          size="xs"
-          variant="danger"
-          :title="t('settings.floatingBall.deleteBtn')"
-          @click="store.removeFloatingBall(ball.id)"
-        >
-          <template #icon><Trash2 class="w-3 h-3" /></template>
-          {{ t('settings.floatingBall.deleteBtn') }}
-        </UiButton>
+        <div class="flex items-center gap-1 ml-auto">
+          <template v-if="confirmDeleteBallId === ball.id">
+            <UiButton
+              size="xs"
+              variant="desktop"
+              @click="confirmDeleteBallId = null"
+            >
+              {{ t('common.cancel') }}
+            </UiButton>
+            <UiButton
+              size="xs"
+              variant="danger"
+              data-testid="floating-ball-delete-confirm"
+              @click="handleDeleteBall(ball.id)"
+            >
+              {{ t('settings.floatingBall.confirmDeleteBtn') }}
+            </UiButton>
+          </template>
+          <UiButton
+            v-else
+            size="xs"
+            variant="danger"
+            data-testid="floating-ball-delete-btn"
+            :title="t('settings.floatingBall.deleteBtn')"
+            @click="handleDeleteBall(ball.id)"
+          >
+            <template #icon><Trash2 class="w-3 h-3" /></template>
+            {{ t('settings.floatingBall.deleteBtn') }}
+          </UiButton>
+        </div>
       </div>
     </UiCard>
   </div>

@@ -25,6 +25,7 @@ import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiCheckbox from '../components/ui/UiCheckbox.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
@@ -399,14 +400,9 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
               <p class="opacity-90 leading-snug">
                 {{ t('accounts.clearSessionConfirmDesc') }}
               </p>
-              <label class="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  v-model="clearSessionIncludeExt"
-                  type="checkbox"
-                  class="accent-amber-500 cursor-pointer"
-                />
-                <span>{{ t('accounts.clearSessionIncludeExtOption') }}</span>
-              </label>
+              <UiCheckbox v-model="clearSessionIncludeExt" tone="amber">
+                {{ t('accounts.clearSessionIncludeExtOption') }}
+              </UiCheckbox>
               <div class="flex items-center justify-end gap-2">
                 <UiButton size="xs" variant="desktop" @click="clearSessionProfileId = null">
                   {{ t('common.cancel') }}

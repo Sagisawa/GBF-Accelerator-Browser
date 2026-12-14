@@ -160,4 +160,35 @@ describe('SettingsTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('requires inline confirmation before resetting default gestures or deleting a binding', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    const resetSpy = vi.spyOn(store, 'resetGestureConfig').mockResolvedValue(store.gestureConfig)
+    const updateSpy = vi.spyOn(store, 'updateGestureConfig').mockResolvedValue(store.gestureConfig)
+
+    const wrapper = mount(SettingsTab, { global: { plugins: [pinia] } })
+    await nextTick()
+
+    await wrapper.get('[data-testid="gestures-reset-defaults-btn"]').trigger('click')
+    expect(resetSpy).not.toHaveBeenCalled()
+    const resetConfirm = wrapper.get('[data-testid="gestures-reset-confirm"]')
+    const confirmResetBtn = resetConfirm
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'gestures.confirmResetBtn'))
+    expect(confirmResetBtn).toBeDefined()
+    await confirmResetBtn!.trigger('click')
+    expect(resetSpy).toHaveBeenCalledTimes(1)
+
+    const deleteBtn = wrapper.find('[data-testid="gesture-delete-btn"]')
+    expect(deleteBtn.exists()).toBe(true)
+    await deleteBtn.trigger('click')
+    expect(updateSpy).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="gesture-delete-confirm-btn"]').trigger('click')
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
 })

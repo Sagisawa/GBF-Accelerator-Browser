@@ -46,6 +46,8 @@ const padCanvas = ref<HTMLCanvasElement | null>(null)
 const isRecordingPad = ref(false)
 /** Hover recording: the macOS modifier is held and no mouse button is pressed. */
 const isModifierRecording = ref(false)
+const confirmResetDefaults = ref(false)
+const confirmDeletePattern = ref<string | null>(null)
 
 const padRecognizer = new GestureRecognizer({
   activationDistancePx: 10,
@@ -170,10 +172,21 @@ function clonePlainBinding(b: {
 }
 
 function removeBinding(pattern: string): void {
+  confirmDeletePattern.value = null
   const nextBindings = config.value.bindings
     .filter((b) => b.pattern !== pattern)
     .map(clonePlainBinding)
   updatePatch({ bindings: nextBindings })
+}
+
+function requestRemoveBinding(pattern: string): void {
+  confirmResetDefaults.value = false
+  confirmDeletePattern.value = confirmDeletePattern.value === pattern ? null : pattern
+}
+
+function requestResetDefaults(): void {
+  confirmDeletePattern.value = null
+  confirmResetDefaults.value = !confirmResetDefaults.value
 }
 
 function appendDirection(dir: GestureDirection): void {
@@ -211,6 +224,8 @@ function saveNewBinding(): void {
 }
 
 function resetDefaults(): void {
+  confirmResetDefaults.value = false
+  confirmDeletePattern.value = null
   void store.resetGestureConfig()
   newPattern.value = ''
   clearPadCanvas()
@@ -503,7 +518,7 @@ onBeforeUnmount(() => {
             max="8"
             step="1"
             :value="config.trailWidth"
-            class="w-28 min-w-0 ml-auto accent-sky-500 cursor-pointer"
+            class="ui-range w-28 min-w-0 ml-auto"
             @input="updatePatch({ trailWidth: Number(($event.target as HTMLInputElement).value) })"
           />
         </div>
@@ -514,12 +529,36 @@ onBeforeUnmount(() => {
     <UiCard>
       <UiCardHeader :title="t('gestures.bindingsTitle')">
         <template #actions>
-          <UiButton size="xs" variant="desktop" :title="t('gestures.resetTip')" @click="resetDefaults">
+          <UiButton
+            size="xs"
+            variant="desktop"
+            data-testid="gestures-reset-defaults-btn"
+            :title="t('gestures.resetTip')"
+            @click="requestResetDefaults"
+          >
             <template #icon><RotateCcw class="w-3.5 h-3.5" /></template>
             {{ t('gestures.resetBtn') }}
           </UiButton>
         </template>
       </UiCardHeader>
+
+      <UiInsetPanel
+        v-if="confirmResetDefaults"
+        data-testid="gestures-reset-confirm"
+        tone="amber"
+        class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+      >
+        <div class="font-semibold">{{ t('gestures.confirmResetTitle') }}</div>
+        <p class="opacity-90 leading-snug">{{ t('gestures.confirmResetDesc') }}</p>
+        <div class="flex items-center justify-end gap-2">
+          <UiButton size="xs" variant="desktop" @click="confirmResetDefaults = false">
+            {{ t('common.cancel') }}
+          </UiButton>
+          <UiButton size="xs" variant="danger" @click="resetDefaults">
+            {{ t('gestures.confirmResetBtn') }}
+          </UiButton>
+        </div>
+      </UiInsetPanel>
 
       <div v-if="config.bindings.length === 0" class="text-[12px] text-label-tertiary py-3 text-center">
         {{ t('gestures.emptyBindings') }}
@@ -552,11 +591,33 @@ onBeforeUnmount(() => {
               </option>
             </select>
 
+            <template v-if="confirmDeletePattern === binding.pattern">
+              <UiButton
+                size="xs"
+                variant="danger"
+                data-testid="gesture-delete-confirm-btn"
+                class="shrink-0"
+                @click="removeBinding(binding.pattern)"
+              >
+                {{ t('gestures.confirmDeleteBtn') }}
+              </UiButton>
+              <UiButton
+                size="xs"
+                variant="desktop"
+                class="shrink-0"
+                @click="confirmDeletePattern = null"
+              >
+                {{ t('common.cancel') }}
+              </UiButton>
+            </template>
             <button
+              v-else
               type="button"
+              data-testid="gesture-delete-btn"
               class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-red hover:bg-sys-redBg transition-colors cursor-pointer shrink-0"
               :title="t('gestures.deleteTip')"
-              @click="removeBinding(binding.pattern)"
+              :aria-label="t('gestures.deleteTip')"
+              @click="requestRemoveBinding(binding.pattern)"
             >
               <Trash2 class="w-3.5 h-3.5" />
             </button>

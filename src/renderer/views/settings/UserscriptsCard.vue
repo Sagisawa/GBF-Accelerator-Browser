@@ -17,6 +17,7 @@ import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiCheckbox from '../../components/ui/UiCheckbox.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
@@ -25,6 +26,7 @@ const store = useShellStore()
 const { t } = useI18n()
 
 const pendingUserscriptRiskConfirm = ref(false)
+const confirmRemoveScriptId = ref<string | null>(null)
 const userscriptBusy = ref(false)
 const userscriptUrlBusy = ref(false)
 const userscriptUrlInput = ref('')
@@ -256,6 +258,11 @@ async function handleClearUserscriptStorage(scriptId: string, name: string): Pro
 
 async function handleRemoveUserscriptItem(scriptId: string): Promise<void> {
   if (userscriptControlsDisabled.value) return
+  if (confirmRemoveScriptId.value !== scriptId) {
+    confirmRemoveScriptId.value = scriptId
+    return
+  }
+  confirmRemoveScriptId.value = null
   userscriptBusy.value = true
   try {
     const res = await store.removeUserscript(scriptId)
@@ -501,10 +508,31 @@ function formatUserscriptWarning(code: string): string {
               >
                 <Eraser class="w-3 h-3" />
               </button>
+              <template v-if="confirmRemoveScriptId === script.id">
+                <UiButton
+                  size="xs"
+                  variant="danger"
+                  data-testid="userscript-delete-confirm"
+                  :disabled="userscriptControlsDisabled"
+                  @click="handleRemoveUserscriptItem(script.id)"
+                >
+                  {{ t('settings.userscripts.confirmDeleteBtn') }}
+                </UiButton>
+                <UiButton
+                  size="xs"
+                  variant="desktop"
+                  @click="confirmRemoveScriptId = null"
+                >
+                  {{ t('common.cancel') }}
+                </UiButton>
+              </template>
               <button
+                v-else
                 type="button"
+                data-testid="userscript-delete-btn"
                 class="w-6 h-6 rounded-lg ui-control flex items-center justify-center text-sys-red cursor-pointer"
                 :title="t('settings.userscripts.deleteTip')"
+                :aria-label="t('settings.userscripts.deleteTip')"
                 :disabled="userscriptControlsDisabled"
                 @click="handleRemoveUserscriptItem(script.id)"
               >
@@ -565,20 +593,16 @@ function formatUserscriptWarning(code: string): string {
         />
       </div>
 
-      <label
-        class="flex items-start gap-2 text-[11.5px] text-label-tertiary select-none pt-0.5"
-        :class="userscriptControlsDisabled ? 'cursor-not-allowed' : 'cursor-pointer'"
+      <UiCheckbox
+        tone="amber"
+        class="text-[11.5px] text-label-tertiary pt-0.5"
+        :model-value="store.userscriptStatus.clipboardReadEnabled"
+        :disabled="userscriptControlsDisabled"
         :title="t('settings.userscripts.clipboardReadDesc')"
+        @update:model-value="handleToggleUserscriptClipboardRead"
       >
-        <input
-          type="checkbox"
-          class="mt-0.5 accent-amber-500 cursor-pointer"
-          :checked="store.userscriptStatus.clipboardReadEnabled"
-          :disabled="userscriptControlsDisabled"
-          @change="handleToggleUserscriptClipboardRead(($event.target as HTMLInputElement).checked)"
-        />
-        <span>{{ t('settings.userscripts.clipboardReadLabel') }}</span>
-      </label>
+        {{ t('settings.userscripts.clipboardReadLabel') }}
+      </UiCheckbox>
     </div>
 
     <UiInsetPanel

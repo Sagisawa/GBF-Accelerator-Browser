@@ -20,6 +20,7 @@ import {
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
+import { useGlassTabBar } from '../composables/useGlassTabBar'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
@@ -131,97 +132,21 @@ function onSelectSubTab(next: SettingsSubTab): void {
   }
 }
 
-const subTabNavRef = ref<HTMLElement | null>(null)
-const subTabButtonRefs: Partial<Record<SettingsSubTab, HTMLButtonElement | null>> = {}
-const subTabIndicator = ref<{ x: number; width: number; ready: boolean; animate: boolean }>({
-  x: 0,
-  width: 0,
-  ready: false,
-  animate: false,
-})
-let subTabResizeObserver: ResizeObserver | null = null
-let subTabSpecularFrame: number | null = null
-let subTabSpecularPoint: { x: number; y: number } | null = null
-
-function onSubTabNavPointerMove(event: PointerEvent): void {
-  if (event.pointerType === 'touch') return
-  subTabSpecularPoint = { x: event.clientX, y: event.clientY }
-  if (subTabSpecularFrame !== null) return
-  subTabSpecularFrame = requestAnimationFrame(() => {
-    subTabSpecularFrame = null
-    const nav = subTabNavRef.value
-    const point = subTabSpecularPoint
-    if (!nav || !point) return
-    const rect = nav.getBoundingClientRect()
-    nav.style.setProperty('--specular-x', `${Math.round(point.x - rect.left)}px`)
-    nav.style.setProperty('--specular-y', `${Math.round(point.y - rect.top)}px`)
-    nav.style.setProperty('--specular-opacity', '1')
-  })
-}
-
-function onSubTabNavPointerLeave(): void {
-  subTabSpecularPoint = null
-  if (subTabSpecularFrame !== null) {
-    cancelAnimationFrame(subTabSpecularFrame)
-    subTabSpecularFrame = null
-  }
-  subTabNavRef.value?.style.setProperty('--specular-opacity', '0')
-}
-
-function setSubTabButtonRef(id: SettingsSubTab, el: unknown): void {
-  subTabButtonRefs[id] = el instanceof HTMLButtonElement ? el : null
-}
-
-function updateSubTabIndicator(animate: boolean): void {
-  const nav = subTabNavRef.value
-  const btn = subTabButtonRefs[activeSubTab.value]
-  if (!nav || !btn || btn.offsetWidth <= 0) {
-    subTabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
-    return
-  }
-  const shouldAnimate = animate && subTabIndicator.value.ready
-  subTabIndicator.value = {
-    x: btn.offsetLeft,
-    width: btn.offsetWidth,
-    ready: true,
-    animate: shouldAnimate,
-  }
-}
-
-watch(
-  subTabNavRef,
-  async (nav) => {
-    subTabResizeObserver?.disconnect()
-    subTabResizeObserver = null
-    if (!nav) {
-      subTabIndicator.value = { x: 0, width: 0, ready: false, animate: false }
-      return
-    }
-    if (typeof ResizeObserver !== 'undefined') {
-      subTabResizeObserver = new ResizeObserver(() => {
-        updateSubTabIndicator(false)
-      })
-      subTabResizeObserver.observe(nav)
-    }
-    await nextTick()
-    updateSubTabIndicator(false)
-  },
-  { flush: 'post' },
-)
-
-watch(
-  [
-    activeSubTab,
+const {
+  navRef: subTabNavRef,
+  indicator: subTabIndicator,
+  setButtonRef: setSubTabButtonRef,
+  onNavPointerMove: onSubTabNavPointerMove,
+  onNavPointerLeave: onSubTabNavPointerLeave,
+  handleTablistKeydown: handleSubTabKeydown,
+} = useGlassTabBar<SettingsSubTab>({
+  activeId: activeSubTab,
+  animateDeps: [
     () => store.appSettings.language,
     hasActiveExperimentalFeatures,
     updateSubTabDot,
   ],
-  async () => {
-    await nextTick()
-    updateSubTabIndicator(true)
-  },
-  { flush: 'post' },
-)
+})
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
   { value: 'zh', label: '简中' },
@@ -361,13 +286,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearSectionFlash()
-  if (subTabSpecularFrame !== null) {
-    cancelAnimationFrame(subTabSpecularFrame)
-    subTabSpecularFrame = null
-  }
-  subTabSpecularPoint = null
-  subTabResizeObserver?.disconnect()
-  subTabResizeObserver = null
 })
 
 watch(
@@ -425,10 +343,19 @@ watch(
     >
       <nav
         ref="subTabNavRef"
+        role="tablist"
+        :aria-label="t('settings.subTabs.tablistLabel')"
         data-testid="settings-subtabs"
         class="nav-glass nav-specular pointer-events-auto shrink-0 w-fit max-w-full rounded-full p-0.5 flex items-center gap-0.5 overflow-hidden cursor-default select-none"
         @pointermove="onSubTabNavPointerMove"
         @pointerleave="onSubTabNavPointerLeave"
+        @keydown="
+          handleSubTabKeydown(
+            $event,
+            subTabOptions.map((tab) => tab.value),
+            onSelectSubTab,
+          )
+        "
       >
         <div
           v-if="subTabIndicator.ready"
@@ -449,9 +376,11 @@ watch(
           :key="tab.value"
           :ref="(el) => setSubTabButtonRef(tab.value, el)"
           type="button"
+          role="tab"
           :title="tab.label"
-          :aria-pressed="activeSubTab === tab.value"
-          class="relative z-10 h-7 px-2.5 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 min-w-0 select-none"
+          :aria-selected="activeSubTab === tab.value"
+          :tabindex="activeSubTab === tab.value ? 0 : -1"
+          class="relative z-10 h-7 px-2.5 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 min-w-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
           :class="
             activeSubTab === tab.value
               ? 'text-sys-blue font-bold'
@@ -482,7 +411,7 @@ watch(
     </div>
 
     <!-- Sub-tab 1: General -->
-    <template v-if="activeSubTab === 'general'">
+    <div v-if="activeSubTab === 'general'" key="general" class="flex flex-col gap-4 animate-tab-in">
       <!-- Appearance Theme & Language Card -->
       <UiCard>
         <UiCardHeader :title="t('settings.appearance.title')">
@@ -583,10 +512,10 @@ watch(
         />
         <ExtensionNotificationsCard />
       </div>
-    </template>
+    </div>
 
     <!-- Sub-tab 2: Labs & Add-ons -->
-    <template v-else-if="activeSubTab === 'extensions'">
+    <div v-else-if="activeSubTab === 'extensions'" key="extensions" class="flex flex-col gap-4 animate-tab-in">
       <div ref="userscriptsSectionRef" class="scroll-mt-2">
         <UserscriptsCard />
       </div>
@@ -671,10 +600,10 @@ watch(
           }}
         </UiInsetPanel>
       </UiCard>
-    </template>
+    </div>
 
     <!-- Sub-tab 3: Data & Maintenance -->
-    <template v-else>
+    <div v-else key="maintenance" class="flex flex-col gap-4 animate-tab-in">
       <UpdateCard />
 
       <!-- Onboarding Card -->
@@ -694,6 +623,6 @@ watch(
       </UiCard>
 
       <DataBackupCard />
-    </template>
+    </div>
   </div>
 </template>

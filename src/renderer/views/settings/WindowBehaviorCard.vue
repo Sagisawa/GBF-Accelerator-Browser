@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  ChevronUp,
   Columns2,
   Ellipsis,
   Globe,
@@ -619,8 +618,10 @@ function applyBossKeyPreset(acc: string): void {
               @click="quickSitesExpanded = !quickSitesExpanded"
             >
               <span class="inline-flex items-center gap-1.5 font-medium">
-                <ChevronUp v-if="quickSitesExpanded" class="w-3.5 h-3.5 shrink-0" />
-                <ChevronDown v-else class="w-3.5 h-3.5 shrink-0" />
+                <ChevronDown
+                  class="w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-fluid"
+                  :class="quickSitesExpanded ? 'rotate-180' : ''"
+                />
                 <span>{{ t('settings.window.quickSitesToggleLabel', { count: quickSites.length }) }}</span>
               </span>
             </button>
@@ -628,7 +629,7 @@ function applyBossKeyPreset(acc: string): void {
             <UiInsetPanel
               v-if="quickSitesExpanded"
               data-testid="quick-sites-panel"
-              class="p-2.5 flex flex-col gap-2 text-[12px]"
+              class="p-2.5 flex flex-col gap-2 text-[12px] animate-fade-soft"
             >
               <p
                 data-testid="quick-sites-usage-hint"
@@ -841,8 +842,10 @@ function applyBossKeyPreset(acc: string): void {
               @click="immersiveDetailsExpanded = !immersiveDetailsExpanded"
             >
               <span class="inline-flex items-center gap-1.5 font-medium">
-                <ChevronUp v-if="immersiveDetailsExpanded" class="w-3.5 h-3.5 shrink-0" />
-                <ChevronDown v-else class="w-3.5 h-3.5 shrink-0" />
+                <ChevronDown
+                  class="w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-fluid"
+                  :class="immersiveDetailsExpanded ? 'rotate-180' : ''"
+                />
                 <span>
                   {{
                     t(
@@ -897,7 +900,7 @@ function applyBossKeyPreset(acc: string): void {
                     :max="MAX_IMMERSIVE_HANDLE_OPACITY"
                     :step="IMMERSIVE_HANDLE_OPACITY_STEP"
                     :value="immersiveHandleOpacity"
-                    class="flex-1 min-w-0 accent-sky-500 cursor-pointer"
+                    class="ui-range flex-1 min-w-0"
                     @input="
                       store.setImmersiveHandleOpacity(
                         clampImmersiveHandleOpacity(Number(($event.target as HTMLInputElement).value)),
