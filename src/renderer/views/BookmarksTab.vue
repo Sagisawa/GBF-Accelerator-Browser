@@ -21,6 +21,8 @@ import {
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
   getBookmarkFontColor,
+  MAX_BOOKMARK_OPACITY,
+  MIN_BOOKMARK_OPACITY,
   sanitizeBookmarkColor,
   sanitizeBookmarkUrl,
   type BookmarkAlign,
@@ -1014,8 +1016,9 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
             <input
               type="range"
-              min="0.3"
-              max="1"
+              data-testid="bookmarks-opacity-slider"
+              :min="MIN_BOOKMARK_OPACITY"
+              :max="MAX_BOOKMARK_OPACITY"
               step="0.05"
               :value="config.opacity"
               class="ui-range flex-1 min-w-0"

@@ -141,4 +141,28 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('allows setting idle opacity down to 0% from the appearance slider', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG, opacity: 0.8 },
+      list: [],
+    }
+    const updateSpy = vi.spyOn(store, 'updateBookmarkConfig').mockResolvedValue(store.bookmarkState)
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const opacitySlider = wrapper.get('[data-testid="bookmarks-opacity-slider"]')
+    expect(opacitySlider.attributes('min')).toBe('0')
+    expect(opacitySlider.attributes('max')).toBe('1')
+
+    await opacitySlider.setValue('0')
+    expect(updateSpy).toHaveBeenCalledWith({ opacity: 0 })
+
+    wrapper.unmount()
+  })
 })

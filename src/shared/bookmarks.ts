@@ -88,6 +88,8 @@ export const MIN_BOOKMARK_CUSTOM_WIDTH = 40
 export const MAX_BOOKMARK_CUSTOM_WIDTH = 120
 export const MIN_BOOKMARK_CUSTOM_HEIGHT = 16
 export const MAX_BOOKMARK_CUSTOM_HEIGHT = 48
+export const MIN_BOOKMARK_OPACITY = 0
+export const MAX_BOOKMARK_OPACITY = 1
 
 export const DEFAULT_BOOKMARK_CONFIG: BookmarkConfig = {
   enabled: true,
@@ -739,7 +741,7 @@ export function sanitizeBookmarkConfig(
       ? src.opacity
       : Number.parseFloat(String(src.opacity ?? DEFAULT_BOOKMARK_CONFIG.opacity))
   const opacity = Number.isFinite(rawOpacity)
-    ? Math.round(Math.max(0.3, Math.min(1, rawOpacity)) * 100) / 100
+    ? Math.round(Math.max(MIN_BOOKMARK_OPACITY, Math.min(MAX_BOOKMARK_OPACITY, rawOpacity)) * 100) / 100
     : DEFAULT_BOOKMARK_CONFIG.opacity
   const keymapEnabled =
     typeof src.keymapEnabled === 'boolean'

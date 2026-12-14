@@ -231,7 +231,7 @@ describe('bookmarks', () => {
       position: 'top',
       align: 'justify',
       mixed: 'maybe',
-      opacity: 0.05,
+      opacity: -0.2,
     })
 
     expect(cfg).toEqual({
@@ -241,8 +241,11 @@ describe('bookmarks', () => {
       size: DEFAULT_BOOKMARK_CONFIG.size,
       customWidth: 120,
       customHeight: 16,
-      opacity: 0.3,
+      opacity: 0,
     })
+    expect(sanitizeBookmarkConfig({ opacity: 0 }).opacity).toBe(0)
+    expect(sanitizeBookmarkConfig({ opacity: 0.05 }).opacity).toBe(0.05)
+    expect(sanitizeBookmarkConfig({ opacity: 1.5 }).opacity).toBe(1)
     expect(
       sanitizeBookmarkConfig({ size: 4, customWidth: 90, customHeight: 32 }),
     ).toMatchObject({ size: 4, customWidth: 90, customHeight: 32 })
@@ -1090,5 +1093,12 @@ describe('bookmarks', () => {
     expect(missingList.error).toContain('ブックマーク配列')
 
     manager.dispose()
+  })
+
+  it('scopes expanded box-shadow strictly to anchor bookmarks rather than empty spacer divs', () => {
+    const htmlPath = path.resolve(__dirname, '../../src/renderer/bookmarkOverlay.html')
+    const html = fs.readFileSync(htmlPath, 'utf8')
+    expect(html).toContain('#gbf-bookmark-lacia.is-expanded a.bookmark-item-lacia {')
+    expect(html).not.toMatch(/#gbf-bookmark-lacia\.is-expanded\s+\.bookmark-item-lacia\b/)
   })
 })
