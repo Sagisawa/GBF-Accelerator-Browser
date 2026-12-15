@@ -1028,4 +1028,81 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders a non-interactive centered title when address bar is hidden, suppresses duplicate Row 1 address bar at Tier >= 1, and fuses bottom border', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      addressBarVisible: false,
+    })
+    store.layout = reactive({
+      ...store.layout,
+      gameEntry: 'web',
+      gameZoomFactor: 1,
+      topChromeTier: 0,
+    })
+
+    let focusAddressBarListener: (() => void) | null = null
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        onFocusAddressBar: (cb: () => void) => {
+          focusAddressBarListener = cb
+          return () => {
+            focusAddressBarListener = null
+          }
+        },
+      },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      const centerTitle = wrapper.get('[data-testid="toolbar-center-title"]')
+      expect(centerTitle.classes()).toContain('pointer-events-none')
+      expect(centerTitle.text()).toBe('Granblue Fantasy')
+      expect(wrapper.get('header').classes()).not.toContain('!border-b-0')
+
+      // Even when addressBarVisible is true, Tier 1 suppresses Row 1 address bar and emits focus-row-address-bar
+      store.appSettings.addressBarVisible = true
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
+
+      store.layout.gameEntry = 'gree'
+      store.layout.gameZoomFactor = 1.2
+      store.layout.topChromeTier = 1
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="toolbar-center-title"]').text()).toBe('GBF · GREE · 120%')
+      expect(wrapper.get('header').classes()).toContain('!border-b-0')
+
+      focusAddressBarListener!()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.emitted('focus-row-address-bar')).toHaveLength(1)
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+
+      // When bookmarks-first is active at Tier 1, address row is NOT shown yet so Row 1 address bar stays available
+      store.layout.topChromeOrder = 'bookmarks-first'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(true)
+
+      store.layout.topChromeTier = 2
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

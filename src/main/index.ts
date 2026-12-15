@@ -909,6 +909,14 @@ async function bootstrap(): Promise<void> {
         if (changes.addressBar) {
           runtime.companionWindows.syncAddressBarSettings()
         }
+        if (changes.topChromeLayout) {
+          runtime.windowManager.syncTopChromeLayout(
+            settings.topChromeOrder,
+            settings.topChromeTier,
+            { animate: true },
+          )
+          runtime.companionWindows.syncTopChromeSettings({ animate: true })
+        }
       }
       if (changes.theme) {
         applyMacDockIcon(settings.theme)

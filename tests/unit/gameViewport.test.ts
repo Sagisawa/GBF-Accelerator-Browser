@@ -8,9 +8,11 @@ import {
   applyWebZoomToMetrics,
   clampWindowBoundsToWorkArea,
   computeDefaultWindowHeight,
+  computeEffectiveTopChromeTier,
   computeGameViewportLayout,
   computeGameViewportScale,
   computeOsMinWindowOuterWidth,
+  computeTopChromeExtraHeight,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
@@ -24,6 +26,8 @@ import {
   sanitizeGamePageMetrics,
   STABLE_GBF_VIEW_MIN_WIDTH,
   STABLE_MOBILE_GBF_VIEW_WIDTH,
+  TOP_ADDRESS_BAR_HEIGHT,
+  TOP_BOOKMARK_BAR_HEIGHT,
   WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH,
   WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX,
 } from '../../src/main/gameViewport'
@@ -1599,5 +1603,141 @@ describe('computeOsMinWindowOuterWidth', () => {
     expect(isExternalBrowsingUrl('javascript:alert(1)')).toBe(false)
     expect(isExternalBrowsingUrl('file:///C:/Windows/win.ini')).toBe(false)
     expect(isExternalBrowsingUrl('not a url')).toBe(false)
+  })
+
+  it('computes effective pull-down top chrome tiers (0/1/2), clamps on short windows, and shifts clipBounds.y without changing game width', () => {
+    expect(computeTopChromeExtraHeight(0)).toBe(0)
+    expect(computeTopChromeExtraHeight(1)).toBe(TOP_ADDRESS_BAR_HEIGHT)
+    expect(computeTopChromeExtraHeight(2)).toBe(TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT)
+
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 0,
+        contentHeight: 1000,
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(0)
+
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 1,
+        contentHeight: 800,
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(1)
+
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        contentHeight: 800,
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(2)
+
+    // Onboarding or immersive hidden collapses effective tier to 0
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        contentHeight: 800,
+        titleBarHeight: 34,
+        onboardingActive: true,
+        immersiveHidden: false,
+      }),
+    ).toBe(0)
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        contentHeight: 800,
+        titleBarHeight: 0,
+        onboardingActive: false,
+        immersiveHidden: true,
+      }),
+    ).toBe(0)
+
+    // Ultra-short windows gracefully clamp tier 2 -> 1 or 0
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        contentHeight: 200,
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(1)
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        contentHeight: 170,
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(0)
+
+    const tier0Layout = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentHeight: 1000,
+      topBarHeight: 34,
+    })
+    const tier1Layout = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentHeight: 1000,
+      topBarHeight: 34 + TOP_ADDRESS_BAR_HEIGHT,
+    })
+    const tier2Layout = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentHeight: 1000,
+      topBarHeight: 34 + TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT,
+    })
+    expect(tier1Layout.clipBounds.y).toBe(68)
+    expect(tier1Layout.clipBounds.height).toBe(1000 - 68)
+    expect(tier1Layout.gameBounds.width).toBe(tier0Layout.gameBounds.width)
+    expect(tier2Layout.clipBounds.y).toBe(100)
+    expect(tier2Layout.clipBounds.height).toBe(1000 - 100)
+    expect(tier2Layout.gameBounds.width).toBe(tier0Layout.gameBounds.width)
+    expect(tier2Layout.clipBounds.width).toBe(tier0Layout.clipBounds.width)
+
+    // Pinned gameHeight keeps gameBounds.height stable during animated clip transitions
+    const pinnedLayout = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentHeight: 1000,
+      topBarHeight: 68,
+      pinnedGameHeight: 966,
+    })
+    expect(pinnedLayout.clipBounds.y).toBe(68)
+    expect(pinnedLayout.clipBounds.height).toBe(932)
+    expect(pinnedLayout.gameBounds.height).toBe(966)
+
+    // Smaller-than-clip pinnedGameHeight is ignored so view never underfills clip
+    const clampedPinnedLayout = computeGameViewportLayout({
+      ...BASE_INPUT,
+      contentHeight: 1000,
+      topBarHeight: 50,
+      pinnedGameHeight: 800,
+    })
+    expect(clampedPinnedLayout.gameBounds.height).toBe(950)
+
+    // Bookmarks-first order uses 32px for Tier 1 instead of 34px, and allows 187px window height
+    expect(computeTopChromeExtraHeight(0, 'bookmarks-first')).toBe(0)
+    expect(computeTopChromeExtraHeight(1, 'bookmarks-first')).toBe(TOP_BOOKMARK_BAR_HEIGHT)
+    expect(computeTopChromeExtraHeight(2, 'bookmarks-first')).toBe(
+      TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT,
+    )
+    expect(
+      computeEffectiveTopChromeTier({
+        tier: 2,
+        order: 'bookmarks-first',
+        contentHeight: 187, // 34 + 32 + 120 = 186 -> allows Tier 1 bookmarks-first (187 > 186), whereas address-first needed > 188
+        titleBarHeight: 34,
+        onboardingActive: false,
+        immersiveHidden: false,
+      }),
+    ).toBe(1)
   })
 })

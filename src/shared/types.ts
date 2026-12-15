@@ -1,3 +1,4 @@
+import type { BookmarkItem } from './bookmarks'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
 
@@ -95,6 +96,46 @@ export interface TopToastOverlayState {
 }
 
 export type ImmersiveToolbarTriggerMode = 'handle' | 'hover' | 'shortcut'
+
+export type TopChromeTier = 0 | 1 | 2
+
+export interface TopChromeMotionPayload {
+  extraHeight: number | null
+  animating: boolean
+}
+
+export const DEFAULT_TOP_CHROME_TIER: TopChromeTier = 0
+
+export function sanitizeTopChromeTier(raw: unknown): TopChromeTier {
+  if (raw === 1 || raw === 2) return raw
+  return 0
+}
+
+export type TopChromeOrder = 'address-first' | 'bookmarks-first'
+
+export const DEFAULT_TOP_CHROME_ORDER: TopChromeOrder = 'address-first'
+
+export function sanitizeTopChromeOrder(raw: unknown): TopChromeOrder {
+  return raw === 'bookmarks-first' ? 'bookmarks-first' : 'address-first'
+}
+
+export function isTopChromeAddressRowVisible(
+  tier: TopChromeTier | undefined,
+  order: TopChromeOrder | undefined,
+): boolean {
+  const t = sanitizeTopChromeTier(tier)
+  const o = sanitizeTopChromeOrder(order)
+  return o === 'bookmarks-first' ? t >= 2 : t >= 1
+}
+
+export function isTopChromeBookmarkRowVisible(
+  tier: TopChromeTier | undefined,
+  order: TopChromeOrder | undefined,
+): boolean {
+  const t = sanitizeTopChromeTier(tier)
+  const o = sanitizeTopChromeOrder(order)
+  return o === 'bookmarks-first' ? t >= 1 : t >= 2
+}
 
 export type ImmersiveHoverArea = 'center' | 'full'
 
@@ -424,6 +465,8 @@ export interface LayoutState {
   isMaximized?: boolean
   immersiveMode?: boolean
   immersiveToolbarRevealed?: boolean
+  topChromeTier?: TopChromeTier
+  topChromeOrder?: TopChromeOrder
   scrollXAnomaly?: boolean
   gameHoleWidth?: number | null
   isDragging?: boolean
@@ -611,6 +654,10 @@ export interface AppSettings {
   addressBarSearchEngine: AddressBarSearchEngine
   /** User-saved quick-access sites shown in the native quick sites menu. */
   addressBarQuickSites: QuickSiteItem[]
+  /** Pull-down top chrome expansion tier: 0 = compact (34px), 1 = first extra row, 2 = both rows. */
+  topChromeTier: TopChromeTier
+  /** Order of the two expandable top chrome rows beneath the compact titlebar. */
+  topChromeOrder: TopChromeOrder
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -653,6 +700,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   addressBarVisible: false,
   addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
   addressBarQuickSites: [],
+  topChromeTier: DEFAULT_TOP_CHROME_TIER,
+  topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
 }
 
 export type UpdatePhase =
@@ -813,12 +862,25 @@ export type CompanionTitlebarAction =
   | 'minimize'
   | 'toggleMaximize'
   | 'close'
+  | 'setTopChromeTier'
+  | 'setTopChromeOrder'
+  | 'topChromeDragPreview'
+  | 'activateBookmark'
+  | 'popupBookmarkMenu'
+  | 'openBookmarkManager'
 
 export interface CompanionTitlebarActionPayload {
   action: CompanionTitlebarAction
   anchorX?: number
   url?: string
   tabId?: string
+  tier?: TopChromeTier
+  order?: TopChromeOrder
+  extraHeight?: number | null
+  animateBack?: boolean
+  bookmarkIndex?: number
+  bookmarkMenuMode?: 'all' | 'folder' | 'context'
+  parentId?: number
 }
 
 export interface CompanionTitlebarState {
@@ -857,6 +919,9 @@ export interface CompanionTitlebarState {
   activeTabId?: string
   canOpenNewTab?: boolean
   focusAddressBarSeq?: number
+  topChromeTier?: TopChromeTier
+  topChromeOrder?: TopChromeOrder
+  bookmarks?: BookmarkItem[]
 }
 
 export interface CompanionTitlebarMaxButtonState {
@@ -870,6 +935,7 @@ export interface CompanionTitlebarApi {
   onState(cb: (state: CompanionTitlebarState) => void): () => void
   onMaxButtonState(cb: (state: CompanionTitlebarMaxButtonState) => void): () => void
   onFocusAddressBar(cb: () => void): () => void
+  onTopChromeMotion?(cb: (payload: TopChromeMotionPayload) => void): () => void
   sendAction(payload: CompanionTitlebarActionPayload): void
 }
 

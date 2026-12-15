@@ -565,4 +565,60 @@ describe('WindowBehaviorCard.vue', () => {
     expect(fallback.element.tagName.toLowerCase()).toBe('svg')
     expect(rows[1]!.find('[data-testid="quick-site-favicon"]').exists()).toBe(false)
   })
+
+  it('updates topChromeTier segmented control', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+
+    const setTierSpy = vi
+      .spyOn(store, 'setTopChromeTier')
+      .mockImplementation(async (tier) => {
+        store.appSettings.topChromeTier = tier
+        return { ...store.appSettings }
+      })
+    const setOrderSpy = vi
+      .spyOn(store, 'setTopChromeOrder')
+      .mockImplementation(async (order) => {
+        store.appSettings.topChromeOrder = order
+        return { ...store.appSettings }
+      })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const tierRow = wrapper.get('[data-testid="top-chrome-tier-row"]')
+    const bookmarksBtn = tierRow
+      .findAll('button')
+      .find((btn) => btn.text().trim() === translate('zh', 'settings.window.topChromeTierBookmarks'))
+    expect(bookmarksBtn).toBeDefined()
+    await bookmarksBtn!.trigger('click')
+    expect(setTierSpy).toHaveBeenCalledWith(2)
+
+    const swapBtn = tierRow.get('[data-testid="top-chrome-order-swap"]')
+    await swapBtn.trigger('click')
+    expect(setOrderSpy).toHaveBeenCalledWith('bookmarks-first')
+
+    // Tier labels dynamically reflect swapped order (Tier 1 -> bookmarks, Tier 2 -> address)
+    const tierRowButtons = tierRow
+      .findAll('button')
+      .slice(0, 3)
+      .map((b) => b.text().trim())
+    expect(tierRowButtons).toEqual([
+      translate('zh', 'settings.window.topChromeTierCompact'),
+      translate('zh', 'settings.window.topChromeTierBookmarks'),
+      translate('zh', 'settings.window.topChromeTierAddress'),
+    ])
+    expect(translate('zh', 'settings.window.topChromeTierCompact')).toBe('默认单行')
+  })
 })

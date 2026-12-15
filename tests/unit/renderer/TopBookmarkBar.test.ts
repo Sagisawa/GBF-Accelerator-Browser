@@ -1,0 +1,120 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+} from '@shared/types'
+import { DEFAULT_BOOKMARK_CONFIG } from '@shared/bookmarks'
+import { translate } from '@shared/i18n'
+import { useShellStore } from '@renderer/stores/shellStore'
+import TopBookmarkBar from '@renderer/views/TopBookmarkBar.vue'
+
+vi.mock('@renderer/i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
+  }),
+}))
+
+describe('TopBookmarkBar.vue', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('renders ordered top-level bookmarks, activates on click, and triggers folder/context/all menus', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        // Child item should not render directly in the top strip
+        { name: '子项', url: '#quest/assist', background: '#c96883', index: 1, parent: 10, keymap: '' },
+        { name: '共斗', url: '#coopraid/offer/null/0/1', background: '#ffeb3b', index: 20, parent: 0, keymap: '' },
+        { name: '文件夹', url: 'none', background: '#297fc8', index: 10, parent: 0, keymap: '' },
+        { name: '首页', url: '#mypage', background: '#297fc8', index: 2, parent: 0, keymap: 'H' },
+      ],
+    })
+
+    const activateSpy = vi.spyOn(store, 'activateBookmarkFromShell').mockResolvedValue()
+    const popupMenuSpy = vi.spyOn(store, 'popupTopBookmarkMenu').mockResolvedValue()
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const items = wrapper.findAll('[data-testid="top-bookmark-item"]')
+    expect(items).toHaveLength(3)
+    expect(items.map((el) => el.text())).toEqual(['首页', '文件夹', '共斗'])
+    expect(items[0]?.attributes('title')).toContain('首页')
+
+    // Click actionable bookmark -> activates originalIndex 3
+    await items[0]!.trigger('click')
+    expect(activateSpy).toHaveBeenCalledWith(3)
+
+    // Click folder-only item (url === 'none' with children) -> opens native folder menu
+    await items[1]!.trigger('click')
+    expect(popupMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'folder', parentId: 10 }),
+    )
+
+    // Click folder chevron trigger -> opens native folder menu
+    popupMenuSpy.mockClear()
+    const chevron = wrapper.get('[data-testid="top-bookmark-folder-trigger"]')
+    await chevron.trigger('click')
+    expect(popupMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'folder', parentId: 10 }),
+    )
+
+    // Right-click item -> opens native context menu with originalIndex
+    popupMenuSpy.mockClear()
+    await items[2]!.trigger('contextmenu')
+    expect(popupMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'context', bookmarkIndex: 1 }),
+    )
+
+    // Click overflow button -> opens native 'all' menu
+    popupMenuSpy.mockClear()
+    await wrapper.get('[data-testid="top-bookmark-more"]').trigger('click')
+    expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'all' }))
+  })
+
+  it('shows empty-state manage link when bookmark list is empty and opens Bookmarks tab on click', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({
+      ...store.layout,
+      rightCollapsed: true,
+    })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [],
+    })
+
+    const toggleCollapseSpy = vi.spyOn(store, 'toggleRightCollapse').mockResolvedValue()
+    const setTabSpy = vi.spyOn(store, 'setActiveTab').mockResolvedValue()
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const emptyBtn = wrapper.get('[data-testid="top-bookmark-manage-empty"]')
+    expect(emptyBtn.text()).toContain(translate('zh', 'toolbar.bookmarkBarManage'))
+    await emptyBtn.trigger('click')
+    expect(toggleCollapseSpy).toHaveBeenCalledTimes(1)
+    expect(setTabSpy).toHaveBeenCalledWith('bookmarks')
+  })
+})

@@ -36,6 +36,8 @@ export interface AppSettingsChangeSet {
    * This is the one flag allowed to start favicon fetches.
    */
   addressBarQuickSites: boolean
+  /** Top chrome pull-down expansion tier changed. */
+  topChromeLayout: boolean
 }
 
 function equalHomePage(a: HomePageConfig, b: HomePageConfig): boolean {
@@ -79,6 +81,7 @@ function allChanges(next: AppSettings): AppSettingsChangeSet {
     gameEntry: true,
     addressBar: true,
     addressBarQuickSites: true,
+    topChromeLayout: true,
   }
 }
 
@@ -126,6 +129,8 @@ export function diffAppSettingsChanges(
       prev.addressBarQuickSites,
       next.addressBarQuickSites,
     ),
+    topChromeLayout:
+      prev.topChromeTier !== next.topChromeTier || prev.topChromeOrder !== next.topChromeOrder,
   }
 }
 

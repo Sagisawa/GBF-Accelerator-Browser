@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron'
+import type { BookmarkItem } from '@shared/bookmarks'
 import type {
   AddressBarSearchEngine,
   AppLanguage,
@@ -7,6 +8,8 @@ import type {
   CompanionTitlebarState,
   CompanionWindowKind,
   GameEntryId,
+  TopChromeOrder,
+  TopChromeTier,
 } from '@shared/types'
 
 export interface CompanionTitlebarStateInput {
@@ -35,6 +38,9 @@ export interface CompanionTitlebarStateInput {
   activeTabId?: string
   canOpenNewTab?: boolean
   focusAddressBarSeq?: number
+  topChromeTier?: TopChromeTier
+  topChromeOrder?: TopChromeOrder
+  bookmarks?: BookmarkItem[]
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -71,6 +77,9 @@ export function buildCompanionTitlebarState(
     ...(input.focusAddressBarSeq !== undefined
       ? { focusAddressBarSeq: input.focusAddressBarSeq }
       : {}),
+    ...(input.topChromeTier !== undefined ? { topChromeTier: input.topChromeTier } : {}),
+    ...(input.topChromeOrder !== undefined ? { topChromeOrder: input.topChromeOrder } : {}),
+    ...(input.bookmarks !== undefined ? { bookmarks: input.bookmarks } : {}),
   }
 }
 
@@ -92,6 +101,17 @@ export interface CompanionTitlebarActionHooks {
   minimize(): void
   toggleMaximize(): void
   close(): void
+  setTopChromeTier?(tier: TopChromeTier): void
+  setTopChromeOrder?(order: TopChromeOrder): void
+  topChromeDragPreview?(extraHeight: number | null, animateBack?: boolean): void
+  activateBookmark?(index: number): void
+  popupBookmarkMenu?(payload: {
+    mode: 'all' | 'folder' | 'context'
+    anchorX?: number
+    bookmarkIndex?: number
+    parentId?: number
+  }): void
+  openBookmarkManager?(): void
 }
 
 /** Dispatches a titlebar IPC action to the narrow hook it maps to. */
@@ -153,6 +173,41 @@ export function dispatchCompanionTitlebarAction(
       return
     case 'close':
       hooks.close()
+      return
+    case 'setTopChromeTier':
+      if (payload.tier === 0 || payload.tier === 1 || payload.tier === 2) {
+        hooks.setTopChromeTier?.(payload.tier)
+      }
+      return
+    case 'setTopChromeOrder':
+      if (payload.order === 'address-first' || payload.order === 'bookmarks-first') {
+        hooks.setTopChromeOrder?.(payload.order)
+      }
+      return
+    case 'topChromeDragPreview': {
+      const raw = payload.extraHeight
+      const extraHeight = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+      hooks.topChromeDragPreview?.(extraHeight, Boolean(payload.animateBack))
+      return
+    }
+    case 'activateBookmark':
+      if (typeof payload.bookmarkIndex === 'number' && Number.isFinite(payload.bookmarkIndex)) {
+        hooks.activateBookmark?.(payload.bookmarkIndex)
+      }
+      return
+    case 'popupBookmarkMenu':
+      hooks.popupBookmarkMenu?.({
+        mode:
+          payload.bookmarkMenuMode === 'folder' || payload.bookmarkMenuMode === 'context'
+            ? payload.bookmarkMenuMode
+            : 'all',
+        anchorX: payload.anchorX,
+        bookmarkIndex: payload.bookmarkIndex,
+        parentId: payload.parentId,
+      })
+      return
+    case 'openBookmarkManager':
+      hooks.openBookmarkManager?.()
       return
     default:
       return

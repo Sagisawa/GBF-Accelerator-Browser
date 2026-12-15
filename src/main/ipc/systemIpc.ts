@@ -12,6 +12,7 @@ import {
   APP_REPO_SLUG,
   APP_REPO_URL,
   APP_SHORT_NAME,
+  sanitizeTopChromeOrder,
   type AddressBarSearchEngine,
   type AppLanguage,
   type AppMeta,
@@ -21,6 +22,8 @@ import {
   type GameEntryId,
   type HomePageConfig,
   type QuickSiteItem,
+  type TopChromeOrder,
+  type TopChromeTier,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
   type ToolPanelAttachmentMode,
@@ -205,6 +208,28 @@ export function registerSystemIpc(ctx: IpcContext): void {
     (event, sites: QuickSiteItem[]) => {
       requireShellSender(event.sender)
       return ctx.appSettingsManager.setAddressBarQuickSites(sites)
+    },
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_TOP_CHROME_TIER,
+    (event, tier: TopChromeTier) => {
+      requireShellSender(event.sender)
+      const prevTier = ctx.appSettingsManager.getSettings?.()?.topChromeTier
+      const next = ctx.appSettingsManager.setTopChromeTier(tier)
+      if (prevTier !== undefined && next.topChromeTier === prevTier) {
+        ctx.resolveShellRuntime?.(event.sender)?.windowManager?.setTopChromeTier?.(
+          next.topChromeTier,
+          { animate: true },
+        )
+      }
+      return next
+    },
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER,
+    (event, order: TopChromeOrder) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setTopChromeOrder(sanitizeTopChromeOrder(order))
     },
   )
   /**

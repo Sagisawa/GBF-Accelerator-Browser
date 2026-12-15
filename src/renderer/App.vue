@@ -8,13 +8,22 @@ import {
   watch,
 } from 'vue'
 import { AlertCircle, Home, Loader2, RefreshCw, Zap } from 'lucide-vue-next'
-import { getGameEntryUrl } from '@shared/types'
+import {
+  getGameEntryUrl,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
+  type TopChromeOrder,
+  type TopChromeTier,
+} from '@shared/types'
 import { useI18n } from './i18n'
+import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
 import { useShellStore } from './stores/shellStore'
 import { handleShellF5ReloadKeyDown } from './utils/shellKeyboard'
 import UiBadge from './components/ui/UiBadge.vue'
 import UiButton from './components/ui/UiButton.vue'
 import UiInsetPanel from './components/ui/UiInsetPanel.vue'
+import TopAddressBar from './views/TopAddressBar.vue'
+import TopBookmarkBar from './views/TopBookmarkBar.vue'
 import TopToolbar from './views/TopToolbar.vue'
 
 const OnboardingOverlay = defineAsyncComponent(() => import('./components/OnboardingOverlay.vue'))
@@ -103,6 +112,55 @@ function resetRightPaneWidth(): void {
 }
 
 const isMacOverlay = computed(() => store.appMeta.platform === 'darwin')
+const isOnboarding = computed(
+  () => store.appSettingsLoaded && !store.appSettings.onboardingCompleted,
+)
+const showTopChrome = computed(
+  () =>
+    !store.layout.immersiveMode ||
+    store.layout.immersiveToolbarRevealed ||
+    isOnboarding.value,
+)
+const effectiveTopChromeTier = computed<TopChromeTier>(() =>
+  isOnboarding.value ? 0 : sanitizeTopChromeTier(store.layout.topChromeTier),
+)
+const effectiveTopChromeOrder = computed<TopChromeOrder>(() =>
+  sanitizeTopChromeOrder(store.layout.topChromeOrder ?? store.appSettings.topChromeOrder),
+)
+const isBookmarksFirstOrder = computed(() => effectiveTopChromeOrder.value === 'bookmarks-first')
+const topAddressBarRef = ref<InstanceType<typeof TopAddressBar> | null>(null)
+const {
+  isDraggingHandle: isDraggingTopChromeHandle,
+  slots: topChromeSlots,
+  isMoving: isTopChromeMoving,
+  showAddressSlot,
+  showBookmarkSlot,
+  addressInnerStyle,
+  bookmarkInnerStyle,
+  onHandlePointerDown: onTopChromeHandlePointerDown,
+  onHandlePointerMove: onTopChromeHandlePointerMove,
+  onHandlePointerUp: onTopChromeHandlePointerUp,
+  onHandlePointerCancel: onTopChromeHandlePointerCancel,
+  onHandleLostPointerCapture: onTopChromeHandleLostPointerCapture,
+  onHandleDoubleClick: onTopChromeHandleDoubleClick,
+} = useTopChromePullHandle({
+  disabled: isOnboarding,
+  tier: effectiveTopChromeTier,
+  order: effectiveTopChromeOrder,
+  onCommitTier: (tier) => {
+    void store.setTopChromeTier(tier)
+  },
+  onPreviewExtraHeight: (extraHeight, options) => {
+    if (options) {
+      window.gbfShell?.setTopChromeDragPreview?.(extraHeight, options)
+    } else {
+      window.gbfShell?.setTopChromeDragPreview?.(extraHeight)
+    }
+  },
+  hasMotionChannel: () => typeof window.gbfShell?.onTopChromeMotion === 'function',
+  subscribeMotion: (cb) => window.gbfShell?.onTopChromeMotion?.(cb),
+})
+
 const rendersInlinePanelInMainShell = computed(
   () => isInlinePanelExpanded.value && isMacOverlay.value,
 )
@@ -201,14 +259,90 @@ onBeforeUnmount(() => {
     class="w-full h-full flex flex-col overflow-hidden"
     :class="isMacOverlay ? 'bg-transparent' : 'bg-canvas'"
   >
-    <!-- Integrated 34px Titlebar Toolbar (hidden during immersiveMode unless top-edge hovered or onboarding) -->
-    <TopToolbar
-      v-if="
-        !store.layout.immersiveMode ||
-        store.layout.immersiveToolbarRevealed ||
-        (store.appSettingsLoaded && !store.appSettings.onboardingCompleted)
+    <!-- Integrated 34px Titlebar Toolbar + Pull-Down Address Bar (34px) & Bookmark Bar (32px) -->
+    <div
+      v-if="showTopChrome"
+      data-testid="top-chrome-stack"
+      class="relative w-full shrink-0 flex flex-col transition-shadow duration-200"
+      :class="
+        isTopChromeMoving
+          ? 'shadow-[0_4px_12px_-6px_rgba(15,23,42,0.18)] dark:shadow-[0_6px_16px_-6px_rgba(0,0,0,0.48)]'
+          : ''
       "
-    />
+    >
+      <TopToolbar
+        :has-drawer-below="showAddressSlot || showBookmarkSlot"
+        @focus-row-address-bar="topAddressBarRef?.focusAndSelect()"
+      />
+      <template v-if="isBookmarksFirstOrder">
+        <div
+          v-if="showBookmarkSlot"
+          data-testid="top-bookmark-bar-slot"
+          class="w-full shrink-0 overflow-hidden"
+          :style="{ height: `${topChromeSlots.bookmarkHeight}px` }"
+        >
+          <div class="w-full" :style="bookmarkInnerStyle">
+            <TopBookmarkBar :has-row-below="showAddressSlot" />
+          </div>
+        </div>
+        <div
+          v-if="showAddressSlot"
+          data-testid="top-address-bar-slot"
+          class="w-full shrink-0 overflow-hidden"
+          :style="{ height: `${topChromeSlots.addressHeight}px` }"
+        >
+          <div class="w-full" :style="addressInnerStyle">
+            <TopAddressBar ref="topAddressBarRef" :has-bookmark-bar-below="false" />
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div
+          v-if="showAddressSlot"
+          data-testid="top-address-bar-slot"
+          class="w-full shrink-0 overflow-hidden"
+          :style="{ height: `${topChromeSlots.addressHeight}px` }"
+        >
+          <div class="w-full" :style="addressInnerStyle">
+            <TopAddressBar ref="topAddressBarRef" :has-bookmark-bar-below="showBookmarkSlot" />
+          </div>
+        </div>
+        <div
+          v-if="showBookmarkSlot"
+          data-testid="top-bookmark-bar-slot"
+          class="w-full shrink-0 overflow-hidden"
+          :style="{ height: `${topChromeSlots.bookmarkHeight}px` }"
+        >
+          <div class="w-full" :style="bookmarkInnerStyle">
+            <TopBookmarkBar :has-row-below="false" />
+          </div>
+        </div>
+      </template>
+      <div
+        v-if="!isOnboarding"
+        role="separator"
+        aria-orientation="horizontal"
+        data-testid="top-chrome-pull-handle"
+        :aria-label="t('toolbar.topChromePullHandleTip')"
+        :title="t('toolbar.topChromePullHandleTip')"
+        class="group absolute left-0 right-0 bottom-0 h-[5px] z-30 cursor-row-resize titlebar-no-drag select-none touch-none flex items-end justify-center"
+        @pointerdown="onTopChromeHandlePointerDown"
+        @pointermove="onTopChromeHandlePointerMove"
+        @pointerup="onTopChromeHandlePointerUp"
+        @pointercancel="onTopChromeHandlePointerCancel"
+        @lostpointercapture="onTopChromeHandleLostPointerCapture"
+        @dblclick="onTopChromeHandleDoubleClick"
+      >
+        <div
+          class="h-[2.5px] rounded-full transition-all duration-150 mb-[0.5px]"
+          :class="
+            isDraggingTopChromeHandle
+              ? 'w-12 bg-sky-500/85 opacity-100'
+              : 'w-8 bg-slate-500/40 dark:bg-slate-300/40 opacity-0 group-hover:opacity-100'
+          "
+        />
+      </div>
+    </div>
 
     <div class="flex-1 min-h-0 flex overflow-hidden">
       <!-- Center Slot: Occupied by native WebContentsView; shown on load failure -->

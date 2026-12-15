@@ -5,6 +5,7 @@ import {
   clipboard,
   Menu,
   screen,
+  systemPreferences,
   View,
   WebContentsView,
   type MenuItemConstructorOptions,
@@ -24,8 +25,12 @@ import {
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_NAME,
+  DEFAULT_TOP_CHROME_ORDER,
   isMobileGameEntry,
+  isTopChromeAddressRowVisible,
   resolveCompanionStartPageUrl,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   type AddressBarSearchEngine,
   type AppLanguage,
   type AppTheme,
@@ -35,6 +40,8 @@ import {
   type GameEntryId,
   type ProfileInfo,
   type QuickSiteItem,
+  type TopChromeOrder,
+  type TopChromeTier,
   type WindowDockSide,
 } from '@shared/types'
 import { translate } from '@shared/i18n'
@@ -56,8 +63,10 @@ import {
   clampWindowBoundsToWorkArea,
   computeDefaultWindowHeight,
   computeDesiredClipWidth,
+  computeEffectiveTopChromeTier,
   computeGameViewportLayout,
   computeGameViewportScale,
+  computeTopChromeExtraHeight,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
@@ -65,6 +74,9 @@ import {
   MacTilingResizeTracker,
   ReloadMetricsGuard,
   sanitizeGamePageMetrics,
+  TOP_ADDRESS_BAR_HEIGHT,
+  TOP_BOOKMARK_BAR_HEIGHT,
+  TOP_CHROME_MIN_REMAINING_GAME_HEIGHT,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
 import {
@@ -150,6 +162,11 @@ import {
   type OpenCompanionWindowOptions,
 } from './companion/types'
 import { buildExternalTabContextMenuTemplate } from './companion/menus'
+import {
+  buildTopBookmarkPopupMenuTemplate,
+  buildTopChromeTierAndOrderSubmenu,
+} from './topBookmarkMenu'
+import { TopChromeHeightAnimator } from './window/topChromeAnimator'
 import type { CompanionTabSummary, CompanionWindowKind } from '@shared/types'
 
 export { COMPANION_TITLE_BAR_HEIGHT } from './companion/types'
@@ -183,6 +200,8 @@ export class CompanionWindowManager {
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getDefaultGreeTouchEmulation?: () => boolean
+  private readonly getDefaultTopChromeTier?: () => TopChromeTier
+  private readonly getDefaultTopChromeOrder?: () => TopChromeOrder
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
   private readonly getAddressBarVisible?: () => boolean
   private readonly getAddressBarSearchEngine?: () => AddressBarSearchEngine
@@ -217,6 +236,7 @@ export class CompanionWindowManager {
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
+  private bookmarksVersion = 1
 
   constructor(options: CompanionWindowManagerOptions) {
     this.profile = options.profile
@@ -236,6 +256,8 @@ export class CompanionWindowManager {
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
+    this.getDefaultTopChromeTier = options.getDefaultTopChromeTier
+    this.getDefaultTopChromeOrder = options.getDefaultTopChromeOrder
     this.getCompanionStartPage = options.getCompanionStartPage
     this.getAddressBarVisible = options.getAddressBarVisible
     this.getAddressBarSearchEngine = options.getAddressBarSearchEngine
@@ -476,6 +498,283 @@ export class CompanionWindowManager {
   syncAddressBarSettings(): void {
     for (const entry of this.windows.values()) {
       this.pushEntryTitlebarState(entry)
+    }
+  }
+
+  private getEntryDesiredTopChromeTier(entry: CompanionWindowEntry): TopChromeTier {
+    if (entry.windowKind === 'external') return 0
+    return sanitizeTopChromeTier(entry.topChromeTierOverride ?? this.getDefaultTopChromeTier?.())
+  }
+
+  private getEntryTopChromeOrder(entry: CompanionWindowEntry): TopChromeOrder {
+    return sanitizeTopChromeOrder(
+      entry.topChromeOrderOverride ?? this.getDefaultTopChromeOrder?.() ?? DEFAULT_TOP_CHROME_ORDER,
+    )
+  }
+
+  private resolveEntryTopChromeLayout(
+    entry: CompanionWindowEntry,
+    contentHeight: number,
+  ): {
+    titleBarHeight: number
+    topChromeTier: TopChromeTier
+    topBarHeight: number
+  } {
+    if (entry.windowKind === 'external') {
+      return {
+        titleBarHeight: COMPANION_EXTERNAL_CHROME_HEIGHT,
+        topChromeTier: 0,
+        topBarHeight: COMPANION_EXTERNAL_CHROME_HEIGHT,
+      }
+    }
+    const order = this.getEntryTopChromeOrder(entry)
+    const desiredTier = this.getEntryDesiredTopChromeTier(entry)
+    const topChromeTier = computeEffectiveTopChromeTier({
+      tier: desiredTier,
+      order,
+      contentHeight,
+      titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+      onboardingActive: false,
+      immersiveHidden: false,
+    })
+    return {
+      titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+      topChromeTier,
+      topBarHeight: COMPANION_TITLE_BAR_HEIGHT + computeTopChromeExtraHeight(topChromeTier, order),
+    }
+  }
+
+  private computeEntryMaxAllowedTopChromeExtraHeight(contentHeight: number): number {
+    if (!Number.isFinite(contentHeight) || contentHeight <= 0) return 0
+    const maxByHeight = Math.max(
+      0,
+      contentHeight - COMPANION_TITLE_BAR_HEIGHT - TOP_CHROME_MIN_REMAINING_GAME_HEIGHT,
+    )
+    return Math.min(TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT, maxByHeight)
+  }
+
+  private shouldReduceTopChromeMotion(): boolean {
+    try {
+      return Boolean(systemPreferences?.getAnimationSettings?.()?.prefersReducedMotion)
+    } catch {
+      return false
+    }
+  }
+
+  private sendEntryTopChromeMotion(
+    entry: CompanionWindowEntry,
+    extraHeight: number | null,
+    animating: boolean,
+  ): void {
+    if (entry.win.isDestroyed()) return
+    const wc = entry.win.webContents
+    if (!wc || wc.isDestroyed()) return
+    wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_TOP_CHROME_MOTION, { extraHeight, animating })
+  }
+
+  private stopEntryTopChromeMotion(
+    entry: CompanionWindowEntry,
+    options?: { notifyRenderer?: boolean },
+  ): void {
+    const hadActive =
+      entry.topChromeAnimator.isAnimating() ||
+      entry.topChromeDragActive ||
+      entry.topChromeOverrideExtraHeight !== null ||
+      entry.topChromePinnedGameHeight !== null
+    entry.topChromeAnimator.cancel()
+    entry.topChromeOverrideExtraHeight = null
+    entry.topChromeDragActive = false
+    entry.topChromePinnedGameHeight = null
+    if (hadActive && options?.notifyRenderer !== false) {
+      this.sendEntryTopChromeMotion(entry, null, false)
+    }
+  }
+
+  private applyEntryTopChromeMotionFrame(
+    entry: CompanionWindowEntry,
+    rawExtraHeight: number,
+    notifyRenderer: boolean,
+  ): void {
+    if (entry.win.isDestroyed() || entry.windowKind === 'external') return
+    const [, contentHeight] = entry.win.getContentSize()
+    const maxExtra = this.computeEntryMaxAllowedTopChromeExtraHeight(contentHeight)
+    const clamped = Math.min(maxExtra, Math.max(0, rawExtraHeight))
+    const prevRounded =
+      entry.topChromeOverrideExtraHeight !== null
+        ? Math.round(entry.topChromeOverrideExtraHeight)
+        : null
+    const nextRounded = Math.round(clamped)
+    entry.topChromeOverrideExtraHeight = clamped
+    if (prevRounded !== nextRounded) {
+      this.updateEntryViewBounds(entry, { motionTick: true })
+    }
+    if (notifyRenderer) {
+      this.sendEntryTopChromeMotion(entry, clamped, true)
+    }
+  }
+
+  private animateEntryTopChromeTransition(
+    entry: CompanionWindowEntry,
+    prevExtra: number,
+    options?: { animate?: boolean },
+  ): void {
+    if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
+    const canAnimate =
+      Boolean(options?.animate) &&
+      !this.shouldReduceTopChromeMotion() &&
+      !entry.win.isMinimized()
+    if (!canAnimate) {
+      this.stopEntryTopChromeMotion(entry)
+      this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+      return
+    }
+    const [, contentHeight] = entry.win.getContentSize()
+    const resolved = this.resolveEntryTopChromeLayout(entry, contentHeight)
+    entry.resolvedTopChromeTier = resolved.topChromeTier
+    const targetExtra = computeTopChromeExtraHeight(
+      resolved.topChromeTier,
+      this.getEntryTopChromeOrder(entry),
+    )
+    entry.topChromeDragActive = false
+    // Skip animating sub-4px height deltas (e.g. swapping 34px address-first <-> 32px
+    // bookmarks-first at Tier 1), which would otherwise mount a 2px sliver of the hidden row.
+    if (Math.abs(targetExtra - prevExtra) < 4) {
+      this.stopEntryTopChromeMotion(entry)
+      this.updateEntryViewBounds(entry)
+      this.pushEntryTitlebarState(entry)
+      return
+    }
+    const minExtra = Math.round(Math.min(prevExtra, targetExtra))
+    entry.topChromePinnedGameHeight = Math.max(
+      1,
+      contentHeight - (COMPANION_TITLE_BAR_HEIGHT + minExtra),
+    )
+    entry.topChromeAnimator.animate(prevExtra, targetExtra)
+    this.pushEntryTitlebarState(entry)
+  }
+
+  private setEntryTopChromeTier(
+    entry: CompanionWindowEntry,
+    tier: TopChromeTier,
+    options?: { animate?: boolean },
+  ): void {
+    if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
+    const nextTier = sanitizeTopChromeTier(tier)
+    const currentEffective = this.getEntryDesiredTopChromeTier(entry)
+    const hasPending =
+      entry.topChromeDragActive ||
+      entry.topChromeOverrideExtraHeight !== null ||
+      entry.topChromeAnimator.isAnimating()
+    if (currentEffective === nextTier && !hasPending) return
+    const prevExtra =
+      entry.topChromeOverrideExtraHeight ??
+      computeTopChromeExtraHeight(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
+    entry.topChromeTierOverride = nextTier
+    this.animateEntryTopChromeTransition(entry, prevExtra, options)
+  }
+
+  private setEntryTopChromeOrder(
+    entry: CompanionWindowEntry,
+    order: TopChromeOrder,
+    options?: { animate?: boolean },
+  ): void {
+    if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
+    const nextOrder = sanitizeTopChromeOrder(order)
+    if (this.getEntryTopChromeOrder(entry) === nextOrder) return
+    const prevExtra =
+      entry.topChromeOverrideExtraHeight ??
+      computeTopChromeExtraHeight(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
+    entry.topChromeOrderOverride = nextOrder
+    this.animateEntryTopChromeTransition(entry, prevExtra, options)
+  }
+
+  private setEntryTopChromeDragPreview(
+    entry: CompanionWindowEntry,
+    extraHeight: number | null,
+    options?: { animateBack?: boolean },
+  ): void {
+    if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
+    const order = this.getEntryTopChromeOrder(entry)
+    if (extraHeight === null) {
+      if (!entry.topChromeDragActive && entry.topChromeOverrideExtraHeight === null) return
+      entry.topChromeDragActive = false
+      if (entry.topChromeAnimator.isAnimating()) return
+      const fromPx =
+        entry.topChromeOverrideExtraHeight ??
+        computeTopChromeExtraHeight(entry.resolvedTopChromeTier, order)
+      const targetPx = computeTopChromeExtraHeight(entry.resolvedTopChromeTier, order)
+      if (
+        options?.animateBack &&
+        !this.shouldReduceTopChromeMotion() &&
+        Math.abs(targetPx - fromPx) >= 0.5
+      ) {
+        const [, contentHeight] = entry.win.getContentSize()
+        const minExtra = Math.round(Math.min(fromPx, targetPx))
+        entry.topChromePinnedGameHeight = Math.max(
+          1,
+          contentHeight - (COMPANION_TITLE_BAR_HEIGHT + minExtra),
+        )
+        entry.topChromeAnimator.animate(fromPx, targetPx)
+        return
+      }
+      this.stopEntryTopChromeMotion(entry)
+      this.updateEntryViewBounds(entry)
+      return
+    }
+    if (typeof extraHeight !== 'number' || !Number.isFinite(extraHeight)) return
+    entry.topChromeAnimator.cancel()
+    entry.topChromeDragActive = true
+    if (entry.topChromePinnedGameHeight === null) {
+      const [, contentHeight] = entry.win.getContentSize()
+      entry.topChromePinnedGameHeight = Math.max(1, contentHeight - COMPANION_TITLE_BAR_HEIGHT)
+    }
+    this.applyEntryTopChromeMotionFrame(entry, extraHeight, false)
+  }
+
+  private getEntryTopBookmarkBarBottomY(entry: CompanionWindowEntry): number {
+    if (entry.windowKind === 'external') return entry.topBarHeight
+    if (
+      this.getEntryTopChromeOrder(entry) === 'bookmarks-first' &&
+      entry.resolvedTopChromeTier >= 1 &&
+      entry.topChromeOverrideExtraHeight === null
+    ) {
+      return COMPANION_TITLE_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT
+    }
+    return entry.topBarHeight
+  }
+
+  private getEntryTopAddressBarBottomY(entry: CompanionWindowEntry): number {
+    if (entry.windowKind === 'external') return entry.topBarHeight
+    const order = this.getEntryTopChromeOrder(entry)
+    if (!isTopChromeAddressRowVisible(entry.resolvedTopChromeTier, order)) {
+      return COMPANION_TITLE_BAR_HEIGHT
+    }
+    if (order === 'address-first' && entry.topChromeOverrideExtraHeight === null) {
+      return COMPANION_TITLE_BAR_HEIGHT + TOP_ADDRESS_BAR_HEIGHT
+    }
+    return entry.topBarHeight
+  }
+
+  syncTopChromeSettings(options?: { animate?: boolean }): void {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed() || entry.windowKind === 'external') continue
+      if (entry.topChromeTierOverride !== null && entry.topChromeOrderOverride !== null) {
+        continue
+      }
+      const prevExtra =
+        entry.topChromeOverrideExtraHeight ??
+        Math.max(0, entry.topBarHeight - COMPANION_TITLE_BAR_HEIGHT)
+      this.animateEntryTopChromeTransition(entry, prevExtra, options)
+    }
+  }
+
+  syncBookmarks(): void {
+    this.bookmarksVersion += 1
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed() && entry.windowKind === 'game') {
+        this.pushEntryTitlebarState(entry)
+      }
     }
   }
 
@@ -731,12 +1030,48 @@ export class CompanionWindowManager {
           }
         : null
 
+    const initialOrder = sanitizeTopChromeOrder(this.getDefaultTopChromeOrder?.())
+    const initialDesiredTier =
+      windowKind === 'game' ? sanitizeTopChromeTier(this.getDefaultTopChromeTier?.()) : 0
+    const initialResolvedTier: TopChromeTier =
+      windowKind === 'game'
+        ? computeEffectiveTopChromeTier({
+            tier: initialDesiredTier,
+            order: initialOrder,
+            contentHeight: Math.max(1, initial.bounds.height),
+            titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+            onboardingActive: false,
+            immersiveHidden: false,
+          })
+        : 0
+
+    const topChromeAnimator = new TopChromeHeightAnimator({
+      onFrame: (extraHeight) => this.applyEntryTopChromeMotionFrame(entry, extraHeight, true),
+      onComplete: () => {
+        entry.topChromeOverrideExtraHeight = null
+        entry.topChromeDragActive = false
+        entry.topChromePinnedGameHeight = null
+        this.updateEntryViewBounds(entry)
+        this.sendEntryTopChromeMotion(entry, null, false)
+      },
+    })
+
     const entry: CompanionWindowEntry = {
       windowKey,
       runtimeKey,
       windowKind,
       topBarHeight:
-        windowKind === 'external' ? COMPANION_EXTERNAL_CHROME_HEIGHT : COMPANION_TITLE_BAR_HEIGHT,
+        windowKind === 'external'
+          ? COMPANION_EXTERNAL_CHROME_HEIGHT
+          : COMPANION_TITLE_BAR_HEIGHT + computeTopChromeExtraHeight(initialResolvedTier, initialOrder),
+      topChromeTierOverride: null,
+      topChromeOrderOverride: null,
+      resolvedTopChromeTier: initialResolvedTier,
+      topChromeAnimator,
+      topChromeOverrideExtraHeight: null,
+      topChromeDragActive: false,
+      topChromePinnedGameHeight: null,
+      lastPushedBookmarksVersion: 0,
       win,
       gameClipView,
       gameView,
@@ -884,6 +1219,7 @@ export class CompanionWindowManager {
     this.applyWindowMenu(entry)
 
     win.on('resize', () => {
+      this.stopEntryTopChromeMotion(entry)
       if (
         !entry.isProgrammaticResize &&
         Date.now() >= entry.programmaticResizeUntil &&
@@ -918,12 +1254,14 @@ export class CompanionWindowManager {
       this.pushEntryTitlebarState(entry)
     })
     win.on('enter-full-screen', () => {
+      this.stopEntryTopChromeMotion(entry)
       entry.externalExpandRestoreSnapshot = null
       entry.macTilingTracker.reset()
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
     win.on('leave-full-screen', () => {
+      this.stopEntryTopChromeMotion(entry)
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
     })
@@ -1011,6 +1349,7 @@ export class CompanionWindowManager {
     })
     win.on('closed', () => {
       this.clearEntryTitleSyncTimer(entry)
+      entry.topChromeAnimator.dispose()
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
@@ -2142,6 +2481,17 @@ export class CompanionWindowManager {
       toggleMobageBar: () => this.toggleEntryMobageBar(entry),
       toggleGbfSubmenu: () => this.toggleEntryGbfSubmenu(entry),
       toggleMute: () => this.toggleEntryMute(entry),
+      ...(entry.windowKind === 'game'
+        ? {
+            topChromeSubmenu: buildTopChromeTierAndOrderSubmenu({
+              currentTier: entry.resolvedTopChromeTier,
+              currentOrder: this.getEntryTopChromeOrder(entry),
+              t: (key) => this.t(key),
+              onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
+              onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
+            }),
+          }
+        : {}),
     }
   }
 
@@ -2152,7 +2502,10 @@ export class CompanionWindowManager {
     entry.win.setMenuBarVisibility(false)
   }
 
-  private buildEntryTitlebarState(entry: CompanionWindowEntry): CompanionTitlebarState {
+  private buildEntryTitlebarState(
+    entry: CompanionWindowEntry,
+    options?: { includeBookmarks?: boolean },
+  ): CompanionTitlebarState {
     const rawCurrentUrl = this.getEntryCurrentUrl(entry)
     const currentUrl =
       entry.windowKind === 'external' && rawCurrentUrl === 'about:blank' ? '' : rawCurrentUrl
@@ -2205,7 +2558,13 @@ export class CompanionWindowManager {
             canOpenNewTab: entry.tabs.length < MAX_EXTERNAL_COMPANION_TABS,
             focusAddressBarSeq: entry.focusAddressBarSeq,
           }
-        : {}),
+        : {
+            topChromeTier: entry.resolvedTopChromeTier,
+            topChromeOrder: this.getEntryTopChromeOrder(entry),
+            ...(options?.includeBookmarks
+              ? { bookmarks: this.bookmarkManager?.getState().list ?? [] }
+              : {}),
+          }),
     })
   }
 
@@ -2213,7 +2572,15 @@ export class CompanionWindowManager {
     if (entry.win.isDestroyed()) return
     const wc = entry.win.webContents
     if (!wc || wc.isDestroyed()) return
-    wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_STATE, this.buildEntryTitlebarState(entry))
+    const includeBookmarks =
+      entry.windowKind === 'game' && entry.lastPushedBookmarksVersion !== this.bookmarksVersion
+    if (includeBookmarks) {
+      entry.lastPushedBookmarksVersion = this.bookmarksVersion
+    }
+    wc.send(
+      IPC_CHANNELS.COMPANION_TITLEBAR_STATE,
+      this.buildEntryTitlebarState(entry, { includeBookmarks }),
+    )
   }
 
   private emitWinMaxButtonState(entry: CompanionWindowEntry, state: WinMaxButtonState): void {
@@ -2235,7 +2602,11 @@ export class CompanionWindowManager {
 
   getTitlebarStateBySender(sender: WebContents): CompanionTitlebarState | null {
     const entry = this.resolveEntryByWindowWebContents(sender)
-    return entry ? this.buildEntryTitlebarState(entry) : null
+    if (!entry) return null
+    if (entry.windowKind === 'game') {
+      entry.lastPushedBookmarksVersion = this.bookmarksVersion
+    }
+    return this.buildEntryTitlebarState(entry, { includeBookmarks: entry.windowKind === 'game' })
   }
 
   private focusEntryAddressBar(entry: CompanionWindowEntry): void {
@@ -2278,6 +2649,15 @@ export class CompanionWindowManager {
       close: () => {
         if (!entry.win.isDestroyed()) entry.win.close()
       },
+      setTopChromeTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
+      setTopChromeOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
+      topChromeDragPreview: (extraHeight, animateBack) =>
+        this.setEntryTopChromeDragPreview(entry, extraHeight, { animateBack }),
+      activateBookmark: (index) => {
+        this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+      },
+      popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
+      openBookmarkManager: () => this.onOpenBookmarkManager?.(),
     }
     dispatchCompanionTitlebarAction(payload, hooks)
   }
@@ -2307,7 +2687,49 @@ export class CompanionWindowManager {
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
     if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
       popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
-      popupOptions.y = entry.topBarHeight
+      popupOptions.y =
+        entry.windowKind === 'external'
+          ? COMPANION_EXTERNAL_CHROME_HEIGHT
+          : COMPANION_TITLE_BAR_HEIGHT
+    }
+    Menu.buildFromTemplate(template).popup(popupOptions)
+  }
+
+  private popupEntryBookmarkMenu(
+    entry: CompanionWindowEntry,
+    payload: {
+      mode: 'all' | 'folder' | 'context'
+      anchorX?: number
+      bookmarkIndex?: number
+      parentId?: number
+    },
+  ): void {
+    if (entry.win.isDestroyed() || entry.windowKind === 'external') return
+    const list = this.bookmarkManager?.getState().list ?? []
+    const template = buildTopBookmarkPopupMenuTemplate({
+      mode: payload.mode,
+      list,
+      bookmarkIndex: payload.bookmarkIndex,
+      parentId: payload.parentId,
+      currentTier: entry.resolvedTopChromeTier,
+      currentOrder: this.getEntryTopChromeOrder(entry),
+      t: (key) => this.t(key),
+      onActivateBookmark: (index) => {
+        this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+      },
+      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
+      onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
+    })
+
+    const [contentWidth] = entry.win.getContentSize()
+    const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
+    if (typeof payload.anchorX === 'number' && Number.isFinite(payload.anchorX)) {
+      popupOptions.x = Math.max(
+        0,
+        Math.min(Math.max(0, contentWidth - 1), Math.round(payload.anchorX)),
+      )
+      popupOptions.y = this.getEntryTopBookmarkBarBottomY(entry)
     }
     Menu.buildFromTemplate(template).popup(popupOptions)
   }
@@ -2334,7 +2756,7 @@ export class CompanionWindowManager {
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
     if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
       popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
-      popupOptions.y = entry.topBarHeight
+      popupOptions.y = this.getEntryTopAddressBarBottomY(entry)
     }
     Menu.buildFromTemplate(template).popup(popupOptions)
   }
@@ -2607,10 +3029,14 @@ export class CompanionWindowManager {
     this.updateEntryViewBounds(entry)
   }
 
-  private updateEntryViewBounds(entry: CompanionWindowEntry): void {
+  private updateEntryViewBounds(
+    entry: CompanionWindowEntry,
+    options?: { motionTick?: boolean },
+  ): void {
     if (entry.win.isDestroyed()) return
     const wc = entry.gameView.webContents
     if (wc.isDestroyed()) return
+    const motionTick = Boolean(options?.motionTick)
 
     const [contentWidth, contentHeight] = entry.win.getContentSize()
     if (entry.windowKind === 'external') {
@@ -2649,11 +3075,27 @@ export class CompanionWindowManager {
       return
     }
 
+    if (!motionTick && entry.topChromeAnimator.isAnimating()) {
+      this.stopEntryTopChromeMotion(entry)
+    }
+
+    const resolvedTop = this.resolveEntryTopChromeLayout(entry, contentHeight)
+    const chromeTierChanged = !motionTick && resolvedTop.topChromeTier !== entry.resolvedTopChromeTier
+    if (!motionTick) {
+      entry.resolvedTopChromeTier = resolvedTop.topChromeTier
+    }
+    const effectiveTopBarHeight =
+      motionTick && entry.topChromeOverrideExtraHeight !== null
+        ? COMPANION_TITLE_BAR_HEIGHT + Math.round(entry.topChromeOverrideExtraHeight)
+        : resolvedTop.topBarHeight
+    entry.topBarHeight = effectiveTopBarHeight
+
     const mobileViewportMode = isMobileGameEntry(this.getDefaultGameEntry())
     const layout = computeGameViewportLayout({
       contentWidth,
       contentHeight,
-      topBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+      topBarHeight: effectiveTopBarHeight,
+      pinnedGameHeight: motionTick ? (entry.topChromePinnedGameHeight ?? undefined) : undefined,
       leftSidebarWidth: 0,
       rightWidth: 0,
       rightCollapsed: true,
@@ -2682,7 +3124,7 @@ export class CompanionWindowManager {
     }
     if (gameChanged) {
       entry.gameView.setBounds(layout.gameBounds)
-    } else if (clipSizeChanged && process.platform !== 'darwin') {
+    } else if (!motionTick && clipSizeChanged && process.platform !== 'darwin') {
       entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
       entry.gameView.setBounds(layout.gameBounds)
     }
@@ -2690,7 +3132,7 @@ export class CompanionWindowManager {
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
     entry.macClipper.sync(entry.win, layout.clipBounds, true)
-    if (clipChanged && entry.disposeTrackpadSwipe) {
+    if (!motionTick && clipChanged && entry.disposeTrackpadSwipe) {
       syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
     }
     if (entry.leftMaskView) {
@@ -2718,11 +3160,17 @@ export class CompanionWindowManager {
         })
       }
     }
+    if (motionTick) {
+      return
+    }
     entry.winSnapCtrl.syncRect(entry.win, {
       contentWidth,
       topBarHeight: COMPANION_TITLE_BAR_HEIGHT,
       isFullScreen: entry.win.isFullScreen(),
     })
+    if (chromeTierChanged) {
+      this.pushEntryTitlebarState(entry)
+    }
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
     this.floatingBallManager?.syncOverlay(entry.runtimeKey)
   }
@@ -3063,6 +3511,7 @@ export class CompanionWindowManager {
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
       this.clearEntryTitleSyncTimer(entry)
+      entry.topChromeAnimator.dispose()
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.macClipper.reset(entry.win)

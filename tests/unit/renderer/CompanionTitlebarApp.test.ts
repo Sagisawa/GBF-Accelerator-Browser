@@ -505,4 +505,164 @@ describe('CompanionTitlebarApp.vue', () => {
       document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
     }
   })
+
+  it('supports pull-down 3-tier top chrome, swappable order, bookmarks, and synchronized motion in GBF companion windows', async () => {
+    const previousApi = (window as unknown as { companionTitlebar?: unknown }).companionTitlebar
+    const actionSpy = vi.fn()
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+    const motionListeners: Array<
+      (payload: { extraHeight: number | null; animating: boolean }) => void
+    > = []
+
+    const gameState: CompanionTitlebarState = {
+      platform: 'darwin',
+      theme: 'light',
+      language: 'zh',
+      windowKind: 'game',
+      title: '伴随窗 · 主账号',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      alwaysOnTop: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#mypage',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+      topChromeTier: 0,
+      topChromeOrder: 'address-first',
+      bookmarks: [
+        { name: 'MyPage', url: '#mypage', index: 1, parent: 0, background: '#38bdf8', keymap: '' },
+      ],
+    }
+
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'darwin',
+        getState: vi.fn(async () => gameState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return () => {}
+        }),
+        onMaxButtonState: vi.fn(() => () => {}),
+        onFocusAddressBar: vi.fn(() => () => {}),
+        onTopChromeMotion: vi.fn(
+          (cb: (payload: { extraHeight: number | null; animating: boolean }) => void) => {
+            motionListeners.push(cb)
+            return () => {}
+          },
+        ),
+        sendAction: actionSpy,
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="companion-top-chrome-stack"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="top-address-bar-slot"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="top-bookmark-bar-slot"]').exists()).toBe(false)
+
+      // Drag handle down to preview Tier 1 address slot and commit on pointerup
+      const handle = wrapper.get('[data-testid="companion-top-chrome-pull-handle"]')
+      const downEvt = new PointerEvent('pointerdown', { button: 0, pointerId: 1 })
+      Object.defineProperty(downEvt, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(downEvt)
+
+      const moveEvt = new PointerEvent('pointermove', { pointerId: 1 })
+      Object.defineProperty(moveEvt, 'screenY', { value: 124 })
+      handle.element.dispatchEvent(moveEvt)
+      await flushPromises()
+      expect(actionSpy).toHaveBeenLastCalledWith({ action: 'topChromeDragPreview', extraHeight: 24 })
+      expect(wrapper.get('[data-testid="top-address-bar-slot"]').attributes('style')).toContain(
+        'height: 24px',
+      )
+
+      const upEvt = new PointerEvent('pointerup', { pointerId: 1 })
+      Object.defineProperty(upEvt, 'screenY', { value: 124 })
+      handle.element.dispatchEvent(upEvt)
+      await flushPromises()
+      expect(actionSpy).toHaveBeenLastCalledWith({ action: 'setTopChromeTier', tier: 1 })
+
+      // Main completes transition & switches order to bookmarks-first at Tier 2
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+      onStateListener!({
+        ...gameState,
+        topChromeTier: 2,
+        topChromeOrder: 'bookmarks-first',
+      })
+      await flushPromises()
+
+      const slots = wrapper
+        .get('[data-testid="companion-top-chrome-stack"]')
+        .findAll('[data-testid="top-bookmark-bar-slot"], [data-testid="top-address-bar-slot"]')
+      expect(slots.map((el) => el.attributes('data-testid'))).toEqual([
+        'top-bookmark-bar-slot',
+        'top-address-bar-slot',
+      ])
+
+      await wrapper.get('[data-testid="top-bookmark-item"]').trigger('click')
+      expect(actionSpy).toHaveBeenLastCalledWith({ action: 'activateBookmark', bookmarkIndex: 0 })
+
+      // Double-click cycles 2 -> 0
+      await handle.trigger('dblclick')
+      expect(actionSpy).toHaveBeenLastCalledWith({ action: 'setTopChromeTier', tier: 0 })
+
+      // Fast downward pull releasing over gameView via lostpointercapture still commits reached tier
+      onStateListener!({
+        ...gameState,
+        topChromeTier: 0,
+        topChromeOrder: 'address-first',
+      })
+      await flushPromises()
+      actionSpy.mockClear()
+      const fastDown = new PointerEvent('pointerdown', { button: 0, pointerId: 3 })
+      Object.defineProperty(fastDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(fastDown)
+      const fastMove = new PointerEvent('pointermove', { pointerId: 3 })
+      Object.defineProperty(fastMove, 'screenY', { value: 240 })
+      handle.element.dispatchEvent(fastMove)
+      handle.element.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 3 }))
+      await flushPromises()
+      expect(actionSpy).toHaveBeenLastCalledWith({ action: 'setTopChromeTier', tier: 2 })
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
+      // State push omitting unchanged bookmarks preserves previously synced bookmarks
+      const stateWithoutBookmarks: CompanionTitlebarState = {
+        ...gameState,
+        topChromeTier: 2,
+        topChromeOrder: 'bookmarks-first',
+      }
+      delete stateWithoutBookmarks.bookmarks
+      onStateListener!(stateWithoutBookmarks)
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid="top-bookmark-item"]')).toHaveLength(1)
+
+      // Narrow external page in a GBF companion keeps the fallback globe visible when the dedicated address row is active
+      onStateListener!({
+        ...gameState,
+        currentUrl: 'https://gbf.wiki/Main_Page',
+        addressBarVisible: true,
+        topChromeTier: 1,
+        topChromeOrder: 'address-first',
+      })
+      await flushPromises()
+      const fallbackGlobe = wrapper.get('[data-testid="companion-page-favicon-fallback"]')
+      expect(fallbackGlobe.classes()).not.toContain('hidden')
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
 })

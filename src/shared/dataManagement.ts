@@ -14,6 +14,8 @@ import type {
   ImmersiveToolbarTriggerMode,
   QuickSiteItem,
   ToolPanelAttachmentMode,
+  TopChromeOrder,
+  TopChromeTier,
   WindowDockSide,
 } from './types'
 
@@ -115,6 +117,8 @@ export interface BrowserConfigBundle {
     addressBarVisible?: boolean
     addressBarSearchEngine?: AddressBarSearchEngine
     addressBarQuickSites?: QuickSiteItem[]
+    topChromeTier?: TopChromeTier
+    topChromeOrder?: TopChromeOrder
     companionStartPage?: CompanionStartPageConfig
     homePage?: HomePageConfig
   }

@@ -34,6 +34,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentEntry: GameEntryId
   let currentImmersiveMode: boolean
   let currentTriggerMode: ImmersiveToolbarTriggerMode
+  let currentTopChromeTier: 0 | 1 | 2
+  let currentTopChromeOrder: 'address-first' | 'bookmarks-first'
+  let capturedAnchorY: number | undefined
   let currentGameUrl: string
   let currentCompanionStartPage: CompanionStartPageConfig
   let currentQuickSites: QuickSiteItem[]
@@ -63,6 +66,8 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let navigateMainWindow: ReturnType<typeof vi.fn>
   let applyAddressBarQuickSitePresets: ReturnType<typeof vi.fn>
   let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
+  let setTopChromeTier: ReturnType<typeof vi.fn>
+  let setTopChromeOrder: ReturnType<typeof vi.fn>
   let setCompanionStartPage: ReturnType<typeof vi.fn>
   let companionOpen: ReturnType<typeof vi.fn>
   let companionCloseAll: ReturnType<typeof vi.fn>
@@ -74,6 +79,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     currentEntry = 'web'
     currentImmersiveMode = false
     currentTriggerMode = 'handle'
+    currentTopChromeTier = 0
+    currentTopChromeOrder = 'address-first'
+    capturedAnchorY = undefined
     currentGameUrl = 'https://game.granbluefantasy.jp/#raid/12345'
     currentCompanionStartPage = { mode: 'current', customUrl: '' }
     currentQuickSites = []
@@ -99,6 +107,12 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     applyAddressBarQuickSitePresets = vi.fn()
     setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
       currentTriggerMode = mode
+    })
+    setTopChromeTier = vi.fn((tier: 0 | 1 | 2) => {
+      currentTopChromeTier = tier
+    })
+    setTopChromeOrder = vi.fn((order: 'address-first' | 'bookmarks-first') => {
+      currentTopChromeOrder = order
     })
     setCompanionStartPage = vi.fn((cfg: CompanionStartPageConfig) => {
       currentCompanionStartPage = cfg
@@ -139,12 +153,23 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         popupToolbarMenu: (
           template: MenuItemConstructorOptions[],
           _anchorX?: number,
-          _anchorY?: number,
+          anchorY?: number,
           targetWin?: unknown,
         ) => {
           capturedTemplate = template
+          capturedAnchorY = anchorY
           popupTargetWinArg = targetWin
         },
+        getEffectiveTopBarHeight: () =>
+          currentTopChromeTier === 2
+            ? 100
+            : currentTopChromeTier === 1
+              ? currentTopChromeOrder === 'bookmarks-first'
+                ? 66
+                : 68
+              : 34,
+        getTopBookmarkBarBottomY: () =>
+          currentTopChromeOrder === 'bookmarks-first' && currentTopChromeTier >= 1 ? 66 : 100,
         copyCurrentUrl: vi.fn(),
         focusAddressBar,
         focusGameView,
@@ -197,10 +222,14 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         getSettings: () => ({
           language: 'zh',
           immersiveToolbarTrigger: currentTriggerMode,
+          topChromeTier: currentTopChromeTier,
+          topChromeOrder: currentTopChromeOrder,
           companionStartPage: currentCompanionStartPage,
           addressBarQuickSites: currentQuickSites,
         }),
         setImmersiveToolbarTrigger,
+        setTopChromeTier,
+        setTopChromeOrder,
         setCompanionStartPage,
         applyAddressBarQuickSitePresets,
       },
@@ -209,7 +238,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       buildUserscriptMenuTemplate: () => [],
       buildDownloadsMenuTemplate: () => [{ label: 'item-entry' }],
       gestureManager: { getConfig: () => ({}) },
-      bookmarkManager: {},
+      bookmarkManager: {
+        getState: () => ({ list: [], config: {} }),
+      },
       floatingBallManager: {},
       quickSiteFaviconService: {
         getMenuIcon: (url: string) => (url === 'https://gbf.wiki/' ? { fakeIcon: true } : undefined),
@@ -662,5 +693,43 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
 
     setAvailable!({ sender: toolPanelSender }, false)
     expect(tabOverflowSetAvailable).toHaveBeenLastCalledWith(toolPanelSender, false, senderWin)
+  })
+
+  it('includes topChromeTierMenu radio submenu and order toggle in More & Bookmark menus', () => {
+    const handler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    currentTopChromeTier = 1
+    currentTopChromeOrder = 'address-first'
+    handler({ sender: mainShellSender }, 120)
+
+    const tierItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.topChromeTierMenu'),
+    )
+    expect(tierItem).toBeDefined()
+    const sub = tierItem!.submenu as MenuItemConstructorOptions[]
+    expect(sub).toHaveLength(5)
+    expect(sub.slice(0, 3).map((item) => item.checked)).toEqual([false, true, false])
+    expect(sub[1]!.label).toBe(translate('zh', 'settings.window.topChromeTierAddress'))
+    expect(sub[2]!.label).toBe(translate('zh', 'settings.window.topChromeTierBookmarks'))
+    expect(sub[3]!.type).toBe('separator')
+    expect(sub[4]!.label).toBe(translate('zh', 'menus.toolbar.topChromeOrderBookmarksFirst'))
+    expect(sub[4]!.checked).toBe(false)
+
+    sub[2]!.click?.({} as never, undefined, {} as never)
+    expect(setTopChromeTier).toHaveBeenCalledWith(2)
+
+    sub[4]!.click?.({} as never, undefined, {} as never)
+    expect(setTopChromeOrder).toHaveBeenCalledWith('bookmarks-first')
+
+    // When bookmarks-first is active, bookmark menu anchors at 66px and reverses Tier 1/2 labels
+    const bookmarkPopup = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
+    bookmarkPopup({ sender: mainShellSender }, { mode: 'all', anchorX: 40 })
+    expect(capturedAnchorY).toBe(66)
+    const bmTierItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.topChromeTierMenu'),
+    )
+    const bmSub = bmTierItem!.submenu as MenuItemConstructorOptions[]
+    expect(bmSub[1]!.label).toBe(translate('zh', 'settings.window.topChromeTierBookmarks'))
+    expect(bmSub[2]!.label).toBe(translate('zh', 'settings.window.topChromeTierAddress'))
+    expect(bmSub[4]!.checked).toBe(true)
   })
 })

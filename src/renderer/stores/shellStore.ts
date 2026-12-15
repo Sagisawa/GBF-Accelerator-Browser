@@ -23,6 +23,8 @@ import {
   type ProfileInfo,
   type QuickSiteItem,
   type ToolPanelAttachmentMode,
+  type TopChromeOrder,
+  type TopChromeTier,
   type TrackpadSwipeBackDirection,
   type RenameProfileInput,
   type SetProfileDockModeInput,
@@ -1245,6 +1247,31 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.popupQuickSitesMenu?.(anchorX)
   }
 
+  async function setTopChromeTier(tier: TopChromeTier): Promise<AppSettings> {
+    const next = await window.gbfShell.setTopChromeTier(tier)
+    appSettings.value = next
+    return next
+  }
+
+  async function setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings> {
+    const next = await window.gbfShell.setTopChromeOrder(order)
+    appSettings.value = next
+    return next
+  }
+
+  async function activateBookmarkFromShell(index: number): Promise<void> {
+    await window.gbfShell.activateBookmarkFromShell?.(index)
+  }
+
+  async function popupTopBookmarkMenu(payload?: {
+    mode?: 'all' | 'folder' | 'context'
+    anchorX?: number
+    bookmarkIndex?: number
+    parentId?: number
+  }): Promise<void> {
+    await window.gbfShell.popupTopBookmarkMenu?.(payload)
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -1906,6 +1933,10 @@ export const useShellStore = defineStore('shell', () => {
     setAddressBarSearchEngine,
     setAddressBarQuickSites,
     popupQuickSitesMenu,
+    setTopChromeTier,
+    setTopChromeOrder,
+    activateBookmarkFromShell,
+    popupTopBookmarkMenu,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,

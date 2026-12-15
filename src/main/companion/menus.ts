@@ -99,6 +99,7 @@ export interface CompanionMenuModel extends CompanionMenuContext {
   isMobileEntry: boolean
   windowKind?: CompanionWindowKind
   canOpenNewTab?: boolean
+  topChromeSubmenu?: MenuItemConstructorOptions[]
   canGoBack: boolean
   canGoForward: boolean
   alwaysOnTop: boolean
@@ -244,6 +245,9 @@ export function buildToolbarMenuTemplate(
     ...(!model.isMobileEntry && model.windowKind !== 'external'
       ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
       : []),
+    ...(model.windowKind !== 'external' && model.topChromeSubmenu?.length
+      ? [{ label: t('menus.toolbar.topChromeTierMenu'), submenu: model.topChromeSubmenu }]
+      : []),
     ...(model.windowKind === 'external' && model.onOpenNewExternalWindow
       ? [
           {
@@ -323,6 +327,9 @@ export function buildWebContentsContextMenuTemplate(
     { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
     ...(!model.isMobileEntry && model.windowKind !== 'external'
       ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      : []),
+    ...(model.windowKind !== 'external' && model.topChromeSubmenu?.length
+      ? [{ label: t('menus.toolbar.topChromeTierMenu'), submenu: model.topChromeSubmenu }]
       : []),
     { type: 'separator' },
   )

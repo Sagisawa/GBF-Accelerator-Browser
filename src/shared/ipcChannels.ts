@@ -28,6 +28,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU: 'toolbar:popupCustomExtensionsMenu',
   TOOLBAR_POPUP_COMPANION_MENU: 'toolbar:popupCompanionMenu',
   TOOLBAR_POPUP_QUICK_SITES_MENU: 'toolbar:popupQuickSitesMenu',
+  TOOLBAR_POPUP_BOOKMARK_MENU: 'toolbar:popupBookmarkMenu',
   TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
   TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE: 'toolbar:setTabOverflowAvailable',
   TAB_OVERFLOW_RENDER: 'tabOverflow:render',
@@ -49,6 +50,8 @@ export const IPC_CHANNELS = {
   LAYOUT_TOGGLE_ALWAYS_ON_TOP: 'layout:toggleAlwaysOnTop',
   LAYOUT_TOGGLE_IMMERSIVE: 'layout:toggleImmersive',
   LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED: 'layout:setImmersiveToolbarRevealed',
+  LAYOUT_TOP_CHROME_DRAG_PREVIEW: 'layout:topChromeDragPreview',
+  LAYOUT_TOP_CHROME_MOTION: 'layout:topChromeMotion',
   WINDOW_MINIMIZE: 'window:minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',
   WINDOW_CLOSE: 'window:close',
@@ -67,6 +70,7 @@ export const IPC_CHANNELS = {
   COMPANION_TITLEBAR_STATE: 'companionTitlebar:state',
   COMPANION_TITLEBAR_MAX_BUTTON_STATE: 'companionTitlebar:maxButtonState',
   COMPANION_TITLEBAR_FOCUS_ADDRESS_BAR: 'companionTitlebar:focusAddressBar',
+  COMPANION_TITLEBAR_TOP_CHROME_MOTION: 'companionTitlebar:topChromeMotion',
   COMPANION_TITLEBAR_ACTION: 'companionTitlebar:action',
 
   // App Settings, Onboarding & Global Boss Key
@@ -102,6 +106,8 @@ export const IPC_CHANNELS = {
   APP_SET_ADDRESS_BAR_VISIBLE: 'app:setAddressBarVisible',
   APP_SET_ADDRESS_BAR_SEARCH_ENGINE: 'app:setAddressBarSearchEngine',
   APP_SET_ADDRESS_BAR_QUICK_SITES: 'app:setAddressBarQuickSites',
+  APP_SET_TOP_CHROME_TIER: 'app:setTopChromeTier',
+  APP_SET_TOP_CHROME_ORDER: 'app:setTopChromeOrder',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // Quick-site favicons (origin-keyed cache shared by the native menus and the settings list)
@@ -223,6 +229,7 @@ export const IPC_CHANNELS = {
   BOOKMARK_EXPORT_JSON: 'bookmark:exportJson',
   BOOKMARK_STATE_CHANGED: 'bookmark:stateChanged',
   BOOKMARK_ACTIVATE_INDEX: 'bookmark:activateIndex',
+  BOOKMARK_ACTIVATE_FROM_SHELL: 'bookmark:activateFromShell',
   BOOKMARK_SET_HOVERED_INDEX: 'bookmark:setHoveredIndex',
   BOOKMARK_OVERLAY_SET_INTERACTIVE: 'bookmark:overlaySetInteractive',
   BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',

@@ -9,6 +9,8 @@ import type {
   AddressBarSearchEngine,
   CompanionStartPageConfig,
   QuickSiteItem,
+  TopChromeOrder,
+  TopChromeTier,
   WindowDockSide,
 } from '@shared/types'
 import type { BookmarkManager } from '../bookmarkManager'
@@ -21,6 +23,7 @@ import { BookmarkOverlay } from '../bookmarkOverlay'
 import { FloatingBallOverlay } from '../floatingBallOverlay'
 import { GestureOverlay } from '../gestureOverlay'
 import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
+import type { TopChromeHeightAnimator } from '../window/topChromeAnimator'
 import type { TrackpadSwipeConfig } from '../macTrackpadSwipeBack'
 import { WinSnapMaximizeController } from '../winSnapHelper'
 import { type GestureManager } from '../gestureManager'
@@ -56,6 +59,8 @@ export interface CompanionWindowManagerOptions {
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
   getDefaultGreeTouchEmulation?: () => boolean
+  getDefaultTopChromeTier?: () => TopChromeTier
+  getDefaultTopChromeOrder?: () => TopChromeOrder
   getCompanionStartPage?: () => CompanionStartPageConfig
   getAddressBarVisible?: () => boolean
   getAddressBarSearchEngine?: () => AddressBarSearchEngine
@@ -139,6 +144,14 @@ export interface CompanionWindowEntry {
   runtimeKey: string
   windowKind: CompanionWindowKind
   topBarHeight: number
+  topChromeTierOverride: TopChromeTier | null
+  topChromeOrderOverride: TopChromeOrder | null
+  resolvedTopChromeTier: TopChromeTier
+  topChromeAnimator: TopChromeHeightAnimator
+  topChromeOverrideExtraHeight: number | null
+  topChromeDragActive: boolean
+  topChromePinnedGameHeight: number | null
+  lastPushedBookmarksVersion: number
   win: BrowserWindow
   gameClipView: View
   gameView: WebContentsView

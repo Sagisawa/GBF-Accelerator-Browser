@@ -541,8 +541,9 @@ export class GameViewController {
     clipBounds: Rectangle,
     gameBounds: Rectangle,
     hideCenter: boolean,
-    options?: { mobileViewportMode?: boolean },
+    options?: { mobileViewportMode?: boolean; motionTick?: boolean },
   ): void {
+    const motionTick = Boolean(options?.motionTick)
     const nextVisible = !hideCenter
     const visibilityChanged = this.isGameVisible !== nextVisible
     this.isGameVisible = nextVisible
@@ -566,7 +567,7 @@ export class GameViewController {
     if (this.gameView && this.getAliveGameWebContents()) {
       if (gameChanged) {
         this.gameView.setBounds(gameBounds)
-      } else if (clipSizeChanged && process.platform !== 'darwin') {
+      } else if (!motionTick && clipSizeChanged && process.platform !== 'darwin') {
         this.gameView.setBounds({ ...gameBounds, x: gameBounds.x - 1 })
         this.gameView.setBounds(gameBounds)
       }
@@ -575,7 +576,7 @@ export class GameViewController {
     this.lastClipBounds = { ...clipBounds }
     this.lastGameBounds = { ...gameBounds }
     this.macClipper.sync(mainWindow, clipBounds, !hideCenter)
-    if (clipChanged || visibilityChanged) {
+    if (!motionTick && (clipChanged || visibilityChanged)) {
       this.syncTrackpadSwipeOverlay()
     }
   }

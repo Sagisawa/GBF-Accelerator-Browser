@@ -352,6 +352,9 @@ vi.mock('electron', () => ({
     })),
     getCursorScreenPoint: vi.fn(() => ({ x: 500, y: 500 })),
   },
+  systemPreferences: {
+    getAnimationSettings: vi.fn(() => ({ prefersReducedMotion: false })),
+  },
 }))
 
 vi.mock('../../src/main/bookmarkOverlay', () => ({
@@ -425,7 +428,7 @@ import {
   performMacWindowDrag,
   queryMacWindowInLiveResize,
 } from '../../src/main/macClipHelper'
-import { queryWinWindowArranged } from '../../src/main/winSnapHelper'
+import { queryWinWindowArranged, WinSnapMaximizeController } from '../../src/main/winSnapHelper'
 import { ToolPanelWindow } from '../../src/main/toolPanelWindow'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import { WindowManager } from '../../src/main/windowManager'
@@ -5761,6 +5764,435 @@ describe('Non-game viewport metrics guard', () => {
       expect(listeners.get('display-removed')?.size ?? 0).toBe(0)
       delete screenMod.on
       delete screenMod.removeListener
+    }
+  })
+
+  it('applies pull-down top chrome tiers (0/1/2) without altering Win11 maximize hit-rect or game width, and clamps on ultra-short windows', () => {
+    const dir = makeTempDir()
+    const syncRectSpy = vi.spyOn(WinSnapMaximizeController.prototype, 'syncRect')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    try {
+      const { mainWindow } = wm.createWindows()
+      const winMock = mainWindow as unknown as {
+        bounds: Rectangle
+        setSizeCalls: Array<{ width: number; height: number }>
+      }
+      winMock.bounds = { x: 100, y: 50, width: 960, height: 1000 }
+      wm.setToolPanelAttachmentMode('inline')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      const views = createdWebContentsViews
+      const gameViewCtrl = (wm as unknown as {
+        gameViewCtrl: {
+          getLastClipBounds: () => Rectangle | null
+          lastGameBounds: Rectangle | null
+        }
+      }).gameViewCtrl
+      const baselineWidth = gameViewCtrl.lastGameBounds?.width
+      expect(baselineWidth).toBeGreaterThan(0)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(34)
+
+      const updateInlinePanelSpy = vi.spyOn(
+        wm as unknown as {
+          updateInlineToolPanelBounds: (
+            w: number,
+            h: number,
+            topBarHeight: number,
+            rightW: number,
+          ) => void
+        },
+        'updateInlineToolPanelBounds',
+      )
+
+      // 1. Tier 1 (+ address bar): shifts clipBounds.y & inlineToolPanelView to 68 while Win11 syncRect keeps 34
+      syncRectSpy.mockClear()
+      updateInlinePanelSpy.mockClear()
+      wm.setTopChromeTier(1)
+      expect(wm.getLayoutState().topChromeTier).toBe(1)
+      expect(wm.getEffectiveTopBarHeight()).toBe(68)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(68)
+      expect(gameViewCtrl.lastGameBounds?.width).toBe(baselineWidth)
+      expect(updateInlinePanelSpy.mock.calls.at(-1)?.[2]).toBe(68)
+      if (process.platform !== 'darwin') {
+        expect(wm.getInlineToolPanelBounds()?.y).toBe(68)
+      }
+      expect(syncRectSpy).toHaveBeenCalled()
+      expect(syncRectSpy.mock.calls.at(-1)?.[1]?.topBarHeight).toBe(34)
+      expect(views.length).toBeGreaterThan(0)
+
+      // 2. Tier 2 (+ bookmark bar): shifts clipBounds.y & inlineToolPanelView to 100 while Win11 syncRect still keeps 34
+      syncRectSpy.mockClear()
+      updateInlinePanelSpy.mockClear()
+      wm.setTopChromeTier(2)
+      expect(wm.getLayoutState().topChromeTier).toBe(2)
+      expect(wm.getEffectiveTopBarHeight()).toBe(100)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(100)
+      expect(gameViewCtrl.lastGameBounds?.width).toBe(baselineWidth)
+      expect(updateInlinePanelSpy.mock.calls.at(-1)?.[2]).toBe(100)
+      if (process.platform !== 'darwin') {
+        expect(wm.getInlineToolPanelBounds()?.y).toBe(100)
+      }
+      expect(syncRectSpy.mock.calls.at(-1)?.[1]?.topBarHeight).toBe(34)
+
+      // 3. Ultra-short window (200px height) gracefully clamps Tier 2 -> Tier 1 (68px)
+      winMock.bounds = { x: 100, y: 50, width: 960, height: 200 }
+      wm.updateViewBounds()
+      expect(wm.getLayoutState().topChromeTier).toBe(1)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(68)
+
+      // 4. Tier 0 restores 34px compact chrome
+      winMock.bounds = { x: 100, y: 50, width: 960, height: 1000 }
+      wm.setTopChromeTier(0)
+      expect(wm.getLayoutState().topChromeTier).toBe(0)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(34)
+
+      // 5. Swapping order to bookmarks-first gives 66px at Tier 1 and accurate popup anchor Ys
+      wm.setTopChromeOrder('bookmarks-first')
+      wm.setTopChromeTier(1)
+      expect(wm.getLayoutState().topChromeOrder).toBe('bookmarks-first')
+      expect(wm.getEffectiveTopBarHeight()).toBe(66)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(66)
+      expect(wm.getTopBookmarkBarBottomY()).toBe(66)
+      expect(wm.getTopAddressBarBottomY()).toBe(34)
+
+      wm.setTopChromeTier(2)
+      expect(wm.getEffectiveTopBarHeight()).toBe(100)
+      expect(wm.getTopBookmarkBarBottomY()).toBe(66)
+      expect(wm.getTopAddressBarBottomY()).toBe(100)
+
+      wm.setTopChromeOrder('address-first')
+      expect(wm.getTopAddressBarBottomY()).toBe(68)
+      expect(wm.getTopBookmarkBarBottomY()).toBe(100)
+    } finally {
+      syncRectSpy.mockRestore()
+      wm.dispose()
+    }
+  })
+
+  it('animates top chrome tier transitions cleanly without resizing gameBounds mid-flight, and supports live drag preview', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    try {
+      const { mainWindow } = wm.createWindows()
+      const winMock = mainWindow as unknown as {
+        bounds: Rectangle
+      }
+      winMock.bounds = { x: 100, y: 50, width: 960, height: 1000 }
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 320,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      const gameViewCtrl = (wm as unknown as {
+        gameViewCtrl: {
+          getLastClipBounds: () => Rectangle | null
+          getGameView: () => { setBounds: (rect: Rectangle) => void } | null
+          lastGameBounds: Rectangle | null
+        }
+      }).gameViewCtrl
+      const gameView = gameViewCtrl.getGameView()!
+      const gameSetBoundsSpy = vi.spyOn(gameView, 'setBounds')
+      const shellWc = wm.getShellWebContents() as unknown as {
+        sentMessages: Array<{ channel: string; payload: unknown }>
+      }
+      const baselineGameHeight = gameViewCtrl.lastGameBounds?.height
+      const baselineGameWidth = gameViewCtrl.lastGameBounds?.width
+
+      // 1. Expand 0 -> 2 with animation: clipBounds.y smoothly moves 34 -> 100 while gameBounds stays pinned until settle
+      shellWc.sentMessages = []
+      gameSetBoundsSpy.mockClear()
+      wm.setTopChromeTier(2, { animate: true })
+
+      const motionEventsAfterStart = shellWc.sentMessages.filter(
+        (m) => m.channel === 'layout:topChromeMotion',
+      )
+      expect(motionEventsAfterStart).toEqual([
+        { channel: 'layout:topChromeMotion', payload: { extraHeight: 0, animating: true } },
+      ])
+
+      vi.advanceTimersByTime(64)
+      const midClipY = gameViewCtrl.getLastClipBounds()?.y ?? 0
+      expect(midClipY).toBeGreaterThan(34)
+      expect(midClipY).toBeLessThan(100)
+      expect(gameViewCtrl.lastGameBounds?.height).toBe(baselineGameHeight)
+      expect(gameViewCtrl.lastGameBounds?.width).toBe(baselineGameWidth)
+      expect(gameSetBoundsSpy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(320)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(100)
+      expect(gameViewCtrl.lastGameBounds?.height).toBe(900)
+      expect(gameSetBoundsSpy).toHaveBeenCalledTimes(1)
+      const settleMsg = shellWc.sentMessages
+        .filter((m) => m.channel === 'layout:topChromeMotion')
+        .at(-1)
+      expect(settleMsg).toEqual({
+        channel: 'layout:topChromeMotion',
+        payload: { extraHeight: null, animating: false },
+      })
+
+      // 2. Collapse 2 -> 0 with animation: gameBounds shrinks once at frame 0, then 0 resizes during intermediate frames & settle
+      shellWc.sentMessages = []
+      gameSetBoundsSpy.mockClear()
+      wm.setTopChromeTier(0, { animate: true })
+      expect(gameSetBoundsSpy).toHaveBeenCalledTimes(1)
+      expect(gameViewCtrl.lastGameBounds?.height).toBe(966)
+
+      gameSetBoundsSpy.mockClear()
+      vi.advanceTimersByTime(500)
+      expect(gameSetBoundsSpy).not.toHaveBeenCalled()
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(34)
+
+      // 3. Live drag preview moves clipBounds.y immediately without changing gameWidth, and animates back on cancel/release
+      wm.setTopChromeDragPreview(24)
+      expect(wm.getLayoutState().topChromeTier).toBe(0)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(58)
+      expect(gameViewCtrl.lastGameBounds?.width).toBe(baselineGameWidth)
+
+      wm.setTopChromeDragPreview(null, { animateBack: true })
+      vi.advanceTimersByTime(320)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(34)
+
+      // 4. Tier-1 order swap (34px <-> 32px) settles immediately without flashing a 2px animation
+      wm.setTopChromeTier(1, { animate: false })
+      shellWc.sentMessages = []
+      wm.setTopChromeOrder('bookmarks-first', { animate: true })
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(66)
+      expect(
+        shellWc.sentMessages.filter(
+          (m) => m.channel === 'layout:topChromeMotion' && (m.payload as { animating?: boolean })?.animating,
+        ),
+      ).toHaveLength(0)
+
+      // 5. syncTopChromeLayout handles simultaneous order + tier updates atomically
+      shellWc.sentMessages = []
+      wm.syncTopChromeLayout('address-first', 2, { animate: true })
+      vi.advanceTimersByTime(320)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(100)
+      expect(wm.getLayoutState().topChromeOrder).toBe('address-first')
+      expect(wm.getLayoutState().topChromeTier).toBe(2)
+
+      // 6. Onboarding cancels any active top-chrome animation immediately
+      wm.setTopChromeTier(0, { animate: false })
+      wm.setTopChromeTier(2, { animate: true })
+      wm.setOnboardingActive(true)
+      const cancelMsg = shellWc.sentMessages
+        .filter((m) => m.channel === 'layout:topChromeMotion')
+        .at(-1)
+      expect(cancelMsg).toEqual({
+        channel: 'layout:topChromeMotion',
+        payload: { extraHeight: null, animating: false },
+      })
+    } finally {
+      vi.useRealTimers()
+      wm.dispose()
+    }
+  })
+
+  it('skips Windows 1px gameView.setBounds nudge during motionTick frames in both main and companion windows', () => {
+    vi.useFakeTimers()
+    const origPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+
+    const dir = makeTempDir('win32-top-chrome-motion-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultTopChromeTier: () => 0,
+      getDefaultTopChromeOrder: () => 'address-first',
+    })
+
+    try {
+      const { mainWindow } = wm.createWindows()
+      const winMock = mainWindow as unknown as { bounds: Rectangle }
+      winMock.bounds = { x: 100, y: 50, width: 960, height: 1000 }
+      wm.updateViewBounds()
+
+      const gameViewCtrl = (
+        wm as unknown as {
+          gameViewCtrl: {
+            getLastClipBounds: () => Rectangle | null
+            getGameView: () => { setBounds: (rect: Rectangle) => void } | null
+          }
+        }
+      ).gameViewCtrl
+      const mainSetBoundsSpy = vi.spyOn(gameViewCtrl.getGameView()!, 'setBounds')
+
+      mainSetBoundsSpy.mockClear()
+      wm.setTopChromeTier(2, { animate: true })
+      vi.advanceTimersByTime(64)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBeGreaterThan(34)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBeLessThan(100)
+      expect(mainSetBoundsSpy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(320)
+      expect(gameViewCtrl.getLastClipBounds()?.y).toBe(100)
+      expect(mainSetBoundsSpy).toHaveBeenCalledTimes(1)
+
+      // Companion window on win32 also performs 0 gameView.setBounds calls during motionTick
+      const compStartIdx = createdCompanionWindows.length
+      const viewStartIdx = createdWebContentsViews.length
+      companionMgr.open()
+      const winRecord = createdCompanionWindows[compStartIdx]!
+      const compGameView = createdWebContentsViews[viewStartIdx]!
+      const compClipView = winRecord.win.contentView.children[0]!
+      const compSetBoundsSpy = vi.spyOn(compGameView, 'setBounds')
+      compSetBoundsSpy.mockClear()
+
+      companionMgr.handleTitlebarAction(winRecord.win.webContents as never, {
+        action: 'setTopChromeTier',
+        tier: 2,
+      })
+      vi.advanceTimersByTime(64)
+      expect(compClipView.bounds.y).toBeGreaterThan(34)
+      expect(compClipView.bounds.y).toBeLessThan(100)
+      expect(compSetBoundsSpy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(320)
+      expect(compClipView.bounds.y).toBe(100)
+      expect(compSetBoundsSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      companionMgr.closeAll()
+      wm.dispose()
+      Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true })
+      vi.useRealTimers()
+    }
+  })
+
+  it('inherits main top chrome defaults in GBF companion windows, syncs main updates with animation, and supports per-window overrides', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('companion-top-chrome-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const syncRectSpy = vi.spyOn(WinSnapMaximizeController.prototype, 'syncRect')
+    let defaultTier: 0 | 1 | 2 = 1
+    let defaultOrder: 'address-first' | 'bookmarks-first' = 'bookmarks-first'
+
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultTopChromeTier: () => defaultTier,
+      getDefaultTopChromeOrder: () => defaultOrder,
+    })
+
+    try {
+      companionMgr.open()
+      const winRecord = createdCompanionWindows[0]!
+      const gameView = createdWebContentsViews[0]!
+      const clipView = winRecord.win.contentView.children[0]!
+      // Inherits bookmarks-first + Tier 1 -> 34 + 32 = 66px
+      expect(clipView.bounds.y).toBe(66)
+      expect(syncRectSpy.mock.calls.at(-1)?.[1]?.topBarHeight).toBe(34)
+
+      const initialTitlebarState = (
+        companionMgr as unknown as {
+          getTitlebarStateBySender: (wc: unknown) => {
+            topChromeTier?: number
+            topChromeOrder?: string
+          } | null
+        }
+      ).getTitlebarStateBySender(winRecord.win.webContents as never)
+      expect(initialTitlebarState?.topChromeTier).toBe(1)
+      expect(initialTitlebarState?.topChromeOrder).toBe('bookmarks-first')
+
+      // Updating main settings animates companion window smoothly while pinning gameView height
+      defaultTier = 2
+      defaultOrder = 'address-first'
+      const setBoundsSpy = vi.spyOn(gameView, 'setBounds')
+      setBoundsSpy.mockClear()
+      companionMgr.syncTopChromeSettings({ animate: true })
+
+      vi.advanceTimersByTime(64)
+      expect(clipView.bounds.y).toBeGreaterThan(66)
+      expect(clipView.bounds.y).toBeLessThan(100)
+      expect(setBoundsSpy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(320)
+      expect(clipView.bounds.y).toBe(100)
+      expect(setBoundsSpy).toHaveBeenCalledTimes(1)
+
+      // Per-window override via companion titlebar action works independently without breaking external windows
+      const winSent = (
+        winRecord.win.webContents as unknown as {
+          sentMessages?: Array<{ channel: string; payload: { bookmarks?: unknown[] } }>
+        }
+      ).sentMessages
+      if (winSent) winSent.length = 0
+      companionMgr.handleTitlebarAction(winRecord.win.webContents as never, {
+        action: 'setTopChromeTier',
+        tier: 0,
+      })
+      vi.advanceTimersByTime(320)
+      expect(clipView.bounds.y).toBe(34)
+      if (winSent) {
+        const statePushes = winSent.filter((m) => m.channel === 'companionTitlebar:state')
+        expect(statePushes.length).toBeGreaterThan(0)
+        // Unchanged bookmarks must not be re-cloned on routine titlebar state pushes
+        expect(statePushes.every((m) => m.payload.bookmarks === undefined)).toBe(true)
+
+        winSent.length = 0
+        companionMgr.syncBookmarks()
+        const bookmarkPush = winSent.find((m) => m.channel === 'companionTitlebar:state')
+        expect(Array.isArray(bookmarkPush?.payload.bookmarks)).toBe(true)
+      }
+    } finally {
+      syncRectSpy.mockRestore()
+      companionMgr.closeAll()
+      vi.useRealTimers()
     }
   })
 })

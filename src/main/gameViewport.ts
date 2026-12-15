@@ -1,5 +1,13 @@
 import type { Rectangle } from 'electron'
-import { clampGameZoomFactor, type GamePageMetrics, type WindowBounds } from '@shared/types'
+import {
+  clampGameZoomFactor,
+  DEFAULT_TOP_CHROME_ORDER,
+  sanitizeTopChromeOrder,
+  type GamePageMetrics,
+  type TopChromeOrder,
+  type TopChromeTier,
+  type WindowBounds,
+} from '@shared/types'
 
 export const DEFAULT_GAME_METRICS: GamePageMetrics = {
   hasGameColumn: false,
@@ -22,6 +30,10 @@ export const MAX_OS_MIN_WINDOW_CONTENT_WIDTH = 320
 export const WIN11_QUARTER_SNAP_MIN_WORK_AREA_WIDTH = 1920
 export const WIN11_SNAP_SLOT_GUTTER_PX = 4
 export const WIN11_SNAP_DIVIDER_MIN_WIDTH_OVERHEAD_PX = 28
+
+export const TOP_ADDRESS_BAR_HEIGHT = 34
+export const TOP_BOOKMARK_BAR_HEIGHT = 32
+export const TOP_CHROME_MIN_REMAINING_GAME_HEIGHT = 120
 
 /**
  * Returns true when running on Windows 11 (NT 10.0 build >= 22000 or major > 10),
@@ -264,6 +276,8 @@ export interface GameViewportInput {
   contentWidth: number
   contentHeight: number
   topBarHeight?: number
+  /** Pins gameBounds.height during animated top-chrome transitions to avoid resize churn. */
+  pinnedGameHeight?: number
   leftSidebarWidth: number
   rightWidth: number
   rightCollapsed: boolean
@@ -600,6 +614,54 @@ export function computeGameViewportScale(
   return Math.round(clampNumber(m.zoom, 0.5, 4, 1) * 100) / 100
 }
 
+export function computeTopChromeExtraHeight(
+  tier: TopChromeTier,
+  order: TopChromeOrder = DEFAULT_TOP_CHROME_ORDER,
+): number {
+  if (tier === 2) return TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT
+  if (tier === 1) {
+    return sanitizeTopChromeOrder(order) === 'bookmarks-first'
+      ? TOP_BOOKMARK_BAR_HEIGHT
+      : TOP_ADDRESS_BAR_HEIGHT
+  }
+  return 0
+}
+
+export function computeEffectiveTopChromeTier(input: {
+  tier: TopChromeTier
+  order?: TopChromeOrder
+  contentHeight: number
+  titleBarHeight: number
+  onboardingActive: boolean
+  immersiveHidden: boolean
+}): TopChromeTier {
+  if (input.onboardingActive || input.immersiveHidden || input.tier === 0) {
+    return 0
+  }
+  const firstRowHeight =
+    sanitizeTopChromeOrder(input.order) === 'bookmarks-first'
+      ? TOP_BOOKMARK_BAR_HEIGHT
+      : TOP_ADDRESS_BAR_HEIGHT
+  if (
+    input.tier === 2 &&
+    input.contentHeight >
+      input.titleBarHeight +
+        TOP_ADDRESS_BAR_HEIGHT +
+        TOP_BOOKMARK_BAR_HEIGHT +
+        TOP_CHROME_MIN_REMAINING_GAME_HEIGHT
+  ) {
+    return 2
+  }
+  if (
+    input.tier >= 1 &&
+    input.contentHeight >
+      input.titleBarHeight + firstRowHeight + TOP_CHROME_MIN_REMAINING_GAME_HEIGHT
+  ) {
+    return 1
+  }
+  return 0
+}
+
 /**
  * Computes the initial window height on first launch without persisted bounds so compact
  * displays (e.g. 1440p @ 150% = 930px, MacBook = 805px) do not start flush against top/bottom
@@ -853,11 +915,17 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
   const centerX = input.leftSidebarWidth
   const topY = Math.max(0, Math.round(input.topBarHeight ?? 0))
   const height = Math.max(1, input.contentHeight - topY)
+  const gameHeight =
+    typeof input.pinnedGameHeight === 'number' &&
+    Number.isFinite(input.pinnedGameHeight) &&
+    input.pinnedGameHeight >= height
+      ? Math.round(input.pinnedGameHeight)
+      : height
 
   if (!m.hasGameColumn) {
     return {
       clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
-      gameBounds: { x: 0, y: 0, width: availableCenterWidth, height },
+      gameBounds: { x: 0, y: 0, width: availableCenterWidth, height: gameHeight },
       effectiveRightWidth,
       desiredClipWidth,
     }
@@ -873,7 +941,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
     if (m.hasModalOverlay) {
       return {
         clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
-        gameBounds: { x: 0, y: 0, width: stableGameWidth, height },
+        gameBounds: { x: 0, y: 0, width: stableGameWidth, height: gameHeight },
         effectiveRightWidth,
         desiredClipWidth,
       }
@@ -882,7 +950,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
     const clipX = centerX + Math.max(0, Math.floor((availableCenterWidth - clipWidth) / 2))
     return {
       clipBounds: { x: clipX, y: topY, width: clipWidth, height },
-      gameBounds: { x: 0, y: 0, width: stableGameWidth, height },
+      gameBounds: { x: 0, y: 0, width: stableGameWidth, height: gameHeight },
       effectiveRightWidth,
       desiredClipWidth,
     }
@@ -906,7 +974,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
   if (m.hasModalOverlay) {
     return {
       clipBounds: { x: centerX, y: topY, width: availableCenterWidth, height },
-      gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height },
+      gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height: gameHeight },
       effectiveRightWidth,
       desiredClipWidth,
     }
@@ -917,7 +985,7 @@ export function computeGameViewportLayout(input: GameViewportInput): GameViewpor
 
   return {
     clipBounds: { x: clipX, y: topY, width: clipWidth, height },
-    gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height },
+    gameBounds: { x: cropLeft === 0 ? 0 : -cropLeft, y: 0, width: stableGameWidth, height: gameHeight },
     effectiveRightWidth,
     desiredClipWidth,
   }

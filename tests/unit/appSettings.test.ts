@@ -216,6 +216,8 @@ describe('AppSettingsManager', () => {
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
       addressBarQuickSites: [],
+      topChromeTier: 0,
+      topChromeOrder: 'address-first',
     })
 
     expect(
@@ -267,6 +269,8 @@ describe('AppSettingsManager', () => {
       addressBarVisible: false,
       addressBarSearchEngine: 'google',
       addressBarQuickSites: [],
+      topChromeTier: 0,
+      topChromeOrder: 'address-first',
     })
   })
 
@@ -946,5 +950,54 @@ describe('AppSettingsManager', () => {
     expect(
       sanitizeHomePageUrl(`https://game.granbluefantasy.jp/#${'a'.repeat(2050)}`),
     ).toBe('')
+  })
+
+  it('persists, sanitizes, imports, and resets topChromeTier', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+
+    expect(mgr.getSettings().topChromeTier).toBe(0)
+
+    expect(mgr.setTopChromeTier(1).topChromeTier).toBe(1)
+    expect(mgr.setTopChromeTier(2).topChromeTier).toBe(2)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(2)
+
+    // No-op when value is unchanged
+    mgr.setTopChromeTier(2)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(2)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().topChromeTier).toBe(2)
+
+    // Invalid values fall back to 0
+    expect(
+      sanitizeAppSettings({
+        topChromeTier: 99,
+      }),
+    ).toMatchObject({
+      topChromeTier: 0,
+    })
+
+    const imported = reloaded.applyImportedSettings({
+      topChromeTier: 1,
+      topChromeOrder: 'bookmarks-first',
+    })
+    expect(imported.topChromeTier).toBe(1)
+    expect(imported.topChromeOrder).toBe('bookmarks-first')
+
+    expect(reloaded.setTopChromeOrder('address-first').topChromeOrder).toBe('address-first')
+    expect(reloaded.setTopChromeOrder('bookmarks-first').topChromeOrder).toBe('bookmarks-first')
+    const reloadedAgain = new AppSettingsManager({ userDataDir: dir })
+    expect(reloadedAgain.getSettings().topChromeOrder).toBe('bookmarks-first')
+    expect(
+      sanitizeAppSettings({
+        topChromeOrder: 'weird',
+      }).topChromeOrder,
+    ).toBe('address-first')
+
+    const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.topChromeOrder).toBe('address-first')
+    expect(reset.topChromeTier).toBe(0)
   })
 })

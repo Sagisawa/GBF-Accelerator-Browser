@@ -35,6 +35,9 @@ import type {
   TarouMenuActionId,
   TarouViewTarget,
   ToolPanelAttachmentMode,
+  TopChromeMotionPayload,
+  TopChromeOrder,
+  TopChromeTier,
   TrackpadSwipeBackDirection,
   UpdateStatusState,
   WindowDockSide,
@@ -105,6 +108,8 @@ export interface GbfShellApi {
   toggleAlwaysOnTop(): Promise<LayoutState>
   toggleImmersiveMode(): Promise<LayoutState>
   setImmersiveToolbarRevealed(revealed: boolean): Promise<LayoutState>
+  setTopChromeDragPreview(extraHeight: number | null, options?: { animateBack?: boolean }): void
+  onTopChromeMotion(cb: (payload: TopChromeMotionPayload) => void): () => void
   minimizeWindow(): void
   toggleMaximizeWindow(): void
   closeWindow(): void
@@ -141,6 +146,8 @@ export interface GbfShellApi {
   setAddressBarVisible(enabled: boolean): Promise<AppSettings>
   setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings>
   setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings>
+  setTopChromeTier(tier: TopChromeTier): Promise<AppSettings>
+  setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -206,6 +213,12 @@ export interface GbfShellApi {
   popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
   popupToolbarCompanionMenu(anchorX?: number): Promise<void>
   popupQuickSitesMenu(anchorX?: number): Promise<void>
+  popupTopBookmarkMenu(payload?: {
+    mode?: 'all' | 'folder' | 'context'
+    anchorX?: number
+    bookmarkIndex?: number
+    parentId?: number
+  }): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -272,6 +285,7 @@ export interface GbfShellApi {
   onGestureConfigChanged(cb: (config: GestureConfig) => void): () => void
 
   getBookmarkState(): Promise<BookmarkState>
+  activateBookmarkFromShell(index: number): Promise<{ ok: boolean }>
   updateBookmarkConfig(patch: Partial<BookmarkConfig>): Promise<BookmarkState>
   setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState>
   resetBookmarkDefaults(): Promise<BookmarkState>
@@ -335,6 +349,12 @@ const api: GbfShellApi = {
   toggleImmersiveMode: () => ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE),
   setImmersiveToolbarRevealed: (revealed) =>
     ipcRenderer.invoke(IPC_CHANNELS.LAYOUT_SET_IMMERSIVE_TOOLBAR_REVEALED, Boolean(revealed)),
+  setTopChromeDragPreview: (extraHeight, options) =>
+    ipcRenderer.send(IPC_CHANNELS.LAYOUT_TOP_CHROME_DRAG_PREVIEW, {
+      extraHeight,
+      animateBack: Boolean(options?.animateBack),
+    }),
+  onTopChromeMotion: (cb) => subscribe(IPC_CHANNELS.LAYOUT_TOP_CHROME_MOTION, cb),
   minimizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MINIMIZE),
   toggleMaximizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
   closeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE),
@@ -392,6 +412,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE, engine),
   setAddressBarQuickSites: (sites) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES, sites),
+  setTopChromeTier: (tier) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER, tier),
+  setTopChromeOrder: (order) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER, order),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
@@ -480,6 +504,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU, anchorX),
   popupQuickSitesMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, anchorX),
+  popupTopBookmarkMenu: (payload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU, payload),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>
@@ -553,6 +579,8 @@ const api: GbfShellApi = {
   onGestureConfigChanged: (cb) => subscribe(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, cb),
 
   getBookmarkState: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_GET_STATE),
+  activateBookmarkFromShell: (index) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL, index),
   updateBookmarkConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, patch),
   setBookmarkList: (list) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_SET_LIST, list),
   resetBookmarkDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS),

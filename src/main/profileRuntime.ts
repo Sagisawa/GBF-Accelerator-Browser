@@ -308,6 +308,8 @@ export class ProfileRuntime {
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
+      getDefaultTopChromeTier: () => this.appSettingsManager.getSettings().topChromeTier,
+      getDefaultTopChromeOrder: () => this.appSettingsManager.getSettings().topChromeOrder,
       getCompanionStartPage: () => this.appSettingsManager.getSettings().companionStartPage,
       getAddressBarVisible: () => this.appSettingsManager.getSettings().addressBarVisible,
       getAddressBarSearchEngine: () =>
@@ -663,6 +665,7 @@ export class ProfileRuntime {
       },
       onStateChanged: (state) => {
         this.sendToShell(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
+        this.companionWindows.syncBookmarks()
       },
     })
 

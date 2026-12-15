@@ -441,4 +441,222 @@ describe('App.vue inline vs detached tool panel mode', () => {
     await flushPromises()
     expect(setRightWidthSpy).toHaveBeenLastCalledWith(420, { dragging: false })
   })
+
+  it('mounts TopAddressBar / TopBookmarkBar by topChromeTier, previews live drag smoothly, and responds to onTopChromeMotion frames', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    vi.spyOn(store, 'init').mockResolvedValue()
+    vi.spyOn(store, 'dispose').mockImplementation(() => {})
+    const setTierSpy = vi
+      .spyOn(store, 'setTopChromeTier')
+      .mockImplementation(async (tier) => {
+        store.layout.topChromeTier = tier
+        store.appSettings.topChromeTier = tier
+        return { ...store.appSettings }
+      })
+
+    const dragPreviewSpy = vi.fn()
+    const motionListeners: Array<
+      (payload: { extraHeight: number | null; animating: boolean }) => void
+    > = []
+    const prevGbfShell = (window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell
+    ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = {
+      ...(prevGbfShell ?? {}),
+      setTopChromeDragPreview: dragPreviewSpy,
+      onTopChromeMotion: vi.fn(
+        (cb: (payload: { extraHeight: number | null; animating: boolean }) => void) => {
+          motionListeners.push(cb)
+          return () => {
+            const idx = motionListeners.indexOf(cb)
+            if (idx >= 0) motionListeners.splice(idx, 1)
+          }
+        },
+      ),
+    }
+
+    try {
+      store.appMeta = reactive({
+        ...store.appMeta,
+        platform: 'darwin',
+      })
+      store.appSettingsLoaded = true
+      store.appSettings = reactive({
+        ...DEFAULT_APP_SETTINGS,
+        onboardingCompleted: true,
+      })
+      store.layout = reactive({
+        ...store.layout,
+        isStarting: false,
+        gameLoadError: null,
+        topChromeTier: 0,
+        gameHoleWidth: 480,
+      })
+
+      const wrapper = mountApp(pinia)
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="top-address-bar"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="top-bookmark-bar"]').exists()).toBe(false)
+
+      // Live drag preview smoothly unveils address & bookmark slots before committing on pointerup
+      const handle = wrapper.get('[data-testid="top-chrome-pull-handle"]')
+      const downEvt = new PointerEvent('pointerdown', { button: 0, pointerId: 1 })
+      Object.defineProperty(downEvt, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(downEvt)
+
+      const moveTo24 = new PointerEvent('pointermove', { pointerId: 1 })
+      Object.defineProperty(moveTo24, 'screenY', { value: 124 })
+      handle.element.dispatchEvent(moveTo24)
+      await flushPromises()
+      expect(dragPreviewSpy).toHaveBeenLastCalledWith(24)
+      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-testid="top-address-bar-slot"]').attributes('style')).toContain(
+        'height: 24px',
+      )
+      expect(wrapper.find('[data-testid="top-bookmark-bar-slot"]').exists()).toBe(false)
+
+      const moveTo60 = new PointerEvent('pointermove', { pointerId: 1 })
+      Object.defineProperty(moveTo60, 'screenY', { value: 160 })
+      handle.element.dispatchEvent(moveTo60)
+      await flushPromises()
+      expect(dragPreviewSpy).toHaveBeenLastCalledWith(60)
+      expect(wrapper.get('[data-testid="top-address-bar-slot"]').attributes('style')).toContain(
+        'height: 34px',
+      )
+      expect(wrapper.get('[data-testid="top-bookmark-bar-slot"]').attributes('style')).toContain(
+        'height: 26px',
+      )
+
+      const upEvt = new PointerEvent('pointerup', { pointerId: 1 })
+      Object.defineProperty(upEvt, 'screenY', { value: 160 })
+      handle.element.dispatchEvent(upEvt)
+      await flushPromises()
+      expect(setTierSpy).toHaveBeenLastCalledWith(2)
+
+      // Simulate main-process synchronized animation frames & completion
+      for (const cb of motionListeners) cb({ extraHeight: 45, animating: true })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="top-bookmark-bar-slot"]').attributes('style')).toContain(
+        'height: 11px',
+      )
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="top-address-bar-slot"]').attributes('style')).toContain(
+        'height: 34px',
+      )
+      expect(wrapper.get('[data-testid="top-bookmark-bar-slot"]').attributes('style')).toContain(
+        'height: 32px',
+      )
+
+      // Double-click cycles 2 -> 0 -> 1 -> 2
+      await handle.trigger('dblclick')
+      await flushPromises()
+      expect(setTierSpy).toHaveBeenLastCalledWith(0)
+      expect(wrapper.find('[data-testid="top-address-bar"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="top-bookmark-bar"]').exists()).toBe(false)
+
+      // Swapping order to bookmarks-first unveils bookmark bar first and places it before address bar at Tier 2
+      store.layout.topChromeOrder = 'bookmarks-first'
+      store.appSettings.topChromeOrder = 'bookmarks-first'
+      await flushPromises()
+
+      const bmDown = new PointerEvent('pointerdown', { button: 0, pointerId: 2 })
+      Object.defineProperty(bmDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(bmDown)
+      const bmMove = new PointerEvent('pointermove', { pointerId: 2 })
+      Object.defineProperty(bmMove, 'screenY', { value: 124 })
+      handle.element.dispatchEvent(bmMove)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="top-bookmark-bar-slot"]').attributes('style')).toContain(
+        'height: 24px',
+      )
+      expect(wrapper.find('[data-testid="top-address-bar-slot"]').exists()).toBe(false)
+      const bmUp = new PointerEvent('pointerup', { pointerId: 2 })
+      Object.defineProperty(bmUp, 'screenY', { value: 124 })
+      handle.element.dispatchEvent(bmUp)
+      await flushPromises()
+      expect(setTierSpy).toHaveBeenLastCalledWith(1)
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
+      store.layout.topChromeTier = 2
+      await flushPromises()
+      const slots = wrapper
+        .get('[data-testid="top-chrome-stack"]')
+        .findAll('[data-testid="top-bookmark-bar-slot"], [data-testid="top-address-bar-slot"]')
+      expect(slots.map((el) => el.attributes('data-testid'))).toEqual([
+        'top-bookmark-bar-slot',
+        'top-address-bar-slot',
+      ])
+
+      // Fast downward pull releasing over gameView fires lostpointercapture instead of pointerup:
+      // must commit the reached tier rather than snapping back to 0.
+      store.layout.topChromeTier = 0
+      store.layout.topChromeOrder = 'address-first'
+      store.appSettings.topChromeOrder = 'address-first'
+      await flushPromises()
+      setTierSpy.mockClear()
+      dragPreviewSpy.mockClear()
+
+      const fastDown = new PointerEvent('pointerdown', { button: 0, pointerId: 3 })
+      Object.defineProperty(fastDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(fastDown)
+      const fastMove = new PointerEvent('pointermove', { pointerId: 3 })
+      Object.defineProperty(fastMove, 'screenY', { value: 260 })
+      handle.element.dispatchEvent(fastMove)
+      // Repeated clamped moves past max extra height (66px) must not spam duplicate IPCs
+      const fastMoveExtra = new PointerEvent('pointermove', { pointerId: 3 })
+      Object.defineProperty(fastMoveExtra, 'screenY', { value: 320 })
+      handle.element.dispatchEvent(fastMoveExtra)
+      expect(dragPreviewSpy).toHaveBeenCalledTimes(1)
+      expect(dragPreviewSpy).toHaveBeenCalledWith(66)
+      const lostEvt = new PointerEvent('lostpointercapture', { pointerId: 3 })
+      handle.element.dispatchEvent(lostEvt)
+      await flushPromises()
+      expect(setTierSpy).toHaveBeenCalledWith(2)
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
+      // Escape key explicitly cancels an active drag and animates back without committing
+      store.layout.topChromeTier = 0
+      await flushPromises()
+      setTierSpy.mockClear()
+      dragPreviewSpy.mockClear()
+      const escDown = new PointerEvent('pointerdown', { button: 0, pointerId: 4 })
+      Object.defineProperty(escDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(escDown)
+      const escMove = new PointerEvent('pointermove', { pointerId: 4 })
+      Object.defineProperty(escMove, 'screenY', { value: 180 })
+      handle.element.dispatchEvent(escMove)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(dragPreviewSpy).toHaveBeenLastCalledWith(null, { animateBack: true })
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
+      // Ultra-fast flick (pointerdown -> pointerup without intermediate pointermove) still commits
+      setTierSpy.mockClear()
+      const flickDown = new PointerEvent('pointerdown', { button: 0, pointerId: 5 })
+      Object.defineProperty(flickDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(flickDown)
+      const flickUp = new PointerEvent('pointerup', { pointerId: 5 })
+      Object.defineProperty(flickUp, 'screenY', { value: 200 })
+      handle.element.dispatchEvent(flickUp)
+      await flushPromises()
+      expect(setTierSpy).toHaveBeenCalledWith(2)
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
+      // Immersive mode hides the entire top chrome stack until revealed
+      store.layout.topChromeTier = 2
+      store.layout.immersiveMode = true
+      store.layout.immersiveToolbarRevealed = false
+      await flushPromises()
+      expect(wrapper.find('[data-testid="top-chrome-stack"]').exists()).toBe(false)
+    } finally {
+      if (prevGbfShell) {
+        ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = prevGbfShell
+      } else {
+        delete (window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell
+      }
+    }
+  })
 })

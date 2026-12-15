@@ -878,4 +878,40 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(h.disposedRuntimes).toEqual([])
     expect(h.profileManager.listProfiles().some((p) => p.id === alt.id)).toBe(true)
   })
+
+  it('exports, imports, and sanitizes topChromeTier and topChromeOrder in browser bundles', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    h.appSettingsManager.setTopChromeTier(2)
+    h.appSettingsManager.setTopChromeOrder('bookmarks-first')
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: false })
+    expect(exported.appSettings.topChromeTier).toBe(2)
+    expect(exported.appSettings.topChromeOrder).toBe('bookmarks-first')
+
+    const importDir = makeTempDir()
+    const h2 = createTestHarness(importDir)
+    const res = await h2.service.importBrowserConfigFromJsonText(JSON.stringify(exported), {
+      includeAccounts: false,
+    })
+    expect(res.ok).toBe(true)
+    expect(h2.appSettingsManager.getSettings().topChromeTier).toBe(2)
+    expect(h2.appSettingsManager.getSettings().topChromeOrder).toBe('bookmarks-first')
+
+    // Invalid imported values sanitize back to safe defaults
+    const badBundle = {
+      ...exported,
+      appSettings: {
+        ...exported.appSettings,
+        topChromeTier: 99,
+        topChromeOrder: 'invalid-order',
+      },
+    }
+    const resBad = await h2.service.importBrowserConfigFromJsonText(JSON.stringify(badBundle), {
+      includeAccounts: false,
+    })
+    expect(resBad.ok).toBe(true)
+    expect(h2.appSettingsManager.getSettings().topChromeTier).toBe(0)
+    expect(h2.appSettingsManager.getSettings().topChromeOrder).toBe('address-first')
+  })
 })

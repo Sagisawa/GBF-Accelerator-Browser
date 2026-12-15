@@ -2,6 +2,7 @@
 import { computed, ref, watch, type Component } from 'vue'
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
   Columns2,
@@ -45,6 +46,8 @@ import {
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
   sanitizeCompanionStartPageUrl,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   type AddressBarSearchEngine,
   type CompanionStartPageMode,
   type ImmersiveHoverArea,
@@ -281,6 +284,31 @@ const addressBarSearchOptions = computed<
   { value: 'bing', label: t('settings.window.addressBarSearchBing') },
   { value: 'none', label: t('settings.window.addressBarSearchNone') },
 ])
+const topChromeTierOptions = computed<
+  ReadonlyArray<{ value: string; label: string }>
+>(() => {
+  const bookmarksFirst =
+    sanitizeTopChromeOrder(store.appSettings.topChromeOrder) === 'bookmarks-first'
+  return [
+    { value: '0', label: t('settings.window.topChromeTierCompact') },
+    {
+      value: '1',
+      label: bookmarksFirst
+        ? t('settings.window.topChromeTierBookmarks')
+        : t('settings.window.topChromeTierAddress'),
+    },
+    {
+      value: '2',
+      label: bookmarksFirst
+        ? t('settings.window.topChromeTierAddress')
+        : t('settings.window.topChromeTierBookmarks'),
+    },
+  ]
+})
+function toggleTopChromeOrder(): void {
+  const current = sanitizeTopChromeOrder(store.appSettings.topChromeOrder)
+  void store.setTopChromeOrder(current === 'bookmarks-first' ? 'address-first' : 'bookmarks-first')
+}
 const immersiveModeShortcut = computed(() => getImmersiveModeShortcutLabel(store.appMeta.platform))
 const immersiveTriggerOptions = computed<
   ReadonlyArray<{ value: ImmersiveToolbarTriggerMode; label: string }>
@@ -823,6 +851,36 @@ function applyBossKeyPreset(acc: string): void {
             </UiInsetPanel>
           </div>
         </UiSettingRow>
+
+        <div data-testid="top-chrome-tier-row" class="py-2.5 hairline-b space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+              t('settings.window.topChromeTierLabel')
+            }}</span>
+            <div class="inline-flex items-center gap-1.5 max-w-full ml-auto">
+              <UiSegmentedControl
+                class="max-w-full"
+                size="xs"
+                :model-value="String(store.appSettings.topChromeTier ?? 0)"
+                :options="topChromeTierOptions"
+                @update:model-value="store.setTopChromeTier(sanitizeTopChromeTier(Number($event)))"
+              />
+              <button
+                type="button"
+                data-testid="top-chrome-order-swap"
+                class="h-[26px] w-[26px] rounded-full border border-hairline bg-surface-active/80 hover:bg-surface-active text-label-secondary hover:text-label-primary transition-all cursor-pointer flex items-center justify-center shrink-0"
+                :title="t('settings.window.topChromeOrderSwapTip')"
+                :aria-label="t('settings.window.topChromeOrderSwapTip')"
+                @click="toggleTopChromeOrder"
+              >
+                <ArrowLeftRight class="w-3.5 h-3.5" :stroke-width="1.75" />
+              </button>
+            </div>
+          </div>
+          <div class="text-[12px] text-label-tertiary leading-relaxed">
+            {{ t('settings.window.topChromeTierHint') }}
+          </div>
+        </div>
 
         <div
           data-settings-section="immersive"

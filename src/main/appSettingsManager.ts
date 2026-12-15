@@ -10,11 +10,15 @@ import {
   DEFAULT_BOSS_KEY_CONFIG,
   DEFAULT_COMPANION_START_PAGE,
   DEFAULT_HOME_PAGE,
+  DEFAULT_TOP_CHROME_ORDER,
+  DEFAULT_TOP_CHROME_TIER,
   sanitizeAddressBarQuickSites,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeHomePage,
   sanitizeAddressBarSearchEngine,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   type AddressBarSearchEngine,
   type AppLanguage,
   type AppSettings,
@@ -27,6 +31,8 @@ import {
   type ImmersiveToolbarTriggerMode,
   type QuickSiteItem,
   type ToolPanelAttachmentMode,
+  type TopChromeOrder,
+  type TopChromeTier,
   type TrackpadSwipeBackDirection,
 } from '@shared/types'
 import { normalizeAppLanguage, translate } from '@shared/i18n'
@@ -79,6 +85,8 @@ interface PersistedAppSettings {
   addressBarVisible?: boolean
   addressBarSearchEngine?: AddressBarSearchEngine
   addressBarQuickSites?: QuickSiteItem[]
+  topChromeTier?: TopChromeTier
+  topChromeOrder?: TopChromeOrder
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
@@ -170,6 +178,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
       addressBarQuickSites: [],
+      topChromeTier: DEFAULT_TOP_CHROME_TIER,
+      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
     }
   }
   const obj = raw as Record<string, unknown>
@@ -240,6 +250,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         : DEFAULT_APP_SETTINGS.addressBarVisible,
     addressBarSearchEngine: sanitizeAddressBarSearchEngine(obj.addressBarSearchEngine),
     addressBarQuickSites: sanitizeAddressBarQuickSites(obj.addressBarQuickSites),
+    topChromeTier: sanitizeTopChromeTier(obj.topChromeTier),
+    topChromeOrder: sanitizeTopChromeOrder(obj.topChromeOrder),
   }
 }
 
@@ -307,6 +319,8 @@ export class AppSettingsManager {
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
       addressBarQuickSites: [],
+      topChromeTier: DEFAULT_TOP_CHROME_TIER,
+      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
     }
     if (migrated.onboardingCompleted) {
       this.persist(migrated)
@@ -345,6 +359,8 @@ export class AppSettingsManager {
       addressBarVisible: target.addressBarVisible,
       addressBarSearchEngine: target.addressBarSearchEngine,
       addressBarQuickSites: target.addressBarQuickSites.map((item) => ({ ...item })),
+      topChromeTier: target.topChromeTier,
+      topChromeOrder: target.topChromeOrder,
     }), force ? { force: true } : undefined)
   }
 
@@ -385,6 +401,8 @@ export class AppSettingsManager {
       addressBarVisible: this.settings.addressBarVisible,
       addressBarSearchEngine: this.settings.addressBarSearchEngine,
       addressBarQuickSites: this.settings.addressBarQuickSites.map((item) => ({ ...item })),
+      topChromeTier: this.settings.topChromeTier,
+      topChromeOrder: this.settings.topChromeOrder,
     }
   }
 
@@ -617,6 +635,34 @@ export class AppSettingsManager {
 
   setAddressBarVisible(enabled: boolean): AppSettings {
     return this.setBooleanFlag('addressBarVisible', enabled)
+  }
+
+  setTopChromeTier(tier: TopChromeTier): AppSettings {
+    const next = sanitizeTopChromeTier(tier)
+    if (this.settings.topChromeTier === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      topChromeTier: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setTopChromeOrder(order: TopChromeOrder): AppSettings {
+    const next = sanitizeTopChromeOrder(order)
+    if (this.settings.topChromeOrder === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      topChromeOrder: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
   }
 
   setAddressBarSearchEngine(engine: AddressBarSearchEngine): AppSettings {
@@ -883,6 +929,8 @@ export class AppSettingsManager {
     addressBarVisible?: boolean
     addressBarSearchEngine?: AddressBarSearchEngine
     addressBarQuickSites?: QuickSiteItem[]
+    topChromeTier?: TopChromeTier
+    topChromeOrder?: TopChromeOrder
     companionStartPage?: CompanionStartPageConfig
     homePage?: HomePageConfig
   }): AppSettings {
@@ -978,6 +1026,14 @@ export class AppSettingsManager {
         input.addressBarQuickSites !== undefined
           ? sanitizeAddressBarQuickSites(input.addressBarQuickSites)
           : this.settings.addressBarQuickSites,
+      topChromeTier:
+        input.topChromeTier !== undefined
+          ? sanitizeTopChromeTier(input.topChromeTier)
+          : this.settings.topChromeTier,
+      topChromeOrder:
+        input.topChromeOrder !== undefined
+          ? sanitizeTopChromeOrder(input.topChromeOrder)
+          : this.settings.topChromeOrder,
       companionStartPage:
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)
@@ -1015,6 +1071,8 @@ export class AppSettingsManager {
       homePage: { ...DEFAULT_HOME_PAGE },
       companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
       addressBarQuickSites: [],
+      topChromeTier: DEFAULT_TOP_CHROME_TIER,
+      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
     }
     return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, true)
   }

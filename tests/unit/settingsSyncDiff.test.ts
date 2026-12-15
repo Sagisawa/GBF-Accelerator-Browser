@@ -46,6 +46,7 @@ describe('diffAppSettingsChanges', () => {
         'overlayPersistentWhenUnfocused',
         'theme',
         'toolPanelAttachment',
+        'topChromeLayout',
         'trackpadSwipe',
       ].sort(),
     )
@@ -278,5 +279,21 @@ describe('diffAppSettingsChanges', () => {
         diffAppSettingsChanges(base, makeSettings({ ...base, raidIdAutoPasteEnabled: !base.raidIdAutoPasteEnabled })),
       ),
     ).toBe(false)
+  })
+
+  it('flags only topChromeLayout when topChromeTier or topChromeOrder changes', () => {
+    const prev = makeSettings({ topChromeTier: 0, topChromeOrder: 'address-first' })
+
+    const barChanged = diffAppSettingsChanges(
+      prev,
+      makeSettings({ ...prev, topChromeTier: 2 }),
+    )
+    expect(changedGroups(barChanged)).toEqual(['topChromeLayout'])
+
+    const orderChanged = diffAppSettingsChanges(
+      prev,
+      makeSettings({ ...prev, topChromeOrder: 'bookmarks-first' }),
+    )
+    expect(changedGroups(orderChanged)).toEqual(['topChromeLayout'])
   })
 })

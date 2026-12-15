@@ -991,6 +991,14 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 @layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   /* Snap fractional .5px font sizes to whole CSS pixels on Windows so glyphs
      do not straddle device pixel rows at 100%/125%/150% display scaling. */
   html.platform-win .text-\[10\.5px\] {

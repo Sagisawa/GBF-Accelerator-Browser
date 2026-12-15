@@ -17,12 +17,21 @@ import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared
 import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import {
   DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
+  DEFAULT_TOP_CHROME_ORDER,
+  isTopChromeAddressRowVisible,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   type AppTheme,
   type CompanionTitlebarAction,
+  type CompanionTitlebarActionPayload,
   type CompanionTitlebarMaxButtonState,
   type CompanionTitlebarState,
+  type TopChromeOrder,
+  type TopChromeTier,
 } from '@shared/types'
+import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
 import ToolbarAddressBar from './components/ui/ToolbarAddressBar.vue'
+import TopBookmarkStrip from './components/ui/TopBookmarkStrip.vue'
 import WindowCaptionButtons from './components/ui/WindowCaptionButtons.vue'
 
 const TOOLBAR_BTN_SURFACE_CLASS =
@@ -53,6 +62,9 @@ const state = ref<CompanionTitlebarState>({
   addressBarVisible: false,
   addressBarSearchEngine: DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
   isCurrentUrlQuickSite: false,
+  topChromeTier: 0,
+  topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
+  bookmarks: [],
 })
 
 const nativeMaxBtnHovered = ref(false)
@@ -60,6 +72,7 @@ const nativeMaxBtnActive = ref(false)
 const addressBarExpanded = ref(false)
 const inlineAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
 const overlayAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
+const rowAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
 
 const isMac = computed(() => state.value.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
@@ -72,6 +85,50 @@ const isTabbedExternalMode = computed(
     Array.isArray(state.value.tabs) &&
     state.value.tabs.length > 0,
 )
+const effectiveTopChromeTier = computed<TopChromeTier>(() =>
+  isTabbedExternalMode.value ? 0 : sanitizeTopChromeTier(state.value.topChromeTier),
+)
+const effectiveTopChromeOrder = computed<TopChromeOrder>(() =>
+  sanitizeTopChromeOrder(state.value.topChromeOrder),
+)
+const isBookmarksFirstOrder = computed(() => effectiveTopChromeOrder.value === 'bookmarks-first')
+const hasDedicatedAddressBarRow = computed(
+  () =>
+    !isTabbedExternalMode.value &&
+    isTopChromeAddressRowVisible(effectiveTopChromeTier.value, effectiveTopChromeOrder.value),
+)
+
+const {
+  isDraggingHandle: isDraggingTopChromeHandle,
+  slots: topChromeSlots,
+  isMoving: isTopChromeMoving,
+  showAddressSlot,
+  showBookmarkSlot,
+  addressInnerStyle,
+  bookmarkInnerStyle,
+  onHandlePointerDown: onTopChromeHandlePointerDown,
+  onHandlePointerMove: onTopChromeHandlePointerMove,
+  onHandlePointerUp: onTopChromeHandlePointerUp,
+  onHandlePointerCancel: onTopChromeHandlePointerCancel,
+  onHandleLostPointerCapture: onTopChromeHandleLostPointerCapture,
+  onHandleDoubleClick: onTopChromeHandleDoubleClick,
+} = useTopChromePullHandle({
+  disabled: isTabbedExternalMode,
+  tier: effectiveTopChromeTier,
+  order: effectiveTopChromeOrder,
+  onCommitTier: (tier) => {
+    sendActionPayload({ action: 'setTopChromeTier', tier })
+  },
+  onPreviewExtraHeight: (extraHeight, options) => {
+    sendActionPayload({
+      action: 'topChromeDragPreview',
+      extraHeight,
+      ...(options?.animateBack ? { animateBack: true } : {}),
+    })
+  },
+  hasMotionChannel: () => typeof window.companionTitlebar?.onTopChromeMotion === 'function',
+  subscribeMotion: (cb) => window.companionTitlebar?.onTopChromeMotion?.(cb),
+})
 
 /**
  * Only ever a `data:image/...` URL may reach the `<img>`: the value crosses an IPC boundary and
@@ -99,6 +156,9 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
     addressBarVisible: Boolean(next.addressBarVisible),
     addressBarSearchEngine: next.addressBarSearchEngine ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
     isCurrentUrlQuickSite: Boolean(next.isCurrentUrlQuickSite),
+    topChromeTier: sanitizeTopChromeTier(next.topChromeTier),
+    topChromeOrder: sanitizeTopChromeOrder(next.topChromeOrder),
+    bookmarks: Array.isArray(next.bookmarks) ? next.bookmarks : (state.value.bookmarks ?? []),
   }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
@@ -108,13 +168,17 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
   }
 }
 
+function sendActionPayload(payload: CompanionTitlebarActionPayload): void {
+  window.companionTitlebar?.sendAction(payload)
+}
+
 function sendAction(
   action: CompanionTitlebarAction,
   anchorX?: number,
   url?: string,
   tabId?: string,
 ): void {
-  window.companionTitlebar?.sendAction({
+  sendActionPayload({
     action,
     ...(typeof anchorX === 'number' ? { anchorX } : {}),
     ...(typeof url === 'string' ? { url } : {}),
@@ -138,9 +202,22 @@ watch(
   },
 )
 
+watch(hasDedicatedAddressBarRow, (expanded) => {
+  if (expanded && addressBarExpanded.value) {
+    addressBarExpanded.value = false
+  }
+})
+
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
   if (isTabbedExternalMode.value) {
     inlineAddressBarRef.value?.focusAndSelect()
+    return
+  }
+  if (hasDedicatedAddressBarRow.value) {
+    addressBarExpanded.value = false
+    void nextTick(() => {
+      rowAddressBarRef.value?.focusAndSelect()
+    })
     return
   }
   const narrowWindow =
@@ -417,11 +494,23 @@ onBeforeUnmount(() => {
     </div>
   </header>
 
-  <header
+  <div
     v-else
-    class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
-    :class="isMac ? (isMacWindowed ? 'pl-[76px] pr-2' : 'pl-2 pr-2') : 'pl-1 pr-0'"
+    data-testid="companion-top-chrome-stack"
+    class="relative w-full shrink-0 flex flex-col transition-shadow duration-200"
+    :class="
+      isTopChromeMoving
+        ? 'shadow-[0_4px_12px_-6px_rgba(15,23,42,0.18)] dark:shadow-[0_6px_16px_-6px_rgba(0,0,0,0.48)]'
+        : ''
+    "
   >
+    <header
+      class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-1 overflow-hidden select-none"
+      :class="[
+        isMac ? (isMacWindowed ? 'pl-[76px] pr-2' : 'pl-2 pr-2') : 'pl-1 pr-0',
+        showAddressSlot || showBookmarkSlot ? '!border-b-0' : '',
+      ]"
+    >
     <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-1 overflow-hidden">
       <div
         class="flex items-center gap-0.5 min-w-0 flex-1"
@@ -465,7 +554,11 @@ onBeforeUnmount(() => {
               v-else
               data-testid="companion-page-favicon-fallback"
               class="w-3.5 h-3.5 text-label-tertiary shrink-0"
-              :class="state.addressBarVisible && !addressBarExpanded ? 'hidden min-[380px]:block' : ''"
+              :class="
+                state.addressBarVisible && !addressBarExpanded && !hasDedicatedAddressBarRow
+                  ? 'hidden min-[380px]:block'
+                  : ''
+              "
               :stroke-width="1.75"
             />
           </template>
@@ -474,7 +567,7 @@ onBeforeUnmount(() => {
             class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
             :style="{ backgroundColor: state.profileColor || '#38bdf8' }"
           />
-          <template v-if="state.addressBarVisible && !addressBarExpanded">
+          <template v-if="state.addressBarVisible && !addressBarExpanded && !hasDedicatedAddressBarRow">
             <!-- Wide external windows show `[icon] page title` left of the inline address bar;
                  below 640px the text yields so the address bar keeps usable width. -->
             <span
@@ -613,4 +706,177 @@ onBeforeUnmount(() => {
       @close="sendAction('close')"
     />
   </header>
+
+    <template v-if="isBookmarksFirstOrder">
+      <div
+        v-if="showBookmarkSlot"
+        data-testid="top-bookmark-bar-slot"
+        class="w-full shrink-0 overflow-hidden"
+        :style="{ height: `${topChromeSlots.bookmarkHeight}px` }"
+      >
+        <div class="w-full" :style="bookmarkInnerStyle">
+          <TopBookmarkStrip
+            :bookmarks="state.bookmarks ?? []"
+            :language="state.language"
+            :has-row-below="showAddressSlot"
+            :empty-label="t('toolbar.bookmarkBarEmpty')"
+            :manage-label="t('toolbar.bookmarkBarManage')"
+            :more-tip="t('toolbar.bookmarkBarMoreTip')"
+            @activate="sendActionPayload({ action: 'activateBookmark', bookmarkIndex: $event })"
+            @popup-folder="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'folder',
+                ...$event,
+              })
+            "
+            @popup-context="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'context',
+                ...$event,
+              })
+            "
+            @popup-all="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'all',
+                ...$event,
+              })
+            "
+            @open-manager="sendAction('openBookmarkManager')"
+          />
+        </div>
+      </div>
+      <div
+        v-if="showAddressSlot"
+        data-testid="top-address-bar-slot"
+        class="w-full shrink-0 overflow-hidden"
+        :style="{ height: `${topChromeSlots.addressHeight}px` }"
+      >
+        <div class="w-full" :style="addressInnerStyle">
+          <div
+            data-testid="top-address-bar"
+            class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center px-2 select-none"
+          >
+            <ToolbarAddressBar
+              ref="rowAddressBarRef"
+              mode="inline"
+              :current-url="state.currentUrl"
+              :game-entry="state.gameEntry"
+              :search-engine="state.addressBarSearchEngine"
+              :language="state.language"
+              :platform="state.platform"
+              show-quick-sites-trigger
+              :show-quick-site-star="isExternalCurrentUrl"
+              :is-quick-site="state.isCurrentUrlQuickSite"
+              @navigate="handleAddressNavigate"
+              @open-quick-sites="(x) => sendAction('popupQuickSites', x)"
+              @toggle-quick-site="sendAction('toggleQuickSite')"
+              @cancel="handleAddressCancel"
+              @focus-change="handleAddressFocusChange"
+            />
+          </div>
+        </div>
+      </div>
+    </template>
+    <template v-else>
+      <div
+        v-if="showAddressSlot"
+        data-testid="top-address-bar-slot"
+        class="w-full shrink-0 overflow-hidden"
+        :style="{ height: `${topChromeSlots.addressHeight}px` }"
+      >
+        <div class="w-full" :style="addressInnerStyle">
+          <div
+            data-testid="top-address-bar"
+            class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center px-2 select-none"
+            :class="showBookmarkSlot ? '!border-b-0' : ''"
+          >
+            <ToolbarAddressBar
+              ref="rowAddressBarRef"
+              mode="inline"
+              :current-url="state.currentUrl"
+              :game-entry="state.gameEntry"
+              :search-engine="state.addressBarSearchEngine"
+              :language="state.language"
+              :platform="state.platform"
+              show-quick-sites-trigger
+              :show-quick-site-star="isExternalCurrentUrl"
+              :is-quick-site="state.isCurrentUrlQuickSite"
+              @navigate="handleAddressNavigate"
+              @open-quick-sites="(x) => sendAction('popupQuickSites', x)"
+              @toggle-quick-site="sendAction('toggleQuickSite')"
+              @cancel="handleAddressCancel"
+              @focus-change="handleAddressFocusChange"
+            />
+          </div>
+        </div>
+      </div>
+      <div
+        v-if="showBookmarkSlot"
+        data-testid="top-bookmark-bar-slot"
+        class="w-full shrink-0 overflow-hidden"
+        :style="{ height: `${topChromeSlots.bookmarkHeight}px` }"
+      >
+        <div class="w-full" :style="bookmarkInnerStyle">
+          <TopBookmarkStrip
+            :bookmarks="state.bookmarks ?? []"
+            :language="state.language"
+            :has-row-below="false"
+            :empty-label="t('toolbar.bookmarkBarEmpty')"
+            :manage-label="t('toolbar.bookmarkBarManage')"
+            :more-tip="t('toolbar.bookmarkBarMoreTip')"
+            @activate="sendActionPayload({ action: 'activateBookmark', bookmarkIndex: $event })"
+            @popup-folder="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'folder',
+                ...$event,
+              })
+            "
+            @popup-context="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'context',
+                ...$event,
+              })
+            "
+            @popup-all="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'all',
+                ...$event,
+              })
+            "
+            @open-manager="sendAction('openBookmarkManager')"
+          />
+        </div>
+      </div>
+    </template>
+
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      data-testid="companion-top-chrome-pull-handle"
+      :aria-label="t('toolbar.topChromePullHandleTip')"
+      :title="t('toolbar.topChromePullHandleTip')"
+      class="group absolute left-0 right-0 bottom-0 h-[5px] z-30 cursor-row-resize titlebar-no-drag select-none touch-none flex items-end justify-center"
+      @pointerdown="onTopChromeHandlePointerDown"
+      @pointermove="onTopChromeHandlePointerMove"
+      @pointerup="onTopChromeHandlePointerUp"
+      @pointercancel="onTopChromeHandlePointerCancel"
+      @lostpointercapture="onTopChromeHandleLostPointerCapture"
+      @dblclick="onTopChromeHandleDoubleClick"
+    >
+      <div
+        class="h-[2.5px] rounded-full transition-all duration-150 mb-[0.5px]"
+        :class="
+          isDraggingTopChromeHandle
+            ? 'w-12 bg-sky-500/85 opacity-100'
+            : 'w-8 bg-slate-500/40 dark:bg-slate-300/40 opacity-0 group-hover:opacity-100'
+        "
+      />
+    </div>
+  </div>
 </template>

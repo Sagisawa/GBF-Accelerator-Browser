@@ -220,6 +220,14 @@ export function registerToolsIpc(ctx: IpcContext): void {
       }
     }
   })
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL, (event, index: number) => {
+    requireShellSender(event.sender)
+    if (!Number.isInteger(index)) return { ok: false }
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return { ok: false }
+    ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
+    return { ok: true }
+  })
   ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,7 +17,12 @@ import {
 } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
-import { DEFAULT_PROFILE_NAME, getGameEntryUrl, isMobileGameEntry } from '@shared/types'
+import {
+  DEFAULT_PROFILE_NAME,
+  getGameEntryUrl,
+  isMobileGameEntry,
+  isTopChromeAddressRowVisible,
+} from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import DownloadPill from '../components/ui/DownloadPill.vue'
@@ -28,6 +33,26 @@ import WindowCaptionButtons from '../components/ui/WindowCaptionButtons.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
+
+const props = withDefaults(
+  defineProps<{
+    hasDrawerBelow?: boolean
+  }>(),
+  {
+    hasDrawerBelow: undefined,
+  },
+)
+
+const emit = defineEmits<{
+  'focus-row-address-bar': []
+}>()
+
+const hasDrawerBelow = computed(
+  () => props.hasDrawerBelow ?? Boolean(store.layout.topChromeTier && store.layout.topChromeTier >= 1),
+)
+const hasDedicatedAddressBarRow = computed(() =>
+  isTopChromeAddressRowVisible(store.layout.topChromeTier, store.layout.topChromeOrder),
+)
 
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !store.layout.isFullScreen)
@@ -107,6 +132,11 @@ const alwaysOnTopShortcutLabel = computed(() =>
 )
 
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
+  if (hasDedicatedAddressBarRow.value) {
+    addressBarExpanded.value = false
+    emit('focus-row-address-bar')
+    return
+  }
   const narrowWindow =
     typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 560
   if (!store.appSettings.addressBarVisible || options?.forceOverlay || narrowWindow) {
@@ -184,6 +214,12 @@ onBeforeUnmount(() => {
   window.gbfShell?.setAddressBarFocused?.(false)
 })
 
+watch(hasDedicatedAddressBarRow, (expanded) => {
+  if (expanded && addressBarExpanded.value) {
+    addressBarExpanded.value = false
+  }
+})
+
 function openProfileMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
@@ -246,19 +282,31 @@ const NAV_BTN_SIZE_CLASS =
 
 const TOOLBAR_BTN_SURFACE_CLASS =
   'hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none'
+
+const centerTitleText = computed(() => {
+  const base =
+    store.layout.gameEntry === 'gree'
+      ? 'GBF · GREE'
+      : store.layout.gameEntry === 'steam'
+        ? 'GBF · Steam'
+        : 'Granblue Fantasy'
+  const zoomPercent = Math.round((store.layout.gameZoomFactor ?? 1) * 100)
+  return zoomPercent !== 100 ? `${base} · ${zoomPercent}%` : base
+})
 </script>
 
 <template>
   <!-- Integrated 34px Titlebar (aligned with TITLE_BAR_HEIGHT & macOS traffic lights / Windows custom caption buttons) -->
   <header
     class="relative h-[34px] w-full shrink-0 top-chrome-bar titlebar-drag flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden select-none"
-    :class="
+    :class="[
       isMac
         ? isMacWindowed
           ? 'pl-[76px] pr-2'
           : 'pl-2 pr-2'
-        : 'pl-1 min-[420px]:pl-1.5 pr-0'
-    "
+        : 'pl-1 min-[420px]:pl-1.5 pr-0',
+      hasDrawerBelow ? '!border-b-0' : '',
+    ]"
   >
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
     <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden">
@@ -346,7 +394,13 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     </nav>
 
     <!-- Center: Optional Address Bar (with draggable gutters) or Clean Draggable Spacer -->
-    <template v-if="store.appSettings.addressBarVisible && !addressBarExpanded">
+    <template
+      v-if="
+        store.appSettings.addressBarVisible &&
+        !addressBarExpanded &&
+        !hasDedicatedAddressBarRow
+      "
+    >
       <div class="flex-1 min-w-0 h-full" />
       <div class="hidden min-[560px]:flex flex-[2] min-w-0 max-w-[360px] items-center">
         <ToolbarAddressBar
@@ -380,7 +434,17 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       </button>
       <div class="flex-1 min-w-0 h-full" />
     </template>
-    <div v-else class="flex-1 min-w-0 h-full" />
+    <template v-else>
+      <div class="flex-1 min-w-0 h-full" />
+      <div
+        v-if="!addressBarExpanded"
+        data-testid="toolbar-center-title"
+        class="pointer-events-none select-none hidden min-[380px]:flex items-center justify-center gap-1 min-w-0 px-2 text-[11.5px] font-medium text-label-tertiary/80"
+      >
+        <span class="truncate">{{ centerTitleText }}</span>
+      </div>
+      <div class="flex-1 min-w-0 h-full" />
+    </template>
 
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
     <!--

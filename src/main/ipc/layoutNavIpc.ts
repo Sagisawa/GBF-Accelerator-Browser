@@ -15,6 +15,7 @@ import {
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
   sanitizeCompanionStartPage,
+  sanitizeTopChromeOrder,
   type ActiveRightTab,
   type CompanionStartPageMode,
   type CompanionTitlebarActionPayload,
@@ -24,6 +25,10 @@ import {
   type WindowDockSide,
 } from '@shared/types'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
+import {
+  buildTopBookmarkPopupMenuTemplate,
+  buildTopChromeTierAndOrderSubmenu,
+} from '../topBookmarkMenu'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
 
@@ -36,6 +41,21 @@ const VALID_RIGHT_TABS = new Set<string>([
   'settings',
   'experimental',
 ])
+
+function buildMainTopChromeSubmenu(ctx: IpcContext): MenuItemConstructorOptions[] {
+  const settings = ctx.appSettingsManager?.getSettings?.()
+  return buildTopChromeTierAndOrderSubmenu({
+    currentTier: settings?.topChromeTier ?? 0,
+    currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
+    t: (key) => ctx.t(key),
+    onSelectTier: (tier) => {
+      ctx.appSettingsManager?.setTopChromeTier?.(tier)
+    },
+    onSelectOrder: (order) => {
+      ctx.appSettingsManager?.setTopChromeOrder?.(order)
+    },
+  })
+}
 
 function buildMainQuickSitesMenuItems(
   ctx: IpcContext,
@@ -134,6 +154,18 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setImmersiveToolbarRevealed(Boolean(revealed))
   })
+  ipcMain.on(
+    IPC_CHANNELS.LAYOUT_TOP_CHROME_DRAG_PREVIEW,
+    (event, payload?: { extraHeight?: number | null; animateBack?: boolean }) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime || event.sender !== runtime.windowManager.getShellWebContents()) return
+      const raw = payload?.extraHeight
+      const extraHeight = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+      runtime.windowManager.setTopChromeDragPreview?.(extraHeight, {
+        animateBack: Boolean(payload?.animateBack),
+      })
+    },
+  )
   ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
@@ -372,6 +404,9 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
       },
     )
+    const buildTopChromeTierSubmenu = (): MenuItemConstructorOptions[] =>
+      buildMainTopChromeSubmenu(ctx)
+
     if (layout.immersiveMode) {
       const currentTrigger =
         ctx.appSettingsManager?.getSettings?.().immersiveToolbarTrigger ?? 'handle'
@@ -413,6 +448,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       })
     }
     template.push(
+      {
+        label: ctx.t('menus.toolbar.topChromeTierMenu'),
+        submenu: buildTopChromeTierSubmenu(),
+      },
       { type: 'separator' },
       {
         label: layout.rightCollapsed
@@ -665,8 +704,62 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
     const template = buildMainQuickSitesMenuItems(ctx, runtime)
-    runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
+    const anchorY = runtime.windowManager.getTopAddressBarBottomY?.()
+    runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU,
+    (
+      event,
+      payload?: {
+        mode?: 'all' | 'folder' | 'context'
+        anchorX?: number
+        bookmarkIndex?: number
+        parentId?: number
+      },
+    ) => {
+      const runtime = requireShellRuntime(event.sender)
+      const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
+      const mode = payload?.mode === 'folder' || payload?.mode === 'context' ? payload.mode : 'all'
+      const anchorX =
+        typeof payload?.anchorX === 'number' && Number.isFinite(payload.anchorX)
+          ? payload.anchorX
+          : undefined
+      const list = ctx.bookmarkManager.getState().list ?? []
+      const settings = ctx.appSettingsManager?.getSettings?.()
+      const template = buildTopBookmarkPopupMenuTemplate({
+        mode,
+        list,
+        bookmarkIndex: payload?.bookmarkIndex,
+        parentId: payload?.parentId,
+        currentTier: settings?.topChromeTier ?? 0,
+        currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
+        t: (key) => ctx.t(key),
+        onActivateBookmark: (index) => {
+          ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
+        },
+        onOpenBookmarkManager: () => {
+          const layout = runtime.windowManager.getLayoutState()
+          if (layout.rightCollapsed) {
+            runtime.windowManager.toggleRightCollapse()
+          }
+          runtime.windowManager.setActiveTab('bookmarks')
+        },
+        onSelectTier: (tier) => {
+          ctx.appSettingsManager?.setTopChromeTier?.(tier)
+        },
+        onSelectOrder: (order) => {
+          ctx.appSettingsManager?.setTopChromeOrder?.(order)
+        },
+      })
+
+      const anchorY =
+        runtime.windowManager.getTopBookmarkBarBottomY?.() ??
+        runtime.windowManager.getEffectiveTopBarHeight()
+      runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
+    },
+  )
 
   // Companion windows are spawned from the shell surfaces only (main shell / inline panel /
   // detached tool panel); `companionTitlebarPreload` uses its own channels instead.

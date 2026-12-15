@@ -32,6 +32,8 @@ import {
   sanitizeHomePage,
   sanitizeOptionalGameEntry,
   sanitizeAddressBarSearchEngine,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   type ActiveRightTab,
   type AppLanguage,
   type AppTheme,
@@ -641,6 +643,8 @@ export class DataManagementService {
         addressBarVisible: settings.addressBarVisible,
         addressBarSearchEngine: settings.addressBarSearchEngine,
         addressBarQuickSites: settings.addressBarQuickSites.map((item) => ({ ...item })),
+        topChromeTier: settings.topChromeTier,
+        topChromeOrder: settings.topChromeOrder,
         companionStartPage: { ...settings.companionStartPage },
         homePage: { ...settings.homePage },
       },
@@ -791,6 +795,12 @@ export class DataManagementService {
           : {}),
         ...(Array.isArray(s.addressBarQuickSites)
           ? { addressBarQuickSites: sanitizeAddressBarQuickSites(s.addressBarQuickSites) }
+          : {}),
+        ...(s.topChromeTier !== undefined
+          ? { topChromeTier: sanitizeTopChromeTier(s.topChromeTier) }
+          : {}),
+        ...(s.topChromeOrder !== undefined
+          ? { topChromeOrder: sanitizeTopChromeOrder(s.topChromeOrder) }
           : {}),
         ...(s.companionStartPage !== undefined
           ? {

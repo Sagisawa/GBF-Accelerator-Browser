@@ -73,11 +73,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const beginMainWindowDrag = vi.fn()
     const updateMainWindowDrag = vi.fn()
     const endMainWindowDrag = vi.fn()
+    const setTopChromeDragPreview = vi.fn()
     const openCompanion = vi.fn()
     const closeAllCompanions = vi.fn()
     const ensureMissingForSites = vi.fn(async () => {})
     const clearFailureForUrls = vi.fn()
-    let appSettings: Record<string, unknown> = { language: 'zh' }
+    let appSettings: Record<string, unknown> = { language: 'zh', topChromeTier: 0 }
 
     const bookmarkManager = {
       getState: vi.fn(() => ({ items: [], config: {} })),
@@ -143,6 +144,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         beginMainWindowDrag,
         updateMainWindowDrag,
         endMainWindowDrag,
+        setTopChromeDragPreview,
+        setTopChromeTier: vi.fn(),
+        getEffectiveTopBarHeight: () => 34,
         popupToolbarMenu: vi.fn(),
         setRightWidth: vi.fn(() => ({})),
         setActiveTab: vi.fn(() => ({})),
@@ -243,6 +247,14 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         setLanguage: vi.fn((language: string) => ({ ...appSettings, language })),
         setGameEntry: vi.fn((gameEntry: string) => ({ ...appSettings, gameEntry })),
         setDebugMode: vi.fn((debugMode: boolean) => ({ ...appSettings, debugMode })),
+        setTopChromeTier: vi.fn((topChromeTier: number) => ({
+          ...appSettings,
+          topChromeTier,
+        })),
+        setTopChromeOrder: vi.fn((topChromeOrder: string) => ({
+          ...appSettings,
+          topChromeOrder,
+        })),
         completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
       profileManager: {
@@ -322,6 +334,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       beginMainWindowDrag,
       updateMainWindowDrag,
       endMainWindowDrag,
+      setTopChromeDragPreview,
       updateGameMetrics,
       handleCompanionMetrics,
       setImmersiveToolbarRevealed,
@@ -740,6 +753,34 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     bridge.dispose()
   })
 
+  it('authorizes LAYOUT_TOP_CHROME_DRAG_PREVIEW only for the main shell WebContents', () => {
+    const {
+      bridge,
+      shellEvent,
+      inlineToolPanelEvent,
+      gameEvent,
+      handleOverlayEvent,
+      unknownEvent,
+      setTopChromeDragPreview,
+    } = setupBridge()
+
+    const listener = ipcOnListeners.get(IPC_CHANNELS.LAYOUT_TOP_CHROME_DRAG_PREVIEW)!
+    expect(listener).toBeTypeOf('function')
+
+    for (const badEvent of [inlineToolPanelEvent, gameEvent, handleOverlayEvent, unknownEvent]) {
+      listener(badEvent, { extraHeight: 24, animateBack: false })
+    }
+    expect(setTopChromeDragPreview).not.toHaveBeenCalled()
+
+    listener(shellEvent, { extraHeight: 28, animateBack: false })
+    expect(setTopChromeDragPreview).toHaveBeenCalledWith(28, { animateBack: false })
+
+    listener(shellEvent, { extraHeight: null, animateBack: true })
+    expect(setTopChromeDragPreview).toHaveBeenLastCalledWith(null, { animateBack: true })
+
+    bridge.dispose()
+  })
+
   it('rejects non-shell senders on shell-only app settings, gesture, bookmark, companion and floating-ball management channels', async () => {
     const { bridge, shellEvent, gameEvent, handleOverlayEvent, unknownEvent, floatingBallOverlayEvent } =
       setupBridge()
@@ -1099,6 +1140,60 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     // Only the saved, normalizable URL survives the sanitize step.
     expect(clearFailureForUrls).toHaveBeenCalledWith(['https://gbf.wiki/Some/Page'])
     expect(ensureMissingForSites).toHaveBeenCalled()
+
+    bridge.dispose()
+  })
+
+  it('guards top chrome tier setting, shell bookmark activation, and bookmark popup menu behind shell senders while keeping BOOKMARK_ACTIVATE_INDEX overlay-only', () => {
+    const {
+      bridge,
+      runtime,
+      bookmarkManager,
+      shellEvent,
+      gameEvent,
+      bookmarkOverlayEvent,
+      unknownEvent,
+    } = setupBridge()
+
+    const setTierHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER)!
+    const setOrderHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER)!
+    const shellActivateHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL)!
+    const popupBookmarkHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
+    const overlayActivateListener = ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!
+
+    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+      expect(() => setTierHandler(badEvent, 2)).toThrow('Unauthorized IPC sender')
+      expect(() => setOrderHandler(badEvent, 'bookmarks-first')).toThrow('Unauthorized IPC sender')
+      expect(() => shellActivateHandler(badEvent, 0)).toThrow('Unauthorized IPC sender')
+      expect(() => popupBookmarkHandler(badEvent, { mode: 'all' })).toThrow(
+        'Unauthorized IPC sender',
+      )
+    }
+
+    expect(setTierHandler(shellEvent, 2)).toMatchObject({ topChromeTier: 2 })
+    // Calling with the already-persisted tier (default 0) must still ask windowManager to settle any pending drag preview.
+    expect(setTierHandler(shellEvent, 0)).toMatchObject({ topChromeTier: 0 })
+    expect(runtime.windowManager.setTopChromeTier).toHaveBeenCalledWith(0, { animate: true })
+    expect(setOrderHandler(shellEvent, 'bookmarks-first')).toMatchObject({
+      topChromeOrder: 'bookmarks-first',
+    })
+    expect(shellActivateHandler(shellEvent, 2)).toEqual({ ok: true })
+    expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(2, 'default')
+
+    popupBookmarkHandler(shellEvent, { mode: 'all', anchorX: 120 })
+    expect(runtime.windowManager.popupToolbarMenu).toHaveBeenCalledWith(
+      expect.any(Array),
+      120,
+      34,
+      null,
+    )
+
+    // Overlay-only channel must ignore shell senders and accept owning bookmarkOverlayWc.
+    bookmarkManager.activateBookmarkByIndex.mockClear()
+    overlayActivateListener(shellEvent, 1)
+    expect(bookmarkManager.activateBookmarkByIndex).not.toHaveBeenCalled()
+    overlayActivateListener(bookmarkOverlayEvent, 1)
+    expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(1, 'default')
 
     bridge.dispose()
   })
