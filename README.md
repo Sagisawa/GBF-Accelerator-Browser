@@ -11,6 +11,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-☕-ea4aaa.svg)](#赞助与支持)
 
 定位边界：**`main` 分支仅承载“浏览器壳 + Go 加速集成 + MV3 扩展宿主 + 原生视图裁切与辅助工具”**，不修改游戏客户端逻辑，默认不向游戏主世界注入脚本或样式，也不提供任何自动化操作功能。
@@ -348,6 +349,12 @@ pnpm exec electron-builder --mac --arm64 --dir
 - 核心加速引擎：[Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
 - Windows 端内嵌中文字体：华为 [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/)（免费可商用）；西文与等宽字体：Inter、JetBrains Mono
 - 本工具仅提供本地静态资源缓存、标准桌面浏览器视图容器及扩展宿主兼容层，不修改游戏数据、前端脚本或内存，亦不提供任何自动化操作功能。请遵守 Cygames 最终用户许可协议，使用第三方扩展、用户脚本与辅助工具请自行评估风险。
+
+---
+
+## 开源协议
+
+- 自本次许可证更新起（包含后续版本），**GBF Accelerator Browser** 本体代码采用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 协议开源，完整条款见 [LICENSE](LICENSE)。历史 `v1.5.0` 及此前已发布版本继续适用原 `MIT` 协议；随软件分发的第三方字体许可仍以 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 为准。
 
 ---
 

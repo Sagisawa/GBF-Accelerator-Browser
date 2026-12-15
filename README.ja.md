@@ -11,6 +11,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-☕-ea4aaa.svg)](#スポンサーサポート)
 
 対象範囲：**`main` ブランチは「ブラウザシェル + Go 加速エンジン連携 + MV3 拡張ホスト + ネイティブビュー切り抜き・補助ツール」のみ**を担当します。ゲームクライアントのロジック改変は行わず、既定でゲーム画面メインワールドへのスクリプト／スタイル注入を行わず、自動操作機能も一切提供しません。
@@ -346,6 +347,12 @@ pnpm exec electron-builder --mac --arm64 --dir
 - コア加速エンジン：[Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
 - Windows 版内蔵中国語フォント：Huawei [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/)（商用利用無料）、欧文・等幅フォント：Inter、JetBrains Mono
 - 本ソフトウェアはローカル静的リソースキャッシュ、クリーンなブラウザコンテナ、および非破壊の拡張機能ホスト互換層のみを提供します。ゲームデータ・スクリプト・メモリの改変や自動操作機能は含みません。Cygames の利用規約を遵守し、サードパーティ製拡張機能・ユーザースクリプト・補助ツールの利用はご自身の責任で判断してください。
+
+---
+
+## ライセンス
+
+- 本ライセンス更新以降（今後のリリースを含む）の **GBF Accelerator Browser** 本体は **GNU Affero General Public License v3.0 (AGPL-3.0)** のもとで公開されています（詳細は [LICENSE](LICENSE) を参照してください）。`v1.5.0` 以前の既リリース版には引き続き `MIT` ライセンスが適用され、同梱フォントの権利表記は [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) に従います。
 
 ---
 

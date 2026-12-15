@@ -11,6 +11,7 @@ A clean-room desktop browser shell for **Granblue Fantasy** built with **Electro
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-☕-ea4aaa.svg)](#sponsor--support)
 
 Scope boundary: **The `main` branch hosts exclusively the browser shell, Go accelerator integration, MV3 extension host, native viewport clipping, and productivity tools.** It never alters game client logic, injects zero scripts/styles into the game main world by default, and provides zero gameplay automation.
@@ -346,6 +347,12 @@ The repository includes **68 Vitest test files (576 tests, including 10 Vue rend
 - Core acceleration engine: [Sagisawa/GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)
 - Bundled Windows CJK font: Huawei [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/design/resource/) (free for commercial use); Latin & monospace fonts: Inter, JetBrains Mono
 - This software provides only local static asset caching, a clean browser viewport container, and a non-destructive extension host compatibility layer. It does not modify game data, scripts, or memory, nor does it automate gameplay. Please comply with the Cygames End User License Agreement and use third-party extensions, userscripts, and auxiliary tools at your own discretion.
+
+---
+
+## License
+
+- Effective from this license update onward (including subsequent releases), **GBF Accelerator Browser** is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**; see [LICENSE](LICENSE) for full terms. Previously released versions up to `v1.5.0` remain available under the `MIT` License, and bundled third-party font notices remain governed by [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ---
 
