@@ -20,14 +20,12 @@ const { t } = useI18n()
 const hasRowBelow = computed(
   () =>
     props.hasRowBelow ??
-    (sanitizeTopChromeOrder(store.layout.topChromeOrder) === 'bookmarks-first' &&
+    (sanitizeTopChromeOrder(store.layout.topChromeOrder ?? store.appSettings.topChromeOrder) ===
+      'bookmarks-first' &&
       (store.layout.topChromeTier ?? 0) >= 2),
 )
 
 function openBookmarkManager(): void {
-  if (store.layout.rightCollapsed) {
-    void store.toggleRightCollapse()
-  }
   void store.setActiveTab('bookmarks')
 }
 </script>

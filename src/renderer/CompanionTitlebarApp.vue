@@ -85,8 +85,9 @@ const isTabbedExternalMode = computed(
     Array.isArray(state.value.tabs) &&
     state.value.tabs.length > 0,
 )
+const isPullHandleDisabled = computed(() => state.value.windowKind === 'external')
 const effectiveTopChromeTier = computed<TopChromeTier>(() =>
-  isTabbedExternalMode.value ? 0 : sanitizeTopChromeTier(state.value.topChromeTier),
+  isPullHandleDisabled.value ? 0 : sanitizeTopChromeTier(state.value.topChromeTier),
 )
 const effectiveTopChromeOrder = computed<TopChromeOrder>(() =>
   sanitizeTopChromeOrder(state.value.topChromeOrder),
@@ -94,9 +95,10 @@ const effectiveTopChromeOrder = computed<TopChromeOrder>(() =>
 const isBookmarksFirstOrder = computed(() => effectiveTopChromeOrder.value === 'bookmarks-first')
 const hasDedicatedAddressBarRow = computed(
   () =>
-    !isTabbedExternalMode.value &&
+    !isPullHandleDisabled.value &&
     isTopChromeAddressRowVisible(effectiveTopChromeTier.value, effectiveTopChromeOrder.value),
 )
+const pendingRowAddressBarFocus = ref(false)
 
 const {
   isDraggingHandle: isDraggingTopChromeHandle,
@@ -113,7 +115,7 @@ const {
   onHandleLostPointerCapture: onTopChromeHandleLostPointerCapture,
   onHandleDoubleClick: onTopChromeHandleDoubleClick,
 } = useTopChromePullHandle({
-  disabled: isTabbedExternalMode,
+  disabled: isPullHandleDisabled,
   tier: effectiveTopChromeTier,
   order: effectiveTopChromeOrder,
   onCommitTier: (tier) => {
@@ -206,7 +208,25 @@ watch(hasDedicatedAddressBarRow, (expanded) => {
   if (expanded && addressBarExpanded.value) {
     addressBarExpanded.value = false
   }
+  if (!expanded) {
+    pendingRowAddressBarFocus.value = false
+  }
 })
+
+watch(
+  [showAddressSlot, rowAddressBarRef, isPullHandleDisabled],
+  ([visible, barRef, disabled]) => {
+    if (disabled) {
+      pendingRowAddressBarFocus.value = false
+      return
+    }
+    if (pendingRowAddressBarFocus.value && visible && barRef) {
+      pendingRowAddressBarFocus.value = false
+      barRef.focusAndSelect()
+    }
+  },
+  { flush: 'post' },
+)
 
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
   if (isTabbedExternalMode.value) {
@@ -215,9 +235,12 @@ function openAddressBar(options?: { forceOverlay?: boolean }): void {
   }
   if (hasDedicatedAddressBarRow.value) {
     addressBarExpanded.value = false
-    void nextTick(() => {
-      rowAddressBarRef.value?.focusAndSelect()
-    })
+    if (rowAddressBarRef.value) {
+      pendingRowAddressBarFocus.value = false
+      rowAddressBarRef.value.focusAndSelect()
+    } else {
+      pendingRowAddressBarFocus.value = true
+    }
     return
   }
   const narrowWindow =
@@ -270,12 +293,16 @@ let unsubscribeState: (() => void) | null = null
 let unsubscribeMaxBtn: (() => void) | null = null
 let unsubscribeFocusAddressBar: (() => void) | null = null
 let receivedPushState = false
+let receivedBookmarksFromPush = false
 let isUnmounted = false
 
 onMounted(() => {
   unsubscribeState =
     window.companionTitlebar?.onState?.((next) => {
       receivedPushState = true
+      if (Array.isArray(next?.bookmarks)) {
+        receivedBookmarksFromPush = true
+      }
       applyState(next)
     }) ?? null
   unsubscribeMaxBtn =
@@ -290,8 +317,14 @@ onMounted(() => {
   void window.companionTitlebar
     ?.getState?.()
     .then((initial) => {
-      if (!receivedPushState && !isUnmounted) {
+      if (isUnmounted || !initial) return
+      if (!receivedPushState) {
         applyState(initial)
+      } else if (!receivedBookmarksFromPush && Array.isArray(initial.bookmarks)) {
+        state.value = {
+          ...state.value,
+          bookmarks: initial.bookmarks,
+        }
       }
     })
     .catch(() => {})
@@ -856,6 +889,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div
+      v-if="!isPullHandleDisabled"
       role="separator"
       aria-orientation="horizontal"
       data-testid="companion-top-chrome-pull-handle"

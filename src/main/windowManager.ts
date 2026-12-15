@@ -468,6 +468,7 @@ export class WindowManager {
         this.topChromeOverrideExtraHeight = null
         this.topChromeDragActive = false
         this.topChromePinnedGameHeight = null
+        if (this.isClosing || this.isDisposed) return
         this.updateViewBounds()
         this.sendTopChromeMotion(null, false)
       },
@@ -1051,12 +1052,17 @@ export class WindowManager {
     return Math.min(TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT, maxByHeight)
   }
 
-  private stopTopChromeMotion(options?: { notifyRenderer?: boolean }): void {
-    const hadActive =
+  private hasActiveTopChromeMotion(): boolean {
+    return (
       this.topChromeAnimator.isAnimating() ||
       this.topChromeDragActive ||
       this.topChromeOverrideExtraHeight !== null ||
       this.topChromePinnedGameHeight !== null
+    )
+  }
+
+  private stopTopChromeMotion(options?: { notifyRenderer?: boolean }): void {
+    const hadActive = this.hasActiveTopChromeMotion()
     this.topChromeAnimator.cancel()
     this.topChromeOverrideExtraHeight = null
     this.topChromeDragActive = false
@@ -1070,6 +1076,7 @@ export class WindowManager {
     if (
       !this.mainWindow ||
       this.mainWindow.isDestroyed() ||
+      this.mainWindow.isMinimized() ||
       this.isDragging ||
       this.isClosing ||
       this.isDisposed
@@ -1108,9 +1115,13 @@ export class WindowManager {
       this.getEffectiveTitleBarHeight() > 0
 
     if (!canAnimate) {
-      this.stopTopChromeMotion()
+      const hadActive = this.hasActiveTopChromeMotion()
+      this.stopTopChromeMotion({ notifyRenderer: false })
       this.updateViewBounds()
       this.emitLayoutState()
+      if (hadActive) {
+        this.sendTopChromeMotion(null, false)
+      }
       return
     }
 
@@ -1122,9 +1133,13 @@ export class WindowManager {
     // Skip animating sub-4px height deltas (e.g. swapping 34px address-first <-> 32px
     // bookmarks-first at Tier 1), which would otherwise mount a 2px sliver of the hidden row.
     if (Math.abs(targetExtra - prevExtra) < 4) {
-      this.stopTopChromeMotion()
+      const hadActive = this.hasActiveTopChromeMotion()
+      this.stopTopChromeMotion({ notifyRenderer: false })
       this.updateViewBounds()
       this.emitLayoutState()
+      if (hadActive) {
+        this.sendTopChromeMotion(null, false)
+      }
       return
     }
 
@@ -2381,6 +2396,7 @@ export class WindowManager {
   }): { mainWindow: BaseWindow; gameView: WebContentsView } {
     this.isClosing = false
     this.isDisposed = false
+    this.topChromeAnimator.reset()
     const inlineRight =
       this.toolPanelAttachment === 'inline' && !this.rightCollapsed
         ? this.rightWidth + SPLITTER_WIDTH
@@ -2545,6 +2561,7 @@ export class WindowManager {
       this.onAlwaysOnTopChanged?.(isOnTop)
     })
     mainWindow.on('minimize', () => {
+      this.stopTopChromeMotion()
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
@@ -2552,6 +2569,7 @@ export class WindowManager {
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('hide', () => {
+      this.stopTopChromeMotion()
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
@@ -2571,6 +2589,7 @@ export class WindowManager {
     })
     mainWindow.on('close', () => {
       this.isClosing = true
+      this.stopTopChromeMotion({ notifyRenderer: false })
       this.winSnapCtrl.detach(mainWindow)
       this.clearPendingLifecycleTasks()
       this.boundsCtrl.captureCurrentWindowBounds(mainWindow, this.boundsHost, true)
@@ -3834,8 +3853,10 @@ export class WindowManager {
     if (!motionTick) {
       this.resolvedTopChromeTier = resolvedTop.topChromeTier
     }
+    const activeMotion =
+      motionTick || (this.topChromeDragActive && this.topChromeOverrideExtraHeight !== null)
     const topBarHeight =
-      motionTick && this.topChromeOverrideExtraHeight !== null && resolvedTop.titleBarHeight > 0
+      activeMotion && this.topChromeOverrideExtraHeight !== null && resolvedTop.titleBarHeight > 0
         ? resolvedTop.titleBarHeight + Math.round(this.topChromeOverrideExtraHeight)
         : resolvedTop.topBarHeight
     const mobileViewportMode = isMobileGameEntry(this.gameEntry)
@@ -3843,7 +3864,7 @@ export class WindowManager {
       contentWidth,
       contentHeight,
       topBarHeight,
-      pinnedGameHeight: motionTick ? (this.topChromePinnedGameHeight ?? undefined) : undefined,
+      pinnedGameHeight: activeMotion ? (this.topChromePinnedGameHeight ?? undefined) : undefined,
       leftSidebarWidth: LEFT_SIDEBAR_WIDTH,
       rightWidth: inline ? this.rightWidth : 0,
       rightCollapsed: inline ? this.rightCollapsed : true,
@@ -3868,7 +3889,7 @@ export class WindowManager {
       layout.clipBounds,
       layout.gameBounds,
       hideCenter,
-      { mobileViewportMode, motionTick },
+      { mobileViewportMode, motionTick: activeMotion },
     )
 
     if (this.shellView && !this.shellView.webContents.isDestroyed()) {

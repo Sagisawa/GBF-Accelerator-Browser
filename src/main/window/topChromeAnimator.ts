@@ -148,6 +148,11 @@ export class TopChromeHeightAnimator {
     this.currentPx = null
   }
 
+  reset(): void {
+    this.disposed = false
+    this.cancel()
+  }
+
   dispose(): void {
     this.disposed = true
     this.cancel()
@@ -159,6 +164,7 @@ export class TopChromeHeightAnimator {
       this.timer = null
       this.tick()
     }, this.frameIntervalMs)
+    this.timer.unref?.()
   }
 
   private clearTimer(): void {

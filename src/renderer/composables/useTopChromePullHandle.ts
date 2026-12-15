@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { TopChromeMotionPayload, TopChromeOrder, TopChromeTier } from '@shared/types'
 import {
   buildTopChromeSlotInnerStyle,
@@ -97,20 +97,41 @@ export function useTopChromePullHandle(
     }
   }
 
+  function onDragWindowBlur(): void {
+    if (isDraggingHandle.value) {
+      finishHandleDrag({ cancel: true })
+    }
+  }
+
   function attachDragWindowListeners(): void {
     if (typeof window === 'undefined') return
     window.addEventListener('pointerup', onHandlePointerUp, true)
     window.addEventListener('keydown', onDragWindowKeyDown, true)
+    window.addEventListener('blur', onDragWindowBlur)
   }
 
   function detachDragWindowListeners(): void {
     if (typeof window === 'undefined') return
     window.removeEventListener('pointerup', onHandlePointerUp, true)
     window.removeEventListener('keydown', onDragWindowKeyDown, true)
+    window.removeEventListener('blur', onDragWindowBlur)
   }
 
+  watch(options.disabled, (disabled) => {
+    if (disabled && isDraggingHandle.value) {
+      finishHandleDrag({ cancel: true })
+    }
+  })
+
   function onHandlePointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || options.disabled.value) return
+    if (
+      e.button !== 0 ||
+      (e.pointerType === 'touch' && !e.isPrimary) ||
+      isDraggingHandle.value ||
+      options.disabled.value
+    ) {
+      return
+    }
     e.preventDefault()
     clearDragReleaseTimer()
     const target = e.currentTarget as HTMLElement | null
@@ -123,7 +144,11 @@ export function useTopChromePullHandle(
     dragMoved = false
     lastSentDragExtraPx = null
     attachDragWindowListeners()
-    target?.setPointerCapture?.(e.pointerId)
+    try {
+      target?.setPointerCapture?.(e.pointerId)
+    } catch {
+      // Ignore synthetic/inactive pointer capture failures in Chromium
+    }
   }
 
   function onHandlePointerMove(e: PointerEvent): void {
@@ -158,6 +183,7 @@ export function useTopChromePullHandle(
     const canceled = Boolean(finishOptions?.cancel)
     const commitDeltaY = commitEvent ? commitEvent.screenY - dragStartY : 0
     const hadDragMove = dragMoved || (!canceled && Math.abs(commitDeltaY) >= 2)
+    const sentPreview = lastSentDragExtraPx !== null
     activePointerId = null
     isDraggingHandle.value = false
     dragMoved = false
@@ -172,7 +198,6 @@ export function useTopChromePullHandle(
     const finalExtra = commitEvent
       ? clampTopChromeDragExtraHeight(dragStartExtra, commitDeltaY, maxExtra)
       : (dragExtraHeight.value ?? dragStartExtra)
-    dragExtraHeight.value = finalExtra
 
     const order = options.order.value
     const tierHeights = getTopChromeTierExtraHeights(order)
@@ -184,11 +209,17 @@ export function useTopChromePullHandle(
     )
 
     // Commit on pointerup as well as lostpointercapture/pointercancel (which Electron/macOS fires
-    // when a fast downward pull releases over the sibling gameView hole); only Escape cancels.
-    if (!canceled && targetTier !== options.tier.value) {
+    // when a fast downward pull releases over the sibling gameView hole); only Escape/blur cancels.
+    const willCommitTier = !canceled && targetTier !== options.tier.value
+    if (willCommitTier) {
+      dragExtraHeight.value = finalExtra
       options.onCommitTier(targetTier)
-    } else {
+    } else if (sentPreview) {
+      dragExtraHeight.value = finalExtra
       options.onPreviewExtraHeight(null, { animateBack: true })
+    } else {
+      dragExtraHeight.value = null
+      return
     }
 
     if (options.hasMotionChannel()) {

@@ -655,6 +655,16 @@ describe('CompanionTitlebarApp.vue', () => {
       const fallbackGlobe = wrapper.get('[data-testid="companion-page-favicon-fallback"]')
       expect(fallbackGlobe.classes()).not.toContain('hidden')
 
+      // External windowKind without tabs hides the pull-down handle instead of exposing a dead drag handle
+      onStateListener!({
+        ...gameState,
+        windowKind: 'external',
+        tabs: [],
+        topChromeTier: 0,
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="companion-top-chrome-pull-handle"]').exists()).toBe(false)
+
       wrapper.unmount()
     } finally {
       Object.defineProperty(window, 'companionTitlebar', {

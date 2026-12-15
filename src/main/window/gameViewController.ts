@@ -149,6 +149,7 @@ export class GameViewController {
   private stableGbfGameWidth = 0
   private lastClipBounds: Rectangle | null = null
   private lastGameBounds: Rectangle | null = null
+  private clipChangedDuringMotion = false
   private recreateGameViewImmediate: NodeJS.Immediate | null = null
   private gameLoadError: GameLoadError | null = null
   private isMuted = false
@@ -561,6 +562,14 @@ export class GameViewController {
       this.lastClipBounds.height !== clipBounds.height
     const gameChanged = !boundsEqual(this.lastGameBounds, gameBounds)
 
+    if (motionTick) {
+      if (clipChanged) this.clipChangedDuringMotion = true
+    }
+    const effectiveClipChanged = clipChanged || (!motionTick && this.clipChangedDuringMotion)
+    if (!motionTick) {
+      this.clipChangedDuringMotion = false
+    }
+
     if (this.gameClipView && clipChanged) {
       this.gameClipView.setBounds(clipBounds)
     }
@@ -576,7 +585,7 @@ export class GameViewController {
     this.lastClipBounds = { ...clipBounds }
     this.lastGameBounds = { ...gameBounds }
     this.macClipper.sync(mainWindow, clipBounds, !hideCenter)
-    if (!motionTick && (clipChanged || visibilityChanged)) {
+    if (!motionTick && (effectiveClipChanged || visibilityChanged)) {
       this.syncTrackpadSwipeOverlay()
     }
   }
@@ -873,6 +882,7 @@ export class GameViewController {
         this.reloadMetricsGuard.reset()
         this.lastClipBounds = null
         this.lastGameBounds = null
+        this.clipChangedDuringMotion = false
         this.callbacks.onStateChanged()
         if (this.recreateGameViewImmediate) {
           clearImmediate(this.recreateGameViewImmediate)
@@ -1081,6 +1091,7 @@ export class GameViewController {
     this.gameClipView = null
     this.lastClipBounds = null
     this.lastGameBounds = null
+    this.clipChangedDuringMotion = false
     if (!view) return
 
     void this.mobileTouchEmulationCtrl.release(view.webContents)

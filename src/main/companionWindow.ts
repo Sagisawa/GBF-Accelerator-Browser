@@ -528,15 +528,18 @@ export class CompanionWindowManager {
       }
     }
     const order = this.getEntryTopChromeOrder(entry)
-    const desiredTier = this.getEntryDesiredTopChromeTier(entry)
-    const topChromeTier = computeEffectiveTopChromeTier({
-      tier: desiredTier,
-      order,
-      contentHeight,
-      titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
-      onboardingActive: false,
-      immersiveHidden: false,
-    })
+    const minimizedOrEmpty =
+      entry.win.isMinimized() || !Number.isFinite(contentHeight) || contentHeight <= 0
+    const topChromeTier = minimizedOrEmpty
+      ? entry.resolvedTopChromeTier
+      : computeEffectiveTopChromeTier({
+          tier: this.getEntryDesiredTopChromeTier(entry),
+          order,
+          contentHeight,
+          titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+          onboardingActive: false,
+          immersiveHidden: false,
+        })
     return {
       titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
       topChromeTier,
@@ -572,15 +575,20 @@ export class CompanionWindowManager {
     wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_TOP_CHROME_MOTION, { extraHeight, animating })
   }
 
-  private stopEntryTopChromeMotion(
-    entry: CompanionWindowEntry,
-    options?: { notifyRenderer?: boolean },
-  ): void {
-    const hadActive =
+  private hasActiveEntryTopChromeMotion(entry: CompanionWindowEntry): boolean {
+    return (
       entry.topChromeAnimator.isAnimating() ||
       entry.topChromeDragActive ||
       entry.topChromeOverrideExtraHeight !== null ||
       entry.topChromePinnedGameHeight !== null
+    )
+  }
+
+  private stopEntryTopChromeMotion(
+    entry: CompanionWindowEntry,
+    options?: { notifyRenderer?: boolean },
+  ): void {
+    const hadActive = this.hasActiveEntryTopChromeMotion(entry)
     entry.topChromeAnimator.cancel()
     entry.topChromeOverrideExtraHeight = null
     entry.topChromeDragActive = false
@@ -595,7 +603,9 @@ export class CompanionWindowManager {
     rawExtraHeight: number,
     notifyRenderer: boolean,
   ): void {
-    if (entry.win.isDestroyed() || entry.windowKind === 'external') return
+    if (entry.win.isDestroyed() || entry.win.isMinimized() || entry.windowKind === 'external') {
+      return
+    }
     const [, contentHeight] = entry.win.getContentSize()
     const maxExtra = this.computeEntryMaxAllowedTopChromeExtraHeight(contentHeight)
     const clamped = Math.min(maxExtra, Math.max(0, rawExtraHeight))
@@ -624,9 +634,13 @@ export class CompanionWindowManager {
       !this.shouldReduceTopChromeMotion() &&
       !entry.win.isMinimized()
     if (!canAnimate) {
-      this.stopEntryTopChromeMotion(entry)
+      const hadActive = this.hasActiveEntryTopChromeMotion(entry)
+      this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
+      if (hadActive) {
+        this.sendEntryTopChromeMotion(entry, null, false)
+      }
       return
     }
     const [, contentHeight] = entry.win.getContentSize()
@@ -640,9 +654,13 @@ export class CompanionWindowManager {
     // Skip animating sub-4px height deltas (e.g. swapping 34px address-first <-> 32px
     // bookmarks-first at Tier 1), which would otherwise mount a 2px sliver of the hidden row.
     if (Math.abs(targetExtra - prevExtra) < 4) {
-      this.stopEntryTopChromeMotion(entry)
+      const hadActive = this.hasActiveEntryTopChromeMotion(entry)
+      this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
       this.updateEntryViewBounds(entry)
       this.pushEntryTitlebarState(entry)
+      if (hadActive) {
+        this.sendEntryTopChromeMotion(entry, null, false)
+      }
       return
     }
     const minExtra = Math.round(Math.min(prevExtra, targetExtra))
@@ -1051,6 +1069,7 @@ export class CompanionWindowManager {
         entry.topChromeOverrideExtraHeight = null
         entry.topChromeDragActive = false
         entry.topChromePinnedGameHeight = null
+        if (entry.win.isDestroyed()) return
         this.updateEntryViewBounds(entry)
         this.sendEntryTopChromeMotion(entry, null, false)
       },
@@ -1104,6 +1123,7 @@ export class CompanionWindowManager {
       stableGbfGameWidth: 0,
       lastClipBounds: null,
       lastGameBounds: null,
+      clipChangedDuringMotion: false,
       dockSide: initial.dockSide,
       zoomFactor: initialZoom,
       isMuted: false,
@@ -1307,12 +1327,14 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('minimize', () => {
+      this.stopEntryTopChromeMotion(entry)
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('hide', () => {
+      this.stopEntryTopChromeMotion(entry)
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1328,6 +1350,7 @@ export class CompanionWindowManager {
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     })
     win.on('close', () => {
+      this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
       this.clearEntryTitleSyncTimer(entry)
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
@@ -2572,8 +2595,11 @@ export class CompanionWindowManager {
     if (entry.win.isDestroyed()) return
     const wc = entry.win.webContents
     if (!wc || wc.isDestroyed()) return
+    const isStillLoading = typeof wc.isLoading === 'function' && wc.isLoading()
     const includeBookmarks =
-      entry.windowKind === 'game' && entry.lastPushedBookmarksVersion !== this.bookmarksVersion
+      entry.windowKind === 'game' &&
+      !isStillLoading &&
+      entry.lastPushedBookmarksVersion !== this.bookmarksVersion
     if (includeBookmarks) {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
     }
@@ -3084,8 +3110,10 @@ export class CompanionWindowManager {
     if (!motionTick) {
       entry.resolvedTopChromeTier = resolvedTop.topChromeTier
     }
+    const activeMotion =
+      motionTick || (entry.topChromeDragActive && entry.topChromeOverrideExtraHeight !== null)
     const effectiveTopBarHeight =
-      motionTick && entry.topChromeOverrideExtraHeight !== null
+      activeMotion && entry.topChromeOverrideExtraHeight !== null
         ? COMPANION_TITLE_BAR_HEIGHT + Math.round(entry.topChromeOverrideExtraHeight)
         : resolvedTop.topBarHeight
     entry.topBarHeight = effectiveTopBarHeight
@@ -3095,7 +3123,7 @@ export class CompanionWindowManager {
       contentWidth,
       contentHeight,
       topBarHeight: effectiveTopBarHeight,
-      pinnedGameHeight: motionTick ? (entry.topChromePinnedGameHeight ?? undefined) : undefined,
+      pinnedGameHeight: activeMotion ? (entry.topChromePinnedGameHeight ?? undefined) : undefined,
       leftSidebarWidth: 0,
       rightWidth: 0,
       rightCollapsed: true,
@@ -3119,12 +3147,20 @@ export class CompanionWindowManager {
       entry.lastClipBounds.height !== layout.clipBounds.height
     const gameChanged = !boundsEqual(entry.lastGameBounds, layout.gameBounds)
 
+    if (activeMotion) {
+      if (clipChanged) entry.clipChangedDuringMotion = true
+    }
+    const effectiveClipChanged = clipChanged || (!activeMotion && entry.clipChangedDuringMotion)
+    if (!activeMotion) {
+      entry.clipChangedDuringMotion = false
+    }
+
     if (clipChanged) {
       entry.gameClipView.setBounds(layout.clipBounds)
     }
     if (gameChanged) {
       entry.gameView.setBounds(layout.gameBounds)
-    } else if (!motionTick && clipSizeChanged && process.platform !== 'darwin') {
+    } else if (!activeMotion && clipSizeChanged && process.platform !== 'darwin') {
       entry.gameView.setBounds({ ...layout.gameBounds, x: layout.gameBounds.x - 1 })
       entry.gameView.setBounds(layout.gameBounds)
     }
@@ -3132,7 +3168,7 @@ export class CompanionWindowManager {
     entry.lastClipBounds = { ...layout.clipBounds }
     entry.lastGameBounds = { ...layout.gameBounds }
     entry.macClipper.sync(entry.win, layout.clipBounds, true)
-    if (!motionTick && clipChanged && entry.disposeTrackpadSwipe) {
+    if (!activeMotion && effectiveClipChanged && entry.disposeTrackpadSwipe) {
       syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
     }
     if (entry.leftMaskView) {

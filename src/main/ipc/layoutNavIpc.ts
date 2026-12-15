@@ -704,7 +704,8 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
     const template = buildMainQuickSitesMenuItems(ctx, runtime)
-    const anchorY = runtime.windowManager.getTopAddressBarBottomY?.()
+    const hasAnchorX = typeof anchorX === 'number' && Number.isFinite(anchorX)
+    const anchorY = hasAnchorX ? runtime.windowManager.getTopAddressBarBottomY?.() : undefined
     runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
   })
 
@@ -740,11 +741,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
         },
         onOpenBookmarkManager: () => {
-          const layout = runtime.windowManager.getLayoutState()
-          if (layout.rightCollapsed) {
-            runtime.windowManager.toggleRightCollapse()
+          if (typeof runtime.windowManager.openBookmarkManager === 'function') {
+            runtime.windowManager.openBookmarkManager()
+          } else {
+            runtime.windowManager.setActiveTab('bookmarks')
           }
-          runtime.windowManager.setActiveTab('bookmarks')
         },
         onSelectTier: (tier) => {
           ctx.appSettingsManager?.setTopChromeTier?.(tier)
@@ -755,8 +756,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       })
 
       const anchorY =
-        runtime.windowManager.getTopBookmarkBarBottomY?.() ??
-        runtime.windowManager.getEffectiveTopBarHeight()
+        anchorX !== undefined
+          ? (runtime.windowManager.getTopBookmarkBarBottomY?.() ??
+            runtime.windowManager.getEffectiveTopBarHeight())
+          : undefined
       runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
     },
   )

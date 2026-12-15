@@ -51,7 +51,10 @@ const hasDrawerBelow = computed(
   () => props.hasDrawerBelow ?? Boolean(store.layout.topChromeTier && store.layout.topChromeTier >= 1),
 )
 const hasDedicatedAddressBarRow = computed(() =>
-  isTopChromeAddressRowVisible(store.layout.topChromeTier, store.layout.topChromeOrder),
+  isTopChromeAddressRowVisible(
+    store.layout.topChromeTier,
+    store.layout.topChromeOrder ?? store.appSettings.topChromeOrder,
+  ),
 )
 
 const isMac = computed(() => store.appMeta.platform === 'darwin')
@@ -282,17 +285,6 @@ const NAV_BTN_SIZE_CLASS =
 
 const TOOLBAR_BTN_SURFACE_CLASS =
   'hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none'
-
-const centerTitleText = computed(() => {
-  const base =
-    store.layout.gameEntry === 'gree'
-      ? 'GBF · GREE'
-      : store.layout.gameEntry === 'steam'
-        ? 'GBF · Steam'
-        : 'Granblue Fantasy'
-  const zoomPercent = Math.round((store.layout.gameZoomFactor ?? 1) * 100)
-  return zoomPercent !== 100 ? `${base} · ${zoomPercent}%` : base
-})
 </script>
 
 <template>
@@ -434,17 +426,7 @@ const centerTitleText = computed(() => {
       </button>
       <div class="flex-1 min-w-0 h-full" />
     </template>
-    <template v-else>
-      <div class="flex-1 min-w-0 h-full" />
-      <div
-        v-if="!addressBarExpanded"
-        data-testid="toolbar-center-title"
-        class="pointer-events-none select-none hidden min-[380px]:flex items-center justify-center gap-1 min-w-0 px-2 text-[11.5px] font-medium text-label-tertiary/80"
-      >
-        <span class="truncate">{{ centerTitleText }}</span>
-      </div>
-      <div class="flex-1 min-w-0 h-full" />
-    </template>
+    <div v-else class="flex-1 min-w-0 h-full" />
 
     <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
     <!--

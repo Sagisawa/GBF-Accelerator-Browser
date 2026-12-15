@@ -173,6 +173,7 @@ export interface CompanionWindowEntry {
   stableGbfGameWidth: number
   lastClipBounds: Rectangle | null
   lastGameBounds: Rectangle | null
+  clipChangedDuringMotion: boolean
   dockSide: WindowDockSide
   zoomFactor: number
   isMuted: boolean

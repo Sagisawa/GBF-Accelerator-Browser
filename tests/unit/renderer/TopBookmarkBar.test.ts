@@ -88,6 +88,20 @@ describe('TopBookmarkBar.vue', () => {
     popupMenuSpy.mockClear()
     await wrapper.get('[data-testid="top-bookmark-more"]').trigger('click')
     expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'all' }))
+
+    // Vertical wheel converts to horizontal scroll and calls preventDefault(); horizontal wheel preserves native scroll
+    const stripEl = wrapper.get('[data-testid="top-bookmark-bar"] > div').element as HTMLElement
+    stripEl.scrollLeft = 0
+    const verticalWheel = new WheelEvent('wheel', { deltaY: 40, deltaX: 0, cancelable: true })
+    stripEl.dispatchEvent(verticalWheel)
+    expect(verticalWheel.defaultPrevented).toBe(true)
+    expect(stripEl.scrollLeft).toBe(40)
+
+    const horizontalWheel = new WheelEvent('wheel', { deltaY: 0, deltaX: 30, cancelable: true })
+    stripEl.dispatchEvent(horizontalWheel)
+    expect(horizontalWheel.defaultPrevented).toBe(false)
+
+    wrapper.unmount()
   })
 
   it('shows empty-state manage link when bookmark list is empty and opens Bookmarks tab on click', async () => {
@@ -114,7 +128,9 @@ describe('TopBookmarkBar.vue', () => {
     const emptyBtn = wrapper.get('[data-testid="top-bookmark-manage-empty"]')
     expect(emptyBtn.text()).toContain(translate('zh', 'toolbar.bookmarkBarManage'))
     await emptyBtn.trigger('click')
-    expect(toggleCollapseSpy).toHaveBeenCalledTimes(1)
+    expect(toggleCollapseSpy).not.toHaveBeenCalled()
     expect(setTabSpy).toHaveBeenCalledWith('bookmarks')
+
+    wrapper.unmount()
   })
 })

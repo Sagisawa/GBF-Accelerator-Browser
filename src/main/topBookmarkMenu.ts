@@ -81,7 +81,7 @@ function escapeMenuLabel(value: string): string {
 
 function formatBookmarkMenuLabel(name: string, keymap?: string): string {
   const base = escapeMenuLabel(name)
-  return keymap ? `${base}\t${keymap}` : base
+  return keymap ? `${base}\t${keymap.replace(/&/g, '&&')}` : base
 }
 
 /**
@@ -124,7 +124,12 @@ export function buildTopBookmarkPopupMenuTemplate(
       }
       template.push({ type: 'separator' })
     }
-  } else if (mode === 'folder' && typeof options.parentId === 'number') {
+  } else if (
+    mode === 'folder' &&
+    typeof options.parentId === 'number' &&
+    Number.isInteger(options.parentId) &&
+    options.parentId > 0
+  ) {
     const parentEntry = list
       .map((entry, idx) => ({ entry, idx }))
       .find(({ entry }) => entry.parent === 0 && entry.index === options.parentId)
@@ -146,6 +151,7 @@ export function buildTopBookmarkPopupMenuTemplate(
     for (const { entry, idx } of children) {
       template.push({
         label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+        enabled: entry.url !== 'none',
         click: () => {
           options.onActivateBookmark(idx)
         },
@@ -179,6 +185,7 @@ export function buildTopBookmarkPopupMenuTemplate(
         for (const { entry: child, idx: childIdx } of children) {
           submenu.push({
             label: formatBookmarkMenuLabel(child.name, child.keymap),
+            enabled: child.url !== 'none',
             click: () => {
               options.onActivateBookmark(childIdx)
             },
@@ -191,6 +198,7 @@ export function buildTopBookmarkPopupMenuTemplate(
       } else {
         template.push({
           label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+          enabled: entry.url !== 'none',
           click: () => {
             options.onActivateBookmark(idx)
           },

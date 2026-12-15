@@ -128,7 +128,9 @@ const effectiveTopChromeOrder = computed<TopChromeOrder>(() =>
   sanitizeTopChromeOrder(store.layout.topChromeOrder ?? store.appSettings.topChromeOrder),
 )
 const isBookmarksFirstOrder = computed(() => effectiveTopChromeOrder.value === 'bookmarks-first')
+const isTopChromeHandleDisabled = computed(() => isOnboarding.value || !showTopChrome.value)
 const topAddressBarRef = ref<InstanceType<typeof TopAddressBar> | null>(null)
+const pendingRowAddressBarFocus = ref(false)
 const {
   isDraggingHandle: isDraggingTopChromeHandle,
   slots: topChromeSlots,
@@ -144,7 +146,7 @@ const {
   onHandleLostPointerCapture: onTopChromeHandleLostPointerCapture,
   onHandleDoubleClick: onTopChromeHandleDoubleClick,
 } = useTopChromePullHandle({
-  disabled: isOnboarding,
+  disabled: isTopChromeHandleDisabled,
   tier: effectiveTopChromeTier,
   order: effectiveTopChromeOrder,
   onCommitTier: (tier) => {
@@ -233,6 +235,30 @@ watch(
   { flush: 'post' },
 )
 
+function focusRowAddressBar(): void {
+  if (topAddressBarRef.value) {
+    pendingRowAddressBarFocus.value = false
+    topAddressBarRef.value.focusAndSelect()
+    return
+  }
+  pendingRowAddressBarFocus.value = true
+}
+
+watch(
+  [showAddressSlot, topAddressBarRef, isTopChromeHandleDisabled],
+  ([visible, barRef, disabled]) => {
+    if (disabled) {
+      pendingRowAddressBarFocus.value = false
+      return
+    }
+    if (pendingRowAddressBarFocus.value && visible && barRef) {
+      pendingRowAddressBarFocus.value = false
+      barRef.focusAndSelect()
+    }
+  },
+  { flush: 'post' },
+)
+
 function onShellKeyDown(event: KeyboardEvent): void {
   handleShellF5ReloadKeyDown(event, store)
 }
@@ -272,7 +298,7 @@ onBeforeUnmount(() => {
     >
       <TopToolbar
         :has-drawer-below="showAddressSlot || showBookmarkSlot"
-        @focus-row-address-bar="topAddressBarRef?.focusAndSelect()"
+        @focus-row-address-bar="focusRowAddressBar"
       />
       <template v-if="isBookmarksFirstOrder">
         <div

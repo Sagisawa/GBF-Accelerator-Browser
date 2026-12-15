@@ -1029,7 +1029,7 @@ describe('TopToolbar.vue', () => {
     }
   })
 
-  it('renders a non-interactive centered title when address bar is hidden, suppresses duplicate Row 1 address bar at Tier >= 1, and fuses bottom border', async () => {
+  it('keeps center spacer clean when address bar is hidden, suppresses duplicate Row 1 address bar at Tier >= 1, and fuses bottom border', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -1064,9 +1064,7 @@ describe('TopToolbar.vue', () => {
         global: { plugins: [pinia] },
       })
 
-      const centerTitle = wrapper.get('[data-testid="toolbar-center-title"]')
-      expect(centerTitle.classes()).toContain('pointer-events-none')
-      expect(centerTitle.text()).toBe('Granblue Fantasy')
+      expect(wrapper.find('[data-testid="toolbar-center-title"]').exists()).toBe(false)
       expect(wrapper.get('header').classes()).not.toContain('!border-b-0')
 
       // Even when addressBarVisible is true, Tier 1 suppresses Row 1 address bar and emits focus-row-address-bar
@@ -1079,7 +1077,7 @@ describe('TopToolbar.vue', () => {
       store.layout.topChromeTier = 1
       await wrapper.vm.$nextTick()
       expect(wrapper.find('[data-testid="toolbar-address-bar"]').exists()).toBe(false)
-      expect(wrapper.get('[data-testid="toolbar-center-title"]').text()).toBe('GBF · GREE · 120%')
+      expect(wrapper.find('[data-testid="toolbar-center-title"]').exists()).toBe(false)
       expect(wrapper.get('header').classes()).toContain('!border-b-0')
 
       focusAddressBarListener!()

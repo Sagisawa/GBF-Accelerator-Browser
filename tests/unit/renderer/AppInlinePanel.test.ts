@@ -645,12 +645,31 @@ describe('App.vue inline vs detached tool panel mode', () => {
       expect(setTierSpy).toHaveBeenCalledWith(2)
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 
+      // Window blur cancels an active drag and animates back without committing
+      store.layout.topChromeTier = 0
+      await flushPromises()
+      setTierSpy.mockClear()
+      dragPreviewSpy.mockClear()
+      const blurDown = new PointerEvent('pointerdown', { button: 0, pointerId: 6, isPrimary: true })
+      Object.defineProperty(blurDown, 'screenY', { value: 100 })
+      handle.element.dispatchEvent(blurDown)
+      const blurMove = new PointerEvent('pointermove', { pointerId: 6, isPrimary: true })
+      Object.defineProperty(blurMove, 'screenY', { value: 150 })
+      handle.element.dispatchEvent(blurMove)
+      window.dispatchEvent(new Event('blur'))
+      await flushPromises()
+      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(dragPreviewSpy).toHaveBeenLastCalledWith(null, { animateBack: true })
+      for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
+
       // Immersive mode hides the entire top chrome stack until revealed
       store.layout.topChromeTier = 2
       store.layout.immersiveMode = true
       store.layout.immersiveToolbarRevealed = false
       await flushPromises()
       expect(wrapper.find('[data-testid="top-chrome-stack"]').exists()).toBe(false)
+
+      wrapper.unmount()
     } finally {
       if (prevGbfShell) {
         ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = prevGbfShell

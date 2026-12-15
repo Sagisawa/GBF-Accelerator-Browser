@@ -76,8 +76,8 @@ function onBookmarkClick(entry: TopBookmarkEntry, event: MouseEvent): void {
 }
 
 function onBookmarkFolderClick(entry: TopBookmarkEntry, event: MouseEvent): void {
-  const parentEl = (event.currentTarget as HTMLElement | null)?.closest('button')
-  const anchorX = parentEl ? Math.round(parentEl.getBoundingClientRect().left) : getAnchorX(event)
+  const itemEl = (event.currentTarget as HTMLElement | null)?.parentElement
+  const anchorX = itemEl ? Math.round(itemEl.getBoundingClientRect().left) : getAnchorX(event)
   emit('popup-folder', {
     anchorX,
     parentId: entry.item.index,
@@ -107,6 +107,7 @@ function onStripWheel(event: WheelEvent): void {
   const el = stripRef.value
   if (!el) return
   if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && event.deltaY !== 0) {
+    event.preventDefault()
     el.scrollLeft += event.deltaY
   }
 }
@@ -123,7 +124,7 @@ function onStripWheel(event: WheelEvent): void {
     <div
       ref="stripRef"
       class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar"
-      @wheel.prevent="onStripWheel"
+      @wheel="onStripWheel"
       @contextmenu.self.prevent="onStripContextMenu"
     >
       <template v-if="topLevelBookmarks.length > 0">
@@ -136,7 +137,7 @@ function onStripWheel(event: WheelEvent): void {
             type="button"
             data-testid="top-bookmark-item"
             :data-bookmark-index="entry.originalIndex"
-            class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[11.5px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+            class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
             :title="formatTooltip(entry)"
             @click="onBookmarkClick(entry, $event)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
@@ -152,7 +153,8 @@ function onStripWheel(event: WheelEvent): void {
             type="button"
             data-testid="top-bookmark-folder-trigger"
             class="h-6 w-4 -ml-1 mr-0.5 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
-            :title="entry.item.name"
+            :title="entry.item.name || 'NoName'"
+            :aria-label="entry.item.name || 'NoName'"
             @click.stop="onBookmarkFolderClick(entry, $event)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
           >
@@ -165,7 +167,7 @@ function onStripWheel(event: WheelEvent): void {
         v-else
         type="button"
         data-testid="top-bookmark-manage-empty"
-        class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[11.5px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+        class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
         @click="emit('open-manager')"
       >
         <Bookmark class="w-3 h-3 shrink-0" :stroke-width="1.75" />

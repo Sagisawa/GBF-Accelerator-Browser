@@ -20,7 +20,8 @@ const addressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null)
 const hasBookmarkBarBelow = computed(
   () =>
     props.hasBookmarkBarBelow ??
-    (sanitizeTopChromeOrder(store.layout.topChromeOrder) === 'address-first' &&
+    (sanitizeTopChromeOrder(store.layout.topChromeOrder ?? store.appSettings.topChromeOrder) ===
+      'address-first' &&
       (store.layout.topChromeTier ?? 0) >= 2),
 )
 
