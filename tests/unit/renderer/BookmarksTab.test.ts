@@ -278,12 +278,51 @@ describe('BookmarksTab.vue', () => {
     expect(addedCurrent).toBeDefined()
     expect(addedCurrent?.showInOverlay).toBe(false)
 
+    // Redundant show-all-top-level button is removed
+    expect(wrapper.find('[data-testid="top-bar-show-all-btn"]').exists()).toBe(false)
+
+    // Add custom website form supports quick presets, bare domains -> https://, top-bar-only creation, and companion toggle
+    await wrapper.get('[data-testid="top-bar-add-site-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-add-site-form"]').exists()).toBe(true)
+
+    const presetBtns = wrapper.findAll('[data-testid="top-bar-site-preset"]')
+    expect(presetBtns.length).toBeGreaterThan(0)
+    await presetBtns[0]!.trigger('click')
+    await nextTick()
+    expect((wrapper.get('[data-testid="top-bar-site-url-input"]').element as HTMLInputElement).value).toBe(
+      'https://gbf.wiki/',
+    )
+
+    // Submit preset -> creates top-bar-only external website bookmark
+    await wrapper.get('[data-testid="top-bar-site-submit-btn"]').trigger('click')
+    await flushPromises()
+    const addedWiki = store.bookmarkState.list.find((b) => b.url === 'https://gbf.wiki/')
+    expect(addedWiki).toBeDefined()
+    expect(addedWiki?.name).toBe('GBF Wiki')
+    expect(addedWiki?.showInOverlay).toBe(false)
+
+    // Also supports bare domain shorthand without https://
+    await wrapper.get('[data-testid="top-bar-site-url-input"]').setValue('gbf.wiki/Tier_List')
+    await wrapper.get('[data-testid="top-bar-site-name-input"]').setValue('节奏榜')
+    await wrapper.get('[data-testid="top-bar-site-submit-btn"]').trigger('click')
+    await flushPromises()
+    const addedTier = store.bookmarkState.list.find((b) => b.url === 'https://gbf.wiki/Tier_List')
+    expect(addedTier).toBeDefined()
+    expect(addedTier?.name).toBe('节奏榜')
+    expect(addedTier?.showInOverlay).toBe(false)
+
+    // Companion toggle inside the custom website form patches openExternalInCompanion
+    await wrapper.get('[data-testid="top-bar-site-companion-switch"]').trigger('click')
+    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: false })
+
     // Master toggle for opening external bookmarks in companion patches config
+    updateConfigSpy.mockClear()
     const externalSwitch = wrapper.get(
       `button[role="switch"][aria-label="${translate('zh', 'bookmarks.openExternalInCompanionLabel')}"]`,
     )
     await externalSwitch.trigger('click')
-    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: false })
+    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: true })
 
     // Editing a bookmark exposes overlay & top-bar display target toggles and preserves id
     const homeChipBtn = wrapper.findAll('button').find((b) => b.text().includes('首页'))

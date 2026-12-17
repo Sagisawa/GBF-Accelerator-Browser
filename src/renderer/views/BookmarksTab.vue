@@ -7,6 +7,7 @@ import {
   Edit3,
   EyeOff,
   Folder,
+  Globe,
   GripVertical,
   Keyboard,
   MapPin,
@@ -42,7 +43,6 @@ import {
   sanitizeBookmarkUrl,
   setBookmarkTopBarVisibleInState,
   shouldOpenExternalBookmarkInCompanion,
-  showAllTopLevelInTopBarState,
   type BookmarkAlign,
   type BookmarkConfig,
   type BookmarkItem,
@@ -51,6 +51,12 @@ import {
   type BookmarkSize,
   type BookmarkState,
 } from '@shared/bookmarks'
+import {
+  buildDefaultQuickSiteTitle,
+  GBF_QUICK_SITE_PRESETS,
+  isExternalBrowsingUrl,
+  normalizeQuickSiteUrl,
+} from '@shared/addressBar'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
@@ -136,9 +142,13 @@ const hasVisibleActionBookmarks = computed(() =>
   topBarEntries.value.some((entry) => isBookmarkActionUrl(entry.item.url)),
 )
 
-const hasHiddenTopLevelBookmarks = computed(() =>
-  bookmarks.value.some((item) => (item.parent | 0) === 0 && !isBookmarkShownInTopBar(item)),
-)
+const customSiteOpen = ref(false)
+const customSiteUrl = ref('')
+const customSiteName = ref('')
+const customSiteColor = ref('#297fc8')
+const customSiteError = ref(false)
+const normalizedCustomSiteUrl = computed(() => normalizeQuickSiteUrl(customSiteUrl.value))
+const topBarUrlSet = computed(() => new Set(topBarEntries.value.map((entry) => entry.item.url)))
 
 const parentNameMap = computed(() => {
   const map = new Map<number, string>()
@@ -409,6 +419,8 @@ function showTopBarDropIndicator(pos: number, side: 'before' | 'after'): boolean
 watch(topBarCurationExpanded, (expanded) => {
   if (!expanded) {
     cancelTopBarDrag()
+    customSiteOpen.value = false
+    customSiteError.value = false
   }
 })
 
@@ -711,14 +723,85 @@ async function hideActionBookmarksFromTopBar(): Promise<void> {
   showFeedback('info', t('bookmarks.topBarHidActionsToast'), 2500)
 }
 
-async function showAllTopLevelInTopBar(): Promise<void> {
-  const nextState = showAllTopLevelInTopBarState(state.value)
-  await applyTopBarBookmarkState(nextState)
-}
-
 async function resetTopBarOrder(): Promise<void> {
   await store.updateBookmarkConfig({ topBarOrder: [] })
   showFeedback('info', t('bookmarks.topBarOrderResetToast'), 2500)
+}
+
+function toggleCustomSiteForm(): void {
+  customSiteOpen.value = !customSiteOpen.value
+  customSiteError.value = false
+  if (customSiteOpen.value && !customSiteUrl.value) {
+    customSiteColor.value =
+      BOOKMARK_PRESET_COLORS[bookmarks.value.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+  }
+}
+
+function applyCustomSitePreset(preset: { title: string; url: string }): void {
+  customSiteName.value = preset.title
+  customSiteUrl.value = preset.url
+  customSiteError.value = false
+}
+
+async function submitCustomSiteToTopBar(): Promise<void> {
+  const normalizedUrl = normalizeQuickSiteUrl(customSiteUrl.value)
+  if (!normalizedUrl) {
+    customSiteError.value = true
+    return
+  }
+  customSiteError.value = false
+  const label = buildDefaultQuickSiteTitle(normalizedUrl, customSiteName.value)
+
+  const existingHiddenIdx = bookmarks.value.findIndex(
+    (item) => item.url === normalizedUrl && !isBookmarkShownInTopBar(item),
+  )
+  if (existingHiddenIdx !== -1) {
+    const nextState = setBookmarkTopBarVisibleInState(state.value, existingHiddenIdx, true)
+    await applyTopBarBookmarkState(nextState)
+    customSiteUrl.value = ''
+    customSiteName.value = ''
+    showFeedback(
+      'info',
+      t('bookmarks.topBarSiteAddedToast', { name: bookmarks.value[existingHiddenIdx]?.name || label }),
+      2500,
+    )
+    return
+  }
+
+  const listWithIds = ensureBookmarkIds(bookmarks.value)
+  const newId = allocateBookmarkId(listWithIds)
+  const newItem: BookmarkItem = {
+    id: newId,
+    name: label,
+    url: normalizedUrl,
+    background: sanitizeBookmarkColor(customSiteColor.value, '#297fc8'),
+    index: nextAvailableIndex(),
+    parent: 0,
+    keymap: '',
+    showInOverlay: false,
+  }
+  const nextList = [...listWithIds, newItem]
+  const hadCustomOrder = Boolean(config.value.topBarOrder && config.value.topBarOrder.length > 0)
+  const afterList = await store.setBookmarkList(nextList)
+  if (hadCustomOrder) {
+    const existingOrder = afterList?.config?.topBarOrder ?? config.value.topBarOrder ?? []
+    if (!existingOrder.includes(newId)) {
+      await store.updateBookmarkConfig({ topBarOrder: [...existingOrder, newId] })
+    }
+  }
+  customSiteUrl.value = ''
+  customSiteName.value = ''
+  customSiteColor.value =
+    BOOKMARK_PRESET_COLORS[nextList.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+  showFeedback('info', t('bookmarks.topBarSiteAddedToast', { name: label }), 2500)
+}
+
+function onCustomSiteInputKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void submitCustomSiteToTopBar()
+  }
 }
 
 async function addCurrentPageToTopBarOnly(): Promise<void> {
@@ -1402,6 +1485,16 @@ onBeforeUnmount(() => {
             {{ t('bookmarks.topBarAddCurrentBtn') }}
           </UiButton>
           <UiButton
+            size="xs"
+            :variant="customSiteOpen ? 'primary' : 'desktop'"
+            data-testid="top-bar-add-site-btn"
+            :title="t('bookmarks.topBarAddSiteTip')"
+            @click="toggleCustomSiteForm"
+          >
+            <template #icon><Globe class="w-3 h-3" /></template>
+            {{ t('bookmarks.topBarAddSiteBtn') }}
+          </UiButton>
+          <UiButton
             v-if="hasVisibleActionBookmarks"
             size="xs"
             variant="desktop"
@@ -1411,15 +1504,6 @@ onBeforeUnmount(() => {
           >
             <template #icon><EyeOff class="w-3 h-3" /></template>
             {{ t('bookmarks.topBarHideActionsBtn') }}
-          </UiButton>
-          <UiButton
-            v-if="hasHiddenTopLevelBookmarks"
-            size="xs"
-            variant="desktop"
-            data-testid="top-bar-show-all-btn"
-            @click="showAllTopLevelInTopBar"
-          >
-            {{ t('bookmarks.topBarShowAllTopLevelBtn') }}
           </UiButton>
           <UiButton
             v-if="topBarOrderIsCustom"
@@ -1432,6 +1516,87 @@ onBeforeUnmount(() => {
             {{ t('bookmarks.topBarResetOrderBtn') }}
           </UiButton>
         </div>
+
+        <UiInsetPanel
+          v-if="customSiteOpen"
+          data-testid="top-bar-add-site-form"
+          class="p-2.5 flex flex-col gap-2 text-[12px] animate-fade-soft"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] text-label-tertiary shrink-0">
+              {{ t('bookmarks.topBarSitePresetsLabel') }}:
+            </span>
+            <button
+              v-for="preset in GBF_QUICK_SITE_PRESETS"
+              :key="preset.url"
+              type="button"
+              data-testid="top-bar-site-preset"
+              class="px-2 py-0.5 rounded-full text-[11px] ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
+              :class="topBarUrlSet.has(preset.url) ? 'opacity-55' : ''"
+              @click="applyCustomSitePreset(preset)"
+            >
+              {{ preset.title }}
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 min-[420px]:grid-cols-[minmax(0,1fr)_136px] gap-1.5">
+            <input
+              v-model="customSiteUrl"
+              type="text"
+              data-testid="top-bar-site-url-input"
+              :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
+              class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-[12px]"
+              :class="customSiteError ? '!border-rose-500/70' : ''"
+              @input="customSiteError = false"
+              @keydown="onCustomSiteInputKeydown"
+            />
+            <input
+              v-model="customSiteName"
+              type="text"
+              data-testid="top-bar-site-name-input"
+              :placeholder="t('bookmarks.topBarSiteNamePlaceholder')"
+              class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-[12px]"
+              @keydown="onCustomSiteInputKeydown"
+            />
+          </div>
+
+          <p v-if="customSiteError" class="text-[11px] text-rose-500 leading-snug">
+            {{ t('bookmarks.topBarSiteInvalidUrl') }}
+          </p>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label class="inline-flex items-center gap-2 text-[11px] text-label-secondary cursor-pointer min-w-0">
+              <UiToggleSwitch
+                data-testid="top-bar-site-companion-switch"
+                :model-value="shouldOpenExternalBookmarkInCompanion(config)"
+                :aria-label="t('bookmarks.topBarSiteCompanionToggle')"
+                @update:model-value="updateConfigPatch({ openExternalInCompanion: $event })"
+              />
+              <span class="leading-snug">{{ t('bookmarks.topBarSiteCompanionToggle') }}</span>
+            </label>
+
+            <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+              <input
+                v-model="customSiteColor"
+                type="color"
+                :title="t('bookmarks.colorLabel')"
+                class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer"
+              />
+              <UiButton size="xs" variant="desktop" @click="customSiteOpen = false">
+                {{ t('common.cancel') }}
+              </UiButton>
+              <UiButton
+                size="xs"
+                variant="primary"
+                data-testid="top-bar-site-submit-btn"
+                :disabled="!normalizedCustomSiteUrl"
+                @click="submitCustomSiteToTopBar"
+              >
+                {{ t('common.add') }}
+              </UiButton>
+            </div>
+          </div>
+        </UiInsetPanel>
 
         <div
           ref="topBarOrderListRef"
@@ -1473,7 +1638,14 @@ onBeforeUnmount(() => {
               class="w-3 h-3 shrink-0 text-label-tertiary opacity-50 group-hover:opacity-90 transition-opacity"
               :stroke-width="1.8"
             />
+            <Globe
+              v-if="isExternalBrowsingUrl(entry.item.url)"
+              class="w-3 h-3 shrink-0"
+              :style="{ color: entry.item.background || '#297fc8' }"
+              :stroke-width="2"
+            />
             <span
+              v-else
               class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
               :style="{ backgroundColor: entry.item.background || '#297fc8' }"
             />

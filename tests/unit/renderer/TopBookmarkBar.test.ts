@@ -228,6 +228,24 @@ describe('TopBookmarkBar.vue', () => {
       config: { ...DEFAULT_BOOKMARK_CONFIG },
       list: [
         {
+          id: 'bm-wiki',
+          name: 'GBF Wiki',
+          url: 'https://gbf.wiki/',
+          background: '#ff972d',
+          index: 1,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+      ],
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="top-bookmark-external-icon"]').exists()).toBe(true)
+
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        {
           id: 'bm-only',
           name: '首页',
           url: '#mypage',

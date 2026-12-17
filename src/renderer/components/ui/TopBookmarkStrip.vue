@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Bookmark, ChevronDown, ChevronsRight } from 'lucide-vue-next'
+import { Bookmark, ChevronDown, ChevronsRight, Globe } from 'lucide-vue-next'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
   formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
@@ -339,7 +340,15 @@ onBeforeUnmount(() => {
             @click="onBookmarkClick(entry, $event)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
           >
+            <Globe
+              v-if="isExternalBrowsingUrl(entry.item.url)"
+              data-testid="top-bookmark-external-icon"
+              class="w-3 h-3 shrink-0"
+              :style="{ color: entry.item.background || '#297fc8' }"
+              :stroke-width="2"
+            />
             <span
+              v-else
               class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
               :style="{ backgroundColor: entry.item.background || '#297fc8' }"
             />
