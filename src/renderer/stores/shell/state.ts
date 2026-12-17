@@ -177,6 +177,7 @@ export function createShellStoreState() {
     list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
     config: { ...DEFAULT_BOOKMARK_CONFIG },
   })
+  const bookmarkStateLoading = ref(false)
   const pendingBookmarkEditIndex = ref<number | null>(null)
   const pendingBookmarkTopBarFocus = ref(false)
   const pendingExperimentalSection = ref<ExperimentalSectionId | null>(null)
@@ -232,6 +233,7 @@ export function createShellStoreState() {
     dockState,
     gestureConfig,
     bookmarkState,
+    bookmarkStateLoading,
     pendingBookmarkEditIndex,
     pendingBookmarkTopBarFocus,
     pendingExperimentalSection,

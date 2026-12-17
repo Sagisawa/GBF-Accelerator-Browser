@@ -512,6 +512,8 @@ watch(
 const editorOpen = ref(false)
 const editorMode = ref<'add' | 'edit'>('add')
 const editingListIndex = ref<number>(-1)
+const editorCardRef = ref<HTMLElement | null>(null)
+const nameInputRef = ref<HTMLInputElement | null>(null)
 const awaitingKeyCapture = ref(false)
 const keyInputRef = ref<HTMLInputElement | null>(null)
 const confirmResetDefaults = ref(false)
@@ -645,6 +647,13 @@ function toggleDraftTopBar(): void {
   draft.showInTopBar = !draft.showInTopBar
 }
 
+function scrollEditorIntoView(): void {
+  void nextTick(() => {
+    editorCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    nameInputRef.value?.focus?.({ preventScroll: true })
+  })
+}
+
 function openAddModal(): void {
   confirmDeleteIndex.value = null
   confirmResetDefaults.value = false
@@ -662,6 +671,7 @@ function openAddModal(): void {
   draftTopBarTouched.value = false
   awaitingKeyCapture.value = false
   editorOpen.value = true
+  scrollEditorIntoView()
 }
 
 function openEditModal(listIndex: number): void {
@@ -683,6 +693,7 @@ function openEditModal(listIndex: number): void {
   draftTopBarTouched.value = true
   awaitingKeyCapture.value = false
   editorOpen.value = true
+  scrollEditorIntoView()
 }
 
 function closeEditor(): void {
@@ -1077,16 +1088,20 @@ async function handleResetDefaults(): Promise<void> {
 }
 
 watch(
-  () => store.pendingBookmarkEditIndex,
-  (idx) => {
-    if (idx !== null) {
-      const consumed = store.consumePendingBookmarkEditIndex()
-      if (consumed !== null) {
-        openEditModal(consumed)
-      }
+  [
+    () => store.pendingBookmarkEditIndex,
+    () => bookmarks.value.length,
+    () => store.bookmarkStateLoading,
+  ],
+  ([idx, len, loading]) => {
+    if (idx === null || loading) return
+    if (idx < 0 || idx >= len) return
+    const consumed = store.consumePendingBookmarkEditIndex()
+    if (consumed !== null) {
+      openEditModal(consumed)
     }
   },
-  { immediate: true },
+  { immediate: true, flush: 'post' },
 )
 
 watch(
@@ -1099,7 +1114,7 @@ watch(
       })
     }
   },
-  { immediate: true },
+  { immediate: true, flush: 'post' },
 )
 
 onBeforeUnmount(() => {
@@ -1170,7 +1185,8 @@ onBeforeUnmount(() => {
     </UiInsetPanel>
 
     <!-- Add / Edit Drawer -->
-    <UiCard v-if="editorOpen" class="!border-sky-500/40 animate-modal-in">
+    <div v-if="editorOpen" ref="editorCardRef" data-testid="bookmark-editor-card" class="scroll-mt-2">
+    <UiCard class="!border-sky-500/40 animate-modal-in">
       <UiCardHeader :title="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')">
         <template #actions>
           <button
@@ -1186,6 +1202,7 @@ onBeforeUnmount(() => {
       <div class="grid grid-cols-[68px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
         <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
         <input
+          ref="nameInputRef"
           v-model="draft.name"
           type="text"
           :placeholder="t('bookmarks.namePlaceholder')"
@@ -1357,6 +1374,7 @@ onBeforeUnmount(() => {
         }}</UiButton>
       </div>
     </UiCard>
+    </div>
 
     <!-- Bookmark List & Import/Export -->
     <UiCard>

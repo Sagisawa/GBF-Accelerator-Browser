@@ -396,4 +396,126 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('scrolls the editor card into view and focuses the name input when editing or adding a bookmark', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-home', name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-wiki', name: 'GBF Wiki', url: 'https://gbf.wiki/', background: '#259a80', index: 2, parent: 0, keymap: '', showInOverlay: false },
+      ],
+    }
+
+    const scrollProtoSpy = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => {})
+    const focusProtoSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    try {
+      const wrapper = mount(BookmarksTab, {
+        global: { plugins: [pinia] },
+      })
+
+      // Open top-bar curation card and click edit button on a top-bar-only item
+      await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+      await nextTick()
+      const wikiChip = wrapper
+        .findAll('[data-testid="top-bar-order-item"]')
+        .find((el) => el.text().includes('GBF Wiki'))!
+      await wikiChip.get('[data-testid="top-bar-edit-item"]').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const editorCard = wrapper.get('[data-testid="bookmark-editor-card"]')
+      expect(editorCard.text()).toContain(translate('zh', 'bookmarks.editTitle'))
+      expect(scrollProtoSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(scrollProtoSpy.mock.instances).toContain(editorCard.element)
+      expect(focusProtoSpy).toHaveBeenCalledWith({ preventScroll: true })
+
+      // Clicking edit on another bookmark while editor is already open still scrolls back to the editor
+      scrollProtoSpy.mockClear()
+      const homeEditBtn = wrapper
+        .get('[data-testid="bookmarks-overlay-section"]')
+        .get(`button[aria-label="${translate('zh', 'bookmarks.editTip')}"]`)
+      await homeEditBtn.trigger('click')
+      await nextTick()
+      await nextTick()
+
+      expect(scrollProtoSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(scrollProtoSpy.mock.instances).toContain(editorCard.element)
+
+      // Clicking add bookmark also scrolls the editor into view
+      scrollProtoSpy.mockClear()
+      const addBtn = wrapper
+        .findAll('button')
+        .find((b) => b.text().trim() === translate('zh', 'bookmarks.addBtn'))!
+      await addBtn.trigger('click')
+      await nextTick()
+      await nextTick()
+
+      expect(editorCard.text()).toContain(translate('zh', 'bookmarks.addTitle'))
+      expect(scrollProtoSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+
+      wrapper.unmount()
+    } finally {
+      scrollProtoSpy.mockRestore()
+      focusProtoSpy.mockRestore()
+    }
+  })
+
+  it('waits for bookmark snapshot loading before consuming pendingBookmarkEditIndex and scrolls to editor', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-default', name: '默认项', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+      ],
+    }
+    store.bookmarkStateLoading = true
+    store.pendingBookmarkEditIndex = 1
+
+    const scrollProtoSpy = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => {})
+
+    try {
+      const wrapper = mount(BookmarksTab, {
+        global: { plugins: [pinia] },
+      })
+      await nextTick()
+      await nextTick()
+
+      // Must not consume or drop the pending index while initial snapshot is still loading
+      expect(store.pendingBookmarkEditIndex).toBe(1)
+      expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(false)
+
+      // Once real bookmark state arrives and loading finishes, editor opens the real item and scrolls into view
+      store.bookmarkState = {
+        config: { ...DEFAULT_BOOKMARK_CONFIG },
+        list: [
+          { id: 'bm-0', name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+          { id: 'bm-1', name: '古战场', url: '#event/teamraid', background: '#d97706', index: 2, parent: 0, keymap: '' },
+        ],
+      }
+      store.bookmarkStateLoading = false
+      await nextTick()
+      await nextTick()
+
+      expect(store.pendingBookmarkEditIndex).toBeNull()
+      const editorCard = wrapper.get('[data-testid="bookmark-editor-card"]')
+      const nameInput = editorCard.get('input[type="text"]').element as HTMLInputElement
+      expect(nameInput.value).toBe('古战场')
+      expect(scrollProtoSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(scrollProtoSpy.mock.instances).toContain(editorCard.element)
+
+      wrapper.unmount()
+    } finally {
+      scrollProtoSpy.mockRestore()
+    }
+  })
 })
