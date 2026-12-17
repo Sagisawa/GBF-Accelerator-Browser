@@ -57,6 +57,7 @@ import {
   buildDefaultQuickSiteTitle,
   GBF_QUICK_SITE_PRESETS,
   isExternalBrowsingUrl,
+  lookupQuickSiteFavicon,
   normalizeQuickSiteUrl,
   resolveQuickSiteFaviconKey,
 } from '@shared/addressBar'
@@ -476,7 +477,9 @@ watch(
   (origins) => {
     if (origins.length === 0) return
     const key = origins.join('|')
-    const hasUncached = origins.some((origin) => !store.quickSiteFavicons[origin])
+    const hasUncached = origins.some(
+      (origin) => !lookupQuickSiteFavicon(store.quickSiteFavicons, origin),
+    )
     if (key !== lastLoadedListOriginsKey || hasUncached) {
       lastLoadedListOriginsKey = key
       void store.loadQuickSiteFavicons()

@@ -1667,4 +1667,47 @@ describe('favicon hardening (Wave 2)', () => {
     service.dispose()
     fs.rmSync(userDataDir, { recursive: true, force: true })
   })
+
+  it('matches www. sibling origins when a bare domain bookmark redirects to www.', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-favicon-www-'))
+    const onChanged = vi.fn()
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === 'https://www.bilibili.com/favicon.ico') {
+        return makeResponse({ status: 200, body: ONE_PX_PNG, contentType: 'image/png' })
+      }
+      return makeResponse({ status: 404 })
+    })
+    const service = new QuickSiteFaviconService({
+      lookupFn: publicLookup,
+      userDataDir,
+      changeDebounceMs: 0,
+      onChanged,
+      getQuickSites: () => [{ id: 'bm-bili', title: 'Bilibili', url: 'https://bilibili.com/' }],
+      fetchFn,
+    })
+
+    // Passive page-favicon-updated on https://www.bilibili.com/ persists because https://bilibili.com/ is saved.
+    service.observePageFavicons('https://www.bilibili.com/', [
+      'https://www.bilibili.com/favicon.ico',
+    ])
+    await vi.waitFor(() => {
+      expect(service.getCachedFaviconDataUrl('https://bilibili.com/')).toMatch(
+        /^data:image\/png;base64,/,
+      )
+    })
+    const cached = service.getCachedFaviconDataUrl('https://bilibili.com/')
+    expect(cached).toBe(service.getCachedFaviconDataUrl('https://www.bilibili.com/'))
+    expect(service.getMenuIcon('https://bilibili.com/')).toBeDefined()
+    expect(service.getFaviconDataUrlMap()['https://www.bilibili.com']).toBe(cached)
+    expect(onChanged).toHaveBeenCalled()
+
+    // ensureMissingForSites should recognize the www. sibling cache and not re-fetch bare bilibili.com.
+    const callsBeforeEnsure = fetchFn.mock.calls.length
+    service.ensureMissingForSites([{ id: 'bm-bili', title: 'Bilibili', url: 'https://bilibili.com/' }])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchFn.mock.calls.length).toBe(callsBeforeEnsure)
+
+    service.dispose()
+    fs.rmSync(userDataDir, { recursive: true, force: true })
+  })
 })

@@ -309,6 +309,7 @@ describe('TopBookmarkBar.vue', () => {
     const fakePng = 'data:image/png;base64,iVBORw0KGgo='
     store.quickSiteFavicons = {
       'https://gbf.wiki': fakePng,
+      'https://www.bilibili.com': fakePng,
       'https://bad.example': 'https://evil.example/icon.png',
     }
     store.bookmarkState = reactive({
@@ -316,16 +317,18 @@ describe('TopBookmarkBar.vue', () => {
       list: [
         ...store.bookmarkState.list,
         { id: 'bm-wiki', name: 'GBF Wiki', url: 'https://gbf.wiki/Main_Page', background: '#ff972d', index: 4, parent: 0, keymap: '' },
-        { id: 'bm-bad', name: 'Untrusted', url: 'https://bad.example/', background: '#297fc8', index: 5, parent: 0, keymap: '' },
-        { id: 'bm-miss', name: 'NoIcon', url: 'https://example.org/', background: '#297fc8', index: 6, parent: 0, keymap: '' },
+        { id: 'bm-bili', name: 'Bilibili', url: 'https://bilibili.com/', background: '#297fc8', index: 5, parent: 0, keymap: '' },
+        { id: 'bm-bad', name: 'Untrusted', url: 'https://bad.example/', background: '#297fc8', index: 6, parent: 0, keymap: '' },
+        { id: 'bm-miss', name: 'NoIcon', url: 'https://example.org/', background: '#297fc8', index: 7, parent: 0, keymap: '' },
       ],
     })
     await wrapper.vm.$nextTick()
 
     expect(loadFaviconsSpy).toHaveBeenCalledTimes(1)
     const faviconImgs = wrapper.findAll('[data-testid="top-bookmark-favicon"]')
-    expect(faviconImgs).toHaveLength(1)
+    expect(faviconImgs).toHaveLength(2)
     expect(faviconImgs[0]!.attributes('src')).toBe(fakePng)
+    expect(faviconImgs[1]!.attributes('src')).toBe(fakePng)
     // Untrusted non-data URL and uncached origin both fall back to neutral Globe icon
     expect(wrapper.findAll('[data-testid="top-bookmark-external-icon"]')).toHaveLength(2)
 

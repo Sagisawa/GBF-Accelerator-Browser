@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import {
+  isExternalBrowsingUrl,
+  lookupQuickSiteFavicon,
+  resolveQuickSiteFaviconKey,
+} from '@shared/addressBar'
 import { resolveTopBarBookmarks } from '@shared/bookmarks'
 import { sanitizeTopChromeOrder } from '@shared/types'
 import { useI18n } from '../i18n'
@@ -51,7 +55,9 @@ watch(
   (origins) => {
     if (origins.length === 0) return
     const key = origins.join('|')
-    const hasUncached = origins.some((origin) => !store.quickSiteFavicons[origin])
+    const hasUncached = origins.some(
+      (origin) => !lookupQuickSiteFavicon(store.quickSiteFavicons, origin),
+    )
     if (key !== lastLoadedOriginsKey || hasUncached) {
       lastLoadedOriginsKey = key
       void store.loadQuickSiteFavicons()

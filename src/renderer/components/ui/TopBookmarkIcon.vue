@@ -29,7 +29,7 @@ import {
   User,
   Wrench,
 } from 'lucide-vue-next'
-import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import { isExternalBrowsingUrl, lookupQuickSiteFavicon } from '@shared/addressBar'
 import type { QuickSiteFaviconMap } from '@shared/types'
 import {
   resolveBookmarkSemanticIconKind,
@@ -55,11 +55,8 @@ const sizeClass = computed(() => (props.size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5
 const isExternal = computed(() => isExternalBrowsingUrl(props.url))
 
 const safeFaviconUrl = computed(() => {
-  if (!isExternal.value || !props.favicons) return ''
-  const key = resolveQuickSiteFaviconKey(props.url)
-  if (!key) return ''
-  const raw = props.favicons[key]
-  return typeof raw === 'string' && raw.startsWith('data:image/') ? raw : ''
+  if (!isExternal.value) return ''
+  return lookupQuickSiteFavicon(props.favicons, props.url)
 })
 
 const ICON_COMPONENT_MAP: Record<BookmarkSemanticIconKind, Component> = {
