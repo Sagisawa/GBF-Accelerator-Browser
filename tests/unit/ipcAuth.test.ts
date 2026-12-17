@@ -151,6 +151,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         popupToolbarMenu: vi.fn(),
         setRightWidth: vi.fn(() => ({})),
         setActiveTab: vi.fn(() => ({})),
+        openBookmarkManager: vi.fn(),
         toggleRightCollapse: vi.fn(() => ({})),
         toggleMobageBar: vi.fn(() => ({})),
         toggleGbfSubmenu: vi.fn(() => ({})),
@@ -1160,6 +1161,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const setOrderHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER)!
     const shellActivateHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL)!
     const reorderTopBarHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR)!
+    const openBookmarkManagerHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER)!
     const popupBookmarkHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
     const overlayActivateListener = ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!
 
@@ -1168,6 +1170,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       expect(() => setOrderHandler(badEvent, 'bookmarks-first')).toThrow('Unauthorized IPC sender')
       expect(() => shellActivateHandler(badEvent, 0)).toThrow('Unauthorized IPC sender')
       expect(() => reorderTopBarHandler(badEvent, 0, 1)).toThrow('Unauthorized IPC sender')
+      expect(() => openBookmarkManagerHandler(badEvent, 'top-bar')).toThrow(
+        'Unauthorized IPC sender',
+      )
       expect(() => popupBookmarkHandler(badEvent, { mode: 'all' })).toThrow(
         'Unauthorized IPC sender',
       )
@@ -1184,6 +1189,13 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(2, 'default')
     reorderTopBarHandler(shellEvent, 3, 0)
     expect(bookmarkManager.reorderTopBarBookmark).toHaveBeenCalledWith(3, 0)
+
+    openBookmarkManagerHandler(shellEvent, 'top-bar')
+    expect(runtime.windowManager.openBookmarkManager).toHaveBeenLastCalledWith('top-bar')
+    openBookmarkManagerHandler(shellEvent, 2)
+    expect(runtime.windowManager.openBookmarkManager).toHaveBeenLastCalledWith(2)
+    openBookmarkManagerHandler(shellEvent, -1)
+    expect(runtime.windowManager.openBookmarkManager).toHaveBeenLastCalledWith(undefined)
 
     popupBookmarkHandler(shellEvent, { mode: 'all', anchorX: 120 })
     expect(runtime.windowManager.popupToolbarMenu).toHaveBeenCalledWith(

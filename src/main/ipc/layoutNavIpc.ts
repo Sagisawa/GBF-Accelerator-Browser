@@ -795,7 +795,9 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
         onOpenBookmarkManager: () => {
           if (typeof runtime.windowManager.openBookmarkManager === 'function') {
-            runtime.windowManager.openBookmarkManager()
+            runtime.windowManager.openBookmarkManager('top-bar')
+          } else if (typeof runtime.windowManager.openQuickSitesSettings === 'function') {
+            runtime.windowManager.openQuickSitesSettings()
           } else {
             runtime.windowManager.setActiveTab('bookmarks')
           }

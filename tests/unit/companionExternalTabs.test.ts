@@ -315,7 +315,9 @@ vi.mock('../../src/main/gestureOverlay', () => ({
   },
 }))
 
+import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import { translate } from '../../src/shared/i18n'
 import {
   COMPANION_EXTERNAL_CHROME_HEIGHT,
   COMPANION_TITLE_BAR_HEIGHT,
@@ -529,6 +531,51 @@ describe('CompanionWindowManager external multi-tab', () => {
       mgr.closeAll()
       expect(view1.webContents.isDestroyed()).toBe(true)
       expect(view2.webContents.isDestroyed()).toBe(true)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('passes top-bar target when opening bookmark manager from companion top bookmark bar or popup menu', () => {
+    const dir = makeTempDir('ext-tabs-bm-manager-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const onOpenBookmarkManager = vi.fn()
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+      onOpenBookmarkManager,
+    })
+
+    try {
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })
+      const win = createdCompanionWindows[0].win
+      const titlebarWc = win.webContents as unknown as Electron.WebContents
+
+      mgr.handleTitlebarAction(titlebarWc, { action: 'openBookmarkManager' })
+      expect(onOpenBookmarkManager).toHaveBeenLastCalledWith('top-bar')
+
+      const buildMock = vi.mocked(Menu.buildFromTemplate)
+      buildMock.mockClear()
+      mgr.handleTitlebarAction(titlebarWc, {
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'all',
+        anchorX: 40,
+      })
+      expect(buildMock).toHaveBeenCalledTimes(1)
+      const template = buildMock.mock.calls[0]![0] as MenuItemConstructorOptions[]
+      const manageItem = template.find(
+        (item) => item.label === translate('zh', 'menus.toolbar.manageBookmarks'),
+      )
+      expect(manageItem).toBeDefined()
+      onOpenBookmarkManager.mockClear()
+      manageItem!.click?.({} as never, undefined, {} as never)
+      expect(onOpenBookmarkManager).toHaveBeenCalledWith('top-bar')
     } finally {
       mgr.closeAll()
       dockManager.dispose()

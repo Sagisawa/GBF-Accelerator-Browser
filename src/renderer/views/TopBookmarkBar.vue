@@ -32,7 +32,7 @@ const hasRowBelow = computed(
 )
 
 function openBookmarkManager(): void {
-  void store.setActiveTab('bookmarks')
+  void store.openBookmarkManager('top-bar')
 }
 
 const externalTopBarOrigins = computed(() => {

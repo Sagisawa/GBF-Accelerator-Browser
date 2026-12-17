@@ -104,7 +104,7 @@ describe('TopBookmarkBar.vue', () => {
     wrapper.unmount()
   })
 
-  it('shows empty-state manage link when bookmark list is empty and opens Bookmarks tab on click', async () => {
+  it('shows empty-state manage link when bookmark list is empty and focuses Top Bookmark Bar curation on click', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -119,7 +119,7 @@ describe('TopBookmarkBar.vue', () => {
     })
 
     const toggleCollapseSpy = vi.spyOn(store, 'toggleRightCollapse').mockResolvedValue()
-    const setTabSpy = vi.spyOn(store, 'setActiveTab').mockResolvedValue()
+    const openManagerSpy = vi.spyOn(store, 'openBookmarkManager').mockResolvedValue()
 
     const wrapper = mount(TopBookmarkBar, {
       global: { plugins: [pinia] },
@@ -129,7 +129,7 @@ describe('TopBookmarkBar.vue', () => {
     expect(emptyBtn.text()).toContain(translate('zh', 'toolbar.bookmarkBarManage'))
     await emptyBtn.trigger('click')
     expect(toggleCollapseSpy).not.toHaveBeenCalled()
-    expect(setTabSpy).toHaveBeenCalledWith('bookmarks')
+    expect(openManagerSpy).toHaveBeenCalledWith('top-bar')
 
     wrapper.unmount()
   })

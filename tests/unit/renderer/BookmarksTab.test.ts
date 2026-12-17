@@ -379,14 +379,20 @@ describe('BookmarksTab.vue', () => {
     expect(savedHome?.showInOverlay).toBe(false)
     expect(savedHome?.showInTopBar).toBe(false)
 
-    // Collapse top-bar curation card, then verify pendingBookmarkTopBarFocus auto-expands it
+    // Collapse top-bar curation card, then verify pendingBookmarkTopBarFocus auto-expands and scrolls it into view
     await curationToggle.trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(false)
+    const curationCardWrapper = wrapper.get('[data-testid="top-bar-curation-card"]').element
+      .parentElement as HTMLElement
+    const scrollIntoViewSpy = vi.fn()
+    curationCardWrapper.scrollIntoView = scrollIntoViewSpy
     store.pendingBookmarkTopBarFocus = true
+    await nextTick()
     await nextTick()
     expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(true)
     expect(store.pendingBookmarkTopBarFocus).toBe(false)
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
 
     wrapper.unmount()
   })

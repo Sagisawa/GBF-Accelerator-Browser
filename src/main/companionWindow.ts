@@ -232,7 +232,7 @@ export class CompanionWindowManager {
   private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
   private readonly onNavigateMainWindow?: (url: string) => void
-  private readonly onOpenBookmarkManager?: (editIndex?: number) => void
+  private readonly onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   private readonly onOpenFloatingBallSettings?: () => void
   private readonly onOpenPrimaryQuickPanel?: () => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
@@ -2703,7 +2703,7 @@ export class CompanionWindowManager {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
-      openBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       reorderTopBarBookmark: (fromIndex, toPosition) => {
         this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
       },
@@ -2797,7 +2797,7 @@ export class CompanionWindowManager {
       onResetTopBarOrder: () => {
         this.bookmarkManager?.resetTopBarOrder()
       },
-      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
       onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
     })

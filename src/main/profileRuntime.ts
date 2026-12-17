@@ -348,7 +348,7 @@ export class ProfileRuntime {
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
       getTrackpadSwipeConfig: () => this.appSettingsManager.getTrackpadSwipeConfig(),
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
-      onOpenBookmarkManager: (editIndex) => this.windowManager.openBookmarkManager(editIndex),
+      onOpenBookmarkManager: (target) => this.windowManager.openBookmarkManager(target),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
       onOpenPrimaryQuickPanel: () => {
         const status = this.tarouHost.getStatus()

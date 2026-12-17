@@ -238,6 +238,20 @@ export function registerToolsIpc(ctx: IpcContext): void {
       return ctx.bookmarkManager.reorderTopBarBookmark(fromIndex, toPosition)
     },
   )
+  ipcMain.handle(
+    IPC_CHANNELS.BOOKMARK_OPEN_MANAGER,
+    (event, target?: number | 'top-bar') => {
+      requireShellSender(event.sender)
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) return
+      const safeTarget =
+        target === 'top-bar' ||
+        (typeof target === 'number' && Number.isInteger(target) && target >= 0)
+          ? target
+          : undefined
+      runtime.windowManager.openBookmarkManager(safeTarget)
+    },
+  )
   ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return

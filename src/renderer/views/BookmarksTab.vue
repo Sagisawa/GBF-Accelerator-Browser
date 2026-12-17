@@ -1095,7 +1095,7 @@ watch(
     if (pending && store.consumePendingBookmarkTopBarFocus()) {
       topBarCurationExpanded.value = true
       void nextTick(() => {
-        topBarCurationCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+        topBarCurationCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
       })
     }
   },

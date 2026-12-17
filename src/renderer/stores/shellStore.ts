@@ -1282,6 +1282,19 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.popupTopBookmarkMenu?.(payload)
   }
 
+  async function openBookmarkManager(target?: number | 'top-bar'): Promise<void> {
+    if (typeof window.gbfShell?.openBookmarkManager === 'function') {
+      await window.gbfShell.openBookmarkManager(target)
+      return
+    }
+    if (target === 'top-bar') {
+      pendingBookmarkTopBarFocus.value = true
+    } else if (typeof target === 'number' && Number.isInteger(target)) {
+      pendingBookmarkEditIndex.value = target
+    }
+    await setActiveTab('bookmarks')
+  }
+
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
     const next = await window.gbfShell.setToolPanelAttachment(mode)
     appSettings.value = next
@@ -1958,6 +1971,7 @@ export const useShellStore = defineStore('shell', () => {
     activateBookmarkFromShell,
     reorderTopBarBookmark,
     popupTopBookmarkMenu,
+    openBookmarkManager,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,
