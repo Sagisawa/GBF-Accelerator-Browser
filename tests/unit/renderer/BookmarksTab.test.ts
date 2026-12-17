@@ -206,12 +206,55 @@ describe('BookmarksTab.vue', () => {
       global: { plugins: [pinia] },
     })
 
+    // Top-bar curation card starts collapsed by default to keep vertical space clean
+    const curationToggle = wrapper.get('[data-testid="top-bar-curation-toggle"]')
+    expect(curationToggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(false)
+
+    // Click toggle header to expand curation body
+    await curationToggle.trigger('click')
+    await nextTick()
+    expect(curationToggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(true)
+
     // Top-bar curation card renders items in custom order and lists child bookmark as add candidate
     const orderItems = wrapper.findAll('[data-testid="top-bar-order-item"]')
     expect(orderItems.map((el) => el.text())).toEqual(['刷新', '首页'])
 
-    // Move right on first item invokes atomic reorderTopBarBookmark(2, 1)
-    await orderItems[0]!.get('[data-testid="top-bar-move-right"]').trigger('click')
+    // 2D pointer drag-to-reorder across wrapped rows invokes atomic reorderTopBarBookmark
+    vi.spyOn(orderItems[0]!.element, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 70,
+      top: 0,
+      bottom: 28,
+      width: 70,
+      height: 28,
+    } as DOMRect)
+    vi.spyOn(orderItems[1]!.element, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 70,
+      top: 36,
+      bottom: 64,
+      width: 70,
+      height: 28,
+    } as DOMRect)
+
+    orderItems[0]!.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 14 }),
+    )
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 60, clientY: 50 }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-order-drop-indicator"]').exists()).toBe(true)
+    expect(document.body.querySelector('[data-testid="top-bar-drag-ghost"]')).not.toBeNull()
+
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 60, clientY: 50 }))
+    await nextTick()
+    expect(reorderSpy).toHaveBeenCalledWith(2, 1)
+    expect(document.body.querySelector('[data-testid="top-bar-drag-ghost"]')).toBeNull()
+
+    // Keyboard ArrowRight also reorders cleanly when focused
+    reorderSpy.mockClear()
+    await orderItems[0]!.trigger('keydown', { key: 'ArrowRight' })
     expect(reorderSpy).toHaveBeenCalledWith(2, 1)
 
     // Hide navigation actions hides '刷新' from top bar without deleting it

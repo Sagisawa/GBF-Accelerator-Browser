@@ -2,12 +2,12 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   Bookmark,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   Download,
   Edit3,
   EyeOff,
   Folder,
+  GripVertical,
   Keyboard,
   MapPin,
   PanelTop,
@@ -163,6 +163,253 @@ const topBarCandidates = computed(() =>
 const currentPageBookmarkUrl = computed(() => {
   const extracted = extractBookmarkUrlFromPageUrl(store.layout.currentUrl || '')
   return extracted && extracted !== 'none' ? extracted : null
+})
+
+const topBarCurationExpanded = ref(false)
+const topBarOrderListRef = ref<HTMLElement | null>(null)
+
+interface TopBarDragPending {
+  pointerId: number
+  startX: number
+  startY: number
+  fromPos: number
+  fromOriginalIndex: number
+  name: string
+  background: string
+  captureEl: HTMLElement | null
+}
+
+interface TopBarDropTarget {
+  insertSlot: number
+  indicatorIndex: number
+  indicatorSide: 'before' | 'after'
+}
+
+const TOP_BAR_DRAG_THRESHOLD_PX = 4
+let topBarPendingDrag: TopBarDragPending | null = null
+const draggingTopBarPos = ref<number | null>(null)
+const topBarDropTarget = ref<TopBarDropTarget | null>(null)
+const topBarDragGhost = ref<{ name: string; background: string; x: number; y: number } | null>(null)
+
+function detachTopBarDragListeners(): void {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('pointermove', onTopBarDragPointerMove)
+  window.removeEventListener('pointerup', onTopBarDragPointerUp)
+  window.removeEventListener('pointercancel', onTopBarDragPointerCancel)
+  window.removeEventListener('blur', cancelTopBarDrag)
+  window.removeEventListener('keydown', onTopBarDragKeyDown)
+}
+
+function clearTopBarDragState(): void {
+  if (topBarPendingDrag?.captureEl) {
+    try {
+      topBarPendingDrag.captureEl.releasePointerCapture?.(topBarPendingDrag.pointerId)
+    } catch {
+      // Ignore already released capture
+    }
+  }
+  topBarPendingDrag = null
+  draggingTopBarPos.value = null
+  topBarDropTarget.value = null
+  topBarDragGhost.value = null
+  detachTopBarDragListeners()
+}
+
+function cancelTopBarDrag(): void {
+  clearTopBarDragState()
+}
+
+function onTopBarDragKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    cancelTopBarDrag()
+  }
+}
+
+function computeTopBarDropTarget2D(clientX: number, clientY: number): TopBarDropTarget | null {
+  const container = topBarOrderListRef.value
+  if (!container) return null
+  const els = container.querySelectorAll<HTMLElement>('[data-testid="top-bar-order-item"]')
+  if (els.length === 0) return null
+
+  interface RowItem {
+    index: number
+    rect: DOMRect
+  }
+  interface VisualRow {
+    top: number
+    bottom: number
+    items: RowItem[]
+  }
+
+  const rows: VisualRow[] = []
+  for (let i = 0; i < els.length; i += 1) {
+    const rect = els[i]!.getBoundingClientRect()
+    const currentRow = rows[rows.length - 1]
+    const rowTolerance = Math.max(8, rect.height * 0.5)
+    if (!currentRow || Math.abs(rect.top - currentRow.top) > rowTolerance) {
+      rows.push({
+        top: rect.top,
+        bottom: rect.bottom,
+        items: [{ index: i, rect }],
+      })
+    } else {
+      currentRow.top = Math.min(currentRow.top, rect.top)
+      currentRow.bottom = Math.max(currentRow.bottom, rect.bottom)
+      currentRow.items.push({ index: i, rect })
+    }
+  }
+
+  let activeRow = rows[0]!
+  if (clientY < rows[0]!.top) {
+    activeRow = rows[0]!
+  } else if (clientY > rows[rows.length - 1]!.bottom) {
+    activeRow = rows[rows.length - 1]!
+  } else {
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const row of rows) {
+      const dist =
+        clientY >= row.top && clientY <= row.bottom
+          ? 0
+          : Math.min(Math.abs(clientY - row.top), Math.abs(clientY - row.bottom))
+      if (dist < bestDist) {
+        bestDist = dist
+        activeRow = row
+      }
+    }
+  }
+
+  for (const item of activeRow.items) {
+    const midX = item.rect.left + item.rect.width / 2
+    if (clientX < midX) {
+      return {
+        insertSlot: item.index,
+        indicatorIndex: item.index,
+        indicatorSide: 'before',
+      }
+    }
+  }
+
+  const lastInRow = activeRow.items[activeRow.items.length - 1]!
+  return {
+    insertSlot: lastInRow.index + 1,
+    indicatorIndex: lastInRow.index,
+    indicatorSide: 'after',
+  }
+}
+
+function onTopBarDragPointerMove(event: PointerEvent): void {
+  if (!topBarPendingDrag || event.pointerId !== topBarPendingDrag.pointerId) return
+  if (draggingTopBarPos.value === null) {
+    const dist = Math.hypot(
+      event.clientX - topBarPendingDrag.startX,
+      event.clientY - topBarPendingDrag.startY,
+    )
+    if (dist < TOP_BAR_DRAG_THRESHOLD_PX) return
+    draggingTopBarPos.value = topBarPendingDrag.fromPos
+    try {
+      topBarPendingDrag.captureEl?.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore synthetic/non-capturing environments
+    }
+  }
+
+  event.preventDefault()
+  topBarDragGhost.value = {
+    name: topBarPendingDrag.name,
+    background: topBarPendingDrag.background,
+    x: event.clientX,
+    y: event.clientY,
+  }
+  topBarDropTarget.value = computeTopBarDropTarget2D(event.clientX, event.clientY)
+}
+
+function onTopBarDragPointerUp(event: PointerEvent): void {
+  if (!topBarPendingDrag || event.pointerId !== topBarPendingDrag.pointerId) return
+  const wasDragging = draggingTopBarPos.value !== null
+  const fromPos = topBarPendingDrag.fromPos
+  const fromOriginalIndex = topBarPendingDrag.fromOriginalIndex
+  const finalTarget = wasDragging
+    ? (topBarDropTarget.value ?? computeTopBarDropTarget2D(event.clientX, event.clientY))
+    : null
+  const total = topBarEntries.value.length
+
+  clearTopBarDragState()
+
+  if (!wasDragging || !finalTarget || total <= 1) return
+  const rawTarget =
+    finalTarget.insertSlot > fromPos ? finalTarget.insertSlot - 1 : finalTarget.insertSlot
+  const clampedPos = Math.max(0, Math.min(total - 1, rawTarget))
+  if (clampedPos !== fromPos) {
+    void moveTopBarEntry(fromOriginalIndex, clampedPos)
+  }
+}
+
+function onTopBarDragPointerCancel(event: PointerEvent): void {
+  if (!topBarPendingDrag || event.pointerId !== topBarPendingDrag.pointerId) return
+  cancelTopBarDrag()
+}
+
+function onTopBarChipPointerDown(
+  entry: { item: BookmarkItem; originalIndex: number },
+  pos: number,
+  event: PointerEvent,
+): void {
+  if (
+    event.button !== 0 ||
+    (event.pointerType === 'touch' && !event.isPrimary) ||
+    topBarPendingDrag !== null
+  ) {
+    return
+  }
+  if (topBarEntries.value.length <= 1) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('button')) return
+
+  topBarPendingDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    fromPos: pos,
+    fromOriginalIndex: entry.originalIndex,
+    name: entry.item.name || 'NoName',
+    background: entry.item.background || '#297fc8',
+    captureEl: (event.currentTarget as HTMLElement | null) ?? null,
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', onTopBarDragPointerMove)
+    window.addEventListener('pointerup', onTopBarDragPointerUp)
+    window.addEventListener('pointercancel', onTopBarDragPointerCancel)
+    window.addEventListener('blur', cancelTopBarDrag)
+    window.addEventListener('keydown', onTopBarDragKeyDown)
+  }
+}
+
+function onTopBarChipKeyDown(
+  entry: { originalIndex: number },
+  pos: number,
+  event: KeyboardEvent,
+): void {
+  if (event.key === 'ArrowLeft' && pos > 0) {
+    event.preventDefault()
+    void moveTopBarEntry(entry.originalIndex, pos - 1)
+  } else if (event.key === 'ArrowRight' && pos < topBarEntries.value.length - 1) {
+    event.preventDefault()
+    void moveTopBarEntry(entry.originalIndex, pos + 1)
+  }
+}
+
+function showTopBarDropIndicator(pos: number, side: 'before' | 'after'): boolean {
+  const fromPos = draggingTopBarPos.value
+  const target = topBarDropTarget.value
+  if (fromPos === null || !target) return false
+  if (target.insertSlot === fromPos || target.insertSlot === fromPos + 1) return false
+  return target.indicatorIndex === pos && target.indicatorSide === side
+}
+
+watch(topBarCurationExpanded, (expanded) => {
+  if (!expanded) {
+    cancelTopBarDrag()
+  }
 })
 
 const editorOpen = ref(false)
@@ -595,6 +842,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  clearTopBarDragState()
   if (feedbackTimer !== null) {
     clearTimeout(feedbackTimer)
     feedbackTimer = null
@@ -1106,158 +1354,199 @@ onBeforeUnmount(() => {
       </div>
     </UiCard>
 
-    <!-- Top Bookmark Bar Curation -->
-    <UiCard data-testid="top-bar-curation-card">
-      <UiCardHeader :title="t('bookmarks.topBarCardTitle')">
-        <template #icon><PanelTop class="w-4 h-4 text-sys-blue" /></template>
-        <template #actions>
+    <!-- Top Bookmark Bar Curation (Collapsible) -->
+    <UiCard :compact="!topBarCurationExpanded" data-testid="top-bar-curation-card">
+      <button
+        type="button"
+        data-testid="top-bar-curation-toggle"
+        :aria-expanded="topBarCurationExpanded"
+        class="w-full flex items-center justify-between gap-2 text-left cursor-pointer rounded-xl -m-1 p-1 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+        @click="topBarCurationExpanded = !topBarCurationExpanded"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <PanelTop class="w-4 h-4 text-sys-blue shrink-0" />
+          <span class="text-[13px] font-semibold tracking-tight text-label-primary truncate">
+            {{ t('bookmarks.topBarCardTitle') }}
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
           <span class="px-2 py-0.5 rounded-full text-[11px] font-mono tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
             {{ topBarEntries.length }} / {{ bookmarks.length }}
           </span>
-        </template>
-      </UiCardHeader>
-
-      <p class="text-[12px] text-label-tertiary leading-relaxed">
-        {{ t('bookmarks.topBarCardDesc') }}
-      </p>
-
-      <div class="flex flex-wrap items-center gap-1.5">
-        <UiButton
-          size="xs"
-          variant="desktop"
-          data-testid="top-bar-add-current-btn"
-          :disabled="!currentPageBookmarkUrl"
-          :title="t('bookmarks.topBarAddCurrentTip')"
-          @click="addCurrentPageToTopBarOnly"
-        >
-          <template #icon><Plus class="w-3 h-3" /></template>
-          {{ t('bookmarks.topBarAddCurrentBtn') }}
-        </UiButton>
-        <UiButton
-          v-if="hasVisibleActionBookmarks"
-          size="xs"
-          variant="desktop"
-          data-testid="top-bar-hide-actions-btn"
-          :title="t('bookmarks.topBarHideActionsTip')"
-          @click="hideActionBookmarksFromTopBar"
-        >
-          <template #icon><EyeOff class="w-3 h-3" /></template>
-          {{ t('bookmarks.topBarHideActionsBtn') }}
-        </UiButton>
-        <UiButton
-          v-if="hasHiddenTopLevelBookmarks"
-          size="xs"
-          variant="desktop"
-          data-testid="top-bar-show-all-btn"
-          @click="showAllTopLevelInTopBar"
-        >
-          {{ t('bookmarks.topBarShowAllTopLevelBtn') }}
-        </UiButton>
-        <UiButton
-          v-if="topBarOrderIsCustom"
-          size="xs"
-          variant="desktop"
-          data-testid="top-bar-reset-order-btn"
-          @click="resetTopBarOrder"
-        >
-          <template #icon><RotateCcw class="w-3 h-3" /></template>
-          {{ t('bookmarks.topBarResetOrderBtn') }}
-        </UiButton>
-      </div>
-
-      <UiInsetPanel
-        borderless
-        data-testid="top-bar-order-list"
-        class="flex flex-wrap gap-1.5"
-      >
-        <div
-          v-if="topBarEntries.length === 0"
-          class="w-full text-center text-[12px] text-label-tertiary py-2"
-        >
-          {{ t('bookmarks.topBarEmptyList') }}
+          <ChevronDown
+            class="w-4 h-4 text-label-tertiary transition-transform duration-200 ease-fluid"
+            :class="topBarCurationExpanded ? 'rotate-180' : ''"
+          />
         </div>
-        <div
-          v-for="(entry, pos) in topBarEntries"
-          :key="`topbar-${entry.key}`"
-          data-testid="top-bar-order-item"
-          class="inline-flex items-center gap-1 rounded-lg pl-2 pr-1 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary"
-          :title="`${entry.item.name} (${entry.item.url})`"
-        >
-          <span
-            class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
-            :style="{ backgroundColor: entry.item.background || '#297fc8' }"
-          />
-          <span class="font-medium max-w-[112px] truncate">{{ entry.item.name || 'NoName' }}</span>
-          <Folder
-            v-if="entry.hasChildren"
-            class="w-3 h-3 shrink-0 text-label-tertiary"
-            :stroke-width="1.8"
-          />
-          <span
-            v-else-if="entry.item.parent > 0"
-            class="px-1 rounded bg-black/[0.06] dark:bg-white/[0.10] text-[10px] font-mono tnum text-label-tertiary"
+      </button>
+
+      <div
+        v-if="topBarCurationExpanded"
+        data-testid="top-bar-curation-body"
+        class="flex flex-col gap-3 pt-2 hairline-t animate-fade-soft"
+      >
+        <p class="text-[12px] text-label-tertiary leading-relaxed">
+          {{ t('bookmarks.topBarCardDesc') }}
+        </p>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <UiButton
+            size="xs"
+            variant="desktop"
+            data-testid="top-bar-add-current-btn"
+            :disabled="!currentPageBookmarkUrl"
+            :title="t('bookmarks.topBarAddCurrentTip')"
+            @click="addCurrentPageToTopBarOnly"
           >
-            #{{ entry.item.parent }}
-          </span>
-          <span class="inline-flex items-center gap-0.5 ml-0.5">
-            <button
-              type="button"
-              data-testid="top-bar-move-left"
-              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-              :disabled="pos === 0"
-              :title="t('bookmarks.topBarMoveLeftTip')"
-              :aria-label="t('bookmarks.topBarMoveLeftTip')"
-              @click="moveTopBarEntry(entry.originalIndex, pos - 1)"
+            <template #icon><Plus class="w-3 h-3" /></template>
+            {{ t('bookmarks.topBarAddCurrentBtn') }}
+          </UiButton>
+          <UiButton
+            v-if="hasVisibleActionBookmarks"
+            size="xs"
+            variant="desktop"
+            data-testid="top-bar-hide-actions-btn"
+            :title="t('bookmarks.topBarHideActionsTip')"
+            @click="hideActionBookmarksFromTopBar"
+          >
+            <template #icon><EyeOff class="w-3 h-3" /></template>
+            {{ t('bookmarks.topBarHideActionsBtn') }}
+          </UiButton>
+          <UiButton
+            v-if="hasHiddenTopLevelBookmarks"
+            size="xs"
+            variant="desktop"
+            data-testid="top-bar-show-all-btn"
+            @click="showAllTopLevelInTopBar"
+          >
+            {{ t('bookmarks.topBarShowAllTopLevelBtn') }}
+          </UiButton>
+          <UiButton
+            v-if="topBarOrderIsCustom"
+            size="xs"
+            variant="desktop"
+            data-testid="top-bar-reset-order-btn"
+            @click="resetTopBarOrder"
+          >
+            <template #icon><RotateCcw class="w-3 h-3" /></template>
+            {{ t('bookmarks.topBarResetOrderBtn') }}
+          </UiButton>
+        </div>
+
+        <div
+          ref="topBarOrderListRef"
+          data-testid="top-bar-order-list"
+          class="rounded-xl p-2.5 inset-panel flex flex-wrap gap-1.5 select-none"
+          :class="draggingTopBarPos !== null ? 'cursor-grabbing' : ''"
+        >
+          <div
+            v-if="topBarEntries.length === 0"
+            class="w-full text-center text-[12px] text-label-tertiary py-2"
+          >
+            {{ t('bookmarks.topBarEmptyList') }}
+          </div>
+          <div
+            v-for="(entry, pos) in topBarEntries"
+            :key="`topbar-${entry.key}`"
+            data-testid="top-bar-order-item"
+            tabindex="0"
+            class="group relative inline-flex items-center gap-1 rounded-lg pl-1.5 pr-1 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary transition-[opacity,transform,border-color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+            :class="[
+              topBarEntries.length > 1
+                ? draggingTopBarPos !== null
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab hover:border-sky-500/40'
+                : '',
+              draggingTopBarPos === pos ? 'opacity-35 scale-[0.97]' : '',
+            ]"
+            :title="`${entry.item.name} (${entry.item.url})`"
+            @pointerdown="onTopBarChipPointerDown(entry, pos, $event)"
+            @keydown="onTopBarChipKeyDown(entry, pos, $event)"
+          >
+            <span
+              v-if="showTopBarDropIndicator(pos, 'before')"
+              data-testid="top-bar-order-drop-indicator"
+              class="absolute -left-[4px] top-0.5 bottom-0.5 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+            />
+            <GripVertical
+              v-if="topBarEntries.length > 1"
+              class="w-3 h-3 shrink-0 text-label-tertiary opacity-50 group-hover:opacity-90 transition-opacity"
+              :stroke-width="1.8"
+            />
+            <span
+              class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
+              :style="{ backgroundColor: entry.item.background || '#297fc8' }"
+            />
+            <span class="font-medium max-w-[112px] truncate">{{ entry.item.name || 'NoName' }}</span>
+            <Folder
+              v-if="entry.hasChildren"
+              class="w-3 h-3 shrink-0 text-label-tertiary"
+              :stroke-width="1.8"
+            />
+            <span
+              v-else-if="entry.item.parent > 0"
+              class="px-1 rounded bg-black/[0.06] dark:bg-white/[0.10] text-[10px] font-mono tnum text-label-tertiary"
             >
-              <ChevronLeft class="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              data-testid="top-bar-move-right"
-              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-              :disabled="pos === topBarEntries.length - 1"
-              :title="t('bookmarks.topBarMoveRightTip')"
-              :aria-label="t('bookmarks.topBarMoveRightTip')"
-              @click="moveTopBarEntry(entry.originalIndex, pos + 1)"
-            >
-              <ChevronRight class="w-3 h-3" />
-            </button>
+              #{{ entry.item.parent }}
+            </span>
             <button
               type="button"
               data-testid="top-bar-remove-item"
-              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+              class="w-4 h-4 ml-0.5 rounded flex items-center justify-center text-label-tertiary hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
               :title="t('bookmarks.removeFromTopBarTip')"
               :aria-label="t('bookmarks.removeFromTopBarTip')"
-              @click="toggleBookmarkInTopBar(entry.originalIndex)"
+              @click.stop="toggleBookmarkInTopBar(entry.originalIndex)"
             >
               <X class="w-3 h-3" />
             </button>
-          </span>
+            <span
+              v-if="showTopBarDropIndicator(pos, 'after')"
+              data-testid="top-bar-order-drop-indicator"
+              class="absolute -right-[4px] top-0.5 bottom-0.5 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+            />
+          </div>
         </div>
-      </UiInsetPanel>
 
-      <div v-if="topBarCandidates.length > 0" data-testid="top-bar-candidates" class="flex flex-col gap-1.5 pt-1 hairline-t">
-        <span class="text-[11px] font-medium text-label-tertiary">
-          {{ t('bookmarks.topBarCandidatesLabel') }}
-        </span>
-        <div class="flex flex-wrap gap-1.5">
-          <button
-            v-for="cand in topBarCandidates"
-            :key="`cand-${cand.listIndex}`"
-            type="button"
-            data-testid="top-bar-add-candidate"
-            class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
-            :title="t('bookmarks.pinToTopBarTip')"
-            @click="toggleBookmarkInTopBar(cand.listIndex)"
+        <Teleport to="body">
+          <div
+            v-if="topBarDragGhost"
+            data-testid="top-bar-drag-ghost"
+            class="fixed left-0 top-0 z-50 pointer-events-none inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium border border-sky-500/50 bg-white/95 dark:bg-slate-800/95 text-label-primary shadow-md"
+            :style="{
+              transform: `translate3d(${Math.round(topBarDragGhost.x + 10)}px, ${Math.round(topBarDragGhost.y - 14)}px, 0)`,
+            }"
           >
-            <Plus class="w-3 h-3 shrink-0 text-label-tertiary" />
             <span
               class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
-              :style="{ backgroundColor: cand.item.background || '#297fc8' }"
+              :style="{ backgroundColor: topBarDragGhost.background }"
             />
-            <span v-if="cand.parentName" class="text-[11px] text-label-tertiary">{{ cand.parentName }} /</span>
-            <span class="max-w-[112px] truncate">{{ cand.item.name || 'NoName' }}</span>
-          </button>
+            <span class="max-w-[120px] truncate">{{ topBarDragGhost.name }}</span>
+          </div>
+        </Teleport>
+
+        <div v-if="topBarCandidates.length > 0" data-testid="top-bar-candidates" class="flex flex-col gap-1.5 pt-1 hairline-t">
+          <span class="text-[11px] font-medium text-label-tertiary">
+            {{ t('bookmarks.topBarCandidatesLabel') }}
+          </span>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="cand in topBarCandidates"
+              :key="`cand-${cand.listIndex}`"
+              type="button"
+              data-testid="top-bar-add-candidate"
+              class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
+              :title="t('bookmarks.pinToTopBarTip')"
+              @click="toggleBookmarkInTopBar(cand.listIndex)"
+            >
+              <Plus class="w-3 h-3 shrink-0 text-label-tertiary" />
+              <span
+                class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
+                :style="{ backgroundColor: cand.item.background || '#297fc8' }"
+              />
+              <span v-if="cand.parentName" class="text-[11px] text-label-tertiary">{{ cand.parentName }} /</span>
+              <span class="max-w-[112px] truncate">{{ cand.item.name || 'NoName' }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </UiCard>
