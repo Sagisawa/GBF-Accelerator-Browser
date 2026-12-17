@@ -10,6 +10,7 @@ vi.mock('electron', () => ({
 }))
 
 import { BookmarkManager } from '../../src/main/bookmarkManager'
+import { unfreezeStoragePath } from '../../src/main/atomicFile'
 import {
   allocateAppendedTopBookmarkIndex,
   assignBookmarkKeymap,
@@ -44,7 +45,6 @@ import {
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
   setBookmarkTopBarVisibleInState,
-  showAllTopLevelInTopBarState,
 } from '../../src/shared/bookmarks'
 
 const tempDirs: string[] = []
@@ -1184,12 +1184,6 @@ describe('bookmarks', () => {
       resolveTopBarBookmarks(withoutActions.list, withoutActions.config.topBarOrder).map((e) => e.item.name),
     ).toEqual(['首页', 'Wiki', '常用组', '子页'])
     expect(isBookmarkShownInOverlay(withoutActions.list.find((b) => b.id === 'bm-reload')!)).toBe(true)
-
-    // Restore all top-level bookmarks back to top bar
-    const restoredAll = showAllTopLevelInTopBarState(withoutActions)
-    expect(
-      resolveTopBarBookmarks(restoredAll.list, restoredAll.config.topBarOrder).map((e) => e.item.name),
-    ).toEqual(['首页', 'Wiki', '常用组', '子页', '刷新'])
   })
 
   it('persists top-bar curation, adds current page to top bar, routes external bookmarks to companion, and roundtrips export/import', () => {
@@ -1313,8 +1307,8 @@ describe('bookmarks', () => {
     )
     expect(importRes.state.list.find((item) => item.id === 'bm-wiki')?.showInOverlay).toBe(false)
 
-    // Resetting top-bar order clears topBarOrder cleanly
-    manager.resetTopBarOrder()
+    // Resetting top-bar order via updateConfig clears topBarOrder cleanly
+    manager.updateConfig({ topBarOrder: [] })
     expect(manager.getState().config.topBarOrder).toBeUndefined()
 
     // Current URL switched to external page also works cleanly in addCurrentPageToTopBar
@@ -1569,5 +1563,130 @@ describe('bookmarks', () => {
     ])
 
     manager.dispose()
+  })
+
+  it('resetDefaults({ preserveTopBar: true }) re-allocates non-colliding indices so low-index or pinned child items never clobber default slots or keymaps', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-reset-collision-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    manager.setList([
+      {
+        id: 'bm-low-z',
+        name: '低位自定义',
+        url: '#custom/low',
+        background: '#123456',
+        index: 1,
+        parent: 0,
+        keymap: 'Z',
+      },
+      {
+        id: 'bm-mypage',
+        name: '首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+        showInTopBar: false,
+      },
+      {
+        id: 'bm-pinned-child',
+        name: '固定子项',
+        url: '#custom/child',
+        background: '#5fc829',
+        index: 3,
+        parent: 3,
+        keymap: '',
+        showInTopBar: true,
+      },
+    ])
+
+    const afterReset = manager.resetDefaults({ preserveTopBar: true })
+    const raidItem = afterReset.list.find((item) => item.url === '#quest/assist')
+    const lowItem = afterReset.list.find((item) => item.id === 'bm-low-z')
+    const childItem = afterReset.list.find((item) => item.id === 'bm-pinned-child')
+    const defaultOverlayIndices = new Set(
+      afterReset.list.filter((item) => isBookmarkShownInOverlay(item)).map((item) => item.index),
+    )
+
+    // Default '#quest/assist' keeps 'Z' and preserved low-index item yields it
+    expect(raidItem?.keymap).toBe('Z')
+    expect(lowItem?.keymap).toBe('')
+    expect(lowItem?.showInOverlay).toBe(false)
+    expect(lowItem?.parent).toBe(0)
+    expect(childItem?.showInOverlay).toBe(false)
+    expect(childItem?.parent).toBe(0)
+
+    // Preserved top-bar-only items get fresh indices that do not collide with default folder IDs (3..20)
+    expect(defaultOverlayIndices.has(lowItem!.index)).toBe(false)
+    expect(defaultOverlayIndices.has(childItem!.index)).toBe(false)
+    expect(lowItem!.index).not.toBe(childItem!.index)
+
+    manager.dispose()
+  })
+
+  it('respects frozen bookmarks.json on startup migration and routine top-bar mutations without force-overwriting', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-frozen-'))
+    tempDirs.push(dir)
+    const bookmarksPath = path.join(dir, 'bookmarks.json')
+    const corruptRaw = '{"list":[BROKEN'
+    fs.writeFileSync(bookmarksPath, corruptRaw, 'utf8')
+
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      const err = new Error('EPERM') as NodeJS.ErrnoException
+      err.code = 'EPERM'
+      throw err
+    })
+
+    let manager: BookmarkManager | null = null
+    try {
+      manager = new BookmarkManager({
+        userDataDir: dir,
+        persistDebounceMs: 0,
+      })
+    } finally {
+      renameSpy.mockRestore()
+    }
+
+    try {
+      expect(manager.isStorageFrozen()).toBe(true)
+
+      // Automatic startup migration must refuse to mutate/overwrite frozen storage
+      expect(
+        manager.migrateLegacyQuickSites([{ title: 'Bilibili', url: 'https://www.bilibili.com/' }]),
+      ).toBe(false)
+      expect(fs.readFileSync(bookmarksPath, 'utf8')).toBe(corruptRaw)
+
+      // Routine top-bar edits must not pass { force: true } to overwrite frozen storage
+      const wikiIdx = manager.getState().list.findIndex((item) => item.url === 'https://gbf.wiki/')
+      expect(wikiIdx).toBeGreaterThanOrEqual(0)
+      manager.reorderTopBarBookmark(wikiIdx, 1)
+      manager.setBookmarkTopBarVisible(wikiIdx, false)
+      manager.toggleExternalQuickSite({ url: 'https://example.com/', title: 'Example' })
+      manager.flush()
+      expect(fs.readFileSync(bookmarksPath, 'utf8')).toBe(corruptRaw)
+      expect(manager.isStorageFrozen()).toBe(true)
+
+      // Explicit user migration (e.g. DataManagementService backup import) may pass { force: true }
+      expect(
+        manager.migrateLegacyQuickSites(
+          [{ title: 'Bilibili', url: 'https://www.bilibili.com/' }],
+          { force: true },
+        ),
+      ).toBe(true)
+      expect(manager.isStorageFrozen()).toBe(false)
+      const persisted = JSON.parse(fs.readFileSync(bookmarksPath, 'utf8')) as {
+        list: Array<{ url: string }>
+      }
+      expect(persisted.list.some((item) => item.url === 'https://www.bilibili.com/')).toBe(true)
+    } finally {
+      manager.dispose()
+      unfreezeStoragePath(bookmarksPath)
+    }
   })
 })

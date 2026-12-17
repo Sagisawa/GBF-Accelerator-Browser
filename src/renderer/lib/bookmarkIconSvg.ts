@@ -79,14 +79,14 @@ export function resolveBookmarkSemanticIconKind(
   return 'bookmark'
 }
 
-type SvgShape =
+export type BookmarkIconSvgShape =
   | ['path', string]
   | ['circle', number, number, number]
   | ['rect', number, number, number, number, number?]
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-const ICON_SHAPES: Record<BookmarkSemanticIconKind, readonly SvgShape[]> = {
+const ICON_SHAPES: Record<BookmarkSemanticIconKind, readonly BookmarkIconSvgShape[]> = {
   globe: [
     ['circle', 12, 12, 9],
     ['path', 'M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18'],
@@ -171,6 +171,12 @@ const ICON_SHAPES: Record<BookmarkSemanticIconKind, readonly SvgShape[]> = {
     ['path', 'M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2'],
   ],
   bookmark: [['path', 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z']],
+}
+
+export function getBookmarkIconSvgShapes(
+  kind: BookmarkSemanticIconKind,
+): readonly BookmarkIconSvgShape[] {
+  return ICON_SHAPES[kind] ?? ICON_SHAPES.bookmark
 }
 
 export function createBookmarkIconSvg(kind: BookmarkSemanticIconKind): SVGSVGElement {

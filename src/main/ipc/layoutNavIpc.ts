@@ -790,9 +790,6 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         onAddCurrentPageToTopBar: () => {
           ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
         },
-        onResetTopBarOrder: () => {
-          ctx.bookmarkManager.resetTopBarOrder?.()
-        },
         onOpenBookmarkManager: () => {
           if (typeof runtime.windowManager.openBookmarkManager === 'function') {
             runtime.windowManager.openBookmarkManager('top-bar')

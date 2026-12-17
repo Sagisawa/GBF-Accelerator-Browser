@@ -28,6 +28,7 @@ import {
   DEFAULT_TOP_CHROME_ORDER,
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
+  isTopChromeBookmarkRowVisible,
   resolveCompanionStartPageUrl,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
@@ -239,6 +240,7 @@ export class CompanionWindowManager {
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
   private bookmarksVersion = 1
+  private lastEnsuredFaviconsVersion = 0
 
   constructor(options: CompanionWindowManagerOptions) {
     this.profile = options.profile
@@ -2611,6 +2613,32 @@ export class CompanionWindowManager {
     })
   }
 
+  private ensureVisibleTopBarFaviconsForEntry(entry: CompanionWindowEntry): void {
+    if (
+      entry.windowKind !== 'game' ||
+      this.lastEnsuredFaviconsVersion === this.bookmarksVersion ||
+      !this.ensureQuickSiteFavicons ||
+      !this.bookmarkManager ||
+      !isTopChromeBookmarkRowVisible(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
+    ) {
+      return
+    }
+    this.lastEnsuredFaviconsVersion = this.bookmarksVersion
+    const list = this.bookmarkManager.getState().list
+    const hasMissingExternalFavicon = list.some(
+      (item) =>
+        Boolean(item?.url) &&
+        isBookmarkShownInTopBar(item) &&
+        isExternalBrowsingUrl(item.url) &&
+        !this.getFaviconDataUrl?.(item.url),
+    )
+    if (!hasMissingExternalFavicon) return
+    const sites = this.bookmarkManager.getExternalQuickSites()
+    if (sites.length > 0) {
+      this.ensureQuickSiteFavicons(sites)
+    }
+  }
+
   private pushEntryTitlebarState(entry: CompanionWindowEntry): void {
     if (entry.win.isDestroyed()) return
     const wc = entry.win.webContents
@@ -2622,6 +2650,9 @@ export class CompanionWindowManager {
       entry.lastPushedBookmarksVersion !== this.bookmarksVersion
     if (includeBookmarks) {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
+    }
+    if (!isStillLoading) {
+      this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
     wc.send(
       IPC_CHANNELS.COMPANION_TITLEBAR_STATE,
@@ -2651,6 +2682,7 @@ export class CompanionWindowManager {
     if (!entry) return null
     if (entry.windowKind === 'game') {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
+      this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
     return this.buildEntryTitlebarState(entry, { includeBookmarks: entry.windowKind === 'game' })
   }
@@ -2793,9 +2825,6 @@ export class CompanionWindowManager {
       },
       onAddCurrentPageToTopBar: () => {
         this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
-      },
-      onResetTopBarOrder: () => {
-        this.bookmarkManager?.resetTopBarOrder()
       },
       onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),

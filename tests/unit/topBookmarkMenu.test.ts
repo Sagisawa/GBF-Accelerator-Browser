@@ -202,4 +202,40 @@ describe('topBookmarkMenu', () => {
     template[0]!.click?.({} as never, undefined, {} as never)
     expect(onActivateBookmark).toHaveBeenCalledWith(5)
   })
+
+  it('attaches cached external site icons to folder children inside context menus', () => {
+    const fakeWikiIcon = { isEmpty: () => false } as unknown as NativeImage
+    const listWithExternalChild: BookmarkItem[] = [
+      { id: 'bm-folder', name: '攻略组', url: 'none', background: '#5fc829', index: 10, parent: 0, keymap: '' },
+      {
+        id: 'bm-ext-child',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 1,
+        parent: 10,
+        keymap: '',
+      },
+    ]
+
+    const template = buildTopBookmarkPopupMenuTemplate({
+      mode: 'context',
+      list: listWithExternalChild,
+      bookmarkIndex: 0,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      getSiteIcon: (url) => (url === 'https://gbf.wiki/' ? fakeWikiIcon : undefined),
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    const folderItem = template.find((item) => item.label === '攻略组')
+    const submenu = Array.isArray(folderItem?.submenu) ? folderItem.submenu : []
+    expect(submenu).toHaveLength(1)
+    expect(submenu[0]?.label).toBe('GBF Wiki')
+    expect(submenu[0]?.icon).toBe(fakeWikiIcon)
+  })
 })

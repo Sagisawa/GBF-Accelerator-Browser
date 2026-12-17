@@ -63,6 +63,7 @@ import {
 import {
   AtomicJsonWriter,
   isPlainJsonObject,
+  isStoragePathFrozen,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -222,6 +223,14 @@ export class BookmarkManager {
     this.writer.flush()
   }
 
+  /**
+   * True when `bookmarks.json` was corrupt on load and quarantine failed, so
+   * automatic background writes/migrations must refuse to overwrite it.
+   */
+  isStorageFrozen(): boolean {
+    return isStoragePathFrozen(this.storePath)
+  }
+
   private cloneState(): BookmarkState {
     return {
       list: this.state.list.map((item) => ({ ...item })),
@@ -319,27 +328,23 @@ export class BookmarkManager {
 
   reorderTopBarBookmark(fromOriginalIndex: number, toTopBarPosition: number): BookmarkState {
     this.state = reorderTopBarBookmarkList(this.state, fromOriginalIndex, toTopBarPosition)
-    this.saveState(true)
+    this.saveState()
     this.broadcastState()
     return this.getState()
   }
 
   moveTopBarBookmark(originalIndex: number, direction: TopBarMoveDirection): BookmarkState {
     this.state = moveTopBarBookmarkInState(this.state, originalIndex, direction)
-    this.saveState(true)
+    this.saveState()
     this.broadcastState()
     return this.getState()
   }
 
   setBookmarkTopBarVisible(originalIndex: number, visible: boolean): BookmarkState {
     this.state = setBookmarkTopBarVisibleInState(this.state, originalIndex, visible)
-    this.saveState(true)
+    this.saveState()
     this.broadcastState()
     return this.getState()
-  }
-
-  resetTopBarOrder(): BookmarkState {
-    return this.updateConfig({ topBarOrder: [] })
   }
 
   addCurrentPageToTopBar(runtimeId?: string): BookmarkState | null {
@@ -392,7 +397,7 @@ export class BookmarkManager {
     for (const runtimeCtx of this.runtimes.values()) {
       runtimeCtx.hoveredBookmarkIndex = null
     }
-    this.saveState(true)
+    this.saveState()
     this.broadcastState()
     return this.getState()
   }
@@ -456,7 +461,7 @@ export class BookmarkManager {
       for (const runtimeCtx of this.runtimes.values()) {
         runtimeCtx.hoveredBookmarkIndex = null
       }
-      this.saveState(true)
+      this.saveState()
       this.broadcastState()
       return { saved: false, state: this.getState() }
     }
@@ -476,13 +481,30 @@ export class BookmarkManager {
   /**
    * Losslessly migrates legacy `app-settings.json` `addressBarQuickSites` entries into unified
    * top-bar-only bookmarks, deduplicated by normalized URL.
+   *
+   * Respects frozen storage on automatic startup migration (`force !== true`), refusing to
+   * overwrite an unquarantined corrupt `bookmarks.json`. Pass `{ force: true }` only from
+   * explicit user import actions (e.g. `DataManagementService`).
    */
-  migrateLegacyQuickSites(sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>): boolean {
-    return this.appendExternalQuickSites(sites)
+  migrateLegacyQuickSites(
+    sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>,
+    options?: { force?: boolean },
+  ): boolean {
+    if (!options?.force && this.isStorageFrozen()) {
+      return false
+    }
+    const added = this.appendExternalQuickSites(sites, options)
+    if (added) {
+      // Flush immediately so `bookmarks.json` is durably persisted before callers clear
+      // legacy `app-settings.json` entries (still respects freeze when `force` is false).
+      this.flush()
+    }
+    return added
   }
 
   private appendExternalQuickSites(
     sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>,
+    options?: { force?: boolean },
   ): boolean {
     if (!Array.isArray(sites) || sites.length === 0) return false
     const listWithIds = ensureBookmarkIds(this.state.list)
@@ -530,7 +552,7 @@ export class BookmarkManager {
     for (const runtimeCtx of this.runtimes.values()) {
       runtimeCtx.hoveredBookmarkIndex = null
     }
-    this.saveState(true)
+    this.saveState(Boolean(options?.force))
     this.broadcastState()
     return true
   }
@@ -612,17 +634,22 @@ export class BookmarkManager {
       return next
     })
 
+    const accumulated: BookmarkItem[] = [...nextDefaultOverlay]
     const preservedTopBarOnly: BookmarkItem[] = []
     for (const entry of prevTopBarEntries) {
       if (entry.item.id && consumedPinnedIds.has(entry.item.id)) {
         continue
       }
+      // Re-allocate a non-colliding index after default overlay slots (3..20) so preserved
+      // top-bar items neither share folder parent IDs with defaults nor out-sort default keymaps.
       const next: BookmarkItem = {
         ...entry.item,
+        index: allocateAppendedTopBookmarkIndex(accumulated),
         parent: 0,
         showInOverlay: false,
       }
       delete next.showInTopBar
+      accumulated.push(next)
       preservedTopBarOnly.push(next)
     }
 

@@ -846,9 +846,10 @@ async function bootstrap(): Promise<void> {
       if (changes.extensionDesktopNotificationDisabled) {
         extensionNotificationOverlay?.clearAll()
       }
-      // Only the saved-list edit itself may start favicon fetches; theme/language edits and
-      // unrelated settings must stay completely free of network work.
-      if (changes.addressBarQuickSites) {
+      // Only non-empty saved-list edits may start favicon fetches; clearing legacy
+      // `addressBarQuickSites` to `[]` (startup migration / factory reset) and unrelated
+      // settings must stay completely free of disk/network work.
+      if (changes.addressBarQuickSites && settings.addressBarQuickSites.length > 0) {
         quickSiteFaviconService?.handleQuickSitesChanged(getAllSavedFaviconSites())
       }
       for (const runtime of runtimes.values()) {
@@ -1019,8 +1020,10 @@ async function bootstrap(): Promise<void> {
   })
   // One-time lossless migration: move any legacy `addressBarQuickSites` saved in
   // `app-settings.json` into unified top-bar-only bookmarks in `bookmarks.json`.
+  // Skip when `bookmarks.json` is frozen (corrupt + quarantine failed) so we neither
+  // overwrite the unquarantined file nor drop the legacy quick sites from `app-settings.json`.
   const legacyQuickSites = appSettingsManager.getSettings().addressBarQuickSites
-  if (legacyQuickSites.length > 0) {
+  if (legacyQuickSites.length > 0 && !bookmarkManager.isStorageFrozen()) {
     bookmarkManager.migrateLegacyQuickSites(legacyQuickSites)
     appSettingsManager.setAddressBarQuickSites([])
   }

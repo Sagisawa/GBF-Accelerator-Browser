@@ -1310,39 +1310,6 @@ export function hideTopBarActionBookmarksInState(state: BookmarkState): Bookmark
   }
 }
 
-export function showAllTopLevelInTopBarState(state: BookmarkState): BookmarkState {
-  const listWithIds = ensureBookmarkIds(state.list)
-  const newlyRevealedIds: string[] = []
-  const nextList = listWithIds.map((item) => {
-    if ((item.parent | 0) !== 0) return { ...item }
-    if (!isBookmarkShownInTopBar(item) && item.id) {
-      newlyRevealedIds.push(item.id)
-    }
-    const nextItem: BookmarkItem = { ...item }
-    delete nextItem.showInTopBar
-    return nextItem
-  })
-  const hadCustomOrder = Array.isArray(state.config.topBarOrder) && state.config.topBarOrder.length > 0
-  const candidateOrder = pruneTopBarOrder(nextList, state.config.topBarOrder) ?? []
-  if (hadCustomOrder && newlyRevealedIds.length > 0) {
-    const existing = new Set(candidateOrder)
-    for (const id of newlyRevealedIds) {
-      if (!existing.has(id)) {
-        candidateOrder.push(id)
-        existing.add(id)
-      }
-    }
-  }
-  const nextOrder = isTopBarOrderCustomized(nextList, candidateOrder) ? candidateOrder : []
-  return {
-    list: nextList,
-    config: sanitizeBookmarkConfig({
-      ...state.config,
-      topBarOrder: nextOrder,
-    }),
-  }
-}
-
 export function sanitizeBookmarkState(
   raw: unknown,
   options?: { fallbackToDefaultsOnEmpty?: boolean; warnings?: string[]; language?: AppLanguage },

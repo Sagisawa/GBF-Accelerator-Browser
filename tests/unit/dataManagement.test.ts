@@ -439,9 +439,14 @@ describe('DataManagementService', () => {
     expect(h.appSettingsManager.getSettings().extensionDesktopNotificationEnabled).toBe(false)
     expect(h.appSettingsManager.getSettings().addressBarVisible).toBe(true)
     expect(h.appSettingsManager.getSettings().addressBarSearchEngine).toBe('bing')
-    expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([
-      { id: 'site-1', title: 'GBF Wiki', url: 'https://gbf.wiki/' },
-    ])
+    // Legacy `appSettings.addressBarQuickSites` entries are migrated into unified bookmarks and
+    // cleared from `app-settings.json` so deleted bookmarks cannot resurrect on the next launch.
+    expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([])
+    expect(
+      h.bookmarkManager
+        .getExternalQuickSites()
+        .some((site) => site.url === 'https://gbf.wiki/'),
+    ).toBe(true)
     expect(h.appSettingsManager.getSettings().immersiveToolbarTrigger).toBe('shortcut')
     expect(h.appSettingsManager.getSettings().immersiveHoverDelayMs).toBe(500)
     expect(h.appSettingsManager.getSettings().immersiveHoverArea).toBe('full')
@@ -913,5 +918,35 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(resBad.ok).toBe(true)
     expect(h2.appSettingsManager.getSettings().topChromeTier).toBe(0)
     expect(h2.appSettingsManager.getSettings().topChromeOrder).toBe('address-first')
+  })
+
+  it('migrates legacy appSettings.addressBarQuickSites into bookmarks without leaving stale entries in app-settings', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const legacyBundle = {
+      format: BROWSER_CONFIG_BUNDLE_FORMAT,
+      version: DATA_BUNDLE_VERSION,
+      appSettings: {
+        addressBarQuickSites: [
+          { id: 'site-1', title: 'Legacy Wiki', url: 'https://legacy.example.com/' },
+        ],
+      },
+      bookmarks: {
+        data: [
+          { name: '首页', url: '#mypage', background: '#297fc8', index: 3, parent: 0, keymap: '' },
+        ],
+        config: {},
+      },
+    }
+
+    const res = await h.service.importBrowserConfigFromJsonText(JSON.stringify(legacyBundle), {
+      includeAccounts: false,
+    })
+    expect(res.ok).toBe(true)
+    expect(
+      h.bookmarkManager.getState().list.some((item) => item.url === 'https://legacy.example.com/'),
+    ).toBe(true)
+    // Cleared in app-settings so deleting the bookmark later cannot resurrect it on next startup
+    expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([])
   })
 })

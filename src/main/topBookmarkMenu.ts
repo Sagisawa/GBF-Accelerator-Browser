@@ -85,7 +85,6 @@ export interface TopBookmarkPopupMenuOptions {
   onMoveTopBarBookmark?: (index: number, direction: TopBarMoveDirection) => void
   onSetTopBarVisible?: (index: number, visible: boolean) => void
   onAddCurrentPageToTopBar?: () => void
-  onResetTopBarOrder?: () => void
   onOpenBookmarkManager: () => void
   onSelectTier: (tier: TopChromeTier) => void
   onSelectOrder: (order: TopChromeOrder) => void
@@ -201,13 +200,17 @@ export function buildTopBookmarkPopupMenuTemplate(
         if (children.length > 0) {
           template.push({
             label: escapeMenuLabel(item.name),
-            submenu: children.map(({ entry, idx }) => ({
-              label: formatBookmarkMenuLabel(entry.name, entry.keymap),
-              enabled: entry.url !== 'none',
-              click: () => {
-                options.onActivateBookmark(idx)
-              },
-            })),
+            submenu: children.map(({ entry, idx }) => {
+              const childIcon = lookupExternalBookmarkIcon(entry.url, options.getSiteIcon)
+              return {
+                label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+                enabled: entry.url !== 'none',
+                ...(childIcon ? { icon: childIcon } : {}),
+                click: () => {
+                  options.onActivateBookmark(idx)
+                },
+              }
+            }),
           })
         }
       }

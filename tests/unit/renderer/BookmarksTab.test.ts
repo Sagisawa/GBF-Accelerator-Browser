@@ -808,4 +808,190 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('shows delete confirmation in the clicked card for top-bar-only child bookmarks, omits topBarOnlyBadge when hidden from both bars, and clears top-bar delete confirm on collapse', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-parent', name: '分组', url: 'none', background: '#297fc8', index: 3, parent: 0, keymap: '' },
+        {
+          id: 'bm-child-top-only',
+          name: '仅顶部子项',
+          url: '#arcarum2',
+          background: '#5fc829',
+          index: 1,
+          parent: 3,
+          keymap: '',
+          showInOverlay: false,
+          showInTopBar: true,
+        },
+        {
+          id: 'bm-child-hidden-both',
+          name: '仅快捷键子项',
+          url: '#trial_battle',
+          background: '#eee3c8',
+          index: 2,
+          parent: 3,
+          keymap: 'K',
+          showInOverlay: false,
+          showInTopBar: false,
+        },
+      ],
+    }
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    // Top-bar-only child gets the Top badge; hidden-from-both child must NOT get the Top badge
+    const topBadge = translate('zh', 'bookmarks.topBarOnlyBadge')
+    const subChips = wrapper.findAll('.inset-panel').filter((el) => el.text().includes('#3'))
+    expect(subChips.length).toBeGreaterThan(0)
+    const childRowButtons = wrapper.findAll('button').filter((b) => b.text().includes('仅顶部子项'))
+    expect(childRowButtons[0]?.text()).toContain(topBadge)
+    const hiddenChildRowButtons = wrapper
+      .findAll('button')
+      .filter((b) => b.text().includes('仅快捷键子项'))
+    expect(hiddenChildRowButtons[0]?.text()).not.toContain(topBadge)
+
+    // With top-bar curation card collapsed, clicking Delete on the top-bar-only child in sub-groups
+    // must show confirmation in the main list card instead of being hidden inside the collapsed card.
+    const deleteTip = translate('zh', 'bookmarks.deleteTip')
+    const deleteButtons = wrapper.findAll(`button[title="${deleteTip}"]`)
+    // Index 0 = parent (#3), Index 1 = '仅顶部子项'
+    await deleteButtons[1]!.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmarks-delete-confirm"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="bookmarks-delete-confirm"]').text()).toContain('仅顶部子项')
+    expect(wrapper.find('[data-testid="top-bar-delete-confirm"]').exists()).toBe(false)
+
+    // Expand top-bar curation card, trigger delete from top-bar chip, then collapse -> clears confirm
+    await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="top-bar-delete-item"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-delete-confirm"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-delete-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bookmarks-delete-confirm"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('resolves edit target by stable id when list shifts mid-edit and closes editor on bookmark import', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-first', name: '首页', url: '#mypage', background: '#297fc8', index: 3, parent: 0, keymap: '' },
+        { id: 'bm-target', name: '木桩', url: '#trial_battle', background: '#eee3c8', index: 10, parent: 0, keymap: '' },
+      ],
+    }
+
+    const setListSpy = vi.spyOn(store, 'setBookmarkList').mockImplementation(async (nextList) => {
+      store.bookmarkState = { ...store.bookmarkState, list: nextList }
+      return store.bookmarkState
+    })
+    vi.spyOn(store, 'importBookmarkJson').mockResolvedValue({
+      canceled: false,
+      result: {
+        ok: true,
+        state: {
+          config: { ...DEFAULT_BOOKMARK_CONFIG },
+          list: [{ id: 'bm-imported', name: '导入页', url: '#coopraid', background: '#297fc8', index: 1, parent: 0, keymap: '' }],
+        },
+        warnings: [],
+      },
+    })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    // Open editor for 'bm-target' (initially at index 1)
+    const targetBtn = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('木桩'))!
+    await targetBtn.trigger('click')
+    await nextTick()
+
+    // Simulate concurrent list shift inserting a new item at index 0 -> 'bm-target' moves to index 2
+    store.bookmarkState = {
+      ...store.bookmarkState,
+      list: [
+        { id: 'bm-prepended', name: '前置项', url: '#coopraid', background: '#5fc829', index: 1, parent: 0, keymap: '' },
+        store.bookmarkState.list[0]!,
+        store.bookmarkState.list[1]!,
+      ],
+    }
+    await nextTick()
+
+    await wrapper.get('[data-testid="bookmark-name-input"]').setValue('新木桩')
+    await wrapper
+      .get('[data-testid="bookmark-editor-card"]')
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'common.save'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(setListSpy).toHaveBeenCalledTimes(1)
+    // Must update 'bm-target' (now index 2), NOT overwrite 'bm-first' (now index 1)
+    expect(store.bookmarkState.list.find((b) => b.id === 'bm-first')?.name).toBe('首页')
+    expect(store.bookmarkState.list.find((b) => b.id === 'bm-target')?.name).toBe('新木桩')
+
+    // Reopen editor and trigger Import -> editor must close
+    const reopenBtn = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('首页'))!
+    await reopenBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(true)
+
+    const importBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.importBtn'))!
+    await importBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('loads favicons for overlay external bookmarks when showIcons is enabled', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG, showIcons: true },
+      list: [
+        {
+          id: 'bm-overlay-ext',
+          name: 'GBF Wiki',
+          url: 'https://gbf.wiki/',
+          background: '#297fc8',
+          index: 3,
+          parent: 0,
+          keymap: '',
+          showInTopBar: false,
+        },
+      ],
+    }
+
+    const faviconSpy = vi.spyOn(store, 'loadQuickSiteFavicons').mockResolvedValue()
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    expect(faviconSpy).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
 })

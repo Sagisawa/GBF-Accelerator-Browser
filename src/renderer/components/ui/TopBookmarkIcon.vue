@@ -32,6 +32,7 @@ import {
 import { isExternalBrowsingUrl, lookupQuickSiteFavicon } from '@shared/addressBar'
 import type { QuickSiteFaviconMap } from '@shared/types'
 import {
+  getBookmarkIconSvgShapes,
   resolveBookmarkSemanticIconKind,
   type BookmarkSemanticIconKind,
 } from '../../lib/bookmarkIconSvg'
@@ -90,6 +91,8 @@ const ICON_COMPONENT_MAP: Record<BookmarkSemanticIconKind, Component> = {
   bookmark: Bookmark,
 }
 
+const TRIAL_ICON_SHAPES = getBookmarkIconSvgShapes('trial')
+
 const semanticIcon = computed<{ kind: BookmarkSemanticIconKind; component: Component }>(() => {
   const kind = resolveBookmarkSemanticIconKind(props.url, props.hasChildren)
   return { kind, component: ICON_COMPONENT_MAP[kind] ?? Bookmark }
@@ -127,10 +130,18 @@ const semanticIcon = computed<{ kind: BookmarkSemanticIconKind; component: Compo
     class="shrink-0 opacity-75"
     :class="sizeClass"
   >
-    <circle cx="12" cy="5.2" r="2.2" />
-    <path d="M12 7.4V9.8" />
-    <rect x="9" y="9.8" width="6" height="6.8" rx="1.2" />
-    <path d="M4.5 12H9M15 12h4.5M12 16.6V21M8 21h8" />
+    <template v-for="(shape, idx) in TRIAL_ICON_SHAPES" :key="idx">
+      <path v-if="shape[0] === 'path'" :d="shape[1]" />
+      <circle v-else-if="shape[0] === 'circle'" :cx="shape[1]" :cy="shape[2]" :r="shape[3]" />
+      <rect
+        v-else-if="shape[0] === 'rect'"
+        :x="shape[1]"
+        :y="shape[2]"
+        :width="shape[3]"
+        :height="shape[4]"
+        :rx="shape[5]"
+      />
+    </template>
   </svg>
   <component
     :is="semanticIcon.component"
