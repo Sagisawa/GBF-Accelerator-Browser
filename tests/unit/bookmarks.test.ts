@@ -1429,4 +1429,145 @@ describe('bookmarks', () => {
 
     manager.dispose()
   })
+
+  it('resetDefaults({ preserveTopBar: true }) restores overlay bookmarks and appearance without altering top-bar curation or order', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-reset-preserve-topbar-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    const initialDefaults = getDefaultBookmarkList('zh')
+    const defaultOverlayUrls = initialDefaults
+      .filter((item) => isBookmarkShownInOverlay(item))
+      .map((item) => item.url)
+
+    // Customize overlay appearance & items: delete a default external site, add a custom site,
+    // pin default '#mypage' and a custom '#custom/raid' overlay item to top bar, and reorder top bar
+    manager.updateConfig({ opacity: 0.4, position: 'right' })
+    const customList = [
+      {
+        id: 'bm-mypage',
+        name: '我的主页',
+        url: '#mypage',
+        background: '#000000',
+        index: 3,
+        parent: 0,
+        keymap: 'A',
+        // Pinned to top bar (showInTopBar omitted -> true)
+      },
+      {
+        id: 'bm-custom-overlay',
+        name: '自定义团战',
+        url: '#custom/raid',
+        background: '#123456',
+        index: 9,
+        parent: 0,
+        keymap: 'Z',
+        // Also pinned to top bar
+      },
+      {
+        id: 'bm-ext-custom',
+        name: '自定义Wiki',
+        url: 'https://wiki.example.com/',
+        background: '#ff972d',
+        index: 26,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ]
+    manager.setList(customList)
+    manager.updateConfig({
+      topBarOrder: ['bm-ext-custom', 'bm-custom-overlay', 'bm-mypage', 'bm-wiki'],
+    })
+
+    const beforeTopBar = resolveTopBarBookmarks(
+      manager.getState().list,
+      manager.getState().config.topBarOrder,
+    ).map((entry) => ({
+      name: entry.item.name,
+      url: entry.item.url,
+    }))
+    expect(beforeTopBar).toEqual([
+      { name: '自定义Wiki', url: 'https://wiki.example.com/' },
+      { name: '自定义团战', url: '#custom/raid' },
+      { name: '我的主页', url: '#mypage' },
+      { name: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
+
+    const afterScopedReset = manager.resetDefaults({ preserveTopBar: true })
+
+    // Overlay list and appearance settings are restored to defaults
+    expect(afterScopedReset.config.opacity).toBe(DEFAULT_BOOKMARK_CONFIG.opacity)
+    expect(afterScopedReset.config.position).toBe(DEFAULT_BOOKMARK_CONFIG.position)
+    const afterOverlayUrls = afterScopedReset.list
+      .filter((item) => isBookmarkShownInOverlay(item))
+      .map((item) => item.url)
+    expect(afterOverlayUrls).toHaveLength(defaultOverlayUrls.length)
+    expect(afterOverlayUrls).toEqual(defaultOverlayUrls)
+    // Default '#quest/assist' regains its default 'Z' keymap; '#custom/raid' was demoted from overlay
+    expect(afterScopedReset.list.find((item) => item.url === '#quest/assist')?.keymap).toBe('Z')
+    expect(
+      afterScopedReset.list.find((item) => item.url === '#custom/raid')?.showInOverlay,
+    ).toBe(false)
+
+    // Top bar preserves exact items & visual order (and does NOT re-inject deleted default external sites)
+    const afterTopBar = resolveTopBarBookmarks(
+      afterScopedReset.list,
+      afterScopedReset.config.topBarOrder,
+    ).map((entry) => ({
+      url: entry.item.url,
+      name: entry.item.name,
+    }))
+    expect(afterTopBar).toEqual([
+      { url: 'https://wiki.example.com/', name: '自定义Wiki' },
+      { url: '#custom/raid', name: '自定义团战' },
+      { url: '#mypage', name: '首页' },
+      { url: 'https://gbf.wiki/', name: 'GBF Wiki' },
+    ])
+
+    // If user intentionally emptied the top bar, preserveTopBar keeps it empty
+    manager.setList(
+      afterScopedReset.list
+        .filter((item) => isBookmarkShownInOverlay(item))
+        .map((item) => ({ ...item, showInTopBar: false })),
+    )
+    expect(
+      resolveTopBarBookmarks(manager.getState().list, manager.getState().config.topBarOrder),
+    ).toHaveLength(0)
+
+    const afterEmptyTopBarReset = manager.resetDefaults({ preserveTopBar: true })
+    expect(
+      resolveTopBarBookmarks(
+        afterEmptyTopBarReset.list,
+        afterEmptyTopBarReset.config.topBarOrder,
+      ),
+    ).toHaveLength(0)
+
+    // Full factory reset (no options) still restores everything including default top-bar sites
+    const fullReset = manager.resetDefaults()
+    expect(fullReset.config.topBarOrder).toBeUndefined()
+    expect(resolveTopBarBookmarks(fullReset.list).map((e) => e.item.url)).toEqual([
+      'https://gbf.wiki/',
+      'https://gbf.huijiwiki.com/',
+      'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/',
+      'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/',
+      'https://bbs.nga.cn/thread.php?fid=560',
+    ])
+
+    manager.dispose()
+  })
 })

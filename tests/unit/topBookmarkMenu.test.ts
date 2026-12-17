@@ -53,6 +53,7 @@ describe('topBookmarkMenu', () => {
       onSelectOrder: vi.fn(),
     })
 
+    const openBookmark = template.find((i) => i.label === t('menus.toolbar.openBookmark'))
     const openCompanion = template.find((i) => i.label === t('menus.bookmarkMenu.openInCompanion'))
     const editItem = template.find((i) => i.label === t('menus.bookmarkMenu.editItem', { name: '首页' }))
     const moveLeft = template.find((i) => i.label === t('menus.toolbar.moveBookmarkLeft'))
@@ -61,7 +62,9 @@ describe('topBookmarkMenu', () => {
     const removeTop = template.find((i) => i.label === t('menus.toolbar.removeFromTopBar'))
     const addCurrent = template.find((i) => i.label === t('menus.toolbar.addCurrentPageToTopBar'))
 
+    expect(openBookmark).toBeUndefined()
     expect(openCompanion).toBeDefined()
+    expect(template[0]).toBe(openCompanion)
     expect(editItem).toBeDefined()
     expect(moveLeft?.enabled).toBe(true)
     expect(moveRight?.enabled).toBe(true)
@@ -85,7 +88,7 @@ describe('topBookmarkMenu', () => {
     expect(onSetTopBarVisible).toHaveBeenCalledWith(0, false)
     expect(onAddCurrentPageToTopBar).toHaveBeenCalledTimes(1)
 
-    // First item (action URL 'reload') disables Move Left/Start and omits Open in Companion
+    // First item (action URL 'reload') disables Move Left/Start and omits Open in Companion without leading separator
     const firstTemplate = buildTopBookmarkPopupMenuTemplate({
       mode: 'context',
       list: sampleList,
@@ -102,9 +105,52 @@ describe('topBookmarkMenu', () => {
       onSelectTier: vi.fn(),
       onSelectOrder: vi.fn(),
     })
+    expect(firstTemplate[0]?.type).not.toBe('separator')
+    expect(firstTemplate.some((i) => i.label === t('menus.toolbar.openBookmark'))).toBe(false)
     expect(firstTemplate.some((i) => i.label === t('menus.bookmarkMenu.openInCompanion'))).toBe(false)
     expect(firstTemplate.find((i) => i.label === t('menus.toolbar.moveBookmarkLeft'))?.enabled).toBe(false)
     expect(firstTemplate.find((i) => i.label === t('menus.toolbar.moveBookmarkRight'))?.enabled).toBe(true)
+  })
+
+  it('omits both openBookmark and openInCompanion for external URL context menus without leading or consecutive separators', () => {
+    const listWithExternal: BookmarkItem[] = [
+      ...sampleList,
+      {
+        id: 'bm-huiji',
+        name: 'Huiji Wiki',
+        url: 'https://gbf.huijiwiki.com/',
+        background: '#259a80',
+        index: 22,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ]
+
+    const template = buildTopBookmarkPopupMenuTemplate({
+      mode: 'context',
+      list: listWithExternal,
+      topBarOrder: ['bm-huiji', 'bm-home'],
+      bookmarkIndex: 5,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenInCompanion: vi.fn(),
+      onEditBookmark: vi.fn(),
+      onMoveTopBarBookmark: vi.fn(),
+      onSetTopBarVisible: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    expect(template.some((i) => i.label === t('menus.toolbar.openBookmark'))).toBe(false)
+    expect(template.some((i) => i.label === t('menus.bookmarkMenu.openInCompanion'))).toBe(false)
+    expect(template[0]?.label).toBe(t('menus.bookmarkMenu.editItem', { name: 'Huiji Wiki' }))
+    for (let i = 1; i < template.length; i += 1) {
+      expect(template[i - 1]?.type === 'separator' && template[i]?.type === 'separator').toBe(false)
+    }
   })
 
   it('builds all-bookmarks menu with custom order, external site favicons, and without redundant submenus', () => {

@@ -518,4 +518,294 @@ describe('BookmarksTab.vue', () => {
       scrollProtoSpy.mockRestore()
     }
   })
+
+  it('uses minimal editor (name + URL only) when editing an external URL top-bar-only bookmark and preserves hidden metadata on save', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-home', name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        {
+          id: 'bm-nga',
+          name: 'NGA GBF',
+          url: 'https://bbs.nga.cn/thread.php?fid=560',
+          background: '#8dc3dd',
+          index: 25,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+      ],
+    }
+
+    const setListSpy = vi.spyOn(store, 'setBookmarkList').mockImplementation(async (nextList) => {
+      store.bookmarkState = {
+        ...store.bookmarkState,
+        list: nextList,
+      }
+      return store.bookmarkState
+    })
+    const faviconSpy = vi.spyOn(store, 'loadQuickSiteFavicons').mockResolvedValue()
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    // Open via top-bar curation edit button
+    await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+    await nextTick()
+    const ngaChip = wrapper
+      .findAll('[data-testid="top-bar-order-item"]')
+      .find((el) => el.text().includes('NGA GBF'))!
+    await ngaChip.get('[data-testid="top-bar-edit-item"]').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const editorCard = wrapper.get('[data-testid="bookmark-editor-card"]')
+    expect(editorCard.attributes('data-editor-variant')).toBe('external-top-bar')
+    expect(editorCard.find('[data-testid="bookmark-name-input"]').exists()).toBe(true)
+    expect(editorCard.find('[data-testid="bookmark-url-input"]').exists()).toBe(true)
+    expect(editorCard.find('[data-testid="bookmark-color-swatch"]').exists()).toBe(false)
+    expect(editorCard.find('[data-testid="bookmark-parent-select"]').exists()).toBe(false)
+    expect(editorCard.find('[data-testid="bookmark-draft-overlay-toggle"]').exists()).toBe(false)
+    expect(editorCard.find('[data-testid="bookmark-draft-topbar-toggle"]').exists()).toBe(false)
+    expect(editorCard.find(`button[title="${translate('zh', 'bookmarks.fillCurrentHashTip')}"]`).exists()).toBe(false)
+    expect(editorCard.find(`input[placeholder="${translate('zh', 'bookmarks.clickToBindPlaceholder')}"]`).exists()).toBe(false)
+    expect(editorCard.findAll('button').some((b) => b.text().trim() === 'reload')).toBe(false)
+
+    // Clearing or entering bare domain stays in minimal mode without flickering full-mode fields
+    const urlInput = editorCard.get('[data-testid="bookmark-url-input"]')
+    const nameInput = editorCard.get('[data-testid="bookmark-name-input"]')
+    await urlInput.setValue('')
+    await nextTick()
+    expect(editorCard.attributes('data-editor-variant')).toBe('external-top-bar')
+
+    // Internal hash or quick action command is rejected in minimal mode (Save disabled)
+    const saveBtn = () =>
+      editorCard.findAll('button').find((b) => b.text().trim() === translate('zh', 'common.save'))!
+    await urlInput.setValue('#mypage')
+    await nextTick()
+    expect(saveBtn().attributes('disabled')).toBeDefined()
+
+    await urlInput.setValue('reload')
+    await nextTick()
+    expect(saveBtn().attributes('disabled')).toBeDefined()
+
+    // Bare domain normalizes to https:// and empty name falls back to clean host label
+    await urlInput.setValue('gbf.wiki/Tier_List')
+    await nameInput.setValue('')
+    await nextTick()
+    expect(editorCard.attributes('data-editor-variant')).toBe('external-top-bar')
+    expect(saveBtn().attributes('disabled')).toBeUndefined()
+
+    faviconSpy.mockClear()
+    await saveBtn().trigger('click')
+    await flushPromises()
+
+    expect(setListSpy).toHaveBeenCalledTimes(1)
+    const saved = store.bookmarkState.list.find((b) => b.id === 'bm-nga')
+    expect(saved).toEqual({
+      id: 'bm-nga',
+      name: 'gbf.wiki',
+      url: 'https://gbf.wiki/Tier_List',
+      background: '#8dc3dd',
+      index: 25,
+      parent: 0,
+      keymap: '',
+      showInOverlay: false,
+    })
+    expect(faviconSpy).toHaveBeenCalledWith(['https://gbf.wiki/Tier_List'])
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(false)
+
+    // Also enters minimal mode when launched via pendingBookmarkEditIndex
+    store.pendingBookmarkEditIndex = 1
+    await nextTick()
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe(
+      'external-top-bar',
+    )
+
+    wrapper.unmount()
+  })
+
+  it('keeps full editor for top-bar-only internal hash, overlay external URL, hidden-from-both external URL, and switching back to full edit/add', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        {
+          id: 'bm-hash-top',
+          name: '编成',
+          url: '#party/index/0/npc/0',
+          background: '#297fc8',
+          index: 2,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+        {
+          id: 'bm-ext-overlay',
+          name: 'Wiki悬浮',
+          url: 'https://gbf.wiki/',
+          background: '#259a80',
+          index: 3,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          id: 'bm-ext-hidden',
+          name: '隐藏外站',
+          url: 'https://gbf.huijiwiki.com/',
+          background: '#ff972d',
+          index: 4,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+          showInTopBar: false,
+        },
+        {
+          id: 'bm-ext-top',
+          name: '顶部外站',
+          url: 'https://bbs.nga.cn/thread.php?fid=560',
+          background: '#8dc3dd',
+          index: 5,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+      ],
+    }
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+    await nextTick()
+
+    // 1. Top-bar-only internal hash bookmark -> full editor
+    const hashChip = wrapper
+      .findAll('[data-testid="top-bar-order-item"]')
+      .find((el) => el.text().includes('编成'))!
+    await hashChip.get('[data-testid="top-bar-edit-item"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe('full')
+
+    // 2. External URL shown in overlay -> full editor
+    const overlayChip = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('Wiki悬浮'))!
+    await overlayChip.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe('full')
+
+    // 3. External URL hidden from both bars -> full editor (so display targets stay reachable)
+    const hiddenChip = wrapper
+      .get('[data-testid="bookmarks-hidden-only-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('隐藏外站'))!
+    await hiddenChip.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe('full')
+
+    // 4. Minimal edit -> switch to overlay edit and add bookmark both restore full mode
+    const extTopChip = wrapper
+      .findAll('[data-testid="top-bar-order-item"]')
+      .find((el) => el.text().includes('顶部外站'))!
+    await extTopChip.get('[data-testid="top-bar-edit-item"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe(
+      'external-top-bar',
+    )
+
+    await overlayChip.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe('full')
+
+    await extTopChip.get('[data-testid="top-bar-edit-item"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe(
+      'external-top-bar',
+    )
+
+    const addBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.addBtn'))!
+    await addBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="bookmark-editor-card"]').attributes('data-editor-variant')).toBe('full')
+
+    wrapper.unmount()
+  })
+
+  it('hides display target toggles in add mode and defaults new bookmarks to floating overlay only', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-home', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+      ],
+    }
+
+    vi.spyOn(store, 'setBookmarkList').mockImplementation(async (nextList) => {
+      store.bookmarkState = {
+        ...store.bookmarkState,
+        list: nextList,
+      }
+      return store.bookmarkState
+    })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const addBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.addBtn'))!
+    await addBtn.trigger('click')
+    await nextTick()
+
+    const editorCard = wrapper.get('[data-testid="bookmark-editor-card"]')
+    expect(editorCard.attributes('data-editor-variant')).toBe('full')
+    expect(editorCard.find('[data-testid="bookmark-draft-overlay-toggle"]').exists()).toBe(false)
+    expect(editorCard.find('[data-testid="bookmark-draft-topbar-toggle"]').exists()).toBe(false)
+    expect(editorCard.text()).not.toContain(translate('zh', 'bookmarks.displayTargetsLabel'))
+
+    // Toggling parent to a group and back to top-level (0) must keep top-bar off in add mode
+    const parentSelect = editorCard.get('[data-testid="bookmark-parent-select"]')
+    await parentSelect.setValue('1')
+    await parentSelect.setValue('0')
+    await editorCard.get('[data-testid="bookmark-name-input"]').setValue('肉鸽')
+    await editorCard.get('[data-testid="bookmark-url-input"]').setValue('#arcarum2')
+    await editorCard
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'common.save'))!
+      .trigger('click')
+    await flushPromises()
+
+    const added = store.bookmarkState.list.find((b) => b.url === '#arcarum2')
+    expect(added).toBeDefined()
+    expect(added?.showInOverlay).toBeUndefined()
+    expect(added?.showInTopBar).toBe(false)
+
+    // Full edit mode on the newly created bookmark still exposes display target toggles
+    const editCreatedBtn = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('肉鸽'))!
+    await editCreatedBtn.trigger('click')
+    await nextTick()
+    const editCard = wrapper.get('[data-testid="bookmark-editor-card"]')
+    expect(editCard.find('[data-testid="bookmark-draft-overlay-toggle"]').attributes('aria-pressed')).toBe('true')
+    expect(editCard.find('[data-testid="bookmark-draft-topbar-toggle"]').attributes('aria-pressed')).toBe('false')
+
+    wrapper.unmount()
+  })
 })

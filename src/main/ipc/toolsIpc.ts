@@ -151,7 +151,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
   })
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, (event) => {
     requireShellSender(event.sender)
-    return ctx.bookmarkManager.resetDefaults()
+    return ctx.bookmarkManager.resetDefaults({ preserveTopBar: true })
   })
   ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async (event) => {
     if (!isShellSender(event.sender)) {

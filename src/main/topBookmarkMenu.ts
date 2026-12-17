@@ -182,14 +182,11 @@ export function buildTopBookmarkPopupMenuTemplate(
     const item = list[options.bookmarkIndex]
     if (item) {
       const itemIndex = options.bookmarkIndex
-      template.push({
-        label: options.t('menus.toolbar.openBookmark'),
-        enabled: item.url !== 'none',
-        click: () => {
-          options.onActivateBookmark(itemIndex)
-        },
-      })
-      if (options.onOpenInCompanion && isNavigableUrl(item.url)) {
+      if (
+        options.onOpenInCompanion &&
+        isNavigableUrl(item.url) &&
+        !isExternalBrowsingUrl(item.url)
+      ) {
         template.push({
           label: options.t('menus.bookmarkMenu.openInCompanion'),
           click: () => {
@@ -262,9 +259,14 @@ export function buildTopBookmarkPopupMenuTemplate(
         })
       }
       if (curationItems.length > 0) {
-        template.push({ type: 'separator' }, ...curationItems)
+        if (template.length > 0) {
+          template.push({ type: 'separator' })
+        }
+        template.push(...curationItems)
       }
-      template.push({ type: 'separator' })
+      if (template.length > 0) {
+        template.push({ type: 'separator' })
+      }
     }
   } else if (
     mode === 'folder' &&

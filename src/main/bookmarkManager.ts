@@ -24,6 +24,7 @@ import {
   extractBookmarkUrlFromPageUrl,
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
+  isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
   isTopBarOrderCustomized,
   isUnsupportedMouseKeymap,
@@ -552,10 +553,95 @@ export class BookmarkManager {
     return true
   }
 
-  resetDefaults(): BookmarkState {
+  resetDefaults(options?: { preserveTopBar?: boolean }): BookmarkState {
+    const language = this.getLanguage()
+    if (!options?.preserveTopBar) {
+      this.state = {
+        list: getDefaultBookmarkList(language),
+        config: { ...DEFAULT_BOOKMARK_CONFIG },
+      }
+      for (const ctx of this.runtimes.values()) {
+        ctx.hoveredBookmarkIndex = null
+      }
+      this.saveState(true)
+      this.broadcastState()
+      return this.getState()
+    }
+
+    const currentWithIds = ensureBookmarkIds(this.state.list)
+    const prevTopBarEntries = resolveTopBarBookmarks(
+      currentWithIds,
+      this.state.config.topBarOrder,
+    )
+    const prevTopBarOrderIds = prevTopBarEntries
+      .map((entry) => entry.item.id)
+      .filter((id): id is string => Boolean(id))
+
+    const defaultOverlayItems = getDefaultBookmarkList(language).filter((item) =>
+      isBookmarkShownInOverlay(item),
+    )
+    const defaultOverlayUrlSet = new Set(defaultOverlayItems.map((item) => item.url))
+
+    const pinnedOverlayByUrl = new Map<string, BookmarkItem>()
+    for (const entry of prevTopBarEntries) {
+      const { item } = entry
+      if (
+        isBookmarkShownInOverlay(item) &&
+        defaultOverlayUrlSet.has(item.url) &&
+        !pinnedOverlayByUrl.has(item.url)
+      ) {
+        pinnedOverlayByUrl.set(item.url, item)
+      }
+    }
+
+    const consumedPinnedIds = new Set<string>()
+    for (const pinned of pinnedOverlayByUrl.values()) {
+      if (pinned.id) consumedPinnedIds.add(pinned.id)
+    }
+
+    const nextDefaultOverlay: BookmarkItem[] = defaultOverlayItems.map((item) => {
+      const pinned = pinnedOverlayByUrl.get(item.url)
+      if (!pinned) {
+        return { ...item }
+      }
+      const next: BookmarkItem = {
+        ...item,
+        ...(pinned.id ? { id: pinned.id } : {}),
+      }
+      delete next.showInTopBar
+      return next
+    })
+
+    const preservedTopBarOnly: BookmarkItem[] = []
+    for (const entry of prevTopBarEntries) {
+      if (entry.item.id && consumedPinnedIds.has(entry.item.id)) {
+        continue
+      }
+      const next: BookmarkItem = {
+        ...entry.item,
+        parent: 0,
+        showInOverlay: false,
+      }
+      delete next.showInTopBar
+      preservedTopBarOnly.push(next)
+    }
+
+    const combined = deduplicateBookmarkIds(
+      deduplicateBookmarkKeymaps(
+        sortBookmarkList([...nextDefaultOverlay, ...preservedTopBarOnly]),
+      ),
+    )
+    const prunedOrder = pruneTopBarOrder(combined, prevTopBarOrderIds)
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(combined, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = {
+      ...DEFAULT_BOOKMARK_CONFIG,
+      ...(nextOrder ? { topBarOrder: nextOrder } : {}),
+    }
+
     this.state = {
-      list: getDefaultBookmarkList(this.getLanguage()),
-      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: combined,
+      config: nextConfig,
     }
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
