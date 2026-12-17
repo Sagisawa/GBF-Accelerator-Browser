@@ -165,4 +165,105 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('curates top bookmark bar visibility, ordering, action hiding, child pinning, and editor display targets', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.layout.currentUrl = 'https://game.granbluefantasy.jp/#party/index/0/npc/0'
+    store.bookmarkState = {
+      config: {
+        ...DEFAULT_BOOKMARK_CONFIG,
+        topBarOrder: ['bm-reload', 'bm-home'],
+      },
+      list: [
+        { id: 'bm-home', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-child', name: '子页', url: '#arcarum2', background: '#259a80', index: 1, parent: 1, keymap: '' },
+        { id: 'bm-reload', name: '刷新', url: 'reload', background: '#bb1155', index: 18, parent: 0, keymap: '' },
+      ],
+    }
+
+    const setListSpy = vi.spyOn(store, 'setBookmarkList').mockImplementation(async (nextList) => {
+      store.bookmarkState = {
+        ...store.bookmarkState,
+        list: nextList,
+      }
+      return store.bookmarkState
+    })
+    const updateConfigSpy = vi.spyOn(store, 'updateBookmarkConfig').mockImplementation(async (patch) => {
+      store.bookmarkState = {
+        ...store.bookmarkState,
+        config: {
+          ...store.bookmarkState.config,
+          ...patch,
+        },
+      }
+      return store.bookmarkState
+    })
+    const reorderSpy = vi.spyOn(store, 'reorderTopBarBookmark').mockResolvedValue(store.bookmarkState)
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    // Top-bar curation card renders items in custom order and lists child bookmark as add candidate
+    const orderItems = wrapper.findAll('[data-testid="top-bar-order-item"]')
+    expect(orderItems.map((el) => el.text())).toEqual(['刷新', '首页'])
+
+    // Move right on first item invokes atomic reorderTopBarBookmark(2, 1)
+    await orderItems[0]!.get('[data-testid="top-bar-move-right"]').trigger('click')
+    expect(reorderSpy).toHaveBeenCalledWith(2, 1)
+
+    // Hide navigation actions hides '刷新' from top bar without deleting it
+    await wrapper.get('[data-testid="top-bar-hide-actions-btn"]').trigger('click')
+    await flushPromises()
+    expect(setListSpy).toHaveBeenCalled()
+    expect(store.bookmarkState.list.find((b) => b.id === 'bm-reload')?.showInTopBar).toBe(false)
+
+    // Click candidate chip ('首页 / 子页') pins child item directly to top bar
+    const candidates = wrapper.findAll('[data-testid="top-bar-add-candidate"]')
+    const childCandidate = candidates.find((el) => el.text().includes('子页'))
+    expect(childCandidate).toBeDefined()
+    await childCandidate!.trigger('click')
+    await flushPromises()
+    expect(store.bookmarkState.list.find((b) => b.id === 'bm-child')?.showInTopBar).toBe(true)
+
+    // Add current page creates a top-bar-only bookmark (showInOverlay: false)
+    await wrapper.get('[data-testid="top-bar-add-current-btn"]').trigger('click')
+    await flushPromises()
+    const addedCurrent = store.bookmarkState.list.find((b) => b.url === '#party/index/0/npc/0')
+    expect(addedCurrent).toBeDefined()
+    expect(addedCurrent?.showInOverlay).toBe(false)
+
+    // Master toggle for opening external bookmarks in companion patches config
+    const externalSwitch = wrapper.get(
+      `button[role="switch"][aria-label="${translate('zh', 'bookmarks.openExternalInCompanionLabel')}"]`,
+    )
+    await externalSwitch.trigger('click')
+    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: false })
+
+    // Editing a bookmark exposes overlay & top-bar display target toggles and preserves id
+    const homeChipBtn = wrapper.findAll('button').find((b) => b.text().includes('首页'))
+    await homeChipBtn!.trigger('click')
+    await nextTick()
+    const overlayToggle = wrapper.get('[data-testid="bookmark-draft-overlay-toggle"]')
+    const topBarToggle = wrapper.get('[data-testid="bookmark-draft-topbar-toggle"]')
+    expect(overlayToggle.attributes('aria-pressed')).toBe('true')
+    expect(topBarToggle.attributes('aria-pressed')).toBe('true')
+    await overlayToggle.trigger('click')
+    await topBarToggle.trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain(translate('zh', 'bookmarks.bothHiddenHint'))
+
+    const saveBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'common.save'))
+    await saveBtn!.trigger('click')
+    await flushPromises()
+    const savedHome = store.bookmarkState.list.find((b) => b.id === 'bm-home')
+    expect(savedHome?.showInOverlay).toBe(false)
+    expect(savedHome?.showInTopBar).toBe(false)
+
+    wrapper.unmount()
+  })
 })

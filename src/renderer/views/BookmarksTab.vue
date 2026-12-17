@@ -2,10 +2,15 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Edit3,
+  EyeOff,
+  Folder,
   Keyboard,
   MapPin,
+  PanelTop,
   Plus,
   RotateCcw,
   Shuffle,
@@ -14,25 +19,38 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  allocateBookmarkId,
   assignBookmarkKeymap,
   BOOKMARK_PRESET_COLORS,
+  buildDefaultBookmarkNameForUrl,
   describeKeyboardKey,
   describeMouseButton,
+  ensureBookmarkIds,
+  extractBookmarkUrlFromPageUrl,
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
   getBookmarkFontColor,
+  hideTopBarActionBookmarksInState,
+  isBookmarkActionUrl,
+  isBookmarkShownInOverlay,
+  isBookmarkShownInTopBar,
+  isTopBarOrderCustomized,
   MAX_BOOKMARK_OPACITY,
   MIN_BOOKMARK_OPACITY,
+  resolveTopBarBookmarks,
   sanitizeBookmarkColor,
   sanitizeBookmarkUrl,
+  setBookmarkTopBarVisibleInState,
+  shouldOpenExternalBookmarkInCompanion,
+  showAllTopLevelInTopBarState,
   type BookmarkAlign,
   type BookmarkConfig,
   type BookmarkItem,
   type BookmarkMixed,
   type BookmarkPosition,
   type BookmarkSize,
+  type BookmarkState,
 } from '@shared/bookmarks'
-import { isGBFGamePageHost } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
@@ -104,6 +122,47 @@ const groupedBookmarks = computed(() => {
     })
 
   return { topLevel, subGroups }
+})
+
+const topBarEntries = computed(() =>
+  resolveTopBarBookmarks(bookmarks.value, config.value.topBarOrder),
+)
+
+const topBarOrderIsCustom = computed(() =>
+  isTopBarOrderCustomized(bookmarks.value, config.value.topBarOrder),
+)
+
+const hasVisibleActionBookmarks = computed(() =>
+  topBarEntries.value.some((entry) => isBookmarkActionUrl(entry.item.url)),
+)
+
+const hasHiddenTopLevelBookmarks = computed(() =>
+  bookmarks.value.some((item) => (item.parent | 0) === 0 && !isBookmarkShownInTopBar(item)),
+)
+
+const parentNameMap = computed(() => {
+  const map = new Map<number, string>()
+  for (const item of bookmarks.value) {
+    if ((item.parent | 0) === 0 && (item.index | 0) > 0 && !map.has(item.index)) {
+      map.set(item.index, item.name || 'NoName')
+    }
+  }
+  return map
+})
+
+const topBarCandidates = computed(() =>
+  bookmarks.value
+    .map((item, listIndex) => ({
+      item,
+      listIndex,
+      parentName: item.parent > 0 ? (parentNameMap.value.get(item.parent) ?? `#${item.parent}`) : '',
+    }))
+    .filter(({ item }) => !isBookmarkShownInTopBar(item)),
+)
+
+const currentPageBookmarkUrl = computed(() => {
+  const extracted = extractBookmarkUrlFromPageUrl(store.layout.currentUrl || '')
+  return extracted && extracted !== 'none' ? extracted : null
 })
 
 const editorOpen = ref(false)
@@ -181,13 +240,26 @@ const pendingDeleteEntry = computed(() => {
 })
 
 const draft = reactive({
+  id: '',
   name: '',
   url: '',
   background: '#297fc8',
   index: 1,
   parent: 0,
   keymap: '',
+  showInOverlay: true,
+  showInTopBar: true,
 })
+const draftTopBarTouched = ref(false)
+
+watch(
+  () => draft.parent,
+  (nextParent) => {
+    if (editorMode.value === 'add' && !draftTopBarTouched.value) {
+      draft.showInTopBar = (nextParent | 0) === 0
+    }
+  },
+)
 
 const draftUrlValid = computed(() => Boolean(sanitizeBookmarkUrl(draft.url)))
 
@@ -215,16 +287,12 @@ function nextAvailableIndex(): number {
 }
 
 function extractCurrentHashOrUrl(): string {
-  const raw = store.layout.currentUrl || ''
-  try {
-    const parsed = new URL(raw)
-    if (isGBFGamePageHost(parsed.hostname)) {
-      return parsed.hash || '#mypage'
-    }
-  } catch {
-    // Fallback
-  }
-  return raw || '#mypage'
+  return extractBookmarkUrlFromPageUrl(store.layout.currentUrl || '') || '#mypage'
+}
+
+function toggleDraftTopBar(): void {
+  draftTopBarTouched.value = true
+  draft.showInTopBar = !draft.showInTopBar
 }
 
 function openAddModal(): void {
@@ -232,12 +300,16 @@ function openAddModal(): void {
   confirmResetDefaults.value = false
   editorMode.value = 'add'
   editingListIndex.value = -1
+  draft.id = ''
   draft.name = ''
   draft.url = extractCurrentHashOrUrl()
   draft.background = pickRandomColor()
   draft.index = nextAvailableIndex()
   draft.parent = 0
   draft.keymap = ''
+  draft.showInOverlay = true
+  draft.showInTopBar = true
+  draftTopBarTouched.value = false
   awaitingKeyCapture.value = false
   editorOpen.value = true
 }
@@ -249,12 +321,16 @@ function openEditModal(listIndex: number): void {
   confirmResetDefaults.value = false
   editorMode.value = 'edit'
   editingListIndex.value = listIndex
+  draft.id = item.id || ''
   draft.name = item.name
   draft.url = item.url
   draft.background = sanitizeBookmarkColor(item.background, '#297fc8')
   draft.index = item.index
   draft.parent = item.parent | 0
   draft.keymap = item.keymap || ''
+  draft.showInOverlay = isBookmarkShownInOverlay(item)
+  draft.showInTopBar = isBookmarkShownInTopBar(item)
+  draftTopBarTouched.value = true
   awaitingKeyCapture.value = false
   editorOpen.value = true
 }
@@ -321,13 +397,23 @@ async function saveDraft(): Promise<void> {
     return
   }
 
+  const normalizedParent = Math.max(0, Math.min(100, Math.trunc(Number(draft.parent) || 0)))
+  const defaultTopBar = normalizedParent === 0
+  const preservedId =
+    editorMode.value === 'edit'
+      ? draft.id || undefined
+      : allocateBookmarkId(bookmarks.value)
+
   const nextItem: BookmarkItem = {
+    ...(preservedId ? { id: preservedId } : {}),
     name: draft.name.trim() || cleanedUrl.replace(/^#/, '') || 'NoName',
     url: cleanedUrl,
     background: sanitizeBookmarkColor(draft.background, '#297fc8'),
     index: Math.max(1, Math.min(100, Math.trunc(Number(draft.index) || 1))),
-    parent: Math.max(0, Math.min(100, Math.trunc(Number(draft.parent) || 0))),
+    parent: normalizedParent,
     keymap: draft.keymap.trim(),
+    ...(draft.showInOverlay ? {} : { showInOverlay: false }),
+    ...(draft.showInTopBar !== defaultTopBar ? { showInTopBar: draft.showInTopBar } : {}),
   }
 
   let nextList = bookmarks.value.map((item) => ({ ...item }))
@@ -346,6 +432,83 @@ async function saveDraft(): Promise<void> {
   await store.setBookmarkList(nextList)
   closeEditor()
   showFeedback('info', editorMode.value === 'add' ? t('bookmarks.addedToast') : t('bookmarks.updatedToast'), 2500)
+}
+
+async function applyTopBarBookmarkState(nextState: BookmarkState): Promise<void> {
+  const afterList = await store.setBookmarkList(nextState.list)
+  const expectedOrder = nextState.config.topBarOrder ?? []
+  const actualOrder = afterList?.config?.topBarOrder ?? []
+  if (JSON.stringify(expectedOrder) !== JSON.stringify(actualOrder)) {
+    await store.updateBookmarkConfig({ topBarOrder: expectedOrder })
+  }
+}
+
+async function toggleBookmarkInTopBar(listIndex: number): Promise<void> {
+  const item = bookmarks.value[listIndex]
+  if (!item) return
+  const nextState = setBookmarkTopBarVisibleInState(
+    state.value,
+    listIndex,
+    !isBookmarkShownInTopBar(item),
+  )
+  await applyTopBarBookmarkState(nextState)
+}
+
+async function moveTopBarEntry(originalIndex: number, targetPosition: number): Promise<void> {
+  await store.reorderTopBarBookmark(originalIndex, targetPosition)
+}
+
+async function hideActionBookmarksFromTopBar(): Promise<void> {
+  const nextState = hideTopBarActionBookmarksInState(state.value)
+  await applyTopBarBookmarkState(nextState)
+  showFeedback('info', t('bookmarks.topBarHidActionsToast'), 2500)
+}
+
+async function showAllTopLevelInTopBar(): Promise<void> {
+  const nextState = showAllTopLevelInTopBarState(state.value)
+  await applyTopBarBookmarkState(nextState)
+}
+
+async function resetTopBarOrder(): Promise<void> {
+  await store.updateBookmarkConfig({ topBarOrder: [] })
+  showFeedback('info', t('bookmarks.topBarOrderResetToast'), 2500)
+}
+
+async function addCurrentPageToTopBarOnly(): Promise<void> {
+  const targetUrl = currentPageBookmarkUrl.value
+  if (!targetUrl) return
+  const existingHiddenIdx = bookmarks.value.findIndex(
+    (item) => item.url === targetUrl && !isBookmarkShownInTopBar(item),
+  )
+  if (existingHiddenIdx !== -1) {
+    const nextState = setBookmarkTopBarVisibleInState(state.value, existingHiddenIdx, true)
+    await applyTopBarBookmarkState(nextState)
+    showFeedback('info', t('bookmarks.topBarAddedCurrentToast'), 2500)
+    return
+  }
+
+  const listWithIds = ensureBookmarkIds(bookmarks.value)
+  const newId = allocateBookmarkId(listWithIds)
+  const newItem: BookmarkItem = {
+    id: newId,
+    name: buildDefaultBookmarkNameForUrl(targetUrl, language.value),
+    url: targetUrl,
+    background: BOOKMARK_PRESET_COLORS[listWithIds.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8',
+    index: nextAvailableIndex(),
+    parent: 0,
+    keymap: '',
+    showInOverlay: false,
+  }
+  const nextList = [...listWithIds, newItem]
+  const hadCustomOrder = Boolean(config.value.topBarOrder && config.value.topBarOrder.length > 0)
+  const afterList = await store.setBookmarkList(nextList)
+  if (hadCustomOrder) {
+    const existingOrder = afterList?.config?.topBarOrder ?? config.value.topBarOrder ?? []
+    if (!existingOrder.includes(newId)) {
+      await store.updateBookmarkConfig({ topBarOrder: [...existingOrder, newId] })
+    }
+  }
+  showFeedback('info', t('bookmarks.topBarAddedCurrentToast'), 2500)
 }
 
 async function removeBookmark(listIndex: number): Promise<void> {
@@ -477,6 +640,12 @@ onBeforeUnmount(() => {
           :description="t('bookmarks.reloadOnSameUrlDesc')"
           :model-value="config.reloadOnSameUrl"
           @update:model-value="updateConfigPatch({ reloadOnSameUrl: $event })"
+        />
+        <UiSettingRow
+          :label="t('bookmarks.openExternalInCompanionLabel')"
+          :description="t('bookmarks.openExternalInCompanionDesc')"
+          :model-value="shouldOpenExternalBookmarkInCompanion(config)"
+          @update:model-value="updateConfigPatch({ openExternalInCompanion: $event })"
         />
       </div>
     </UiCard>
@@ -636,6 +805,46 @@ onBeforeUnmount(() => {
         >
           {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
         </p>
+
+        <span class="text-label-secondary">{{ t('bookmarks.displayTargetsLabel') }}</span>
+        <div class="flex flex-col gap-1.5 min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="bookmark-draft-overlay-toggle"
+              :aria-pressed="draft.showInOverlay"
+              class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+              :class="
+                draft.showInOverlay
+                  ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                  : 'ui-control text-label-tertiary'
+              "
+              @click="draft.showInOverlay = !draft.showInOverlay"
+            >
+              {{ t('bookmarks.showInOverlayOption') }}
+            </button>
+            <button
+              type="button"
+              data-testid="bookmark-draft-topbar-toggle"
+              :aria-pressed="draft.showInTopBar"
+              class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+              :class="
+                draft.showInTopBar
+                  ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                  : 'ui-control text-label-tertiary'
+              "
+              @click="toggleDraftTopBar"
+            >
+              {{ t('bookmarks.showInTopBarOption') }}
+            </button>
+          </div>
+          <p
+            v-if="!draft.showInOverlay && !draft.showInTopBar"
+            class="text-[11px] text-label-tertiary leading-snug"
+          >
+            {{ t('bookmarks.bothHiddenHint') }}
+          </p>
+        </div>
       </div>
 
       <div class="flex justify-end gap-2 pt-2 hairline-t">
@@ -739,6 +948,12 @@ onBeforeUnmount(() => {
             <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
             <span class="font-medium">{{ entry.item.name }}</span>
             <span
+              v-if="!isBookmarkShownInOverlay(entry.item)"
+              class="px-1 rounded bg-black/25 text-[10px] font-medium"
+            >
+              {{ t('bookmarks.topBarOnlyBadge') }}
+            </span>
+            <span
               v-if="entry.item.keymap"
               class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
             >
@@ -748,6 +963,30 @@ onBeforeUnmount(() => {
           <span
             class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
           >
+            <button
+              type="button"
+              data-testid="bookmark-toggle-topbar"
+              class="p-0.5 rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              :class="
+                isBookmarkShownInTopBar(entry.item)
+                  ? 'bg-black/35 hover:bg-black/50'
+                  : 'bg-black/15 opacity-60 hover:opacity-100 hover:bg-black/35'
+              "
+              :title="
+                isBookmarkShownInTopBar(entry.item)
+                  ? t('bookmarks.unpinFromTopBarTip')
+                  : t('bookmarks.pinToTopBarTip')
+              "
+              :aria-label="
+                isBookmarkShownInTopBar(entry.item)
+                  ? t('bookmarks.unpinFromTopBarTip')
+                  : t('bookmarks.pinToTopBarTip')
+              "
+              :aria-pressed="isBookmarkShownInTopBar(entry.item)"
+              @click.stop="toggleBookmarkInTopBar(entry.listIndex)"
+            >
+              <PanelTop class="w-2.5 h-2.5" />
+            </button>
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
@@ -805,6 +1044,12 @@ onBeforeUnmount(() => {
             <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
             <span class="font-medium">{{ entry.item.name }}</span>
             <span
+              v-if="!isBookmarkShownInOverlay(entry.item)"
+              class="px-1 rounded bg-black/25 text-[10px] font-medium"
+            >
+              {{ t('bookmarks.topBarOnlyBadge') }}
+            </span>
+            <span
               v-if="entry.item.keymap"
               class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
             >
@@ -814,6 +1059,30 @@ onBeforeUnmount(() => {
           <span
             class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
           >
+            <button
+              type="button"
+              data-testid="bookmark-toggle-topbar"
+              class="p-0.5 rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              :class="
+                isBookmarkShownInTopBar(entry.item)
+                  ? 'bg-black/35 hover:bg-black/50'
+                  : 'bg-black/15 opacity-60 hover:opacity-100 hover:bg-black/35'
+              "
+              :title="
+                isBookmarkShownInTopBar(entry.item)
+                  ? t('bookmarks.unpinFromTopBarTip')
+                  : t('bookmarks.pinToTopBarTip')
+              "
+              :aria-label="
+                isBookmarkShownInTopBar(entry.item)
+                  ? t('bookmarks.unpinFromTopBarTip')
+                  : t('bookmarks.pinToTopBarTip')
+              "
+              :aria-pressed="isBookmarkShownInTopBar(entry.item)"
+              @click.stop="toggleBookmarkInTopBar(entry.listIndex)"
+            >
+              <PanelTop class="w-2.5 h-2.5" />
+            </button>
             <button
               type="button"
               class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
@@ -833,6 +1102,162 @@ onBeforeUnmount(() => {
               <Trash2 class="w-2.5 h-2.5" />
             </button>
           </span>
+        </div>
+      </div>
+    </UiCard>
+
+    <!-- Top Bookmark Bar Curation -->
+    <UiCard data-testid="top-bar-curation-card">
+      <UiCardHeader :title="t('bookmarks.topBarCardTitle')">
+        <template #icon><PanelTop class="w-4 h-4 text-sys-blue" /></template>
+        <template #actions>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
+            {{ topBarEntries.length }} / {{ bookmarks.length }}
+          </span>
+        </template>
+      </UiCardHeader>
+
+      <p class="text-[12px] text-label-tertiary leading-relaxed">
+        {{ t('bookmarks.topBarCardDesc') }}
+      </p>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <UiButton
+          size="xs"
+          variant="desktop"
+          data-testid="top-bar-add-current-btn"
+          :disabled="!currentPageBookmarkUrl"
+          :title="t('bookmarks.topBarAddCurrentTip')"
+          @click="addCurrentPageToTopBarOnly"
+        >
+          <template #icon><Plus class="w-3 h-3" /></template>
+          {{ t('bookmarks.topBarAddCurrentBtn') }}
+        </UiButton>
+        <UiButton
+          v-if="hasVisibleActionBookmarks"
+          size="xs"
+          variant="desktop"
+          data-testid="top-bar-hide-actions-btn"
+          :title="t('bookmarks.topBarHideActionsTip')"
+          @click="hideActionBookmarksFromTopBar"
+        >
+          <template #icon><EyeOff class="w-3 h-3" /></template>
+          {{ t('bookmarks.topBarHideActionsBtn') }}
+        </UiButton>
+        <UiButton
+          v-if="hasHiddenTopLevelBookmarks"
+          size="xs"
+          variant="desktop"
+          data-testid="top-bar-show-all-btn"
+          @click="showAllTopLevelInTopBar"
+        >
+          {{ t('bookmarks.topBarShowAllTopLevelBtn') }}
+        </UiButton>
+        <UiButton
+          v-if="topBarOrderIsCustom"
+          size="xs"
+          variant="desktop"
+          data-testid="top-bar-reset-order-btn"
+          @click="resetTopBarOrder"
+        >
+          <template #icon><RotateCcw class="w-3 h-3" /></template>
+          {{ t('bookmarks.topBarResetOrderBtn') }}
+        </UiButton>
+      </div>
+
+      <UiInsetPanel
+        borderless
+        data-testid="top-bar-order-list"
+        class="flex flex-wrap gap-1.5"
+      >
+        <div
+          v-if="topBarEntries.length === 0"
+          class="w-full text-center text-[12px] text-label-tertiary py-2"
+        >
+          {{ t('bookmarks.topBarEmptyList') }}
+        </div>
+        <div
+          v-for="(entry, pos) in topBarEntries"
+          :key="`topbar-${entry.key}`"
+          data-testid="top-bar-order-item"
+          class="inline-flex items-center gap-1 rounded-lg pl-2 pr-1 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary"
+          :title="`${entry.item.name} (${entry.item.url})`"
+        >
+          <span
+            class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
+            :style="{ backgroundColor: entry.item.background || '#297fc8' }"
+          />
+          <span class="font-medium max-w-[112px] truncate">{{ entry.item.name || 'NoName' }}</span>
+          <Folder
+            v-if="entry.hasChildren"
+            class="w-3 h-3 shrink-0 text-label-tertiary"
+            :stroke-width="1.8"
+          />
+          <span
+            v-else-if="entry.item.parent > 0"
+            class="px-1 rounded bg-black/[0.06] dark:bg-white/[0.10] text-[10px] font-mono tnum text-label-tertiary"
+          >
+            #{{ entry.item.parent }}
+          </span>
+          <span class="inline-flex items-center gap-0.5 ml-0.5">
+            <button
+              type="button"
+              data-testid="top-bar-move-left"
+              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+              :disabled="pos === 0"
+              :title="t('bookmarks.topBarMoveLeftTip')"
+              :aria-label="t('bookmarks.topBarMoveLeftTip')"
+              @click="moveTopBarEntry(entry.originalIndex, pos - 1)"
+            >
+              <ChevronLeft class="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              data-testid="top-bar-move-right"
+              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+              :disabled="pos === topBarEntries.length - 1"
+              :title="t('bookmarks.topBarMoveRightTip')"
+              :aria-label="t('bookmarks.topBarMoveRightTip')"
+              @click="moveTopBarEntry(entry.originalIndex, pos + 1)"
+            >
+              <ChevronRight class="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              data-testid="top-bar-remove-item"
+              class="w-5 h-5 rounded flex items-center justify-center text-label-tertiary hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+              :title="t('bookmarks.removeFromTopBarTip')"
+              :aria-label="t('bookmarks.removeFromTopBarTip')"
+              @click="toggleBookmarkInTopBar(entry.originalIndex)"
+            >
+              <X class="w-3 h-3" />
+            </button>
+          </span>
+        </div>
+      </UiInsetPanel>
+
+      <div v-if="topBarCandidates.length > 0" data-testid="top-bar-candidates" class="flex flex-col gap-1.5 pt-1 hairline-t">
+        <span class="text-[11px] font-medium text-label-tertiary">
+          {{ t('bookmarks.topBarCandidatesLabel') }}
+        </span>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="cand in topBarCandidates"
+            :key="`cand-${cand.listIndex}`"
+            type="button"
+            data-testid="top-bar-add-candidate"
+            class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
+            :title="t('bookmarks.pinToTopBarTip')"
+            @click="toggleBookmarkInTopBar(cand.listIndex)"
+          >
+            <Plus class="w-3 h-3 shrink-0 text-label-tertiary" />
+            <span
+              class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
+              :style="{ backgroundColor: cand.item.background || '#297fc8' }"
+            />
+            <span v-if="cand.parentName" class="text-[11px] text-label-tertiary">{{ cand.parentName }} /</span>
+            <span class="max-w-[112px] truncate">{{ cand.item.name || 'NoName' }}</span>
+          </button>
         </div>
       </div>
     </UiCard>

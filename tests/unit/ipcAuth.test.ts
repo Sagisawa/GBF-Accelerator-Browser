@@ -88,6 +88,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       importFromJsonText: vi.fn(() => ({ ok: true })),
       exportPayload: vi.fn(() => ({ items: [] })),
       activateBookmarkByIndex: vi.fn(() => true),
+      reorderTopBarBookmark: vi.fn(() => ({ list: [], config: {} })),
       setHoveredIndex: vi.fn(),
       setOverlayInteractive: vi.fn(),
       showOverlayContextMenu: vi.fn(),
@@ -1158,6 +1159,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const setTierHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER)!
     const setOrderHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER)!
     const shellActivateHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL)!
+    const reorderTopBarHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR)!
     const popupBookmarkHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
     const overlayActivateListener = ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!
 
@@ -1165,6 +1167,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       expect(() => setTierHandler(badEvent, 2)).toThrow('Unauthorized IPC sender')
       expect(() => setOrderHandler(badEvent, 'bookmarks-first')).toThrow('Unauthorized IPC sender')
       expect(() => shellActivateHandler(badEvent, 0)).toThrow('Unauthorized IPC sender')
+      expect(() => reorderTopBarHandler(badEvent, 0, 1)).toThrow('Unauthorized IPC sender')
       expect(() => popupBookmarkHandler(badEvent, { mode: 'all' })).toThrow(
         'Unauthorized IPC sender',
       )
@@ -1179,6 +1182,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     })
     expect(shellActivateHandler(shellEvent, 2)).toEqual({ ok: true })
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(2, 'default')
+    reorderTopBarHandler(shellEvent, 3, 0)
+    expect(bookmarkManager.reorderTopBarBookmark).toHaveBeenCalledWith(3, 0)
 
     popupBookmarkHandler(shellEvent, { mode: 'all', anchorX: 120 })
     expect(runtime.windowManager.popupToolbarMenu).toHaveBeenCalledWith(

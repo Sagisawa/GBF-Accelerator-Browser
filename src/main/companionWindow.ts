@@ -53,6 +53,7 @@ import {
   isFocusAddressBarShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
+import { extractBookmarkUrlFromPageUrl } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -2585,7 +2586,13 @@ export class CompanionWindowManager {
             topChromeTier: entry.resolvedTopChromeTier,
             topChromeOrder: this.getEntryTopChromeOrder(entry),
             ...(options?.includeBookmarks
-              ? { bookmarks: this.bookmarkManager?.getState().list ?? [] }
+              ? (() => {
+                  const bmState = this.bookmarkManager?.getState()
+                  return {
+                    bookmarks: bmState?.list ?? [],
+                    bookmarkTopBarOrder: bmState?.config?.topBarOrder ?? [],
+                  }
+                })()
               : {}),
           }),
     })
@@ -2684,6 +2691,9 @@ export class CompanionWindowManager {
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
       openBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      reorderTopBarBookmark: (fromIndex, toPosition) => {
+        this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
+      },
     }
     dispatchCompanionTitlebarAction(payload, hooks)
   }
@@ -2731,17 +2741,39 @@ export class CompanionWindowManager {
     },
   ): void {
     if (entry.win.isDestroyed() || entry.windowKind === 'external') return
-    const list = this.bookmarkManager?.getState().list ?? []
+    const bmState = this.bookmarkManager?.getState()
+    const list = bmState?.list ?? []
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentUrl)
+    const canAddCurrentPage = Boolean(normalizedCurrent && normalizedCurrent !== 'none')
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: payload.mode,
       list,
+      topBarOrder: bmState?.config?.topBarOrder,
       bookmarkIndex: payload.bookmarkIndex,
       parentId: payload.parentId,
       currentTier: entry.resolvedTopChromeTier,
       currentOrder: this.getEntryTopChromeOrder(entry),
-      t: (key) => this.t(key),
+      canAddCurrentPage,
+      t: (key, params) => this.t(key, params),
       onActivateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+      },
+      onOpenInCompanion: (index) => {
+        this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
+      },
+      onEditBookmark: (index) => this.onOpenBookmarkManager?.(index),
+      onMoveTopBarBookmark: (index, direction) => {
+        this.bookmarkManager?.moveTopBarBookmark(index, direction)
+      },
+      onSetTopBarVisible: (index, visible) => {
+        this.bookmarkManager?.setBookmarkTopBarVisible(index, visible)
+      },
+      onAddCurrentPageToTopBar: () => {
+        this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
+      },
+      onResetTopBarOrder: () => {
+        this.bookmarkManager?.resetTopBarOrder()
       },
       onOpenBookmarkManager: () => this.onOpenBookmarkManager?.(),
       onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),

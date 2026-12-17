@@ -230,6 +230,7 @@ export const IPC_CHANNELS = {
   BOOKMARK_STATE_CHANGED: 'bookmark:stateChanged',
   BOOKMARK_ACTIVATE_INDEX: 'bookmark:activateIndex',
   BOOKMARK_ACTIVATE_FROM_SHELL: 'bookmark:activateFromShell',
+  BOOKMARK_REORDER_TOP_BAR: 'bookmark:reorderTopBar',
   BOOKMARK_SET_HOVERED_INDEX: 'bookmark:setHoveredIndex',
   BOOKMARK_OVERLAY_SET_INTERACTIVE: 'bookmark:overlaySetInteractive',
   BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',

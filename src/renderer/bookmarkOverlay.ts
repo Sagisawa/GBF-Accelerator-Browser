@@ -7,6 +7,7 @@ import {
   getBookmarkCustomFontSize,
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
+  isBookmarkShownInOverlay,
   type BookmarkItem,
   type BookmarkOverlayState,
 } from '@shared/bookmarks'
@@ -415,10 +416,12 @@ function reconcileContainerEl(
 function renderBookmarks(): void {
   if (!rootEl || !currentState) return
 
-  const indexed: IndexedBookmark[] = currentState.list.map((item, originalIndex) => ({
-    item,
-    originalIndex,
-  }))
+  const indexed: IndexedBookmark[] = currentState.list
+    .map((item, originalIndex) => ({
+      item,
+      originalIndex,
+    }))
+    .filter((entry) => isBookmarkShownInOverlay(entry.item))
   const parentEntries = indexed.filter((e) => !e.item.parent)
   const childEntries = indexed.filter((e) => Boolean(e.item.parent))
 

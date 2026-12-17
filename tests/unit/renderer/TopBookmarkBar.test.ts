@@ -133,4 +133,117 @@ describe('TopBookmarkBar.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('respects custom topBarOrder, visibility flags, pinned child items, all-hidden state, and pointer drag-to-reorder', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+    store.bookmarkState = reactive({
+      config: {
+        ...DEFAULT_BOOKMARK_CONFIG,
+        topBarOrder: ['bm-c', 'bm-child', 'bm-a'],
+      },
+      list: [
+        { id: 'bm-a', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        {
+          id: 'bm-hidden',
+          name: '刷新',
+          url: 'reload',
+          background: '#bb1155',
+          index: 2,
+          parent: 0,
+          keymap: '',
+          showInTopBar: false,
+        },
+        { id: 'bm-c', name: '共斗', url: '#coopraid', background: '#ffeb3b', index: 3, parent: 0, keymap: '' },
+        {
+          id: 'bm-child',
+          name: '子页',
+          url: '#arcarum2',
+          background: '#259a80',
+          index: 1,
+          parent: 1,
+          keymap: '',
+          showInTopBar: true,
+        },
+      ],
+    })
+
+    const reorderSpy = vi.spyOn(store, 'reorderTopBarBookmark').mockResolvedValue(null)
+    const activateSpy = vi.spyOn(store, 'activateBookmarkFromShell').mockResolvedValue()
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const items = wrapper.findAll('[data-testid="top-bookmark-item"]')
+    expect(items.map((el) => el.text())).toEqual(['共斗', '子页', '首页'])
+
+    // Stub bounding rects for the 3 slots so drag midpoint calculation is deterministic
+    const slotEls = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    expect(slotEls).toHaveLength(3)
+    const rects = [
+      { left: 0, width: 60, right: 60, top: 0, bottom: 32, height: 32 },
+      { left: 64, width: 60, right: 124, top: 0, bottom: 32, height: 32 },
+      { left: 128, width: 60, right: 188, top: 0, bottom: 32, height: 32 },
+    ]
+    slotEls.forEach((slot, idx) => {
+      vi.spyOn(slot.element, 'getBoundingClientRect').mockReturnValue(rects[idx] as DOMRect)
+    })
+
+    // Drag first chip ('共斗', originalIndex 2) past the last chip midpoint (x = 180)
+    const downEvt = new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 16 })
+    slotEls[0]!.element.dispatchEvent(downEvt)
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 180, clientY: 16 }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="top-bookmark-drop-indicator"]').exists()).toBe(true)
+
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 180, clientY: 16 }))
+    await wrapper.vm.$nextTick()
+    expect(reorderSpy).toHaveBeenCalledWith(2, 2)
+
+    // Trailing click immediately after drag is suppressed so it never navigates accidentally
+    await items[0]!.trigger('click')
+    expect(activateSpy).not.toHaveBeenCalled()
+
+    // Escape cancels an in-progress drag without emitting reorder
+    reorderSpy.mockClear()
+    slotEls[0]!.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 20, clientY: 16 }),
+    )
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 2, clientX: 180, clientY: 16 }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 180, clientY: 16 }))
+    expect(reorderSpy).not.toHaveBeenCalled()
+
+    // When bookmarks exist but all are hidden from top bar, show the dedicated all-hidden hint
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        {
+          id: 'bm-only',
+          name: '首页',
+          url: '#mypage',
+          background: '#297fc8',
+          index: 1,
+          parent: 0,
+          keymap: '',
+          showInTopBar: false,
+        },
+      ],
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="top-bookmark-manage-empty"]').text()).toContain(
+      translate('zh', 'toolbar.bookmarkBarAllHidden'),
+    )
+
+    wrapper.unmount()
+  })
 })

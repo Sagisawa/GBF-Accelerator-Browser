@@ -868,6 +868,7 @@ export type CompanionTitlebarAction =
   | 'activateBookmark'
   | 'popupBookmarkMenu'
   | 'openBookmarkManager'
+  | 'reorderTopBarBookmark'
 
 export interface CompanionTitlebarActionPayload {
   action: CompanionTitlebarAction
@@ -879,6 +880,7 @@ export interface CompanionTitlebarActionPayload {
   extraHeight?: number | null
   animateBack?: boolean
   bookmarkIndex?: number
+  targetPosition?: number
   bookmarkMenuMode?: 'all' | 'folder' | 'context'
   parentId?: number
 }
@@ -922,6 +924,7 @@ export interface CompanionTitlebarState {
   topChromeTier?: TopChromeTier
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
+  bookmarkTopBarOrder?: string[]
 }
 
 export interface CompanionTitlebarMaxButtonState {

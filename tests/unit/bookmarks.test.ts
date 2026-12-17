@@ -27,12 +27,22 @@ import {
   getBookmarkItemOuterWidth,
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
+  hideTopBarActionBookmarksInState,
+  isBookmarkShownInOverlay,
+  isBookmarkShownInTopBar,
+  isTopBarOrderCustomized,
   localizeDefaultBookmarks,
+  moveTopBarBookmarkInState,
+  reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
+  resolveTopBarBookmarks,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
+  setBookmarkTopBarVisibleInState,
+  shouldOpenExternalBookmarkInCompanion,
+  showAllTopLevelInTopBarState,
 } from '../../src/shared/bookmarks'
 
 const tempDirs: string[] = []
@@ -1100,5 +1110,190 @@ describe('bookmarks', () => {
     const html = fs.readFileSync(htmlPath, 'utf8')
     expect(html).toContain('#gbf-bookmark-lacia.is-expanded a.bookmark-item-lacia {')
     expect(html).not.toMatch(/#gbf-bookmark-lacia\.is-expanded\s+\.bookmark-item-lacia\b/)
+  })
+
+  it('supports independent top-bar visibility, pinned child items, top-bar-only items, and ordering without altering overlay slots', () => {
+    const initialState = sanitizeBookmarkState({
+      list: [
+        { id: 'bm-home', name: '首页', url: '#mypage', background: '#297fc8', index: 3, parent: 0, keymap: 'H' },
+        { id: 'bm-folder', name: '常用组', url: 'none', background: '#5fc829', index: 10, parent: 0, keymap: '' },
+        { id: 'bm-child', name: '子页', url: '#arcarum2', background: '#259a80', index: 1, parent: 10, keymap: '' },
+        { id: 'bm-reload', name: '刷新', url: 'reload', background: '#bb1155', index: 18, parent: 0, keymap: '' },
+        {
+          id: 'bm-toponly',
+          name: 'Wiki',
+          url: 'https://gbf.wiki/',
+          background: '#ff972d',
+          index: 25,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+      ],
+      config: {},
+    })
+
+    // Default projection: top-level items only, sorted by index, overlay-only check respects showInOverlay
+    const defaultTop = resolveTopBarBookmarks(initialState.list, initialState.config.topBarOrder)
+    expect(defaultTop.map((e) => e.item.name)).toEqual(['首页', '常用组', '刷新', 'Wiki'])
+    expect(defaultTop[1]!.hasChildren).toBe(true)
+    expect(isBookmarkShownInOverlay(initialState.list.find((b) => b.id === 'bm-toponly')!)).toBe(false)
+    expect(isBookmarkShownInOverlay(initialState.list.find((b) => b.id === 'bm-home')!)).toBe(true)
+    expect(isBookmarkShownInTopBar(initialState.list.find((b) => b.id === 'bm-child')!)).toBe(false)
+    expect(isTopBarOrderCustomized(initialState.list, initialState.config.topBarOrder)).toBe(false)
+
+    // Reorder Wiki (orig index of Wiki) to slot 0 without changing its overlay slot `index` or folder `parent`
+    const wikiOrigIdx = initialState.list.findIndex((b) => b.id === 'bm-toponly')
+    const reordered = reorderTopBarBookmarkList(initialState, wikiOrigIdx, 0)
+    expect(
+      resolveTopBarBookmarks(reordered.list, reordered.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['Wiki', '首页', '常用组', '刷新'])
+    expect(reordered.list.find((b) => b.id === 'bm-toponly')!.index).toBe(25)
+    expect(reordered.list.find((b) => b.id === 'bm-folder')!.index).toBe(10)
+    expect(reordered.list.find((b) => b.id === 'bm-child')!.parent).toBe(10)
+    expect(isTopBarOrderCustomized(reordered.list, reordered.config.topBarOrder)).toBe(true)
+
+    // Move right and start helpers
+    const movedRight = moveTopBarBookmarkInState(reordered, wikiOrigIdx, 'right')
+    expect(
+      resolveTopBarBookmarks(movedRight.list, movedRight.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '刷新'])
+
+    // Pin child bookmark directly to the top bar while keeping parent === 10
+    const childOrigIdx = movedRight.list.findIndex((b) => b.id === 'bm-child')
+    const withChild = setBookmarkTopBarVisibleInState(movedRight, childOrigIdx, true)
+    expect(withChild.list[childOrigIdx]!.parent).toBe(10)
+    expect(withChild.list[childOrigIdx]!.showInTopBar).toBe(true)
+    expect(
+      resolveTopBarBookmarks(withChild.list, withChild.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '刷新', '子页'])
+
+    // Hide action bookmarks (reload) from top bar without affecting other items
+    const withoutActions = hideTopBarActionBookmarksInState(withChild)
+    expect(
+      resolveTopBarBookmarks(withoutActions.list, withoutActions.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '子页'])
+    expect(isBookmarkShownInOverlay(withoutActions.list.find((b) => b.id === 'bm-reload')!)).toBe(true)
+
+    // Restore all top-level bookmarks back to top bar
+    const restoredAll = showAllTopLevelInTopBarState(withoutActions)
+    expect(
+      resolveTopBarBookmarks(restoredAll.list, restoredAll.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '子页', '刷新'])
+  })
+
+  it('persists top-bar curation, adds current page to top bar, routes external bookmarks to companion, and roundtrips export/import', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-topbar-mgr-'))
+    tempDirs.push(userDataDir)
+
+    let currentUrl = 'https://game.granbluefantasy.jp/#party/index/0/npc/0'
+    const navigated: string[] = []
+    const companionOpened: string[] = []
+    const mainWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => false,
+      focus: vi.fn(),
+    }
+
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => mainWin as never,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => currentUrl,
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+        openInCompanionWindow: (url) => companionOpened.push(url),
+      },
+      persistDebounceMs: 0,
+    })
+
+    // Add current page (#party/index/0/npc/0) -> creates top-bar-only item (showInOverlay: false)
+    const afterAdd = manager.addCurrentPageToTopBar()
+    expect(afterAdd).not.toBeNull()
+    const addedItem = afterAdd!.list.find((item) => item.url === '#party/index/0/npc/0')
+    expect(addedItem).toBeDefined()
+    expect(addedItem!.showInOverlay).toBe(false)
+    expect(isBookmarkShownInTopBar(addedItem!)).toBe(true)
+
+    // Hide it from top bar, then calling addCurrentPageToTopBar again re-pins instead of duplicating
+    const addedIdx = afterAdd!.list.findIndex((item) => item.url === '#party/index/0/npc/0')
+    manager.setBookmarkTopBarVisible(addedIdx, false)
+    expect(isBookmarkShownInTopBar(manager.getState().list[addedIdx]!)).toBe(false)
+    const afterRepin = manager.addCurrentPageToTopBar()!
+    expect(afterRepin.list.filter((item) => item.url === '#party/index/0/npc/0')).toHaveLength(1)
+    expect(isBookmarkShownInTopBar(afterRepin.list.find((item) => item.url === '#party/index/0/npc/0')!)).toBe(true)
+
+    // Reorder it to position 0 & verify export/import roundtrip preserves topBarOrder and visibility
+    const repinnedIdx = afterRepin.list.findIndex((item) => item.url === '#party/index/0/npc/0')
+    const reordered = manager.reorderTopBarBookmark(repinnedIdx, 0)
+    expect(resolveTopBarBookmarks(reordered.list, reordered.config.topBarOrder)[0]?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
+
+    // External URL bookmark opens in companion by default without focusing main window
+    manager.setList([
+      ...reordered.list,
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/Main_Page',
+        background: '#ff972d',
+        index: 50,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ])
+    const wikiIdx = manager.getState().list.findIndex((item) => item.id === 'bm-wiki')
+    expect(shouldOpenExternalBookmarkInCompanion(manager.getState().config)).toBe(true)
+    manager.activateBookmarkByIndex(wikiIdx)
+    expect(companionOpened).toEqual(['https://gbf.wiki/Main_Page'])
+    expect(navigated).toEqual([])
+    expect(mainWin.focus).not.toHaveBeenCalled()
+
+    // Turning openExternalInCompanion off navigates in main view instead
+    manager.updateConfig({ openExternalInCompanion: false })
+    manager.activateBookmarkByIndex(wikiIdx)
+    expect(navigated).toEqual(['https://gbf.wiki/Main_Page'])
+    expect(mainWin.focus).toHaveBeenCalledTimes(1)
+
+    // Explicit openBookmarkInCompanion opens navigable URL and ignores action bookmarks
+    expect(manager.openBookmarkInCompanion(wikiIdx)).toBe(true)
+    expect(companionOpened).toEqual(['https://gbf.wiki/Main_Page', 'https://gbf.wiki/Main_Page'])
+    const reloadIdx = manager.getState().list.findIndex((item) => item.url === 'reload')
+    expect(manager.openBookmarkInCompanion(reloadIdx)).toBe(false)
+
+    // Export & import into fresh manager keeps topBarOrder, showInOverlay, and openExternalInCompanion
+    const exportedJson = JSON.stringify(manager.exportPayload())
+    manager.resetDefaults()
+    expect(manager.getState().config.topBarOrder).toBeUndefined()
+
+    const importRes = manager.importFromJsonText(exportedJson)
+    expect(importRes.ok).toBe(true)
+    expect(importRes.state.config.openExternalInCompanion).toBe(false)
+    expect(resolveTopBarBookmarks(importRes.state.list, importRes.state.config.topBarOrder)[0]?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
+    expect(importRes.state.list.find((item) => item.id === 'bm-wiki')?.showInOverlay).toBe(false)
+
+    // Resetting top-bar order clears topBarOrder cleanly
+    manager.resetTopBarOrder()
+    expect(manager.getState().config.topBarOrder).toBeUndefined()
+
+    // Current URL switched to external page also works cleanly in addCurrentPageToTopBar
+    currentUrl = 'https://gbf.huijiwiki.com/wiki/首页'
+    const afterExternalAdd = manager.addCurrentPageToTopBar()!
+    expect(
+      afterExternalAdd.list.some((item) => item.url === 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5'),
+    ).toBe(true)
+
+    manager.dispose()
   })
 })

@@ -643,6 +643,66 @@ describe('CompanionTitlebarApp.vue', () => {
       await flushPromises()
       expect(wrapper.findAll('[data-testid="top-bookmark-item"]')).toHaveLength(1)
 
+      // Custom bookmarkTopBarOrder renders reordered items, survives bookmark-omitted updates, and drag dispatches reorderTopBarBookmark
+      onStateListener!({
+        ...gameState,
+        topChromeTier: 2,
+        topChromeOrder: 'bookmarks-first',
+        bookmarks: [
+          { id: 'bm-1', name: 'MyPage', url: '#mypage', index: 1, parent: 0, background: '#38bdf8', keymap: '' },
+          { id: 'bm-2', name: 'Co-op', url: '#coopraid', index: 2, parent: 0, background: '#ffeb3b', keymap: '' },
+        ],
+        bookmarkTopBarOrder: ['bm-2', 'bm-1'],
+      })
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid="top-bookmark-item"]').map((el) => el.text())).toEqual([
+        'Co-op',
+        'MyPage',
+      ])
+      const omittedAgain: CompanionTitlebarState = {
+        ...gameState,
+        topChromeTier: 2,
+        topChromeOrder: 'bookmarks-first',
+      }
+      delete omittedAgain.bookmarks
+      delete omittedAgain.bookmarkTopBarOrder
+      onStateListener!(omittedAgain)
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid="top-bookmark-item"]').map((el) => el.text())).toEqual([
+        'Co-op',
+        'MyPage',
+      ])
+
+      const compSlots = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+      vi.spyOn(compSlots[0]!.element, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        width: 60,
+        right: 60,
+        top: 0,
+        bottom: 32,
+        height: 32,
+      } as DOMRect)
+      vi.spyOn(compSlots[1]!.element, 'getBoundingClientRect').mockReturnValue({
+        left: 64,
+        width: 60,
+        right: 124,
+        top: 0,
+        bottom: 32,
+        height: 32,
+      } as DOMRect)
+      actionSpy.mockClear()
+      compSlots[0]!.element.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 0, pointerId: 9, clientX: 10, clientY: 16 }),
+      )
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 9, clientX: 115, clientY: 16 }))
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, clientX: 115, clientY: 16 }))
+      await flushPromises()
+      expect(actionSpy).toHaveBeenCalledWith({
+        action: 'reorderTopBarBookmark',
+        bookmarkIndex: 1,
+        targetPosition: 1,
+      })
+
       // Narrow external page in a GBF companion keeps the fallback globe visible when the dedicated address row is active
       onStateListener!({
         ...gameState,

@@ -228,6 +228,16 @@ export function registerToolsIpc(ctx: IpcContext): void {
     ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
     return { ok: true }
   })
+  ipcMain.handle(
+    IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR,
+    (event, fromIndex: number, toPosition: number) => {
+      requireShellSender(event.sender)
+      if (!Number.isInteger(fromIndex) || !Number.isInteger(toPosition)) {
+        return ctx.bookmarkManager.getState()
+      }
+      return ctx.bookmarkManager.reorderTopBarBookmark(fromIndex, toPosition)
+    },
+  )
   ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return

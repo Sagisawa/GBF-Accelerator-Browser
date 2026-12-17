@@ -1,31 +1,39 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { Bookmark, ChevronDown, ChevronsRight } from 'lucide-vue-next'
-import { formatBookmarkKeymapLabel, type BookmarkItem } from '@shared/bookmarks'
+import {
+  formatBookmarkKeymapLabel,
+  resolveTopBarBookmarks,
+  type BookmarkItem,
+  type TopBarBookmarkEntry,
+} from '@shared/bookmarks'
 import type { AppLanguage } from '@shared/types'
 
-interface TopBookmarkEntry {
-  item: BookmarkItem
-  originalIndex: number
-  hasChildren: boolean
-}
+const DRAG_THRESHOLD_PX = 5
+const EDGE_AUTOSCROLL_PX = 24
+const EDGE_AUTOSCROLL_STEP = 12
 
 const props = withDefaults(
   defineProps<{
     bookmarks: readonly BookmarkItem[]
+    topBarOrder?: readonly string[]
     language: AppLanguage
     hasRowBelow?: boolean
     emptyLabel: string
+    allHiddenLabel?: string
     manageLabel: string
     moreTip: string
   }>(),
   {
+    topBarOrder: undefined,
     hasRowBelow: false,
+    allHiddenLabel: undefined,
   },
 )
 
 const emit = defineEmits<{
   activate: [index: number]
+  reorder: [payload: { fromIndex: number; toPosition: number }]
   'popup-folder': [payload: { anchorX?: number; parentId: number }]
   'popup-context': [payload: { anchorX?: number; bookmarkIndex: number }]
   'popup-all': [payload: { anchorX?: number }]
@@ -34,25 +42,186 @@ const emit = defineEmits<{
 
 const stripRef = ref<HTMLElement | null>(null)
 
-const topLevelBookmarks = computed<TopBookmarkEntry[]>(() => {
-  const list = props.bookmarks ?? []
-  const childParents = new Set<number>()
-  for (const item of list) {
-    if (item.parent > 0) {
-      childParents.add(item.parent)
+const topBarBookmarks = computed<TopBarBookmarkEntry[]>(() =>
+  resolveTopBarBookmarks(props.bookmarks ?? [], props.topBarOrder),
+)
+
+const effectiveEmptyLabel = computed(() =>
+  (props.bookmarks?.length ?? 0) > 0 && props.allHiddenLabel
+    ? props.allHiddenLabel
+    : props.emptyLabel,
+)
+
+interface PendingDragState {
+  pointerId: number
+  startX: number
+  startY: number
+  fromPos: number
+  fromOriginalIndex: number
+  captureEl: HTMLElement | null
+}
+
+let pendingDrag: PendingDragState | null = null
+let suppressNextClick = false
+let suppressClickResetTimer: number | null = null
+const draggingFromPos = ref<number | null>(null)
+const dropInsertSlot = ref<number | null>(null)
+
+function removeDragWindowListeners(): void {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerCancel)
+  window.removeEventListener('blur', cancelActiveDrag)
+  window.removeEventListener('keydown', onWindowKeyDown)
+}
+
+function clearDragState(): void {
+  if (pendingDrag?.captureEl) {
+    try {
+      pendingDrag.captureEl.releasePointerCapture?.(pendingDrag.pointerId)
+    } catch {
+      // Ignore if pointer capture was already released
     }
   }
-  return list
-    .map((item, originalIndex) => ({
-      item,
-      originalIndex,
-      hasChildren: item.parent === 0 && item.index > 0 && childParents.has(item.index),
-    }))
-    .filter(({ item }) => item.parent === 0)
-    .sort((a, b) => a.item.index - b.item.index)
-})
+  pendingDrag = null
+  draggingFromPos.value = null
+  dropInsertSlot.value = null
+  removeDragWindowListeners()
+}
 
-function formatTooltip(entry: TopBookmarkEntry): string {
+function cancelActiveDrag(): void {
+  clearDragState()
+}
+
+function onWindowKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    cancelActiveDrag()
+  }
+}
+
+function computeDropSlot(clientX: number): number {
+  const strip = stripRef.value
+  const total = topBarBookmarks.value.length
+  if (!strip || total === 0) return 0
+  const slotEls = strip.querySelectorAll<HTMLElement>('[data-testid="top-bookmark-slot"]')
+  for (let i = 0; i < slotEls.length; i += 1) {
+    const rect = slotEls[i]!.getBoundingClientRect()
+    const mid = rect.left + rect.width / 2
+    if (clientX < mid) {
+      return i
+    }
+  }
+  return total
+}
+
+function onWindowPointerMove(event: PointerEvent): void {
+  if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
+  if (draggingFromPos.value === null) {
+    const dist = Math.hypot(event.clientX - pendingDrag.startX, event.clientY - pendingDrag.startY)
+    if (dist < DRAG_THRESHOLD_PX) return
+    draggingFromPos.value = pendingDrag.fromPos
+    dropInsertSlot.value = pendingDrag.fromPos
+    try {
+      pendingDrag.captureEl?.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore environments without pointer capture support
+    }
+  }
+
+  event.preventDefault()
+  const strip = stripRef.value
+  if (strip && strip.scrollWidth > strip.clientWidth) {
+    const stripRect = strip.getBoundingClientRect()
+    if (event.clientX < stripRect.left + EDGE_AUTOSCROLL_PX) {
+      strip.scrollLeft = Math.max(0, strip.scrollLeft - EDGE_AUTOSCROLL_STEP)
+    } else if (event.clientX > stripRect.right - EDGE_AUTOSCROLL_PX) {
+      strip.scrollLeft = Math.min(
+        strip.scrollWidth - strip.clientWidth,
+        strip.scrollLeft + EDGE_AUTOSCROLL_STEP,
+      )
+    }
+  }
+  dropInsertSlot.value = computeDropSlot(event.clientX)
+}
+
+function onWindowPointerUp(event: PointerEvent): void {
+  if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
+  const wasDragging = draggingFromPos.value !== null
+  const fromPos = pendingDrag.fromPos
+  const fromOriginalIndex = pendingDrag.fromOriginalIndex
+  const finalSlot = wasDragging ? (dropInsertSlot.value ?? computeDropSlot(event.clientX)) : null
+  const total = topBarBookmarks.value.length
+
+  clearDragState()
+
+  if (!wasDragging || finalSlot === null || total <= 1) return
+
+  suppressNextClick = true
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+  }
+  suppressClickResetTimer = window.setTimeout(() => {
+    suppressNextClick = false
+    suppressClickResetTimer = null
+  }, 0)
+
+  const rawTarget = finalSlot > fromPos ? finalSlot - 1 : finalSlot
+  const targetPos = Math.max(0, Math.min(total - 1, rawTarget))
+  if (targetPos !== fromPos) {
+    emit('reorder', { fromIndex: fromOriginalIndex, toPosition: targetPos })
+  }
+}
+
+function onWindowPointerCancel(event: PointerEvent): void {
+  if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
+  cancelActiveDrag()
+}
+
+function onSlotPointerDown(entry: TopBarBookmarkEntry, pos: number, event: PointerEvent): void {
+  if (
+    event.button !== 0 ||
+    (event.pointerType === 'touch' && !event.isPrimary) ||
+    pendingDrag !== null
+  ) {
+    return
+  }
+  if (topBarBookmarks.value.length <= 1) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('[data-testid="top-bookmark-folder-trigger"]')) return
+
+  pendingDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    fromPos: pos,
+    fromOriginalIndex: entry.originalIndex,
+    captureEl: (event.currentTarget as HTMLElement | null) ?? null,
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', onWindowPointerMove)
+    window.addEventListener('pointerup', onWindowPointerUp)
+    window.addEventListener('pointercancel', onWindowPointerCancel)
+    window.addEventListener('blur', cancelActiveDrag)
+    window.addEventListener('keydown', onWindowKeyDown)
+  }
+}
+
+function showInsertBefore(pos: number): boolean {
+  if (draggingFromPos.value === null || dropInsertSlot.value === null) return false
+  if (dropInsertSlot.value !== pos) return false
+  return dropInsertSlot.value !== draggingFromPos.value && dropInsertSlot.value !== draggingFromPos.value + 1
+}
+
+function showInsertAfterLast(pos: number): boolean {
+  const total = topBarBookmarks.value.length
+  if (pos !== total - 1 || draggingFromPos.value === null || dropInsertSlot.value === null) {
+    return false
+  }
+  return dropInsertSlot.value === total && draggingFromPos.value !== total - 1
+}
+
+function formatTooltip(entry: TopBarBookmarkEntry): string {
   const name = entry.item.name || 'NoName'
   if (!entry.item.keymap) return name
   return `${name} [${formatBookmarkKeymapLabel(entry.item.keymap, props.language)}]`
@@ -64,7 +233,11 @@ function getAnchorX(event: MouseEvent): number | undefined {
   return Math.round(el.getBoundingClientRect().left)
 }
 
-function onBookmarkClick(entry: TopBookmarkEntry, event: MouseEvent): void {
+function onBookmarkClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
   if (entry.hasChildren && entry.item.url === 'none') {
     emit('popup-folder', {
       anchorX: getAnchorX(event),
@@ -75,7 +248,11 @@ function onBookmarkClick(entry: TopBookmarkEntry, event: MouseEvent): void {
   emit('activate', entry.originalIndex)
 }
 
-function onBookmarkFolderClick(entry: TopBookmarkEntry, event: MouseEvent): void {
+function onBookmarkFolderClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
   const itemEl = (event.currentTarget as HTMLElement | null)?.parentElement
   const anchorX = itemEl ? Math.round(itemEl.getBoundingClientRect().left) : getAnchorX(event)
   emit('popup-folder', {
@@ -84,7 +261,7 @@ function onBookmarkFolderClick(entry: TopBookmarkEntry, event: MouseEvent): void
   })
 }
 
-function onBookmarkContextMenu(entry: TopBookmarkEntry, event: MouseEvent): void {
+function onBookmarkContextMenu(entry: TopBarBookmarkEntry, event: MouseEvent): void {
   emit('popup-context', {
     anchorX: Math.round(event.clientX),
     bookmarkIndex: entry.originalIndex,
@@ -111,6 +288,14 @@ function onStripWheel(event: WheelEvent): void {
     el.scrollLeft += event.deltaY
   }
 }
+
+onBeforeUnmount(() => {
+  clearDragState()
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+    suppressClickResetTimer = null
+  }
+})
 </script>
 
 <template>
@@ -118,7 +303,10 @@ function onStripWheel(event: WheelEvent): void {
     data-testid="top-bookmark-bar"
     aria-label="Top Bookmarks"
     class="relative h-8 w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center gap-1 px-2 overflow-hidden select-none"
-    :class="hasRowBelow ? '!border-b-0' : ''"
+    :class="[
+      hasRowBelow ? '!border-b-0' : '',
+      draggingFromPos !== null ? 'cursor-grabbing' : '',
+    ]"
     @contextmenu.self.prevent="onStripContextMenu"
   >
     <div
@@ -127,17 +315,26 @@ function onStripWheel(event: WheelEvent): void {
       @wheel="onStripWheel"
       @contextmenu.self.prevent="onStripContextMenu"
     >
-      <template v-if="topLevelBookmarks.length > 0">
+      <template v-if="topBarBookmarks.length > 0">
         <div
-          v-for="entry in topLevelBookmarks"
-          :key="`${entry.originalIndex}-${entry.item.index}`"
-          class="inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors duration-150"
+          v-for="(entry, pos) in topBarBookmarks"
+          :key="entry.key"
+          data-testid="top-bookmark-slot"
+          class="relative inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-[background-color,opacity,transform] duration-150"
+          :class="draggingFromPos === pos ? 'opacity-45 scale-[0.97]' : ''"
+          @pointerdown="onSlotPointerDown(entry, pos, $event)"
         >
+          <span
+            v-if="showInsertBefore(pos)"
+            data-testid="top-bookmark-drop-indicator"
+            class="absolute -left-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+          />
           <button
             type="button"
             data-testid="top-bookmark-item"
             :data-bookmark-index="entry.originalIndex"
             class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+            :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
             :title="formatTooltip(entry)"
             @click="onBookmarkClick(entry, $event)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
@@ -160,6 +357,11 @@ function onStripWheel(event: WheelEvent): void {
           >
             <ChevronDown class="w-3 h-3 shrink-0" :stroke-width="1.8" />
           </button>
+          <span
+            v-if="showInsertAfterLast(pos)"
+            data-testid="top-bookmark-drop-indicator"
+            class="absolute -right-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+          />
         </div>
       </template>
 
@@ -171,7 +373,7 @@ function onStripWheel(event: WheelEvent): void {
         @click="emit('open-manager')"
       >
         <Bookmark class="w-3 h-3 shrink-0" :stroke-width="1.75" />
-        <span>{{ emptyLabel }} · {{ manageLabel }}</span>
+        <span>{{ effectiveEmptyLabel }} · {{ manageLabel }}</span>
       </button>
     </div>
 

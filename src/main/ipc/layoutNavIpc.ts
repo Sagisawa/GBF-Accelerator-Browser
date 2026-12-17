@@ -1,5 +1,6 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { extractBookmarkUrlFromPageUrl } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
@@ -727,18 +728,49 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         typeof payload?.anchorX === 'number' && Number.isFinite(payload.anchorX)
           ? payload.anchorX
           : undefined
-      const list = ctx.bookmarkManager.getState().list ?? []
+      const bmState = ctx.bookmarkManager.getState()
+      const list = bmState?.list ?? []
+      const currentGameUrl = runtime.windowManager.getGameTabInfo?.().url ?? ''
+      const canAddCurrentPage = Boolean(
+        currentGameUrl &&
+          extractBookmarkUrlFromPageUrl(currentGameUrl) &&
+          extractBookmarkUrlFromPageUrl(currentGameUrl) !== 'none',
+      )
       const settings = ctx.appSettingsManager?.getSettings?.()
       const template = buildTopBookmarkPopupMenuTemplate({
         mode,
         list,
+        topBarOrder: bmState?.config?.topBarOrder,
         bookmarkIndex: payload?.bookmarkIndex,
         parentId: payload?.parentId,
         currentTier: settings?.topChromeTier ?? 0,
         currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
-        t: (key) => ctx.t(key),
+        canAddCurrentPage,
+        t: (key, params) => ctx.t(key, params),
         onActivateBookmark: (index) => {
-          ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
+          ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)
+        },
+        onOpenInCompanion: (index) => {
+          ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId)
+        },
+        onEditBookmark: (index) => {
+          if (typeof runtime.windowManager.openBookmarkManager === 'function') {
+            runtime.windowManager.openBookmarkManager(index)
+          } else {
+            runtime.windowManager.setActiveTab('bookmarks')
+          }
+        },
+        onMoveTopBarBookmark: (index, direction) => {
+          ctx.bookmarkManager.moveTopBarBookmark?.(index, direction)
+        },
+        onSetTopBarVisible: (index, visible) => {
+          ctx.bookmarkManager.setBookmarkTopBarVisible?.(index, visible)
+        },
+        onAddCurrentPageToTopBar: () => {
+          ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
+        },
+        onResetTopBarOrder: () => {
+          ctx.bookmarkManager.resetTopBarOrder?.()
         },
         onOpenBookmarkManager: () => {
           if (typeof runtime.windowManager.openBookmarkManager === 'function') {

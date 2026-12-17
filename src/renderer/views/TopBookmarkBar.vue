@@ -33,12 +33,15 @@ function openBookmarkManager(): void {
 <template>
   <TopBookmarkStrip
     :bookmarks="store.bookmarkState.list ?? []"
+    :top-bar-order="store.bookmarkState.config?.topBarOrder"
     :language="store.appSettings.language"
     :has-row-below="hasRowBelow"
     :empty-label="t('toolbar.bookmarkBarEmpty')"
+    :all-hidden-label="t('toolbar.bookmarkBarAllHidden')"
     :manage-label="t('toolbar.bookmarkBarManage')"
     :more-tip="t('toolbar.bookmarkBarMoreTip')"
     @activate="store.activateBookmarkFromShell($event)"
+    @reorder="store.reorderTopBarBookmark($event.fromIndex, $event.toPosition)"
     @popup-folder="store.popupTopBookmarkMenu({ mode: 'folder', ...$event })"
     @popup-context="store.popupTopBookmarkMenu({ mode: 'context', ...$event })"
     @popup-all="store.popupTopBookmarkMenu({ mode: 'all', ...$event })"

@@ -1263,6 +1263,13 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.activateBookmarkFromShell?.(index)
   }
 
+  async function reorderTopBarBookmark(fromIndex: number, toPosition: number): Promise<BookmarkState | null> {
+    if (typeof window.gbfShell.reorderTopBarBookmark !== 'function') return null
+    const next = await window.gbfShell.reorderTopBarBookmark(fromIndex, toPosition)
+    bookmarkState.value = next
+    return next
+  }
+
   async function popupTopBookmarkMenu(payload?: {
     mode?: 'all' | 'folder' | 'context'
     anchorX?: number
@@ -1583,6 +1590,7 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState> {
     const plainList: BookmarkItem[] = list.map((item) => ({
+      ...(item.id ? { id: item.id } : {}),
       name: item.name,
       url: item.url,
       background: item.background,
@@ -1590,6 +1598,8 @@ export const useShellStore = defineStore('shell', () => {
       index: item.index,
       parent: item.parent,
       keymap: item.keymap,
+      ...(item.showInOverlay === false ? { showInOverlay: false } : {}),
+      ...(typeof item.showInTopBar === 'boolean' ? { showInTopBar: item.showInTopBar } : {}),
     }))
     const next = await window.gbfShell.setBookmarkList(plainList)
     bookmarkState.value = next
@@ -1936,6 +1946,7 @@ export const useShellStore = defineStore('shell', () => {
     setTopChromeTier,
     setTopChromeOrder,
     activateBookmarkFromShell,
+    reorderTopBarBookmark,
     popupTopBookmarkMenu,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,

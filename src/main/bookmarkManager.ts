@@ -9,20 +9,32 @@ import {
   type WebContents,
 } from 'electron'
 import {
+  allocateBookmarkId,
   assignBookmarkKeymap,
+  BOOKMARK_PRESET_COLORS,
+  buildDefaultBookmarkNameForUrl,
   computeBookmarkEffectiveScale,
   deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
   describeMouseButton,
+  ensureBookmarkIds,
+  extractBookmarkUrlFromPageUrl,
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
+  isBookmarkShownInTopBar,
+  isTopBarOrderCustomized,
   isUnsupportedMouseKeymap,
   localizeDefaultBookmarks,
+  moveTopBarBookmarkInState,
+  pruneTopBarOrder,
+  reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
+  setBookmarkTopBarVisibleInState,
+  shouldOpenExternalBookmarkInCompanion,
   sortBookmarkList,
   type BookmarkConfig,
   type BookmarkExportPayload,
@@ -30,6 +42,7 @@ import {
   type BookmarkItem,
   type BookmarkOverlayState,
   type BookmarkState,
+  type TopBarMoveDirection,
 } from '@shared/bookmarks'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { translate } from '@shared/i18n'
@@ -199,7 +212,12 @@ export class BookmarkManager {
   private cloneState(): BookmarkState {
     return {
       list: this.state.list.map((item) => ({ ...item })),
-      config: { ...this.state.config },
+      config: {
+        ...this.state.config,
+        ...(this.state.config.topBarOrder
+          ? { topBarOrder: [...this.state.config.topBarOrder] }
+          : {}),
+      },
     }
   }
 
@@ -235,10 +253,18 @@ export class BookmarkManager {
   }
 
   updateConfig(patch: Partial<BookmarkConfig>): BookmarkState {
-    const nextConfig = sanitizeBookmarkConfig({
+    const rawConfig = sanitizeBookmarkConfig({
       ...this.state.config,
       ...patch,
     })
+    const prunedOrder = pruneTopBarOrder(this.state.list, rawConfig.topBarOrder)
+    const nextConfig: BookmarkConfig = prunedOrder
+      ? { ...rawConfig, topBarOrder: prunedOrder }
+      : (() => {
+          const cleaned = { ...rawConfig }
+          delete cleaned.topBarOrder
+          return cleaned
+        })()
     this.state = {
       list: this.state.list.map((item) => ({ ...item })),
       config: nextConfig,
@@ -254,9 +280,19 @@ export class BookmarkManager {
       const next = sanitizeBookmarkItem(item)
       if (next) sanitized.push(next)
     }
+    const nextList = deduplicateBookmarkKeymaps(sortBookmarkList(sanitized))
+    const prunedOrder = pruneTopBarOrder(nextList, this.state.config.topBarOrder)
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(nextList, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = { ...this.state.config }
+    if (nextOrder) {
+      nextConfig.topBarOrder = nextOrder
+    } else {
+      delete nextConfig.topBarOrder
+    }
     this.state = {
-      list: deduplicateBookmarkKeymaps(sortBookmarkList(sanitized)),
-      config: { ...this.state.config },
+      list: nextList,
+      config: nextConfig,
     }
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
@@ -264,6 +300,104 @@ export class BookmarkManager {
     this.saveState(true)
     this.broadcastState()
     return this.getState()
+  }
+
+  reorderTopBarBookmark(fromOriginalIndex: number, toTopBarPosition: number): BookmarkState {
+    this.state = reorderTopBarBookmarkList(this.state, fromOriginalIndex, toTopBarPosition)
+    this.saveState(true)
+    this.broadcastState()
+    return this.getState()
+  }
+
+  moveTopBarBookmark(originalIndex: number, direction: TopBarMoveDirection): BookmarkState {
+    this.state = moveTopBarBookmarkInState(this.state, originalIndex, direction)
+    this.saveState(true)
+    this.broadcastState()
+    return this.getState()
+  }
+
+  setBookmarkTopBarVisible(originalIndex: number, visible: boolean): BookmarkState {
+    this.state = setBookmarkTopBarVisibleInState(this.state, originalIndex, visible)
+    this.saveState(true)
+    this.broadcastState()
+    return this.getState()
+  }
+
+  resetTopBarOrder(): BookmarkState {
+    return this.updateConfig({ topBarOrder: [] })
+  }
+
+  addCurrentPageToTopBar(runtimeId?: string): BookmarkState | null {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return null
+    const bookmarkUrl = extractBookmarkUrlFromPageUrl(ctx.handlers.getCurrentGameUrl())
+    if (!bookmarkUrl || bookmarkUrl === 'none') return null
+
+    const existingHiddenIdx = this.state.list.findIndex(
+      (item) => item.url === bookmarkUrl && !isBookmarkShownInTopBar(item),
+    )
+    if (existingHiddenIdx !== -1) {
+      return this.setBookmarkTopBarVisible(existingHiddenIdx, true)
+    }
+
+    const listWithIds = ensureBookmarkIds(this.state.list)
+    const usedTopIndices = new Set(
+      listWithIds.filter((item) => (item.parent | 0) === 0).map((item) => item.index),
+    )
+    let nextIdx = 1
+    while (usedTopIndices.has(nextIdx) && nextIdx < 100) {
+      nextIdx += 1
+    }
+    const newId = allocateBookmarkId(listWithIds)
+    const color = BOOKMARK_PRESET_COLORS[listWithIds.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+    const newItem: BookmarkItem = {
+      id: newId,
+      name: buildDefaultBookmarkNameForUrl(bookmarkUrl, this.getLanguage()),
+      url: bookmarkUrl,
+      background: color,
+      index: nextIdx,
+      parent: 0,
+      keymap: '',
+      showInOverlay: false,
+    }
+    const nextList = deduplicateBookmarkKeymaps(sortBookmarkList([...listWithIds, newItem]))
+    const hadCustomOrder =
+      Array.isArray(this.state.config.topBarOrder) && this.state.config.topBarOrder.length > 0
+    const nextOrder = hadCustomOrder
+      ? [...(pruneTopBarOrder(nextList, this.state.config.topBarOrder) ?? []), newId]
+      : undefined
+    const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+      ...this.state.config,
+      topBarOrder: nextOrder && isTopBarOrderCustomized(nextList, nextOrder) ? nextOrder : [],
+    })
+    this.state = {
+      list: nextList,
+      config: nextConfig,
+    }
+    for (const runtimeCtx of this.runtimes.values()) {
+      runtimeCtx.hoveredBookmarkIndex = null
+    }
+    this.saveState(true)
+    this.broadcastState()
+    return this.getState()
+  }
+
+  openBookmarkInCompanion(index: number, runtimeId?: string): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
+      return false
+    }
+    const item = this.state.list[index]
+    if (!item) return false
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx?.handlers.openInCompanionWindow) return false
+    const resolved = resolveBookmarkNavigationUrl(
+      item.url,
+      ctx.handlers.getCurrentGameUrl(),
+      ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+    )
+    if (!resolved || resolved.kind !== 'url') return false
+    ctx.handlers.openInCompanionWindow(resolved.url)
+    return true
   }
 
   resetDefaults(): BookmarkState {
@@ -418,7 +552,19 @@ export class BookmarkManager {
     if (!item) return
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
-    this.focusHostWindow(ctx)
+    const resolved = resolveBookmarkNavigationUrl(
+      item.url,
+      ctx.handlers.getCurrentGameUrl(),
+      ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+    )
+    const openingExternalInCompanion =
+      resolved?.kind === 'url' &&
+      shouldOpenExternalBookmarkInCompanion(this.state.config) &&
+      isExternalBrowsingUrl(resolved.url) &&
+      Boolean(ctx.handlers.openInCompanionWindow)
+    if (!openingExternalInCompanion) {
+      this.focusHostWindow(ctx)
+    }
     this.activateBookmarkItem(item, ctx)
   }
 
@@ -455,6 +601,15 @@ export class BookmarkManager {
         case 'none':
           break
       }
+      return
+    }
+
+    if (
+      shouldOpenExternalBookmarkInCompanion(this.state.config) &&
+      isExternalBrowsingUrl(resolved.url) &&
+      ctx.handlers.openInCompanionWindow
+    ) {
+      ctx.handlers.openInCompanionWindow(resolved.url)
       return
     }
 
