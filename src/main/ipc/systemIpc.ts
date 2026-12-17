@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { app, dialog, ipcMain, shell } from 'electron'
-import { resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   ClearAllDataInput,
@@ -243,7 +243,15 @@ export function registerSystemIpc(ctx: IpcContext): void {
       requireShellSender(event.sender)
       const service = ctx.quickSiteFaviconService
       if (!service) return {}
-      const sites = ctx.appSettingsManager.getSettings().addressBarQuickSites ?? []
+      const quickSites = ctx.appSettingsManager.getSettings().addressBarQuickSites ?? []
+      const externalBookmarkSites: QuickSiteItem[] = (ctx.bookmarkManager.getState().list ?? [])
+        .filter((item) => Boolean(item?.url) && isExternalBrowsingUrl(item.url))
+        .map((item) => ({
+          id: item.id || `bookmark:${item.url}`,
+          title: item.name || item.url,
+          url: item.url,
+        }))
+      const sites = [...quickSites, ...externalBookmarkSites]
       const savedOrigins = new Set(
         sites
           .map((site) => resolveQuickSiteFaviconKey(site.url))

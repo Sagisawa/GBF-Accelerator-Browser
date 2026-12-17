@@ -794,7 +794,12 @@ export class DataManagementService {
           ? { addressBarSearchEngine: sanitizeAddressBarSearchEngine(s.addressBarSearchEngine) }
           : {}),
         ...(Array.isArray(s.addressBarQuickSites)
-          ? { addressBarQuickSites: sanitizeAddressBarQuickSites(s.addressBarQuickSites) }
+          ? {
+              addressBarQuickSites:
+                typeof this.deps.bookmarkManager.migrateLegacyQuickSites === 'function'
+                  ? []
+                  : sanitizeAddressBarQuickSites(s.addressBarQuickSites),
+            }
           : {}),
         ...(s.topChromeTier !== undefined
           ? { topChromeTier: sanitizeTopChromeTier(s.topChromeTier) }
@@ -833,6 +838,15 @@ export class DataManagementService {
       }
       if (!bookmarkRes.ok && bookmarkRes.error) {
         warnings.push(bookmarkRes.error)
+      }
+    }
+
+    if (isPlainObject(parsed.appSettings) && Array.isArray(parsed.appSettings.addressBarQuickSites)) {
+      const legacyQuickSites = sanitizeAddressBarQuickSites(parsed.appSettings.addressBarQuickSites)
+      if (legacyQuickSites.length > 0) {
+        // Explicit user backup import: force-write into `bookmarks.json` and keep
+        // `app-settings.json` cleared above so deleted bookmarks never resurrect on restart.
+        this.deps.bookmarkManager.migrateLegacyQuickSites?.(legacyQuickSites, { force: true })
       }
     }
 

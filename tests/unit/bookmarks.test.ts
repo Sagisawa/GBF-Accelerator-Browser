@@ -10,7 +10,9 @@ vi.mock('electron', () => ({
 }))
 
 import { BookmarkManager } from '../../src/main/bookmarkManager'
+import { unfreezeStoragePath } from '../../src/main/atomicFile'
 import {
+  allocateAppendedTopBookmarkIndex,
   assignBookmarkKeymap,
   buildBookmarkConfigPatch,
   computeBookmarkEffectiveScale,
@@ -20,6 +22,7 @@ import {
   DEFAULT_BOOKMARK_LIST,
   describeKeyboardKey,
   describeMouseButton,
+  extractBookmarkUrlFromPageUrl,
   formatBookmarkKeymapBadge,
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
@@ -27,12 +30,21 @@ import {
   getBookmarkItemOuterWidth,
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
+  hideTopBarActionBookmarksInState,
+  isBookmarkOverlayIconsEnabled,
+  isBookmarkShownInOverlay,
+  isBookmarkShownInTopBar,
+  isTopBarOrderCustomized,
   localizeDefaultBookmarks,
+  moveTopBarBookmarkInState,
+  reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
+  resolveTopBarBookmarks,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
+  setBookmarkTopBarVisibleInState,
 } from '../../src/shared/bookmarks'
 
 const tempDirs: string[] = []
@@ -44,8 +56,16 @@ afterEach(() => {
 })
 
 describe('bookmarks', () => {
-  it('provides 15 default preset bookmarks and tuned default config', () => {
-    expect(DEFAULT_BOOKMARK_LIST).toHaveLength(15)
+  it('provides 20 default preset bookmarks (15 in-game overlay + 5 top-bar guide sites) and tuned default config', () => {
+    expect(DEFAULT_BOOKMARK_LIST).toHaveLength(20)
+    expect(DEFAULT_BOOKMARK_LIST.filter((item) => isBookmarkShownInOverlay(item))).toHaveLength(15)
+    expect(resolveTopBarBookmarks(DEFAULT_BOOKMARK_LIST).map((e) => e.item.name)).toEqual([
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
+    ])
     expect(DEFAULT_BOOKMARK_LIST[0]).toMatchObject({
       url: '#mypage',
       name: '首页',
@@ -91,8 +111,8 @@ describe('bookmarks', () => {
   it('localizes default presets across zh/ja/en while preserving custom names', () => {
     const jaList = getDefaultBookmarkList('ja')
     const enList = getDefaultBookmarkList('en')
-    expect(jaList).toHaveLength(15)
-    expect(enList).toHaveLength(15)
+    expect(jaList).toHaveLength(20)
+    expect(enList).toHaveLength(20)
     expect(jaList[0].name).toBe('ホーム')
     expect(jaList[3]).toMatchObject({ url: '#quest/assist', name: '救援', keymap: 'Z' })
     expect(jaList[6].name).toBe('木人')
@@ -1100,5 +1120,573 @@ describe('bookmarks', () => {
     const html = fs.readFileSync(htmlPath, 'utf8')
     expect(html).toContain('#gbf-bookmark-lacia.is-expanded a.bookmark-item-lacia {')
     expect(html).not.toMatch(/#gbf-bookmark-lacia\.is-expanded\s+\.bookmark-item-lacia\b/)
+  })
+
+  it('supports independent top-bar visibility, pinned child items, top-bar-only items, and ordering without altering overlay slots', () => {
+    const initialState = sanitizeBookmarkState({
+      list: [
+        { id: 'bm-home', name: '首页', url: '#mypage', background: '#297fc8', index: 3, parent: 0, keymap: 'H' },
+        { id: 'bm-folder', name: '常用组', url: 'none', background: '#5fc829', index: 10, parent: 0, keymap: '' },
+        { id: 'bm-child', name: '子页', url: '#arcarum2', background: '#259a80', index: 1, parent: 10, keymap: '' },
+        { id: 'bm-reload', name: '刷新', url: 'reload', background: '#bb1155', index: 18, parent: 0, keymap: '' },
+        {
+          id: 'bm-toponly',
+          name: 'Wiki',
+          url: 'https://gbf.wiki/',
+          background: '#ff972d',
+          index: 25,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+      ],
+      config: {},
+    })
+
+    // Default projection: top-level items only, sorted by index, overlay-only check respects showInOverlay
+    const defaultTop = resolveTopBarBookmarks(initialState.list, initialState.config.topBarOrder)
+    expect(defaultTop.map((e) => e.item.name)).toEqual(['首页', '常用组', '刷新', 'Wiki'])
+    expect(defaultTop[1]!.hasChildren).toBe(true)
+    expect(isBookmarkShownInOverlay(initialState.list.find((b) => b.id === 'bm-toponly')!)).toBe(false)
+    expect(isBookmarkShownInOverlay(initialState.list.find((b) => b.id === 'bm-home')!)).toBe(true)
+    expect(isBookmarkShownInTopBar(initialState.list.find((b) => b.id === 'bm-child')!)).toBe(false)
+    expect(isTopBarOrderCustomized(initialState.list, initialState.config.topBarOrder)).toBe(false)
+
+    // Reorder Wiki (orig index of Wiki) to slot 0 without changing its overlay slot `index` or folder `parent`
+    const wikiOrigIdx = initialState.list.findIndex((b) => b.id === 'bm-toponly')
+    const reordered = reorderTopBarBookmarkList(initialState, wikiOrigIdx, 0)
+    expect(
+      resolveTopBarBookmarks(reordered.list, reordered.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['Wiki', '首页', '常用组', '刷新'])
+    expect(reordered.list.find((b) => b.id === 'bm-toponly')!.index).toBe(25)
+    expect(reordered.list.find((b) => b.id === 'bm-folder')!.index).toBe(10)
+    expect(reordered.list.find((b) => b.id === 'bm-child')!.parent).toBe(10)
+    expect(isTopBarOrderCustomized(reordered.list, reordered.config.topBarOrder)).toBe(true)
+
+    // Move right and start helpers
+    const movedRight = moveTopBarBookmarkInState(reordered, wikiOrigIdx, 'right')
+    expect(
+      resolveTopBarBookmarks(movedRight.list, movedRight.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '刷新'])
+
+    // Pin child bookmark directly to the top bar while keeping parent === 10
+    const childOrigIdx = movedRight.list.findIndex((b) => b.id === 'bm-child')
+    const withChild = setBookmarkTopBarVisibleInState(movedRight, childOrigIdx, true)
+    expect(withChild.list[childOrigIdx]!.parent).toBe(10)
+    expect(withChild.list[childOrigIdx]!.showInTopBar).toBe(true)
+    expect(
+      resolveTopBarBookmarks(withChild.list, withChild.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '刷新', '子页'])
+
+    // Hide action bookmarks (reload) from top bar without affecting other items
+    const withoutActions = hideTopBarActionBookmarksInState(withChild)
+    expect(
+      resolveTopBarBookmarks(withoutActions.list, withoutActions.config.topBarOrder).map((e) => e.item.name),
+    ).toEqual(['首页', 'Wiki', '常用组', '子页'])
+    expect(isBookmarkShownInOverlay(withoutActions.list.find((b) => b.id === 'bm-reload')!)).toBe(true)
+  })
+
+  it('persists top-bar curation, adds current page to top bar, routes external bookmarks to companion, and roundtrips export/import', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-topbar-mgr-'))
+    tempDirs.push(userDataDir)
+
+    let currentUrl = 'https://game.granbluefantasy.jp/#party/index/0/npc/0'
+    const navigated: string[] = []
+    const companionOpened: string[] = []
+    const mainWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => false,
+      focus: vi.fn(),
+    }
+
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => mainWin as never,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => currentUrl,
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+        openInCompanionWindow: (url) => companionOpened.push(url),
+      },
+      persistDebounceMs: 0,
+    })
+
+    // Add current page (#party/index/0/npc/0) -> creates top-bar-only item (showInOverlay: false)
+    expect(resolveTopBarBookmarks(manager.getState().list).map((e) => e.item.name)).toEqual([
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
+    ])
+    expect(manager.getState().list.filter((item) => isBookmarkShownInOverlay(item))).toHaveLength(15)
+
+    const afterAdd = manager.addCurrentPageToTopBar()
+    expect(afterAdd).not.toBeNull()
+    const addedItem = afterAdd!.list.find((item) => item.url === '#party/index/0/npc/0')
+    expect(addedItem).toBeDefined()
+    expect(addedItem!.showInOverlay).toBe(false)
+    expect(addedItem!.index).toBe(26)
+    expect(isBookmarkShownInTopBar(addedItem!)).toBe(true)
+    expect(resolveTopBarBookmarks(afterAdd!.list, afterAdd!.config.topBarOrder).at(-1)?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
+
+    // Calling addCurrentPageToTopBar again while already shown on top bar does not create a duplicate
+    const afterDupAttempt = manager.addCurrentPageToTopBar()!
+    expect(afterDupAttempt.list.filter((item) => item.url === '#party/index/0/npc/0')).toHaveLength(1)
+
+    // Hide it from top bar, then calling addCurrentPageToTopBar again re-pins instead of duplicating
+    const addedIdx = afterAdd!.list.findIndex((item) => item.url === '#party/index/0/npc/0')
+    manager.setBookmarkTopBarVisible(addedIdx, false)
+    expect(isBookmarkShownInTopBar(manager.getState().list[addedIdx]!)).toBe(false)
+    const afterRepin = manager.addCurrentPageToTopBar()!
+    expect(afterRepin.list.filter((item) => item.url === '#party/index/0/npc/0')).toHaveLength(1)
+    expect(isBookmarkShownInTopBar(afterRepin.list.find((item) => item.url === '#party/index/0/npc/0')!)).toBe(true)
+
+    // Reorder it to position 0 & verify export/import roundtrip preserves topBarOrder and visibility
+    const repinnedIdx = afterRepin.list.findIndex((item) => item.url === '#party/index/0/npc/0')
+    const reordered = manager.reorderTopBarBookmark(repinnedIdx, 0)
+    expect(resolveTopBarBookmarks(reordered.list, reordered.config.topBarOrder)[0]?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
+
+    // External URL bookmark always opens in companion without focusing main window,
+    // while in-game bookmarks navigate in the current main window
+    manager.setList([
+      ...reordered.list,
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/Main_Page',
+        background: '#ff972d',
+        index: 50,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ])
+    const wikiIdx = manager.getState().list.findIndex((item) => item.id === 'bm-wiki')
+    manager.activateBookmarkByIndex(wikiIdx)
+    expect(companionOpened).toEqual(['https://gbf.wiki/Main_Page'])
+    expect(navigated).toEqual([])
+    expect(mainWin.focus).not.toHaveBeenCalled()
+
+    const homeIdx = manager.getState().list.findIndex((item) => item.url === '#mypage')
+    manager.activateBookmarkByIndex(homeIdx)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#mypage'])
+    expect(mainWin.focus).toHaveBeenCalledTimes(1)
+
+    // Explicit openBookmarkInCompanion opens navigable URL and ignores action bookmarks
+    expect(manager.openBookmarkInCompanion(wikiIdx)).toBe(true)
+    expect(companionOpened).toEqual(['https://gbf.wiki/Main_Page', 'https://gbf.wiki/Main_Page'])
+    const reloadIdx = manager.getState().list.findIndex((item) => item.url === 'reload')
+    expect(manager.openBookmarkInCompanion(reloadIdx)).toBe(false)
+
+    // Export & import into fresh manager keeps topBarOrder and showInOverlay, and ignores legacy openExternalInCompanion
+    const exportedPayload = manager.exportPayload()
+    const exportedWithLegacyFlag = JSON.stringify({
+      ...exportedPayload,
+      config: { ...exportedPayload.config, openExternalInCompanion: false },
+    })
+    manager.resetDefaults()
+    expect(manager.getState().config.topBarOrder).toBeUndefined()
+
+    const importRes = manager.importFromJsonText(exportedWithLegacyFlag)
+    expect(importRes.ok).toBe(true)
+    expect('openExternalInCompanion' in importRes.state.config).toBe(false)
+    expect(resolveTopBarBookmarks(importRes.state.list, importRes.state.config.topBarOrder)[0]?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
+    expect(importRes.state.list.find((item) => item.id === 'bm-wiki')?.showInOverlay).toBe(false)
+
+    // Resetting top-bar order via updateConfig clears topBarOrder cleanly
+    manager.updateConfig({ topBarOrder: [] })
+    expect(manager.getState().config.topBarOrder).toBeUndefined()
+
+    // Current URL switched to external page also works cleanly in addCurrentPageToTopBar
+    currentUrl = 'https://gbf.huijiwiki.com/wiki/首页'
+    const afterExternalAdd = manager.addCurrentPageToTopBar()!
+    expect(
+      afterExternalAdd.list.some((item) => item.url === 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5'),
+    ).toBe(true)
+
+    // Bare trailing '#' on GBF host falls back to '#mypage', duplicate IDs are deduplicated,
+    // and updateConfig clears topBarOrder when set to default order
+    expect(extractBookmarkUrlFromPageUrl('https://game.granbluefantasy.jp/#')).toBe('#mypage')
+    expect(allocateAppendedTopBookmarkIndex(DEFAULT_BOOKMARK_LIST)).toBe(26)
+    const dedupedState = sanitizeBookmarkState({
+      list: [
+        { id: 'dup', name: 'A', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'dup', name: 'B', url: '#quest/assist', background: '#c96883', index: 2, parent: 0, keymap: '' },
+      ],
+      config: {},
+    })
+    expect(dedupedState.list.map((i) => i.id)).toEqual(['dup', undefined])
+    const naturalOrderIds = resolveTopBarBookmarks(manager.getState().list)
+      .map((e) => e.item.id)
+      .filter((id): id is string => Boolean(id))
+    const afterDefaultOrder = manager.updateConfig({ topBarOrder: naturalOrderIds })
+    expect(afterDefaultOrder.config.topBarOrder).toBeUndefined()
+
+    manager.dispose()
+  })
+
+  it('unifies external quick sites into bookmarks: toggle, presets, ordering, and legacy migration', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-unified-qs-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    // Fresh defaults ship with the 5 built-in GBF guide websites on the top bar
+    expect(manager.getExternalQuickSites().map((s) => s.title)).toEqual([
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
+    ])
+
+    // Clear external bookmarks to test toggling, migration, and preset refill from scratch
+    manager.setList(manager.getState().list.filter((item) => item.url.startsWith('#') || item.url === 'reload'))
+    expect(manager.getExternalQuickSites()).toEqual([])
+
+    // Star an external URL -> creates top-bar-only bookmark & appears in getExternalQuickSites
+    const toggledOn = manager.toggleExternalQuickSite({
+      url: 'https://gbf.wiki/Main_Page',
+      title: 'GBF Wiki',
+    })
+    expect(toggledOn.saved).toBe(true)
+    expect(manager.getExternalQuickSites()).toEqual([
+      expect.objectContaining({ title: 'GBF Wiki', url: 'https://gbf.wiki/Main_Page' }),
+    ])
+    const wikiItem = manager.getState().list.find((item) => item.url === 'https://gbf.wiki/Main_Page')
+    expect(wikiItem?.showInOverlay).toBe(false)
+    expect(isBookmarkShownInTopBar(wikiItem!)).toBe(true)
+
+    // Non-external URLs are ignored by toggleExternalQuickSite
+    const ignoredGbf = manager.toggleExternalQuickSite({
+      url: 'https://game.granbluefantasy.jp/#mypage',
+      title: 'GBF',
+    })
+    expect(ignoredGbf.saved).toBe(false)
+
+    // Legacy migration appends deduplicated sites without duplicating existing URLs
+    const migrated = manager.migrateLegacyQuickSites([
+      { title: 'Duplicate Wiki', url: 'https://gbf.wiki/Main_Page' },
+      { title: 'Bilibili', url: 'https://www.bilibili.com/' },
+    ])
+    expect(migrated).toBe(true)
+    expect(manager.getExternalQuickSites().map((s) => s.url)).toEqual([
+      'https://gbf.wiki/Main_Page',
+      'https://www.bilibili.com/',
+    ])
+
+    // Reordering top bar updates getExternalQuickSites display order accordingly
+    const biliIdx = manager.getState().list.findIndex((item) => item.url === 'https://www.bilibili.com/')
+    manager.reorderTopBarBookmark(biliIdx, 0)
+    expect(manager.getExternalQuickSites().map((s) => s.url)).toEqual([
+      'https://www.bilibili.com/',
+      'https://gbf.wiki/Main_Page',
+    ])
+
+    // Apply presets adds built-in GBF guide sites as top-bar-only bookmarks
+    manager.applyExternalQuickSitePresets()
+    expect(manager.getExternalQuickSites().length).toBeGreaterThanOrEqual(5)
+
+    // Unstarring removes the external bookmark cleanly
+    const toggledOff = manager.toggleExternalQuickSite({ url: 'https://www.bilibili.com/' })
+    expect(toggledOff.saved).toBe(false)
+    expect(manager.getExternalQuickSites().some((s) => s.url === 'https://www.bilibili.com/')).toBe(
+      false,
+    )
+
+    // Floating overlay icons default to disabled (omitted) and persist cleanly when enabled
+    expect(isBookmarkOverlayIconsEnabled(manager.getState().config)).toBe(false)
+    expect(manager.getState().config.showIcons).toBeUndefined()
+    const enabledIcons = manager.updateConfig({ showIcons: true })
+    expect(isBookmarkOverlayIconsEnabled(enabledIcons.config)).toBe(true)
+    expect(enabledIcons.config.showIcons).toBe(true)
+    const disabledIcons = manager.updateConfig({ showIcons: false })
+    expect(isBookmarkOverlayIconsEnabled(disabledIcons.config)).toBe(false)
+    expect(disabledIcons.config.showIcons).toBeUndefined()
+
+    manager.dispose()
+  })
+
+  it('resetDefaults({ preserveTopBar: true }) restores overlay bookmarks and appearance without altering top-bar curation or order', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-reset-preserve-topbar-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    const initialDefaults = getDefaultBookmarkList('zh')
+    const defaultOverlayUrls = initialDefaults
+      .filter((item) => isBookmarkShownInOverlay(item))
+      .map((item) => item.url)
+
+    // Customize overlay appearance & items: delete a default external site, add a custom site,
+    // pin default '#mypage' and a custom '#custom/raid' overlay item to top bar, and reorder top bar
+    manager.updateConfig({ opacity: 0.4, position: 'right' })
+    const customList = [
+      {
+        id: 'bm-mypage',
+        name: '我的主页',
+        url: '#mypage',
+        background: '#000000',
+        index: 3,
+        parent: 0,
+        keymap: 'A',
+        // Pinned to top bar (showInTopBar omitted -> true)
+      },
+      {
+        id: 'bm-custom-overlay',
+        name: '自定义团战',
+        url: '#custom/raid',
+        background: '#123456',
+        index: 9,
+        parent: 0,
+        keymap: 'Z',
+        // Also pinned to top bar
+      },
+      {
+        id: 'bm-ext-custom',
+        name: '自定义Wiki',
+        url: 'https://wiki.example.com/',
+        background: '#ff972d',
+        index: 26,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ]
+    manager.setList(customList)
+    manager.updateConfig({
+      topBarOrder: ['bm-ext-custom', 'bm-custom-overlay', 'bm-mypage', 'bm-wiki'],
+    })
+
+    const beforeTopBar = resolveTopBarBookmarks(
+      manager.getState().list,
+      manager.getState().config.topBarOrder,
+    ).map((entry) => ({
+      name: entry.item.name,
+      url: entry.item.url,
+    }))
+    expect(beforeTopBar).toEqual([
+      { name: '自定义Wiki', url: 'https://wiki.example.com/' },
+      { name: '自定义团战', url: '#custom/raid' },
+      { name: '我的主页', url: '#mypage' },
+      { name: 'GBF Wiki', url: 'https://gbf.wiki/' },
+    ])
+
+    const afterScopedReset = manager.resetDefaults({ preserveTopBar: true })
+
+    // Overlay list and appearance settings are restored to defaults
+    expect(afterScopedReset.config.opacity).toBe(DEFAULT_BOOKMARK_CONFIG.opacity)
+    expect(afterScopedReset.config.position).toBe(DEFAULT_BOOKMARK_CONFIG.position)
+    const afterOverlayUrls = afterScopedReset.list
+      .filter((item) => isBookmarkShownInOverlay(item))
+      .map((item) => item.url)
+    expect(afterOverlayUrls).toHaveLength(defaultOverlayUrls.length)
+    expect(afterOverlayUrls).toEqual(defaultOverlayUrls)
+    // Default '#quest/assist' regains its default 'Z' keymap; '#custom/raid' was demoted from overlay
+    expect(afterScopedReset.list.find((item) => item.url === '#quest/assist')?.keymap).toBe('Z')
+    expect(
+      afterScopedReset.list.find((item) => item.url === '#custom/raid')?.showInOverlay,
+    ).toBe(false)
+
+    // Top bar preserves exact items & visual order (and does NOT re-inject deleted default external sites)
+    const afterTopBar = resolveTopBarBookmarks(
+      afterScopedReset.list,
+      afterScopedReset.config.topBarOrder,
+    ).map((entry) => ({
+      url: entry.item.url,
+      name: entry.item.name,
+    }))
+    expect(afterTopBar).toEqual([
+      { url: 'https://wiki.example.com/', name: '自定义Wiki' },
+      { url: '#custom/raid', name: '自定义团战' },
+      { url: '#mypage', name: '首页' },
+      { url: 'https://gbf.wiki/', name: 'GBF Wiki' },
+    ])
+
+    // If user intentionally emptied the top bar, preserveTopBar keeps it empty
+    manager.setList(
+      afterScopedReset.list
+        .filter((item) => isBookmarkShownInOverlay(item))
+        .map((item) => ({ ...item, showInTopBar: false })),
+    )
+    expect(
+      resolveTopBarBookmarks(manager.getState().list, manager.getState().config.topBarOrder),
+    ).toHaveLength(0)
+
+    const afterEmptyTopBarReset = manager.resetDefaults({ preserveTopBar: true })
+    expect(
+      resolveTopBarBookmarks(
+        afterEmptyTopBarReset.list,
+        afterEmptyTopBarReset.config.topBarOrder,
+      ),
+    ).toHaveLength(0)
+
+    // Full factory reset (no options) still restores everything including default top-bar sites
+    const fullReset = manager.resetDefaults()
+    expect(fullReset.config.topBarOrder).toBeUndefined()
+    expect(resolveTopBarBookmarks(fullReset.list).map((e) => e.item.url)).toEqual([
+      'https://gbf.wiki/',
+      'https://gbf.huijiwiki.com/',
+      'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/',
+      'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/',
+      'https://bbs.nga.cn/thread.php?fid=560',
+    ])
+
+    manager.dispose()
+  })
+
+  it('resetDefaults({ preserveTopBar: true }) re-allocates non-colliding indices so low-index or pinned child items never clobber default slots or keymaps', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-reset-collision-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    manager.setList([
+      {
+        id: 'bm-low-z',
+        name: '低位自定义',
+        url: '#custom/low',
+        background: '#123456',
+        index: 1,
+        parent: 0,
+        keymap: 'Z',
+      },
+      {
+        id: 'bm-mypage',
+        name: '首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+        showInTopBar: false,
+      },
+      {
+        id: 'bm-pinned-child',
+        name: '固定子项',
+        url: '#custom/child',
+        background: '#5fc829',
+        index: 3,
+        parent: 3,
+        keymap: '',
+        showInTopBar: true,
+      },
+    ])
+
+    const afterReset = manager.resetDefaults({ preserveTopBar: true })
+    const raidItem = afterReset.list.find((item) => item.url === '#quest/assist')
+    const lowItem = afterReset.list.find((item) => item.id === 'bm-low-z')
+    const childItem = afterReset.list.find((item) => item.id === 'bm-pinned-child')
+    const defaultOverlayIndices = new Set(
+      afterReset.list.filter((item) => isBookmarkShownInOverlay(item)).map((item) => item.index),
+    )
+
+    // Default '#quest/assist' keeps 'Z' and preserved low-index item yields it
+    expect(raidItem?.keymap).toBe('Z')
+    expect(lowItem?.keymap).toBe('')
+    expect(lowItem?.showInOverlay).toBe(false)
+    expect(lowItem?.parent).toBe(0)
+    expect(childItem?.showInOverlay).toBe(false)
+    expect(childItem?.parent).toBe(0)
+
+    // Preserved top-bar-only items get fresh indices that do not collide with default folder IDs (3..20)
+    expect(defaultOverlayIndices.has(lowItem!.index)).toBe(false)
+    expect(defaultOverlayIndices.has(childItem!.index)).toBe(false)
+    expect(lowItem!.index).not.toBe(childItem!.index)
+
+    manager.dispose()
+  })
+
+  it('respects frozen bookmarks.json on startup migration and routine top-bar mutations without force-overwriting', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-frozen-'))
+    tempDirs.push(dir)
+    const bookmarksPath = path.join(dir, 'bookmarks.json')
+    const corruptRaw = '{"list":[BROKEN'
+    fs.writeFileSync(bookmarksPath, corruptRaw, 'utf8')
+
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      const err = new Error('EPERM') as NodeJS.ErrnoException
+      err.code = 'EPERM'
+      throw err
+    })
+
+    let manager: BookmarkManager | null = null
+    try {
+      manager = new BookmarkManager({
+        userDataDir: dir,
+        persistDebounceMs: 0,
+      })
+    } finally {
+      renameSpy.mockRestore()
+    }
+
+    try {
+      expect(manager.isStorageFrozen()).toBe(true)
+
+      // Automatic startup migration must refuse to mutate/overwrite frozen storage
+      expect(
+        manager.migrateLegacyQuickSites([{ title: 'Bilibili', url: 'https://www.bilibili.com/' }]),
+      ).toBe(false)
+      expect(fs.readFileSync(bookmarksPath, 'utf8')).toBe(corruptRaw)
+
+      // Routine top-bar edits must not pass { force: true } to overwrite frozen storage
+      const wikiIdx = manager.getState().list.findIndex((item) => item.url === 'https://gbf.wiki/')
+      expect(wikiIdx).toBeGreaterThanOrEqual(0)
+      manager.reorderTopBarBookmark(wikiIdx, 1)
+      manager.setBookmarkTopBarVisible(wikiIdx, false)
+      manager.toggleExternalQuickSite({ url: 'https://example.com/', title: 'Example' })
+      manager.flush()
+      expect(fs.readFileSync(bookmarksPath, 'utf8')).toBe(corruptRaw)
+      expect(manager.isStorageFrozen()).toBe(true)
+
+      // Explicit user migration (e.g. DataManagementService backup import) may pass { force: true }
+      expect(
+        manager.migrateLegacyQuickSites(
+          [{ title: 'Bilibili', url: 'https://www.bilibili.com/' }],
+          { force: true },
+        ),
+      ).toBe(true)
+      expect(manager.isStorageFrozen()).toBe(false)
+      const persisted = JSON.parse(fs.readFileSync(bookmarksPath, 'utf8')) as {
+        list: Array<{ url: string }>
+      }
+      expect(persisted.list.some((item) => item.url === 'https://www.bilibili.com/')).toBe(true)
+    } finally {
+      manager.dispose()
+      unfreezeStoragePath(bookmarksPath)
+    }
   })
 })

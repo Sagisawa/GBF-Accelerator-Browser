@@ -1,31 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  ArrowDown,
   ArrowLeftRight,
-  ArrowUp,
   ChevronDown,
-  Columns2,
-  Ellipsis,
-  Globe,
   Keyboard,
   MapPin,
   Minus,
   Monitor,
-  Pencil,
   Pin,
   Plus,
-  Sparkles,
-  Star,
-  Trash2,
 } from 'lucide-vue-next'
-import {
-  buildDefaultQuickSiteTitle,
-  formatCompactAddressDisplay,
-  mergeQuickSitePresets,
-  normalizeQuickSiteUrl,
-  resolveQuickSiteFaviconKey,
-} from '@shared/addressBar'
 import {
   clampGameZoomFactor,
   clampImmersiveDragAreaHeightPx,
@@ -38,7 +22,6 @@ import {
   IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
   IMMERSIVE_HANDLE_OPACITY_STEP,
   IMMERSIVE_HOVER_DELAY_STEP_MS,
-  MAX_ADDRESS_BAR_QUICK_SITES,
   MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MAX_IMMERSIVE_HANDLE_OPACITY,
   MAX_IMMERSIVE_HOVER_DELAY_MS,
@@ -52,7 +35,6 @@ import {
   type CompanionStartPageMode,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
-  type QuickSiteItem,
 } from '@shared/types'
 import {
   getAddressBarShortcutLabel,
@@ -73,7 +55,6 @@ import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 
 const props = defineProps<{
   expandImmersiveTrigger?: number
-  expandQuickSitesTrigger?: number
 }>()
 
 const store = useShellStore()
@@ -92,186 +73,6 @@ watch(
 const showImmersiveDetails = computed(
   () => Boolean(store.layout.immersiveMode) || immersiveDetailsExpanded.value,
 )
-
-const quickSitesExpanded = ref(false)
-type QuickSitesHintSegment =
-  | { kind: 'text'; text: string }
-  | { kind: 'globeTrigger' }
-  | { kind: 'icon'; icon: Component; testId: string }
-
-const QUICK_SITES_HINT_ICON_MAP: Record<string, { icon: Component; testId: string }> = {
-  '{globeIcon}': { icon: Globe, testId: 'quick-sites-hint-globe-icon' },
-  '{companionIcon}': { icon: Columns2, testId: 'quick-sites-hint-companion-icon' },
-  '{moreIcon}': { icon: Ellipsis, testId: 'quick-sites-hint-more-icon' },
-  '{starIcon}': { icon: Star, testId: 'quick-sites-hint-star-icon' },
-}
-
-const quickSitesUsageHintSegments = computed<QuickSitesHintSegment[]>(() => {
-  const raw = t('settings.window.quickSitesUsageHint')
-  return raw
-    .split(/(\{globeTrigger\}|\{globeIcon\}|\{companionIcon\}|\{moreIcon\}|\{starIcon\})/g)
-    .filter((part) => part.length > 0)
-    .map((part) => {
-      if (part === '{globeTrigger}') return { kind: 'globeTrigger' }
-      const entry = QUICK_SITES_HINT_ICON_MAP[part]
-      return entry ? { kind: 'icon', ...entry } : { kind: 'text', text: part }
-    })
-})
-watch(
-  () => props.expandQuickSitesTrigger,
-  (next) => {
-    if (next && next > 0) {
-      quickSitesExpanded.value = true
-    }
-  },
-  { immediate: true, flush: 'sync' },
-)
-
-/**
- * Favicons are fetched only while the list is actually visible: expanding it is the one
- * user action that proves the icons are about to be looked at.
- */
-watch(
-  quickSitesExpanded,
-  (expanded) => {
-    if (expanded) void store.loadQuickSiteFavicons()
-  },
-  { immediate: true },
-)
-
-const quickSites = computed<QuickSiteItem[]>(() => store.appSettings.addressBarQuickSites ?? [])
-const quickSitesAtLimit = computed(() => quickSites.value.length >= MAX_ADDRESS_BAR_QUICK_SITES)
-const hasMissingQuickSitePresets = computed(
-  () => mergeQuickSitePresets(quickSites.value).length > quickSites.value.length,
-)
-const editingQuickSiteId = ref<string | null>(null)
-const quickSiteTitleDraft = ref('')
-const quickSiteUrlDraft = ref('')
-const quickSiteFormError = ref<'invalid-url' | 'limit-reached' | null>(null)
-
-/**
- * Persists the list and, when a specific URL was just added/edited, asks the main process to
- * clear that origin's failure cooldown and refetch. The save must land first: the IPC handler
- * only accepts retry URLs that are already part of the saved list.
- */
-function persistQuickSites(next: QuickSiteItem[], retryUrl?: string): void {
-  const task = store.setAddressBarQuickSites(next)
-  if (!retryUrl) {
-    void task
-    return
-  }
-  void task.then(() => store.loadQuickSiteFavicons([retryUrl]))
-}
-
-function resetQuickSiteForm(): void {
-  editingQuickSiteId.value = null
-  quickSiteTitleDraft.value = ''
-  quickSiteUrlDraft.value = ''
-  quickSiteFormError.value = null
-}
-
-function startEditQuickSite(site: QuickSiteItem): void {
-  editingQuickSiteId.value = site.id
-  quickSiteTitleDraft.value = site.title
-  quickSiteUrlDraft.value = site.url
-  quickSiteFormError.value = null
-}
-
-function submitQuickSiteForm(): void {
-  const normalizedUrl = normalizeQuickSiteUrl(quickSiteUrlDraft.value)
-  if (!normalizedUrl) {
-    quickSiteFormError.value = 'invalid-url'
-    return
-  }
-  const title = buildDefaultQuickSiteTitle(normalizedUrl, quickSiteTitleDraft.value)
-  const current = quickSites.value.map((item) => ({ ...item }))
-
-  if (editingQuickSiteId.value) {
-    const idx = current.findIndex((item) => item.id === editingQuickSiteId.value)
-    if (idx !== -1) {
-      const targetId = current[idx]!.id
-      const deduplicated = current.filter(
-        (item, index) => index === idx || item.url !== normalizedUrl,
-      )
-      const nextIdx = deduplicated.findIndex((item) => item.id === targetId)
-      if (nextIdx !== -1) {
-        deduplicated[nextIdx] = { id: targetId, title, url: normalizedUrl }
-      }
-      persistQuickSites(deduplicated, normalizedUrl)
-      resetQuickSiteForm()
-      return
-    }
-  }
-
-  const existingByUrlIdx = current.findIndex((item) => item.url === normalizedUrl)
-  if (existingByUrlIdx !== -1) {
-    current[existingByUrlIdx] = { id: current[existingByUrlIdx]!.id, title, url: normalizedUrl }
-    persistQuickSites(current, normalizedUrl)
-    resetQuickSiteForm()
-    return
-  }
-
-  if (current.length >= MAX_ADDRESS_BAR_QUICK_SITES) {
-    quickSiteFormError.value = 'limit-reached'
-    return
-  }
-  const usedIds = new Set(current.map((item) => item.id))
-  let seq = 1
-  while (usedIds.has(`site-${seq}`)) {
-    seq += 1
-  }
-  current.push({ id: `site-${seq}`, title, url: normalizedUrl })
-  persistQuickSites(current, normalizedUrl)
-  resetQuickSiteForm()
-}
-
-function onQuickSiteInputKeydown(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) {
-    return
-  }
-  submitQuickSiteForm()
-}
-
-function removeQuickSite(id: string): void {
-  if (editingQuickSiteId.value === id) {
-    resetQuickSiteForm()
-  }
-  void store.setAddressBarQuickSites(quickSites.value.filter((item) => item.id !== id))
-}
-
-function moveQuickSite(index: number, delta: -1 | 1): void {
-  const targetIndex = index + delta
-  if (targetIndex < 0 || targetIndex >= quickSites.value.length) return
-  const next = quickSites.value.map((item) => ({ ...item }))
-  const [moved] = next.splice(index, 1)
-  if (!moved) return
-  next.splice(targetIndex, 0, moved)
-  void store.setAddressBarQuickSites(next)
-}
-
-function fillQuickSitePresets(): void {
-  void store.setAddressBarQuickSites(mergeQuickSitePresets(quickSites.value))
-}
-
-function openQuickSite(url: string): void {
-  void store.openCompanionUrl({ url })
-}
-
-/** Cached favicon data URL for a saved site, or `''` when the list should show `<Globe>`. */
-function resolveQuickSiteFavicon(rawUrl: string): string {
-  const key = resolveQuickSiteFaviconKey(rawUrl)
-  if (!key) return ''
-  return store.quickSiteFavicons[key] ?? ''
-}
-
-function formatQuickSiteDisplayUrl(url: string): string {
-  const compact = formatCompactAddressDisplay(url)
-  try {
-    return decodeURI(compact)
-  } catch {
-    return compact
-  }
-}
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
@@ -633,222 +434,6 @@ function applyBossKeyPreset(acc: string): void {
                 store.setAddressBarSearchEngine($event as AddressBarSearchEngine)
               "
             />
-          </div>
-
-          <div
-            data-settings-section="quickSites"
-            class="flex flex-col gap-2"
-          >
-            <button
-              type="button"
-              data-testid="quick-sites-toggle"
-              :aria-expanded="quickSitesExpanded"
-              class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl inset-panel text-[12px] text-label-secondary hover:text-label-primary transition-colors cursor-pointer"
-              @click="quickSitesExpanded = !quickSitesExpanded"
-            >
-              <span class="inline-flex items-center gap-1.5 font-medium">
-                <ChevronDown
-                  class="w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-fluid"
-                  :class="quickSitesExpanded ? 'rotate-180' : ''"
-                />
-                <span>{{ t('settings.window.quickSitesToggleLabel', { count: quickSites.length }) }}</span>
-              </span>
-            </button>
-
-            <UiInsetPanel
-              v-if="quickSitesExpanded"
-              data-testid="quick-sites-panel"
-              class="p-2.5 flex flex-col gap-2 text-[12px] animate-fade-soft"
-            >
-              <p
-                data-testid="quick-sites-usage-hint"
-                class="text-[12px] text-label-tertiary leading-snug"
-              >
-                <template v-for="(seg, idx) in quickSitesUsageHintSegments" :key="idx">
-                  <span
-                    v-if="seg.kind === 'globeTrigger'"
-                    data-testid="quick-sites-hint-globe-trigger"
-                    class="inline-flex items-center gap-0.5 text-label-secondary align-[-2px]"
-                    aria-hidden="true"
-                  >
-                    <Globe class="w-3 h-3" :stroke-width="1.75" />
-                    <ChevronDown class="w-2.5 h-2.5 opacity-75" :stroke-width="2" />
-                  </span>
-                  <span
-                    v-else-if="seg.kind === 'icon'"
-                    :data-testid="seg.testId"
-                    class="inline-flex items-center text-label-secondary align-[-2px]"
-                    aria-hidden="true"
-                  >
-                    <component :is="seg.icon" class="w-3 h-3" :stroke-width="1.75" />
-                  </span>
-                  <template v-else>{{ seg.text }}</template>
-                </template>
-              </p>
-
-              <p
-                v-if="quickSites.length === 0"
-                class="text-[12px] text-label-tertiary leading-snug"
-              >
-                {{ t('settings.window.quickSitesEmptyHint') }}
-              </p>
-
-              <div
-                v-else
-                class="flex flex-col gap-1"
-              >
-                <div
-                  v-for="(site, idx) in quickSites"
-                  :key="site.id"
-                  data-testid="quick-site-row"
-                  class="flex items-center justify-between gap-1.5 rounded-lg px-2 py-1 bg-black/[0.03] dark:bg-white/[0.04]"
-                >
-                  <button
-                    type="button"
-                    data-testid="quick-site-open"
-                    class="min-w-0 flex-1 text-left flex items-center gap-1.5 hover:text-sys-blue transition-colors cursor-pointer"
-                    :title="`${t('settings.window.quickSitesOpenTip')} (${site.url})`"
-                    @click="openQuickSite(site.url)"
-                  >
-                    <img
-                      v-if="resolveQuickSiteFavicon(site.url)"
-                      data-testid="quick-site-favicon"
-                      :src="resolveQuickSiteFavicon(site.url)"
-                      alt=""
-                      draggable="false"
-                      class="w-3.5 h-3.5 rounded-[3px] object-contain shrink-0"
-                    />
-                    <Globe
-                      v-else
-                      data-testid="quick-site-favicon-fallback"
-                      class="w-3.5 h-3.5 shrink-0 text-label-tertiary"
-                      :stroke-width="1.75"
-                    />
-                    <span class="font-medium text-label-primary shrink-0 max-w-[55%] truncate">{{
-                      site.title
-                    }}</span>
-                    <span class="min-w-0 flex-1 text-label-tertiary truncate font-mono">{{
-                      formatQuickSiteDisplayUrl(site.url)
-                    }}</span>
-                  </button>
-
-                  <div class="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      data-testid="quick-site-move-up"
-                      class="w-6 h-6 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary disabled:opacity-35 cursor-pointer"
-                      :disabled="idx === 0"
-                      :title="t('settings.window.quickSitesMoveUp')"
-                      :aria-label="t('settings.window.quickSitesMoveUp')"
-                      @click="moveQuickSite(idx, -1)"
-                    >
-                      <ArrowUp class="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="quick-site-move-down"
-                      class="w-6 h-6 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary disabled:opacity-35 cursor-pointer"
-                      :disabled="idx === quickSites.length - 1"
-                      :title="t('settings.window.quickSitesMoveDown')"
-                      :aria-label="t('settings.window.quickSitesMoveDown')"
-                      @click="moveQuickSite(idx, 1)"
-                    >
-                      <ArrowDown class="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="quick-site-edit"
-                      class="w-6 h-6 rounded flex items-center justify-center text-label-tertiary hover:text-label-primary cursor-pointer"
-                      :title="t('settings.window.quickSitesEdit')"
-                      :aria-label="t('settings.window.quickSitesEdit')"
-                      @click="startEditQuickSite(site)"
-                    >
-                      <Pencil class="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="quick-site-delete"
-                      class="w-6 h-6 rounded flex items-center justify-center text-label-tertiary hover:text-sys-red cursor-pointer"
-                      :title="t('settings.window.quickSitesDelete')"
-                      :aria-label="t('settings.window.quickSitesDelete')"
-                      @click="removeQuickSite(site.id)"
-                    >
-                      <Trash2 class="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex flex-col gap-1.5 pt-1 hairline-t">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <input
-                    v-model="quickSiteTitleDraft"
-                    type="text"
-                    data-testid="quick-site-title-input"
-                    class="flex-1 min-w-[96px] h-7 ui-input rounded-lg px-2.5 text-[12px]"
-                    :placeholder="t('settings.window.quickSitesAddTitlePlaceholder')"
-                    @keydown.enter="onQuickSiteInputKeydown"
-                  />
-                  <input
-                    v-model="quickSiteUrlDraft"
-                    type="text"
-                    data-testid="quick-site-url-input"
-                    class="flex-[2] min-w-[155px] h-7 ui-input rounded-lg px-2.5 font-mono text-[12px]"
-                    :class="quickSiteFormError === 'invalid-url' ? '!border-rose-500/70' : ''"
-                    :placeholder="t('settings.window.quickSitesAddUrlPlaceholder')"
-                    @input="quickSiteFormError = null"
-                    @keydown.enter="onQuickSiteInputKeydown"
-                  />
-                  <UiButton
-                    size="xs"
-                    variant="primary"
-                    data-testid="quick-site-submit"
-                    :disabled="!editingQuickSiteId && quickSitesAtLimit"
-                    @click="submitQuickSiteForm"
-                  >
-                    {{
-                      editingQuickSiteId
-                        ? t('settings.window.quickSitesSaveBtn')
-                        : t('settings.window.quickSitesAddBtn')
-                    }}
-                  </UiButton>
-                  <UiButton
-                    v-if="editingQuickSiteId"
-                    size="xs"
-                    variant="desktop"
-                    data-testid="quick-site-cancel"
-                    @click="resetQuickSiteForm"
-                  >
-                    {{ t('settings.window.quickSitesCancelBtn') }}
-                  </UiButton>
-                </div>
-
-                <p
-                  v-if="quickSiteFormError === 'invalid-url'"
-                  class="text-[12px] text-sys-red leading-snug"
-                >
-                  {{ t('settings.window.quickSitesInvalidUrl') }}
-                </p>
-                <p
-                  v-else-if="quickSiteFormError === 'limit-reached' || (!editingQuickSiteId && quickSitesAtLimit)"
-                  class="text-[12px] text-label-tertiary leading-snug"
-                >
-                  {{ t('settings.window.quickSitesLimitReached', { max: MAX_ADDRESS_BAR_QUICK_SITES }) }}
-                </p>
-
-                <div v-if="hasMissingQuickSitePresets" class="flex justify-start">
-                  <UiButton
-                    size="xs"
-                    variant="desktop"
-                    data-testid="quick-sites-fill-presets"
-                    @click="fillQuickSitePresets"
-                  >
-                    <template #icon><Sparkles class="w-3 h-3 text-sys-blue" /></template>
-                    {{ t('settings.window.quickSitesFillPresets') }}
-                  </UiButton>
-                </div>
-              </div>
-            </UiInsetPanel>
           </div>
         </UiSettingRow>
 

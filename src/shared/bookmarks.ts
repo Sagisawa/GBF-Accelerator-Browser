@@ -1,11 +1,21 @@
-import { DEFAULT_GAME_ENTRY, resolveGBFGameOrigin, type AppLanguage, type GameEntryId } from './types'
+import {
+  DEFAULT_GAME_ENTRY,
+  isGBFGamePageHost,
+  resolveGBFGameOrigin,
+  type AppLanguage,
+  type GameEntryId,
+} from './types'
 
 export type BookmarkPosition = 'left' | 'right'
 export type BookmarkAlign = 'left' | 'center' | 'right'
 export type BookmarkMixed = 'yes' | 'no'
 export type BookmarkSize = 1 | 2 | 3 | 4
 
+export type TopBarMoveDirection = 'left' | 'right' | 'start' | 'end'
+
 export interface BookmarkItem {
+  /** Stable identifier used for independent top-bar ordering; optional for legacy JSON compatibility. */
+  id?: string
   name: string
   url: string
   background: string
@@ -13,6 +23,17 @@ export interface BookmarkItem {
   index: number
   parent: number
   keymap: string
+  /** Whether to show in the floating side overlay (default: true when omitted). */
+  showInOverlay?: boolean
+  /** Whether to show in the top bookmark bar (default: true for parent===0, false for child items). */
+  showInTopBar?: boolean
+}
+
+export interface TopBarBookmarkEntry {
+  item: BookmarkItem
+  originalIndex: number
+  hasChildren: boolean
+  key: string
 }
 
 export interface BookmarkConfig {
@@ -32,6 +53,15 @@ export interface BookmarkConfig {
   keymapEnabled: boolean
   hoverBindEnabled: boolean
   reloadOnSameUrl: boolean
+  /**
+   * Optional custom display order for the top bookmark bar, storing stable `BookmarkItem.id`s.
+   * Omitted when empty or matching the default order.
+   */
+  topBarOrder?: string[]
+  /**
+   * Whether to show semantic icons on floating overlay bookmarks (default: false when omitted).
+   */
+  showIcons?: boolean
 }
 
 export interface BookmarkState {
@@ -116,6 +146,8 @@ interface DefaultBookmarkPreset {
   parent: number
   background: string
   keymap: string
+  showInOverlay?: boolean
+  showInTopBar?: boolean
   names: Record<AppLanguage, string>
   aliases?: readonly string[]
 }
@@ -127,6 +159,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '首页', ja: 'ホーム', en: 'Home' },
     aliases: ['マイページ'],
   },
@@ -136,6 +169,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '共斗', ja: '共闘', en: 'Co-op' },
   },
   {
@@ -144,6 +178,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#8dc3dd',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '未确认', ja: '未確認', en: 'Pending' },
     aliases: ['Unclaimed'],
   },
@@ -153,6 +188,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#c96883',
     keymap: 'Z',
+    showInTopBar: false,
     names: { zh: '副本列表', ja: '救援', en: 'Raids' },
     aliases: ['マルチ'],
   },
@@ -162,6 +198,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '输入房间', ja: 'ID参戦', en: 'Raid ID' },
   },
   {
@@ -170,6 +207,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#efb983',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '通知设置', ja: '通知設定', en: 'Settings' },
   },
   {
@@ -178,6 +216,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#eee3c8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '木桩', ja: '木人', en: 'Trial' },
     aliases: ['トライアル'],
   },
@@ -187,6 +226,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#259a80',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '塔罗首页', ja: '転世', en: 'Arcarum' },
     aliases: ['アーカルム'],
   },
@@ -196,6 +236,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#cddc39',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '贤者肉鸽', ja: '砂箱', en: 'Sandbox' },
   },
   {
@@ -204,6 +245,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#f1dfe4',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '水滴', ja: '軌跡の雫', en: 'Drops' },
   },
   {
@@ -212,6 +254,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#c96883',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '履历', ja: '履歴', en: 'History' },
   },
   {
@@ -220,6 +263,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '后退', ja: '戻る', en: 'Back' },
   },
   {
@@ -228,6 +272,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#bb1155',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '刷新', ja: 'リロード', en: 'Reload' },
     aliases: ['更新'],
   },
@@ -237,6 +282,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '房间', ja: 'ルーム', en: 'Room' },
   },
   {
@@ -245,7 +291,53 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '跳过剧情', ja: 'スキップ', en: 'Skip' },
+  },
+  {
+    url: 'https://gbf.wiki/',
+    index: 21,
+    parent: 0,
+    background: '#297fc8',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'GBF Wiki', ja: 'GBF Wiki', en: 'GBF Wiki' },
+  },
+  {
+    url: 'https://gbf.huijiwiki.com/',
+    index: 22,
+    parent: 0,
+    background: '#259a80',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'Huiji Wiki', ja: 'Huiji Wiki', en: 'Huiji Wiki' },
+  },
+  {
+    url: 'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/',
+    index: 23,
+    parent: 0,
+    background: '#ff972d',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'GameWith GBF', ja: 'GameWith GBF', en: 'GameWith GBF' },
+  },
+  {
+    url: 'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/',
+    index: 24,
+    parent: 0,
+    background: '#c96883',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'Kamigame GBF', ja: 'Kamigame GBF', en: 'Kamigame GBF' },
+  },
+  {
+    url: 'https://bbs.nga.cn/thread.php?fid=560',
+    index: 25,
+    parent: 0,
+    background: '#8dc3dd',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'NGA GBF', ja: 'NGA GBF', en: 'NGA GBF' },
   },
 ]
 
@@ -275,6 +367,8 @@ export function getDefaultBookmarkList(language: AppLanguage = 'zh'): BookmarkIt
     parent: preset.parent,
     background: preset.background,
     keymap: preset.keymap,
+    ...(preset.showInOverlay === false ? { showInOverlay: false } : {}),
+    ...(preset.showInTopBar === false ? { showInTopBar: false } : {}),
   }))
 }
 
@@ -311,6 +405,273 @@ export const SPECIAL_BOOKMARK_URLS = new Set([
   'back&forward',
   'none',
 ])
+
+const BOOKMARK_ID_RE = /^[a-zA-Z0-9._:-]{1,64}$/
+const MAX_TOP_BAR_ORDER_LEN = 200
+
+export function sanitizeBookmarkId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return BOOKMARK_ID_RE.test(trimmed) ? trimmed : undefined
+}
+
+export function isBookmarkShownInOverlay(item: Pick<BookmarkItem, 'showInOverlay'>): boolean {
+  return item.showInOverlay !== false
+}
+
+export function isBookmarkShownInTopBar(
+  item: Pick<BookmarkItem, 'parent' | 'showInTopBar'>,
+): boolean {
+  return typeof item.showInTopBar === 'boolean' ? item.showInTopBar : (item.parent | 0) === 0
+}
+
+export function isBookmarkActionUrl(url: string): boolean {
+  return url === 'reload' || url === 'back' || url === 'forward' || url === 'back&forward'
+}
+
+export function isBookmarkOverlayIconsEnabled(
+  config?: Pick<BookmarkConfig, 'showIcons'> | null,
+): boolean {
+  return config?.showIcons === true
+}
+
+export function sanitizeTopBarOrder(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of raw) {
+    const id = sanitizeBookmarkId(entry)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+    if (out.length >= MAX_TOP_BAR_ORDER_LEN) break
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function ensureBookmarkIds(list: readonly BookmarkItem[]): BookmarkItem[] {
+  const used = new Set<string>()
+  const next = list.map((item) => {
+    const validId = sanitizeBookmarkId(item.id)
+    if (validId && !used.has(validId)) {
+      used.add(validId)
+      return { ...item, id: validId }
+    }
+    return { ...item, id: undefined }
+  })
+  return next.map((item) => {
+    if (item.id) return item
+    const base = `bm-p${item.parent | 0}-i${item.index | 0}`
+    let candidate = base
+    let seq = 2
+    while (used.has(candidate)) {
+      candidate = `${base}-${seq}`
+      seq += 1
+    }
+    used.add(candidate)
+    return { ...item, id: candidate }
+  })
+}
+
+export function allocateBookmarkId(list: readonly BookmarkItem[]): string {
+  const used = new Set<string>()
+  for (const item of list) {
+    const id = sanitizeBookmarkId(item.id)
+    if (id) used.add(id)
+  }
+  let seq = 1
+  while (used.has(`bm-u${seq}`)) {
+    seq += 1
+  }
+  return `bm-u${seq}`
+}
+
+/**
+ * Allocates a top-level `index` (1..100) that appends after existing top-level bookmarks
+ * rather than filling low gaps (`1`, `2`, `6`, ...), so newly added top-bar-only items
+ * appear at the end in insertion order and never hijack low floating-overlay slots.
+ */
+export function allocateAppendedTopBookmarkIndex(list: readonly BookmarkItem[]): number {
+  const used = new Set<number>()
+  let maxTop = 0
+  for (const item of list) {
+    if ((item.parent | 0) !== 0) continue
+    const idx = Math.trunc(item.index)
+    if (idx >= 1 && idx <= 100) {
+      used.add(idx)
+      if (idx > maxTop) maxTop = idx
+    }
+  }
+  if (maxTop < 100) {
+    return maxTop + 1
+  }
+  for (let i = 1; i <= 100; i += 1) {
+    if (!used.has(i)) return i
+  }
+  return 100
+}
+
+/**
+ * Keeps the first occurrence of each valid `id` and drops duplicate `id`s on later items
+ * (without synthesizing `id`s for legacy items that omit it).
+ */
+export function deduplicateBookmarkIds(list: readonly BookmarkItem[]): BookmarkItem[] {
+  const seen = new Set<string>()
+  return list.map((item) => {
+    const validId = sanitizeBookmarkId(item.id)
+    if (!validId) {
+      if (item.id === undefined) return { ...item }
+      const next = { ...item }
+      delete next.id
+      return next
+    }
+    if (seen.has(validId)) {
+      const next = { ...item }
+      delete next.id
+      return next
+    }
+    seen.add(validId)
+    return item.id === validId ? { ...item } : { ...item, id: validId }
+  })
+}
+
+export function pruneTopBarOrder(
+  list: readonly BookmarkItem[],
+  topBarOrder?: readonly string[],
+): string[] | undefined {
+  if (!Array.isArray(topBarOrder) || topBarOrder.length === 0) return undefined
+  const visibleIds = new Set<string>()
+  for (const item of list) {
+    if (item.id && isBookmarkShownInTopBar(item)) {
+      visibleIds.add(item.id)
+    }
+  }
+  const seen = new Set<string>()
+  const pruned: string[] = []
+  for (const rawId of topBarOrder) {
+    const id = sanitizeBookmarkId(rawId)
+    if (!id || seen.has(id) || !visibleIds.has(id)) continue
+    seen.add(id)
+    pruned.push(id)
+  }
+  return pruned.length > 0 ? pruned : undefined
+}
+
+function compareDefaultTopBarEntries(a: TopBarBookmarkEntry, b: TopBarBookmarkEntry): number {
+  const aIsChild = (a.item.parent | 0) > 0 ? 1 : 0
+  const bIsChild = (b.item.parent | 0) > 0 ? 1 : 0
+  if (aIsChild !== bIsChild) return aIsChild - bIsChild
+  const aKey = (a.item.parent | 0) * 100 + (a.item.index | 0)
+  const bKey = (b.item.parent | 0) * 100 + (b.item.index | 0)
+  if (aKey !== bKey) return aKey - bKey
+  return a.originalIndex - b.originalIndex
+}
+
+export function resolveTopBarBookmarks(
+  list: readonly BookmarkItem[],
+  topBarOrder?: readonly string[],
+): TopBarBookmarkEntry[] {
+  const childParents = new Set<number>()
+  for (const item of list) {
+    if ((item.parent | 0) > 0) {
+      childParents.add(item.parent | 0)
+    }
+  }
+
+  const orderRank = new Map<string, number>()
+  if (Array.isArray(topBarOrder)) {
+    for (const rawId of topBarOrder) {
+      const id = sanitizeBookmarkId(rawId)
+      if (id && !orderRank.has(id)) {
+        orderRank.set(id, orderRank.size)
+      }
+    }
+  }
+
+  const entries: TopBarBookmarkEntry[] = []
+  list.forEach((item, originalIndex) => {
+    if (!isBookmarkShownInTopBar(item)) return
+    const validId = sanitizeBookmarkId(item.id)
+    entries.push({
+      item,
+      originalIndex,
+      hasChildren: (item.parent | 0) === 0 && (item.index | 0) > 0 && childParents.has(item.index | 0),
+      key: validId ?? `idx:${originalIndex}`,
+    })
+  })
+
+  entries.sort((a, b) => {
+    const rankA = a.item.id ? orderRank.get(a.item.id) : undefined
+    const rankB = b.item.id ? orderRank.get(b.item.id) : undefined
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB
+    if (rankA !== undefined) return -1
+    if (rankB !== undefined) return 1
+    return compareDefaultTopBarEntries(a, b)
+  })
+
+  return entries
+}
+
+export function isTopBarOrderCustomized(
+  list: readonly BookmarkItem[],
+  topBarOrder?: readonly string[],
+): boolean {
+  if (!Array.isArray(topBarOrder) || topBarOrder.length === 0) return false
+  const custom = resolveTopBarBookmarks(list, topBarOrder)
+  const fallback = resolveTopBarBookmarks(list)
+  if (custom.length !== fallback.length) return false
+  for (let i = 0; i < custom.length; i += 1) {
+    if (custom[i]!.originalIndex !== fallback[i]!.originalIndex) {
+      return true
+    }
+  }
+  return false
+}
+
+export function extractBookmarkUrlFromPageUrl(rawPageUrl: string): string | null {
+  if (typeof rawPageUrl !== 'string') return null
+  const trimmed = rawPageUrl.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (isGBFGamePageHost(parsed.hostname)) {
+      const hash = parsed.hash && parsed.hash.length > 1 ? parsed.hash : '#mypage'
+      return sanitizeBookmarkUrl(hash)
+    }
+  } catch {
+    // Fall through to generic bookmark URL sanitization (e.g. direct #hash input)
+  }
+  return sanitizeBookmarkUrl(trimmed)
+}
+
+export function buildDefaultBookmarkNameForUrl(
+  bookmarkUrl: string,
+  language: AppLanguage = 'zh',
+  pageTitle?: string,
+): string {
+  const preset = PRESET_LOOKUP_BY_URL.get(bookmarkUrl)
+  if (preset) {
+    return preset.names[language] ?? preset.names.zh
+  }
+  const cleanTitle = typeof pageTitle === 'string' ? pageTitle.trim().replace(/\s+/g, ' ') : ''
+  if (cleanTitle) {
+    return cleanTitle.length > 24 ? cleanTitle.slice(0, 24).trim() : cleanTitle
+  }
+  if (bookmarkUrl.startsWith('#')) {
+    const body = bookmarkUrl.slice(1).replace(/\/+$/, '')
+    if (!body) return 'GBF'
+    const segments = body.split('/').filter(Boolean)
+    const compact = segments.slice(0, 2).join('/')
+    return compact.length > 24 ? compact.slice(0, 24) : compact
+  }
+  try {
+    const parsed = new URL(bookmarkUrl)
+    const host = parsed.hostname.replace(/^www\./i, '')
+    return host || bookmarkUrl
+  } catch {
+    return bookmarkUrl || 'NoName'
+  }
+}
 
 const MOUSE_KEYMAP_RE = /^鼠标/
 const SUPPORTED_MOUSE_KEYMAP_RE =
@@ -647,9 +1008,27 @@ export function sanitizeBookmarkItem(
     keymap = ''
   }
 
-  return color
-    ? { name, url, background, color, index, parent, keymap }
-    : { name, url, background, index, parent, keymap }
+  const id = sanitizeBookmarkId(rec.id)
+  const showInOverlay = rec.showInOverlay === false ? false : undefined
+  const defaultTopBar = parent === 0
+  const showInTopBar =
+    typeof rec.showInTopBar === 'boolean' && rec.showInTopBar !== defaultTopBar
+      ? rec.showInTopBar
+      : undefined
+
+  const sanitized: BookmarkItem = {
+    ...(id ? { id } : {}),
+    name,
+    url,
+    background,
+    ...(color ? { color } : {}),
+    index,
+    parent,
+    keymap,
+    ...(showInOverlay === false ? { showInOverlay: false } : {}),
+    ...(showInTopBar !== undefined ? { showInTopBar } : {}),
+  }
+  return sanitized
 }
 
 export function sanitizeBookmarkConfig(
@@ -755,6 +1134,8 @@ export function sanitizeBookmarkConfig(
     typeof src.reloadOnSameUrl === 'boolean'
       ? src.reloadOnSameUrl
       : DEFAULT_BOOKMARK_CONFIG.reloadOnSameUrl
+  const topBarOrder = sanitizeTopBarOrder(src.topBarOrder)
+  const showIcons = src.showIcons === true ? true : undefined
 
   return {
     enabled,
@@ -773,6 +1154,8 @@ export function sanitizeBookmarkConfig(
     keymapEnabled,
     hoverBindEnabled,
     reloadOnSameUrl,
+    ...(topBarOrder ? { topBarOrder } : {}),
+    ...(showIcons === true ? { showIcons: true } : {}),
   }
 }
 
@@ -802,6 +1185,128 @@ export function buildBookmarkConfigPatch(
     ...(patch.reloadOnSameUrl !== undefined
       ? { reloadOnSameUrl: Boolean(patch.reloadOnSameUrl) }
       : {}),
+    ...(patch.topBarOrder !== undefined
+      ? { topBarOrder: sanitizeTopBarOrder(patch.topBarOrder) ?? [] }
+      : {}),
+    ...(patch.showIcons !== undefined ? { showIcons: Boolean(patch.showIcons) } : {}),
+  }
+}
+
+export function reorderTopBarBookmarkList(
+  state: BookmarkState,
+  fromOriginalIndex: number,
+  toTopBarPosition: number,
+): BookmarkState {
+  const listWithIds = ensureBookmarkIds(state.list)
+  const entries = resolveTopBarBookmarks(listWithIds, state.config.topBarOrder)
+  const fromPos = entries.findIndex((entry) => entry.originalIndex === fromOriginalIndex)
+  if (fromPos === -1 || entries.length <= 1) {
+    return {
+      list: listWithIds,
+      config: { ...state.config, ...(state.config.topBarOrder ? { topBarOrder: [...state.config.topBarOrder] } : {}) },
+    }
+  }
+  const clampedTarget = Math.max(
+    0,
+    Math.min(entries.length - 1, Math.trunc(Number(toTopBarPosition) || 0)),
+  )
+  const nextEntries = [...entries]
+  const [moved] = nextEntries.splice(fromPos, 1)
+  if (moved) {
+    nextEntries.splice(clampedTarget, 0, moved)
+  }
+  const candidateOrder = nextEntries
+    .map((entry) => entry.item.id)
+    .filter((id): id is string => Boolean(id))
+  const nextOrder = isTopBarOrderCustomized(listWithIds, candidateOrder) ? candidateOrder : []
+  return {
+    list: listWithIds,
+    config: sanitizeBookmarkConfig({
+      ...state.config,
+      topBarOrder: nextOrder,
+    }),
+  }
+}
+
+export function moveTopBarBookmarkInState(
+  state: BookmarkState,
+  originalIndex: number,
+  direction: TopBarMoveDirection,
+): BookmarkState {
+  const entries = resolveTopBarBookmarks(state.list, state.config.topBarOrder)
+  const currentPos = entries.findIndex((entry) => entry.originalIndex === originalIndex)
+  if (currentPos === -1 || entries.length <= 1) {
+    return {
+      list: state.list.map((item) => ({ ...item })),
+      config: { ...state.config, ...(state.config.topBarOrder ? { topBarOrder: [...state.config.topBarOrder] } : {}) },
+    }
+  }
+  let targetPos = currentPos
+  if (direction === 'left') targetPos = currentPos - 1
+  else if (direction === 'right') targetPos = currentPos + 1
+  else if (direction === 'start') targetPos = 0
+  else if (direction === 'end') targetPos = entries.length - 1
+  return reorderTopBarBookmarkList(state, originalIndex, targetPos)
+}
+
+export function setBookmarkTopBarVisibleInState(
+  state: BookmarkState,
+  originalIndex: number,
+  visible: boolean,
+): BookmarkState {
+  if (!Number.isInteger(originalIndex) || originalIndex < 0 || originalIndex >= state.list.length) {
+    return {
+      list: state.list.map((item) => ({ ...item })),
+      config: { ...state.config, ...(state.config.topBarOrder ? { topBarOrder: [...state.config.topBarOrder] } : {}) },
+    }
+  }
+  const listWithIds = ensureBookmarkIds(state.list)
+  const target = listWithIds[originalIndex]!
+  const defaultVisible = (target.parent | 0) === 0
+  const nextTarget: BookmarkItem = { ...target }
+  if (visible === defaultVisible) {
+    delete nextTarget.showInTopBar
+  } else {
+    nextTarget.showInTopBar = visible
+  }
+  listWithIds[originalIndex] = nextTarget
+
+  const hadCustomOrder = Array.isArray(state.config.topBarOrder) && state.config.topBarOrder.length > 0
+  let candidateOrder = pruneTopBarOrder(listWithIds, state.config.topBarOrder) ?? []
+  if (visible && hadCustomOrder && nextTarget.id && !candidateOrder.includes(nextTarget.id)) {
+    candidateOrder = [...candidateOrder, nextTarget.id]
+  }
+  const nextOrder = isTopBarOrderCustomized(listWithIds, candidateOrder) ? candidateOrder : []
+  return {
+    list: listWithIds,
+    config: sanitizeBookmarkConfig({
+      ...state.config,
+      topBarOrder: nextOrder,
+    }),
+  }
+}
+
+export function hideTopBarActionBookmarksInState(state: BookmarkState): BookmarkState {
+  const nextList = state.list.map((item) => {
+    if (!isBookmarkShownInTopBar(item) || !isBookmarkActionUrl(item.url)) {
+      return { ...item }
+    }
+    const nextItem: BookmarkItem = { ...item }
+    if ((nextItem.parent | 0) === 0) {
+      nextItem.showInTopBar = false
+    } else {
+      delete nextItem.showInTopBar
+    }
+    return nextItem
+  })
+  const pruned = pruneTopBarOrder(nextList, state.config.topBarOrder) ?? []
+  const nextOrder = isTopBarOrderCustomized(nextList, pruned) ? pruned : []
+  return {
+    list: nextList,
+    config: sanitizeBookmarkConfig({
+      ...state.config,
+      topBarOrder: nextOrder,
+    }),
   }
 }
 
@@ -828,9 +1333,19 @@ export function sanitizeBookmarkState(
   const finalList =
     rawList === null || (options?.fallbackToDefaultsOnEmpty && list.length === 0)
       ? getDefaultBookmarkList(language)
-      : deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings, language)
+      : deduplicateBookmarkIds(
+          deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings, language),
+        )
 
-  const config = sanitizeBookmarkConfig(src.config, options?.warnings, language)
+  const rawConfig = sanitizeBookmarkConfig(src.config, options?.warnings, language)
+  const prunedOrder = pruneTopBarOrder(finalList, rawConfig.topBarOrder)
+  const config: BookmarkConfig = prunedOrder
+    ? { ...rawConfig, topBarOrder: prunedOrder }
+    : (() => {
+        const next = { ...rawConfig }
+        delete next.topBarOrder
+        return next
+      })()
 
   return {
     list: finalList,

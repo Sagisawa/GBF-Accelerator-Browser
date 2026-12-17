@@ -2,7 +2,11 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { nativeImage, net, session } from 'electron'
-import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import {
+  isExternalBrowsingUrl,
+  resolveAlternateWwwOrigin,
+  resolveQuickSiteFaviconKey,
+} from '@shared/addressBar'
 import type { QuickSiteFaviconMap, QuickSiteItem } from '@shared/types'
 import { createMenuIconFromDataUrl, resolveAppNotificationIconPath } from './appIcon'
 import {
@@ -368,13 +372,7 @@ export class QuickSiteFaviconService {
     return map
   }
 
-  /**
-   * Synchronous, memory-only lookup used while building native menus.
-   * Returns `undefined` for anything not already prewarmed.
-   */
-  getMenuIcon(rawUrl: string): Electron.NativeImage | undefined {
-    const origin = resolveQuickSiteFaviconKey(rawUrl)
-    if (!origin) return undefined
+  private lookupMenuIconByOrigin(origin: string): Electron.NativeImage | undefined {
     const cached = this.menuIcons.get(origin)
     if (cached !== undefined) return cached ?? undefined
     const dataUrl = this.dataUrls.get(origin)
@@ -382,6 +380,30 @@ export class QuickSiteFaviconService {
     const icon = createMenuIconFromDataUrl(dataUrl, 16)
     this.menuIcons.set(origin, icon ?? null)
     return icon
+  }
+
+  /**
+   * Synchronous, memory-only lookup used while building native menus.
+   * Returns `undefined` for anything not already prewarmed.
+   */
+  getMenuIcon(rawUrl: string): Electron.NativeImage | undefined {
+    const origin = resolveQuickSiteFaviconKey(rawUrl)
+    if (!origin) return undefined
+    const exact = this.lookupMenuIconByOrigin(origin)
+    if (exact) return exact
+    const alt = resolveAlternateWwwOrigin(origin)
+    return alt ? this.lookupMenuIconByOrigin(alt) : undefined
+  }
+
+  private lookupCachedDataUrlByOrigin(origin: string): string | null {
+    const saved = this.dataUrls.get(origin)
+    if (saved) return saved
+    const transient = this.transientDataUrls.get(origin)
+    if (!transient) return null
+    // Refresh LRU position on hit.
+    this.transientDataUrls.delete(origin)
+    this.transientDataUrls.set(origin, transient)
+    return transient
   }
 
   /**
@@ -396,14 +418,10 @@ export class QuickSiteFaviconService {
     if (this.disposed) return null
     const origin = resolveQuickSiteFaviconKey(rawUrl)
     if (!origin) return null
-    const saved = this.dataUrls.get(origin)
-    if (saved) return saved
-    const transient = this.transientDataUrls.get(origin)
-    if (!transient) return null
-    // Refresh LRU position on hit.
-    this.transientDataUrls.delete(origin)
-    this.transientDataUrls.set(origin, transient)
-    return transient
+    const exact = this.lookupCachedDataUrlByOrigin(origin)
+    if (exact) return exact
+    const alt = resolveAlternateWwwOrigin(origin)
+    return alt ? this.lookupCachedDataUrlByOrigin(alt) : null
   }
 
   /**
@@ -656,9 +674,11 @@ export class QuickSiteFaviconService {
         tierOf(a) - tierOf(b) ||
         (a.startsWith('data:') ? 0 : 1) - (b.startsWith('data:') ? 0 : 1),
     )
-    const isSaved = this.getQuickSites().some(
-      (site) => resolveQuickSiteFaviconKey(site.url) === origin,
-    )
+    const altOrigin = resolveAlternateWwwOrigin(origin)
+    const isSaved = this.getQuickSites().some((site) => {
+      const siteOrigin = resolveQuickSiteFaviconKey(site.url)
+      return siteOrigin === origin || (altOrigin !== null && siteOrigin === altOrigin)
+    })
     const prevObservedUrls = new Set(this.observed.get(origin)?.urls ?? [])
     const hasNewCandidate = accepted.some((url) => !prevObservedUrls.has(url))
 
@@ -771,7 +791,10 @@ export class QuickSiteFaviconService {
     )
     const tasks: Promise<void>[] = []
     for (const origin of this.activeOrigins) {
-      if (this.needsFetch(origin)) tasks.push(this.ensureForOrigin(origin))
+      if (!this.needsFetch(origin)) continue
+      const alt = resolveAlternateWwwOrigin(origin)
+      if (alt && this.dataUrls.has(alt) && !this.needsFetch(alt)) continue
+      tasks.push(this.ensureForOrigin(origin))
     }
     if (tasks.length === 0) return
     await Promise.allSettled(tasks)
@@ -941,12 +964,21 @@ export class QuickSiteFaviconService {
       const contentType = (resp.headers?.get?.('content-type') ?? '').toLowerCase()
       if (contentType && !contentType.includes('html')) return { urls: [], challenged: false }
       const bytes = await readResponsePrefix(resp, HTML_MAX_BYTES)
+      const finalUrl = resp.url || pageUrl
+      const urls = extractFaviconLinkCandidates(
+        bytes.toString('utf8'),
+        finalUrl,
+        MAX_CANDIDATES_PER_SITE,
+      ).map((candidate) => candidate.url)
+      // When a bare domain redirects (e.g. https://bilibili.com/ -> https://www.bilibili.com/),
+      // also try the final origin's /favicon.ico before giving up.
+      const finalOrigin = resolveQuickSiteFaviconKey(finalUrl)
+      if (finalOrigin && finalOrigin !== origin) {
+        const finalIco = `${finalOrigin}/favicon.ico`
+        if (!urls.includes(finalIco)) urls.push(finalIco)
+      }
       return {
-        urls: extractFaviconLinkCandidates(
-          bytes.toString('utf8'),
-          resp.url || pageUrl,
-          MAX_CANDIDATES_PER_SITE,
-        ).map((candidate) => candidate.url),
+        urls,
         challenged: false,
       }
     } catch {
@@ -1120,12 +1152,17 @@ export class QuickSiteFaviconService {
 
   private evictIfNeeded(): void {
     if (this.entries.size <= MAX_CACHED_FAVICONS) return
-    const active = new Set<string>([
-      ...this.activeOrigins,
-      ...this.getQuickSites()
-        .map((site) => resolveQuickSiteFaviconKey(site.url))
-        .filter((origin): origin is string => Boolean(origin)),
-    ])
+    const active = new Set<string>()
+    const addActiveWithSibling = (origin: string): void => {
+      active.add(origin)
+      const alt = resolveAlternateWwwOrigin(origin)
+      if (alt) active.add(alt)
+    }
+    for (const origin of this.activeOrigins) addActiveWithSibling(origin)
+    for (const site of this.getQuickSites()) {
+      const origin = resolveQuickSiteFaviconKey(site.url)
+      if (origin) addActiveWithSibling(origin)
+    }
     const now = this.now()
     const candidates = [...this.entries.values()]
       .filter((entry) => !active.has(entry.origin))

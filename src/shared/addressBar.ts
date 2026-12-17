@@ -450,6 +450,49 @@ export function resolveQuickSiteFaviconKey(rawUrl: string): string | null {
   }
 }
 
+/**
+ * Returns the `www.` sibling origin for an `http(s)` origin (e.g. `https://bilibili.com` <->
+ * `https://www.bilibili.com`), or `null` for IP literals / single-label hosts. Used as a
+ * fallback lookup when a bare domain redirects to `www.` (or vice versa).
+ */
+export function resolveAlternateWwwOrigin(origin: string): string | null {
+  try {
+    const parsed = new URL(origin)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    const host = parsed.hostname.toLowerCase()
+    if (!host || host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host)) return null
+    const portSuffix = parsed.port ? `:${parsed.port}` : ''
+    if (host.startsWith('www.')) {
+      const bare = host.slice(4)
+      if (!bare || !bare.includes('.')) return null
+      return `${parsed.protocol}//${bare}${portSuffix}`
+    }
+    if (!host.includes('.')) return null
+    return `${parsed.protocol}//www.${host}${portSuffix}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolves a safe `data:image/...` favicon URL from an origin-keyed map, preferring an exact
+ * origin match and falling back to its `www.` sibling origin.
+ */
+export function lookupQuickSiteFavicon(
+  favicons: Readonly<Record<string, string>> | undefined,
+  rawUrl: string,
+): string {
+  if (!favicons) return ''
+  const key = resolveQuickSiteFaviconKey(rawUrl)
+  if (!key) return ''
+  const exact = favicons[key]
+  if (typeof exact === 'string' && exact.startsWith('data:image/')) return exact
+  const alt = resolveAlternateWwwOrigin(key)
+  if (!alt) return ''
+  const sibling = favicons[alt]
+  return typeof sibling === 'string' && sibling.startsWith('data:image/') ? sibling : ''
+}
+
 export function buildDefaultQuickSiteTitle(url: string, rawTitle?: string): string {
   const cleanTitle = sanitizeQuickSiteTitleText(rawTitle)
   if (cleanTitle) {

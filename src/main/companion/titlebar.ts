@@ -8,6 +8,7 @@ import type {
   CompanionTitlebarState,
   CompanionWindowKind,
   GameEntryId,
+  QuickSiteFaviconMap,
   TopChromeOrder,
   TopChromeTier,
 } from '@shared/types'
@@ -41,6 +42,8 @@ export interface CompanionTitlebarStateInput {
   topChromeTier?: TopChromeTier
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
+  bookmarkTopBarOrder?: string[]
+  bookmarkFavicons?: QuickSiteFaviconMap
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -80,6 +83,12 @@ export function buildCompanionTitlebarState(
     ...(input.topChromeTier !== undefined ? { topChromeTier: input.topChromeTier } : {}),
     ...(input.topChromeOrder !== undefined ? { topChromeOrder: input.topChromeOrder } : {}),
     ...(input.bookmarks !== undefined ? { bookmarks: input.bookmarks } : {}),
+    ...(input.bookmarkTopBarOrder !== undefined
+      ? { bookmarkTopBarOrder: input.bookmarkTopBarOrder }
+      : {}),
+    ...(input.bookmarkFavicons !== undefined
+      ? { bookmarkFavicons: input.bookmarkFavicons }
+      : {}),
   }
 }
 
@@ -112,6 +121,7 @@ export interface CompanionTitlebarActionHooks {
     parentId?: number
   }): void
   openBookmarkManager?(): void
+  reorderTopBarBookmark?(fromIndex: number, toPosition: number): void
 }
 
 /** Dispatches a titlebar IPC action to the narrow hook it maps to. */
@@ -208,6 +218,16 @@ export function dispatchCompanionTitlebarAction(
       return
     case 'openBookmarkManager':
       hooks.openBookmarkManager?.()
+      return
+    case 'reorderTopBarBookmark':
+      if (
+        typeof payload.bookmarkIndex === 'number' &&
+        Number.isInteger(payload.bookmarkIndex) &&
+        typeof payload.targetPosition === 'number' &&
+        Number.isInteger(payload.targetPosition)
+      ) {
+        hooks.reorderTopBarBookmark?.(payload.bookmarkIndex, payload.targetPosition)
+      }
       return
     default:
       return

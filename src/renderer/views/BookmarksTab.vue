@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   Bookmark,
   Download,
@@ -14,13 +14,18 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  allocateBookmarkId,
   assignBookmarkKeymap,
   BOOKMARK_PRESET_COLORS,
   describeKeyboardKey,
   describeMouseButton,
+  extractBookmarkUrlFromPageUrl,
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
   getBookmarkFontColor,
+  isBookmarkOverlayIconsEnabled,
+  isBookmarkShownInOverlay,
+  isBookmarkShownInTopBar,
   MAX_BOOKMARK_OPACITY,
   MIN_BOOKMARK_OPACITY,
   sanitizeBookmarkColor,
@@ -32,7 +37,13 @@ import {
   type BookmarkPosition,
   type BookmarkSize,
 } from '@shared/bookmarks'
-import { isGBFGamePageHost } from '@shared/types'
+import {
+  buildDefaultQuickSiteTitle,
+  isExternalBrowsingUrl,
+  lookupQuickSiteFavicon,
+  normalizeQuickSiteUrl,
+  resolveQuickSiteFaviconKey,
+} from '@shared/addressBar'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
@@ -44,6 +55,8 @@ import UiRange from '../components/ui/UiRange.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
+import TopBookmarkIcon from '../components/ui/TopBookmarkIcon.vue'
+import TopBarCurationCard from './bookmarks/TopBarCurationCard.vue'
 
 const store = useShellStore()
 const { language, t } = useI18n()
@@ -77,25 +90,36 @@ interface SubGroup {
 }
 
 const groupedBookmarks = computed(() => {
-  const topLevel: GroupedBookmarkEntry[] = []
+  const overlayTopLevel: GroupedBookmarkEntry[] = []
+  const hiddenOnlyTopLevel: GroupedBookmarkEntry[] = []
+  const allTopLevel: GroupedBookmarkEntry[] = []
   const subMap = new Map<number, GroupedBookmarkEntry[]>()
 
   bookmarks.value.forEach((item, listIndex) => {
     const pid = item.parent | 0
     if (!pid) {
-      topLevel.push({ item, listIndex })
+      const entry = { item, listIndex }
+      allTopLevel.push(entry)
+      if (isBookmarkShownInOverlay(item)) {
+        overlayTopLevel.push(entry)
+      } else if (!isBookmarkShownInTopBar(item)) {
+        // Items shown on the Top Bookmark Bar are managed directly in the Top Bookmark Bar card;
+        // only bookmarks hidden from BOTH bars need a fallback section here so they stay reachable.
+        hiddenOnlyTopLevel.push(entry)
+      }
     } else {
       if (!subMap.has(pid)) subMap.set(pid, [])
       subMap.get(pid)!.push({ item, listIndex })
     }
   })
 
-  topLevel.sort((a, b) => a.item.index - b.item.index)
+  overlayTopLevel.sort((a, b) => a.item.index - b.item.index)
+  hiddenOnlyTopLevel.sort((a, b) => a.item.index - b.item.index)
 
   const subGroups: SubGroup[] = [...subMap.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([parentId, items]) => {
-      const parentItem = topLevel.find((entry) => entry.item.index === parentId)?.item
+      const parentItem = allTopLevel.find((entry) => entry.item.index === parentId)?.item
       return {
         parentId,
         parentColor: parentItem?.background || '#64748b',
@@ -103,16 +127,62 @@ const groupedBookmarks = computed(() => {
       }
     })
 
-  return { topLevel, subGroups }
+  return { overlayTopLevel, hiddenOnlyTopLevel, subGroups }
 })
+
+const subGroupParentIds = computed(
+  () => new Set(groupedBookmarks.value.subGroups.map((group) => group.parentId)),
+)
+
+const topBarCurationCardRef = ref<InstanceType<typeof TopBarCurationCard> | null>(null)
+
+const visibleExternalOrigins = computed(() => {
+  const origins = new Set<string>()
+  const sources: BookmarkItem[] = [
+    ...groupedBookmarks.value.hiddenOnlyTopLevel.map((e) => e.item),
+  ]
+  if (isBookmarkOverlayIconsEnabled(config.value)) {
+    sources.push(...groupedBookmarks.value.overlayTopLevel.map((e) => e.item))
+    for (const group of groupedBookmarks.value.subGroups) {
+      sources.push(...group.items.map((e) => e.item))
+    }
+  }
+  for (const item of sources) {
+    if (!isExternalBrowsingUrl(item.url)) continue
+    const key = resolveQuickSiteFaviconKey(item.url)
+    if (key) origins.add(key)
+  }
+  return Array.from(origins).sort()
+})
+
+let lastLoadedListOriginsKey = ''
+watch(
+  visibleExternalOrigins,
+  (origins) => {
+    if (origins.length === 0) return
+    const key = origins.join('|')
+    const hasUncached = origins.some(
+      (origin) => !lookupQuickSiteFavicon(store.quickSiteFavicons, origin),
+    )
+    if (key !== lastLoadedListOriginsKey || hasUncached) {
+      lastLoadedListOriginsKey = key
+      void store.loadQuickSiteFavicons()
+    }
+  },
+  { immediate: true },
+)
 
 const editorOpen = ref(false)
 const editorMode = ref<'add' | 'edit'>('add')
+const editorMinimalExternalTopBar = ref(false)
 const editingListIndex = ref<number>(-1)
+const editorCardRef = ref<HTMLElement | null>(null)
+const nameInputRef = ref<HTMLInputElement | null>(null)
 const awaitingKeyCapture = ref(false)
 const keyInputRef = ref<HTMLInputElement | null>(null)
 const confirmResetDefaults = ref(false)
 const confirmDeleteIndex = ref<number | null>(null)
+const confirmDeleteSource = ref<'list' | 'top-bar'>('list')
 
 const positionOptions = computed<ReadonlyArray<{ value: BookmarkPosition; label: string }>>(() => [
   { value: 'left', label: t('bookmarks.posLeftShort') },
@@ -155,7 +225,7 @@ const parentOptions = computed<ReadonlyArray<{ value: number; label: string }>>(
     { value: 0, label: t('bookmarks.parentTopLevel') },
   ]
   const seenIds = new Set<number>([0])
-  for (const entry of groupedBookmarks.value.topLevel) {
+  for (const entry of groupedBookmarks.value.overlayTopLevel) {
     if (editorMode.value === 'edit' && entry.listIndex === editingListIndex.value) continue
     if (seenIds.has(entry.item.index)) continue
     seenIds.add(entry.item.index)
@@ -180,16 +250,38 @@ const pendingDeleteEntry = computed(() => {
   return item ? { listIndex: confirmDeleteIndex.value, item } : null
 })
 
+const pendingDeleteInTopBar = computed(
+  () => Boolean(pendingDeleteEntry.value) && confirmDeleteSource.value === 'top-bar',
+)
+
 const draft = reactive({
+  id: '',
   name: '',
   url: '',
   background: '#297fc8',
   index: 1,
   parent: 0,
   keymap: '',
+  showInOverlay: true,
+  showInTopBar: false,
 })
 
-const draftUrlValid = computed(() => Boolean(sanitizeBookmarkUrl(draft.url)))
+const resolvedDraftUrl = computed<string | null>(() => {
+  if (editorMinimalExternalTopBar.value) {
+    return normalizeQuickSiteUrl(draft.url)
+  }
+  return sanitizeBookmarkUrl(draft.url)
+})
+const draftUrlValid = computed(() => Boolean(resolvedDraftUrl.value))
+
+function isMinimalExternalTopBarBookmark(item: BookmarkItem): boolean {
+  return (
+    isExternalBrowsingUrl(item.url) &&
+    !isBookmarkShownInOverlay(item) &&
+    isBookmarkShownInTopBar(item) &&
+    (item.parent | 0) === 0
+  )
+}
 
 const conflictingBookmark = computed(() => {
   const cleaned = draft.keymap.trim()
@@ -215,31 +307,34 @@ function nextAvailableIndex(): number {
 }
 
 function extractCurrentHashOrUrl(): string {
-  const raw = store.layout.currentUrl || ''
-  try {
-    const parsed = new URL(raw)
-    if (isGBFGamePageHost(parsed.hostname)) {
-      return parsed.hash || '#mypage'
-    }
-  } catch {
-    // Fallback
-  }
-  return raw || '#mypage'
+  return extractBookmarkUrlFromPageUrl(store.layout.currentUrl || '') || '#mypage'
+}
+
+function scrollEditorIntoView(): void {
+  void nextTick(() => {
+    editorCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    nameInputRef.value?.focus?.({ preventScroll: true })
+  })
 }
 
 function openAddModal(): void {
   confirmDeleteIndex.value = null
   confirmResetDefaults.value = false
   editorMode.value = 'add'
+  editorMinimalExternalTopBar.value = false
   editingListIndex.value = -1
+  draft.id = ''
   draft.name = ''
   draft.url = extractCurrentHashOrUrl()
   draft.background = pickRandomColor()
   draft.index = nextAvailableIndex()
   draft.parent = 0
   draft.keymap = ''
+  draft.showInOverlay = true
+  draft.showInTopBar = false
   awaitingKeyCapture.value = false
   editorOpen.value = true
+  scrollEditorIntoView()
 }
 
 function openEditModal(listIndex: number): void {
@@ -248,20 +343,40 @@ function openEditModal(listIndex: number): void {
   confirmDeleteIndex.value = null
   confirmResetDefaults.value = false
   editorMode.value = 'edit'
+  editorMinimalExternalTopBar.value = isMinimalExternalTopBarBookmark(item)
   editingListIndex.value = listIndex
+  draft.id = item.id || ''
   draft.name = item.name
   draft.url = item.url
   draft.background = sanitizeBookmarkColor(item.background, '#297fc8')
   draft.index = item.index
   draft.parent = item.parent | 0
   draft.keymap = item.keymap || ''
+  draft.showInOverlay = isBookmarkShownInOverlay(item)
+  draft.showInTopBar = isBookmarkShownInTopBar(item)
   awaitingKeyCapture.value = false
   editorOpen.value = true
+  scrollEditorIntoView()
 }
 
 function closeEditor(): void {
   editorOpen.value = false
+  editorMinimalExternalTopBar.value = false
   awaitingKeyCapture.value = false
+}
+
+function onMinimalEditorInputKeydown(event: KeyboardEvent): void {
+  if (!editorMinimalExternalTopBar.value) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (draftUrlValid.value) {
+      void saveDraft()
+    }
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    closeEditor()
+  }
 }
 
 function startKeyCapture(): void {
@@ -315,19 +430,37 @@ function onKeyCaptureMouseUp(event: MouseEvent): void {
 }
 
 async function saveDraft(): Promise<void> {
-  const cleanedUrl = sanitizeBookmarkUrl(draft.url)
+  const minimalMode = editorMinimalExternalTopBar.value
+  const cleanedUrl = resolvedDraftUrl.value
   if (!cleanedUrl) {
-    showFeedback('error', t('bookmarks.invalidUrl'))
+    showFeedback(
+      'error',
+      minimalMode ? t('bookmarks.topBarSiteInvalidUrl') : t('bookmarks.invalidUrl'),
+    )
     return
   }
 
+  const normalizedParent = Math.max(0, Math.min(100, Math.trunc(Number(draft.parent) || 0)))
+  const defaultTopBar = normalizedParent === 0
+  const preservedId =
+    editorMode.value === 'edit'
+      ? draft.id || undefined
+      : allocateBookmarkId(bookmarks.value)
+
+  const nextName = minimalMode
+    ? buildDefaultQuickSiteTitle(cleanedUrl, draft.name)
+    : draft.name.trim() || cleanedUrl.replace(/^#/, '') || 'NoName'
+
   const nextItem: BookmarkItem = {
-    name: draft.name.trim() || cleanedUrl.replace(/^#/, '') || 'NoName',
+    ...(preservedId ? { id: preservedId } : {}),
+    name: nextName,
     url: cleanedUrl,
     background: sanitizeBookmarkColor(draft.background, '#297fc8'),
     index: Math.max(1, Math.min(100, Math.trunc(Number(draft.index) || 1))),
-    parent: Math.max(0, Math.min(100, Math.trunc(Number(draft.parent) || 0))),
+    parent: normalizedParent,
     keymap: draft.keymap.trim(),
+    ...(draft.showInOverlay ? {} : { showInOverlay: false }),
+    ...(draft.showInTopBar !== defaultTopBar ? { showInTopBar: draft.showInTopBar } : {}),
   }
 
   let nextList = bookmarks.value.map((item) => ({ ...item }))
@@ -335,27 +468,38 @@ async function saveDraft(): Promise<void> {
   if (editorMode.value === 'add') {
     nextList.push(nextItem)
     targetIndex = nextList.length - 1
-  } else if (editingListIndex.value >= 0 && editingListIndex.value < nextList.length) {
-    nextList[editingListIndex.value] = nextItem
-    targetIndex = editingListIndex.value
+  } else {
+    const resolvedIndex = draft.id
+      ? nextList.findIndex((item) => item.id === draft.id)
+      : editingListIndex.value
+    if (resolvedIndex < 0 || resolvedIndex >= nextList.length) {
+      closeEditor()
+      return
+    }
+    nextList[resolvedIndex] = nextItem
+    targetIndex = resolvedIndex
   }
   if (targetIndex >= 0 && nextItem.keymap) {
     nextList = assignBookmarkKeymap(nextList, targetIndex, nextItem.keymap)
   }
 
   await store.setBookmarkList(nextList)
+  if (isExternalBrowsingUrl(cleanedUrl)) {
+    void store.loadQuickSiteFavicons([cleanedUrl])
+  }
   closeEditor()
   showFeedback('info', editorMode.value === 'add' ? t('bookmarks.addedToast') : t('bookmarks.updatedToast'), 2500)
 }
 
 async function removeBookmark(listIndex: number): Promise<void> {
+  const removedItem = bookmarks.value[listIndex]
   confirmDeleteIndex.value = null
   const nextList = bookmarks.value
     .filter((_item, idx) => idx !== listIndex)
     .map((item) => ({ ...item }))
   await store.setBookmarkList(nextList)
-  if (editorOpen.value) {
-    if (editingListIndex.value === listIndex) {
+  if (editorOpen.value && editorMode.value === 'edit') {
+    if ((draft.id && removedItem?.id === draft.id) || editingListIndex.value === listIndex) {
       closeEditor()
     } else if (listIndex < editingListIndex.value) {
       editingListIndex.value -= 1
@@ -363,9 +507,14 @@ async function removeBookmark(listIndex: number): Promise<void> {
   }
 }
 
-function requestRemoveBookmark(listIndex: number): void {
+function requestRemoveBookmark(listIndex: number, source: 'list' | 'top-bar' = 'list'): void {
   confirmResetDefaults.value = false
-  confirmDeleteIndex.value = confirmDeleteIndex.value === listIndex ? null : listIndex
+  if (confirmDeleteIndex.value === listIndex && confirmDeleteSource.value === source) {
+    confirmDeleteIndex.value = null
+    return
+  }
+  confirmDeleteIndex.value = listIndex
+  confirmDeleteSource.value = source
 }
 
 function requestResetDefaults(): void {
@@ -386,6 +535,7 @@ async function handleImport(): Promise<void> {
   }
   confirmDeleteIndex.value = null
   confirmResetDefaults.value = false
+  closeEditor()
   if (resp.result.warnings.length > 0) {
     showFeedback(
       'warn',
@@ -419,16 +569,30 @@ async function handleResetDefaults(): Promise<void> {
 }
 
 watch(
-  () => store.pendingBookmarkEditIndex,
-  (idx) => {
-    if (idx !== null) {
-      const consumed = store.consumePendingBookmarkEditIndex()
-      if (consumed !== null) {
-        openEditModal(consumed)
-      }
+  [
+    () => store.pendingBookmarkEditIndex,
+    () => bookmarks.value.length,
+    () => store.bookmarkStateLoading,
+  ],
+  ([idx, len, loading]) => {
+    if (idx === null || loading) return
+    if (idx < 0 || idx >= len) return
+    const consumed = store.consumePendingBookmarkEditIndex()
+    if (consumed !== null) {
+      openEditModal(consumed)
     }
   },
-  { immediate: true },
+  { immediate: true, flush: 'post' },
+)
+
+watch(
+  () => store.pendingBookmarkTopBarFocus,
+  (pending) => {
+    if (pending && store.consumePendingBookmarkTopBarFocus()) {
+      topBarCurationCardRef.value?.focusAndExpand()
+    }
+  },
+  { immediate: true, flush: 'post' },
 )
 
 onBeforeUnmount(() => {
@@ -498,7 +662,14 @@ onBeforeUnmount(() => {
     </UiInsetPanel>
 
     <!-- Add / Edit Drawer -->
-    <UiCard v-if="editorOpen" class="!border-sky-500/40 animate-modal-in">
+    <div
+      v-if="editorOpen"
+      ref="editorCardRef"
+      data-testid="bookmark-editor-card"
+      :data-editor-variant="editorMinimalExternalTopBar ? 'external-top-bar' : 'full'"
+      class="scroll-mt-2"
+    >
+    <UiCard class="!border-sky-500/40 animate-modal-in">
       <UiCardHeader :title="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')">
         <template #actions>
           <button
@@ -514,20 +685,35 @@ onBeforeUnmount(() => {
       <div class="grid grid-cols-[68px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
         <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
         <input
+          ref="nameInputRef"
           v-model="draft.name"
           type="text"
-          :placeholder="t('bookmarks.namePlaceholder')"
+          data-testid="bookmark-name-input"
+          :placeholder="editorMinimalExternalTopBar ? t('bookmarks.topBarSiteNamePlaceholder') : t('bookmarks.namePlaceholder')"
           class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-[12px]"
+          @keydown="editorMinimalExternalTopBar && onMinimalEditorInputKeydown($event)"
         />
 
         <span class="text-label-secondary">{{ t('bookmarks.urlLabel') }}</span>
+        <input
+          v-if="editorMinimalExternalTopBar"
+          v-model="draft.url"
+          type="text"
+          data-testid="bookmark-url-input"
+          :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
+          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-[12px]"
+          :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
+          @keydown="onMinimalEditorInputKeydown"
+        />
         <UiCompoundField
+          v-else
           class="w-full min-w-0"
           :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
         >
           <input
             v-model="draft.url"
             type="text"
+            data-testid="bookmark-url-input"
             placeholder="#mypage / https://... / reload"
             class="flex-1 px-2 py-0.5 font-mono text-[12px]"
           />
@@ -542,100 +728,144 @@ onBeforeUnmount(() => {
           </UiButton>
         </UiCompoundField>
 
-        <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
-        <div class="flex flex-wrap gap-1.5">
-          <button
-            v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
-            :key="cmd"
-            type="button"
-            class="ui-control px-2 py-0.5 rounded-full text-[11px] font-mono cursor-pointer"
-            @click="draft.url = cmd"
-          >
-            {{ cmd }}
-          </button>
-        </div>
-
-        <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
-        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-          <button
-            v-for="preset in BOOKMARK_PRESET_COLORS"
-            :key="preset"
-            type="button"
-            data-testid="bookmark-color-swatch"
-            class="w-4 h-4 rounded-full border transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
-            :class="
-              draft.background.toLowerCase() === preset.toLowerCase()
-                ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900 scale-110 border-white'
-                : 'border-black/20 hover:scale-105'
-            "
-            :style="{ backgroundColor: preset }"
-            :title="t('bookmarks.presetColorTip', { color: preset })"
-            :aria-label="t('bookmarks.presetColorTip', { color: preset })"
-            @click="draft.background = preset"
-          />
-          <input
-            v-model="draft.background"
-            type="color"
-            class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer ml-0.5"
-          />
-          <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
-            <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
-            {{ t('bookmarks.randomColor') }}
-          </UiButton>
-        </div>
-
-        <span class="text-label-secondary">{{ t('bookmarks.indexLabel') }}</span>
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <input
-            v-model.number="draft.index"
-            type="number"
-            min="1"
-            max="100"
-            class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-[12px]"
-          />
-          <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
-          <select
-            v-model.number="draft.parent"
-            data-testid="bookmark-parent-select"
-            class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-[12px] cursor-pointer"
-          >
-            <option
-              v-for="opt in parentOptions"
-              :key="opt.value"
-              :value="opt.value"
+        <template v-if="!editorMinimalExternalTopBar">
+          <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
+              :key="cmd"
+              type="button"
+              class="ui-control px-2 py-0.5 rounded-full text-[11px] font-mono cursor-pointer"
+              @click="draft.url = cmd"
             >
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
+              {{ cmd }}
+            </button>
+          </div>
 
-        <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
-        <UiCompoundField class="w-full min-w-0">
-          <input
-            ref="keyInputRef"
-            type="text"
-            readonly
-            :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
-            :placeholder="t('bookmarks.clickToBindPlaceholder')"
-            class="flex-1 px-2 py-0.5 text-center font-mono text-[12px] cursor-pointer"
-            :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
-            @click="startKeyCapture"
-            @blur="awaitingKeyCapture = false"
-            @keydown="onKeyCaptureKeyDown"
-            @mousedown="onKeyCaptureMouseDown"
-            @mouseup="onKeyCaptureMouseUp"
-            @auxclick.prevent
-          />
-          <UiButton size="xs" variant="desktop" class="shrink-0 whitespace-nowrap" @click="clearCapturedKey">{{
-            t('bookmarks.clearKey')
-          }}</UiButton>
-        </UiCompoundField>
-        <p
-          v-if="conflictingBookmark"
-          class="col-start-2 text-[11px] text-sys-amber leading-snug"
-        >
-          {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
-        </p>
+          <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              v-for="preset in BOOKMARK_PRESET_COLORS"
+              :key="preset"
+              type="button"
+              data-testid="bookmark-color-swatch"
+              class="w-4 h-4 rounded-full border transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+              :class="
+                draft.background.toLowerCase() === preset.toLowerCase()
+                  ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900 scale-110 border-white'
+                  : 'border-black/20 hover:scale-105'
+              "
+              :style="{ backgroundColor: preset }"
+              :title="t('bookmarks.presetColorTip', { color: preset })"
+              :aria-label="t('bookmarks.presetColorTip', { color: preset })"
+              @click="draft.background = preset"
+            />
+            <input
+              v-model="draft.background"
+              type="color"
+              class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer ml-0.5"
+            />
+            <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
+              <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
+              {{ t('bookmarks.randomColor') }}
+            </UiButton>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.indexLabel') }}</span>
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <input
+              v-model.number="draft.index"
+              type="number"
+              min="1"
+              max="100"
+              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-[12px]"
+            />
+            <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
+            <select
+              v-model.number="draft.parent"
+              data-testid="bookmark-parent-select"
+              class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-[12px] cursor-pointer"
+            >
+              <option
+                v-for="opt in parentOptions"
+                :key="opt.value"
+                :value="opt.value"
+              >
+                {{ opt.label }}
+              </option>
+            </select>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
+          <UiCompoundField class="w-full min-w-0">
+            <input
+              ref="keyInputRef"
+              type="text"
+              readonly
+              :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
+              :placeholder="t('bookmarks.clickToBindPlaceholder')"
+              class="flex-1 px-2 py-0.5 text-center font-mono text-[12px] cursor-pointer"
+              :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
+              @click="startKeyCapture"
+              @blur="awaitingKeyCapture = false"
+              @keydown="onKeyCaptureKeyDown"
+              @mousedown="onKeyCaptureMouseDown"
+              @mouseup="onKeyCaptureMouseUp"
+              @auxclick.prevent
+            />
+            <UiButton size="xs" variant="desktop" class="shrink-0 whitespace-nowrap" @click="clearCapturedKey">{{
+              t('bookmarks.clearKey')
+            }}</UiButton>
+          </UiCompoundField>
+          <p
+            v-if="conflictingBookmark"
+            class="col-start-2 text-[11px] text-sys-amber leading-snug"
+          >
+            {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
+          </p>
+
+          <template v-if="editorMode === 'edit'">
+            <span class="text-label-secondary">{{ t('bookmarks.displayTargetsLabel') }}</span>
+            <div class="flex flex-col gap-1.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="bookmark-draft-overlay-toggle"
+                  :aria-pressed="draft.showInOverlay"
+                  class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+                  :class="
+                    draft.showInOverlay
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                      : 'ui-control text-label-tertiary'
+                  "
+                  @click="draft.showInOverlay = !draft.showInOverlay"
+                >
+                  {{ t('bookmarks.showInOverlayOption') }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="bookmark-draft-topbar-toggle"
+                  :aria-pressed="draft.showInTopBar"
+                  class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+                  :class="
+                    draft.showInTopBar
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                      : 'ui-control text-label-tertiary'
+                  "
+                  @click="draft.showInTopBar = !draft.showInTopBar"
+                >
+                  {{ t('bookmarks.showInTopBarOption') }}
+                </button>
+              </div>
+              <p
+                v-if="!draft.showInOverlay && !draft.showInTopBar"
+                class="text-[11px] text-label-tertiary leading-snug"
+              >
+                {{ t('bookmarks.bothHiddenHint') }}
+              </p>
+            </div>
+          </template>
+        </template>
       </div>
 
       <div class="flex justify-end gap-2 pt-2 hairline-t">
@@ -645,6 +875,7 @@ onBeforeUnmount(() => {
         }}</UiButton>
       </div>
     </UiCard>
+    </div>
 
     <!-- Bookmark List & Import/Export -->
     <UiCard>
@@ -694,13 +925,17 @@ onBeforeUnmount(() => {
       </UiInsetPanel>
 
       <UiInsetPanel
-        v-if="pendingDeleteEntry"
+        v-if="pendingDeleteEntry && !pendingDeleteInTopBar"
         data-testid="bookmarks-delete-confirm"
         tone="rose"
         class="flex flex-wrap items-center justify-between gap-2 text-[12px] animate-fade-soft"
       >
         <span class="font-medium truncate min-w-0">
-          {{ t('bookmarks.deleteTip') }}: #{{ pendingDeleteEntry.item.index }} {{ pendingDeleteEntry.item.name }}
+          {{ t('bookmarks.deleteTip') }}:
+          <template v-if="isBookmarkShownInOverlay(pendingDeleteEntry.item)">
+            #{{ pendingDeleteEntry.item.index }}
+          </template>
+          {{ pendingDeleteEntry.item.name }}
         </span>
         <div class="flex items-center gap-1.5 shrink-0 ml-auto">
           <UiButton size="xs" variant="desktop" @click="confirmDeleteIndex = null">
@@ -712,63 +947,79 @@ onBeforeUnmount(() => {
         </div>
       </UiInsetPanel>
 
-      <!-- Top-level tags -->
-      <UiInsetPanel borderless class="flex flex-wrap gap-1.5">
+      <!-- Floating overlay top-level tags -->
+      <div class="flex flex-col gap-1.5">
         <div
-          v-if="groupedBookmarks.topLevel.length === 0"
-          class="w-full text-center text-[12px] text-label-tertiary py-2"
+          v-if="groupedBookmarks.hiddenOnlyTopLevel.length > 0"
+          class="flex items-center justify-between gap-2 text-[11px] font-medium text-label-tertiary px-0.5"
         >
-          {{ t('bookmarks.emptyTopLevel') }}
+          <span>{{ t('bookmarks.overlaySectionLabel') }}</span>
+          <span class="font-mono tnum">{{ groupedBookmarks.overlayTopLevel.length }}</span>
         </div>
-        <div
-          v-for="entry in groupedBookmarks.topLevel"
-          :key="`top-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
-          :class="confirmDeleteIndex === entry.listIndex ? 'ring-2 ring-rose-500/80' : ''"
-          :style="{
-            backgroundColor: entry.item.background,
-            color: getBookmarkFontColor(entry.item.background),
-          }"
-          :title="`${entry.item.name} (${entry.item.url})`"
-        >
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
-            @click="openEditModal(entry.listIndex)"
+        <UiInsetPanel borderless data-testid="bookmarks-overlay-section" class="flex flex-wrap gap-1.5">
+          <div
+            v-if="groupedBookmarks.overlayTopLevel.length === 0"
+            class="w-full text-center text-[12px] text-label-tertiary py-2"
           >
-            <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
-            <span class="font-medium">{{ entry.item.name }}</span>
+            {{ t('bookmarks.emptyTopLevel') }}
+          </div>
+          <div
+            v-for="entry in groupedBookmarks.overlayTopLevel"
+            :key="`top-${entry.listIndex}`"
+            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
+            :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80' : ''"
+            :style="{
+              backgroundColor: entry.item.background,
+              color: getBookmarkFontColor(entry.item.background),
+            }"
+            :title="`${entry.item.name} (${entry.item.url})`"
+          >
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
+              @click="openEditModal(entry.listIndex)"
+            >
+              <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+              <TopBookmarkIcon
+                v-if="isBookmarkOverlayIconsEnabled(config)"
+                :url="entry.item.url"
+                :has-children="subGroupParentIds.has(entry.item.index)"
+                :favicons="store.quickSiteFavicons"
+                size="sm"
+              />
+              <span class="font-medium">{{ entry.item.name }}</span>
+              <span
+                v-if="entry.item.keymap"
+                class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+              >
+                {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
+              </span>
+            </button>
             <span
-              v-if="entry.item.keymap"
-              class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+              class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
             >
-              {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
+              <button
+                type="button"
+                class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                :title="t('bookmarks.editTip')"
+                :aria-label="t('bookmarks.editTip')"
+                @click.stop="openEditModal(entry.listIndex)"
+              >
+                <Edit3 class="w-2.5 h-2.5" />
+              </button>
+              <button
+                type="button"
+                class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                :title="t('bookmarks.deleteTip')"
+                :aria-label="t('bookmarks.deleteTip')"
+                @click.stop="requestRemoveBookmark(entry.listIndex)"
+              >
+                <Trash2 class="w-2.5 h-2.5" />
+              </button>
             </span>
-          </button>
-          <span
-            class="inline-flex items-center gap-0.5 ml-0.5 opacity-25 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
-          >
-            <button
-              type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-black/40 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-              :title="t('bookmarks.editTip')"
-              :aria-label="t('bookmarks.editTip')"
-              @click.stop="openEditModal(entry.listIndex)"
-            >
-              <Edit3 class="w-2.5 h-2.5" />
-            </button>
-            <button
-              type="button"
-              class="p-0.5 rounded bg-black/20 hover:bg-rose-600 hover:text-white cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-              :title="t('bookmarks.deleteTip')"
-              :aria-label="t('bookmarks.deleteTip')"
-              @click.stop="requestRemoveBookmark(entry.listIndex)"
-            >
-              <Trash2 class="w-2.5 h-2.5" />
-            </button>
-          </span>
-        </div>
-      </UiInsetPanel>
+          </div>
+        </UiInsetPanel>
+      </div>
 
       <!-- Sub-groups -->
       <div
@@ -790,7 +1041,7 @@ onBeforeUnmount(() => {
           v-for="entry in group.items"
           :key="`sub-item-${entry.listIndex}`"
           class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
-          :class="confirmDeleteIndex === entry.listIndex ? 'ring-2 ring-rose-500/80' : ''"
+          :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80' : ''"
           :style="{
             backgroundColor: entry.item.background,
             color: getBookmarkFontColor(entry.item.background),
@@ -803,7 +1054,19 @@ onBeforeUnmount(() => {
             @click="openEditModal(entry.listIndex)"
           >
             <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+            <TopBookmarkIcon
+              v-if="isBookmarkOverlayIconsEnabled(config)"
+              :url="entry.item.url"
+              :favicons="store.quickSiteFavicons"
+              size="sm"
+            />
             <span class="font-medium">{{ entry.item.name }}</span>
+            <span
+              v-if="!isBookmarkShownInOverlay(entry.item) && isBookmarkShownInTopBar(entry.item)"
+              class="px-1 rounded bg-black/25 text-[10px] font-medium"
+            >
+              {{ t('bookmarks.topBarOnlyBadge') }}
+            </span>
             <span
               v-if="entry.item.keymap"
               class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
@@ -835,7 +1098,82 @@ onBeforeUnmount(() => {
           </span>
         </div>
       </div>
+
+      <!-- Fallback section for bookmarks hidden from both overlay and top bar (shortcut-only) -->
+      <div
+        v-if="groupedBookmarks.hiddenOnlyTopLevel.length > 0"
+        class="flex flex-col gap-1.5 pt-2.5 hairline-t"
+      >
+        <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-label-tertiary px-0.5">
+          <span>{{ t('bookmarks.hiddenOnlySectionLabel') }}</span>
+          <span class="font-mono tnum">{{ groupedBookmarks.hiddenOnlyTopLevel.length }}</span>
+        </div>
+        <UiInsetPanel borderless data-testid="bookmarks-hidden-only-section" class="flex flex-wrap gap-1.5">
+          <div
+            v-for="entry in groupedBookmarks.hiddenOnlyTopLevel"
+            :key="`hidden-only-${entry.listIndex}`"
+            data-testid="bookmarks-hidden-only-item"
+            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary opacity-75 hover:opacity-100 hover:border-sky-500/40 transition-[opacity,border-color]"
+            :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80 opacity-100' : ''"
+            :title="`${entry.item.name} (${entry.item.url})`"
+          >
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none min-w-0"
+              @click="openEditModal(entry.listIndex)"
+            >
+              <TopBookmarkIcon
+                :url="entry.item.url"
+                :favicons="store.quickSiteFavicons"
+                size="sm"
+              />
+              <span class="font-medium max-w-[128px] truncate">{{ entry.item.name }}</span>
+              <span
+                v-if="entry.item.keymap"
+                class="px-1 rounded bg-black/[0.08] dark:bg-white/[0.12] text-[10px] font-mono font-bold text-label-secondary"
+              >
+                {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
+              </span>
+            </button>
+            <span
+              class="inline-flex items-center gap-0.5 ml-0.5 opacity-30 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150"
+            >
+              <button
+                type="button"
+                class="p-0.5 rounded cursor-pointer text-label-secondary hover:text-label-primary hover:bg-black/[0.08] dark:hover:bg-white/[0.12] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                :title="t('bookmarks.editTip')"
+                :aria-label="t('bookmarks.editTip')"
+                @click.stop="openEditModal(entry.listIndex)"
+              >
+                <Edit3 class="w-2.5 h-2.5" />
+              </button>
+              <button
+                type="button"
+                class="p-0.5 rounded cursor-pointer text-label-secondary hover:text-white hover:bg-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/55"
+                :title="t('bookmarks.deleteTip')"
+                :aria-label="t('bookmarks.deleteTip')"
+                @click.stop="requestRemoveBookmark(entry.listIndex)"
+              >
+                <Trash2 class="w-2.5 h-2.5" />
+              </button>
+            </span>
+          </div>
+        </UiInsetPanel>
+      </div>
     </UiCard>
+
+    <!-- Top Bookmark Bar Curation (Collapsible) -->
+    <TopBarCurationCard
+      ref="topBarCurationCardRef"
+      :confirm-delete-index="confirmDeleteIndex"
+      :pending-delete-in-top-bar="pendingDeleteInTopBar"
+      :pending-delete-name="pendingDeleteEntry?.item.name ?? ''"
+      @edit="openEditModal"
+      @request-delete="requestRemoveBookmark($event, 'top-bar')"
+      @confirm-delete="removeBookmark"
+      @cancel-delete="confirmDeleteIndex = null"
+      @feedback="showFeedback($event.type, $event.text, $event.durationMs)"
+    />
 
     <!-- Appearance & Behavior Settings -->
     <UiCard>
@@ -967,6 +1305,13 @@ onBeforeUnmount(() => {
           :label="t('bookmarks.animationLabel')"
           :model-value="config.animation"
           @update:model-value="updateConfigPatch({ animation: $event })"
+        />
+
+        <UiSettingRow
+          :label="t('bookmarks.showIconsLabel')"
+          :description="t('bookmarks.showIconsDesc')"
+          :model-value="isBookmarkOverlayIconsEnabled(config)"
+          @update:model-value="updateConfigPatch({ showIcons: $event })"
         />
 
         <UiSettingRow

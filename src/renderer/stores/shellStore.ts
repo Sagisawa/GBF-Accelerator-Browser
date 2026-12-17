@@ -113,8 +113,10 @@ export const useShellStore = defineStore('shell', () => {
   const dockState = shellState.dockState
   const gestureConfig = shellState.gestureConfig
   const bookmarkState = shellState.bookmarkState
+  const bookmarkStateLoading = shellState.bookmarkStateLoading
   const quickSiteFavicons = shellState.quickSiteFavicons
   const pendingBookmarkEditIndex = shellState.pendingBookmarkEditIndex
+  const pendingBookmarkTopBarFocus = shellState.pendingBookmarkTopBarFocus
   const pendingExperimentalSection = shellState.pendingExperimentalSection
   const floatingBallState = shellState.floatingBallState
   const userscriptStatus = shellState.userscriptStatus
@@ -139,6 +141,7 @@ export const useShellStore = defineStore('shell', () => {
   } = createTarouActions({ tarouStatus, layout })
 
   let toastTimer: number | null = null
+  let bookmarkStateLoaded = false
   let observedCacheTaskKind: 'audit' | 'slim' | null = null
   let lastStartedCacheTaskId: string | null = null
 
@@ -232,86 +235,97 @@ export const useShellStore = defineStore('shell', () => {
   async function refreshAllSnapshots(): Promise<void> {
     const api = window.gbfShell
     const startEpochs = pushTracker.capture()
-    const [
-      info,
-      nextManagedProxy,
-      layoutState,
-      tarouState,
-      nextGestureConfig,
-      nextBookmarkState,
-      nextAppSettings,
-      nextProfiles,
-      nextDockState,
-      nextFloatingBallState,
-      nextUpdateState,
-      nextUserscriptStatus,
-      nextCustomExtensionsStatus,
-      nextDownloads,
-    ] = await Promise.all([
-      api.getEngineInfo(),
-      api.getManagedProxyState(),
-      api.getLayoutState(),
-      api.getTarouStatus(),
-      api.getGestureConfig(),
-      api.getBookmarkState(),
-      api.getAppSettings(),
-      api.listProfiles(),
-      api.getDockState(),
-      api.getFloatingBallState(),
-      api.getUpdateState(),
-      api.getUserscriptStatus(),
-      api.getCustomExtensionsStatus?.() ??
-        Promise.resolve({ masterEnabled: false, extensions: [], error: null }),
-      api.getDownloads(),
-    ])
-    engineInfo.value = info
-    pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManagedProxy, (v) => {
-      managedProxyState.value = v
-    })
-    pushTracker.applyIfUnchanged('layout', startEpochs, layoutState, (v) => {
-      layout.value = v
-    })
-    pushTracker.applyIfUnchanged('tarouStatus', startEpochs, tarouState, (v) => {
-      tarouStatus.value = v
-    })
-    pushTracker.applyIfUnchanged('gestureConfig', startEpochs, nextGestureConfig, (v) => {
-      gestureConfig.value = v
-    })
-    pushTracker.applyIfUnchanged('bookmarkState', startEpochs, nextBookmarkState, (v) => {
-      bookmarkState.value = v
-    })
-    pushTracker.applyIfUnchanged('appSettings', startEpochs, nextAppSettings, (v) => {
-      appSettings.value = v
-      applyDomTheme(v.theme)
-      applyDomLanguage(v.language)
-      appSettingsLoaded.value = true
-    })
-    pushTracker.applyIfUnchanged('profiles', startEpochs, nextProfiles, (v) => {
-      profiles.value = v
-    })
-    pushTracker.applyIfUnchanged('dockState', startEpochs, nextDockState, (v) => {
-      dockState.value = v
-    })
-    pushTracker.applyIfUnchanged('floatingBallState', startEpochs, nextFloatingBallState, (v) => {
-      floatingBallState.value = v
-    })
-    pushTracker.applyIfUnchanged('updateState', startEpochs, nextUpdateState, (v) => {
-      updateState.value = v
-    })
-    pushTracker.applyIfUnchanged('userscriptStatus', startEpochs, nextUserscriptStatus, (v) => {
-      userscriptStatus.value = v
-    })
-    pushTracker.applyIfUnchanged(
-      'customExtensionsStatus',
-      startEpochs,
-      nextCustomExtensionsStatus,
-      (v) => {
-        customExtensionsStatus.value = v
-      },
-    )
-    pushTracker.applyIfUnchanged('downloads', startEpochs, nextDownloads, (v) => {
-      downloads.value = v
-    })
+    const shouldMarkBookmarkLoading = !bookmarkStateLoaded
+    if (shouldMarkBookmarkLoading) {
+      bookmarkStateLoading.value = true
+    }
+    try {
+      const [
+        info,
+        nextManagedProxy,
+        layoutState,
+        tarouState,
+        nextGestureConfig,
+        nextBookmarkState,
+        nextAppSettings,
+        nextProfiles,
+        nextDockState,
+        nextFloatingBallState,
+        nextUpdateState,
+        nextUserscriptStatus,
+        nextCustomExtensionsStatus,
+        nextDownloads,
+      ] = await Promise.all([
+        api.getEngineInfo(),
+        api.getManagedProxyState(),
+        api.getLayoutState(),
+        api.getTarouStatus(),
+        api.getGestureConfig(),
+        api.getBookmarkState(),
+        api.getAppSettings(),
+        api.listProfiles(),
+        api.getDockState(),
+        api.getFloatingBallState(),
+        api.getUpdateState(),
+        api.getUserscriptStatus(),
+        api.getCustomExtensionsStatus?.() ??
+          Promise.resolve({ masterEnabled: false, extensions: [], error: null }),
+        api.getDownloads(),
+      ])
+      engineInfo.value = info
+      pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManagedProxy, (v) => {
+        managedProxyState.value = v
+      })
+      pushTracker.applyIfUnchanged('layout', startEpochs, layoutState, (v) => {
+        layout.value = v
+      })
+      pushTracker.applyIfUnchanged('tarouStatus', startEpochs, tarouState, (v) => {
+        tarouStatus.value = v
+      })
+      pushTracker.applyIfUnchanged('gestureConfig', startEpochs, nextGestureConfig, (v) => {
+        gestureConfig.value = v
+      })
+      pushTracker.applyIfUnchanged('bookmarkState', startEpochs, nextBookmarkState, (v) => {
+        bookmarkState.value = v
+      })
+      bookmarkStateLoaded = true
+      pushTracker.applyIfUnchanged('appSettings', startEpochs, nextAppSettings, (v) => {
+        appSettings.value = v
+        applyDomTheme(v.theme)
+        applyDomLanguage(v.language)
+        appSettingsLoaded.value = true
+      })
+      pushTracker.applyIfUnchanged('profiles', startEpochs, nextProfiles, (v) => {
+        profiles.value = v
+      })
+      pushTracker.applyIfUnchanged('dockState', startEpochs, nextDockState, (v) => {
+        dockState.value = v
+      })
+      pushTracker.applyIfUnchanged('floatingBallState', startEpochs, nextFloatingBallState, (v) => {
+        floatingBallState.value = v
+      })
+      pushTracker.applyIfUnchanged('updateState', startEpochs, nextUpdateState, (v) => {
+        updateState.value = v
+      })
+      pushTracker.applyIfUnchanged('userscriptStatus', startEpochs, nextUserscriptStatus, (v) => {
+        userscriptStatus.value = v
+      })
+      pushTracker.applyIfUnchanged(
+        'customExtensionsStatus',
+        startEpochs,
+        nextCustomExtensionsStatus,
+        (v) => {
+          customExtensionsStatus.value = v
+        },
+      )
+      pushTracker.applyIfUnchanged('downloads', startEpochs, nextDownloads, (v) => {
+        downloads.value = v
+      })
+    } finally {
+      if (shouldMarkBookmarkLoading) {
+        bookmarkStateLoading.value = false
+      }
+    }
   }
 
   function registerSubscriptions(api: typeof window.gbfShell): void {
@@ -395,6 +409,8 @@ export const useShellStore = defineStore('shell', () => {
       api.onBookmarkStateChanged((nextBookmark) => {
         pushTracker.markPush('bookmarkState')
         bookmarkState.value = nextBookmark
+        bookmarkStateLoaded = true
+        bookmarkStateLoading.value = false
       }),
       api.onFloatingBallStateChanged((nextFloatingBall) => {
         pushTracker.markPush('floatingBallState')
@@ -404,9 +420,11 @@ export const useShellStore = defineStore('shell', () => {
         pushTracker.markPush('downloads')
         downloads.value = nextDownloads
       }),
-      api.onOpenBookmarkManager((editIndex) => {
-        if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
-          pendingBookmarkEditIndex.value = editIndex
+      api.onOpenBookmarkManager((target) => {
+        if (target === 'top-bar') {
+          pendingBookmarkTopBarFocus.value = true
+        } else if (typeof target === 'number' && Number.isInteger(target)) {
+          pendingBookmarkEditIndex.value = target
         }
       }),
       api.onFocusExperimentalSection((section) => {
@@ -490,6 +508,8 @@ export const useShellStore = defineStore('shell', () => {
     lastSseStatusAt = 0
     pendingSseStatus = null
     pendingSseLogs = []
+    bookmarkStateLoaded = false
+    bookmarkStateLoading.value = false
     initialized = false
   }
 
@@ -1263,6 +1283,13 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.activateBookmarkFromShell?.(index)
   }
 
+  async function reorderTopBarBookmark(fromIndex: number, toPosition: number): Promise<BookmarkState | null> {
+    if (typeof window.gbfShell.reorderTopBarBookmark !== 'function') return null
+    const next = await window.gbfShell.reorderTopBarBookmark(fromIndex, toPosition)
+    bookmarkState.value = next
+    return next
+  }
+
   async function popupTopBookmarkMenu(payload?: {
     mode?: 'all' | 'folder' | 'context'
     anchorX?: number
@@ -1270,6 +1297,19 @@ export const useShellStore = defineStore('shell', () => {
     parentId?: number
   }): Promise<void> {
     await window.gbfShell.popupTopBookmarkMenu?.(payload)
+  }
+
+  async function openBookmarkManager(target?: number | 'top-bar'): Promise<void> {
+    if (typeof window.gbfShell?.openBookmarkManager === 'function') {
+      await window.gbfShell.openBookmarkManager(target)
+      return
+    }
+    if (target === 'top-bar') {
+      pendingBookmarkTopBarFocus.value = true
+    } else if (typeof target === 'number' && Number.isInteger(target)) {
+      pendingBookmarkEditIndex.value = target
+    }
+    await setActiveTab('bookmarks')
   }
 
   async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
@@ -1583,6 +1623,7 @@ export const useShellStore = defineStore('shell', () => {
 
   async function setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState> {
     const plainList: BookmarkItem[] = list.map((item) => ({
+      ...(item.id ? { id: item.id } : {}),
       name: item.name,
       url: item.url,
       background: item.background,
@@ -1590,6 +1631,8 @@ export const useShellStore = defineStore('shell', () => {
       index: item.index,
       parent: item.parent,
       keymap: item.keymap,
+      ...(item.showInOverlay === false ? { showInOverlay: false } : {}),
+      ...(typeof item.showInTopBar === 'boolean' ? { showInTopBar: item.showInTopBar } : {}),
     }))
     const next = await window.gbfShell.setBookmarkList(plainList)
     bookmarkState.value = next
@@ -1622,6 +1665,12 @@ export const useShellStore = defineStore('shell', () => {
     const idx = pendingBookmarkEditIndex.value
     pendingBookmarkEditIndex.value = null
     return idx
+  }
+
+  function consumePendingBookmarkTopBarFocus(): boolean {
+    const pending = pendingBookmarkTopBarFocus.value
+    pendingBookmarkTopBarFocus.value = false
+    return pending
   }
 
   function consumePendingExperimentalSection(): ExperimentalSectionId | null {
@@ -1848,8 +1897,10 @@ export const useShellStore = defineStore('shell', () => {
     dockState,
     gestureConfig,
     bookmarkState,
+    bookmarkStateLoading,
     quickSiteFavicons,
     pendingBookmarkEditIndex,
+    pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
     floatingBallState,
     userscriptStatus,
@@ -1936,7 +1987,9 @@ export const useShellStore = defineStore('shell', () => {
     setTopChromeTier,
     setTopChromeOrder,
     activateBookmarkFromShell,
+    reorderTopBarBookmark,
     popupTopBookmarkMenu,
+    openBookmarkManager,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,
@@ -1981,6 +2034,7 @@ export const useShellStore = defineStore('shell', () => {
     importBookmarkJson,
     exportBookmarkJson,
     consumePendingBookmarkEditIndex,
+    consumePendingBookmarkTopBarFocus,
     consumePendingExperimentalSection,
     setFloatingBallEnabled,
     setFloatingBallReloadOnSameUrl,

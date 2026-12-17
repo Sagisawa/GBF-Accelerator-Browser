@@ -9,20 +9,35 @@ import {
   type WebContents,
 } from 'electron'
 import {
+  allocateAppendedTopBookmarkIndex,
+  allocateBookmarkId,
   assignBookmarkKeymap,
+  BOOKMARK_PRESET_COLORS,
+  buildDefaultBookmarkNameForUrl,
   computeBookmarkEffectiveScale,
+  deduplicateBookmarkIds,
   deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
   describeMouseButton,
+  ensureBookmarkIds,
+  extractBookmarkUrlFromPageUrl,
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
+  isBookmarkShownInOverlay,
+  isBookmarkShownInTopBar,
+  isTopBarOrderCustomized,
   isUnsupportedMouseKeymap,
   localizeDefaultBookmarks,
+  moveTopBarBookmarkInState,
+  pruneTopBarOrder,
+  reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
+  resolveTopBarBookmarks,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
+  setBookmarkTopBarVisibleInState,
   sortBookmarkList,
   type BookmarkConfig,
   type BookmarkExportPayload,
@@ -30,13 +45,25 @@ import {
   type BookmarkItem,
   type BookmarkOverlayState,
   type BookmarkState,
+  type TopBarMoveDirection,
 } from '@shared/bookmarks'
-import { isExternalBrowsingUrl } from '@shared/addressBar'
+import {
+  buildDefaultQuickSiteTitle,
+  GBF_QUICK_SITE_PRESETS,
+  isExternalBrowsingUrl,
+  normalizeQuickSiteUrl,
+} from '@shared/addressBar'
 import { translate } from '@shared/i18n'
-import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
+import {
+  DEFAULT_GAME_ENTRY,
+  type AppLanguage,
+  type GameEntryId,
+  type QuickSiteItem,
+} from '@shared/types'
 import {
   AtomicJsonWriter,
   isPlainJsonObject,
+  isStoragePathFrozen,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
@@ -196,10 +223,23 @@ export class BookmarkManager {
     this.writer.flush()
   }
 
+  /**
+   * True when `bookmarks.json` was corrupt on load and quarantine failed, so
+   * automatic background writes/migrations must refuse to overwrite it.
+   */
+  isStorageFrozen(): boolean {
+    return isStoragePathFrozen(this.storePath)
+  }
+
   private cloneState(): BookmarkState {
     return {
       list: this.state.list.map((item) => ({ ...item })),
-      config: { ...this.state.config },
+      config: {
+        ...this.state.config,
+        ...(this.state.config.topBarOrder
+          ? { topBarOrder: [...this.state.config.topBarOrder] }
+          : {}),
+      },
     }
   }
 
@@ -235,10 +275,20 @@ export class BookmarkManager {
   }
 
   updateConfig(patch: Partial<BookmarkConfig>): BookmarkState {
-    const nextConfig = sanitizeBookmarkConfig({
+    const rawConfig = sanitizeBookmarkConfig({
       ...this.state.config,
       ...patch,
     })
+    const prunedOrder = pruneTopBarOrder(this.state.list, rawConfig.topBarOrder)
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(this.state.list, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = nextOrder
+      ? { ...rawConfig, topBarOrder: nextOrder }
+      : (() => {
+          const cleaned = { ...rawConfig }
+          delete cleaned.topBarOrder
+          return cleaned
+        })()
     this.state = {
       list: this.state.list.map((item) => ({ ...item })),
       config: nextConfig,
@@ -254,9 +304,19 @@ export class BookmarkManager {
       const next = sanitizeBookmarkItem(item)
       if (next) sanitized.push(next)
     }
+    const nextList = deduplicateBookmarkIds(deduplicateBookmarkKeymaps(sortBookmarkList(sanitized)))
+    const prunedOrder = pruneTopBarOrder(nextList, this.state.config.topBarOrder)
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(nextList, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = { ...this.state.config }
+    if (nextOrder) {
+      nextConfig.topBarOrder = nextOrder
+    } else {
+      delete nextConfig.topBarOrder
+    }
     this.state = {
-      list: deduplicateBookmarkKeymaps(sortBookmarkList(sanitized)),
-      config: { ...this.state.config },
+      list: nextList,
+      config: nextConfig,
     }
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
@@ -266,10 +326,349 @@ export class BookmarkManager {
     return this.getState()
   }
 
-  resetDefaults(): BookmarkState {
+  reorderTopBarBookmark(fromOriginalIndex: number, toTopBarPosition: number): BookmarkState {
+    this.state = reorderTopBarBookmarkList(this.state, fromOriginalIndex, toTopBarPosition)
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
+  moveTopBarBookmark(originalIndex: number, direction: TopBarMoveDirection): BookmarkState {
+    this.state = moveTopBarBookmarkInState(this.state, originalIndex, direction)
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
+  setBookmarkTopBarVisible(originalIndex: number, visible: boolean): BookmarkState {
+    this.state = setBookmarkTopBarVisibleInState(this.state, originalIndex, visible)
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
+  addCurrentPageToTopBar(runtimeId?: string): BookmarkState | null {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return null
+    const bookmarkUrl = extractBookmarkUrlFromPageUrl(ctx.handlers.getCurrentGameUrl())
+    if (!bookmarkUrl || bookmarkUrl === 'none') return null
+
+    if (
+      this.state.list.some((item) => item.url === bookmarkUrl && isBookmarkShownInTopBar(item))
+    ) {
+      return this.getState()
+    }
+
+    const existingHiddenIdx = this.state.list.findIndex(
+      (item) => item.url === bookmarkUrl && !isBookmarkShownInTopBar(item),
+    )
+    if (existingHiddenIdx !== -1) {
+      return this.setBookmarkTopBarVisible(existingHiddenIdx, true)
+    }
+
+    const listWithIds = ensureBookmarkIds(this.state.list)
+    const nextIdx = allocateAppendedTopBookmarkIndex(listWithIds)
+    const newId = allocateBookmarkId(listWithIds)
+    const color = BOOKMARK_PRESET_COLORS[listWithIds.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+    const newItem: BookmarkItem = {
+      id: newId,
+      name: buildDefaultBookmarkNameForUrl(bookmarkUrl, this.getLanguage()),
+      url: bookmarkUrl,
+      background: color,
+      index: nextIdx,
+      parent: 0,
+      keymap: '',
+      showInOverlay: false,
+    }
+    const nextList = deduplicateBookmarkKeymaps(sortBookmarkList([...listWithIds, newItem]))
+    const hadCustomOrder =
+      Array.isArray(this.state.config.topBarOrder) && this.state.config.topBarOrder.length > 0
+    const nextOrder = hadCustomOrder
+      ? [...(pruneTopBarOrder(nextList, this.state.config.topBarOrder) ?? []), newId]
+      : undefined
+    const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+      ...this.state.config,
+      topBarOrder: nextOrder && isTopBarOrderCustomized(nextList, nextOrder) ? nextOrder : [],
+    })
     this.state = {
-      list: getDefaultBookmarkList(this.getLanguage()),
-      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: nextList,
+      config: nextConfig,
+    }
+    for (const runtimeCtx of this.runtimes.values()) {
+      runtimeCtx.hoveredBookmarkIndex = null
+    }
+    this.saveState()
+    this.broadcastState()
+    return this.getState()
+  }
+
+  /**
+   * Projects external web bookmarks as QuickSiteItem entries for the address bar dropdown and
+   * companion star button, honoring the top bookmark bar's display order first.
+   */
+  getExternalQuickSites(): QuickSiteItem[] {
+    const out: QuickSiteItem[] = []
+    const seenUrls = new Set<string>()
+    const pushItem = (item: BookmarkItem, fallbackIdx: number): void => {
+      if (!item?.url || !isExternalBrowsingUrl(item.url)) return
+      const normalizedUrl = normalizeQuickSiteUrl(item.url)
+      if (!normalizedUrl || seenUrls.has(normalizedUrl)) return
+      seenUrls.add(normalizedUrl)
+      out.push({
+        id: item.id || `bm-${fallbackIdx}`,
+        title: item.name?.trim() || buildDefaultQuickSiteTitle(normalizedUrl),
+        url: normalizedUrl,
+      })
+    }
+
+    for (const entry of resolveTopBarBookmarks(this.state.list, this.state.config.topBarOrder)) {
+      pushItem(entry.item, entry.originalIndex)
+    }
+    this.state.list.forEach((item, idx) => {
+      pushItem(item, idx)
+    })
+    return out
+  }
+
+  /**
+   * Toggles an external website URL in the unified bookmark list (shown in top bar & address-bar
+   * quick sites, hidden from the floating game bookmark overlay by default).
+   */
+  toggleExternalQuickSite(input: {
+    url: string
+    title?: string
+  }): { saved: boolean; state: BookmarkState } {
+    const normalizedUrl = normalizeQuickSiteUrl(input.url)
+    if (!normalizedUrl || !isExternalBrowsingUrl(normalizedUrl)) {
+      return { saved: false, state: this.getState() }
+    }
+
+    const existingIndices = new Set<number>()
+    this.state.list.forEach((item, idx) => {
+      if (isExternalBrowsingUrl(item.url) && normalizeQuickSiteUrl(item.url) === normalizedUrl) {
+        existingIndices.add(idx)
+      }
+    })
+
+    if (existingIndices.size > 0) {
+      const nextList = this.state.list.filter((_, idx) => !existingIndices.has(idx))
+      const nextOrder = pruneTopBarOrder(nextList, this.state.config.topBarOrder)
+      const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+        ...this.state.config,
+        topBarOrder: nextOrder && isTopBarOrderCustomized(nextList, nextOrder) ? nextOrder : [],
+      })
+      this.state = { list: nextList, config: nextConfig }
+      for (const runtimeCtx of this.runtimes.values()) {
+        runtimeCtx.hoveredBookmarkIndex = null
+      }
+      this.saveState()
+      this.broadcastState()
+      return { saved: false, state: this.getState() }
+    }
+
+    const added = this.appendExternalQuickSites([
+      { url: normalizedUrl, title: buildDefaultQuickSiteTitle(normalizedUrl, input.title) },
+    ])
+    return { saved: added, state: this.getState() }
+  }
+
+  /** Appends any missing built-in GBF guide presets as top-bar-only external bookmarks. */
+  applyExternalQuickSitePresets(): BookmarkState {
+    this.appendExternalQuickSites(GBF_QUICK_SITE_PRESETS)
+    return this.getState()
+  }
+
+  /**
+   * Losslessly migrates legacy `app-settings.json` `addressBarQuickSites` entries into unified
+   * top-bar-only bookmarks, deduplicated by normalized URL.
+   *
+   * Respects frozen storage on automatic startup migration (`force !== true`), refusing to
+   * overwrite an unquarantined corrupt `bookmarks.json`. Pass `{ force: true }` only from
+   * explicit user import actions (e.g. `DataManagementService`).
+   */
+  migrateLegacyQuickSites(
+    sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>,
+    options?: { force?: boolean },
+  ): boolean {
+    if (!options?.force && this.isStorageFrozen()) {
+      return false
+    }
+    const added = this.appendExternalQuickSites(sites, options)
+    if (added) {
+      // Flush immediately so `bookmarks.json` is durably persisted before callers clear
+      // legacy `app-settings.json` entries (still respects freeze when `force` is false).
+      this.flush()
+    }
+    return added
+  }
+
+  private appendExternalQuickSites(
+    sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>,
+    options?: { force?: boolean },
+  ): boolean {
+    if (!Array.isArray(sites) || sites.length === 0) return false
+    const listWithIds = ensureBookmarkIds(this.state.list)
+    const seenUrls = new Set<string>()
+    for (const item of listWithIds) {
+      if (!item?.url) continue
+      const normalized = isExternalBrowsingUrl(item.url) ? normalizeQuickSiteUrl(item.url) : item.url
+      if (normalized) seenUrls.add(normalized)
+    }
+
+    const nextList = [...listWithIds]
+    const addedIds: string[] = []
+    for (const raw of sites) {
+      const normalizedUrl = normalizeQuickSiteUrl(raw?.url ?? '')
+      if (!normalizedUrl || seenUrls.has(normalizedUrl)) continue
+      seenUrls.add(normalizedUrl)
+      const newId = allocateBookmarkId(nextList)
+      const nextIdx = allocateAppendedTopBookmarkIndex(nextList)
+      const color = BOOKMARK_PRESET_COLORS[nextList.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+      nextList.push({
+        id: newId,
+        name: buildDefaultQuickSiteTitle(normalizedUrl, raw?.title),
+        url: normalizedUrl,
+        background: color,
+        index: nextIdx,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      })
+      addedIds.push(newId)
+    }
+
+    if (addedIds.length === 0) return false
+    const sorted = deduplicateBookmarkKeymaps(sortBookmarkList(nextList))
+    const hadCustomOrder =
+      Array.isArray(this.state.config.topBarOrder) && this.state.config.topBarOrder.length > 0
+    const nextOrder = hadCustomOrder
+      ? [...(pruneTopBarOrder(sorted, this.state.config.topBarOrder) ?? []), ...addedIds]
+      : undefined
+    const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+      ...this.state.config,
+      topBarOrder: nextOrder && isTopBarOrderCustomized(sorted, nextOrder) ? nextOrder : [],
+    })
+    this.state = { list: sorted, config: nextConfig }
+    for (const runtimeCtx of this.runtimes.values()) {
+      runtimeCtx.hoveredBookmarkIndex = null
+    }
+    this.saveState(Boolean(options?.force))
+    this.broadcastState()
+    return true
+  }
+
+  openBookmarkInCompanion(index: number, runtimeId?: string): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
+      return false
+    }
+    const item = this.state.list[index]
+    if (!item) return false
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx?.handlers.openInCompanionWindow) return false
+    const resolved = resolveBookmarkNavigationUrl(
+      item.url,
+      ctx.handlers.getCurrentGameUrl(),
+      ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+    )
+    if (!resolved || resolved.kind !== 'url') return false
+    ctx.handlers.openInCompanionWindow(resolved.url)
+    return true
+  }
+
+  resetDefaults(options?: { preserveTopBar?: boolean }): BookmarkState {
+    const language = this.getLanguage()
+    if (!options?.preserveTopBar) {
+      this.state = {
+        list: getDefaultBookmarkList(language),
+        config: { ...DEFAULT_BOOKMARK_CONFIG },
+      }
+      for (const ctx of this.runtimes.values()) {
+        ctx.hoveredBookmarkIndex = null
+      }
+      this.saveState(true)
+      this.broadcastState()
+      return this.getState()
+    }
+
+    const currentWithIds = ensureBookmarkIds(this.state.list)
+    const prevTopBarEntries = resolveTopBarBookmarks(
+      currentWithIds,
+      this.state.config.topBarOrder,
+    )
+    const prevTopBarOrderIds = prevTopBarEntries
+      .map((entry) => entry.item.id)
+      .filter((id): id is string => Boolean(id))
+
+    const defaultOverlayItems = getDefaultBookmarkList(language).filter((item) =>
+      isBookmarkShownInOverlay(item),
+    )
+    const defaultOverlayUrlSet = new Set(defaultOverlayItems.map((item) => item.url))
+
+    const pinnedOverlayByUrl = new Map<string, BookmarkItem>()
+    for (const entry of prevTopBarEntries) {
+      const { item } = entry
+      if (
+        isBookmarkShownInOverlay(item) &&
+        defaultOverlayUrlSet.has(item.url) &&
+        !pinnedOverlayByUrl.has(item.url)
+      ) {
+        pinnedOverlayByUrl.set(item.url, item)
+      }
+    }
+
+    const consumedPinnedIds = new Set<string>()
+    for (const pinned of pinnedOverlayByUrl.values()) {
+      if (pinned.id) consumedPinnedIds.add(pinned.id)
+    }
+
+    const nextDefaultOverlay: BookmarkItem[] = defaultOverlayItems.map((item) => {
+      const pinned = pinnedOverlayByUrl.get(item.url)
+      if (!pinned) {
+        return { ...item }
+      }
+      const next: BookmarkItem = {
+        ...item,
+        ...(pinned.id ? { id: pinned.id } : {}),
+      }
+      delete next.showInTopBar
+      return next
+    })
+
+    const accumulated: BookmarkItem[] = [...nextDefaultOverlay]
+    const preservedTopBarOnly: BookmarkItem[] = []
+    for (const entry of prevTopBarEntries) {
+      if (entry.item.id && consumedPinnedIds.has(entry.item.id)) {
+        continue
+      }
+      // Re-allocate a non-colliding index after default overlay slots (3..20) so preserved
+      // top-bar items neither share folder parent IDs with defaults nor out-sort default keymaps.
+      const next: BookmarkItem = {
+        ...entry.item,
+        index: allocateAppendedTopBookmarkIndex(accumulated),
+        parent: 0,
+        showInOverlay: false,
+      }
+      delete next.showInTopBar
+      accumulated.push(next)
+      preservedTopBarOnly.push(next)
+    }
+
+    const combined = deduplicateBookmarkIds(
+      deduplicateBookmarkKeymaps(
+        sortBookmarkList([...nextDefaultOverlay, ...preservedTopBarOnly]),
+      ),
+    )
+    const prunedOrder = pruneTopBarOrder(combined, prevTopBarOrderIds)
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(combined, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = {
+      ...DEFAULT_BOOKMARK_CONFIG,
+      ...(nextOrder ? { topBarOrder: nextOrder } : {}),
+    }
+
+    this.state = {
+      list: combined,
+      config: nextConfig,
     }
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
@@ -284,7 +683,7 @@ export class BookmarkManager {
     if (!changed) return false
     this.state = {
       list,
-      config: { ...this.state.config },
+      config: this.cloneState().config,
     }
     this.saveState()
     this.broadcastState()
@@ -418,7 +817,18 @@ export class BookmarkManager {
     if (!item) return
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
-    this.focusHostWindow(ctx)
+    const resolved = resolveBookmarkNavigationUrl(
+      item.url,
+      ctx.handlers.getCurrentGameUrl(),
+      ctx.handlers.getFallbackGameEntry?.() ?? DEFAULT_GAME_ENTRY,
+    )
+    const openingExternalInCompanion =
+      resolved?.kind === 'url' &&
+      isExternalBrowsingUrl(resolved.url) &&
+      Boolean(ctx.handlers.openInCompanionWindow)
+    if (!openingExternalInCompanion) {
+      this.focusHostWindow(ctx)
+    }
     this.activateBookmarkItem(item, ctx)
   }
 
@@ -455,6 +865,11 @@ export class BookmarkManager {
         case 'none':
           break
       }
+      return
+    }
+
+    if (isExternalBrowsingUrl(resolved.url) && ctx.handlers.openInCompanionWindow) {
+      ctx.handlers.openInCompanionWindow(resolved.url)
       return
     }
 

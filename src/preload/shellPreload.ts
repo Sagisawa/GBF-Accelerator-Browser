@@ -286,13 +286,15 @@ export interface GbfShellApi {
 
   getBookmarkState(): Promise<BookmarkState>
   activateBookmarkFromShell(index: number): Promise<{ ok: boolean }>
+  reorderTopBarBookmark(fromIndex: number, toPosition: number): Promise<BookmarkState>
+  openBookmarkManager(target?: number | 'top-bar'): Promise<void>
   updateBookmarkConfig(patch: Partial<BookmarkConfig>): Promise<BookmarkState>
   setBookmarkList(list: BookmarkItem[]): Promise<BookmarkState>
   resetBookmarkDefaults(): Promise<BookmarkState>
   importBookmarkJson(): Promise<{ canceled: boolean; result?: BookmarkImportResult }>
   exportBookmarkJson(): Promise<{ canceled: boolean; filePath?: string; error?: string }>
   onBookmarkStateChanged(cb: (state: BookmarkState) => void): () => void
-  onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
+  onOpenBookmarkManager(cb: (editIndex?: number | 'top-bar') => void): () => void
   onFocusExperimentalSection(cb: (section: ExperimentalSectionId) => void): () => void
 
   getFloatingBallState(): Promise<FloatingBallState>
@@ -581,6 +583,9 @@ const api: GbfShellApi = {
   getBookmarkState: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_GET_STATE),
   activateBookmarkFromShell: (index) =>
     ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL, index),
+  reorderTopBarBookmark: (fromIndex, toPosition) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR, fromIndex, toPosition),
+  openBookmarkManager: (target) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, target),
   updateBookmarkConfig: (patch) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, patch),
   setBookmarkList: (list) => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_SET_LIST, list),
   resetBookmarkDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS),

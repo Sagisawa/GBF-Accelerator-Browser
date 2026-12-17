@@ -63,6 +63,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let openImmersiveSettings: ReturnType<typeof vi.fn>
   let openCompanionSettings: ReturnType<typeof vi.fn>
   let openQuickSitesSettings: ReturnType<typeof vi.fn>
+  let openBookmarkManager: ReturnType<typeof vi.fn>
   let navigateMainWindow: ReturnType<typeof vi.fn>
   let applyAddressBarQuickSitePresets: ReturnType<typeof vi.fn>
   let setImmersiveToolbarTrigger: ReturnType<typeof vi.fn>
@@ -103,6 +104,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     openImmersiveSettings = vi.fn()
     openCompanionSettings = vi.fn()
     openQuickSitesSettings = vi.fn()
+    openBookmarkManager = vi.fn()
     navigateMainWindow = vi.fn()
     applyAddressBarQuickSitePresets = vi.fn()
     setImmersiveToolbarTrigger = vi.fn((mode: ImmersiveToolbarTriggerMode) => {
@@ -183,6 +185,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         openImmersiveSettings,
         openCompanionSettings,
         openQuickSitesSettings,
+        openBookmarkManager,
         navigate: navigateMainWindow,
         getGameTabInfo: () => ({ id: 1, url: currentGameUrl }),
         getShellWebContents: () => mainShellSender,
@@ -731,5 +734,13 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(bmSub[1]!.label).toBe(translate('zh', 'settings.window.topChromeTierBookmarks'))
     expect(bmSub[2]!.label).toBe(translate('zh', 'settings.window.topChromeTierAddress'))
     expect(bmSub[4]!.checked).toBe(true)
+
+    // Clicking "Manage Bookmarks..." in the top bookmark popup focuses & expands Top Bookmark Bar curation
+    const manageBookmarksItem = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.manageBookmarks'),
+    )
+    expect(manageBookmarksItem).toBeDefined()
+    manageBookmarksItem!.click?.({} as never, undefined, {} as never)
+    expect(openBookmarkManager).toHaveBeenCalledWith('top-bar')
   })
 })

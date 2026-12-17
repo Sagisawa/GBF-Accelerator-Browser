@@ -23,6 +23,7 @@ import {
   type AppTheme,
   type DockState,
   type ProfileActionResult,
+  type QuickSiteItem,
   type SetProfileDockModeInput,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
@@ -845,10 +846,11 @@ async function bootstrap(): Promise<void> {
       if (changes.extensionDesktopNotificationDisabled) {
         extensionNotificationOverlay?.clearAll()
       }
-      // Only the saved-list edit itself may start favicon fetches; theme/language edits and
-      // unrelated settings must stay completely free of network work.
-      if (changes.addressBarQuickSites) {
-        quickSiteFaviconService?.handleQuickSitesChanged(settings.addressBarQuickSites)
+      // Only non-empty saved-list edits may start favicon fetches; clearing legacy
+      // `addressBarQuickSites` to `[]` (startup migration / factory reset) and unrelated
+      // settings must stay completely free of disk/network work.
+      if (changes.addressBarQuickSites && settings.addressBarQuickSites.length > 0) {
+        quickSiteFaviconService?.handleQuickSitesChanged(getAllSavedFaviconSites())
       }
       for (const runtime of runtimes.values()) {
         // Attach/detach the native swipe monitor so an off switch costs nothing.
@@ -939,14 +941,23 @@ async function bootstrap(): Promise<void> {
   syncNativeTheme(initialSettings.theme)
   diagnostics.setSettingEnabled(initialSettings.debugMode)
 
+  function getAllSavedFaviconSites(): QuickSiteItem[] {
+    const bookmarkSites = bookmarkManager?.getExternalQuickSites() ?? []
+    const legacyQuickSites = appSettingsManager?.getSettings().addressBarQuickSites ?? []
+    return [...bookmarkSites, ...legacyQuickSites]
+  }
+
   // Lazy by construction: no disk or network work until the first cache access, and the
   // shell broadcast is debounced so one warm-up batch produces a single renderer update.
   quickSiteFaviconService = new QuickSiteFaviconService({
     userDataDir,
-    getQuickSites: () => appSettingsManager?.getSettings().addressBarQuickSites ?? [],
+    getQuickSites: getAllSavedFaviconSites,
     onCorruptStorage: reportCorruptStorage,
     onChanged: (map) => {
       broadcastToAllShells(IPC_CHANNELS.QUICK_SITE_FAVICONS_CHANGED, map)
+      for (const runtime of runtimes.values()) {
+        runtime.syncCompanionBookmarks()
+      }
     },
   })
 
@@ -1007,6 +1018,15 @@ async function bootstrap(): Promise<void> {
     getLanguage,
     onCorruptStorage: reportCorruptStorage,
   })
+  // One-time lossless migration: move any legacy `addressBarQuickSites` saved in
+  // `app-settings.json` into unified top-bar-only bookmarks in `bookmarks.json`.
+  // Skip when `bookmarks.json` is frozen (corrupt + quarantine failed) so we neither
+  // overwrite the unquarantined file nor drop the legacy quick sites from `app-settings.json`.
+  const legacyQuickSites = appSettingsManager.getSettings().addressBarQuickSites
+  if (legacyQuickSites.length > 0 && !bookmarkManager.isStorageFrozen()) {
+    bookmarkManager.migrateLegacyQuickSites(legacyQuickSites)
+    appSettingsManager.setAddressBarQuickSites([])
+  }
   gestureManager = new GestureManager({
     userDataDir,
     getLanguage,

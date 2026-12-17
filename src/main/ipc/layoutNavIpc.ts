@@ -1,5 +1,6 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
@@ -62,7 +63,10 @@ function buildMainQuickSitesMenuItems(
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
   const settings = ctx.appSettingsManager?.getSettings?.()
-  const sites = settings?.addressBarQuickSites ?? []
+  const sites =
+    typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
+      ? ctx.bookmarkManager.getExternalQuickSites()
+      : (settings?.addressBarQuickSites ?? [])
   // Prewarm in the background: the menu below is built from whatever is already in memory, so
   // icons that are still missing only cost the next popup. The very first popup additionally
   // loads the on-disk cache once (see `QuickSiteFaviconService.ensureLoaded`).
@@ -81,7 +85,16 @@ function buildMainQuickSitesMenuItems(
         runtime.windowManager.focusGameView?.()
       }
     },
-    onApplyPresets: () => ctx.appSettingsManager?.applyAddressBarQuickSitePresets?.(),
+    onApplyPresets: () => {
+      if (typeof ctx.bookmarkManager?.applyExternalQuickSitePresets === 'function') {
+        ctx.bookmarkManager.applyExternalQuickSitePresets()
+        void ctx.quickSiteFaviconService?.ensureMissingForSites(
+          ctx.bookmarkManager.getExternalQuickSites(),
+        )
+        return
+      }
+      ctx.appSettingsManager?.applyAddressBarQuickSitePresets?.()
+    },
     onManageQuickSites: () => runtime.windowManager.openQuickSitesSettings?.(),
   })
 }
@@ -727,22 +740,61 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         typeof payload?.anchorX === 'number' && Number.isFinite(payload.anchorX)
           ? payload.anchorX
           : undefined
-      const list = ctx.bookmarkManager.getState().list ?? []
+      const bmState = ctx.bookmarkManager.getState()
+      const list = bmState?.list ?? []
+      const currentGameUrl = runtime.windowManager.getGameTabInfo?.().url ?? ''
+      const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentGameUrl)
+      const canAddCurrentPage = Boolean(
+        normalizedCurrent &&
+          normalizedCurrent !== 'none' &&
+          !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
+      )
       const settings = ctx.appSettingsManager?.getSettings?.()
+      const externalSites =
+        typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
+          ? ctx.bookmarkManager.getExternalQuickSites()
+          : []
+      if (externalSites.length > 0) {
+        void ctx.quickSiteFaviconService?.ensureMissingForSites(externalSites)
+      }
       const template = buildTopBookmarkPopupMenuTemplate({
         mode,
         list,
+        topBarOrder: bmState?.config?.topBarOrder,
         bookmarkIndex: payload?.bookmarkIndex,
         parentId: payload?.parentId,
         currentTier: settings?.topChromeTier ?? 0,
         currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
-        t: (key) => ctx.t(key),
+        canAddCurrentPage,
+        getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
+        t: (key, params) => ctx.t(key, params),
         onActivateBookmark: (index) => {
-          ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
+          ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)
+        },
+        onOpenInCompanion: (index) => {
+          ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId)
+        },
+        onEditBookmark: (index) => {
+          if (typeof runtime.windowManager.openBookmarkManager === 'function') {
+            runtime.windowManager.openBookmarkManager(index)
+          } else {
+            runtime.windowManager.setActiveTab('bookmarks')
+          }
+        },
+        onMoveTopBarBookmark: (index, direction) => {
+          ctx.bookmarkManager.moveTopBarBookmark?.(index, direction)
+        },
+        onSetTopBarVisible: (index, visible) => {
+          ctx.bookmarkManager.setBookmarkTopBarVisible?.(index, visible)
+        },
+        onAddCurrentPageToTopBar: () => {
+          ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
         },
         onOpenBookmarkManager: () => {
           if (typeof runtime.windowManager.openBookmarkManager === 'function') {
-            runtime.windowManager.openBookmarkManager()
+            runtime.windowManager.openBookmarkManager('top-bar')
+          } else if (typeof runtime.windowManager.openQuickSitesSettings === 'function') {
+            runtime.windowManager.openQuickSitesSettings()
           } else {
             runtime.windowManager.setActiveTab('bookmarks')
           }

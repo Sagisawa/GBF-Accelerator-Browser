@@ -96,7 +96,7 @@ export interface CompanionWindowManagerOptions {
   getOverlayPersistentWhenUnfocused?: () => boolean
   getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   onNavigateMainWindow?: (url: string) => void
-  onOpenBookmarkManager?: (editIndex?: number) => void
+  onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   onOpenFloatingBallSettings?: () => void
   /** Opens the primary extension quick panel (Tarou preset keeps using the legacy name). */
   onOpenPrimaryQuickPanel?: () => void

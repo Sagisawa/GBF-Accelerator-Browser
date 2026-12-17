@@ -1425,10 +1425,10 @@ export class WindowManager {
     targetWc.send(channel, payload)
   }
 
-  openBookmarkManager(editIndex?: number): void {
+  openBookmarkManager(target?: number | 'top-bar'): void {
     this.setActiveTab('bookmarks')
     this.focusToolPanelWindow()
-    this.sendToToolPanel(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, editIndex)
+    this.sendToToolPanel(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, target)
   }
 
   openFloatingBallSettings(): void {
@@ -1445,7 +1445,7 @@ export class WindowManager {
   }
 
   openQuickSitesSettings(): void {
-    this.openExperimentalSection('quickSites')
+    this.openBookmarkManager('top-bar')
   }
 
   openExperimentalSection(section: ExperimentalSectionId): void {

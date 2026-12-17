@@ -28,6 +28,7 @@ import {
   DEFAULT_TOP_CHROME_ORDER,
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
+  isTopChromeBookmarkRowVisible,
   resolveCompanionStartPageUrl,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
@@ -39,6 +40,7 @@ import {
   type CompanionTitlebarState,
   type GameEntryId,
   type ProfileInfo,
+  type QuickSiteFaviconMap,
   type QuickSiteItem,
   type TopChromeOrder,
   type TopChromeTier,
@@ -53,6 +55,7 @@ import {
   isFocusAddressBarShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
+import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -230,13 +233,14 @@ export class CompanionWindowManager {
   private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
   private readonly onNavigateMainWindow?: (url: string) => void
-  private readonly onOpenBookmarkManager?: (editIndex?: number) => void
+  private readonly onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   private readonly onOpenFloatingBallSettings?: () => void
   private readonly onOpenPrimaryQuickPanel?: () => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
   private bookmarksVersion = 1
+  private lastEnsuredFaviconsVersion = 0
 
   constructor(options: CompanionWindowManagerOptions) {
     this.profile = options.profile
@@ -2585,10 +2589,54 @@ export class CompanionWindowManager {
             topChromeTier: entry.resolvedTopChromeTier,
             topChromeOrder: this.getEntryTopChromeOrder(entry),
             ...(options?.includeBookmarks
-              ? { bookmarks: this.bookmarkManager?.getState().list ?? [] }
+              ? (() => {
+                  const bmState = this.bookmarkManager?.getState()
+                  const list = bmState?.list ?? []
+                  const bookmarkFavicons: QuickSiteFaviconMap = {}
+                  if (this.getFaviconDataUrl) {
+                    for (const item of list) {
+                      if (!item?.url || !isExternalBrowsingUrl(item.url)) continue
+                      const origin = resolveQuickSiteFaviconKey(item.url)
+                      if (!origin || origin in bookmarkFavicons) continue
+                      const dataUrl = this.getFaviconDataUrl(item.url)
+                      if (dataUrl) bookmarkFavicons[origin] = dataUrl
+                    }
+                  }
+                  return {
+                    bookmarks: list,
+                    bookmarkTopBarOrder: bmState?.config?.topBarOrder ?? [],
+                    bookmarkFavicons,
+                  }
+                })()
               : {}),
           }),
     })
+  }
+
+  private ensureVisibleTopBarFaviconsForEntry(entry: CompanionWindowEntry): void {
+    if (
+      entry.windowKind !== 'game' ||
+      this.lastEnsuredFaviconsVersion === this.bookmarksVersion ||
+      !this.ensureQuickSiteFavicons ||
+      !this.bookmarkManager ||
+      !isTopChromeBookmarkRowVisible(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
+    ) {
+      return
+    }
+    this.lastEnsuredFaviconsVersion = this.bookmarksVersion
+    const list = this.bookmarkManager.getState().list
+    const hasMissingExternalFavicon = list.some(
+      (item) =>
+        Boolean(item?.url) &&
+        isBookmarkShownInTopBar(item) &&
+        isExternalBrowsingUrl(item.url) &&
+        !this.getFaviconDataUrl?.(item.url),
+    )
+    if (!hasMissingExternalFavicon) return
+    const sites = this.bookmarkManager.getExternalQuickSites()
+    if (sites.length > 0) {
+      this.ensureQuickSiteFavicons(sites)
+    }
   }
 
   private pushEntryTitlebarState(entry: CompanionWindowEntry): void {
@@ -2602,6 +2650,9 @@ export class CompanionWindowManager {
       entry.lastPushedBookmarksVersion !== this.bookmarksVersion
     if (includeBookmarks) {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
+    }
+    if (!isStillLoading) {
+      this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
     wc.send(
       IPC_CHANNELS.COMPANION_TITLEBAR_STATE,
@@ -2631,6 +2682,7 @@ export class CompanionWindowManager {
     if (!entry) return null
     if (entry.windowKind === 'game') {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
+      this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
     return this.buildEntryTitlebarState(entry, { includeBookmarks: entry.windowKind === 'game' })
   }
@@ -2683,7 +2735,10 @@ export class CompanionWindowManager {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
-      openBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
+      reorderTopBarBookmark: (fromIndex, toPosition) => {
+        this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
+      },
     }
     dispatchCompanionTitlebarAction(payload, hooks)
   }
@@ -2731,19 +2786,47 @@ export class CompanionWindowManager {
     },
   ): void {
     if (entry.win.isDestroyed() || entry.windowKind === 'external') return
-    const list = this.bookmarkManager?.getState().list ?? []
+    const bmState = this.bookmarkManager?.getState()
+    const list = bmState?.list ?? []
+    const currentUrl = this.getEntryCurrentUrl(entry)
+    const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentUrl)
+    const canAddCurrentPage = Boolean(
+      normalizedCurrent &&
+        normalizedCurrent !== 'none' &&
+        !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
+    )
+    const externalSites = this.bookmarkManager?.getExternalQuickSites?.() ?? []
+    if (externalSites.length > 0) {
+      this.ensureQuickSiteFavicons?.(externalSites)
+    }
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: payload.mode,
       list,
+      topBarOrder: bmState?.config?.topBarOrder,
       bookmarkIndex: payload.bookmarkIndex,
       parentId: payload.parentId,
       currentTier: entry.resolvedTopChromeTier,
       currentOrder: this.getEntryTopChromeOrder(entry),
-      t: (key) => this.t(key),
+      canAddCurrentPage,
+      getSiteIcon: this.getQuickSiteIcon,
+      t: (key, params) => this.t(key, params),
       onActivateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
       },
-      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.(),
+      onOpenInCompanion: (index) => {
+        this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
+      },
+      onEditBookmark: (index) => this.onOpenBookmarkManager?.(index),
+      onMoveTopBarBookmark: (index, direction) => {
+        this.bookmarkManager?.moveTopBarBookmark(index, direction)
+      },
+      onSetTopBarVisible: (index, visible) => {
+        this.bookmarkManager?.setBookmarkTopBarVisible(index, visible)
+      },
+      onAddCurrentPageToTopBar: () => {
+        this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
+      },
+      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
       onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
     })
