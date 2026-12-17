@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 
 import { BookmarkManager } from '../../src/main/bookmarkManager'
 import {
+  allocateAppendedTopBookmarkIndex,
   assignBookmarkKeymap,
   buildBookmarkConfigPatch,
   computeBookmarkEffectiveScale,
@@ -20,6 +21,7 @@ import {
   DEFAULT_BOOKMARK_LIST,
   describeKeyboardKey,
   describeMouseButton,
+  extractBookmarkUrlFromPageUrl,
   formatBookmarkKeymapBadge,
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
@@ -1230,7 +1232,11 @@ describe('bookmarks', () => {
     const addedItem = afterAdd!.list.find((item) => item.url === '#party/index/0/npc/0')
     expect(addedItem).toBeDefined()
     expect(addedItem!.showInOverlay).toBe(false)
+    expect(addedItem!.index).toBe(21)
     expect(isBookmarkShownInTopBar(addedItem!)).toBe(true)
+    expect(resolveTopBarBookmarks(afterAdd!.list, afterAdd!.config.topBarOrder).at(-1)?.item.url).toBe(
+      '#party/index/0/npc/0',
+    )
 
     // Calling addCurrentPageToTopBar again while already shown on top bar does not create a duplicate
     const afterDupAttempt = manager.addCurrentPageToTopBar()!
@@ -1307,6 +1313,24 @@ describe('bookmarks', () => {
     expect(
       afterExternalAdd.list.some((item) => item.url === 'https://gbf.huijiwiki.com/wiki/%E9%A6%96%E9%A1%B5'),
     ).toBe(true)
+
+    // Bare trailing '#' on GBF host falls back to '#mypage', duplicate IDs are deduplicated,
+    // and updateConfig clears topBarOrder when set to default order
+    expect(extractBookmarkUrlFromPageUrl('https://game.granbluefantasy.jp/#')).toBe('#mypage')
+    expect(allocateAppendedTopBookmarkIndex(DEFAULT_BOOKMARK_LIST)).toBe(21)
+    const dedupedState = sanitizeBookmarkState({
+      list: [
+        { id: 'dup', name: 'A', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'dup', name: 'B', url: '#quest/assist', background: '#c96883', index: 2, parent: 0, keymap: '' },
+      ],
+      config: {},
+    })
+    expect(dedupedState.list.map((i) => i.id)).toEqual(['dup', undefined])
+    const naturalOrderIds = resolveTopBarBookmarks(manager.getState().list)
+      .map((e) => e.item.id)
+      .filter((id): id is string => Boolean(id))
+    const afterDefaultOrder = manager.updateConfig({ topBarOrder: naturalOrderIds })
+    expect(afterDefaultOrder.config.topBarOrder).toBeUndefined()
 
     manager.dispose()
   })

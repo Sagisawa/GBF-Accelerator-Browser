@@ -53,7 +53,7 @@ import {
   isFocusAddressBarShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
-import { extractBookmarkUrlFromPageUrl } from '@shared/bookmarks'
+import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BookmarkOverlay } from './bookmarkOverlay'
@@ -2745,7 +2745,11 @@ export class CompanionWindowManager {
     const list = bmState?.list ?? []
     const currentUrl = this.getEntryCurrentUrl(entry)
     const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentUrl)
-    const canAddCurrentPage = Boolean(normalizedCurrent && normalizedCurrent !== 'none')
+    const canAddCurrentPage = Boolean(
+      normalizedCurrent &&
+        normalizedCurrent !== 'none' &&
+        !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
+    )
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: payload.mode,
       list,

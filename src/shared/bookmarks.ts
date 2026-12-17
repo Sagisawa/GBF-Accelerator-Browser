@@ -434,6 +434,55 @@ export function allocateBookmarkId(list: readonly BookmarkItem[]): string {
   return `bm-u${seq}`
 }
 
+/**
+ * Allocates a top-level `index` (1..100) that appends after existing top-level bookmarks
+ * rather than filling low gaps (`1`, `2`, `6`, ...), so newly added top-bar-only items
+ * appear at the end in insertion order and never hijack low floating-overlay slots.
+ */
+export function allocateAppendedTopBookmarkIndex(list: readonly BookmarkItem[]): number {
+  const used = new Set<number>()
+  let maxTop = 0
+  for (const item of list) {
+    if ((item.parent | 0) !== 0) continue
+    const idx = Math.trunc(item.index)
+    if (idx >= 1 && idx <= 100) {
+      used.add(idx)
+      if (idx > maxTop) maxTop = idx
+    }
+  }
+  if (maxTop < 100) {
+    return maxTop + 1
+  }
+  for (let i = 1; i <= 100; i += 1) {
+    if (!used.has(i)) return i
+  }
+  return 100
+}
+
+/**
+ * Keeps the first occurrence of each valid `id` and drops duplicate `id`s on later items
+ * (without synthesizing `id`s for legacy items that omit it).
+ */
+export function deduplicateBookmarkIds(list: readonly BookmarkItem[]): BookmarkItem[] {
+  const seen = new Set<string>()
+  return list.map((item) => {
+    const validId = sanitizeBookmarkId(item.id)
+    if (!validId) {
+      if (item.id === undefined) return { ...item }
+      const next = { ...item }
+      delete next.id
+      return next
+    }
+    if (seen.has(validId)) {
+      const next = { ...item }
+      delete next.id
+      return next
+    }
+    seen.add(validId)
+    return item.id === validId ? { ...item } : { ...item, id: validId }
+  })
+}
+
 export function pruneTopBarOrder(
   list: readonly BookmarkItem[],
   topBarOrder?: readonly string[],
@@ -534,7 +583,8 @@ export function extractBookmarkUrlFromPageUrl(rawPageUrl: string): string | null
   try {
     const parsed = new URL(trimmed)
     if (isGBFGamePageHost(parsed.hostname)) {
-      return sanitizeBookmarkUrl(parsed.hash || '#mypage')
+      const hash = parsed.hash && parsed.hash.length > 1 ? parsed.hash : '#mypage'
+      return sanitizeBookmarkUrl(hash)
     }
   } catch {
     // Fall through to generic bookmark URL sanitization (e.g. direct #hash input)
@@ -1266,7 +1316,9 @@ export function sanitizeBookmarkState(
   const finalList =
     rawList === null || (options?.fallbackToDefaultsOnEmpty && list.length === 0)
       ? getDefaultBookmarkList(language)
-      : deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings, language)
+      : deduplicateBookmarkIds(
+          deduplicateBookmarkKeymaps(sortBookmarkList(list), options?.warnings, language),
+        )
 
   const rawConfig = sanitizeBookmarkConfig(src.config, options?.warnings, language)
   const prunedOrder = pruneTopBarOrder(finalList, rawConfig.topBarOrder)

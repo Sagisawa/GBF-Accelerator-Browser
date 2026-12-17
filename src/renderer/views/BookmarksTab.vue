@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  allocateAppendedTopBookmarkIndex,
   allocateBookmarkId,
   assignBookmarkKeymap,
   BOOKMARK_PRESET_COLORS,
@@ -185,6 +186,7 @@ interface TopBarDragPending {
   fromPos: number
   fromOriginalIndex: number
   name: string
+  url: string
   background: string
   captureEl: HTMLElement | null
 }
@@ -199,7 +201,13 @@ const TOP_BAR_DRAG_THRESHOLD_PX = 4
 let topBarPendingDrag: TopBarDragPending | null = null
 const draggingTopBarPos = ref<number | null>(null)
 const topBarDropTarget = ref<TopBarDropTarget | null>(null)
-const topBarDragGhost = ref<{ name: string; background: string; x: number; y: number } | null>(null)
+const topBarDragGhost = ref<{
+  name: string
+  url: string
+  background: string
+  x: number
+  y: number
+} | null>(null)
 
 function detachTopBarDragListeners(): void {
   if (typeof window === 'undefined') return
@@ -326,6 +334,7 @@ function onTopBarDragPointerMove(event: PointerEvent): void {
   event.preventDefault()
   topBarDragGhost.value = {
     name: topBarPendingDrag.name,
+    url: topBarPendingDrag.url,
     background: topBarPendingDrag.background,
     x: event.clientX,
     y: event.clientY,
@@ -382,6 +391,7 @@ function onTopBarChipPointerDown(
     fromPos: pos,
     fromOriginalIndex: entry.originalIndex,
     name: entry.item.name || 'NoName',
+    url: entry.item.url,
     background: entry.item.background || '#297fc8',
     captureEl: (event.currentTarget as HTMLElement | null) ?? null,
   }
@@ -423,6 +433,15 @@ watch(topBarCurationExpanded, (expanded) => {
     customSiteError.value = false
   }
 })
+
+watch(
+  () => topBarEntries.value.map((entry) => `${entry.key}@${entry.originalIndex}`).join('|'),
+  () => {
+    if (topBarPendingDrag !== null) {
+      cancelTopBarDrag()
+    }
+  },
+)
 
 const editorOpen = ref(false)
 const editorMode = ref<'add' | 'edit'>('add')
@@ -768,13 +787,14 @@ async function submitCustomSiteToTopBar(): Promise<void> {
     (item) => item.url === normalizedUrl && !isBookmarkShownInTopBar(item),
   )
   if (existingHiddenIdx !== -1) {
+    const existingName = bookmarks.value[existingHiddenIdx]?.name || label
     const nextState = setBookmarkTopBarVisibleInState(state.value, existingHiddenIdx, true)
     await applyTopBarBookmarkState(nextState)
     customSiteUrl.value = ''
     customSiteName.value = ''
     showFeedback(
       'info',
-      t('bookmarks.topBarSiteAddedToast', { name: bookmarks.value[existingHiddenIdx]?.name || label }),
+      t('bookmarks.topBarSiteAddedToast', { name: existingName }),
       2500,
     )
     return
@@ -787,7 +807,7 @@ async function submitCustomSiteToTopBar(): Promise<void> {
     name: label,
     url: normalizedUrl,
     background: sanitizeBookmarkColor(customSiteColor.value, '#297fc8'),
-    index: nextAvailableIndex(),
+    index: allocateAppendedTopBookmarkIndex(listWithIds),
     parent: 0,
     keymap: '',
     showInOverlay: false,
@@ -848,7 +868,7 @@ async function addCurrentPageToTopBarOnly(): Promise<void> {
     name: buildDefaultBookmarkNameForUrl(targetUrl, language.value),
     url: targetUrl,
     background: BOOKMARK_PRESET_COLORS[listWithIds.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8',
-    index: nextAvailableIndex(),
+    index: allocateAppendedTopBookmarkIndex(listWithIds),
     parent: 0,
     keymap: '',
     showInOverlay: false,
@@ -1712,7 +1732,14 @@ onBeforeUnmount(() => {
               transform: `translate3d(${Math.round(topBarDragGhost.x + 10)}px, ${Math.round(topBarDragGhost.y - 14)}px, 0)`,
             }"
           >
+            <Globe
+              v-if="isExternalBrowsingUrl(topBarDragGhost.url)"
+              class="w-3 h-3 shrink-0"
+              :style="{ color: topBarDragGhost.background }"
+              :stroke-width="2"
+            />
             <span
+              v-else
               class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
               :style="{ backgroundColor: topBarDragGhost.background }"
             />
@@ -1735,7 +1762,14 @@ onBeforeUnmount(() => {
               @click="toggleBookmarkInTopBar(cand.listIndex)"
             >
               <Plus class="w-3 h-3 shrink-0 text-label-tertiary" />
+              <Globe
+                v-if="isExternalBrowsingUrl(cand.item.url)"
+                class="w-3 h-3 shrink-0"
+                :style="{ color: cand.item.background || '#297fc8' }"
+                :stroke-width="2"
+              />
               <span
+                v-else
                 class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
                 :style="{ backgroundColor: cand.item.background || '#297fc8' }"
               />

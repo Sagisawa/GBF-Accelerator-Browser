@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Bookmark, ChevronDown, ChevronsRight, Globe } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
@@ -94,6 +94,15 @@ function clearDragState(): void {
 function cancelActiveDrag(): void {
   clearDragState()
 }
+
+watch(
+  () => topBarBookmarks.value.map((entry) => `${entry.key}@${entry.originalIndex}`).join('|'),
+  () => {
+    if (pendingDrag !== null) {
+      cancelActiveDrag()
+    }
+  },
+)
 
 function onWindowKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {

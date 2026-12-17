@@ -1,6 +1,6 @@
 import { ipcMain, type MenuItemConstructorOptions } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
-import { extractBookmarkUrlFromPageUrl } from '@shared/bookmarks'
+import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
@@ -731,10 +731,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       const bmState = ctx.bookmarkManager.getState()
       const list = bmState?.list ?? []
       const currentGameUrl = runtime.windowManager.getGameTabInfo?.().url ?? ''
+      const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentGameUrl)
       const canAddCurrentPage = Boolean(
-        currentGameUrl &&
-          extractBookmarkUrlFromPageUrl(currentGameUrl) &&
-          extractBookmarkUrlFromPageUrl(currentGameUrl) !== 'none',
+        normalizedCurrent &&
+          normalizedCurrent !== 'none' &&
+          !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
       )
       const settings = ctx.appSettingsManager?.getSettings?.()
       const template = buildTopBookmarkPopupMenuTemplate({

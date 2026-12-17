@@ -9,11 +9,13 @@ import {
   type WebContents,
 } from 'electron'
 import {
+  allocateAppendedTopBookmarkIndex,
   allocateBookmarkId,
   assignBookmarkKeymap,
   BOOKMARK_PRESET_COLORS,
   buildDefaultBookmarkNameForUrl,
   computeBookmarkEffectiveScale,
+  deduplicateBookmarkIds,
   deduplicateBookmarkKeymaps,
   DEFAULT_BOOKMARK_CONFIG,
   describeKeyboardKey,
@@ -258,8 +260,10 @@ export class BookmarkManager {
       ...patch,
     })
     const prunedOrder = pruneTopBarOrder(this.state.list, rawConfig.topBarOrder)
-    const nextConfig: BookmarkConfig = prunedOrder
-      ? { ...rawConfig, topBarOrder: prunedOrder }
+    const nextOrder =
+      prunedOrder && isTopBarOrderCustomized(this.state.list, prunedOrder) ? prunedOrder : undefined
+    const nextConfig: BookmarkConfig = nextOrder
+      ? { ...rawConfig, topBarOrder: nextOrder }
       : (() => {
           const cleaned = { ...rawConfig }
           delete cleaned.topBarOrder
@@ -280,7 +284,7 @@ export class BookmarkManager {
       const next = sanitizeBookmarkItem(item)
       if (next) sanitized.push(next)
     }
-    const nextList = deduplicateBookmarkKeymaps(sortBookmarkList(sanitized))
+    const nextList = deduplicateBookmarkIds(deduplicateBookmarkKeymaps(sortBookmarkList(sanitized)))
     const prunedOrder = pruneTopBarOrder(nextList, this.state.config.topBarOrder)
     const nextOrder =
       prunedOrder && isTopBarOrderCustomized(nextList, prunedOrder) ? prunedOrder : undefined
@@ -347,13 +351,7 @@ export class BookmarkManager {
     }
 
     const listWithIds = ensureBookmarkIds(this.state.list)
-    const usedTopIndices = new Set(
-      listWithIds.filter((item) => (item.parent | 0) === 0).map((item) => item.index),
-    )
-    let nextIdx = 1
-    while (usedTopIndices.has(nextIdx) && nextIdx < 100) {
-      nextIdx += 1
-    }
+    const nextIdx = allocateAppendedTopBookmarkIndex(listWithIds)
     const newId = allocateBookmarkId(listWithIds)
     const color = BOOKMARK_PRESET_COLORS[listWithIds.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
     const newItem: BookmarkItem = {
@@ -424,7 +422,7 @@ export class BookmarkManager {
     if (!changed) return false
     this.state = {
       list,
-      config: { ...this.state.config },
+      config: this.cloneState().config,
     }
     this.saveState()
     this.broadcastState()

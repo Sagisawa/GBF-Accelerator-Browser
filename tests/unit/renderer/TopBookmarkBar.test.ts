@@ -223,7 +223,11 @@ describe('TopBookmarkBar.vue', () => {
     window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 180, clientY: 16 }))
     expect(reorderSpy).not.toHaveBeenCalled()
 
-    // When bookmarks exist but all are hidden from top bar, show the dedicated all-hidden hint
+    // External list mutation mid-drag cancels drag so stale indices are never emitted
+    slotEls[0]!.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 3, clientX: 20, clientY: 16 }),
+    )
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 3, clientX: 180, clientY: 16 }))
     store.bookmarkState = reactive({
       config: { ...DEFAULT_BOOKMARK_CONFIG },
       list: [
@@ -240,6 +244,8 @@ describe('TopBookmarkBar.vue', () => {
       ],
     })
     await wrapper.vm.$nextTick()
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 3, clientX: 180, clientY: 16 }))
+    expect(reorderSpy).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="top-bookmark-external-icon"]').exists()).toBe(true)
 
     store.bookmarkState = reactive({
