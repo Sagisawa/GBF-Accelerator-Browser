@@ -147,6 +147,7 @@ interface DefaultBookmarkPreset {
   parent: number
   background: string
   keymap: string
+  showInTopBar?: boolean
   names: Record<AppLanguage, string>
   aliases?: readonly string[]
 }
@@ -158,6 +159,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '首页', ja: 'ホーム', en: 'Home' },
     aliases: ['マイページ'],
   },
@@ -167,6 +169,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '共斗', ja: '共闘', en: 'Co-op' },
   },
   {
@@ -201,6 +204,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#efb983',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '通知设置', ja: '通知設定', en: 'Settings' },
   },
   {
@@ -235,6 +239,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#f1dfe4',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '水滴', ja: '軌跡の雫', en: 'Drops' },
   },
   {
@@ -243,6 +248,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#c96883',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '履历', ja: '履歴', en: 'History' },
   },
   {
@@ -251,6 +257,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '后退', ja: '戻る', en: 'Back' },
   },
   {
@@ -259,6 +266,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#bb1155',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '刷新', ja: 'リロード', en: 'Reload' },
     aliases: ['更新'],
   },
@@ -268,6 +276,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '房间', ja: 'ルーム', en: 'Room' },
   },
   {
@@ -276,6 +285,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#ffeb3b',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '跳过剧情', ja: 'スキップ', en: 'Skip' },
   },
 ]
@@ -306,6 +316,7 @@ export function getDefaultBookmarkList(language: AppLanguage = 'zh'): BookmarkIt
     parent: preset.parent,
     background: preset.background,
     keymap: preset.keymap,
+    ...(preset.showInTopBar === false ? { showInTopBar: false } : {}),
   }))
 }
 

@@ -1215,12 +1215,26 @@ describe('bookmarks', () => {
     })
 
     // Add current page (#party/index/0/npc/0) -> creates top-bar-only item (showInOverlay: false)
+    expect(resolveTopBarBookmarks(manager.getState().list).map((e) => e.item.name)).toEqual([
+      '未确认',
+      '副本列表',
+      '输入房间',
+      '木桩',
+      '塔罗首页',
+      '贤者肉鸽',
+    ])
+    expect(manager.getState().list.filter((item) => isBookmarkShownInOverlay(item))).toHaveLength(15)
+
     const afterAdd = manager.addCurrentPageToTopBar()
     expect(afterAdd).not.toBeNull()
     const addedItem = afterAdd!.list.find((item) => item.url === '#party/index/0/npc/0')
     expect(addedItem).toBeDefined()
     expect(addedItem!.showInOverlay).toBe(false)
     expect(isBookmarkShownInTopBar(addedItem!)).toBe(true)
+
+    // Calling addCurrentPageToTopBar again while already shown on top bar does not create a duplicate
+    const afterDupAttempt = manager.addCurrentPageToTopBar()!
+    expect(afterDupAttempt.list.filter((item) => item.url === '#party/index/0/npc/0')).toHaveLength(1)
 
     // Hide it from top bar, then calling addCurrentPageToTopBar again re-pins instead of duplicating
     const addedIdx = afterAdd!.list.findIndex((item) => item.url === '#party/index/0/npc/0')

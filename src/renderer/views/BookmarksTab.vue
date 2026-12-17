@@ -752,6 +752,18 @@ async function submitCustomSiteToTopBar(): Promise<void> {
   customSiteError.value = false
   const label = buildDefaultQuickSiteTitle(normalizedUrl, customSiteName.value)
 
+  const existingVisible = bookmarks.value.find(
+    (item) => item.url === normalizedUrl && isBookmarkShownInTopBar(item),
+  )
+  if (existingVisible) {
+    showFeedback(
+      'info',
+      t('bookmarks.topBarAlreadyExistsToast', { name: existingVisible.name || label }),
+      2500,
+    )
+    return
+  }
+
   const existingHiddenIdx = bookmarks.value.findIndex(
     (item) => item.url === normalizedUrl && !isBookmarkShownInTopBar(item),
   )
@@ -807,6 +819,18 @@ function onCustomSiteInputKeydown(event: KeyboardEvent): void {
 async function addCurrentPageToTopBarOnly(): Promise<void> {
   const targetUrl = currentPageBookmarkUrl.value
   if (!targetUrl) return
+  const existingVisible = bookmarks.value.find(
+    (item) => item.url === targetUrl && isBookmarkShownInTopBar(item),
+  )
+  if (existingVisible) {
+    showFeedback(
+      'info',
+      t('bookmarks.topBarAlreadyExistsToast', { name: existingVisible.name || targetUrl }),
+      2500,
+    )
+    return
+  }
+
   const existingHiddenIdx = bookmarks.value.findIndex(
     (item) => item.url === targetUrl && !isBookmarkShownInTopBar(item),
   )
@@ -1539,7 +1563,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div class="grid grid-cols-1 min-[420px]:grid-cols-[minmax(0,1fr)_136px] gap-1.5">
+          <div class="grid grid-cols-1 min-[420px]:grid-cols-[minmax(0,1fr)_152px] gap-1.5">
             <input
               v-model="customSiteUrl"
               type="text"

@@ -271,12 +271,16 @@ describe('BookmarksTab.vue', () => {
     await flushPromises()
     expect(store.bookmarkState.list.find((b) => b.id === 'bm-child')?.showInTopBar).toBe(true)
 
-    // Add current page creates a top-bar-only bookmark (showInOverlay: false)
+    // Add current page creates a top-bar-only bookmark (showInOverlay: false) and skips duplicates
     await wrapper.get('[data-testid="top-bar-add-current-btn"]').trigger('click')
     await flushPromises()
     const addedCurrent = store.bookmarkState.list.find((b) => b.url === '#party/index/0/npc/0')
     expect(addedCurrent).toBeDefined()
     expect(addedCurrent?.showInOverlay).toBe(false)
+
+    await wrapper.get('[data-testid="top-bar-add-current-btn"]').trigger('click')
+    await flushPromises()
+    expect(store.bookmarkState.list.filter((b) => b.url === '#party/index/0/npc/0')).toHaveLength(1)
 
     // Redundant show-all-top-level button is removed
     expect(wrapper.find('[data-testid="top-bar-show-all-btn"]').exists()).toBe(false)

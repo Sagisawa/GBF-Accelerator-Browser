@@ -333,6 +333,12 @@ export class BookmarkManager {
     const bookmarkUrl = extractBookmarkUrlFromPageUrl(ctx.handlers.getCurrentGameUrl())
     if (!bookmarkUrl || bookmarkUrl === 'none') return null
 
+    if (
+      this.state.list.some((item) => item.url === bookmarkUrl && isBookmarkShownInTopBar(item))
+    ) {
+      return this.getState()
+    }
+
     const existingHiddenIdx = this.state.list.findIndex(
       (item) => item.url === bookmarkUrl && !isBookmarkShownInTopBar(item),
     )
