@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { MenuItemConstructorOptions } from 'electron'
+import type { NativeImage } from 'electron'
 import type { BookmarkItem } from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
 import { buildTopBookmarkPopupMenuTemplate } from '@main/topBookmarkMenu'
@@ -107,62 +107,53 @@ describe('topBookmarkMenu', () => {
     expect(firstTemplate.find((i) => i.label === t('menus.toolbar.moveBookmarkRight'))?.enabled).toBe(true)
   })
 
-  it('builds all-bookmarks menu with custom order, hidden-bookmarks submenu, checkbox curation, and order reset', () => {
+  it('builds all-bookmarks menu with custom order, external site favicons, and without redundant submenus', () => {
     const onActivateBookmark = vi.fn()
-    const onSetTopBarVisible = vi.fn()
-    const onResetTopBarOrder = vi.fn()
+    const fakeWikiIcon = { isEmpty: () => false } as unknown as NativeImage
+    const listWithExternal: BookmarkItem[] = [
+      ...sampleList,
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ]
 
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: 'all',
-      list: sampleList,
-      topBarOrder: ['bm-reload', 'bm-home', 'bm-folder'],
+      list: listWithExternal,
+      topBarOrder: ['bm-wiki', 'bm-reload', 'bm-home', 'bm-folder'],
       currentTier: 2,
       currentOrder: 'address-first',
+      getSiteIcon: (url) => (url === 'https://gbf.wiki/' ? fakeWikiIcon : undefined),
       t,
       onActivateBookmark,
-      onSetTopBarVisible,
-      onResetTopBarOrder,
+      onSetTopBarVisible: vi.fn(),
       onOpenBookmarkManager: vi.fn(),
       onSelectTier: vi.fn(),
       onSelectOrder: vi.fn(),
     })
 
-    // First three visible entries follow custom topBarOrder: 刷新, 首页, 分组
-    expect(template[0]?.label).toBe('刷新')
-    expect(template[1]?.label).toBe('首页\tH')
-    expect(template[2]?.label).toBe('分组')
+    // Visible entries follow custom topBarOrder and attach cached favicon only to external URLs
+    expect(template[0]?.label).toBe('GBF Wiki')
+    expect(template[0]?.icon).toBe(fakeWikiIcon)
+    expect(template[1]?.label).toBe('刷新')
+    expect(template[1]?.icon).toBeUndefined()
+    expect(template[2]?.label).toBe('首页\tH')
+    expect(template[2]?.icon).toBeUndefined()
+    expect(template[3]?.label).toBe('分组')
 
-    // Hidden top-level bookmark is accessible via submenu
-    const hiddenMenu = template.find(
-      (i) => i.label === t('menus.toolbar.hiddenBookmarksMenu', { count: 1 }),
-    )
-    expect(hiddenMenu).toBeDefined()
-    const hiddenSub = hiddenMenu!.submenu as MenuItemConstructorOptions[]
-    expect(hiddenSub).toHaveLength(1)
-    expect(hiddenSub[0]?.label).toBe('隐藏项')
-    hiddenSub[0]!.click?.({} as never, undefined, {} as never)
-    expect(onActivateBookmark).toHaveBeenCalledWith(3)
+    // Redundant hidden-bookmarks and customize-top-bar submenus are omitted
+    expect(template.some((i) => i.label?.includes('未固定'))).toBe(false)
+    expect(template.some((i) => i.label?.includes('自定义顶部'))).toBe(false)
+    expect(template.some((i) => i.label === t('menus.toolbar.manageBookmarks'))).toBe(true)
 
-    // Customize submenu toggles both top-level and child items and includes Reset Top Bar Order
-    const customizeMenu = template.find((i) => i.label === t('menus.toolbar.customizeTopBarItems'))
-    expect(customizeMenu).toBeDefined()
-    const customizeSub = customizeMenu!.submenu as MenuItemConstructorOptions[]
-    const hiddenCheckbox = customizeSub.find((i) => i.label === '隐藏项')
-    const childCheckbox = customizeSub.find((i) => i.label === '分组 / 子页')
-    const resetItem = customizeSub.find((i) => i.label === t('menus.toolbar.resetTopBarOrder'))
-
-    expect(hiddenCheckbox?.type).toBe('checkbox')
-    expect(hiddenCheckbox?.checked).toBe(false)
-    expect(childCheckbox?.type).toBe('checkbox')
-    expect(childCheckbox?.checked).toBe(false)
-    expect(resetItem).toBeDefined()
-
-    hiddenCheckbox!.click?.({} as never, undefined, {} as never)
-    childCheckbox!.click?.({} as never, undefined, {} as never)
-    resetItem!.click?.({} as never, undefined, {} as never)
-
-    expect(onSetTopBarVisible).toHaveBeenCalledWith(3, true)
-    expect(onSetTopBarVisible).toHaveBeenCalledWith(2, true)
-    expect(onResetTopBarOrder).toHaveBeenCalledTimes(1)
+    template[0]!.click?.({} as never, undefined, {} as never)
+    expect(onActivateBookmark).toHaveBeenCalledWith(5)
   })
 })

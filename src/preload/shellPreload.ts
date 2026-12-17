@@ -293,7 +293,7 @@ export interface GbfShellApi {
   importBookmarkJson(): Promise<{ canceled: boolean; result?: BookmarkImportResult }>
   exportBookmarkJson(): Promise<{ canceled: boolean; filePath?: string; error?: string }>
   onBookmarkStateChanged(cb: (state: BookmarkState) => void): () => void
-  onOpenBookmarkManager(cb: (editIndex?: number) => void): () => void
+  onOpenBookmarkManager(cb: (editIndex?: number | 'top-bar') => void): () => void
   onFocusExperimentalSection(cb: (section: ExperimentalSectionId) => void): () => void
 
   getFloatingBallState(): Promise<FloatingBallState>

@@ -178,6 +178,7 @@ export function createShellStoreState() {
     config: { ...DEFAULT_BOOKMARK_CONFIG },
   })
   const pendingBookmarkEditIndex = ref<number | null>(null)
+  const pendingBookmarkTopBarFocus = ref(false)
   const pendingExperimentalSection = ref<ExperimentalSectionId | null>(null)
   const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
   const userscriptStatus = ref<UserscriptHostStatus>({
@@ -232,6 +233,7 @@ export function createShellStoreState() {
     gestureConfig,
     bookmarkState,
     pendingBookmarkEditIndex,
+    pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
     floatingBallState,
     userscriptStatus,

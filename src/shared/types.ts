@@ -925,6 +925,7 @@ export interface CompanionTitlebarState {
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
+  bookmarkFavicons?: QuickSiteFaviconMap
 }
 
 export interface CompanionTitlebarMaxButtonState {

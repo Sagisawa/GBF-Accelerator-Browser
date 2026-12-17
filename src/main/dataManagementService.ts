@@ -836,6 +836,13 @@ export class DataManagementService {
       }
     }
 
+    if (isPlainObject(parsed.appSettings) && Array.isArray(parsed.appSettings.addressBarQuickSites)) {
+      const legacyQuickSites = sanitizeAddressBarQuickSites(parsed.appSettings.addressBarQuickSites)
+      if (legacyQuickSites.length > 0) {
+        this.deps.bookmarkManager.migrateLegacyQuickSites?.(legacyQuickSites)
+      }
+    }
+
     if (isPlainObject(parsed.gestures)) {
       this.deps.gestureManager.updateConfig(parsed.gestures)
     }

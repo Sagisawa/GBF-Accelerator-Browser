@@ -39,6 +39,7 @@ import {
   type CompanionTitlebarState,
   type GameEntryId,
   type ProfileInfo,
+  type QuickSiteFaviconMap,
   type QuickSiteItem,
   type TopChromeOrder,
   type TopChromeTier,
@@ -2588,9 +2589,21 @@ export class CompanionWindowManager {
             ...(options?.includeBookmarks
               ? (() => {
                   const bmState = this.bookmarkManager?.getState()
+                  const list = bmState?.list ?? []
+                  const bookmarkFavicons: QuickSiteFaviconMap = {}
+                  if (this.getFaviconDataUrl) {
+                    for (const item of list) {
+                      if (!item?.url || !isExternalBrowsingUrl(item.url)) continue
+                      const origin = resolveQuickSiteFaviconKey(item.url)
+                      if (!origin || origin in bookmarkFavicons) continue
+                      const dataUrl = this.getFaviconDataUrl(item.url)
+                      if (dataUrl) bookmarkFavicons[origin] = dataUrl
+                    }
+                  }
                   return {
-                    bookmarks: bmState?.list ?? [],
+                    bookmarks: list,
                     bookmarkTopBarOrder: bmState?.config?.topBarOrder ?? [],
+                    bookmarkFavicons,
                   }
                 })()
               : {}),
@@ -2750,6 +2763,10 @@ export class CompanionWindowManager {
         normalizedCurrent !== 'none' &&
         !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
     )
+    const externalSites = this.bookmarkManager?.getExternalQuickSites?.() ?? []
+    if (externalSites.length > 0) {
+      this.ensureQuickSiteFavicons?.(externalSites)
+    }
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: payload.mode,
       list,
@@ -2759,6 +2776,7 @@ export class CompanionWindowManager {
       currentTier: entry.resolvedTopChromeTier,
       currentOrder: this.getEntryTopChromeOrder(entry),
       canAddCurrentPage,
+      getSiteIcon: this.getQuickSiteIcon,
       t: (key, params) => this.t(key, params),
       onActivateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)

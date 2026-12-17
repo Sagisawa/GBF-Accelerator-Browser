@@ -59,10 +59,9 @@ export interface BookmarkConfig {
    */
   topBarOrder?: string[]
   /**
-   * Whether clicking an external (`http://`/`https://` non-GBF) bookmark opens it in a companion
-   * window instead of replacing the current game view (default: true when omitted).
+   * Whether to show semantic icons on floating overlay bookmarks (default: false when omitted).
    */
-  openExternalInCompanion?: boolean
+  showIcons?: boolean
 }
 
 export interface BookmarkState {
@@ -147,6 +146,7 @@ interface DefaultBookmarkPreset {
   parent: number
   background: string
   keymap: string
+  showInOverlay?: boolean
   showInTopBar?: boolean
   names: Record<AppLanguage, string>
   aliases?: readonly string[]
@@ -178,6 +178,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#8dc3dd',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '未确认', ja: '未確認', en: 'Pending' },
     aliases: ['Unclaimed'],
   },
@@ -187,6 +188,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#c96883',
     keymap: 'Z',
+    showInTopBar: false,
     names: { zh: '副本列表', ja: '救援', en: 'Raids' },
     aliases: ['マルチ'],
   },
@@ -196,6 +198,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#297fc8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '输入房间', ja: 'ID参戦', en: 'Raid ID' },
   },
   {
@@ -213,6 +216,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#eee3c8',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '木桩', ja: '木人', en: 'Trial' },
     aliases: ['トライアル'],
   },
@@ -222,6 +226,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#259a80',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '塔罗首页', ja: '転世', en: 'Arcarum' },
     aliases: ['アーカルム'],
   },
@@ -231,6 +236,7 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     parent: 0,
     background: '#cddc39',
     keymap: '',
+    showInTopBar: false,
     names: { zh: '贤者肉鸽', ja: '砂箱', en: 'Sandbox' },
   },
   {
@@ -288,6 +294,51 @@ const DEFAULT_BOOKMARK_PRESETS: readonly DefaultBookmarkPreset[] = [
     showInTopBar: false,
     names: { zh: '跳过剧情', ja: 'スキップ', en: 'Skip' },
   },
+  {
+    url: 'https://gbf.wiki/',
+    index: 21,
+    parent: 0,
+    background: '#297fc8',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'GBF Wiki', ja: 'GBF Wiki', en: 'GBF Wiki' },
+  },
+  {
+    url: 'https://gbf.huijiwiki.com/',
+    index: 22,
+    parent: 0,
+    background: '#259a80',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'Huiji Wiki', ja: 'Huiji Wiki', en: 'Huiji Wiki' },
+  },
+  {
+    url: 'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/',
+    index: 23,
+    parent: 0,
+    background: '#ff972d',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'GameWith GBF', ja: 'GameWith GBF', en: 'GameWith GBF' },
+  },
+  {
+    url: 'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/',
+    index: 24,
+    parent: 0,
+    background: '#c96883',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'Kamigame GBF', ja: 'Kamigame GBF', en: 'Kamigame GBF' },
+  },
+  {
+    url: 'https://bbs.nga.cn/thread.php?fid=560',
+    index: 25,
+    parent: 0,
+    background: '#8dc3dd',
+    keymap: '',
+    showInOverlay: false,
+    names: { zh: 'NGA GBF', ja: 'NGA GBF', en: 'NGA GBF' },
+  },
 ]
 
 const PRESET_LOOKUP_BY_URL = new Map<
@@ -316,6 +367,7 @@ export function getDefaultBookmarkList(language: AppLanguage = 'zh'): BookmarkIt
     parent: preset.parent,
     background: preset.background,
     keymap: preset.keymap,
+    ...(preset.showInOverlay === false ? { showInOverlay: false } : {}),
     ...(preset.showInTopBar === false ? { showInTopBar: false } : {}),
   }))
 }
@@ -377,10 +429,10 @@ export function isBookmarkActionUrl(url: string): boolean {
   return url === 'reload' || url === 'back' || url === 'forward' || url === 'back&forward'
 }
 
-export function shouldOpenExternalBookmarkInCompanion(
-  config?: Pick<BookmarkConfig, 'openExternalInCompanion'> | null,
+export function isBookmarkOverlayIconsEnabled(
+  config?: Pick<BookmarkConfig, 'showIcons'> | null,
 ): boolean {
-  return config?.openExternalInCompanion !== false
+  return config?.showIcons === true
 }
 
 export function sanitizeTopBarOrder(raw: unknown): string[] | undefined {
@@ -1083,7 +1135,7 @@ export function sanitizeBookmarkConfig(
       ? src.reloadOnSameUrl
       : DEFAULT_BOOKMARK_CONFIG.reloadOnSameUrl
   const topBarOrder = sanitizeTopBarOrder(src.topBarOrder)
-  const openExternalInCompanion = src.openExternalInCompanion === false ? false : undefined
+  const showIcons = src.showIcons === true ? true : undefined
 
   return {
     enabled,
@@ -1103,7 +1155,7 @@ export function sanitizeBookmarkConfig(
     hoverBindEnabled,
     reloadOnSameUrl,
     ...(topBarOrder ? { topBarOrder } : {}),
-    ...(openExternalInCompanion === false ? { openExternalInCompanion: false } : {}),
+    ...(showIcons === true ? { showIcons: true } : {}),
   }
 }
 
@@ -1136,9 +1188,7 @@ export function buildBookmarkConfigPatch(
     ...(patch.topBarOrder !== undefined
       ? { topBarOrder: sanitizeTopBarOrder(patch.topBarOrder) ?? [] }
       : {}),
-    ...(patch.openExternalInCompanion !== undefined
-      ? { openExternalInCompanion: Boolean(patch.openExternalInCompanion) }
-      : {}),
+    ...(patch.showIcons !== undefined ? { showIcons: Boolean(patch.showIcons) } : {}),
   }
 }
 

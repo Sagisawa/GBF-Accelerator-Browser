@@ -54,7 +54,6 @@ const activeSubTab = ref<SettingsSubTab>(
   store.pendingExperimentalSection ? SECTION_TO_SUBTAB[store.pendingExperimentalSection] : 'general',
 )
 const immersiveExpandTrigger = ref(0)
-const quickSitesExpandTrigger = ref(0)
 
 const hasActiveExperimentalFeatures = computed(
   () =>
@@ -249,9 +248,6 @@ async function scrollToPendingSection(): Promise<void> {
   if (section === 'immersive') {
     immersiveExpandTrigger.value += 1
   }
-  if (section === 'quickSites') {
-    quickSitesExpandTrigger.value += 1
-  }
   await nextTick()
   const immersiveTarget =
     windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="immersive"]') ??
@@ -259,20 +255,17 @@ async function scrollToPendingSection(): Promise<void> {
   const companionTarget =
     windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="companion"]') ??
     windowBehaviorSectionRef.value
-  const quickSitesTarget =
-    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="quickSites"]') ??
-    windowBehaviorSectionRef.value
   const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
     userscripts: userscriptsSectionRef.value,
     extensions: extensionsSectionRef.value,
     immersive: immersiveTarget,
     companion: companionTarget,
-    quickSites: quickSitesTarget,
+    quickSites: windowBehaviorSectionRef.value,
   }
   const target = targetMap[section]
   if (!target) return
   store.consumePendingExperimentalSection()
-  if (section === 'immersive' || section === 'companion' || section === 'quickSites') {
+  if (section === 'immersive' || section === 'companion') {
     target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
     flashSection(target)
     return
@@ -508,7 +501,6 @@ watch(
       <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
         <WindowBehaviorCard
           :expand-immersive-trigger="immersiveExpandTrigger"
-          :expand-quick-sites-trigger="quickSitesExpandTrigger"
         />
         <ExtensionNotificationsCard />
       </div>

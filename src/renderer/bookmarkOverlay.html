@@ -79,9 +79,25 @@
         text-align: right;
       }
 
+      #gbf-bookmark-lacia.align-left-bookmark.has-icons .bookmark-item-lacia > div {
+        justify-content: flex-start;
+      }
+
+      #gbf-bookmark-lacia.align-center-bookmark.has-icons .bookmark-item-lacia > div {
+        justify-content: center;
+      }
+
+      #gbf-bookmark-lacia.align-right-bookmark.has-icons .bookmark-item-lacia > div {
+        justify-content: flex-end;
+      }
+
       #gbf-bookmark-lacia.align-right-bookmark .bookmark-item-lacia > div {
         padding-right: calc(4px * var(--bm-scale));
         box-sizing: border-box;
+      }
+
+      #gbf-bookmark-lacia.align-right-bookmark.has-icons .bookmark-item-lacia > div {
+        padding-right: 0;
       }
 
       .bookmark-container {
@@ -227,11 +243,100 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
       }
 
+      #gbf-bookmark-lacia.has-icons.size-1 {
+        --bm-pad-x: calc(3px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-1 a.bookmark-item-lacia {
+        padding-left: calc(4px * var(--bm-scale));
+        padding-right: calc(3px * var(--bm-scale));
+        width: calc(67px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-2 {
+        --bm-pad-x: calc(2.5px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-2 a.bookmark-item-lacia {
+        padding-left: calc(3px * var(--bm-scale));
+        padding-right: calc(2.5px * var(--bm-scale));
+        width: calc(56.5px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-3 {
+        --bm-pad-x: calc(2px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-3 a.bookmark-item-lacia {
+        padding-left: calc(2.5px * var(--bm-scale));
+        padding-right: calc(2px * var(--bm-scale));
+        width: calc(51.5px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-4 {
+        --bm-pad-x: calc(2.5px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-4 a.bookmark-item-lacia {
+        padding-left: calc(3px * var(--bm-scale));
+        padding-right: calc(2.5px * var(--bm-scale));
+        width: calc(var(--bm-custom-w) * var(--bm-scale) - 5.5px * var(--bm-scale));
+      }
+
       .bookmark-item-lacia > div {
         text-overflow: ellipsis;
         overflow: hidden;
         height: 100%;
         letter-spacing: -0.02em;
+      }
+
+      #gbf-bookmark-lacia.has-icons a.bookmark-item-lacia > div {
+        display: flex;
+        align-items: center;
+        gap: calc(2px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-1 a.bookmark-item-lacia > div {
+        gap: calc(3px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-2 a.bookmark-item-lacia > div {
+        gap: calc(2.5px * var(--bm-scale));
+        letter-spacing: -0.03em;
+      }
+
+      #gbf-bookmark-lacia.has-icons.size-3 a.bookmark-item-lacia > div {
+        gap: calc(2px * var(--bm-scale));
+        letter-spacing: -0.04em;
+      }
+
+      .bookmark-icon {
+        flex-shrink: 0;
+        width: calc(10px * var(--bm-scale));
+        height: calc(10px * var(--bm-scale));
+        opacity: 0.85;
+      }
+
+      #gbf-bookmark-lacia.size-1 .bookmark-icon {
+        width: calc(12px * var(--bm-scale));
+        height: calc(12px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.size-2 .bookmark-icon {
+        width: calc(11px * var(--bm-scale));
+        height: calc(11px * var(--bm-scale));
+      }
+
+      #gbf-bookmark-lacia.size-4 .bookmark-icon {
+        width: calc(10.5px * var(--bm-scale));
+        height: calc(10.5px * var(--bm-scale));
+      }
+
+      .bookmark-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       a.bookmark-item-lacia:hover {

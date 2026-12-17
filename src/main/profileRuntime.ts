@@ -314,12 +314,21 @@ export class ProfileRuntime {
       getAddressBarVisible: () => this.appSettingsManager.getSettings().addressBarVisible,
       getAddressBarSearchEngine: () =>
         this.appSettingsManager.getSettings().addressBarSearchEngine,
-      getAddressBarQuickSites: () =>
-        this.appSettingsManager.getSettings().addressBarQuickSites,
-      toggleAddressBarQuickSite: (input) =>
-        this.appSettingsManager.toggleAddressBarQuickSite(input),
+      getAddressBarQuickSites: () => this.bookmarkManager.getExternalQuickSites(),
+      toggleAddressBarQuickSite: (input) => {
+        const res = this.bookmarkManager.toggleExternalQuickSite(input)
+        if (res.saved) {
+          void options.quickSiteFaviconService?.ensureMissingForSites(
+            this.bookmarkManager.getExternalQuickSites(),
+          )
+        }
+        return { added: res.saved }
+      },
       applyAddressBarQuickSitePresets: () => {
-        this.appSettingsManager.applyAddressBarQuickSitePresets()
+        this.bookmarkManager.applyExternalQuickSitePresets()
+        void options.quickSiteFaviconService?.ensureMissingForSites(
+          this.bookmarkManager.getExternalQuickSites(),
+        )
       },
       onOpenQuickSitesSettings: () => this.windowManager.openQuickSitesSettings(),
       getQuickSiteIcon: (url) => options.quickSiteFaviconService?.getMenuIcon(url),
@@ -666,6 +675,7 @@ export class ProfileRuntime {
       onStateChanged: (state) => {
         this.sendToShell(IPC_CHANNELS.BOOKMARK_STATE_CHANGED, state)
         this.companionWindows.syncBookmarks()
+        this.companionWindows.syncAddressBarSettings()
       },
     })
 
@@ -889,6 +899,10 @@ export class ProfileRuntime {
     this.windowManager.setKeepRunningInBackground(enabled)
     this.companionWindows.setKeepRunningInBackground(enabled)
     this.extensionBridge.setKeepRunningInBackground(enabled)
+  }
+
+  syncCompanionBookmarks(): void {
+    this.companionWindows.syncBookmarks()
   }
 
   updateProfileInfo(

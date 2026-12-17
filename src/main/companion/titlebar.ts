@@ -8,6 +8,7 @@ import type {
   CompanionTitlebarState,
   CompanionWindowKind,
   GameEntryId,
+  QuickSiteFaviconMap,
   TopChromeOrder,
   TopChromeTier,
 } from '@shared/types'
@@ -42,6 +43,7 @@ export interface CompanionTitlebarStateInput {
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
+  bookmarkFavicons?: QuickSiteFaviconMap
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -83,6 +85,9 @@ export function buildCompanionTitlebarState(
     ...(input.bookmarks !== undefined ? { bookmarks: input.bookmarks } : {}),
     ...(input.bookmarkTopBarOrder !== undefined
       ? { bookmarkTopBarOrder: input.bookmarkTopBarOrder }
+      : {}),
+    ...(input.bookmarkFavicons !== undefined
+      ? { bookmarkFavicons: input.bookmarkFavicons }
       : {}),
   }
 }

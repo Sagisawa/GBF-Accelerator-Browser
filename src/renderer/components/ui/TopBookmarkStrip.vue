@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Bookmark, ChevronDown, ChevronsRight, Globe } from 'lucide-vue-next'
-import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { Bookmark, ChevronDown, ChevronsRight } from 'lucide-vue-next'
 import {
   formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
   type BookmarkItem,
   type TopBarBookmarkEntry,
 } from '@shared/bookmarks'
-import type { AppLanguage } from '@shared/types'
+import type { AppLanguage, QuickSiteFaviconMap } from '@shared/types'
+import TopBookmarkIcon from './TopBookmarkIcon.vue'
 
 const DRAG_THRESHOLD_PX = 5
 const EDGE_AUTOSCROLL_PX = 24
@@ -18,6 +18,7 @@ const props = withDefaults(
   defineProps<{
     bookmarks: readonly BookmarkItem[]
     topBarOrder?: readonly string[]
+    favicons?: QuickSiteFaviconMap
     language: AppLanguage
     hasRowBelow?: boolean
     emptyLabel: string
@@ -27,6 +28,7 @@ const props = withDefaults(
   }>(),
   {
     topBarOrder: undefined,
+    favicons: undefined,
     hasRowBelow: false,
     allHiddenLabel: undefined,
   },
@@ -53,13 +55,24 @@ const effectiveEmptyLabel = computed(() =>
     : props.emptyLabel,
 )
 
+interface SlotSnapshot {
+  left: number
+  width: number
+  mid: number
+}
+
 interface PendingDragState {
   pointerId: number
   startX: number
   startY: number
+  startScrollLeft: number
   fromPos: number
   fromOriginalIndex: number
   captureEl: HTMLElement | null
+  slots: SlotSnapshot[]
+  draggedShiftPx: number
+  minDx: number
+  maxDx: number
 }
 
 let pendingDrag: PendingDragState | null = null
@@ -67,6 +80,17 @@ let suppressNextClick = false
 let suppressClickResetTimer: number | null = null
 const draggingFromPos = ref<number | null>(null)
 const dropInsertSlot = ref<number | null>(null)
+const dragOffsetX = ref(0)
+const draggedShiftPx = ref(0)
+
+const activeTargetPos = computed<number | null>(() => {
+  const fromPos = draggingFromPos.value
+  const slot = dropInsertSlot.value
+  const total = topBarBookmarks.value.length
+  if (fromPos === null || slot === null || total <= 1) return null
+  const rawTarget = slot > fromPos ? slot - 1 : slot
+  return Math.max(0, Math.min(total - 1, rawTarget))
+})
 
 function removeDragWindowListeners(): void {
   if (typeof window === 'undefined') return
@@ -88,6 +112,8 @@ function clearDragState(): void {
   pendingDrag = null
   draggingFromPos.value = null
   dropInsertSlot.value = null
+  dragOffsetX.value = 0
+  draggedShiftPx.value = 0
   removeDragWindowListeners()
 }
 
@@ -110,15 +136,27 @@ function onWindowKeyDown(event: KeyboardEvent): void {
   }
 }
 
-function computeDropSlot(clientX: number): number {
+function captureSlotSnapshots(): SlotSnapshot[] {
   const strip = stripRef.value
-  const total = topBarBookmarks.value.length
-  if (!strip || total === 0) return 0
+  if (!strip) return []
   const slotEls = strip.querySelectorAll<HTMLElement>('[data-testid="top-bookmark-slot"]')
+  const snapshots: SlotSnapshot[] = []
   for (let i = 0; i < slotEls.length; i += 1) {
     const rect = slotEls[i]!.getBoundingClientRect()
-    const mid = rect.left + rect.width / 2
-    if (clientX < mid) {
+    snapshots.push({
+      left: rect.left,
+      width: rect.width,
+      mid: rect.left + rect.width / 2,
+    })
+  }
+  return snapshots
+}
+
+function computeDropSlot(adjustedX: number, snapshots: readonly SlotSnapshot[]): number {
+  const total = snapshots.length || topBarBookmarks.value.length
+  if (total === 0) return 0
+  for (let i = 0; i < snapshots.length; i += 1) {
+    if (adjustedX < snapshots[i]!.mid) {
       return i
     }
   }
@@ -127,9 +165,29 @@ function computeDropSlot(clientX: number): number {
 
 function onWindowPointerMove(event: PointerEvent): void {
   if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
+  const strip = stripRef.value
   if (draggingFromPos.value === null) {
     const dist = Math.hypot(event.clientX - pendingDrag.startX, event.clientY - pendingDrag.startY)
     if (dist < DRAG_THRESHOLD_PX) return
+    const snapshots = captureSlotSnapshots()
+    pendingDrag.slots = snapshots
+    pendingDrag.startScrollLeft = strip?.scrollLeft ?? 0
+    const fromSlot = snapshots[pendingDrag.fromPos]
+    const firstSlot = snapshots[0]
+    const lastSlot = snapshots[snapshots.length - 1]
+    const measuredGap =
+      snapshots.length > 1
+        ? Math.max(0, Math.round(snapshots[1]!.left - (snapshots[0]!.left + snapshots[0]!.width)))
+        : 4
+    const shift = fromSlot ? Math.round(fromSlot.width + measuredGap) : 0
+    pendingDrag.draggedShiftPx = shift
+    draggedShiftPx.value = shift
+    if (fromSlot && firstSlot && lastSlot && snapshots.length > 1) {
+      pendingDrag.minDx = Math.round(firstSlot.left - fromSlot.left)
+      pendingDrag.maxDx = Math.round(
+        lastSlot.left + lastSlot.width - (fromSlot.left + fromSlot.width),
+      )
+    }
     draggingFromPos.value = pendingDrag.fromPos
     dropInsertSlot.value = pendingDrag.fromPos
     try {
@@ -140,7 +198,6 @@ function onWindowPointerMove(event: PointerEvent): void {
   }
 
   event.preventDefault()
-  const strip = stripRef.value
   if (strip && strip.scrollWidth > strip.clientWidth) {
     const stripRect = strip.getBoundingClientRect()
     if (event.clientX < stripRect.left + EDGE_AUTOSCROLL_PX) {
@@ -152,7 +209,14 @@ function onWindowPointerMove(event: PointerEvent): void {
       )
     }
   }
-  dropInsertSlot.value = computeDropSlot(event.clientX)
+  const scrollDelta = (strip?.scrollLeft ?? 0) - pendingDrag.startScrollLeft
+  const rawDx = event.clientX - pendingDrag.startX + scrollDelta
+  const clampedDx =
+    pendingDrag.maxDx >= pendingDrag.minDx
+      ? Math.max(pendingDrag.minDx, Math.min(pendingDrag.maxDx, rawDx))
+      : rawDx
+  dragOffsetX.value = Math.round(clampedDx)
+  dropInsertSlot.value = computeDropSlot(event.clientX + scrollDelta, pendingDrag.slots)
 }
 
 function onWindowPointerUp(event: PointerEvent): void {
@@ -160,7 +224,10 @@ function onWindowPointerUp(event: PointerEvent): void {
   const wasDragging = draggingFromPos.value !== null
   const fromPos = pendingDrag.fromPos
   const fromOriginalIndex = pendingDrag.fromOriginalIndex
-  const finalSlot = wasDragging ? (dropInsertSlot.value ?? computeDropSlot(event.clientX)) : null
+  const scrollDelta = (stripRef.value?.scrollLeft ?? 0) - pendingDrag.startScrollLeft
+  const finalSlot = wasDragging
+    ? (dropInsertSlot.value ?? computeDropSlot(event.clientX + scrollDelta, pendingDrag.slots))
+    : null
   const total = topBarBookmarks.value.length
 
   clearDragState()
@@ -204,9 +271,14 @@ function onSlotPointerDown(entry: TopBarBookmarkEntry, pos: number, event: Point
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
+    startScrollLeft: stripRef.value?.scrollLeft ?? 0,
     fromPos: pos,
     fromOriginalIndex: entry.originalIndex,
     captureEl: (event.currentTarget as HTMLElement | null) ?? null,
+    slots: [],
+    draggedShiftPx: 0,
+    minDx: 0,
+    maxDx: 0,
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pointermove', onWindowPointerMove)
@@ -214,6 +286,31 @@ function onSlotPointerDown(entry: TopBarBookmarkEntry, pos: number, event: Point
     window.addEventListener('pointercancel', onWindowPointerCancel)
     window.addEventListener('blur', cancelActiveDrag)
     window.addEventListener('keydown', onWindowKeyDown)
+  }
+}
+
+function getSlotDragStyle(pos: number): Record<string, string> | undefined {
+  const fromPos = draggingFromPos.value
+  if (fromPos === null) return undefined
+  if (pos === fromPos) {
+    return {
+      transform: `translate3d(${dragOffsetX.value}px, 0, 0)`,
+      transition: 'none',
+    }
+  }
+  const targetPos = activeTargetPos.value
+  const shift = draggedShiftPx.value
+  let offset = 0
+  if (targetPos !== null && shift > 0) {
+    if (targetPos > fromPos && pos > fromPos && pos <= targetPos) {
+      offset = -shift
+    } else if (targetPos < fromPos && pos >= targetPos && pos < fromPos) {
+      offset = shift
+    }
+  }
+  return {
+    transform: `translate3d(${offset}px, 0, 0)`,
+    transition: 'transform 150ms cubic-bezier(0.2, 0, 0, 1)',
   }
 }
 
@@ -330,8 +427,14 @@ onBeforeUnmount(() => {
           v-for="(entry, pos) in topBarBookmarks"
           :key="entry.key"
           data-testid="top-bookmark-slot"
-          class="relative inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-[background-color,opacity,transform] duration-150"
-          :class="draggingFromPos === pos ? 'opacity-45 scale-[0.97]' : ''"
+          class="relative inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
+          :class="[
+            draggingFromPos === null ? 'transition-colors duration-150' : '',
+            draggingFromPos === pos
+              ? 'z-20 bg-white/95 dark:bg-slate-800/95 shadow-md ring-1 ring-sky-500/45'
+              : '',
+          ]"
+          :style="getSlotDragStyle(pos)"
           @pointerdown="onSlotPointerDown(entry, pos, $event)"
         >
           <span
@@ -349,17 +452,11 @@ onBeforeUnmount(() => {
             @click="onBookmarkClick(entry, $event)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
           >
-            <Globe
-              v-if="isExternalBrowsingUrl(entry.item.url)"
-              data-testid="top-bookmark-external-icon"
-              class="w-3 h-3 shrink-0"
-              :style="{ color: entry.item.background || '#297fc8' }"
-              :stroke-width="2"
-            />
-            <span
-              v-else
-              class="w-2 h-2 rounded-full shrink-0 ring-1 ring-black/10 dark:ring-white/25"
-              :style="{ backgroundColor: entry.item.background || '#297fc8' }"
+            <TopBookmarkIcon
+              :url="entry.item.url"
+              :has-children="entry.hasChildren"
+              :favicons="favicons"
+              size="md"
             />
             <span class="max-w-[104px] truncate">{{ entry.item.name || 'NoName' }}</span>
           </button>

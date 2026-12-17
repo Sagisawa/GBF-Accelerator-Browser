@@ -66,6 +66,7 @@ const state = ref<CompanionTitlebarState>({
   topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
   bookmarks: [],
   bookmarkTopBarOrder: [],
+  bookmarkFavicons: {},
 })
 
 const nativeMaxBtnHovered = ref(false)
@@ -167,6 +168,10 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
       : Array.isArray(next.bookmarks)
         ? []
         : (state.value.bookmarkTopBarOrder ?? []),
+    bookmarkFavicons:
+      next.bookmarkFavicons && typeof next.bookmarkFavicons === 'object'
+        ? next.bookmarkFavicons
+        : (state.value.bookmarkFavicons ?? {}),
   }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
@@ -333,6 +338,10 @@ onMounted(() => {
           bookmarkTopBarOrder: Array.isArray(initial.bookmarkTopBarOrder)
             ? initial.bookmarkTopBarOrder
             : [],
+          bookmarkFavicons:
+            initial.bookmarkFavicons && typeof initial.bookmarkFavicons === 'object'
+              ? initial.bookmarkFavicons
+              : (state.value.bookmarkFavicons ?? {}),
         }
       }
     })
@@ -760,6 +769,7 @@ onBeforeUnmount(() => {
           <TopBookmarkStrip
             :bookmarks="state.bookmarks ?? []"
             :top-bar-order="state.bookmarkTopBarOrder"
+            :favicons="state.bookmarkFavicons"
             :language="state.language"
             :has-row-below="showAddressSlot"
             :empty-label="t('toolbar.bookmarkBarEmpty')"
@@ -874,6 +884,7 @@ onBeforeUnmount(() => {
           <TopBookmarkStrip
             :bookmarks="state.bookmarks ?? []"
             :top-bar-order="state.bookmarkTopBarOrder"
+            :favicons="state.bookmarkFavicons"
             :language="state.language"
             :has-row-below="false"
             :empty-label="t('toolbar.bookmarkBarEmpty')"

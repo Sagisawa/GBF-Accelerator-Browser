@@ -1445,7 +1445,9 @@ export class WindowManager {
   }
 
   openQuickSitesSettings(): void {
-    this.openExperimentalSection('quickSites')
+    this.setActiveTab('bookmarks')
+    this.focusToolPanelWindow()
+    this.sendToToolPanel(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER, 'top-bar')
   }
 
   openExperimentalSection(section: ExperimentalSectionId): void {

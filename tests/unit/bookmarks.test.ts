@@ -30,6 +30,7 @@ import {
   getDefaultBookmarkList,
   hasNonReloadBookmarkKeymap,
   hideTopBarActionBookmarksInState,
+  isBookmarkOverlayIconsEnabled,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
   isTopBarOrderCustomized,
@@ -43,7 +44,6 @@ import {
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
   setBookmarkTopBarVisibleInState,
-  shouldOpenExternalBookmarkInCompanion,
   showAllTopLevelInTopBarState,
 } from '../../src/shared/bookmarks'
 
@@ -56,8 +56,16 @@ afterEach(() => {
 })
 
 describe('bookmarks', () => {
-  it('provides 15 default preset bookmarks and tuned default config', () => {
-    expect(DEFAULT_BOOKMARK_LIST).toHaveLength(15)
+  it('provides 20 default preset bookmarks (15 in-game overlay + 5 top-bar guide sites) and tuned default config', () => {
+    expect(DEFAULT_BOOKMARK_LIST).toHaveLength(20)
+    expect(DEFAULT_BOOKMARK_LIST.filter((item) => isBookmarkShownInOverlay(item))).toHaveLength(15)
+    expect(resolveTopBarBookmarks(DEFAULT_BOOKMARK_LIST).map((e) => e.item.name)).toEqual([
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
+    ])
     expect(DEFAULT_BOOKMARK_LIST[0]).toMatchObject({
       url: '#mypage',
       name: '首页',
@@ -103,8 +111,8 @@ describe('bookmarks', () => {
   it('localizes default presets across zh/ja/en while preserving custom names', () => {
     const jaList = getDefaultBookmarkList('ja')
     const enList = getDefaultBookmarkList('en')
-    expect(jaList).toHaveLength(15)
-    expect(enList).toHaveLength(15)
+    expect(jaList).toHaveLength(20)
+    expect(enList).toHaveLength(20)
     expect(jaList[0].name).toBe('ホーム')
     expect(jaList[3]).toMatchObject({ url: '#quest/assist', name: '救援', keymap: 'Z' })
     expect(jaList[6].name).toBe('木人')
@@ -1218,12 +1226,11 @@ describe('bookmarks', () => {
 
     // Add current page (#party/index/0/npc/0) -> creates top-bar-only item (showInOverlay: false)
     expect(resolveTopBarBookmarks(manager.getState().list).map((e) => e.item.name)).toEqual([
-      '未确认',
-      '副本列表',
-      '输入房间',
-      '木桩',
-      '塔罗首页',
-      '贤者肉鸽',
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
     ])
     expect(manager.getState().list.filter((item) => isBookmarkShownInOverlay(item))).toHaveLength(15)
 
@@ -1232,7 +1239,7 @@ describe('bookmarks', () => {
     const addedItem = afterAdd!.list.find((item) => item.url === '#party/index/0/npc/0')
     expect(addedItem).toBeDefined()
     expect(addedItem!.showInOverlay).toBe(false)
-    expect(addedItem!.index).toBe(21)
+    expect(addedItem!.index).toBe(26)
     expect(isBookmarkShownInTopBar(addedItem!)).toBe(true)
     expect(resolveTopBarBookmarks(afterAdd!.list, afterAdd!.config.topBarOrder).at(-1)?.item.url).toBe(
       '#party/index/0/npc/0',
@@ -1257,7 +1264,8 @@ describe('bookmarks', () => {
       '#party/index/0/npc/0',
     )
 
-    // External URL bookmark opens in companion by default without focusing main window
+    // External URL bookmark always opens in companion without focusing main window,
+    // while in-game bookmarks navigate in the current main window
     manager.setList([
       ...reordered.list,
       {
@@ -1272,16 +1280,14 @@ describe('bookmarks', () => {
       },
     ])
     const wikiIdx = manager.getState().list.findIndex((item) => item.id === 'bm-wiki')
-    expect(shouldOpenExternalBookmarkInCompanion(manager.getState().config)).toBe(true)
     manager.activateBookmarkByIndex(wikiIdx)
     expect(companionOpened).toEqual(['https://gbf.wiki/Main_Page'])
     expect(navigated).toEqual([])
     expect(mainWin.focus).not.toHaveBeenCalled()
 
-    // Turning openExternalInCompanion off navigates in main view instead
-    manager.updateConfig({ openExternalInCompanion: false })
-    manager.activateBookmarkByIndex(wikiIdx)
-    expect(navigated).toEqual(['https://gbf.wiki/Main_Page'])
+    const homeIdx = manager.getState().list.findIndex((item) => item.url === '#mypage')
+    manager.activateBookmarkByIndex(homeIdx)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#mypage'])
     expect(mainWin.focus).toHaveBeenCalledTimes(1)
 
     // Explicit openBookmarkInCompanion opens navigable URL and ignores action bookmarks
@@ -1290,14 +1296,18 @@ describe('bookmarks', () => {
     const reloadIdx = manager.getState().list.findIndex((item) => item.url === 'reload')
     expect(manager.openBookmarkInCompanion(reloadIdx)).toBe(false)
 
-    // Export & import into fresh manager keeps topBarOrder, showInOverlay, and openExternalInCompanion
-    const exportedJson = JSON.stringify(manager.exportPayload())
+    // Export & import into fresh manager keeps topBarOrder and showInOverlay, and ignores legacy openExternalInCompanion
+    const exportedPayload = manager.exportPayload()
+    const exportedWithLegacyFlag = JSON.stringify({
+      ...exportedPayload,
+      config: { ...exportedPayload.config, openExternalInCompanion: false },
+    })
     manager.resetDefaults()
     expect(manager.getState().config.topBarOrder).toBeUndefined()
 
-    const importRes = manager.importFromJsonText(exportedJson)
+    const importRes = manager.importFromJsonText(exportedWithLegacyFlag)
     expect(importRes.ok).toBe(true)
-    expect(importRes.state.config.openExternalInCompanion).toBe(false)
+    expect('openExternalInCompanion' in importRes.state.config).toBe(false)
     expect(resolveTopBarBookmarks(importRes.state.list, importRes.state.config.topBarOrder)[0]?.item.url).toBe(
       '#party/index/0/npc/0',
     )
@@ -1317,7 +1327,7 @@ describe('bookmarks', () => {
     // Bare trailing '#' on GBF host falls back to '#mypage', duplicate IDs are deduplicated,
     // and updateConfig clears topBarOrder when set to default order
     expect(extractBookmarkUrlFromPageUrl('https://game.granbluefantasy.jp/#')).toBe('#mypage')
-    expect(allocateAppendedTopBookmarkIndex(DEFAULT_BOOKMARK_LIST)).toBe(21)
+    expect(allocateAppendedTopBookmarkIndex(DEFAULT_BOOKMARK_LIST)).toBe(26)
     const dedupedState = sanitizeBookmarkState({
       list: [
         { id: 'dup', name: 'A', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
@@ -1331,6 +1341,91 @@ describe('bookmarks', () => {
       .filter((id): id is string => Boolean(id))
     const afterDefaultOrder = manager.updateConfig({ topBarOrder: naturalOrderIds })
     expect(afterDefaultOrder.config.topBarOrder).toBeUndefined()
+
+    manager.dispose()
+  })
+
+  it('unifies external quick sites into bookmarks: toggle, presets, ordering, and legacy migration', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-unified-qs-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+    })
+
+    // Fresh defaults ship with the 5 built-in GBF guide websites on the top bar
+    expect(manager.getExternalQuickSites().map((s) => s.title)).toEqual([
+      'GBF Wiki',
+      'Huiji Wiki',
+      'GameWith GBF',
+      'Kamigame GBF',
+      'NGA GBF',
+    ])
+
+    // Clear external bookmarks to test toggling, migration, and preset refill from scratch
+    manager.setList(manager.getState().list.filter((item) => item.url.startsWith('#') || item.url === 'reload'))
+    expect(manager.getExternalQuickSites()).toEqual([])
+
+    // Star an external URL -> creates top-bar-only bookmark & appears in getExternalQuickSites
+    const toggledOn = manager.toggleExternalQuickSite({
+      url: 'https://gbf.wiki/Main_Page',
+      title: 'GBF Wiki',
+    })
+    expect(toggledOn.saved).toBe(true)
+    expect(manager.getExternalQuickSites()).toEqual([
+      expect.objectContaining({ title: 'GBF Wiki', url: 'https://gbf.wiki/Main_Page' }),
+    ])
+    const wikiItem = manager.getState().list.find((item) => item.url === 'https://gbf.wiki/Main_Page')
+    expect(wikiItem?.showInOverlay).toBe(false)
+    expect(isBookmarkShownInTopBar(wikiItem!)).toBe(true)
+
+    // Non-external URLs are ignored by toggleExternalQuickSite
+    const ignoredGbf = manager.toggleExternalQuickSite({
+      url: 'https://game.granbluefantasy.jp/#mypage',
+      title: 'GBF',
+    })
+    expect(ignoredGbf.saved).toBe(false)
+
+    // Legacy migration appends deduplicated sites without duplicating existing URLs
+    const migrated = manager.migrateLegacyQuickSites([
+      { title: 'Duplicate Wiki', url: 'https://gbf.wiki/Main_Page' },
+      { title: 'Bilibili', url: 'https://www.bilibili.com/' },
+    ])
+    expect(migrated).toBe(true)
+    expect(manager.getExternalQuickSites().map((s) => s.url)).toEqual([
+      'https://gbf.wiki/Main_Page',
+      'https://www.bilibili.com/',
+    ])
+
+    // Reordering top bar updates getExternalQuickSites display order accordingly
+    const biliIdx = manager.getState().list.findIndex((item) => item.url === 'https://www.bilibili.com/')
+    manager.reorderTopBarBookmark(biliIdx, 0)
+    expect(manager.getExternalQuickSites().map((s) => s.url)).toEqual([
+      'https://www.bilibili.com/',
+      'https://gbf.wiki/Main_Page',
+    ])
+
+    // Apply presets adds built-in GBF guide sites as top-bar-only bookmarks
+    manager.applyExternalQuickSitePresets()
+    expect(manager.getExternalQuickSites().length).toBeGreaterThanOrEqual(5)
+
+    // Unstarring removes the external bookmark cleanly
+    const toggledOff = manager.toggleExternalQuickSite({ url: 'https://www.bilibili.com/' })
+    expect(toggledOff.saved).toBe(false)
+    expect(manager.getExternalQuickSites().some((s) => s.url === 'https://www.bilibili.com/')).toBe(
+      false,
+    )
+
+    // Floating overlay icons default to disabled (omitted) and persist cleanly when enabled
+    expect(isBookmarkOverlayIconsEnabled(manager.getState().config)).toBe(false)
+    expect(manager.getState().config.showIcons).toBeUndefined()
+    const enabledIcons = manager.updateConfig({ showIcons: true })
+    expect(isBookmarkOverlayIconsEnabled(enabledIcons.config)).toBe(true)
+    expect(enabledIcons.config.showIcons).toBe(true)
+    const disabledIcons = manager.updateConfig({ showIcons: false })
+    expect(isBookmarkOverlayIconsEnabled(disabledIcons.config)).toBe(false)
+    expect(disabledIcons.config.showIcons).toBeUndefined()
 
     manager.dispose()
   })

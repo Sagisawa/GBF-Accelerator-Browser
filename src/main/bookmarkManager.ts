@@ -32,11 +32,11 @@ import {
   pruneTopBarOrder,
   reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
+  resolveTopBarBookmarks,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
   setBookmarkTopBarVisibleInState,
-  shouldOpenExternalBookmarkInCompanion,
   sortBookmarkList,
   type BookmarkConfig,
   type BookmarkExportPayload,
@@ -46,9 +46,19 @@ import {
   type BookmarkState,
   type TopBarMoveDirection,
 } from '@shared/bookmarks'
-import { isExternalBrowsingUrl } from '@shared/addressBar'
+import {
+  buildDefaultQuickSiteTitle,
+  GBF_QUICK_SITE_PRESETS,
+  isExternalBrowsingUrl,
+  normalizeQuickSiteUrl,
+} from '@shared/addressBar'
 import { translate } from '@shared/i18n'
-import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
+import {
+  DEFAULT_GAME_ENTRY,
+  type AppLanguage,
+  type GameEntryId,
+  type QuickSiteItem,
+} from '@shared/types'
 import {
   AtomicJsonWriter,
   isPlainJsonObject,
@@ -386,6 +396,144 @@ export class BookmarkManager {
     return this.getState()
   }
 
+  /**
+   * Projects external web bookmarks as QuickSiteItem entries for the address bar dropdown and
+   * companion star button, honoring the top bookmark bar's display order first.
+   */
+  getExternalQuickSites(): QuickSiteItem[] {
+    const out: QuickSiteItem[] = []
+    const seenUrls = new Set<string>()
+    const pushItem = (item: BookmarkItem, fallbackIdx: number): void => {
+      if (!item?.url || !isExternalBrowsingUrl(item.url)) return
+      const normalizedUrl = normalizeQuickSiteUrl(item.url)
+      if (!normalizedUrl || seenUrls.has(normalizedUrl)) return
+      seenUrls.add(normalizedUrl)
+      out.push({
+        id: item.id || `bm-${fallbackIdx}`,
+        title: item.name?.trim() || buildDefaultQuickSiteTitle(normalizedUrl),
+        url: normalizedUrl,
+      })
+    }
+
+    for (const entry of resolveTopBarBookmarks(this.state.list, this.state.config.topBarOrder)) {
+      pushItem(entry.item, entry.originalIndex)
+    }
+    this.state.list.forEach((item, idx) => {
+      pushItem(item, idx)
+    })
+    return out
+  }
+
+  /**
+   * Toggles an external website URL in the unified bookmark list (shown in top bar & address-bar
+   * quick sites, hidden from the floating game bookmark overlay by default).
+   */
+  toggleExternalQuickSite(input: {
+    url: string
+    title?: string
+  }): { saved: boolean; state: BookmarkState } {
+    const normalizedUrl = normalizeQuickSiteUrl(input.url)
+    if (!normalizedUrl || !isExternalBrowsingUrl(normalizedUrl)) {
+      return { saved: false, state: this.getState() }
+    }
+
+    const existingIndices = new Set<number>()
+    this.state.list.forEach((item, idx) => {
+      if (isExternalBrowsingUrl(item.url) && normalizeQuickSiteUrl(item.url) === normalizedUrl) {
+        existingIndices.add(idx)
+      }
+    })
+
+    if (existingIndices.size > 0) {
+      const nextList = this.state.list.filter((_, idx) => !existingIndices.has(idx))
+      const nextOrder = pruneTopBarOrder(nextList, this.state.config.topBarOrder)
+      const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+        ...this.state.config,
+        topBarOrder: nextOrder && isTopBarOrderCustomized(nextList, nextOrder) ? nextOrder : [],
+      })
+      this.state = { list: nextList, config: nextConfig }
+      for (const runtimeCtx of this.runtimes.values()) {
+        runtimeCtx.hoveredBookmarkIndex = null
+      }
+      this.saveState(true)
+      this.broadcastState()
+      return { saved: false, state: this.getState() }
+    }
+
+    const added = this.appendExternalQuickSites([
+      { url: normalizedUrl, title: buildDefaultQuickSiteTitle(normalizedUrl, input.title) },
+    ])
+    return { saved: added, state: this.getState() }
+  }
+
+  /** Appends any missing built-in GBF guide presets as top-bar-only external bookmarks. */
+  applyExternalQuickSitePresets(): BookmarkState {
+    this.appendExternalQuickSites(GBF_QUICK_SITE_PRESETS)
+    return this.getState()
+  }
+
+  /**
+   * Losslessly migrates legacy `app-settings.json` `addressBarQuickSites` entries into unified
+   * top-bar-only bookmarks, deduplicated by normalized URL.
+   */
+  migrateLegacyQuickSites(sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>): boolean {
+    return this.appendExternalQuickSites(sites)
+  }
+
+  private appendExternalQuickSites(
+    sites: ReadonlyArray<Pick<QuickSiteItem, 'url' | 'title'>>,
+  ): boolean {
+    if (!Array.isArray(sites) || sites.length === 0) return false
+    const listWithIds = ensureBookmarkIds(this.state.list)
+    const seenUrls = new Set<string>()
+    for (const item of listWithIds) {
+      if (!item?.url) continue
+      const normalized = isExternalBrowsingUrl(item.url) ? normalizeQuickSiteUrl(item.url) : item.url
+      if (normalized) seenUrls.add(normalized)
+    }
+
+    const nextList = [...listWithIds]
+    const addedIds: string[] = []
+    for (const raw of sites) {
+      const normalizedUrl = normalizeQuickSiteUrl(raw?.url ?? '')
+      if (!normalizedUrl || seenUrls.has(normalizedUrl)) continue
+      seenUrls.add(normalizedUrl)
+      const newId = allocateBookmarkId(nextList)
+      const nextIdx = allocateAppendedTopBookmarkIndex(nextList)
+      const color = BOOKMARK_PRESET_COLORS[nextList.length % BOOKMARK_PRESET_COLORS.length] ?? '#297fc8'
+      nextList.push({
+        id: newId,
+        name: buildDefaultQuickSiteTitle(normalizedUrl, raw?.title),
+        url: normalizedUrl,
+        background: color,
+        index: nextIdx,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      })
+      addedIds.push(newId)
+    }
+
+    if (addedIds.length === 0) return false
+    const sorted = deduplicateBookmarkKeymaps(sortBookmarkList(nextList))
+    const hadCustomOrder =
+      Array.isArray(this.state.config.topBarOrder) && this.state.config.topBarOrder.length > 0
+    const nextOrder = hadCustomOrder
+      ? [...(pruneTopBarOrder(sorted, this.state.config.topBarOrder) ?? []), ...addedIds]
+      : undefined
+    const nextConfig: BookmarkConfig = sanitizeBookmarkConfig({
+      ...this.state.config,
+      topBarOrder: nextOrder && isTopBarOrderCustomized(sorted, nextOrder) ? nextOrder : [],
+    })
+    this.state = { list: sorted, config: nextConfig }
+    for (const runtimeCtx of this.runtimes.values()) {
+      runtimeCtx.hoveredBookmarkIndex = null
+    }
+    this.saveState(true)
+    this.broadcastState()
+    return true
+  }
+
   openBookmarkInCompanion(index: number, runtimeId?: string): boolean {
     if (!Number.isInteger(index) || index < 0 || index >= this.state.list.length) {
       return false
@@ -563,7 +711,6 @@ export class BookmarkManager {
     )
     const openingExternalInCompanion =
       resolved?.kind === 'url' &&
-      shouldOpenExternalBookmarkInCompanion(this.state.config) &&
       isExternalBrowsingUrl(resolved.url) &&
       Boolean(ctx.handlers.openInCompanionWindow)
     if (!openingExternalInCompanion) {
@@ -608,11 +755,7 @@ export class BookmarkManager {
       return
     }
 
-    if (
-      shouldOpenExternalBookmarkInCompanion(this.state.config) &&
-      isExternalBrowsingUrl(resolved.url) &&
-      ctx.handlers.openInCompanionWindow
-    ) {
+    if (isExternalBrowsingUrl(resolved.url) && ctx.handlers.openInCompanionWindow) {
       ctx.handlers.openInCompanionWindow(resolved.url)
       return
     }

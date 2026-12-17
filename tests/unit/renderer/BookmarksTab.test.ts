@@ -190,7 +190,7 @@ describe('BookmarksTab.vue', () => {
       }
       return store.bookmarkState
     })
-    const updateConfigSpy = vi.spyOn(store, 'updateBookmarkConfig').mockImplementation(async (patch) => {
+    vi.spyOn(store, 'updateBookmarkConfig').mockImplementation(async (patch) => {
       store.bookmarkState = {
         ...store.bookmarkState,
         config: {
@@ -285,26 +285,23 @@ describe('BookmarksTab.vue', () => {
     // Redundant show-all-top-level button is removed
     expect(wrapper.find('[data-testid="top-bar-show-all-btn"]').exists()).toBe(false)
 
-    // Add custom website form supports quick presets, bare domains -> https://, top-bar-only creation, and companion toggle
+    // Add custom website form supports one-click missing preset refill (auto-hides once all present),
+    // bare domains -> https://, and top-bar-only creation
     await wrapper.get('[data-testid="top-bar-add-site-btn"]').trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-testid="top-bar-add-site-form"]').exists()).toBe(true)
+    const customSiteForm = wrapper.get('[data-testid="top-bar-add-site-form"]')
+    expect(customSiteForm.find('[data-testid="top-bar-site-companion-switch"]').exists()).toBe(false)
+    expect(customSiteForm.find('input[type="color"]').exists()).toBe(false)
+    expect(customSiteForm.find('[data-testid="top-bar-site-preset"]').exists()).toBe(false)
 
-    const presetBtns = wrapper.findAll('[data-testid="top-bar-site-preset"]')
-    expect(presetBtns.length).toBeGreaterThan(0)
-    await presetBtns[0]!.trigger('click')
-    await nextTick()
-    expect((wrapper.get('[data-testid="top-bar-site-url-input"]').element as HTMLInputElement).value).toBe(
-      'https://gbf.wiki/',
-    )
-
-    // Submit preset -> creates top-bar-only external website bookmark
-    await wrapper.get('[data-testid="top-bar-site-submit-btn"]').trigger('click')
+    // Missing presets -> fill button is visible; clicking adds all 5 as top-bar-only bookmarks & hides button
+    await customSiteForm.get('[data-testid="top-bar-fill-site-presets"]').trigger('click')
     await flushPromises()
     const addedWiki = store.bookmarkState.list.find((b) => b.url === 'https://gbf.wiki/')
     expect(addedWiki).toBeDefined()
     expect(addedWiki?.name).toBe('GBF Wiki')
     expect(addedWiki?.showInOverlay).toBe(false)
+    expect(customSiteForm.find('[data-testid="top-bar-fill-site-presets"]').exists()).toBe(false)
 
     // Also supports bare domain shorthand without https://
     await wrapper.get('[data-testid="top-bar-site-url-input"]').setValue('gbf.wiki/Tier_List')
@@ -315,18 +312,50 @@ describe('BookmarksTab.vue', () => {
     expect(addedTier).toBeDefined()
     expect(addedTier?.name).toBe('节奏榜')
     expect(addedTier?.showInOverlay).toBe(false)
+    expect(addedTier?.background).toMatch(/^#[0-9a-fA-F]{6}$/)
 
-    // Companion toggle inside the custom website form patches openExternalInCompanion
-    await wrapper.get('[data-testid="top-bar-site-companion-switch"]').trigger('click')
-    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: false })
+    // Top-only bookmarks live solely in the Top Bookmark Bar card (not duplicated in overlay list),
+    // expose direct edit & delete controls, while overlay bookmarks pinned to top bar expose remove (X)
+    const overlaySection = wrapper.get('[data-testid="bookmarks-overlay-section"]')
+    expect(overlaySection.text()).toContain('首页')
+    expect(overlaySection.text()).not.toContain('GBF Wiki')
+    expect(overlaySection.findAll('[data-testid="top-bookmark-semantic-icon"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="bookmarks-hidden-only-section"]').exists()).toBe(false)
 
-    // Master toggle for opening external bookmarks in companion patches config
-    updateConfigSpy.mockClear()
-    const externalSwitch = wrapper.get(
-      `button[role="switch"][aria-label="${translate('zh', 'bookmarks.openExternalInCompanionLabel')}"]`,
+    // Floating overlay icons default to off and appear when toggled on
+    const showIconsSwitch = wrapper.get(
+      `button[role="switch"][aria-label="${translate('zh', 'bookmarks.showIconsLabel')}"]`,
     )
-    await externalSwitch.trigger('click')
-    expect(updateConfigSpy).toHaveBeenCalledWith({ openExternalInCompanion: true })
+    await showIconsSwitch.trigger('click')
+    await nextTick()
+    expect(store.bookmarkState.config.showIcons).toBe(true)
+    expect(overlaySection.findAll('[data-testid="top-bookmark-semantic-icon"]').length).toBeGreaterThan(0)
+    await showIconsSwitch.trigger('click')
+    await nextTick()
+    expect(store.bookmarkState.config.showIcons).toBe(false)
+    expect(overlaySection.findAll('[data-testid="top-bookmark-semantic-icon"]')).toHaveLength(0)
+
+    const topBarList = wrapper.get('[data-testid="top-bar-order-list"]')
+    expect(topBarList.text()).toContain('GBF Wiki')
+    expect(topBarList.text()).toContain('节奏榜')
+    const tierChip = topBarList
+      .findAll('[data-testid="top-bar-order-item"]')
+      .find((el) => el.text().includes('节奏榜'))!
+    expect(tierChip.find('[data-testid="top-bar-edit-item"]').exists()).toBe(true)
+    expect(tierChip.find('[data-testid="top-bar-delete-item"]').exists()).toBe(true)
+    expect(tierChip.find('[data-testid="top-bar-remove-item"]').exists()).toBe(false)
+
+    // Clicking delete on a top-bar-only item shows inline delete confirmation inside the Top Bar card
+    await tierChip.get('[data-testid="top-bar-delete-item"]').trigger('click')
+    await nextTick()
+    const topBarDeleteConfirm = wrapper.get('[data-testid="top-bar-delete-confirm"]')
+    expect(topBarDeleteConfirm.text()).toContain('节奏榜')
+    await topBarDeleteConfirm
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.confirmDeleteBtn'))!
+      .trigger('click')
+    await flushPromises()
+    expect(store.bookmarkState.list.some((b) => b.url === 'https://gbf.wiki/Tier_List')).toBe(false)
 
     // Editing a bookmark exposes overlay & top-bar display target toggles and preserves id
     const homeChipBtn = wrapper.findAll('button').find((b) => b.text().includes('首页'))
@@ -349,6 +378,15 @@ describe('BookmarksTab.vue', () => {
     const savedHome = store.bookmarkState.list.find((b) => b.id === 'bm-home')
     expect(savedHome?.showInOverlay).toBe(false)
     expect(savedHome?.showInTopBar).toBe(false)
+
+    // Collapse top-bar curation card, then verify pendingBookmarkTopBarFocus auto-expands it
+    await curationToggle.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(false)
+    store.pendingBookmarkTopBarFocus = true
+    await nextTick()
+    expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(true)
+    expect(store.pendingBookmarkTopBarFocus).toBe(false)
 
     wrapper.unmount()
   })

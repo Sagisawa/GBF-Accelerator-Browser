@@ -63,7 +63,10 @@ function buildMainQuickSitesMenuItems(
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
   const settings = ctx.appSettingsManager?.getSettings?.()
-  const sites = settings?.addressBarQuickSites ?? []
+  const sites =
+    typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
+      ? ctx.bookmarkManager.getExternalQuickSites()
+      : (settings?.addressBarQuickSites ?? [])
   // Prewarm in the background: the menu below is built from whatever is already in memory, so
   // icons that are still missing only cost the next popup. The very first popup additionally
   // loads the on-disk cache once (see `QuickSiteFaviconService.ensureLoaded`).
@@ -82,7 +85,16 @@ function buildMainQuickSitesMenuItems(
         runtime.windowManager.focusGameView?.()
       }
     },
-    onApplyPresets: () => ctx.appSettingsManager?.applyAddressBarQuickSitePresets?.(),
+    onApplyPresets: () => {
+      if (typeof ctx.bookmarkManager?.applyExternalQuickSitePresets === 'function') {
+        ctx.bookmarkManager.applyExternalQuickSitePresets()
+        void ctx.quickSiteFaviconService?.ensureMissingForSites(
+          ctx.bookmarkManager.getExternalQuickSites(),
+        )
+        return
+      }
+      ctx.appSettingsManager?.applyAddressBarQuickSitePresets?.()
+    },
     onManageQuickSites: () => runtime.windowManager.openQuickSitesSettings?.(),
   })
 }
@@ -738,6 +750,13 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
       )
       const settings = ctx.appSettingsManager?.getSettings?.()
+      const externalSites =
+        typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
+          ? ctx.bookmarkManager.getExternalQuickSites()
+          : []
+      if (externalSites.length > 0) {
+        void ctx.quickSiteFaviconService?.ensureMissingForSites(externalSites)
+      }
       const template = buildTopBookmarkPopupMenuTemplate({
         mode,
         list,
@@ -747,6 +766,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         currentTier: settings?.topChromeTier ?? 0,
         currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
         canAddCurrentPage,
+        getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
         t: (key, params) => ctx.t(key, params),
         onActivateBookmark: (index) => {
           ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)

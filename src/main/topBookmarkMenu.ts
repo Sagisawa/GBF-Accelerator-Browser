@@ -1,7 +1,6 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, NativeImage } from 'electron'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
-  isBookmarkShownInTopBar,
-  isTopBarOrderCustomized,
   resolveTopBarBookmarks,
   SPECIAL_BOOKMARK_URLS,
   type BookmarkItem,
@@ -77,6 +76,8 @@ export interface TopBookmarkPopupMenuOptions {
   currentTier: TopChromeTier
   currentOrder: TopChromeOrder
   canAddCurrentPage?: boolean
+  /** Synchronous, memory-only icon lookup for external bookmark URLs. */
+  getSiteIcon?: (url: string) => NativeImage | undefined
   t: (key: string, params?: Record<string, string | number>) => string
   onActivateBookmark: (index: number) => void
   onOpenInCompanion?: (index: number) => void
@@ -103,12 +104,22 @@ function isNavigableUrl(url: string): boolean {
   return Boolean(url) && !SPECIAL_BOOKMARK_URLS.has(url)
 }
 
+function lookupExternalBookmarkIcon(
+  url: string,
+  getSiteIcon?: (url: string) => NativeImage | undefined,
+): NativeImage | undefined {
+  if (!getSiteIcon || !isExternalBrowsingUrl(url)) return undefined
+  return getSiteIcon(url)
+}
+
 function buildBookmarkMenuItem(
   entry: BookmarkItem,
   idx: number,
   indexed: ReadonlyArray<{ entry: BookmarkItem; idx: number }>,
   onActivateBookmark: (index: number) => void,
+  getSiteIcon?: (url: string) => NativeImage | undefined,
 ): MenuItemConstructorOptions {
+  const icon = lookupExternalBookmarkIcon(entry.url, getSiteIcon)
   const children =
     entry.parent === 0 && entry.index > 0
       ? indexed
@@ -121,6 +132,7 @@ function buildBookmarkMenuItem(
       submenu.push(
         {
           label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+          ...(icon ? { icon } : {}),
           click: () => {
             onActivateBookmark(idx)
           },
@@ -129,9 +141,11 @@ function buildBookmarkMenuItem(
       )
     }
     for (const { entry: child, idx: childIdx } of children) {
+      const childIcon = lookupExternalBookmarkIcon(child.url, getSiteIcon)
       submenu.push({
         label: formatBookmarkMenuLabel(child.name, child.keymap),
         enabled: child.url !== 'none',
+        ...(childIcon ? { icon: childIcon } : {}),
         click: () => {
           onActivateBookmark(childIdx)
         },
@@ -139,71 +153,18 @@ function buildBookmarkMenuItem(
     }
     return {
       label: escapeMenuLabel(entry.name),
+      ...(icon ? { icon } : {}),
       submenu,
     }
   }
   return {
     label: formatBookmarkMenuLabel(entry.name, entry.keymap),
     enabled: entry.url !== 'none',
+    ...(icon ? { icon } : {}),
     click: () => {
       onActivateBookmark(idx)
     },
   }
-}
-
-function buildCustomizeTopBarSubmenu(
-  options: TopBookmarkPopupMenuOptions,
-  indexed: ReadonlyArray<{ entry: BookmarkItem; idx: number }>,
-): MenuItemConstructorOptions[] {
-  const submenu: MenuItemConstructorOptions[] = []
-  const parentNameByIndex = new Map<number, string>()
-  for (const { entry } of indexed) {
-    if (entry.parent === 0 && entry.index > 0 && !parentNameByIndex.has(entry.index)) {
-      parentNameByIndex.set(entry.index, entry.name || 'NoName')
-    }
-  }
-
-  const sortedAll = [...indexed].sort((a, b) => {
-    const aChild = a.entry.parent > 0 ? 1 : 0
-    const bChild = b.entry.parent > 0 ? 1 : 0
-    if (aChild !== bChild) return aChild - bChild
-    return a.entry.parent * 100 + a.entry.index - (b.entry.parent * 100 + b.entry.index)
-  })
-
-  let addedChildSeparator = false
-  for (const { entry, idx } of sortedAll) {
-    if (entry.parent > 0 && !addedChildSeparator && submenu.length > 0) {
-      submenu.push({ type: 'separator' })
-      addedChildSeparator = true
-    }
-    const visible = isBookmarkShownInTopBar(entry)
-    const parentPrefix =
-      entry.parent > 0
-        ? `${parentNameByIndex.get(entry.parent) ?? `#${entry.parent}`} / `
-        : ''
-    submenu.push({
-      label: escapeMenuLabel(`${parentPrefix}${entry.name || 'NoName'}`),
-      type: 'checkbox',
-      checked: visible,
-      click: () => {
-        options.onSetTopBarVisible?.(idx, !visible)
-      },
-    })
-  }
-
-  if (options.onResetTopBarOrder && isTopBarOrderCustomized(options.list, options.topBarOrder)) {
-    if (submenu.length > 0) {
-      submenu.push({ type: 'separator' })
-    }
-    submenu.push({
-      label: options.t('menus.toolbar.resetTopBarOrder'),
-      click: () => {
-        options.onResetTopBarOrder?.()
-      },
-    })
-  }
-
-  return submenu
 }
 
 /**
@@ -318,8 +279,10 @@ export function buildTopBookmarkPopupMenuTemplate(
       .filter(({ entry }) => entry.parent === options.parentId)
       .sort((a, b) => a.entry.index - b.entry.index)
     if (parentEntry && parentEntry.entry.url !== 'none') {
+      const parentIcon = lookupExternalBookmarkIcon(parentEntry.entry.url, options.getSiteIcon)
       template.push({
         label: formatBookmarkMenuLabel(parentEntry.entry.name, parentEntry.entry.keymap),
+        ...(parentIcon ? { icon: parentIcon } : {}),
         click: () => {
           options.onActivateBookmark(parentEntry.idx)
         },
@@ -329,9 +292,11 @@ export function buildTopBookmarkPopupMenuTemplate(
       }
     }
     for (const { entry, idx } of children) {
+      const childIcon = lookupExternalBookmarkIcon(entry.url, options.getSiteIcon)
       template.push({
         label: formatBookmarkMenuLabel(entry.name, entry.keymap),
         enabled: entry.url !== 'none',
+        ...(childIcon ? { icon: childIcon } : {}),
         click: () => {
           options.onActivateBookmark(idx)
         },
@@ -344,37 +309,18 @@ export function buildTopBookmarkPopupMenuTemplate(
     const visibleTopBar = resolveTopBarBookmarks(list, options.topBarOrder)
     for (const entry of visibleTopBar) {
       template.push(
-        buildBookmarkMenuItem(entry.item, entry.originalIndex, indexed, options.onActivateBookmark),
-      )
-    }
-
-    const hiddenTopLevel = indexed
-      .filter(({ entry }) => entry.parent === 0 && !isBookmarkShownInTopBar(entry))
-      .sort((a, b) => a.entry.index - b.entry.index)
-    if (hiddenTopLevel.length > 0) {
-      if (template.length > 0) {
-        template.push({ type: 'separator' })
-      }
-      template.push({
-        label: options.t('menus.toolbar.hiddenBookmarksMenu', { count: hiddenTopLevel.length }),
-        submenu: hiddenTopLevel.map(({ entry, idx }) =>
-          buildBookmarkMenuItem(entry, idx, indexed, options.onActivateBookmark),
+        buildBookmarkMenuItem(
+          entry.item,
+          entry.originalIndex,
+          indexed,
+          options.onActivateBookmark,
+          options.getSiteIcon,
         ),
-      })
+      )
     }
 
     if (template.length > 0) {
       template.push({ type: 'separator' })
-    }
-
-    if (options.onSetTopBarVisible && list.length > 0) {
-      const customizeSubmenu = buildCustomizeTopBarSubmenu(options, indexed)
-      if (customizeSubmenu.length > 0) {
-        template.push({
-          label: options.t('menus.toolbar.customizeTopBarItems'),
-          submenu: customizeSubmenu,
-        })
-      }
     }
   }
 

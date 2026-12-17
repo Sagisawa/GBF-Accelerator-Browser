@@ -204,10 +204,15 @@ describe('TopBookmarkBar.vue', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 180, clientY: 16 }))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="top-bookmark-drop-indicator"]').exists()).toBe(true)
+    // Dragged slot translates live with pointer while displaced neighbors shift left smoothly
+    expect((slotEls[0]!.element as HTMLElement).style.transform).toContain('translate3d(128px, 0, 0)')
+    expect((slotEls[1]!.element as HTMLElement).style.transform).toBe('translate3d(-64px, 0, 0)')
+    expect((slotEls[2]!.element as HTMLElement).style.transform).toBe('translate3d(-64px, 0, 0)')
 
     window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 180, clientY: 16 }))
     await wrapper.vm.$nextTick()
     expect(reorderSpy).toHaveBeenCalledWith(2, 2)
+    expect((slotEls[0]!.element as HTMLElement).style.transform).toBe('')
 
     // Trailing click immediately after drag is suppressed so it never navigates accidentally
     await items[0]!.trigger('click')
@@ -267,6 +272,62 @@ describe('TopBookmarkBar.vue', () => {
     expect(wrapper.get('[data-testid="top-bookmark-manage-empty"]').text()).toContain(
       translate('zh', 'toolbar.bookmarkBarAllHidden'),
     )
+
+    wrapper.unmount()
+  })
+
+  it('renders cached favicons for external bookmarks, semantic icons for in-game routes, and loads favicons lazily', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-home', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-raid', name: '救援', url: '#quest/assist', background: '#c96883', index: 2, parent: 0, keymap: '' },
+        { id: 'bm-reload', name: '刷新', url: 'reload', background: '#bb1155', index: 3, parent: 0, keymap: '' },
+      ],
+    })
+
+    const loadFaviconsSpy = vi.spyOn(store, 'loadQuickSiteFavicons').mockResolvedValue()
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    // Purely in-game bookmarks do not trigger external favicon loading
+    expect(loadFaviconsSpy).not.toHaveBeenCalled()
+    const semanticIcons = wrapper.findAll('[data-testid="top-bookmark-semantic-icon"]')
+    expect(semanticIcons.map((el) => el.attributes('data-icon-kind'))).toEqual([
+      'home',
+      'quest',
+      'reload',
+    ])
+
+    // Adding external bookmarks triggers lazy favicon load and renders cached PNG data URLs
+    const fakePng = 'data:image/png;base64,iVBORw0KGgo='
+    store.quickSiteFavicons = {
+      'https://gbf.wiki': fakePng,
+      'https://bad.example': 'https://evil.example/icon.png',
+    }
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        ...store.bookmarkState.list,
+        { id: 'bm-wiki', name: 'GBF Wiki', url: 'https://gbf.wiki/Main_Page', background: '#ff972d', index: 4, parent: 0, keymap: '' },
+        { id: 'bm-bad', name: 'Untrusted', url: 'https://bad.example/', background: '#297fc8', index: 5, parent: 0, keymap: '' },
+        { id: 'bm-miss', name: 'NoIcon', url: 'https://example.org/', background: '#297fc8', index: 6, parent: 0, keymap: '' },
+      ],
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(loadFaviconsSpy).toHaveBeenCalledTimes(1)
+    const faviconImgs = wrapper.findAll('[data-testid="top-bookmark-favicon"]')
+    expect(faviconImgs).toHaveLength(1)
+    expect(faviconImgs[0]!.attributes('src')).toBe(fakePng)
+    // Untrusted non-data URL and uncached origin both fall back to neutral Globe icon
+    expect(wrapper.findAll('[data-testid="top-bookmark-external-icon"]')).toHaveLength(2)
 
     wrapper.unmount()
   })

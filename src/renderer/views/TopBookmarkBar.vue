@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import { resolveTopBarBookmarks } from '@shared/bookmarks'
 import { sanitizeTopChromeOrder } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -28,12 +30,42 @@ const hasRowBelow = computed(
 function openBookmarkManager(): void {
   void store.setActiveTab('bookmarks')
 }
+
+const externalTopBarOrigins = computed(() => {
+  const entries = resolveTopBarBookmarks(
+    store.bookmarkState.list ?? [],
+    store.bookmarkState.config?.topBarOrder,
+  )
+  const origins = new Set<string>()
+  for (const entry of entries) {
+    if (!isExternalBrowsingUrl(entry.item.url)) continue
+    const key = resolveQuickSiteFaviconKey(entry.item.url)
+    if (key) origins.add(key)
+  }
+  return Array.from(origins).sort()
+})
+
+let lastLoadedOriginsKey = ''
+watch(
+  externalTopBarOrigins,
+  (origins) => {
+    if (origins.length === 0) return
+    const key = origins.join('|')
+    const hasUncached = origins.some((origin) => !store.quickSiteFavicons[origin])
+    if (key !== lastLoadedOriginsKey || hasUncached) {
+      lastLoadedOriginsKey = key
+      void store.loadQuickSiteFavicons()
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
   <TopBookmarkStrip
     :bookmarks="store.bookmarkState.list ?? []"
     :top-bar-order="store.bookmarkState.config?.topBarOrder"
+    :favicons="store.quickSiteFavicons"
     :language="store.appSettings.language"
     :has-row-below="hasRowBelow"
     :empty-label="t('toolbar.bookmarkBarEmpty')"

@@ -115,6 +115,7 @@ export const useShellStore = defineStore('shell', () => {
   const bookmarkState = shellState.bookmarkState
   const quickSiteFavicons = shellState.quickSiteFavicons
   const pendingBookmarkEditIndex = shellState.pendingBookmarkEditIndex
+  const pendingBookmarkTopBarFocus = shellState.pendingBookmarkTopBarFocus
   const pendingExperimentalSection = shellState.pendingExperimentalSection
   const floatingBallState = shellState.floatingBallState
   const userscriptStatus = shellState.userscriptStatus
@@ -404,9 +405,11 @@ export const useShellStore = defineStore('shell', () => {
         pushTracker.markPush('downloads')
         downloads.value = nextDownloads
       }),
-      api.onOpenBookmarkManager((editIndex) => {
-        if (typeof editIndex === 'number' && Number.isInteger(editIndex)) {
-          pendingBookmarkEditIndex.value = editIndex
+      api.onOpenBookmarkManager((target) => {
+        if (target === 'top-bar') {
+          pendingBookmarkTopBarFocus.value = true
+        } else if (typeof target === 'number' && Number.isInteger(target)) {
+          pendingBookmarkEditIndex.value = target
         }
       }),
       api.onFocusExperimentalSection((section) => {
@@ -1634,6 +1637,12 @@ export const useShellStore = defineStore('shell', () => {
     return idx
   }
 
+  function consumePendingBookmarkTopBarFocus(): boolean {
+    const pending = pendingBookmarkTopBarFocus.value
+    pendingBookmarkTopBarFocus.value = false
+    return pending
+  }
+
   function consumePendingExperimentalSection(): ExperimentalSectionId | null {
     const section = pendingExperimentalSection.value
     pendingExperimentalSection.value = null
@@ -1860,6 +1869,7 @@ export const useShellStore = defineStore('shell', () => {
     bookmarkState,
     quickSiteFavicons,
     pendingBookmarkEditIndex,
+    pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
     floatingBallState,
     userscriptStatus,
@@ -1992,6 +2002,7 @@ export const useShellStore = defineStore('shell', () => {
     importBookmarkJson,
     exportBookmarkJson,
     consumePendingBookmarkEditIndex,
+    consumePendingBookmarkTopBarFocus,
     consumePendingExperimentalSection,
     setFloatingBallEnabled,
     setFloatingBallReloadOnSameUrl,
