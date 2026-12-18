@@ -943,13 +943,11 @@ export const ja: TranslationSchema = {
     topBarAlreadyExistsToast: '「{name}」はすでに上部バーにあります',
     topBarHideActionsBtn: '戻る/更新を隠す',
     topBarHideActionsTip: '戻る・更新などの重複アクション栞を上部バーから非表示にします（サイド栞とショートカットは維持）',
-    topBarResetOrderBtn: '順序をリセット',
     topBarEmptyList: '上部バーに表示中の栞はありません。下の候補からクリックして追加できます。',
     removeFromTopBarTip: '上部バーから外す',
     topBarCandidatesLabel: 'クリックで上部バーに追加（子項目も可）',
     topBarAddedCurrentToast: '現在のページを上部バーに追加しました',
     topBarHidActionsToast: 'ナビゲーション操作栞を上部バーから非表示にしました',
-    topBarOrderResetToast: '上部バーの並び順をリセットしました',
   },
   accounts: {
     title: 'マルチアカウント分離管理',

@@ -940,13 +940,11 @@ export const zh = {
     topBarAlreadyExistsToast: '「{name}」已在顶部书签栏中',
     topBarHideActionsBtn: '隐藏后退/刷新',
     topBarHideActionsTip: '从顶部书签栏隐藏后退、刷新等与工具栏重复的动作项（不影响悬浮栏和快捷键）',
-    topBarResetOrderBtn: '重置顺序',
     topBarEmptyList: '顶部书签栏当前为空，可从下方候选区点击加入。',
     removeFromTopBarTip: '从顶部书签栏移除',
     topBarCandidatesLabel: '点击加入顶部书签栏（支持子书签）',
     topBarAddedCurrentToast: '已将当前页面添加到顶部书签栏',
     topBarHidActionsToast: '已从顶部书签栏隐藏导航动作书签',
-    topBarOrderResetToast: '已重置顶部书签栏顺序',
   },
   accounts: {
     title: '多账号 Profile 隔离管理',

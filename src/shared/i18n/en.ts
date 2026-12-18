@@ -943,13 +943,11 @@ export const en: TranslationSchema = {
     topBarAlreadyExistsToast: '"{name}" is already on the top bookmark bar',
     topBarHideActionsBtn: 'Hide Nav Actions',
     topBarHideActionsTip: 'Hide back/reload/forward action bookmarks from the top bar (keeps floating bar & shortcuts)',
-    topBarResetOrderBtn: 'Reset Order',
     topBarEmptyList: 'No bookmarks are currently shown on the top bar. Click items below to add them.',
     removeFromTopBarTip: 'Remove from Top Bar',
     topBarCandidatesLabel: 'Click to add to Top Bar (sub-items supported)',
     topBarAddedCurrentToast: 'Added current page to the top bookmark bar',
     topBarHidActionsToast: 'Hidden navigation action bookmarks from the top bar',
-    topBarOrderResetToast: 'Top bookmark bar order reset',
   },
   accounts: {
     title: 'Multi-Account Profile Isolation',

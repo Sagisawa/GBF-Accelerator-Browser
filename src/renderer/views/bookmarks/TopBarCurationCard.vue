@@ -9,7 +9,6 @@ import {
   GripVertical,
   PanelTop,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
   X,
@@ -25,7 +24,6 @@ import {
   isBookmarkActionUrl,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
-  isTopBarOrderCustomized,
   resolveTopBarBookmarks,
   setBookmarkTopBarVisibleInState,
   type BookmarkItem,
@@ -69,10 +67,6 @@ const bookmarks = computed(() => state.value.list)
 
 const topBarEntries = computed(() =>
   resolveTopBarBookmarks(bookmarks.value, config.value.topBarOrder),
-)
-
-const topBarOrderIsCustom = computed(() =>
-  isTopBarOrderCustomized(bookmarks.value, config.value.topBarOrder),
 )
 
 const hasVisibleActionBookmarks = computed(() =>
@@ -531,11 +525,6 @@ async function hideActionBookmarksFromTopBar(): Promise<void> {
   emit('feedback', { type: 'info', text: t('bookmarks.topBarHidActionsToast'), durationMs: 2500 })
 }
 
-async function resetTopBarOrder(): Promise<void> {
-  await store.updateBookmarkConfig({ topBarOrder: [] })
-  emit('feedback', { type: 'info', text: t('bookmarks.topBarOrderResetToast'), durationMs: 2500 })
-}
-
 function toggleCustomSiteForm(): void {
   customSiteOpen.value = !customSiteOpen.value
   customSiteError.value = false
@@ -715,16 +704,6 @@ onBeforeUnmount(() => {
           >
             <template #icon><EyeOff class="w-3 h-3" /></template>
             {{ t('bookmarks.topBarHideActionsBtn') }}
-          </UiButton>
-          <UiButton
-            v-if="topBarOrderIsCustom"
-            size="xs"
-            variant="desktop"
-            data-testid="top-bar-reset-order-btn"
-            @click="resetTopBarOrder"
-          >
-            <template #icon><RotateCcw class="w-3 h-3" /></template>
-            {{ t('bookmarks.topBarResetOrderBtn') }}
           </UiButton>
         </div>
 
