@@ -1178,13 +1178,13 @@ export class CompanionWindowManager {
         event.preventDefault()
       })
       winWc.on('before-input-event', (event, input) => {
-        if (this.handleExternalTabShortcut(entry, input)) {
-          event.preventDefault()
-          return
-        }
         if (isAlwaysOnTopShortcut(input, process.platform)) {
           event.preventDefault()
           this.toggleEntryAlwaysOnTop(entry)
+          return
+        }
+        if (this.handleExternalTabShortcut(entry, input)) {
+          event.preventDefault()
           return
         }
         if (isFocusAddressBarShortcut(input, process.platform)) {
@@ -1756,10 +1756,11 @@ export class CompanionWindowManager {
     }
     const primaryMod =
       process.platform === 'darwin'
-        ? input.meta && !input.control && !input.alt
-        : input.control && !input.meta && !input.alt
+        ? input.meta && !input.control && !input.alt && !input.shift
+        : input.control && !input.meta && !input.alt && !input.shift
     if (!primaryMod) return false
-    if (key === 't') {
+    // macOS reserves Cmd+T globally for Always on Top (see appMenu.ts / platform.ts).
+    if (key === 't' && process.platform !== 'darwin') {
       this.openNewBlankExternalTab(entry)
       return true
     }
@@ -2142,13 +2143,13 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-input-event', (event, input) => {
-      if (this.handleExternalTabShortcut(entry, input)) {
-        event.preventDefault()
-        return
-      }
       if (isAlwaysOnTopShortcut(input, process.platform)) {
         event.preventDefault()
         this.toggleEntryAlwaysOnTop(entry)
+        return
+      }
+      if (this.handleExternalTabShortcut(entry, input)) {
+        event.preventDefault()
         return
       }
       if (isFocusAddressBarShortcut(input, process.platform)) {

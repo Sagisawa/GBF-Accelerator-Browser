@@ -454,12 +454,13 @@ describe('CompanionWindowManager external multi-tab', () => {
       expect(state.tabs).toHaveLength(4)
       expect(state.focusAddressBarSeq).toBe(prevSeq + 1)
 
-      // Activate & cycle shortcuts (Ctrl+1, Ctrl+Tab, Ctrl+W)
+      // Activate & cycle shortcuts (Cmd/Ctrl+1, Ctrl+Tab)
+      const isMac = process.platform === 'darwin'
       const preventDefault = vi.fn()
       win.webContents.emit(
         'before-input-event',
         { preventDefault },
-        { type: 'keyDown', key: '1', control: true, meta: false, alt: false, shift: false },
+        { type: 'keyDown', key: '1', control: !isMac, meta: isMac, alt: false, shift: false },
       )
       expect(preventDefault).toHaveBeenCalled()
       expect(mgr.getTitlebarStateBySender(titlebarWc)!.activeTabId).toBe('tab-1')
