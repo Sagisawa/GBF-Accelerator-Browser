@@ -929,6 +929,7 @@ export const en: TranslationSchema = {
     hiddenOnlySectionLabel: 'Hidden (Shortcut Only)',
     pinToTopBarTip: 'Show in Top Bookmark Bar',
     topBarCardTitle: 'Top Bookmark Bar',
+    topBarCountBadge: '{count} shown',
     topBarCardDesc: 'Drag items to reorder and click candidates below to add, without affecting floating overlay slots. You can also drag or right-click directly on the top bar.',
     topBarAddCurrentBtn: 'Add Current',
     topBarAddCurrentTip: 'Quickly add the current page to the top bookmark bar only',

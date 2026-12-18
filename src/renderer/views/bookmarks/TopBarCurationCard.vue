@@ -664,8 +664,8 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
-            {{ topBarEntries.length }} / {{ bookmarks.length }}
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-medium tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
+            {{ t('bookmarks.topBarCountBadge', { count: topBarEntries.length }) }}
           </span>
           <ChevronDown
             class="w-4 h-4 text-label-tertiary transition-transform duration-200 ease-fluid"
