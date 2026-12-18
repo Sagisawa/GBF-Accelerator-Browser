@@ -485,6 +485,7 @@ export const zh = {
       optionsBtn: '扩展选项',
       reloadTip: '从源目录重新加载此扩展',
       deleteTip: '移除此扩展并清理暂存数据',
+      confirmDeleteBtn: '确认移除',
       permissionsPrefix: '权限：',
       noPermissions: '无特殊权限声明',
       sourceDirPrefix: '源目录：',

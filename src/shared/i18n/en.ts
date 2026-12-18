@@ -487,6 +487,7 @@ export const en: TranslationSchema = {
       optionsBtn: 'Options',
       reloadTip: 'Reload extension from source folder',
       deleteTip: 'Remove extension and clean staged data',
+      confirmDeleteBtn: 'Confirm',
       permissionsPrefix: 'Permissions: ',
       noPermissions: 'No special permissions declared',
       sourceDirPrefix: 'Source: ',

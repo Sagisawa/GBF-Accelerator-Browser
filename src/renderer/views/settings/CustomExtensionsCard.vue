@@ -29,6 +29,7 @@ const store = useShellStore()
 const { t } = useI18n()
 
 const pendingRiskConfirm = ref(false)
+const confirmRemoveId = ref<string | null>(null)
 const busy = ref(false)
 const feedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
 const controlsDisabled = computed(() => !store.customExtensionsStatus.masterEnabled || busy.value)
@@ -39,6 +40,7 @@ function onMasterSwitch(nextChecked: boolean): void {
     return
   }
   pendingRiskConfirm.value = false
+  confirmRemoveId.value = null
   busy.value = true
   void store
     .setCustomExtensionsMasterEnabled(false)
@@ -47,6 +49,12 @@ function onMasterSwitch(nextChecked: boolean): void {
         feedback.value = { type: 'err', text: res.error || t('common.unknownError') }
       } else {
         feedback.value = null
+      }
+    })
+    .catch((err: unknown) => {
+      feedback.value = {
+        type: 'err',
+        text: err instanceof Error ? err.message : t('common.unknownError'),
       }
     })
     .finally(() => {
@@ -150,11 +158,21 @@ async function handleReloadItem(id: string, name: string): Promise<void> {
 
 async function handleRemoveItem(id: string): Promise<void> {
   if (controlsDisabled.value) return
+  if (confirmRemoveId.value !== id) {
+    confirmRemoveId.value = id
+    return
+  }
+  confirmRemoveId.value = null
   busy.value = true
   try {
     const res = await store.removeCustomExtension(id)
     if (!res.ok) {
       feedback.value = { type: 'err', text: res.error || t('common.unknownError') }
+    }
+  } catch (err) {
+    feedback.value = {
+      type: 'err',
+      text: err instanceof Error ? err.message : t('common.unknownError'),
     }
   } finally {
     busy.value = false
@@ -326,10 +344,32 @@ function formatWarning(code: CustomExtensionWarningCode): string {
               >
                 <RefreshCw class="w-3 h-3" />
               </button>
+              <template v-if="confirmRemoveId === ext.id">
+                <UiButton
+                  size="xs"
+                  variant="danger"
+                  data-testid="custom-ext-delete-confirm"
+                  :disabled="controlsDisabled"
+                  @click="handleRemoveItem(ext.id)"
+                >
+                  {{ t('settings.customExtensions.confirmDeleteBtn') }}
+                </UiButton>
+                <UiButton
+                  size="xs"
+                  variant="desktop"
+                  data-testid="custom-ext-delete-cancel"
+                  @click="confirmRemoveId = null"
+                >
+                  {{ t('common.cancel') }}
+                </UiButton>
+              </template>
               <button
+                v-else
                 type="button"
+                data-testid="custom-ext-delete-btn"
                 class="w-6 h-6 rounded-lg ui-control flex items-center justify-center text-sys-red cursor-pointer"
                 :title="t('settings.customExtensions.deleteTip')"
+                :aria-label="t('settings.customExtensions.deleteTip')"
                 :disabled="controlsDisabled"
                 @click="handleRemoveItem(ext.id)"
               >

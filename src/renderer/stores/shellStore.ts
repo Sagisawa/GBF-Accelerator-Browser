@@ -433,7 +433,8 @@ export const useShellStore = defineStore('shell', () => {
           section === 'extensions' ||
           section === 'immersive' ||
           section === 'companion' ||
-          section === 'quickSites'
+          section === 'quickSites' ||
+          section === 'update'
         ) {
           pendingExperimentalSection.value = section
         }
@@ -1414,6 +1415,7 @@ export const useShellStore = defineStore('shell', () => {
   }
 
   async function openUpdateSettingsPanel(): Promise<void> {
+    pendingExperimentalSection.value = 'update'
     if (layout.value.rightCollapsed) {
       await toggleRightCollapse()
     }

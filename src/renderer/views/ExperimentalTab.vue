@@ -45,6 +45,7 @@ const SECTION_TO_SUBTAB: Record<ExperimentalSectionId, SettingsSubTab> = {
   quickSites: 'general',
   userscripts: 'extensions',
   extensions: 'extensions',
+  update: 'maintenance',
 }
 
 const store = useShellStore()
@@ -213,6 +214,7 @@ function cancelEnableSkipRaidAnim(): void {
 const userscriptsSectionRef = ref<HTMLElement | null>(null)
 const extensionsSectionRef = ref<HTMLElement | null>(null)
 const windowBehaviorSectionRef = ref<HTMLElement | null>(null)
+const updateSectionRef = ref<HTMLElement | null>(null)
 const SECTION_HIGHLIGHT_CLASS = 'section-focus-flash'
 const SECTION_HIGHLIGHT_MS = 1600
 let sectionFlashTimer: ReturnType<typeof setTimeout> | null = null
@@ -261,6 +263,7 @@ async function scrollToPendingSection(): Promise<void> {
     immersive: immersiveTarget,
     companion: companionTarget,
     quickSites: windowBehaviorSectionRef.value,
+    update: updateSectionRef.value,
   }
   const target = targetMap[section]
   if (!target) return
@@ -596,7 +599,9 @@ watch(
 
     <!-- Sub-tab 3: Data & Maintenance -->
     <div v-else key="maintenance" class="flex flex-col gap-4 animate-tab-in">
-      <UpdateCard />
+      <div ref="updateSectionRef">
+        <UpdateCard />
+      </div>
 
       <!-- Onboarding Card -->
       <UiCard>

@@ -487,6 +487,7 @@ export const ja: TranslationSchema = {
       optionsBtn: 'オプション',
       reloadTip: '元フォルダから再読み込み',
       deleteTip: 'この拡張を削除し一時データを消去',
+      confirmDeleteBtn: '削除を確定',
       permissionsPrefix: '権限：',
       noPermissions: '特別な権限宣言なし',
       sourceDirPrefix: '参照元：',

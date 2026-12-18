@@ -152,18 +152,19 @@ export function resolveAddressBarInput(
     const parsedAuthority = extractHostWithoutPort(authority)
     if (parsedAuthority && parsedAuthority.validPort) {
       const { host } = parsedAuthority
-      const isLocalOrIp =
-        host.toLowerCase() === 'localhost' ||
-        isValidIpv4Host(host) ||
-        (host.startsWith('[') && host.endsWith(']'))
-      if (isLocalOrIp) {
+      const isBracketedHost = host.startsWith('[') && host.endsWith(']')
+      const isLocalOrIpv4 = host.toLowerCase() === 'localhost' || isValidIpv4Host(host)
+      if (isLocalOrIpv4 || isBracketedHost) {
         try {
           const parsed = new URL(`http://${trimmed}`)
           if (parsed.hostname) {
             return { ok: true, url: parsed.toString(), kind: 'url' }
           }
         } catch {
-          return { ok: false, reason: 'invalid-url' }
+          // Non-IPv6 bracketed text (e.g. "[gbf]" or "[天星器]") should fall through to search.
+          if (!isBracketedHost) {
+            return { ok: false, reason: 'invalid-url' }
+          }
         }
       }
       if (isValidDomainHost(host)) {

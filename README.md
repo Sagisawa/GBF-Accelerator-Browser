@@ -91,7 +91,7 @@ flowchart TD
    ├─ macOS:   BaseWindow (hidden + trafficLightPosition，沉浸态自动隐藏红绿灯)
    │           + 透明挖洞 shellView + native/mac_clip.mm (CALayer 遮罩 & hitTest 穿透)
    ├─ 双模式功能面板: detached (独立可停靠 ToolPanelWindow) / inline (窗口右侧内嵌分栏)
-   │                 共用 ToolPanelWorkspace.vue 与 tarouSidePanelView.ts，零游戏宽度漂移
+   │                 共用 ToolPanelWorkspace.vue 与 extensionSidePanelView.ts，零游戏宽度漂移
    └─ 浮窗与辅助窗: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TopToastOverlay
                    ExtensionNotificationOverlay / TabOverflowMenuWindow / UpdateDialog / Diagnostics
 ======================================================================
@@ -132,7 +132,7 @@ flowchart TD
 | **视图宽度不变量** | 隐藏 Mobage 左栏（`64px`）、GBF `#submenu` 与两侧黑边完全依靠宿主合成器裁切；切换侧栏、切换 `detached`/`inline` 面板、切换沉浸模式或拖拽分割线均不改写 `gameView` 宽度（`GREE` 移动模式按 `320 * webZoomFactor` 锁宽），避免触发 GBF `onresize` 整页重载。 |
 | **实验能力显式授权与门禁** | 「本地用户脚本（`.user.js`）」与「自定义已解压扩展」均**默认关闭**且需二次风险确认（主进程记录 `riskAcknowledgedAt`，缺失则 fail closed）。用户脚本严格限定 GBF 游戏域并排除认证/支付页；自定义扩展的 `chrome.scripting` 经宿主权限门禁（`host_permissions` / `activeTab`）与路径穿越校验执行，Tarou 保持「仅播提示音、不执行通用脚本」。 |
 | **本地 CA 钉扎** | 禁止使用 `ignore-certificate-errors`。仅针对 GBF / Mobage 加速域名校验经 `X509Certificate` 签名链验证的本地 Go CA，其余域名与 WebSocket 交还系统证书信任链（`-3`），异常一律拒绝（`-2`）。 |
-| **Preload 单文件沙箱** | 全部 **10 个** `src/preload/*.ts` 入口在构建期由 `assertSingleFilePreloadsPlugin` 强制校验无共享 `chunks/` 与相对 `require`，严格满足 Electron `sandbox: true` 约束。 |
+| **Preload 单文件沙箱** | 全部 **12 个** `src/preload/*.ts` 入口在构建期由 `assertSingleFilePreloadsPlugin` 强制校验无共享 `chunks/` 与相对 `require`，严格满足 Electron `sandbox: true` 约束。 |
 | **配置原子持久化与损坏隔离** | 所有用户 JSON 配置经 `atomicFile.ts`（`writeJsonAtomicSync` / `readJsonFileWithQuarantine`）读写；损坏配置会先隔离为 `.corrupt-<时间戳>` 再回落默认值，若隔离改名失败则本次会话冻结写入，避免静默覆盖用户数据。 |
 | **反检测克制原则** | 不做多余的 `navigator.webdriver`、`plugins`、Canvas/WebGL/Audio 指纹 Hook，也不篡改浏览器 TLS 或 Header 顺序，保持原生 Chromium 最干净的会话特征。 |
 
@@ -297,7 +297,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 
 ### 自动化测试矩阵 (Automated Test Matrix)
 
-仓库配备 **68 个 Vitest 测试文件（共 576 个用例，含 10 个渲染层组件与 Store 测试）**、`eslint` / `tsc` / `vue-tsc` 静态检查、`src/shared` 与 `src/main` 55% 覆盖率门槛，以及构建期沙箱 Preload 守卫：
+仓库配备 **115 个 Vitest 测试文件（共 1,231 个用例，含 23 个渲染层组件与 Store 测试）**、`eslint` / `tsc` / `vue-tsc` 静态检查、`src/shared` 与 `src/main` 55% 覆盖率门槛，以及构建期沙箱 Preload 守卫：
 
 | 验证维度 | 覆盖范围 | 状态 |
 | :--- | :--- | :---: |
@@ -308,13 +308,13 @@ pnpm exec electron-builder --mac --arm64 --dir
 | MV3 扩展宿主与用户脚本 | `ExtensionRegistry` / `ExtensionHostBridge` 解耦、Tarou 宿主、自定义扩展宿主与受控 `chrome.scripting` 门禁 (`extensionScripting` / `customExtensionHost`)、本地用户脚本宿主 (`userscriptHost`) | **PASS** |
 | 效率工具、下载与主题图标 | 书签、悬浮球、鼠标手势、透明浮窗、顶部 Toast、救援码点击自动粘贴 (`raidIdAutoPaste`)、下载管理 (`downloadManager`)、夜间图标与主题过渡 (`appIcon` / `themeTransition`) | **PASS** |
 | 更新、原子持久化与诊断 | NSIS / Windows 便携 / macOS 更新流程 (`updaterManager` / `portableUpdater`)、便携数据分流、原子写入与损坏隔离 (`atomicFile` / `storageQuarantine`)、数据备份、诊断采集 | **PASS** |
-| 渲染层组件与 Store (`tests/unit/renderer/`) | `TopToolbar`、`ToolPanelWorkspace`、`AppInlinePanel`、`ProxyStrategyCard`、`UserscriptsCard`、`CustomExtensionsCard`、`UpdateCard`、`WindowBehaviorCard`、`ExperimentalTab`、`shellStore` | **PASS** |
-| Sandboxed Preload 单文件守卫 | `electron.vite.config.mts` 构建期强校验 `out/preload/` 全部 **10 个** 入口零共享 `chunks/` | **PASS** |
+| 渲染层组件与 Store (`tests/unit/renderer/`) | 共 **23 个**测试套件，覆盖 `TopToolbar`、`TopAddressBar`、`TopBookmarkBar`、`CompanionTitlebarApp`、`ToolPanelWorkspace`、`AppInlinePanel`、`BookmarksTab`、`AcceleratorTab`、`ProxyStrategyCard`、`EngineLogsCard`、`UserscriptsCard`、`CustomExtensionsCard`、`ExtensionNotificationsCard`、`UpdateCard`、`WindowBehaviorCard`、`SettingsTab`、`ExperimentalTab`、`OnboardingOverlay`、`TarouHostPanel`、`shellStore` 等 | **PASS** |
+| Sandboxed Preload 单文件守卫 | `electron.vite.config.mts` 构建期强校验 `out/preload/` 全部 **12 个** 入口零共享 `chunks/` | **PASS** |
 
 ### 验证边界 (Verification Boundaries)
 
 - **自动化已验证 (`Automated Verified`)**：
-  - 已于当前 `v1.3.0` 代码库完成 `pnpm lint`、`pnpm typecheck` 与 `pnpm test` 全量通过（**68 个测试文件 / 576 个用例全部通过**），以及 `out/preload/` 10 个独立单文件构建产物核查。
+  - 已于当前代码库完成 `pnpm lint`、`pnpm typecheck` 与 `pnpm test` 全量通过（**115 个测试文件 / 1,231 个用例，Windows 下 1,225 通过 + 6 个 POSIX `chmod` 用例按平台跳过**），以及 `out/preload/` 12 个独立单文件构建产物核查。
 - **需随环境 / 人工复核 (`Environment-Dependent / Manual`)**：
   - **真实登录回归**：单元测试无法替代真实 Chromium 与 Mobage / GREE 认证流程；升级 Electron 或改动登录/Cookie/代理/GREE 相关逻辑后，需按 [docs/login-regression.md](docs/login-regression.md) 执行人工回归。
   - **未签名 macOS `.dmg`**：受各版本 macOS Gatekeeper 策略影响，首次安装需按文档在系统设置放行或执行 `xattr -cr`。
@@ -331,15 +331,15 @@ pnpm exec electron-builder --mac --arm64 --dir
 │   ├── images/              # 中/日/英三语界面截图与赞赏图片
 │   └── login-regression.md  # Mobage / GREE 人工登录回归清单
 ├── engine-ref.txt           # 锁定的上游 Go 加速引擎参考版本
-├── native/                  # macOS 原生合成器裁切与鼠标监听插件 (mac_clip.mm)
+├── native/                  # 原生平台插件（macOS mac_clip.mm 裁切/停靠/手势 & Windows win_snap.cc 贴靠与拖动）
 ├── resources/               # 运行时附带资源 (engine/ Go 侧车二进制, native/ .node 插件, 浅/深图标)
-├── scripts/                 # sync-engine.mjs 与 build-mac-clip.mjs 构建辅助脚本
+├── scripts/                 # sync-engine.mjs、build-mac-clip.mjs 与 build-win-snap.mjs 构建辅助脚本
 ├── src/
 │   ├── main/                # Electron 主进程（引擎、CA 钉扎、视口、多入口、MV3 扩展/用户脚本宿主、停靠、更新、诊断、原子存储）
-│   ├── preload/             # 10 个沙箱 Preload 入口（单文件打包，构建期强校验零 chunks/）
+│   ├── preload/             # 12 个沙箱 Preload 入口（单文件打包，构建期强校验零 chunks/）
 │   ├── renderer/            # Vue 3.5 + Pinia + Tailwind CSS 4 桌面外壳、双模式工具面板与透明浮窗页面
 │   └── shared/              # 共享类型、平台识别、三语 i18n、书签/悬浮球/手势/扩展与备份规范
-└── tests/unit/              # Vitest 单元测试套件（68 个文件 / 576 个用例，含 renderer/ 组件测试）
+└── tests/unit/              # Vitest 单元测试套件（115 个文件 / 1,231 个用例，含 23 个 renderer/ 组件与 Store 测试）
 ```
 
 ---

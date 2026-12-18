@@ -91,7 +91,7 @@ flowchart TD
    ├─ macOS:   BaseWindow (hidden + trafficLightPosition、没入モードで信号機ボタンを自動非表示)
    │           + 透過くり抜き shellView + native/mac_clip.mm (CALayer マスク＆hitTest 透過)
    ├─ デュアル機能パネル: detached (独立ドッキング可能 ToolPanelWindow) / inline (右側内蔵ペイン)
-   │                    ToolPanelWorkspace.vue / tarouSidePanelView.ts を共有、ゲーム幅ドリフトゼロ
+   │                    ToolPanelWorkspace.vue / extensionSidePanelView.ts を共有、ゲーム幅ドリフトゼロ
    └─ オーバーレイ＆補助窓: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TopToastOverlay
                           ExtensionNotificationOverlay / TabOverflowMenuWindow / UpdateDialog / Diagnostics
 ======================================================================
@@ -132,7 +132,7 @@ flowchart TD
 | **ビュー幅不変の原則** | Mobage 左バー（`64px`）・GBF `#submenu`・左右黒帯の非表示はすべてホストコンポジター切り抜きで実現します。サイドバー切替、`detached`/`inline` パネル切替、没入モード切替、境界ドラッグでも `gameView` の幅を変更せず（`GREE` モバイルモードは `320 * webZoomFactor` に固定）、GBF の `onresize` ページリロードを防ぎます。 |
 | **実験機能の明示許可とゲート** | 「ローカルユーザースクリプト（`.user.js`）」と「カスタム展開済み拡張機能」はいずれも**既定オフ**で、メインプロセスがリスク確認時刻（`riskAcknowledgedAt`）を記録して初めて有効化されます（欠落時は fail closed）。ユーザースクリプトは GBF ゲームドメイン限定（認証・決済ドメイン除外）、カスタム拡張の `chrome.scripting` はホスト権限ゲート（`host_permissions` / `activeTab`）とパストラバーサル検証を通過した場合のみ実行されます。 |
 | **ローカル CA ピニング** | `ignore-certificate-errors` は使用しません。GBF / Mobage の MITM 対象ドメインのみ `X509Certificate` による署名チェーン検証を行い、その他ドメインおよび WebSocket はシステム信頼チェーン（`-3`）へ委譲、不正証明書は即時拒否（`-2`）します。 |
-| **Preload 単一ファイル制約** | 全 **10 本**の `src/preload/*.ts` はビルド時に `assertSingleFilePreloadsPlugin` により共有 `chunks/` および相対 `require` がゼロであることを強制検証し、Electron `sandbox: true` に準拠します。 |
+| **Preload 単一ファイル制約** | 全 **12 本**の `src/preload/*.ts` はビルド時に `assertSingleFilePreloadsPlugin` により共有 `chunks/` および相対 `require` がゼロであることを強制検証し、Electron `sandbox: true` に準拠します。 |
 | **設定の原子保存と破損隔離** | すべてのユーザー JSON 設定は `atomicFile.ts`（`writeJsonAtomicSync` / `readJsonFileWithQuarantine`）経由で読み書きされます。破損ファイルは `.corrupt-<タイムスタンプ>` へ退避した上で既定値へフォールバックし、退避に失敗した場合はセッション中の書き込みを凍結してデータ消失を防ぎます。 |
 | **過剰な検知回避の自制** | `navigator.webdriver` や `plugins`、Canvas/WebGL/Audio フィンガープリントのフック、TLS/ヘッダー順序の改変や人工的な操作遅延は行わず、ネイティブ Chromium の自然な状態を維持します。 |
 
@@ -295,7 +295,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 
 ### 自動テストマトリクス
 
-本リポジトリには **68 ファイル・576 件の Vitest ユニットテスト（うち 10 ファイルは Vue レンダラーコンポーネント＆Store テスト）**、ESLint / `tsc` / `vue-tsc` 静的検査、`src/shared`・`src/main` の 55% カバレッジ基準、およびビルド時 Preload 単一ファイルガードが含まれます：
+本リポジトリには **115 ファイル・1,231 件の Vitest ユニットテスト（うち 23 ファイルは Vue レンダラーコンポーネント＆Store テスト）**、ESLint / `tsc` / `vue-tsc` 静的検査、`src/shared`・`src/main` の 55% カバレッジ基準、およびビルド時 Preload 単一ファイルガードが含まれます：
 
 | 検証領域 | カバー範囲 | 状態 |
 | :--- | :--- | :---: |
@@ -306,13 +306,13 @@ pnpm exec electron-builder --mac --arm64 --dir
 | MV3 拡張ホスト＆ユーザースクリプト | `ExtensionRegistry` / `ExtensionHostBridge` 分離、Tarou ホスト、カスタム拡張ホスト＆ゲート付き `chrome.scripting`、ローカルユーザースクリプト (`userscriptHost`) | **PASS** |
 | 補助ツール・ダウンロード・テーマアイコン | ブックマーク、浮遊ボール、マウスジェスチャー、透過オーバーレイ、トップトースト、救援IDクリック貼り付け、ダウンロード管理、ダークアイコン＆テーマ遷移 | **PASS** |
 | アップデータ・原子保存・診断 | NSIS / Windows ポータブル / macOS 更新 (`updaterManager` / `portableUpdater`)、ポータブル分離、原子書き込み＆破損隔離 (`atomicFile` / `storageQuarantine`)、データバックアップ、診断 | **PASS** |
-| レンダラーコンポーネント＆Store (`tests/unit/renderer/`) | `TopToolbar`、`ToolPanelWorkspace`、`AppInlinePanel`、`ProxyStrategyCard`、`UserscriptsCard`、`CustomExtensionsCard`、`UpdateCard`、`WindowBehaviorCard`、`ExperimentalTab`、`shellStore` | **PASS** |
-| Sandboxed Preload ガード | `electron.vite.config.mts` がビルド時に `out/preload/` 全 **10 本**の共有 `chunks/` ゼロを強制検証 | **PASS** |
+| レンダラーコンポーネント＆Store (`tests/unit/renderer/`) | 全 **23 スイート**（`TopToolbar`、`TopAddressBar`、`TopBookmarkBar`、`CompanionTitlebarApp`、`ToolPanelWorkspace`、`AppInlinePanel`、`BookmarksTab`、`AcceleratorTab`、`ProxyStrategyCard`、`EngineLogsCard`、`UserscriptsCard`、`CustomExtensionsCard`、`ExtensionNotificationsCard`、`UpdateCard`、`WindowBehaviorCard`、`SettingsTab`、`ExperimentalTab`、`OnboardingOverlay`、`TarouHostPanel`、`shellStore` 等） | **PASS** |
+| Sandboxed Preload ガード | `electron.vite.config.mts` がビルド時に `out/preload/` 全 **12 本**の共有 `chunks/` ゼロを強制検証 | **PASS** |
 
 ### 検証境界
 
 - **自動検証済み (`Automated Verified`)**：
-  - 現行 `v1.3.0` にて `pnpm lint`・`pnpm typecheck`・`pnpm test`（**68 テストファイル / 576 テスト全合格**）および `out/preload/` 10 本の単一ファイル生成を確認済み。
+  - 現行コードベースにて `pnpm lint`・`pnpm typecheck`・`pnpm test`（**115 テストファイル / 1,231 テスト：Windows 環境では 1,225 合格 + POSIX `chmod` テスト 6 件スキップ**）および `out/preload/` 12 本の単一ファイル生成を確認済み。
 - **環境依存・手動確認が必要 (`Environment-Dependent / Manual`)**：
   - **実機ログイン回帰**：単体テストでは実 Chromium と Mobage / GREE 認証挙動を代替できないため、Electron 更新や認証・Cookie・プロキシ・GREE 変更時は [docs/login-regression.md](docs/login-regression.md) に従い手動確認を実施してください。
   - **未署名 macOS `.dmg`**：初回起動時の挙動は各 macOS 環境の Gatekeeper 設定に依存します。
@@ -329,15 +329,15 @@ pnpm exec electron-builder --mac --arm64 --dir
 │   ├── images/              # 日/中/英 画面スクリーンショットおよびスポンサー画像
 │   └── login-regression.md  # Mobage / GREE 手動ログイン回帰チェックリスト
 ├── engine-ref.txt           # ピン留めされた上流 Go 加速エンジン参照バージョン
-├── native/                  # macOS ネイティブ切り抜き＆マウス監視アドオン (mac_clip.mm)
+├── native/                  # ネイティブアドオン（macOS mac_clip.mm 切り抜き/吸着/ジェスチャー & Windows win_snap.cc スナップ/ドラッグ）
 ├── resources/               # 同梱リソース (engine/ Go サイドカー, native/ .node アドオン, ライト/ダークアイコン)
-├── scripts/                 # sync-engine.mjs / build-mac-clip.mjs ビルド補助スクリプト
+├── scripts/                 # sync-engine.mjs / build-mac-clip.mjs / build-win-snap.mjs ビルド補助スクリプト
 ├── src/
 │   ├── main/                # Electron メインプロセス（エンジン、CA ピニング、ビュー、3 入口、MV3/スクリプトホスト、吸着、更新、診断、原子保存）
-│   ├── preload/             # 10 本のサンドボックス Preload（ビルド時 chunks/ ゼロ保証）
+│   ├── preload/             # 12 本のサンドボックス Preload（ビルド時 chunks/ ゼロ保証）
 │   ├── renderer/            # Vue 3.5 + Pinia + Tailwind CSS 4 シェル UI、デュアルパネル＆オーバーレイ
 │   └── shared/              # 共通型、プラットフォーム判定、日/中/英 i18n、ブックマーク・ジェスチャー・拡張＆バックアップ定義
-└── tests/unit/              # Vitest ユニットテスト（68 ファイル / 576 テスト、renderer/ テスト含む）
+└── tests/unit/              # Vitest ユニットテスト（115 ファイル / 1,231 テスト、renderer/ 23 スイート含む）
 ```
 
 ---

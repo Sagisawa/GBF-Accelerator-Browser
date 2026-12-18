@@ -1,12 +1,14 @@
-GBF Accelerator Browser — Third-Party Font Notices & Licenses
-================================================================
+GBF Accelerator Browser — Third-Party Component & Font Notices & Licenses
+==========================================================================
 
-This software bundles the following third-party font software. Each font remains
-subject to its respective copyright notice and license terms reproduced below.
+This software bundles the following third-party components and font software.
+Each item remains subject to its respective copyright notice and license terms
+reproduced or referenced below.
 
 1. HarmonyOS Sans (bundled in Windows builds via @luzixu/harmonyos-sans)
 2. Inter (bundled via @fontsource-variable/inter)
 3. JetBrains Mono (bundled via @fontsource-variable/jetbrains-mono)
+4. GBF-Accelerator (bundled Go static-asset cache & transparent proxy sidecar)
 
 
 ================================================================================
@@ -149,3 +151,15 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+================================================================================
+4. GBF-Accelerator (Go Acceleration Engine Sidecar)
+================================================================================
+
+Upstream Repository: https://github.com/Sagisawa/GBF-Accelerator
+
+Packaged distributions bundle the compiled Go GBF-Accelerator sidecar binary
+under `resources/engine/` (pinned via `engine-ref.txt` in this repository).
+Refer to the upstream repository for its source code, copyright notices, and
+applicable license terms.

@@ -86,6 +86,7 @@ export type ExperimentalSectionId =
   | 'immersive'
   | 'companion'
   | 'quickSites'
+  | 'update'
 
 export interface TopToastOverlayState {
   visible: boolean

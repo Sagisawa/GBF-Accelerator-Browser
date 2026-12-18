@@ -182,6 +182,15 @@ describe('CustomExtensionsCard.vue', () => {
     expect(reloadItemSpy).toHaveBeenCalledWith('0123456789abcdef')
 
     await wrapper.get('button[title="移除此扩展并清理暂存数据"]').trigger('click')
+    expect(removeItemSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="custom-ext-delete-confirm"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="custom-ext-delete-cancel"]').trigger('click')
+    expect(removeItemSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="custom-ext-delete-confirm"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="custom-ext-delete-btn"]').trigger('click')
+    await wrapper.get('[data-testid="custom-ext-delete-confirm"]').trigger('click')
     expect(removeItemSpy).toHaveBeenCalledWith('0123456789abcdef')
 
     await wrapper.get('button[aria-label="Legacy Helper"]').trigger('click')

@@ -91,7 +91,7 @@ flowchart TD
    ├─ macOS:   BaseWindow (hidden + trafficLightPosition; traffic lights hidden in immersive mode)
    │           + transparent-hole shellView + native/mac_clip.mm (CALayer masks & hitTest hole passthrough)
    ├─ Dual-Mode Tool Panel: detached (dockable ToolPanelWindow) / inline (right-hand pane with splitter)
-   │                        Shares ToolPanelWorkspace.vue & tarouSidePanelView.ts with zero game-width drift
+   │                        Shares ToolPanelWorkspace.vue & extensionSidePanelView.ts with zero game-width drift
    └─ Overlays & Aux Windows: BookmarkOverlay / FloatingBallOverlay / GestureOverlay / TopToastOverlay
                               ExtensionNotificationOverlay / TabOverflowMenuWindow / UpdateDialog / Diagnostics
 ======================================================================
@@ -132,7 +132,7 @@ flowchart TD
 | **Viewport Width Invariant** | Hiding the Mobage left bar (`64px`), GBF `#submenu`, and black borders relies exclusively on host compositor clipping. Toggling sidebars, switching `detached`/`inline` panel modes, toggling immersive mode, or dragging splitters never changes `gameView` width (`GREE` mobile mode locks width to `320 * webZoomFactor`), preventing GBF `onresize` reloads. |
 | **Opt-In Experimental Gating** | Both "Local Userscripts (`.user.js`)" and "Custom Unpacked Extensions" are **off by default** and require explicit risk acknowledgement recorded in main-process config (`riskAcknowledgedAt`, failing closed if absent). Userscripts are restricted to GBF game domains excluding auth/payment origins; custom extensions' `chrome.scripting` calls go through host permission gating (`host_permissions` / `activeTab`) and staged-path traversal checks, while Tarou remains audio-only. |
 | **Strict Local CA Pinning** | `ignore-certificate-errors` is never used. Leaf certificates are verified via `X509Certificate` exclusively for GBF / Mobage MITM domains; all other hosts and WebSockets defer to system trust (`-3`), and invalid certs are rejected (`-2`). |
-| **Single-File Preload Rule** | All **10** `src/preload/*.ts` entrypoints are validated at build time by `assertSingleFilePreloadsPlugin` to ensure zero shared `chunks/` or relative `require` calls under `sandbox: true`. |
+| **Single-File Preload Rule** | All **12** `src/preload/*.ts` entrypoints are validated at build time by `assertSingleFilePreloadsPlugin` to ensure zero shared `chunks/` or relative `require` calls under `sandbox: true`. |
 | **Atomic Persistence & Quarantine** | All user JSON configs use `atomicFile.ts` (`writeJsonAtomicSync` / `readJsonFileWithQuarantine`). Corrupt files are quarantined to `.corrupt-<timestamp>` before falling back to defaults; if quarantine fails, writes freeze for the session to avoid overwriting user data. |
 | **Anti-Detection Restraint** | Avoids superfluous hooks on `navigator.webdriver`, `plugins`, Canvas/WebGL/Audio fingerprints, TLS ordering, or artificial delays—keeping native Chromium as clean as possible. |
 
@@ -295,7 +295,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 
 ### Automated Test Matrix
 
-The repository includes **68 Vitest test files (576 tests, including 10 Vue renderer component & store suites)**, ESLint + strict `tsc`/`vue-tsc` checks, a 55% coverage floor across `src/shared` and `src/main`, and a build-time single-file preload guard:
+The repository includes **115 Vitest test files (1,231 tests, including 23 Vue renderer component & store suites)**, ESLint + strict `tsc`/`vue-tsc` checks, a 55% coverage floor across `src/shared` and `src/main`, and a build-time single-file preload guard:
 
 | Area | Coverage | Status |
 | :--- | :--- | :---: |
@@ -306,13 +306,13 @@ The repository includes **68 Vitest test files (576 tests, including 10 Vue rend
 | MV3 Extensions & Userscripts | `ExtensionRegistry` / `ExtensionHostBridge` decoupling, Tarou host, custom unpacked extension host & gated `chrome.scripting`, local userscript host (`userscriptHost`) | **PASS** |
 | Productivity, Downloads & Theming | Bookmarks, floating balls, mouse gestures, transparent overlays, top toast, Raid ID click-to-paste, download manager, nightcap icons & theme transitions | **PASS** |
 | Updater, Atomic Storage & Diagnostics | NSIS / Windows portable / macOS updaters (`updaterManager` / `portableUpdater`), portable routing, atomic writes & corruption quarantine (`atomicFile` / `storageQuarantine`), backup/restore, diagnostics | **PASS** |
-| Renderer Components & Store (`tests/unit/renderer/`) | `TopToolbar`, `ToolPanelWorkspace`, `AppInlinePanel`, `ProxyStrategyCard`, `UserscriptsCard`, `CustomExtensionsCard`, `UpdateCard`, `WindowBehaviorCard`, `ExperimentalTab`, `shellStore` | **PASS** |
-| Sandboxed Preload Guard | `electron.vite.config.mts` enforces all **10** `out/preload/*.js` bundles have zero shared `chunks/` | **PASS** |
+| Renderer Components & Store (`tests/unit/renderer/`) | **23** suites covering `TopToolbar`, `TopAddressBar`, `TopBookmarkBar`, `CompanionTitlebarApp`, `ToolPanelWorkspace`, `AppInlinePanel`, `BookmarksTab`, `AcceleratorTab`, `ProxyStrategyCard`, `EngineLogsCard`, `UserscriptsCard`, `CustomExtensionsCard`, `ExtensionNotificationsCard`, `UpdateCard`, `WindowBehaviorCard`, `SettingsTab`, `ExperimentalTab`, `OnboardingOverlay`, `TarouHostPanel`, `shellStore`, etc. | **PASS** |
+| Sandboxed Preload Guard | `electron.vite.config.mts` enforces all **12** `out/preload/*.js` bundles have zero shared `chunks/` | **PASS** |
 
 ### Verification Boundaries
 
 - **Automated Verified**:
-  - Verified on `v1.3.0`: `pnpm lint`, `pnpm typecheck`, and `pnpm test` (**68 test files / 576 tests passing**), plus verification of all 10 standalone preload bundles in `out/preload/`.
+  - Verified on the current codebase: `pnpm lint`, `pnpm typecheck`, and `pnpm test` (**115 test files / 1,231 tests: 1,225 passed + 6 POSIX `chmod` tests platform-skipped on Windows**), plus verification of all 12 standalone preload bundles in `out/preload/`.
 - **Environment-Dependent / Manual**:
   - **Real Login Regression**: Unit tests cannot cover live Chromium + Mobage/GREE authentication flows; follow [docs/login-regression.md](docs/login-regression.md) after Electron upgrades or auth/cookie/proxy/GREE changes.
   - **Unsigned macOS `.dmg`**: First-launch behavior depends on local macOS Gatekeeper settings (`xattr -cr` or System Settings approval).
@@ -329,15 +329,15 @@ The repository includes **68 Vitest test files (576 tests, including 10 Vue rend
 │   ├── images/              # Trilingual UI screenshots & sponsor QR image
 │   └── login-regression.md  # Manual Mobage / GREE login regression checklist
 ├── engine-ref.txt           # Pinned upstream Go accelerator reference
-├── native/                  # macOS native compositor clipping & cursor monitor addon (mac_clip.mm)
+├── native/                  # Native platform addons (macOS mac_clip.mm clipping/dock/gestures & Windows win_snap.cc snap/drag)
 ├── resources/               # Bundled extra resources (engine/ Go sidecar, native/ .node addon, light/dark icons)
-├── scripts/                 # sync-engine.mjs & build-mac-clip.mjs build helpers
+├── scripts/                 # sync-engine.mjs, build-mac-clip.mjs & build-win-snap.mjs build helpers
 ├── src/
 │   ├── main/                # Electron main process (engine, CA pinning, viewport, entries, MV3/userscript hosts, dock, updater, diagnostics, atomic storage)
-│   ├── preload/             # 10 sandboxed single-file preload scripts (build-verified zero chunks/)
+│   ├── preload/             # 12 sandboxed single-file preload scripts (build-verified zero chunks/)
 │   ├── renderer/            # Vue 3.5 + Pinia + Tailwind CSS 4 shell UI, dual-mode tool panel & overlays
 │   └── shared/              # Shared types, platform detection, zh/ja/en i18n, bookmarks, gestures, extensions & backup schemas
-└── tests/unit/              # Vitest unit test suite (68 files / 576 tests, including renderer/ suites)
+└── tests/unit/              # Vitest unit test suite (115 files / 1,231 tests, including 23 renderer/ suites)
 ```
 
 ---

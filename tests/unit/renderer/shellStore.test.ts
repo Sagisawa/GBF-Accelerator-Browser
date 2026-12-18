@@ -526,4 +526,15 @@ describe('useShellStore (happy-dom)', () => {
       vi.useRealTimers()
     }
   })
+
+  it('targets the maintenance update section when openUpdateSettingsPanel is invoked', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    await store.openUpdateSettingsPanel()
+
+    expect(store.pendingExperimentalSection).toBe('update')
+    expect(mockApi.setActiveTab).toHaveBeenCalledWith('experimental')
+    store.dispose()
+  })
 })

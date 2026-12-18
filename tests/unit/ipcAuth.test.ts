@@ -141,7 +141,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           mobageBarVisible: false,
           gbfSubmenuVisible: false,
         }),
-        getGameTabInfo: () => ({ url: 'https://game.granbluefantasy.jp/' }),
+        getGameTabInfo: () => ({ id: 1, url: 'https://game.granbluefantasy.jp/' }),
         beginMainWindowDrag,
         updateMainWindowDrag,
         endMainWindowDrag,
@@ -219,6 +219,21 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         removeScript: vi.fn(async () => ({ ok: true })),
         getMenuCommands: vi.fn((): UserscriptMenuCommand[] => []),
         invokeMenuCommand: vi.fn(() => true),
+      },
+      customExtensionHost: {
+        getStatus: vi.fn(() => ({
+          masterEnabled: true,
+          extensions: [],
+          error: null,
+        })),
+        setMasterEnabled: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        importDirectory: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        setExtensionEnabled: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        reloadExtension: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        reloadAll: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        removeExtension: vi.fn(async () => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        triggerAction: vi.fn(() => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
+        openView: vi.fn(() => ({ ok: true, status: { masterEnabled: true, extensions: [], error: null } })),
       },
       downloadManager: {
         getDownloads: vi.fn(() => []),
@@ -1211,6 +1226,99 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(bookmarkManager.activateBookmarkByIndex).not.toHaveBeenCalled()
     overlayActivateListener(bookmarkOverlayEvent, 1)
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(1, 'default')
+
+    bridge.dispose()
+  })
+
+  it('guards all CUSTOM_EXTENSIONS_* IPC channels behind shell senders', async () => {
+    const {
+      bridge,
+      runtime,
+      shellEvent,
+      inlineToolPanelEvent,
+      gameEvent,
+      companionEvent,
+      bookmarkOverlayEvent,
+      floatingBallOverlayEvent,
+      unknownEvent,
+    } = setupBridge()
+
+    const unauthorizedSenders = [
+      gameEvent,
+      companionEvent,
+      bookmarkOverlayEvent,
+      floatingBallOverlayEvent,
+      unknownEvent,
+    ]
+
+    const syncChannels: Array<[string, unknown[]]> = [
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS, []],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION, ['ext-1']],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW, ['ext-1', 'popup']],
+    ]
+    const asyncChannels: Array<[string, unknown[]]> = [
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED, [true, true]],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR, []],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED, ['ext-1', true]],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD, ['ext-1']],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL, []],
+      [IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE, ['ext-1']],
+    ]
+
+    for (const badEvent of unauthorizedSenders) {
+      for (const [ch, args] of syncChannels) {
+        const handler = ipcHandlers.get(ch)!
+        expect(handler, `missing sync handler for ${ch}`).toBeTypeOf('function')
+        expect(() => handler(badEvent, ...args)).toThrow('Unauthorized IPC sender')
+      }
+      for (const [ch, args] of asyncChannels) {
+        const handler = ipcHandlers.get(ch)!
+        expect(handler, `missing async handler for ${ch}`).toBeTypeOf('function')
+        await expect(handler(badEvent, ...args)).rejects.toThrow('Unauthorized IPC sender')
+      }
+    }
+
+    expect(runtime.customExtensionHost.setMasterEnabled).not.toHaveBeenCalled()
+    expect(runtime.customExtensionHost.removeExtension).not.toHaveBeenCalled()
+    expect(runtime.customExtensionHost.triggerAction).not.toHaveBeenCalled()
+    expect(runtime.customExtensionHost.openView).not.toHaveBeenCalled()
+
+    // Shell and inline tool panel senders are authorized across all 9 channels.
+    for (const goodEvent of [shellEvent, inlineToolPanelEvent]) {
+      expect(ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS)!(goodEvent)).toMatchObject({
+        masterEnabled: true,
+      })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED)!(goodEvent, true, true),
+      ).resolves.toMatchObject({ ok: true })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR)!(goodEvent),
+      ).resolves.toMatchObject({ ok: false, canceled: true })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED)!(goodEvent, 'ext-1', false),
+      ).resolves.toMatchObject({ ok: true })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD)!(goodEvent, 'ext-1'),
+      ).resolves.toMatchObject({ ok: true })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL)!(goodEvent),
+      ).resolves.toMatchObject({ ok: true })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE)!(goodEvent, 'ext-1'),
+      ).resolves.toMatchObject({ ok: true })
+      expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION)!(goodEvent, 'ext-1'),
+      ).toMatchObject({ ok: true })
+      expect(
+        ipcHandlers.get(IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW)!(goodEvent, 'ext-1', 'sidePanel'),
+      ).toMatchObject({ ok: true })
+    }
+
+    expect(runtime.customExtensionHost.setMasterEnabled).toHaveBeenCalledWith(true, 1, {
+      riskAcknowledged: true,
+    })
+    expect(runtime.customExtensionHost.setExtensionEnabled).toHaveBeenCalledWith('ext-1', false, 1)
+    expect(runtime.customExtensionHost.openView).toHaveBeenCalledWith('ext-1', 'sidePanel')
 
     bridge.dispose()
   })

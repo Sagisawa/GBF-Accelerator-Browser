@@ -125,9 +125,28 @@ describe('resolveAddressBarInput', () => {
       url: 'http://[::1]:8080/status',
       kind: 'url',
     })
+    expect(resolveAddressBarInput('[::1]')).toEqual({
+      ok: true,
+      url: 'http://[::1]/',
+      kind: 'url',
+    })
   })
 
   it('routes non-URL keywords to the configured search engine or rejects when none', () => {
+    expect(resolveAddressBarInput('[gbf]', { searchEngine: 'google' })).toEqual({
+      ok: true,
+      url: 'https://www.google.com/search?q=%5Bgbf%5D',
+      kind: 'search',
+    })
+    expect(resolveAddressBarInput('[天星器]', { searchEngine: 'bing' })).toEqual({
+      ok: true,
+      url: 'https://www.bing.com/search?q=%5B%E5%A4%A9%E6%98%9F%E5%99%A8%5D',
+      kind: 'search',
+    })
+    expect(resolveAddressBarInput('[gbf]', { searchEngine: 'none' })).toEqual({
+      ok: false,
+      reason: 'invalid-url',
+    })
     expect(resolveAddressBarInput('gbf dark opus', { searchEngine: 'google' })).toEqual({
       ok: true,
       url: 'https://www.google.com/search?q=gbf%20dark%20opus',

@@ -284,9 +284,11 @@ describe('generic chrome.scripting.executeScript support', () => {
   it('injects extension files and rejects path traversal', async () => {
     const game = createMockGameWebContents()
     const bridge = await createBridge(game.wc)
-    const extDir = makeTempDir('gbf-scripting-ext-')
+    const rootDir = makeTempDir('gbf-scripting-root-')
+    const extDir = path.join(rootDir, 'ext')
+    fs.mkdirSync(extDir, { recursive: true })
     fs.writeFileSync(path.join(extDir, 'inject.js'), 'window.__injected = true;', 'utf8')
-    fs.writeFileSync(path.join(os.tmpdir(), 'outside.js'), 'window.__outside = true;', 'utf8')
+    fs.writeFileSync(path.join(rootDir, 'outside.js'), 'window.__outside = true;', 'utf8')
 
     bridge.registerExtension(
       {

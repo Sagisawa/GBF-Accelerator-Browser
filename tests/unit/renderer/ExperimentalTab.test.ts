@@ -247,6 +247,43 @@ describe('ExperimentalTab.vue', () => {
     }
   })
 
+  it('switches to maintenance sub-tab and scrolls to UpdateCard when pendingExperimentalSection is update', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(ExperimentalTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            ...cardStubs,
+            UpdateCard: { template: '<div data-testid="stub-update" />' },
+          },
+        },
+      })
+      await nextTick()
+      expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(false)
+
+      store.pendingExperimentalSection = 'update'
+      await nextTick()
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(store.pendingExperimentalSection).toBeNull()
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
   it('scrolls to and highlights the immersive settings block when pendingExperimentalSection is immersive', async () => {
     vi.useFakeTimers()
     const pinia = createPinia()
