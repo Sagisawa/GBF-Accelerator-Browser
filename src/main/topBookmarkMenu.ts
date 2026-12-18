@@ -6,7 +6,16 @@ import {
   type BookmarkItem,
   type TopBarMoveDirection,
 } from '@shared/bookmarks'
-import { sanitizeTopChromeOrder, sanitizeTopChromeTier, type TopChromeOrder, type TopChromeTier } from '@shared/types'
+import {
+  isTopChromeAddressRowVisible,
+  isTopChromeBookmarkRowVisible,
+  resolveTopChromeToggleTransition,
+  sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
+  type TopChromeOrder,
+  type TopChromeRowKind,
+  type TopChromeTier,
+} from '@shared/types'
 
 export interface TopChromeMenuSubmenuOptions {
   currentTier: TopChromeTier
@@ -17,47 +26,50 @@ export interface TopChromeMenuSubmenuOptions {
 }
 
 /**
- * Builds the shared "Top Bar Layout" submenu (tier radios + order toggle) for both main and
- * companion window toolbar/bookmark menus.
+ * Builds the shared "Top Bar Layout" submenu (independent row checkboxes + order toggle) for both
+ * main and companion window toolbar/bookmark menus.
  */
 export function buildTopChromeTierAndOrderSubmenu(
   options: TopChromeMenuSubmenuOptions,
 ): MenuItemConstructorOptions[] {
   const currentTier = sanitizeTopChromeTier(options.currentTier)
   const currentOrder = sanitizeTopChromeOrder(options.currentOrder)
-  const tierItems: Array<{ tier: TopChromeTier; labelKey: string }> = [
-    { tier: 0, labelKey: 'settings.window.topChromeTierCompact' },
-    {
-      tier: 1,
-      labelKey:
-        currentOrder === 'bookmarks-first'
-          ? 'settings.window.topChromeTierBookmarks'
-          : 'settings.window.topChromeTierAddress',
-    },
-    {
-      tier: 2,
-      labelKey:
-        currentOrder === 'bookmarks-first'
-          ? 'settings.window.topChromeTierAddress'
-          : 'settings.window.topChromeTierBookmarks',
-    },
-  ]
+  const hasAddress = isTopChromeAddressRowVisible(currentTier, currentOrder)
+  const hasBookmarks = isTopChromeBookmarkRowVisible(currentTier, currentOrder)
+
+  const toggleRow = (row: TopChromeRowKind): void => {
+    const { nextTier, nextOrder } = resolveTopChromeToggleTransition(
+      currentTier,
+      currentOrder,
+      row,
+    )
+    if (nextOrder !== currentOrder) {
+      options.onSelectOrder(nextOrder)
+    }
+    if (nextTier !== currentTier) {
+      options.onSelectTier(nextTier)
+    }
+  }
+
   return [
-    ...tierItems.map(
-      ({ tier, labelKey }): MenuItemConstructorOptions => ({
-        label: options.t(labelKey),
-        type: 'radio',
-        checked: currentTier === tier,
-        click: () => {
-          options.onSelectTier(tier)
-        },
-      }),
-    ),
+    {
+      label: options.t('settings.window.topChromeRowAddress'),
+      type: 'checkbox',
+      checked: hasAddress,
+      click: () => toggleRow('address'),
+    },
+    {
+      label: options.t('settings.window.topChromeRowBookmarks'),
+      type: 'checkbox',
+      checked: hasBookmarks,
+      click: () => toggleRow('bookmarks'),
+    },
     { type: 'separator' },
     {
       label: options.t('menus.toolbar.topChromeOrderBookmarksFirst'),
       type: 'checkbox',
       checked: currentOrder === 'bookmarks-first',
+      enabled: currentTier !== 1,
       click: () => {
         options.onSelectOrder(
           currentOrder === 'bookmarks-first' ? 'address-first' : 'bookmarks-first',

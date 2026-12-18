@@ -137,6 +137,32 @@ export function isTopChromeBookmarkRowVisible(
   return o === 'bookmarks-first' ? t >= 1 : t >= 2
 }
 
+export type TopChromeRowKind = 'address' | 'bookmarks'
+
+export function resolveTopChromeToggleTransition(
+  currentTier: TopChromeTier | undefined,
+  currentOrder: TopChromeOrder | undefined,
+  row: TopChromeRowKind,
+): { nextTier: TopChromeTier; nextOrder: TopChromeOrder } {
+  const order = sanitizeTopChromeOrder(currentOrder)
+  const hasAddress = isTopChromeAddressRowVisible(currentTier, order)
+  const hasBookmarks = isTopChromeBookmarkRowVisible(currentTier, order)
+
+  const nextAddress = row === 'address' ? !hasAddress : hasAddress
+  const nextBookmarks = row === 'bookmarks' ? !hasBookmarks : hasBookmarks
+
+  if (!nextAddress && !nextBookmarks) {
+    return { nextTier: 0, nextOrder: order }
+  }
+  if (nextAddress && nextBookmarks) {
+    return { nextTier: 2, nextOrder: order }
+  }
+  return {
+    nextTier: 1,
+    nextOrder: nextBookmarks ? 'bookmarks-first' : 'address-first',
+  }
+}
+
 export type ImmersiveHoverArea = 'center' | 'full'
 
 export const DEFAULT_IMMERSIVE_HOVER_DELAY_MS = 200

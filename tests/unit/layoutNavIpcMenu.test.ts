@@ -698,7 +698,7 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(tabOverflowSetAvailable).toHaveBeenLastCalledWith(toolPanelSender, false, senderWin)
   })
 
-  it('includes topChromeTierMenu radio submenu and order toggle in More & Bookmark menus', () => {
+  it('includes independent topChromeTierMenu checkboxes and order toggle in More & Bookmark menus', () => {
     const handler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
     currentTopChromeTier = 1
     currentTopChromeOrder = 'address-first'
@@ -709,21 +709,36 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     )
     expect(tierItem).toBeDefined()
     const sub = tierItem!.submenu as MenuItemConstructorOptions[]
-    expect(sub).toHaveLength(5)
-    expect(sub.slice(0, 3).map((item) => item.checked)).toEqual([false, true, false])
-    expect(sub[1]!.label).toBe(translate('zh', 'settings.window.topChromeTierAddress'))
-    expect(sub[2]!.label).toBe(translate('zh', 'settings.window.topChromeTierBookmarks'))
-    expect(sub[3]!.type).toBe('separator')
-    expect(sub[4]!.label).toBe(translate('zh', 'menus.toolbar.topChromeOrderBookmarksFirst'))
-    expect(sub[4]!.checked).toBe(false)
+    expect(sub).toHaveLength(4)
+    expect(sub[0]!.label).toBe(translate('zh', 'settings.window.topChromeRowAddress'))
+    expect(sub[0]!.type).toBe('checkbox')
+    expect(sub[0]!.checked).toBe(true)
+    expect(sub[1]!.label).toBe(translate('zh', 'settings.window.topChromeRowBookmarks'))
+    expect(sub[1]!.type).toBe('checkbox')
+    expect(sub[1]!.checked).toBe(false)
+    expect(sub[2]!.type).toBe('separator')
+    expect(sub[3]!.label).toBe(translate('zh', 'menus.toolbar.topChromeOrderBookmarksFirst'))
+    expect(sub[3]!.checked).toBe(false)
+    expect(sub[3]!.enabled).toBe(false)
 
-    sub[2]!.click?.({} as never, undefined, {} as never)
+    // Checking Bookmarks while Address is active expands both rows (tier -> 2)
+    sub[1]!.click?.({} as never, undefined, {} as never)
     expect(setTopChromeTier).toHaveBeenCalledWith(2)
 
-    sub[4]!.click?.({} as never, undefined, {} as never)
+    // Reopen More menu at tier 2: both rows checked and order toggle enabled
+    handler({ sender: mainShellSender }, 120)
+    const tierItem2 = capturedTemplate.find(
+      (item) => item.label === translate('zh', 'menus.toolbar.topChromeTierMenu'),
+    )
+    const sub2 = tierItem2!.submenu as MenuItemConstructorOptions[]
+    expect(sub2[0]!.checked).toBe(true)
+    expect(sub2[1]!.checked).toBe(true)
+    expect(sub2[3]!.enabled).toBe(true)
+
+    sub2[3]!.click?.({} as never, undefined, {} as never)
     expect(setTopChromeOrder).toHaveBeenCalledWith('bookmarks-first')
 
-    // When bookmarks-first is active, bookmark menu anchors at 66px and reverses Tier 1/2 labels
+    // When bookmarks-first is active, bookmark menu anchors at 66px and reflects both rows + order
     const bookmarkPopup = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
     bookmarkPopup({ sender: mainShellSender }, { mode: 'all', anchorX: 40 })
     expect(capturedAnchorY).toBe(66)
@@ -731,9 +746,16 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       (item) => item.label === translate('zh', 'menus.toolbar.topChromeTierMenu'),
     )
     const bmSub = bmTierItem!.submenu as MenuItemConstructorOptions[]
-    expect(bmSub[1]!.label).toBe(translate('zh', 'settings.window.topChromeTierBookmarks'))
-    expect(bmSub[2]!.label).toBe(translate('zh', 'settings.window.topChromeTierAddress'))
-    expect(bmSub[4]!.checked).toBe(true)
+    expect(bmSub[0]!.label).toBe(translate('zh', 'settings.window.topChromeRowAddress'))
+    expect(bmSub[0]!.checked).toBe(true)
+    expect(bmSub[1]!.label).toBe(translate('zh', 'settings.window.topChromeRowBookmarks'))
+    expect(bmSub[1]!.checked).toBe(true)
+    expect(bmSub[3]!.checked).toBe(true)
+    expect(bmSub[3]!.enabled).toBe(true)
+
+    // Unchecking Address while bookmarks-first is active collapses to bookmarks-only (tier -> 1)
+    bmSub[0]!.click?.({} as never, undefined, {} as never)
+    expect(setTopChromeTier).toHaveBeenLastCalledWith(1)
 
     // Clicking "Manage Bookmarks..." in the top bookmark popup focuses & expands Top Bookmark Bar curation
     const manageBookmarksItem = capturedTemplate.find(

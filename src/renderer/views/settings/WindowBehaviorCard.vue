@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  ArrowLeftRight,
+  Check,
   ChevronDown,
   Keyboard,
   MapPin,
@@ -22,12 +22,15 @@ import {
   IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
   IMMERSIVE_HANDLE_OPACITY_STEP,
   IMMERSIVE_HOVER_DELAY_STEP_MS,
+  isTopChromeAddressRowVisible,
+  isTopChromeBookmarkRowVisible,
   MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MAX_IMMERSIVE_HANDLE_OPACITY,
   MAX_IMMERSIVE_HOVER_DELAY_MS,
   MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
+  resolveTopChromeToggleTransition,
   sanitizeCompanionStartPageUrl,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
@@ -35,6 +38,8 @@ import {
   type CompanionStartPageMode,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
+  type TopChromeOrder,
+  type TopChromeRowKind,
 } from '@shared/types'
 import {
   getAddressBarShortcutLabel,
@@ -85,30 +90,70 @@ const addressBarSearchOptions = computed<
   { value: 'bing', label: t('settings.window.addressBarSearchBing') },
   { value: 'none', label: t('settings.window.addressBarSearchNone') },
 ])
-const topChromeTierOptions = computed<
-  ReadonlyArray<{ value: string; label: string }>
->(() => {
-  const bookmarksFirst =
-    sanitizeTopChromeOrder(store.appSettings.topChromeOrder) === 'bookmarks-first'
-  return [
-    { value: '0', label: t('settings.window.topChromeTierCompact') },
-    {
-      value: '1',
-      label: bookmarksFirst
-        ? t('settings.window.topChromeTierBookmarks')
-        : t('settings.window.topChromeTierAddress'),
-    },
-    {
-      value: '2',
-      label: bookmarksFirst
-        ? t('settings.window.topChromeTierAddress')
-        : t('settings.window.topChromeTierBookmarks'),
-    },
-  ]
-})
-function toggleTopChromeOrder(): void {
-  const current = sanitizeTopChromeOrder(store.appSettings.topChromeOrder)
-  void store.setTopChromeOrder(current === 'bookmarks-first' ? 'address-first' : 'bookmarks-first')
+const topChromeOrderOptions = computed<
+  ReadonlyArray<{ value: TopChromeOrder; label: string }>
+>(() => [
+  { value: 'address-first', label: t('settings.window.topChromeOrderAddressFirst') },
+  { value: 'bookmarks-first', label: t('settings.window.topChromeOrderBookmarksFirst') },
+])
+const hasDedicatedAddressBarRow = computed(() =>
+  isTopChromeAddressRowVisible(store.appSettings.topChromeTier, store.appSettings.topChromeOrder),
+)
+const hasBookmarkBarRow = computed(() =>
+  isTopChromeBookmarkRowVisible(store.appSettings.topChromeTier, store.appSettings.topChromeOrder),
+)
+const hasBothTopChromeRows = computed(
+  () => hasDedicatedAddressBarRow.value && hasBookmarkBarRow.value,
+)
+let topChromeToggleInFlight: Promise<void> | null = null
+const pendingTopChromeOps: Array<() => Promise<void>> = []
+
+function enqueueTopChromeUpdate(work: () => Promise<void>): Promise<void> {
+  if (!topChromeToggleInFlight) {
+    const run = (async () => {
+      try {
+        await work()
+      } finally {
+        while (pendingTopChromeOps.length > 0) {
+          const next = pendingTopChromeOps.shift()!
+          try {
+            await next()
+          } catch {
+            // Keep draining queued updates even if an IPC call rejects
+          }
+        }
+        topChromeToggleInFlight = null
+      }
+    })()
+    topChromeToggleInFlight = run
+    return run
+  }
+  pendingTopChromeOps.push(work)
+  return topChromeToggleInFlight
+}
+
+function toggleTopChromeRow(row: TopChromeRowKind): Promise<void> {
+  return enqueueTopChromeUpdate(async () => {
+    const currentTier = sanitizeTopChromeTier(store.appSettings.topChromeTier)
+    const currentOrder = sanitizeTopChromeOrder(store.appSettings.topChromeOrder)
+    const { nextTier, nextOrder } = resolveTopChromeToggleTransition(
+      currentTier,
+      currentOrder,
+      row,
+    )
+    if (nextOrder !== currentOrder) {
+      await store.setTopChromeOrder(nextOrder)
+    }
+    if (nextTier !== currentTier) {
+      await store.setTopChromeTier(nextTier)
+    }
+  })
+}
+
+function updateTopChromeOrder(order: TopChromeOrder): Promise<void> {
+  return enqueueTopChromeUpdate(async () => {
+    await store.setTopChromeOrder(order)
+  })
 }
 const immersiveModeShortcut = computed(() => getImmersiveModeShortcutLabel(store.appMeta.platform))
 const immersiveTriggerOptions = computed<
@@ -414,56 +459,111 @@ function applyBossKeyPreset(acc: string): void {
           @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
         />
 
-        <UiSettingRow
-          data-testid="address-bar-visible-row"
-          :label="t('settings.window.addressBarVisibleLabel', { shortcut: addressBarShortcut })"
-          :description="t('settings.window.addressBarVisibleHint', { shortcut: addressBarShortcut })"
-          :model-value="store.appSettings.addressBarVisible"
-          @update:model-value="store.setAddressBarVisible($event)"
-        >
-          <div class="rounded-xl inset-panel p-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[12px]">
-            <span class="text-label-secondary font-medium shrink-0">{{
-              t('settings.window.addressBarSearchLabel')
-            }}</span>
-            <UiSegmentedControl
-              class="max-w-full ml-auto"
-              size="xs"
-              :model-value="store.appSettings.addressBarSearchEngine"
-              :options="addressBarSearchOptions"
-              @update:model-value="
-                store.setAddressBarSearchEngine($event as AddressBarSearchEngine)
-              "
-            />
-          </div>
-        </UiSettingRow>
-
         <div data-testid="top-chrome-tier-row" class="py-2.5 hairline-b space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <span class="text-[13px] font-medium text-label-primary shrink-0">{{
               t('settings.window.topChromeTierLabel')
             }}</span>
             <div class="inline-flex items-center gap-1.5 max-w-full ml-auto">
-              <UiSegmentedControl
-                class="max-w-full"
-                size="xs"
-                :model-value="String(store.appSettings.topChromeTier ?? 0)"
-                :options="topChromeTierOptions"
-                @update:model-value="store.setTopChromeTier(sanitizeTopChromeTier(Number($event)))"
-              />
               <button
                 type="button"
-                data-testid="top-chrome-order-swap"
-                class="h-[26px] w-[26px] rounded-full border border-hairline bg-surface-active/80 hover:bg-surface-active text-label-secondary hover:text-label-primary transition-all cursor-pointer flex items-center justify-center shrink-0"
-                :title="t('settings.window.topChromeOrderSwapTip')"
-                :aria-label="t('settings.window.topChromeOrderSwapTip')"
-                @click="toggleTopChromeOrder"
+                data-testid="top-chrome-toggle-address"
+                :aria-pressed="hasDedicatedAddressBarRow"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                :class="
+                  hasDedicatedAddressBarRow
+                    ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300 font-semibold'
+                    : 'ui-control text-label-secondary hover:text-label-primary font-medium'
+                "
+                @click="toggleTopChromeRow('address')"
               >
-                <ArrowLeftRight class="w-3.5 h-3.5" :stroke-width="1.75" />
+                <Check v-if="hasDedicatedAddressBarRow" class="w-3 h-3 shrink-0" :stroke-width="2.2" />
+                <Plus v-else class="w-3 h-3 shrink-0 opacity-70" :stroke-width="2" />
+                <span>{{ t('settings.window.topChromeRowAddress') }}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="top-chrome-toggle-bookmarks"
+                :aria-pressed="hasBookmarkBarRow"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                :class="
+                  hasBookmarkBarRow
+                    ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300 font-semibold'
+                    : 'ui-control text-label-secondary hover:text-label-primary font-medium'
+                "
+                @click="toggleTopChromeRow('bookmarks')"
+              >
+                <Check v-if="hasBookmarkBarRow" class="w-3 h-3 shrink-0" :stroke-width="2.2" />
+                <Plus v-else class="w-3 h-3 shrink-0 opacity-70" :stroke-width="2" />
+                <span>{{ t('settings.window.topChromeRowBookmarks') }}</span>
               </button>
             </div>
           </div>
-          <div class="text-[12px] text-label-tertiary leading-relaxed">
-            {{ t('settings.window.topChromeTierHint') }}
+
+          <div data-testid="address-bar-visible-row" class="space-y-2">
+            <div class="text-[12px] text-label-tertiary leading-relaxed">
+              {{ t('settings.window.topChromeTierHint', { shortcut: addressBarShortcut }) }}
+            </div>
+
+            <div class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-[12px]">
+              <div
+                v-if="hasBothTopChromeRows"
+                data-testid="top-chrome-order-row"
+                class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+              >
+                <span class="text-label-secondary font-medium shrink-0">{{
+                  t('settings.window.topChromeOrderLabel')
+                }}</span>
+                <UiSegmentedControl
+                  class="max-w-full ml-auto"
+                  size="xs"
+                  :model-value="sanitizeTopChromeOrder(store.appSettings.topChromeOrder)"
+                  :options="topChromeOrderOptions"
+                  @update:model-value="updateTopChromeOrder($event as TopChromeOrder)"
+                />
+              </div>
+
+              <div
+                v-if="!hasDedicatedAddressBarRow"
+                data-testid="inline-address-bar-row"
+                class="flex items-center justify-between gap-3"
+              >
+                <div
+                  class="min-w-0 pr-1 cursor-pointer select-none"
+                  @click="store.setAddressBarVisible(!store.appSettings.addressBarVisible)"
+                >
+                  <div class="text-label-secondary font-medium leading-snug">
+                    {{ t('settings.window.addressBarVisibleLabel') }}
+                  </div>
+                  <div class="text-[11px] text-label-tertiary leading-snug mt-0.5">
+                    {{ t('settings.window.addressBarVisibleHint') }}
+                  </div>
+                </div>
+                <UiToggleSwitch
+                  :model-value="store.appSettings.addressBarVisible"
+                  :aria-label="t('settings.window.addressBarVisibleLabel')"
+                  @update:model-value="store.setAddressBarVisible($event)"
+                />
+              </div>
+
+              <div
+                class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+                :class="hasBothTopChromeRows || !hasDedicatedAddressBarRow ? 'hairline-t pt-2.5' : ''"
+              >
+                <span class="text-label-secondary font-medium shrink-0">{{
+                  t('settings.window.addressBarSearchLabel')
+                }}</span>
+                <UiSegmentedControl
+                  class="max-w-full ml-auto"
+                  size="xs"
+                  :model-value="store.appSettings.addressBarSearchEngine"
+                  :options="addressBarSearchOptions"
+                  @update:model-value="
+                    store.setAddressBarSearchEngine($event as AddressBarSearchEngine)
+                  "
+                />
+              </div>
+            </div>
           </div>
         </div>
 

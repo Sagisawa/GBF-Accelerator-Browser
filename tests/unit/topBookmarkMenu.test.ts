@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { NativeImage } from 'electron'
 import type { BookmarkItem } from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
-import { buildTopBookmarkPopupMenuTemplate } from '@main/topBookmarkMenu'
+import { resolveTopChromeToggleTransition } from '@shared/types'
+import { buildTopBookmarkPopupMenuTemplate, buildTopChromeTierAndOrderSubmenu } from '@main/topBookmarkMenu'
 
 const t = (key: string, params?: Record<string, string | number>) => translate('zh', key, params)
 
@@ -237,5 +238,45 @@ describe('topBookmarkMenu', () => {
     expect(submenu).toHaveLength(1)
     expect(submenu[0]?.label).toBe('GBF Wiki')
     expect(submenu[0]?.icon).toBe(fakeWikiIcon)
+  })
+
+  it('maps independent top-chrome row toggles cleanly onto tier/order transitions', () => {
+    expect(resolveTopChromeToggleTransition(0, 'address-first', 'bookmarks')).toEqual({
+      nextTier: 1,
+      nextOrder: 'bookmarks-first',
+    })
+    expect(resolveTopChromeToggleTransition(0, 'bookmarks-first', 'address')).toEqual({
+      nextTier: 1,
+      nextOrder: 'address-first',
+    })
+    expect(resolveTopChromeToggleTransition(1, 'bookmarks-first', 'address')).toEqual({
+      nextTier: 2,
+      nextOrder: 'bookmarks-first',
+    })
+    expect(resolveTopChromeToggleTransition(2, 'address-first', 'address')).toEqual({
+      nextTier: 1,
+      nextOrder: 'bookmarks-first',
+    })
+    expect(resolveTopChromeToggleTransition(2, 'bookmarks-first', 'bookmarks')).toEqual({
+      nextTier: 1,
+      nextOrder: 'address-first',
+    })
+    expect(resolveTopChromeToggleTransition(1, 'bookmarks-first', 'bookmarks')).toEqual({
+      nextTier: 0,
+      nextOrder: 'bookmarks-first',
+    })
+
+    // Submenu updates order before tier so single-row transitions never animate through the wrong row
+    const callLog: string[] = []
+    const submenu = buildTopChromeTierAndOrderSubmenu({
+      currentTier: 0,
+      currentOrder: 'address-first',
+      t,
+      onSelectOrder: (order) => callLog.push(`order:${order}`),
+      onSelectTier: (tier) => callLog.push(`tier:${tier}`),
+    })
+    expect(submenu[3]?.enabled).toBe(true)
+    submenu[1]!.click?.({} as never, undefined, {} as never)
+    expect(callLog).toEqual(['order:bookmarks-first', 'tier:1'])
   })
 })

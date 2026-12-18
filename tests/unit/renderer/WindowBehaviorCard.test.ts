@@ -423,7 +423,7 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.find('[data-testid="quick-sites-panel"]').exists()).toBe(false)
   })
 
-  it('updates topChromeTier segmented control', async () => {
+  it('toggles top chrome address & bookmark rows independently and exposes row order when both are shown', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -454,28 +454,80 @@ describe('WindowBehaviorCard.vue', () => {
       global: { plugins: [pinia] },
     })
 
-    const tierRow = wrapper.get('[data-testid="top-chrome-tier-row"]')
-    const bookmarksBtn = tierRow
-      .findAll('button')
-      .find((btn) => btn.text().trim() === translate('zh', 'settings.window.topChromeTierBookmarks'))
-    expect(bookmarksBtn).toBeDefined()
-    await bookmarksBtn!.trigger('click')
-    expect(setTierSpy).toHaveBeenCalledWith(2)
+    const addressBtn = wrapper.get('[data-testid="top-chrome-toggle-address"]')
+    const bookmarksBtn = wrapper.get('[data-testid="top-chrome-toggle-bookmarks"]')
 
-    const swapBtn = tierRow.get('[data-testid="top-chrome-order-swap"]')
-    await swapBtn.trigger('click')
-    expect(setOrderSpy).toHaveBeenCalledWith('bookmarks-first')
+    // Default single row: neither row is active, inline toggle is visible, row order is hidden
+    expect(addressBtn.attributes('aria-pressed')).toBe('false')
+    expect(bookmarksBtn.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="top-chrome-order-row"]').exists()).toBe(false)
 
-    // Tier labels dynamically reflect swapped order (Tier 1 -> bookmarks, Tier 2 -> address)
-    const tierRowButtons = tierRow
+    // Clicking Bookmarks directly enables bookmarks-only (order -> bookmarks-first, tier -> 1)
+    await bookmarksBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setOrderSpy).toHaveBeenLastCalledWith('bookmarks-first')
+    expect(setTierSpy).toHaveBeenLastCalledWith(1)
+    expect(addressBtn.attributes('aria-pressed')).toBe('false')
+    expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
+    // Bookmarks-only still has no dedicated address row -> inline toolbar address toggle stays visible
+    expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="top-chrome-order-row"]').exists()).toBe(false)
+
+    // Clicking Address opens both rows (tier -> 2): hides inline toggle, reveals row order control
+    await addressBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setTierSpy).toHaveBeenLastCalledWith(2)
+    expect(addressBtn.attributes('aria-pressed')).toBe('true')
+    expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="address-bar-visible-row"]').text()).toContain('Bing')
+
+    const orderRow = wrapper.get('[data-testid="top-chrome-order-row"]')
+    const addressTopBtn = orderRow
       .findAll('button')
-      .slice(0, 3)
-      .map((b) => b.text().trim())
-    expect(tierRowButtons).toEqual([
-      translate('zh', 'settings.window.topChromeTierCompact'),
-      translate('zh', 'settings.window.topChromeTierBookmarks'),
-      translate('zh', 'settings.window.topChromeTierAddress'),
-    ])
-    expect(translate('zh', 'settings.window.topChromeTierCompact')).toBe('默认单行')
+      .find((b) => b.text().trim() === translate('zh', 'settings.window.topChromeOrderAddressFirst'))
+    expect(addressTopBtn).toBeDefined()
+    await addressTopBtn!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setOrderSpy).toHaveBeenLastCalledWith('address-first')
+
+    // Unchecking Bookmarks while both are shown collapses cleanly to address-only (tier -> 1)
+    await bookmarksBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setTierSpy).toHaveBeenLastCalledWith(1)
+    expect(addressBtn.attributes('aria-pressed')).toBe('true')
+    expect(bookmarksBtn.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('[data-testid="top-chrome-order-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(false)
+
+    // Unchecking Address collapses back to single row (tier -> 0) and restores inline toggle
+    await addressBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setTierSpy).toHaveBeenLastCalledWith(0)
+    expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(true)
+
+    // Rapid consecutive clicks on Bookmarks then Address serialize cleanly instead of racing to tier 1
+    let releaseFirstOrder!: () => void
+    const firstOrderGate = new Promise<void>((resolve) => {
+      releaseFirstOrder = resolve
+    })
+    setOrderSpy.mockImplementationOnce(async (order) => {
+      await firstOrderGate
+      store.appSettings.topChromeOrder = order
+      return { ...store.appSettings }
+    })
+    store.appSettings.topChromeOrder = 'address-first'
+    await wrapper.vm.$nextTick()
+
+    void bookmarksBtn.trigger('click')
+    void addressBtn.trigger('click')
+    releaseFirstOrder()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await wrapper.vm.$nextTick()
+    expect(store.appSettings.topChromeOrder).toBe('bookmarks-first')
+    expect(store.appSettings.topChromeTier).toBe(2)
+    expect(addressBtn.attributes('aria-pressed')).toBe('true')
+    expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
   })
 })
