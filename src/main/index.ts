@@ -53,6 +53,7 @@ import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { QuickSiteFaviconService } from './quickSiteFaviconService'
 import { diffAppSettingsChanges, shouldResyncImmersiveHandle } from './settingsSyncDiff'
 import { UpdateDialogWindow } from './updateDialogWindow'
+import { createElectronManualRedirectFetch } from './electronFetch'
 import { UpdaterManager } from './updaterManager'
 import { isMacScrollSwipeMonitorActive } from './macClipHelper'
 import { isSystemSwipeBetweenPagesEnabled } from './macTrackpadSwipeBack'
@@ -1200,7 +1201,10 @@ async function bootstrap(): Promise<void> {
     },
     getLanguage,
     getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
-    fetchFn: net.fetch as unknown as typeof fetch,
+    fetchFn: createElectronManualRedirectFetch({
+      fallbackFetch: net.fetch.bind(net),
+      netRequest: net.request.bind(net),
+    }) as typeof fetch,
     copyTextFn: (text) => clipboard.writeText(text),
     openPathFn: (targetPath) => shell.openPath(targetPath),
     showItemInFolderFn: (targetPath) => shell.showItemInFolder(targetPath),

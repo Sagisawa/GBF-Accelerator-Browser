@@ -76,6 +76,7 @@ import {
   readImageFileAsDataUrl,
   stripUrlFragment,
 } from './extensionBridge/urlAndIconUtils'
+import { createElectronSessionFetch } from './electronFetch'
 import { fetchWithSafeRedirects, readResponseBytesLimited } from './userscripts/remoteFetch'
 export type {
   BridgeExtensionState,
@@ -1608,9 +1609,9 @@ export class ExtensionHostBridge {
       }
 
       const session = this.adapter.getGameSession()
-      if (session && typeof session.fetch === 'function') {
+      const sessionFetch = createElectronSessionFetch(session)
+      if (session && sessionFetch) {
         try {
-          const sessionFetch = session.fetch.bind(session)
           const resolveProxy =
             typeof session.resolveProxy === 'function'
               ? (url: string) => session.resolveProxy(url)

@@ -44,6 +44,7 @@ import {
   type UserscriptRequireSource,
 } from './userscripts/mv3Templates'
 import { pickSafePort } from './extensionBridge/netPorts'
+import { createElectronSessionFetch } from './electronFetch'
 import {
   fetchWithSafeRedirects,
   type SafeRedirectLookup,
@@ -483,10 +484,11 @@ export class UserscriptHost {
         resolveProxy: getElectronDefaultSessionProxyResolver(),
       })
     }
-    if (this.gameSession && typeof this.gameSession.fetch === 'function') {
+    const gameSessionFetch = createElectronSessionFetch(this.gameSession)
+    if (this.gameSession && gameSessionFetch) {
       const ses = this.gameSession
       candidates.push({
-        fetcher: (u, init) => ses.fetch(u, init as never) as unknown as Promise<Response>,
+        fetcher: gameSessionFetch,
         resolveProxy:
           typeof ses.resolveProxy === 'function' ? (u) => ses.resolveProxy(u) : undefined,
       })
@@ -1334,13 +1336,16 @@ export class UserscriptHost {
           if (netFetch) {
             fetcher = netFetch
             relayResolveProxy = getElectronDefaultSessionProxyResolver()
-          } else if (this.gameSession && typeof this.gameSession.fetch === 'function') {
-            const ses = this.gameSession
-            fetcher = (u, init) => ses.fetch(u, init as never) as unknown as Promise<Response>
-            relayResolveProxy =
-              typeof ses.resolveProxy === 'function' ? (u) => ses.resolveProxy(u) : undefined
           } else {
-            fetcher = fetch
+            const gameSessionFetch = createElectronSessionFetch(this.gameSession)
+            if (this.gameSession && gameSessionFetch) {
+              const ses = this.gameSession
+              fetcher = gameSessionFetch
+              relayResolveProxy =
+                typeof ses.resolveProxy === 'function' ? (u) => ses.resolveProxy(u) : undefined
+            } else {
+              fetcher = fetch
+            }
           }
         }
       }

@@ -1,6 +1,11 @@
 import crypto from 'node:crypto'
 import dns from 'node:dns'
 import { isIP } from 'node:net'
+import {
+  createElectronManualRedirectFetch,
+  createElectronSessionFetch,
+  type ElectronNetRequestFactory,
+} from '../electronFetch'
 
 const MAX_SAFE_REDIRECTS = 5
 
@@ -442,7 +447,10 @@ export function getElectronUserscriptRelayFetch():
       })
     }
 
-    const sesFetch = ses.fetch.bind(ses)
+    const sesFetch = createElectronSessionFetch(ses)
+    if (!sesFetch) {
+      return null
+    }
     return async (url: string, init?: RequestInit) => {
       const { directHeaders, deferredHeaders } = splitUserscriptRelayHeaders(init?.headers)
       if (Object.keys(deferredHeaders).length === 0) {
@@ -496,9 +504,22 @@ export function getElectronNetFetch(): ((url: string, init?: RequestInit) => Pro
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const electron = require('electron') as {
-      net?: { fetch?: (url: string, init?: RequestInit) => Promise<Response> }
+      net?: {
+        fetch?: (url: string, init?: RequestInit) => Promise<Response>
+        request?: ElectronNetRequestFactory
+      }
     }
-    return typeof electron?.net?.fetch === 'function' ? electron.net.fetch.bind(electron.net) : null
+    if (typeof electron?.net?.fetch !== 'function') {
+      return null
+    }
+    const wrapped = createElectronManualRedirectFetch({
+      fallbackFetch: electron.net.fetch.bind(electron.net),
+      netRequest:
+        typeof electron.net.request === 'function'
+          ? electron.net.request.bind(electron.net)
+          : null,
+    })
+    return (url, init) => wrapped(url, init)
   } catch {
     return null
   }

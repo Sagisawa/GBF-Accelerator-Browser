@@ -24,6 +24,10 @@ import {
   isDecodableDataUrl,
 } from './quickSiteFaviconLinks'
 import {
+  createElectronManualRedirectFetch,
+  createElectronSessionFetch,
+} from './electronFetch'
+import {
   fetchWithSafeRedirects,
   isBlockedRemoteHostname,
   readResponseBytesLimited,
@@ -1068,7 +1072,9 @@ export class QuickSiteFaviconService {
 
   private resolveTransport(browsingSession?: Electron.Session): FaviconFetchFn | null {
     if (browsingSession && typeof browsingSession.fetch === 'function') {
-      return browsingSession.fetch.bind(browsingSession)
+      return createElectronSessionFetch(browsingSession, {
+        netRequest: typeof net?.request === 'function' ? net.request.bind(net) : null,
+      })
     }
     return this.resolveFetchFn()
   }
@@ -1106,7 +1112,9 @@ export class QuickSiteFaviconService {
         }
         if (typeof ses.fetch === 'function') {
           this.resolvedFetchSession = ses
-          this.resolvedFetchFn = ses.fetch.bind(ses)
+          this.resolvedFetchFn = createElectronSessionFetch(ses, {
+            netRequest: typeof net?.request === 'function' ? net.request.bind(net) : null,
+          })
           return this.resolvedFetchFn
         }
       }
@@ -1115,7 +1123,10 @@ export class QuickSiteFaviconService {
     }
     try {
       if (typeof net?.fetch === 'function') {
-        this.resolvedFetchFn = net.fetch.bind(net)
+        this.resolvedFetchFn = createElectronManualRedirectFetch({
+          fallbackFetch: net.fetch.bind(net),
+          netRequest: typeof net?.request === 'function' ? net.request.bind(net) : null,
+        })
         return this.resolvedFetchFn
       }
     } catch {
