@@ -4,10 +4,10 @@
   <b>简体中文</b> | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a>
 </p>
 
-基于 **Electron 45.7.0（Chromium 156）+ Vue 3.5** 构建的《碧蓝幻想（Granblue Fantasy）》专用桌面浏览器壳，直连 Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** 本地静态资源缓存与透明代理引擎，并以非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展（同时提供默认关闭的实验性自定义已解压扩展与本地 `.user.js` 用户脚本宿主）。
+基于 **Electron 45.8.2（Chromium 156）+ Vue 3.5** 构建的《碧蓝幻想（Granblue Fantasy）》专用桌面浏览器壳，直连 Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** 本地静态资源缓存与透明代理引擎，并以非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展（同时提供默认关闭的实验性自定义已解压扩展与本地 `.user.js` 用户脚本宿主）。
 
 [![Release](https://img.shields.io/github/v/release/Sagisawa/GBF-Accelerator-Browser?color=blue&logo=github)](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)
-[![Electron](https://img.shields.io/badge/Electron-45.7.0%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-45.8.2%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)

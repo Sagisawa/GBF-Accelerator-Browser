@@ -4,10 +4,10 @@
   <a href="README.md">简体中文</a> | <a href="README.en.md">English</a> | <b>日本語</b>
 </p>
 
-**Electron 45.7.0（Chromium 156）+ Vue 3.5** で構築された『グランブルーファンタジー（Granblue Fantasy）』向け専用デスクトップブラウザシェルです。Go 製の高速静的キャッシュ＆透過プロキシエンジン **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** を統合し、展開済み Tarou 拡張機能を非破壊 MV3 ホストとしてネイティブにマウントします（既定オフの実験機能として、カスタム展開済み MV3 拡張機能およびローカル `.user.js` ユーザースクリプトホストにも対応）。
+**Electron 45.8.2（Chromium 156）+ Vue 3.5** で構築された『グランブルーファンタジー（Granblue Fantasy）』向け専用デスクトップブラウザシェルです。Go 製の高速静的キャッシュ＆透過プロキシエンジン **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** を統合し、展開済み Tarou 拡張機能を非破壊 MV3 ホストとしてネイティブにマウントします（既定オフの実験機能として、カスタム展開済み MV3 拡張機能およびローカル `.user.js` ユーザースクリプトホストにも対応）。
 
 [![Release](https://img.shields.io/github/v/release/Sagisawa/GBF-Accelerator-Browser?color=blue&logo=github)](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)
-[![Electron](https://img.shields.io/badge/Electron-45.7.0%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-45.8.2%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)

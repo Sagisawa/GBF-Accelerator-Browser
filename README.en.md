@@ -4,10 +4,10 @@
   <a href="README.md">简体中文</a> | <b>English</b> | <a href="README.ja.md">日本語</a>
 </p>
 
-A clean-room desktop browser shell for **Granblue Fantasy** built with **Electron 45.7.0 (Chromium 156) + Vue 3.5**, tightly integrated with the Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** local static asset cache / transparent proxy engine and a non-destructive MV3 host for the unpacked Tarou extension (plus opt-in experimental hosts for custom unpacked MV3 extensions and local `.user.js` userscripts, disabled by default).
+A clean-room desktop browser shell for **Granblue Fantasy** built with **Electron 45.8.2 (Chromium 156) + Vue 3.5**, tightly integrated with the Go **[GBF-Accelerator](https://github.com/Sagisawa/GBF-Accelerator)** local static asset cache / transparent proxy engine and a non-destructive MV3 host for the unpacked Tarou extension (plus opt-in experimental hosts for custom unpacked MV3 extensions and local `.user.js` userscripts, disabled by default).
 
 [![Release](https://img.shields.io/github/v/release/Sagisawa/GBF-Accelerator-Browser?color=blue&logo=github)](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)
-[![Electron](https://img.shields.io/badge/Electron-45.7.0%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-45.8.2%20(Chromium%20156)-47848F.svg?logo=electron)](https://www.electronjs.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg?logo=vue.js)](https://vuejs.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Universal%202-informational.svg)]()
 [![Build](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml/badge.svg)](https://github.com/Sagisawa/GBF-Accelerator-Browser/actions/workflows/release.yml)

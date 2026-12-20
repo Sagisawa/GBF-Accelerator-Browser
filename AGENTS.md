@@ -3,7 +3,7 @@
 > **优先级**: **P0 安全与页面零侵入 > P1 极致速度与低延迟 > P2 反向克制**。违反 P0 或测试诚信法则必须立即回滚。
 
 ## 定位与分支边界
-- **架构**: Electron 45.7.0 (Chromium 156) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
+- **架构**: Electron 45.8.2 (Chromium 156) + Vue 3.5 桌面壳，直连 Go `GBF-Accelerator` 静态缓存/透明代理，通过非破坏性 MV3 宿主原生挂载解包版 Tarou 扩展。
 - **分支边界**: `main` 仅承载“浏览器壳 + Go 加速集成 + Tarou 宿主”；战斗/掉落原型代码不属于该分支，未经明确指示严禁引入。
 - **扩展通用层与 Tarou 预设边界**: 通用扩展/窗口基础设施（`extensionStaging/`、`extensionCompatProfile.ts`、`extensionHostBridge.ts`、`windowDockManager.ts`、`windowManager.ts`、`toolPanelWindow.ts`、`companionWindow.ts`、`shellStore.ts`）严禁新增 Tarou 硬编码，Tarou 专属逻辑仅收口于 `tarouCompatProfile.ts` / `tarouExtensionHost.ts` / `tarouPanelStyle.ts` / `stores/shell/tarouActions.ts`；新代码调用通用槽位方法（`PrimarySidePanel` / `ExtensionPopup`），同时保留既有持久化键与 `@deprecated` 别名以兼容升级。
 
