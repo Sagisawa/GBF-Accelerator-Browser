@@ -29,6 +29,8 @@ import {
   detectCanAutoInstall,
   detectUpdateInstallMode,
   normalizeReleaseNotes,
+  parseGithubExpandedAssetsHtml,
+  parseGithubReleaseAtomEntry,
   UpdaterManager,
   type AutoUpdaterLike,
 } from '../../src/main/updaterManager'
@@ -876,8 +878,10 @@ describe('UpdaterManager lifecycle & user choices', () => {
     expect(requestedUrls).toEqual([
       'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
       'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases.atom',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/expanded_assets/v1.5.0',
     ])
-    expect(cacheModes).toEqual(['no-cache', 'no-cache'])
+    expect(cacheModes).toEqual(['no-cache', 'no-cache', 'no-cache', 'no-cache'])
     expect(state.phase).toBe('available')
     expect(state.availableVersion).toBe('1.5.0')
     expect(state.selectedAsset).toBeNull()
@@ -890,6 +894,7 @@ describe('UpdaterManager lifecycle & user choices', () => {
   })
 
   it('reports not-available when 403 web fallback resolves to current version and extracts tag from redirected HTML URL', async () => {
+    const requestedUrls: string[] = []
     const mgr = new UpdaterManager({
       currentVersion: '1.5.0',
       isPackaged: true,
@@ -901,6 +906,7 @@ describe('UpdaterManager lifecycle & user choices', () => {
       getLanguage: () => 'en',
       fetchFn: (async (url: string | URL | Request) => {
         const u = String(url)
+        requestedUrls.push(u)
         if (u.includes('api.github.com')) {
           return new Response('rate limited', { status: 403 })
         }
@@ -915,6 +921,11 @@ describe('UpdaterManager lifecycle & user choices', () => {
     const state = await mgr.checkForUpdates({ manual: true })
     expect(state.phase).toBe('not-available')
     expect(state.error).toBeNull()
+    // Up-to-date checks must not fetch releases.atom or expanded_assets unnecessarily.
+    expect(requestedUrls).toEqual([
+      'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+    ])
     mgr.dispose()
   })
 
@@ -985,6 +996,8 @@ describe('UpdaterManager lifecycle & user choices', () => {
     expect(requestedUrls).toEqual([
       'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest',
       'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases.atom',
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/expanded_assets/v1.6.0',
     ])
     expect(state.phase).toBe('available')
     expect(state.availableVersion).toBe('1.6.0')
@@ -1519,5 +1532,502 @@ describe('UpdaterManager Wave 2 hardening', () => {
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('GitHub web fallback enrichment (Atom + expanded_assets)', () => {
+  const REPO_URL = 'https://github.com/Sagisawa/GBF-Accelerator-Browser'
+  const SAMPLE_DMG_SHA = 'a'.repeat(64)
+  const SAMPLE_ZIP_SHA = 'b'.repeat(64)
+  const SAMPLE_EXE_SHA = 'c'.repeat(64)
+
+  function buildSampleAtomXml(): string {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1471177544/v1.6.0-beta.1</id>
+    <updated>2026-12-10T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="${REPO_URL}/releases/tag/v1.6.0-beta.1"/>
+    <title>v1.6.0-beta.1</title>
+    <content type="html">&lt;p&gt;Pre-release notes&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1471177544/v1.5.0</id>
+    <updated>2026-12-07T02:26:06Z</updated>
+    <link rel="alternate" type="text/html" href="${REPO_URL}/releases/tag/v1.5.0"/>
+    <title>GBF Accelerator Browser v1.5.0</title>
+    <content type="html">&lt;h2&gt;更新内容&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;顶栏地址栏 &amp;amp; 伴随窗&lt;/strong&gt;：支持 &lt;code&gt;&amp;lt;script&amp;gt;&lt;/code&gt; 转义与 &lt;code&gt;Cmd+D&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;details&gt;&lt;summary&gt;English Notes&lt;/summary&gt;&lt;ul&gt;&lt;li&gt;Added web fallback parity.&lt;/li&gt;&lt;/ul&gt;&lt;/details&gt;</content>
+  </entry>
+</feed>`
+  }
+
+  function buildSampleExpandedAssetsHtml(params?: {
+    tag?: string
+    dmgSha?: string
+    zipSha?: string
+    exeSha?: string
+  }): string {
+    const tag = params?.tag ?? 'v1.5.0'
+    const dmgSha = params?.dmgSha ?? SAMPLE_DMG_SHA
+    const zipSha = params?.zipSha ?? SAMPLE_ZIP_SHA
+    const exeSha = params?.exeSha ?? SAMPLE_EXE_SHA
+    return `<div class="Box">
+  <ul>
+    <li class="Box-row">
+      <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/${tag}/GBF-Accelerator-Browser-1.5.0-universal.dmg">
+        <span>GBF-Accelerator-Browser-1.5.0-universal.dmg</span>
+      </a>
+      <span class="Truncate-text">sha256:${dmgSha}</span>
+      <clipboard-copy value="sha256:${dmgSha}"></clipboard-copy>
+      <span>224 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/${tag}/GBF-Accelerator-Browser-1.5.0-win.zip">
+        <span>GBF-Accelerator-Browser-1.5.0-win.zip</span>
+      </a>
+      <span class="Truncate-text">sha256:${zipSha}</span>
+      <span>166 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/${tag}/GBF-Accelerator-Browser-Setup-1.5.0.exe">
+        <span>GBF-Accelerator-Browser-Setup-1.5.0.exe</span>
+      </a>
+      <span class="Truncate-text">sha256:${exeSha}</span>
+      <span>134 MB</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/${tag}/latest.yml">latest.yml</a>
+      <span>sha256:${'d'.repeat(64)}</span>
+    </li>
+    <li class="Box-row">
+      <a href="/Sagisawa/GBF-Accelerator-Browser/archive/refs/tags/${tag}.zip">Source code (zip)</a>
+    </li>
+  </ul>
+</div>`
+  }
+
+  it('parses target release entry from releases.atom with single-pass XML entity decoding and repo scoping', () => {
+    const parsed = parseGithubReleaseAtomEntry(buildSampleAtomXml(), 'v1.5.0', REPO_URL)
+    expect(parsed).not.toBeNull()
+    expect(parsed?.publishedAt).toBe('2026-12-07T02:26:06Z')
+    expect(parsed?.bodyHtml).toContain('<h2>更新内容</h2>')
+    // Single-pass decoding keeps HTML-escaped `<script>` intact for normalizeReleaseNotes()
+    expect(parsed?.bodyHtml).toContain('<code>&lt;script&gt;</code>')
+    expect(parsed?.bodyHtml).toContain('顶栏地址栏 &amp; 伴随窗')
+
+    const notes = normalizeReleaseNotes(parsed?.bodyHtml)
+    expect(notes).toContain('## 更新内容')
+    expect(notes).toContain('- **顶栏地址栏 & 伴随窗**：支持 `<script>` 转义与 `Cmd+D`。')
+    expect(notes).toContain('English Notes\n\n- Added web fallback parity.')
+
+    const blocks = parseReleaseNotesBlocks(notes)
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: '更新内容' })
+
+    // Supports CDATA and <id> fallback when <link> is absent, while rejecting foreign repo links.
+    const cdataXml = `<feed>
+      <entry>
+        <id>tag:github.com,2008:Repository/999/v2.0.0</id>
+        <updated>2026-12-15T10:00:00Z</updated>
+        <link href="https://github.com/other/repo/releases/tag/v2.0.0"/>
+        <content type="html"><![CDATA[<p>Foreign repo notes</p>]]></content>
+      </entry>
+      <entry>
+        <id>tag:github.com,2008:Repository/1471177544/v2.0.0</id>
+        <updated>2026-12-16T10:00:00Z</updated>
+        <content type="html"><![CDATA[<p>Local CDATA &lt;tag&gt;</p>]]></content>
+      </entry>
+    </feed>`
+    const cdataParsed = parseGithubReleaseAtomEntry(cdataXml, 'v2.0.0', REPO_URL)
+    expect(cdataParsed).toEqual({
+      publishedAt: '2026-12-16T10:00:00Z',
+      bodyHtml: '<p>Local CDATA &lt;tag&gt;</p>',
+    })
+  })
+
+  it('parses expanded_assets HTML rows strictly scoped to repo/tag and guards ambiguous digests', () => {
+    const html = `<ul>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-universal.dmg">dmg</a>
+        <span>sha256:${SAMPLE_DMG_SHA.toUpperCase()}</span>
+        <clipboard-copy value="sha256:${SAMPLE_DMG_SHA}"></clipboard-copy>
+      </li>
+      <li class="Box-row">
+        <a href="https://evil.example.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/evil.dmg">evil</a>
+        <span>sha256:${'1'.repeat(64)}</span>
+      </li>
+      <li class="Box-row">
+        <a href="/other/repo/releases/download/v1.5.0/other.dmg">other</a>
+        <span>sha256:${'2'.repeat(64)}</span>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.4.0/old.dmg">old</a>
+        <span>sha256:${'3'.repeat(64)}</span>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/query.dmg?token=1">query</a>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/%2e%2e%2fescape.dmg">traversal</a>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-win.zip">zip</a>
+        <span>sha256:${'4'.repeat(64)}</span>
+        <span>sha256:${'5'.repeat(64)}</span>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/GBF-Accelerator-Browser-Setup-1.5.0.exe">exe</a>
+        <a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-mac.zip">mac</a>
+        <span>sha256:${'6'.repeat(64)}</span>
+      </li>
+      <li class="Box-row">
+        <a href="/Sagisawa/GBF-Accelerator-Browser/archive/refs/tags/v1.5.0.zip">Source code</a>
+      </li>
+    </ul>`
+
+    const parsed = parseGithubExpandedAssetsHtml(html, REPO_URL, 'v1.5.0')
+    expect(parsed).toEqual([
+      {
+        name: 'GBF-Accelerator-Browser-1.5.0-universal.dmg',
+        browser_download_url: `${REPO_URL}/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-universal.dmg`,
+        size: 0,
+        digest: `sha256:${SAMPLE_DMG_SHA}`,
+      },
+      {
+        name: 'GBF-Accelerator-Browser-1.5.0-win.zip',
+        browser_download_url: `${REPO_URL}/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-win.zip`,
+        size: 0,
+      },
+      {
+        name: 'GBF-Accelerator-Browser-Setup-1.5.0.exe',
+        browser_download_url: `${REPO_URL}/releases/download/v1.5.0/GBF-Accelerator-Browser-Setup-1.5.0.exe`,
+        size: 0,
+      },
+      {
+        name: 'GBF-Accelerator-Browser-1.5.0-mac.zip',
+        browser_download_url: `${REPO_URL}/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-mac.zip`,
+        size: 0,
+      },
+    ])
+  })
+
+  it('restores full release notes, date, assets, and in-app DMG download on macOS when GitHub API returns 403', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-web-fallback-'))
+    try {
+      const dmgBytes = Buffer.from('fake-dmg-binary-payload')
+      const dmgSha = crypto.createHash('sha256').update(dmgBytes).digest('hex')
+      const mgr = new UpdaterManager({
+        currentVersion: '0.0.1',
+        isPackaged: true,
+        platform: 'darwin',
+        arch: 'arm64',
+        execPath: '/Applications/GBF Accelerator Browser.app/Contents/MacOS/GBF',
+        downloadsPath: tempDir,
+        userDataPath: tempDir,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'not-now',
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response('API rate limit exceeded', {
+              status: 403,
+              headers: { 'x-ratelimit-remaining': '0' },
+            })
+          }
+          if (u === `${REPO_URL}/releases/latest`) {
+            return new Response(JSON.stringify({ id: 471733803, tag_name: 'v1.5.0' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+          if (u === `${REPO_URL}/releases.atom`) {
+            return new Response(buildSampleAtomXml(), {
+              status: 200,
+              headers: { 'content-type': 'application/atom+xml' },
+            })
+          }
+          if (u === `${REPO_URL}/releases/expanded_assets/v1.5.0`) {
+            return new Response(buildSampleExpandedAssetsHtml({ dmgSha }), {
+              status: 200,
+              headers: { 'content-type': 'text/html' },
+            })
+          }
+          if (u.endsWith('/GBF-Accelerator-Browser-1.5.0-universal.dmg')) {
+            return new Response(dmgBytes, {
+              status: 200,
+              headers: { 'content-length': String(dmgBytes.byteLength) },
+            })
+          }
+          return new Response('Not Found', { status: 404 })
+        }) as typeof fetch,
+      })
+
+      const checked = await mgr.checkForUpdates({ manual: true })
+      expect(checked.phase).toBe('available')
+      expect(checked.availableVersion).toBe('1.5.0')
+      expect(checked.releaseDate).toBe('2026-12-07T02:26:06Z')
+      expect(checked.releaseNotes).toContain('## 更新内容')
+      expect(checked.releaseNotes).toContain('顶栏地址栏 & 伴随窗')
+      expect(checked.availableAssets).toHaveLength(3)
+      expect(checked.selectedAsset).toEqual({
+        name: 'GBF-Accelerator-Browser-1.5.0-universal.dmg',
+        url: `${REPO_URL}/releases/download/v1.5.0/GBF-Accelerator-Browser-1.5.0-universal.dmg`,
+        size: 0,
+        sha256: dmgSha,
+        kind: 'mac-dmg',
+      })
+
+      const downloaded = await mgr.downloadUpdate()
+      expect(downloaded.phase).toBe('downloaded')
+      expect(downloaded.canOpenDownloadedFile).toBe(true)
+      expect(downloaded.downloadedFilePath).toBe(
+        path.join(tempDir, 'GBF-Accelerator-Browser-1.5.0-universal.dmg'),
+      )
+      expect(downloaded.progress?.total).toBe(dmgBytes.byteLength)
+      expect(fs.readFileSync(downloaded.downloadedFilePath!)).toEqual(dmgBytes)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('supports verified Windows portable self-update via expanded_assets SHA-256 when GitHub API returns 403', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-portable-web-fallback-'))
+    try {
+      const zipBytes = Buffer.from('fake-portable-zip-archive')
+      const zipSha = crypto.createHash('sha256').update(zipBytes).digest('hex')
+      const stagedCalls: string[] = []
+      const mgr = new UpdaterManager({
+        currentVersion: '0.0.1',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        execPath: path.join(tempDir, 'GBF Accelerator Browser.exe'),
+        downloadsPath: tempDir,
+        userDataPath: tempDir,
+        fsExistsSync: () => false,
+        fsReaddirSync: () => ['GBF Accelerator Browser.exe'],
+        isDirWritableFn: () => true,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'not-now',
+        stagePortableZipFn: async (opts) => {
+          stagedCalls.push(opts.zipPath)
+          return {
+            unpackedRootDir: path.join(opts.stagingDir, 'unpacked'),
+            exeName: opts.expectedExeName,
+          }
+        },
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('api.github.com')) {
+            return new Response('rate limit', { status: 403 })
+          }
+          if (u === `${REPO_URL}/releases/latest`) {
+            return new Response(JSON.stringify({ id: 471733803, tag_name: 'v1.5.0' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+          if (u === `${REPO_URL}/releases.atom`) {
+            return new Response(buildSampleAtomXml(), { status: 200 })
+          }
+          if (u === `${REPO_URL}/releases/expanded_assets/v1.5.0`) {
+            return new Response(buildSampleExpandedAssetsHtml({ zipSha }), { status: 200 })
+          }
+          if (u.endsWith('/GBF-Accelerator-Browser-1.5.0-win.zip')) {
+            return new Response(zipBytes, {
+              status: 200,
+              headers: { 'content-length': String(zipBytes.byteLength) },
+            })
+          }
+          return new Response('Not Found', { status: 404 })
+        }) as typeof fetch,
+      })
+
+      const checked = await mgr.checkForUpdates({ manual: true })
+      expect(checked.phase).toBe('available')
+      expect(checked.selectedAsset?.name).toBe('GBF-Accelerator-Browser-1.5.0-win.zip')
+      expect(checked.selectedAsset?.sha256).toBe(zipSha)
+
+      const downloaded = await mgr.downloadUpdate()
+      expect(downloaded.phase).toBe('downloaded')
+      expect(stagedCalls).toHaveLength(1)
+      mgr.dispose()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves Atom release notes and date when expanded_assets fails or redirects off-origin', async () => {
+    const openedUrls: string[] = []
+    const mgr = new UpdaterManager({
+      currentVersion: '0.0.1',
+      isPackaged: true,
+      platform: 'darwin',
+      execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'update',
+      openExternalFn: async (url) => {
+        openedUrls.push(url)
+      },
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('api.github.com')) {
+          return new Response('rate limit', { status: 403 })
+        }
+        if (u === `${REPO_URL}/releases/latest`) {
+          return new Response(JSON.stringify({ id: 471733803, tag_name: 'v1.5.0' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (u === `${REPO_URL}/releases.atom`) {
+          return new Response(buildSampleAtomXml(), { status: 200 })
+        }
+        if (u === `${REPO_URL}/releases/expanded_assets/v1.5.0`) {
+          const evilResp = new Response(buildSampleExpandedAssetsHtml(), { status: 200 })
+          Object.defineProperty(evilResp, 'url', {
+            value: 'https://evil.example.com/releases/expanded_assets/v1.5.0',
+          })
+          return evilResp
+        }
+        return new Response('Not Found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(state.phase).toBe('available')
+    expect(state.releaseDate).toBe('2026-12-07T02:26:06Z')
+    expect(state.releaseNotes).toContain('## 更新内容')
+    expect(state.availableAssets).toEqual([])
+    expect(state.selectedAsset).toBeNull()
+    expect(openedUrls).toEqual([`${REPO_URL}/releases/tag/v1.5.0`])
+    mgr.dispose()
+  })
+
+  it('does not mutate state if disposed while Atom and expanded_assets enrichment requests are in-flight', async () => {
+    let resolveAtom!: (resp: Response) => void
+    let resolveAssets!: (resp: Response) => void
+    let bothStarted!: () => void
+    let startedCount = 0
+    const enrichmentStarted = new Promise<void>((resolve) => {
+      bothStarted = resolve
+    })
+
+    const mgr = new UpdaterManager({
+      currentVersion: '0.0.1',
+      isPackaged: true,
+      platform: 'darwin',
+      execPath: '/Applications/GBF.app/Contents/MacOS/GBF',
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('api.github.com')) {
+          return new Response('rate limit', { status: 403 })
+        }
+        if (u === `${REPO_URL}/releases/latest`) {
+          return new Response(JSON.stringify({ id: 471733803, tag_name: 'v1.5.0' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (u === `${REPO_URL}/releases.atom`) {
+          startedCount += 1
+          if (startedCount === 2) bothStarted()
+          return await new Promise<Response>((resolve) => {
+            resolveAtom = resolve
+          })
+        }
+        if (u === `${REPO_URL}/releases/expanded_assets/v1.5.0`) {
+          startedCount += 1
+          if (startedCount === 2) bothStarted()
+          return await new Promise<Response>((resolve) => {
+            resolveAssets = resolve
+          })
+        }
+        return new Response('Not Found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const pending = mgr.checkForUpdates({ manual: true })
+    await enrichmentStarted
+    mgr.dispose()
+    resolveAtom(new Response(buildSampleAtomXml(), { status: 200 }))
+    resolveAssets(new Response(buildSampleExpandedAssetsHtml(), { status: 200 }))
+
+    const finalState = await pending
+    expect(finalState.phase).toBe('checking')
+    expect(finalState.availableVersion).toBeNull()
+  })
+
+  it('falls back to expanded_assets for NSIS direct-link drawer when GitHub tag API returns 403', async () => {
+    const adapter = new MockAutoUpdater()
+    let resolveEnrichment!: () => void
+    const enriched = new Promise<void>((resolve) => {
+      resolveEnrichment = resolve
+    })
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.4.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      resourcesPath: 'C:\\App\\resources',
+      execPath: 'C:\\App\\GBF Accelerator Browser.exe',
+      fsExistsSync: (p) => p.endsWith('app-update.yml'),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'Uninstall GBF Accelerator Browser.exe'],
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      updaterAdapter: adapter,
+      showPromptDialogFn: async () => 'not-now',
+      onStateChanged: (state) => {
+        if (state.availableAssets.length > 0) {
+          resolveEnrichment()
+        }
+      },
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('api.github.com')) {
+          return new Response('rate limit', { status: 403 })
+        }
+        if (u === `${REPO_URL}/releases/expanded_assets/v1.5.0`) {
+          return new Response(buildSampleExpandedAssetsHtml(), { status: 200 })
+        }
+        return new Response('Not Found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const checkPromise = mgr.checkForUpdates({ manual: true })
+    adapter.emit('update-available', {
+      version: '1.5.0',
+      releaseDate: '2026-12-07T02:25:51Z',
+      releaseNotes: '## 更新内容\n- Fix',
+    })
+    await checkPromise
+    await enriched
+
+    const state = mgr.getState()
+    expect(state.availableAssets).toHaveLength(3)
+    expect(state.selectedAsset?.kind).toBe('nsis')
+    expect(state.selectedAsset?.name).toBe('GBF-Accelerator-Browser-Setup-1.5.0.exe')
+    expect(state.selectedAsset?.sha256).toBe(SAMPLE_EXE_SHA)
+    mgr.dispose()
   })
 })

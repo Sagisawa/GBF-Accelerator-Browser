@@ -87,6 +87,298 @@ export interface UpdaterManagerOptions {
 
 export { compareSemver, normalizeVersionString }
 
+const MAX_WEB_METADATA_BYTES = 2 * 1024 * 1024
+
+export interface GithubWebReleaseAssetRecord {
+  name: string
+  browser_download_url: string
+  size: number
+  digest?: string
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw.replace(
+    /&(lt|gt|quot|apos|amp|#39|#x[0-9a-fA-F]+|#[0-9]+);/g,
+    (full, entity: string) => {
+      switch (entity) {
+        case 'lt':
+          return '<'
+        case 'gt':
+          return '>'
+        case 'quot':
+          return '"'
+        case 'apos':
+        case '#39':
+          return "'"
+        case 'amp':
+          return '&'
+        default: {
+          const isHex = entity.startsWith('#x') || entity.startsWith('#X')
+          const code = Number.parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10)
+          return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+            ? String.fromCodePoint(code)
+            : full
+        }
+      }
+    },
+  )
+}
+
+function isAllowedGithubRepoUrl(candidateUrl: string, repoUrl: string): boolean {
+  try {
+    const parsedUrl = new URL(candidateUrl)
+    return (
+      parsedUrl.protocol === 'https:' &&
+      (parsedUrl.hostname.toLowerCase() === 'github.com' ||
+        candidateUrl.startsWith(`${repoUrl}/`))
+    )
+  } catch {
+    return false
+  }
+}
+
+function extractReleaseTagFromRepoUrl(rawUrl: string, repoUrl: string): string | null {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || !isAllowedGithubRepoUrl(trimmed, repoUrl)) {
+    return null
+  }
+  let parsedUrl: URL
+  let repoParsed: URL
+  try {
+    parsedUrl = new URL(trimmed)
+    repoParsed = new URL(repoUrl)
+  } catch {
+    return null
+  }
+  if (parsedUrl.origin.toLowerCase() !== repoParsed.origin.toLowerCase()) {
+    return null
+  }
+  const repoBasePath = repoParsed.pathname.replace(/\/+$/, '').toLowerCase()
+  const tagPrefix = `${repoBasePath}/releases/tag/`
+  if (!parsedUrl.pathname.toLowerCase().startsWith(tagPrefix)) {
+    return null
+  }
+  const segmentMatch = /^([^/?#]+)/.exec(parsedUrl.pathname.slice(tagPrefix.length))
+  if (!segmentMatch?.[1]) return null
+  try {
+    const decoded = decodeURIComponent(segmentMatch[1])
+    return normalizeVersionString(decoded) ? decoded : null
+  } catch {
+    return normalizeVersionString(segmentMatch[1]) ? segmentMatch[1] : null
+  }
+}
+
+function extractAtomEntryTag(entryXml: string, repoUrl: string): string | null {
+  let sawForeignLink = false
+  const linkPattern = /<link\b[^>]*>/gi
+  let linkMatch: RegExpExecArray | null
+  while ((linkMatch = linkPattern.exec(entryXml)) !== null) {
+    const hrefMatch = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(linkMatch[0])
+    const rawHref = hrefMatch?.[1] ?? hrefMatch?.[2]
+    if (!rawHref) continue
+    const href = decodeXmlEntities(rawHref).trim()
+    const tagFromLink = extractReleaseTagFromRepoUrl(href, repoUrl)
+    if (tagFromLink) {
+      return tagFromLink
+    }
+    if (href.toLowerCase().includes('/releases/tag/')) {
+      sawForeignLink = true
+    }
+  }
+  if (sawForeignLink) {
+    return null
+  }
+  const idMatch = /<id>([\s\S]*?)<\/id>/i.exec(entryXml)
+  if (!idMatch?.[1]) return null
+  const idText = decodeXmlEntities(idMatch[1]).trim()
+  const repoIdMatch = /^tag:github\.com,\d+:Repository\/\d+\/([^/\s]+)$/i.exec(idText)
+  if (!repoIdMatch?.[1]) return null
+  try {
+    const decoded = decodeURIComponent(repoIdMatch[1])
+    return normalizeVersionString(decoded) ? decoded : null
+  } catch {
+    return normalizeVersionString(repoIdMatch[1]) ? repoIdMatch[1] : null
+  }
+}
+
+/**
+ * Extracts release timestamp and HTML release notes for a specific tag from GitHub's
+ * public `releases.atom` feed so rate-limited web fallback keeps full release notes parity.
+ */
+export function parseGithubReleaseAtomEntry(
+  xml: string,
+  tagName: string,
+  repoUrl: string,
+): { publishedAt: string | null; bodyHtml: string | null } | null {
+  if (!xml || xml.length > MAX_WEB_METADATA_BYTES) return null
+  const wantedTag = tagName.trim()
+  const wantedVersion = normalizeVersionString(wantedTag)
+  if (!wantedTag || !wantedVersion) return null
+
+  let matchedEntry: string | null = null
+  let fallbackEntry: string | null = null
+  const entryPattern = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi
+  let entryMatch: RegExpExecArray | null
+  while ((entryMatch = entryPattern.exec(xml)) !== null) {
+    const entryXml = entryMatch[1]
+    const entryTag = extractAtomEntryTag(entryXml, repoUrl)
+    if (!entryTag) continue
+    if (entryTag === wantedTag) {
+      matchedEntry = entryXml
+      break
+    }
+    if (!fallbackEntry && normalizeVersionString(entryTag) === wantedVersion) {
+      fallbackEntry = entryXml
+    }
+  }
+
+  const targetEntry = matchedEntry ?? fallbackEntry
+  if (!targetEntry) return null
+
+  let publishedAt: string | null = null
+  const dateMatch =
+    /<updated>([\s\S]*?)<\/updated>/i.exec(targetEntry) ??
+    /<published>([\s\S]*?)<\/published>/i.exec(targetEntry)
+  if (dateMatch?.[1]) {
+    const candidate = decodeXmlEntities(dateMatch[1]).trim()
+    if (candidate && Number.isFinite(Date.parse(candidate))) {
+      publishedAt = candidate
+    }
+  }
+
+  let bodyHtml: string | null = null
+  const contentMatch = /<content(?:\s+[^>]*)?>([\s\S]*?)<\/content>/i.exec(targetEntry)
+  if (contentMatch?.[1]) {
+    const rawContent = contentMatch[1]
+    const cdataMatch = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(rawContent)
+    const decoded = (cdataMatch ? cdataMatch[1] : decodeXmlEntities(rawContent)).trim()
+    if (decoded) {
+      bodyHtml = decoded
+    }
+  }
+
+  if (!publishedAt && !bodyHtml) return null
+  return { publishedAt, bodyHtml }
+}
+
+/**
+ * Parses GitHub's `releases/expanded_assets/<tag>` HTML fragment into raw asset records
+ * strictly scoped to `<repoUrl>/releases/download/<tag>/<file>`.
+ *
+ * Asset `size` is intentionally kept at `0` because the HTML fragment only displays
+ * rounded human-readable sizes (e.g. "224 MB"), while `downloadAssetToFile()` enforces
+ * exact byte counts when `expectedSize > 0`. Real total size still comes from HTTP
+ * `Content-Length` during download, and per-row 64-hex `sha256:` digests are preserved.
+ */
+export function parseGithubExpandedAssetsHtml(
+  html: string,
+  repoUrl: string,
+  tagName: string,
+): GithubWebReleaseAssetRecord[] {
+  if (!html || html.length > MAX_WEB_METADATA_BYTES) return []
+  const wantedTag = tagName.trim()
+  if (!wantedTag) return []
+
+  let repoParsed: URL
+  try {
+    repoParsed = new URL(repoUrl)
+  } catch {
+    return []
+  }
+  if (repoParsed.protocol !== 'https:' && repoParsed.protocol !== 'http:') {
+    return []
+  }
+  const repoOriginLower = repoParsed.origin.toLowerCase()
+  const repoBasePath = repoParsed.pathname.replace(/\/+$/, '').toLowerCase()
+  const downloadPrefix = `${repoBasePath}/releases/download/`
+
+  const assets: GithubWebReleaseAssetRecord[] = []
+  const seenUrls = new Set<string>()
+  const rowPattern = /<li\b[^>]*>([\s\S]*?)<\/li>/gi
+  let rowMatch: RegExpExecArray | null
+
+  while ((rowMatch = rowPattern.exec(html)) !== null) {
+    const rowHtml = rowMatch[1]
+    const rowLinks = new Map<string, { name: string; url: string }>()
+    const linkPattern = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi
+    let linkMatch: RegExpExecArray | null
+
+    while ((linkMatch = linkPattern.exec(rowHtml)) !== null) {
+      const rawHref = linkMatch[1] ?? linkMatch[2]
+      if (!rawHref) continue
+      const href = decodeXmlEntities(rawHref).trim()
+      if (!href) continue
+
+      let parsed: URL
+      try {
+        parsed = new URL(href, repoParsed.origin)
+      } catch {
+        continue
+      }
+      if (parsed.origin.toLowerCase() !== repoOriginLower) continue
+      if (parsed.search || parsed.hash) continue
+      if (!parsed.pathname.toLowerCase().startsWith(downloadPrefix)) continue
+
+      const remainder = parsed.pathname.slice(downloadPrefix.length)
+      const segments = remainder.split('/')
+      if (segments.length !== 2 || !segments[0] || !segments[1]) continue
+
+      let decodedTag: string
+      let decodedFile: string
+      try {
+        decodedTag = decodeURIComponent(segments[0])
+        decodedFile = decodeURIComponent(segments[1]).trim()
+      } catch {
+        continue
+      }
+      if (decodedTag !== wantedTag) continue
+      if (
+        !decodedFile ||
+        decodedFile === '.' ||
+        decodedFile === '..' ||
+        decodedFile.includes('/') ||
+        decodedFile.includes('\\')
+      ) {
+        continue
+      }
+
+      const canonicalUrl = parsed.toString()
+      if (!rowLinks.has(canonicalUrl)) {
+        rowLinks.set(canonicalUrl, { name: decodedFile, url: canonicalUrl })
+      }
+    }
+
+    if (rowLinks.size === 0) continue
+
+    // Only attach a digest when the row unambiguously maps to one asset and one unique SHA-256.
+    let digest: string | undefined
+    if (rowLinks.size === 1) {
+      const rowDigests = new Set<string>()
+      const digestPattern = /\bsha256:([0-9a-f]{64})\b/gi
+      let digestMatch: RegExpExecArray | null
+      while ((digestMatch = digestPattern.exec(rowHtml)) !== null) {
+        rowDigests.add(digestMatch[1].toLowerCase())
+      }
+      if (rowDigests.size === 1) {
+        digest = `sha256:${[...rowDigests][0]}`
+      }
+    }
+
+    for (const link of rowLinks.values()) {
+      if (seenUrls.has(link.url)) continue
+      seenUrls.add(link.url)
+      assets.push({
+        name: link.name,
+        browser_download_url: link.url,
+        size: 0,
+        ...(digest ? { digest } : {}),
+      })
+    }
+  }
+
+  return assets
+}
+
 export function normalizeReleaseNotes(raw: unknown): string | null {
   if (!raw) return null
   let text = ''
@@ -143,7 +435,7 @@ export function normalizeReleaseNotes(raw: unknown): string | null {
     .replace(/\s*(?:<\/p>\s*)?<\/li>/gi, '\n')
     .replace(/<\/?(?:ul|ol)(?=\s|>)[^>]*>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div)>/gi, '\n')
+    .replace(/<\/(p|div|summary)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
@@ -689,9 +981,11 @@ export class UpdaterManager {
 
   private async populateReleaseAssetsBestEffort(version: string): Promise<void> {
     try {
+      const tagName = `v${version}`
       const resp = await this.fetchFn(
-        `https://api.github.com/repos/${this.repoSlug}/releases/tags/v${encodeURIComponent(version)}`,
+        `https://api.github.com/repos/${this.repoSlug}/releases/tags/${encodeURIComponent(tagName)}`,
         {
+          cache: 'no-cache',
           headers: {
             Accept: 'application/vnd.github+json',
             'User-Agent': 'gbf-accelerator-browser-updater',
@@ -699,10 +993,21 @@ export class UpdaterManager {
           signal: AbortSignal.timeout(10_000),
         },
       )
-      if (!resp.ok || this.disposed) return
-      const data = (await resp.json()) as { assets?: unknown }
-      const assets = classifyReleaseAssets(data.assets, this.customFeedUrl)
-      if (this.disposed || assets.length === 0) return
+      if (this.disposed) return
+      let rawAssets: unknown = null
+      if (resp.ok) {
+        const data = (await resp.json()) as { assets?: unknown }
+        rawAssets = data.assets
+      } else if (resp.status === 403 || resp.status === 429) {
+        void resp.body?.cancel().catch(() => {})
+        rawAssets = await this.fetchExpandedReleaseAssetsBestEffort(tagName)
+      } else {
+        void resp.body?.cancel().catch(() => {})
+        return
+      }
+      if (this.disposed) return
+      const assets = classifyReleaseAssets(rawAssets, this.customFeedUrl)
+      if (assets.length === 0) return
       if (this.state.availableVersion !== version) return
       this.setState({
         availableAssets: assets,
@@ -834,46 +1139,92 @@ export class UpdaterManager {
   }
 
   private isAllowedGithubReleaseUrl(candidateUrl: string): boolean {
+    return isAllowedGithubRepoUrl(candidateUrl, this.repoUrl)
+  }
+
+  private isAllowedRepoOriginUrl(candidateUrl: string): boolean {
+    if (!this.isAllowedGithubReleaseUrl(candidateUrl)) return false
     try {
-      const parsedUrl = new URL(candidateUrl)
-      return (
-        parsedUrl.protocol === 'https:' &&
-        (parsedUrl.hostname.toLowerCase() === 'github.com' ||
-          candidateUrl.startsWith(`${this.repoUrl}/`))
-      )
+      const parsed = new URL(candidateUrl)
+      const repoParsed = new URL(this.repoUrl)
+      return parsed.origin.toLowerCase() === repoParsed.origin.toLowerCase()
     } catch {
       return false
     }
   }
 
   private extractReleaseTagFromUrl(rawUrl: string): string | null {
-    const trimmed = rawUrl.trim()
-    if (!trimmed || !this.isAllowedGithubReleaseUrl(trimmed)) {
-      return null
-    }
-    let parsedUrl: URL
-    let repoParsed: URL
+    return extractReleaseTagFromRepoUrl(rawUrl, this.repoUrl)
+  }
+
+  private async fetchReleaseAtomMetadataBestEffort(
+    tagName: string,
+  ): Promise<{ publishedAt: string | null; bodyHtml: string | null } | null> {
+    if (this.disposed || !tagName.trim()) return null
     try {
-      parsedUrl = new URL(trimmed)
-      repoParsed = new URL(this.repoUrl)
+      const resp = await this.fetchFn(`${this.repoUrl}/releases.atom`, {
+        cache: 'no-cache',
+        headers: {
+          Accept: 'application/atom+xml, application/xml, text/xml;q=0.9',
+          'User-Agent': 'gbf-accelerator-browser-updater',
+        },
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (this.disposed || !resp.ok) {
+        void resp.body?.cancel().catch(() => {})
+        return null
+      }
+      if (resp.url && !this.isAllowedRepoOriginUrl(resp.url)) {
+        void resp.body?.cancel().catch(() => {})
+        return null
+      }
+      const declaredLen = Number.parseInt(resp.headers.get('content-length') ?? '', 10)
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_WEB_METADATA_BYTES) {
+        void resp.body?.cancel().catch(() => {})
+        return null
+      }
+      const xml = await resp.text()
+      if (this.disposed || !xml || xml.length > MAX_WEB_METADATA_BYTES) return null
+      return parseGithubReleaseAtomEntry(xml, tagName, this.repoUrl)
     } catch {
       return null
     }
-    if (parsedUrl.origin.toLowerCase() !== repoParsed.origin.toLowerCase()) {
-      return null
-    }
-    const repoBasePath = repoParsed.pathname.replace(/\/+$/, '').toLowerCase()
-    const tagPrefix = `${repoBasePath}/releases/tag/`
-    if (!parsedUrl.pathname.toLowerCase().startsWith(tagPrefix)) {
-      return null
-    }
-    const segmentMatch = /^([^/?#]+)/.exec(parsedUrl.pathname.slice(tagPrefix.length))
-    if (!segmentMatch?.[1]) return null
+  }
+
+  private async fetchExpandedReleaseAssetsBestEffort(
+    tagName: string,
+  ): Promise<GithubWebReleaseAssetRecord[]> {
+    if (this.disposed || !tagName.trim()) return []
     try {
-      const decoded = decodeURIComponent(segmentMatch[1])
-      return normalizeVersionString(decoded) ? decoded : null
+      const resp = await this.fetchFn(
+        `${this.repoUrl}/releases/expanded_assets/${encodeURIComponent(tagName)}`,
+        {
+          cache: 'no-cache',
+          headers: {
+            Accept: 'text/html',
+            'User-Agent': 'gbf-accelerator-browser-updater',
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+      )
+      if (this.disposed || !resp.ok) {
+        void resp.body?.cancel().catch(() => {})
+        return []
+      }
+      if (resp.url && !this.isAllowedRepoOriginUrl(resp.url)) {
+        void resp.body?.cancel().catch(() => {})
+        return []
+      }
+      const declaredLen = Number.parseInt(resp.headers.get('content-length') ?? '', 10)
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_WEB_METADATA_BYTES) {
+        void resp.body?.cancel().catch(() => {})
+        return []
+      }
+      const html = await resp.text()
+      if (this.disposed || !html || html.length > MAX_WEB_METADATA_BYTES) return []
+      return parseGithubExpandedAssetsHtml(html, this.repoUrl, tagName)
     } catch {
-      return normalizeVersionString(segmentMatch[1]) ? segmentMatch[1] : null
+      return []
     }
   }
 
@@ -1005,6 +1356,7 @@ export class UpdaterManager {
         html_url?: unknown
         assets?: unknown
       }
+      let fromWebFallback = false
       if (resp.ok) {
         data = (await resp.json()) as typeof data
         if (this.disposed) return this.getState()
@@ -1016,13 +1368,17 @@ export class UpdaterManager {
           throw new Error(this.formatGithubHttpError(resp))
         }
         data = webData
+        fromWebFallback = true
       } else {
         throw new Error(`HTTP ${resp.status}`)
       }
-      const latestVersion = normalizeVersionString(data.tag_name)
+      const rawTagName =
+        typeof data.tag_name === 'string' && data.tag_name.trim() ? data.tag_name.trim() : ''
+      const latestVersion = normalizeVersionString(rawTagName || data.tag_name)
       if (!latestVersion) {
         throw new Error('Release tag_name missing')
       }
+      const effectiveTagName = rawTagName || `v${latestVersion}`
       const fallbackPageUrl = `${this.repoUrl}/releases/tag/v${latestVersion}`
       if (typeof data.html_url === 'string' && data.html_url.trim()) {
         const candidateUrl = data.html_url.trim()
@@ -1034,6 +1390,29 @@ export class UpdaterManager {
       }
 
       if (compareSemver(latestVersion, this.currentVersion) > 0) {
+        if (fromWebFallback) {
+          const hasPublishedAt = typeof data.published_at === 'string' && Boolean(data.published_at.trim())
+          const hasBody = typeof data.body === 'string' && Boolean(data.body.trim())
+          const hasAssets = Array.isArray(data.assets) && data.assets.length > 0
+          const [atomMeta, expandedAssets] = await Promise.all([
+            !hasPublishedAt || !hasBody
+              ? this.fetchReleaseAtomMetadataBestEffort(effectiveTagName)
+              : Promise.resolve(null),
+            !hasAssets
+              ? this.fetchExpandedReleaseAssetsBestEffort(effectiveTagName)
+              : Promise.resolve([]),
+          ])
+          if (this.disposed) return this.getState()
+          if (!hasPublishedAt && atomMeta?.publishedAt) {
+            data.published_at = atomMeta.publishedAt
+          }
+          if (!hasBody && atomMeta?.bodyHtml) {
+            data.body = atomMeta.bodyHtml
+          }
+          if (!hasAssets && expandedAssets.length > 0) {
+            data.assets = expandedAssets
+          }
+        }
         const assets = classifyReleaseAssets(data.assets, this.customFeedUrl)
         await this.handleAvailableVersion({
           version: latestVersion,
