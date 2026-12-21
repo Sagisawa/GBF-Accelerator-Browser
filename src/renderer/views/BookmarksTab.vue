@@ -536,17 +536,25 @@ async function handleImport(): Promise<void> {
   confirmDeleteIndex.value = null
   confirmResetDefaults.value = false
   closeEditor()
+  const importedCount = resp.result.importedCount ?? resp.result.state.list.length
+  const preservedTopBar = resp.result.preservedTopBar === true
   if (resp.result.warnings.length > 0) {
     showFeedback(
       'warn',
-      t('bookmarks.importWarn', {
+      t(preservedTopBar ? 'bookmarks.importWarnPreservedTopBar' : 'bookmarks.importWarn', {
         count: resp.result.warnings.length,
         warnings: resp.result.warnings.join('; '),
       }),
       8000,
     )
   } else {
-    showFeedback('info', t('bookmarks.importSuccess', { count: resp.result.state.list.length }), 3500)
+    showFeedback(
+      'info',
+      t(preservedTopBar ? 'bookmarks.importSuccessPreservedTopBar' : 'bookmarks.importSuccess', {
+        count: importedCount,
+      }),
+      3500,
+    )
   }
 }
 

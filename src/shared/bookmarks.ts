@@ -74,14 +74,33 @@ export interface BookmarkOverlayState extends BookmarkState {
   language?: AppLanguage
 }
 
+export interface BookmarkImportOptions {
+  /**
+   * Controls whether the existing top bookmark bar is kept intact during import:
+   * - `false` (default): replace the entire bookmark list & config (used by full backup restore).
+   * - `'auto'`: keep the existing top bookmark bar when importing legacy overlay-only exports
+   *   (which lack `showInOverlay` / `showInTopBar` / `topBarOrder`), while full exports restore both bars.
+   * - `true`: always keep the existing top bookmark bar and only replace floating overlay items & config.
+   */
+  preserveTopBar?: boolean | 'auto'
+}
+
 export interface BookmarkImportResult {
   ok: boolean
   state: BookmarkState
   warnings: string[]
   error?: string
+  /** Number of bookmarks loaded from the imported payload (excluding preserved top-bar items). */
+  importedCount?: number
+  /** True when the existing top bookmark bar was preserved instead of replaced. */
+  preservedTopBar?: boolean
 }
 
+export const BOOKMARK_EXPORT_SCHEMA_VERSION = 2
+
 export interface BookmarkExportPayload {
+  /** Schema version for modern dual-bar exports (2+); omitted in legacy overlay-only exports. */
+  schemaVersion?: number
   data: BookmarkItem[]
   config: BookmarkConfig
 }
@@ -495,7 +514,13 @@ export function allocateAppendedTopBookmarkIndex(list: readonly BookmarkItem[]):
   const used = new Set<number>()
   let maxTop = 0
   for (const item of list) {
-    if ((item.parent | 0) !== 0) continue
+    const pid = item.parent | 0
+    if (pid !== 0) {
+      if (pid >= 1 && pid <= 100) {
+        used.add(pid)
+      }
+      continue
+    }
     const idx = Math.trunc(item.index)
     if (idx >= 1 && idx <= 100) {
       used.add(idx)
@@ -503,7 +528,11 @@ export function allocateAppendedTopBookmarkIndex(list: readonly BookmarkItem[]):
     }
   }
   if (maxTop < 100) {
-    return maxTop + 1
+    let candidate = maxTop + 1
+    while (candidate <= 100 && used.has(candidate)) {
+      candidate += 1
+    }
+    if (candidate <= 100) return candidate
   }
   for (let i = 1; i <= 100; i += 1) {
     if (!used.has(i)) return i
@@ -1307,6 +1336,203 @@ export function hideTopBarActionBookmarksInState(state: BookmarkState): Bookmark
       ...state.config,
       topBarOrder: nextOrder,
     }),
+  }
+}
+
+/**
+ * Detects legacy overlay-only bookmark exports (such as the classic GBF bookmark userscript's
+ * `GBF-Bookmark-Config.json` or pre-top-bar exports) that carry no top-bar visibility or ordering
+ * metadata (`showInOverlay`, `showInTopBar`, `config.topBarOrder`).
+ */
+export function isLegacyOverlayOnlyBookmarkPayload(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false
+  const rec = raw as Record<string, unknown>
+  if (
+    typeof rec.schemaVersion === 'number' &&
+    Number.isFinite(rec.schemaVersion) &&
+    rec.schemaVersion >= BOOKMARK_EXPORT_SCHEMA_VERSION
+  ) {
+    return false
+  }
+  const rawList = Array.isArray(rec.list)
+    ? rec.list
+    : Array.isArray(rec.data)
+      ? rec.data
+      : null
+  if (!rawList) return false
+
+  if (rec.config && typeof rec.config === 'object') {
+    const cfg = rec.config as Record<string, unknown>
+    if (Array.isArray(cfg.topBarOrder)) {
+      return false
+    }
+  }
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    if (typeof item.showInOverlay === 'boolean' || typeof item.showInTopBar === 'boolean') {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Config keys originating from the classic GBF bookmark userscript (`GBF-Bookmark-Config.json`).
+ * Any other `BookmarkConfig` fields (except `topBarOrder`, which is managed separately) are
+ * browser-specific extensions automatically preserved when importing a legacy overlay export.
+ */
+const LEGACY_BOOKMARK_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  'position',
+  'hideDelay',
+  'animation',
+  'margin',
+  'size',
+  'align',
+  'mixed',
+  'keymapEnabled',
+  'hoverBindEnabled',
+])
+
+/**
+ * Merges browser-specific extension settings from `currentConfig` underneath a legacy overlay
+ * export's raw `config` object so omitted extension settings stay intact while every setting
+ * explicitly present in the imported file takes precedence.
+ */
+export function mergeLegacyBookmarkRawConfig(
+  currentConfig: BookmarkConfig,
+  rawImportedConfig: unknown,
+): Record<string, unknown> {
+  const preservedExtensions: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(currentConfig)) {
+    if (key === 'topBarOrder' || LEGACY_BOOKMARK_CONFIG_KEYS.has(key) || value === undefined) {
+      continue
+    }
+    preservedExtensions[key] = value
+  }
+  const imported =
+    rawImportedConfig && typeof rawImportedConfig === 'object' && !Array.isArray(rawImportedConfig)
+      ? (rawImportedConfig as Record<string, unknown>)
+      : {}
+  return {
+    ...preservedExtensions,
+    ...imported,
+  }
+}
+
+/**
+ * Replaces floating overlay bookmarks and appearance config with `incomingOverlayItems` /
+ * `incomingConfig` while keeping the existing top bookmark bar curation and custom order intact.
+ */
+export function mergeOverlayBookmarkStatePreservingTopBar(
+  currentState: BookmarkState,
+  incomingOverlayItems: readonly BookmarkItem[],
+  incomingConfig: BookmarkConfig,
+): BookmarkState {
+  const currentWithIds = ensureBookmarkIds(currentState.list)
+  const prevTopBarEntries = resolveTopBarBookmarks(
+    currentWithIds,
+    currentState.config.topBarOrder,
+  )
+  const prevTopBarOrderIds = prevTopBarEntries
+    .map((entry) => entry.item.id)
+    .filter((id): id is string => Boolean(id))
+  const reservedTopBarIds = new Set(prevTopBarOrderIds)
+
+  const overlayItems = incomingOverlayItems.filter((item) => isBookmarkShownInOverlay(item))
+  const overlayUrlSet = new Set(
+    overlayItems.map((item) => item.url).filter((url) => url !== 'none'),
+  )
+
+  const pinnedOverlayByUrl = new Map<string, BookmarkItem>()
+  for (const entry of prevTopBarEntries) {
+    const { item } = entry
+    if (
+      item.url !== 'none' &&
+      isBookmarkShownInOverlay(item) &&
+      overlayUrlSet.has(item.url) &&
+      !pinnedOverlayByUrl.has(item.url)
+    ) {
+      pinnedOverlayByUrl.set(item.url, item)
+    }
+  }
+
+  const consumedPinnedIds = new Set<string>()
+  const nextOverlayItems: BookmarkItem[] = overlayItems.map((item) => {
+    const pinned = item.url !== 'none' ? pinnedOverlayByUrl.get(item.url) : undefined
+    const isTopLevel = (item.parent | 0) === 0
+    if (pinned) {
+      pinnedOverlayByUrl.delete(item.url)
+      if (pinned.id) consumedPinnedIds.add(pinned.id)
+      const next: BookmarkItem = {
+        ...item,
+        ...(pinned.id ? { id: pinned.id } : {}),
+      }
+      if (isTopLevel) {
+        delete next.showInTopBar
+      } else {
+        next.showInTopBar = true
+      }
+      return next
+    }
+
+    const next: BookmarkItem = { ...item }
+    // Never let an unpinned incoming overlay item steal an ID belonging to a preserved top-bar
+    // entry, which would otherwise cause deduplicateBookmarkIds + pruneTopBarOrder to drop it.
+    if (next.id && reservedTopBarIds.has(next.id)) {
+      delete next.id
+    }
+    if (isTopLevel) {
+      next.showInTopBar = false
+    } else {
+      delete next.showInTopBar
+    }
+    return next
+  })
+
+  const incomingKeymaps = new Set(
+    nextOverlayItems.map((item) => item.keymap.trim()).filter(Boolean),
+  )
+  const accumulated: BookmarkItem[] = [...nextOverlayItems]
+  const preservedTopBarOnly: BookmarkItem[] = []
+  for (const entry of prevTopBarEntries) {
+    if (entry.item.id && consumedPinnedIds.has(entry.item.id)) {
+      continue
+    }
+    // Re-allocate a non-colliding index after incoming overlay slots so preserved top-bar
+    // items neither share folder parent IDs with overlay items nor steal incoming keymaps.
+    const cleanedKeymap = entry.item.keymap.trim()
+    const next: BookmarkItem = {
+      ...entry.item,
+      index: allocateAppendedTopBookmarkIndex(accumulated),
+      parent: 0,
+      keymap: cleanedKeymap && incomingKeymaps.has(cleanedKeymap) ? '' : entry.item.keymap,
+      showInOverlay: false,
+    }
+    delete next.showInTopBar
+    accumulated.push(next)
+    preservedTopBarOnly.push(next)
+  }
+
+  const combined = deduplicateBookmarkIds(
+    deduplicateBookmarkKeymaps(sortBookmarkList([...nextOverlayItems, ...preservedTopBarOnly])),
+  )
+  const prunedOrder = pruneTopBarOrder(combined, prevTopBarOrderIds)
+  const nextOrder =
+    prunedOrder && isTopBarOrderCustomized(combined, prunedOrder) ? prunedOrder : undefined
+  const nextConfig: BookmarkConfig = {
+    ...incomingConfig,
+  }
+  if (nextOrder) {
+    nextConfig.topBarOrder = nextOrder
+  } else {
+    delete nextConfig.topBarOrder
+  }
+
+  return {
+    list: combined,
+    config: nextConfig,
   }
 }
 

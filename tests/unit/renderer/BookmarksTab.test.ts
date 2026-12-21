@@ -994,4 +994,106 @@ describe('BookmarksTab.vue', () => {
     expect(faviconSpy).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
+
+  it('shows preserved top-bar feedback and imported side count for legacy side bookmark imports', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [],
+    }
+
+    vi.spyOn(store, 'importBookmarkJson').mockResolvedValue({
+      canceled: false,
+      result: {
+        ok: true,
+        state: {
+          config: { ...DEFAULT_BOOKMARK_CONFIG },
+          list: [
+            {
+              id: 'bm-side',
+              name: '首页',
+              url: '#mypage',
+              background: '#297fc8',
+              index: 3,
+              parent: 0,
+              keymap: '',
+              showInTopBar: false,
+            },
+            {
+              id: 'bm-top',
+              name: 'GBF Wiki',
+              url: 'https://gbf.wiki/',
+              background: '#297fc8',
+              index: 21,
+              parent: 0,
+              keymap: '',
+              showInOverlay: false,
+            },
+          ],
+        },
+        warnings: [],
+        importedCount: 1,
+        preservedTopBar: true,
+      },
+    })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const importBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.importBtn'))!
+    await importBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(
+      translate('zh', 'bookmarks.importSuccessPreservedTopBar', { count: 1 }),
+    )
+    wrapper.unmount()
+  })
+
+  it('shows preserved top-bar warning feedback when legacy side import filters incompatible items', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [],
+    }
+
+    vi.spyOn(store, 'importBookmarkJson').mockResolvedValue({
+      canceled: false,
+      result: {
+        ok: true,
+        state: {
+          config: { ...DEFAULT_BOOKMARK_CONFIG },
+          list: [],
+        },
+        warnings: ['leftClickKey removed'],
+        importedCount: 1,
+        preservedTopBar: true,
+      },
+    })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const importBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.importBtn'))!
+    await importBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(
+      translate('zh', 'bookmarks.importWarnPreservedTopBar', {
+        count: 1,
+        warnings: 'leftClickKey removed',
+      }),
+    )
+    wrapper.unmount()
+  })
 })

@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { ipcHandlers, ipcOnListeners } = vi.hoisted(() => ({
@@ -42,6 +45,7 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { dialog } from 'electron'
 import { IpcBridge } from '@main/ipc'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
@@ -1321,6 +1325,30 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(runtime.customExtensionHost.openView).toHaveBeenCalledWith('ext-1', 'sidePanel')
 
     bridge.dispose()
+  })
+
+  it('forwards { preserveTopBar: "auto" } on BOOKMARK_IMPORT_JSON for authorized shell senders', async () => {
+    const { bridge, shellEvent, bookmarkManager } = setupBridge()
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-ipc-bm-import-'))
+    const filePath = path.join(tmpDir, 'GBF-Bookmark-Config.json')
+    const jsonPayload = JSON.stringify({ data: [], config: {} })
+    fs.writeFileSync(filePath, jsonPayload, 'utf8')
+
+    try {
+      vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
+        canceled: false,
+        filePaths: [filePath],
+      } as never)
+
+      const res = await ipcHandlers.get(IPC_CHANNELS.BOOKMARK_IMPORT_JSON)!(shellEvent)
+      expect(res).toEqual({ canceled: false, result: { ok: true } })
+      expect(bookmarkManager.importFromJsonText).toHaveBeenCalledWith(jsonPayload, {
+        preserveTopBar: 'auto',
+      })
+    } finally {
+      bridge.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })
 

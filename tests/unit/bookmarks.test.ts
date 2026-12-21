@@ -14,6 +14,7 @@ import { unfreezeStoragePath } from '../../src/main/atomicFile'
 import {
   allocateAppendedTopBookmarkIndex,
   assignBookmarkKeymap,
+  BOOKMARK_EXPORT_SCHEMA_VERSION,
   buildBookmarkConfigPatch,
   computeBookmarkEffectiveScale,
   computeBookmarkOverlayStripWidth,
@@ -34,6 +35,7 @@ import {
   isBookmarkOverlayIconsEnabled,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
+  isLegacyOverlayOnlyBookmarkPayload,
   isTopBarOrderCustomized,
   localizeDefaultBookmarks,
   moveTopBarBookmarkInState,
@@ -1688,5 +1690,408 @@ describe('bookmarks', () => {
       manager.dispose()
       unfreezeStoragePath(bookmarksPath)
     }
+  })
+
+  it('detects legacy overlay-only bookmark exports and preserves existing top bar on auto import', () => {
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        data: [
+          { url: '#mypage', name: '首页', index: 3, background: '#297fc8', _index: 0, keymap: '' },
+          { url: 'reload', name: '刷新', index: 18, parent: 0, background: '#bb1155', keymap: '' },
+        ],
+        config: {
+          position: 'left',
+          hideDelay: -1,
+          animation: true,
+          margin: 100,
+          size: 2,
+          align: 'right',
+          mixed: 'no',
+          keymapEnabled: false,
+          hoverBindEnabled: false,
+        },
+      }),
+    ).toBe(true)
+
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        schemaVersion: BOOKMARK_EXPORT_SCHEMA_VERSION,
+        data: [{ url: '#mypage', name: '首页', index: 3, parent: 0 }],
+        config: {},
+      }),
+    ).toBe(false)
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        data: [{ url: '#mypage', name: '首页', index: 3, parent: 0, showInTopBar: false }],
+        config: {},
+      }),
+    ).toBe(false)
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        data: [{ url: 'https://gbf.wiki/', name: 'Wiki', index: 21, parent: 0, showInOverlay: false }],
+        config: {},
+      }),
+    ).toBe(false)
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        data: [{ url: '#mypage', name: '首页', index: 3, parent: 0 }],
+        config: { topBarOrder: ['bm-1'] },
+      }),
+    ).toBe(false)
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-legacy-import-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+      persistDebounceMs: 0,
+    })
+
+    // Customize browser-specific extension config fields omitted by legacy userscript exports
+    manager.updateConfig({
+      opacity: 0.75,
+      scale: 1.25,
+      followGameZoom: false,
+      reloadOnSameUrl: false,
+      showIcons: true,
+      customWidth: 88,
+      customHeight: 30,
+    })
+
+    // Customize top bar: custom external site, pinned custom side item with keymap 'K',
+    // pinned '#mypage' side item, and default GBF Wiki, in a custom order.
+    manager.setList([
+      {
+        id: 'bm-mypage',
+        name: '我的首页',
+        url: '#mypage',
+        background: '#000000',
+        index: 3,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        id: 'bm-custom-pinned',
+        name: '自定义团战',
+        url: '#custom/gw',
+        background: '#123456',
+        index: 9,
+        parent: 0,
+        keymap: 'K',
+      },
+      {
+        id: 'bm-ext-custom',
+        name: '自定义Wiki',
+        url: 'https://wiki.example.com/',
+        background: '#ff972d',
+        index: 26,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ])
+    manager.updateConfig({
+      topBarOrder: ['bm-ext-custom', 'bm-custom-pinned', 'bm-mypage', 'bm-wiki'],
+    })
+
+    const legacyExport = {
+      data: [
+        { url: '#mypage', name: '首页', index: 3, background: '#297fc8', _index: 0, keymap: '' },
+        {
+          name: '共斗',
+          url: '#coopraid/offer/null/0/1',
+          background: '#ffeb3b',
+          index: 4,
+          parent: 0,
+          _index: 1,
+          keymap: '',
+        },
+        {
+          name: '子项',
+          url: '#arcarum2',
+          background: '#259a80',
+          index: 1,
+          parent: 4,
+          keymap: 'K',
+        },
+        {
+          name: '刷新',
+          url: 'reload',
+          background: '#bb1155',
+          index: 18,
+          parent: 0,
+          keymap: '',
+          _index: 12,
+        },
+      ],
+      config: {
+        position: 'left',
+        hideDelay: -1,
+        animation: true,
+        margin: 100,
+        size: 2,
+        align: 'right',
+        mixed: 'no',
+        keymapEnabled: false,
+        hoverBindEnabled: false,
+      },
+    }
+
+    const importRes = manager.importFromJsonText(JSON.stringify(legacyExport), {
+      preserveTopBar: 'auto',
+    })
+    expect(importRes.ok).toBe(true)
+    expect(importRes.warnings).toEqual([])
+    expect(importRes.preservedTopBar).toBe(true)
+    expect(importRes.importedCount).toBe(4)
+
+    // Imported overlay bookmarks & config are applied while omitted extension config stays intact
+    expect(importRes.state.config).toMatchObject({
+      position: 'left',
+      margin: 100,
+      size: 2,
+      align: 'right',
+      keymapEnabled: false,
+      hoverBindEnabled: false,
+      opacity: 0.75,
+      scale: 1.25,
+      followGameZoom: false,
+      reloadOnSameUrl: false,
+      showIcons: true,
+      customWidth: 88,
+      customHeight: 30,
+    })
+    const overlayUrls = importRes.state.list
+      .filter((item) => isBookmarkShownInOverlay(item))
+      .map((item) => item.url)
+    expect(overlayUrls).toEqual(['#mypage', '#coopraid/offer/null/0/1', 'reload', '#arcarum2'])
+
+    // Imported non-pinned overlay items (共斗, 刷新) must NOT flood the top bar
+    expect(
+      isBookmarkShownInTopBar(importRes.state.list.find((item) => item.url === '#coopraid/offer/null/0/1')!),
+    ).toBe(false)
+    expect(isBookmarkShownInTopBar(importRes.state.list.find((item) => item.url === 'reload')!)).toBe(false)
+
+    // Existing top bar curation and custom order stay intact
+    expect(
+      resolveTopBarBookmarks(importRes.state.list, importRes.state.config.topBarOrder).map((entry) => ({
+        url: entry.item.url,
+        name: entry.item.name,
+      })),
+    ).toEqual([
+      { url: 'https://wiki.example.com/', name: '自定义Wiki' },
+      { url: '#custom/gw', name: '自定义团战' },
+      { url: '#mypage', name: '首页' },
+      { url: 'https://gbf.wiki/', name: 'GBF Wiki' },
+    ])
+
+    // Incoming overlay child keymap 'K' takes precedence over demoted top-bar-only item's 'K'
+    expect(importRes.state.list.find((item) => item.url === '#arcarum2')?.keymap).toBe('K')
+    expect(importRes.state.list.find((item) => item.url === '#custom/gw')?.keymap).toBe('')
+    expect(importRes.state.list.find((item) => item.url === '#custom/gw')?.showInOverlay).toBe(false)
+
+    // Modern full export (from exportPayload) still restores top bar & order under preserveTopBar: 'auto'
+    const fullExportJson = JSON.stringify(manager.exportPayload())
+    manager.resetDefaults()
+    expect(resolveTopBarBookmarks(manager.getState().list).map((e) => e.item.url)).toEqual([
+      'https://gbf.wiki/',
+      'https://gbf.huijiwiki.com/',
+      'https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/',
+      'https://kamigame.jp/%E3%82%B0%E3%83%A9%E3%83%96%E3%83%AB/',
+      'https://bbs.nga.cn/thread.php?fid=560',
+    ])
+
+    const fullRestoreRes = manager.importFromJsonText(fullExportJson, { preserveTopBar: 'auto' })
+    expect(fullRestoreRes.ok).toBe(true)
+    expect(fullRestoreRes.preservedTopBar).toBe(false)
+    expect(
+      resolveTopBarBookmarks(fullRestoreRes.state.list, fullRestoreRes.state.config.topBarOrder).map(
+        (entry) => entry.item.url,
+      ),
+    ).toEqual(['https://wiki.example.com/', '#custom/gw', '#mypage', 'https://gbf.wiki/'])
+
+    // Explicit preserveTopBar: true keeps top bar even when importing a modern full export
+    manager.setList([
+      {
+        id: 'bm-only-top',
+        name: 'NGA',
+        url: 'https://bbs.nga.cn/thread.php?fid=560',
+        background: '#8dc3dd',
+        index: 25,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ])
+    const forcedPreserveRes = manager.importFromJsonText(fullExportJson, { preserveTopBar: true })
+    expect(forcedPreserveRes.ok).toBe(true)
+    expect(forcedPreserveRes.preservedTopBar).toBe(true)
+    expect(resolveTopBarBookmarks(forcedPreserveRes.state.list).map((e) => e.item.url)).toEqual([
+      'https://bbs.nga.cn/thread.php?fid=560',
+    ])
+
+    // If the user intentionally cleared the top bar, legacy auto import keeps it empty
+    manager.setList([
+      {
+        id: 'bm-side-only',
+        name: '首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+        showInTopBar: false,
+      },
+    ])
+    const emptyTopBarRes = manager.importFromJsonText(JSON.stringify(legacyExport), {
+      preserveTopBar: 'auto',
+    })
+    expect(emptyTopBarRes.ok).toBe(true)
+    expect(emptyTopBarRes.preservedTopBar).toBe(true)
+    expect(resolveTopBarBookmarks(emptyTopBarRes.state.list, emptyTopBarRes.state.config.topBarOrder)).toEqual(
+      [],
+    )
+
+    manager.dispose()
+  })
+
+  it('prevents ID collisions, url:none mis-merges, orphan parent collisions, and all-visible modern export misdetection', () => {
+    // 1. allocateAppendedTopBookmarkIndex skips orphan child parent IDs both below and at index 100
+    expect(
+      allocateAppendedTopBookmarkIndex([
+        { name: 'Top', url: '#mypage', background: '#297fc8', index: 10, parent: 0, keymap: '' },
+        { name: 'Orphan', url: '#arcarum2', background: '#259a80', index: 1, parent: 11, keymap: '' },
+      ]),
+    ).toBe(12)
+    expect(
+      allocateAppendedTopBookmarkIndex([
+        { name: 'At100', url: '#mypage', background: '#297fc8', index: 100, parent: 0, keymap: '' },
+        { name: 'Orphan1', url: '#arcarum2', background: '#259a80', index: 1, parent: 1, keymap: '' },
+      ]),
+    ).toBe(2)
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bookmarks-review-edges-'))
+    tempDirs.push(dir)
+
+    const manager = new BookmarkManager({
+      userDataDir: dir,
+      getLanguage: () => 'zh',
+      persistDebounceMs: 0,
+    })
+
+    // 2. Modern export where every item is top-level & shown in both bars (omitting showInOverlay /
+    // showInTopBar / topBarOrder) still carries schemaVersion: 2 and restores cleanly under 'auto'
+    manager.setList([
+      {
+        name: '仅双栏首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+      },
+    ])
+    const allVisibleExport = manager.exportPayload()
+    expect(allVisibleExport.schemaVersion).toBe(BOOKMARK_EXPORT_SCHEMA_VERSION)
+    expect(isLegacyOverlayOnlyBookmarkPayload(allVisibleExport)).toBe(false)
+
+    manager.resetDefaults()
+    const restoredAllVisible = manager.importFromJsonText(JSON.stringify(allVisibleExport), {
+      preserveTopBar: 'auto',
+    })
+    expect(restoredAllVisible.ok).toBe(true)
+    expect(restoredAllVisible.preservedTopBar).toBe(false)
+    expect(resolveTopBarBookmarks(restoredAllVisible.state.list).map((e) => e.item.url)).toEqual([
+      '#mypage',
+    ])
+
+    // 3. ID collision with a preserved top-bar item & url:'none' folder placeholder must not corrupt
+    // topBarOrder or merge unrelated 'none' placeholders
+    manager.setList([
+      {
+        id: 'bm-p0-i3',
+        name: '保留分组A',
+        url: 'none',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        id: 'bm-ext',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ])
+    manager.updateConfig({
+      topBarOrder: ['bm-ext', 'bm-p0-i3'],
+    })
+
+    const collidingImport = manager.importFromJsonText(
+      JSON.stringify({
+        schemaVersion: BOOKMARK_EXPORT_SCHEMA_VERSION,
+        data: [
+          {
+            id: 'bm-p0-i3',
+            name: '导入分组B',
+            url: 'none',
+            background: '#ffeb3b',
+            index: 3,
+            parent: 0,
+            keymap: '',
+            showInTopBar: false,
+          },
+          {
+            name: '导入木桩',
+            url: '#trial_battle',
+            background: '#eee3c8',
+            index: 10,
+            parent: 0,
+            keymap: '',
+            showInTopBar: false,
+          },
+        ],
+        config: {},
+      }),
+      { preserveTopBar: true },
+    )
+    expect(collidingImport.ok).toBe(true)
+    expect(collidingImport.preservedTopBar).toBe(true)
+
+    // Preserved top bar keeps exact order and original '保留分组A' without being overwritten by '导入分组B'
+    expect(
+      resolveTopBarBookmarks(
+        collidingImport.state.list,
+        collidingImport.state.config.topBarOrder,
+      ).map((e) => ({ id: e.item.id, name: e.item.name, url: e.item.url })),
+    ).toEqual([
+      { id: 'bm-ext', name: 'GBF Wiki', url: 'https://gbf.wiki/' },
+      { id: 'bm-p0-i3', name: '保留分组A', url: 'none' },
+    ])
+
+    // Imported '导入分组B' stays in overlay only, with no duplicate ID stealing from '保留分组A'
+    const importedPlaceholder = collidingImport.state.list.find((item) => item.name === '导入分组B')
+    expect(importedPlaceholder).toBeDefined()
+    expect(isBookmarkShownInOverlay(importedPlaceholder!)).toBe(true)
+    expect(isBookmarkShownInTopBar(importedPlaceholder!)).toBe(false)
+    expect(importedPlaceholder!.id).not.toBe('bm-p0-i3')
+
+    manager.dispose()
   })
 })

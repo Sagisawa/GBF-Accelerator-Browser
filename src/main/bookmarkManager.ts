@@ -12,6 +12,7 @@ import {
   allocateAppendedTopBookmarkIndex,
   allocateBookmarkId,
   assignBookmarkKeymap,
+  BOOKMARK_EXPORT_SCHEMA_VERSION,
   BOOKMARK_PRESET_COLORS,
   buildDefaultBookmarkNameForUrl,
   computeBookmarkEffectiveScale,
@@ -26,9 +27,12 @@ import {
   hasNonReloadBookmarkKeymap,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
+  isLegacyOverlayOnlyBookmarkPayload,
   isTopBarOrderCustomized,
   isUnsupportedMouseKeymap,
   localizeDefaultBookmarks,
+  mergeLegacyBookmarkRawConfig,
+  mergeOverlayBookmarkStatePreservingTopBar,
   moveTopBarBookmarkInState,
   pruneTopBarOrder,
   reorderTopBarBookmarkList,
@@ -41,6 +45,7 @@ import {
   sortBookmarkList,
   type BookmarkConfig,
   type BookmarkExportPayload,
+  type BookmarkImportOptions,
   type BookmarkImportResult,
   type BookmarkItem,
   type BookmarkOverlayState,
@@ -575,107 +580,24 @@ export class BookmarkManager {
     return true
   }
 
-  resetDefaults(options?: { preserveTopBar?: boolean }): BookmarkState {
-    const language = this.getLanguage()
-    if (!options?.preserveTopBar) {
-      this.state = {
-        list: getDefaultBookmarkList(language),
-        config: { ...DEFAULT_BOOKMARK_CONFIG },
-      }
-      for (const ctx of this.runtimes.values()) {
-        ctx.hoveredBookmarkIndex = null
-      }
-      this.saveState(true)
-      this.broadcastState()
-      return this.getState()
-    }
-
-    const currentWithIds = ensureBookmarkIds(this.state.list)
-    const prevTopBarEntries = resolveTopBarBookmarks(
-      currentWithIds,
-      this.state.config.topBarOrder,
-    )
-    const prevTopBarOrderIds = prevTopBarEntries
-      .map((entry) => entry.item.id)
-      .filter((id): id is string => Boolean(id))
-
-    const defaultOverlayItems = getDefaultBookmarkList(language).filter((item) =>
-      isBookmarkShownInOverlay(item),
-    )
-    const defaultOverlayUrlSet = new Set(defaultOverlayItems.map((item) => item.url))
-
-    const pinnedOverlayByUrl = new Map<string, BookmarkItem>()
-    for (const entry of prevTopBarEntries) {
-      const { item } = entry
-      if (
-        isBookmarkShownInOverlay(item) &&
-        defaultOverlayUrlSet.has(item.url) &&
-        !pinnedOverlayByUrl.has(item.url)
-      ) {
-        pinnedOverlayByUrl.set(item.url, item)
-      }
-    }
-
-    const consumedPinnedIds = new Set<string>()
-    for (const pinned of pinnedOverlayByUrl.values()) {
-      if (pinned.id) consumedPinnedIds.add(pinned.id)
-    }
-
-    const nextDefaultOverlay: BookmarkItem[] = defaultOverlayItems.map((item) => {
-      const pinned = pinnedOverlayByUrl.get(item.url)
-      if (!pinned) {
-        return { ...item }
-      }
-      const next: BookmarkItem = {
-        ...item,
-        ...(pinned.id ? { id: pinned.id } : {}),
-      }
-      delete next.showInTopBar
-      return next
-    })
-
-    const accumulated: BookmarkItem[] = [...nextDefaultOverlay]
-    const preservedTopBarOnly: BookmarkItem[] = []
-    for (const entry of prevTopBarEntries) {
-      if (entry.item.id && consumedPinnedIds.has(entry.item.id)) {
-        continue
-      }
-      // Re-allocate a non-colliding index after default overlay slots (3..20) so preserved
-      // top-bar items neither share folder parent IDs with defaults nor out-sort default keymaps.
-      const next: BookmarkItem = {
-        ...entry.item,
-        index: allocateAppendedTopBookmarkIndex(accumulated),
-        parent: 0,
-        showInOverlay: false,
-      }
-      delete next.showInTopBar
-      accumulated.push(next)
-      preservedTopBarOnly.push(next)
-    }
-
-    const combined = deduplicateBookmarkIds(
-      deduplicateBookmarkKeymaps(
-        sortBookmarkList([...nextDefaultOverlay, ...preservedTopBarOnly]),
-      ),
-    )
-    const prunedOrder = pruneTopBarOrder(combined, prevTopBarOrderIds)
-    const nextOrder =
-      prunedOrder && isTopBarOrderCustomized(combined, prunedOrder) ? prunedOrder : undefined
-    const nextConfig: BookmarkConfig = {
-      ...DEFAULT_BOOKMARK_CONFIG,
-      ...(nextOrder ? { topBarOrder: nextOrder } : {}),
-    }
-
-    this.state = {
-      list: combined,
-      config: nextConfig,
-    }
+  private commitReplacedState(nextState: BookmarkState): BookmarkState {
+    this.state = nextState
     for (const ctx of this.runtimes.values()) {
       ctx.hoveredBookmarkIndex = null
     }
     this.saveState(true)
     this.broadcastState()
     return this.getState()
+  }
+
+  resetDefaults(options?: { preserveTopBar?: boolean }): BookmarkState {
+    const language = this.getLanguage()
+    const defaultList = getDefaultBookmarkList(language)
+    const defaultConfig = { ...DEFAULT_BOOKMARK_CONFIG }
+    const nextState = options?.preserveTopBar
+      ? mergeOverlayBookmarkStatePreservingTopBar(this.state, defaultList, defaultConfig)
+      : { list: defaultList, config: defaultConfig }
+    return this.commitReplacedState(nextState)
   }
 
   syncLanguage(): boolean {
@@ -690,7 +612,7 @@ export class BookmarkManager {
     return true
   }
 
-  importFromJsonText(jsonText: string): BookmarkImportResult {
+  importFromJsonText(jsonText: string, options?: BookmarkImportOptions): BookmarkImportResult {
     const language = this.getLanguage()
     try {
       const parsed = JSON.parse(jsonText) as unknown
@@ -725,24 +647,43 @@ export class BookmarkManager {
         }
       }
 
+      const preserveMode = options?.preserveTopBar ?? false
+      const isLegacyOverlay = isLegacyOverlayOnlyBookmarkPayload(parsed)
+      const shouldPreserveTopBar =
+        preserveMode === true || (preserveMode === 'auto' && isLegacyOverlay)
+
+      const stateInput =
+        shouldPreserveTopBar && isLegacyOverlay
+          ? {
+              ...rec,
+              config: mergeLegacyBookmarkRawConfig(this.state.config, rec.config),
+            }
+          : parsed
+
       const warnings: string[] = []
-      const nextState = sanitizeBookmarkState(parsed, {
+      const parsedState = sanitizeBookmarkState(stateInput, {
         fallbackToDefaultsOnEmpty: false,
         warnings,
         language,
       })
 
-      this.state = nextState
-      for (const ctx of this.runtimes.values()) {
-        ctx.hoveredBookmarkIndex = null
-      }
-      this.saveState(true)
-      this.broadcastState()
+      const importedCount = shouldPreserveTopBar
+        ? parsedState.list.filter((item) => isBookmarkShownInOverlay(item)).length
+        : parsedState.list.length
+      const nextState = shouldPreserveTopBar
+        ? mergeOverlayBookmarkStatePreservingTopBar(
+            this.state,
+            parsedState.list,
+            parsedState.config,
+          )
+        : parsedState
 
       return {
         ok: true,
-        state: this.getState(),
+        state: this.commitReplacedState(nextState),
         warnings,
+        importedCount,
+        preservedTopBar: shouldPreserveTopBar,
       }
     } catch (err) {
       return {
@@ -757,6 +698,7 @@ export class BookmarkManager {
   exportPayload(): BookmarkExportPayload {
     const snapshot = this.cloneState()
     return {
+      schemaVersion: BOOKMARK_EXPORT_SCHEMA_VERSION,
       data: snapshot.list,
       config: snapshot.config,
     }

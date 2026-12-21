@@ -182,7 +182,10 @@ export function registerToolsIpc(ctx: IpcContext): void {
         }
       }
       const content = fs.readFileSync(result.filePaths[0], 'utf8')
-      return { canceled: false, result: ctx.bookmarkManager.importFromJsonText(content) }
+      return {
+        canceled: false,
+        result: ctx.bookmarkManager.importFromJsonText(content, { preserveTopBar: 'auto' }),
+      }
     } catch (err) {
       return {
         canceled: false,
