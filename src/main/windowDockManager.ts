@@ -99,7 +99,6 @@ interface ManagedDockWindow {
   shouldAutoShowWithAnchor?: () => boolean
   shouldPersistPlacement?: () => boolean
   clearPendingSettle: () => void
-  cancelResizeSettleOnly: () => void
   flushPendingSettle: () => void
   isDragActive: () => boolean
   hasPendingMove: () => boolean
@@ -866,10 +865,10 @@ export class WindowDockManager {
     const entry = this.managedWindows.get(windowKey)
     if (!entry) return
     if (!entry.isDragActive()) {
-      if (entry.hasPendingMove()) {
+      if (entry.isUserDragging && entry.hasPendingMove()) {
         entry.flushPendingSettle()
       } else {
-        entry.cancelResizeSettleOnly()
+        entry.clearPendingSettle()
       }
     }
     let changed = false
@@ -892,6 +891,9 @@ export class WindowDockManager {
       entry.lastObservedBoundsAfterSync = null
       entry.lastSyncedSize = null
       entry.lastObservedSizeAfterSync = null
+    }
+    if (!entry.isDragActive() && !entry.win.isDestroyed()) {
+      entry.lastKnownBounds = entry.win.getBounds()
     }
   }
 
@@ -1329,16 +1331,6 @@ export class WindowDockManager {
         current.isUserDragging = false
       }
     }
-    const cancelResizeSettleOnly = (): void => {
-      if (isDragStillActive() || hasPendingMoveAfterDrag) return
-      clearPendingTimersOnly()
-      hasPendingResizeAfterDrag = false
-      dragStartBounds = null
-      const current = this.managedWindows.get(options.windowKey)
-      if (current) {
-        current.isUserDragging = false
-      }
-    }
     const flushPendingSettle = (): void => {
       if ((hasPendingMoveAfterDrag || hasPendingResizeAfterDrag) && !isDragStillActive()) {
         finalizePendingInteraction()
@@ -1768,7 +1760,6 @@ export class WindowDockManager {
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
       shouldPersistPlacement: options.shouldPersistPlacement,
       clearPendingSettle,
-      cancelResizeSettleOnly,
       flushPendingSettle,
       isDragActive: isDragStillActive,
       hasPendingMove: () => hasPendingMoveAfterDrag,

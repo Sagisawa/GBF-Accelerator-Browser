@@ -2213,18 +2213,40 @@ describe('WindowDockManager anchor sync and persistence', () => {
     expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('none')
     expect(companionWin.setBounds).not.toHaveBeenCalled()
 
+    // Programmatic setBounds (shifting x + width, e.g. zoom fit near screen right edge) followed by syncWindowSize
+    // must NOT treat the synthetic move echo as a user drag (keeps manually docked window docked even when auto-snap is off)
+    autoSnapEnabled = false
+    mgr.setWindowDockSide('companion:opt-out', 'right')
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('right')
+    companionWin.setBounds({ x: 960, y: 100, width: 460, height: 700 })
+    companionWin.emit('resize')
+    mgr.syncWindowSize('companion:opt-out', { width: 460 })
+    mgr.syncAllDockedWindows()
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 1040, y: 100, width: 460, height: 700 })
+
     // Re-enabling auto-snap immediately restores edge snapping on the next drag
     autoSnapEnabled = true
+    mgr.setWindowDockSide('companion:opt-out', 'none')
+    // Programmatic zoom shift landing within 24px of anchor left edge must NOT accidentally auto-snap
+    companionWin.setBounds({ x: 65, y: 100, width: 460, height: 700 })
+    companionWin.emit('resize')
+    mgr.syncWindowSize('companion:opt-out', { width: 460 })
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('none')
+
+    // Real user drag into 24px snap zone does snap left
     ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
-      x: 165,
+      x: 65,
       y: 110,
-      width: 360,
+      width: 460,
       height: 700,
     }
     companionWin.emit('move')
     vi.advanceTimersByTime(150)
     expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('left')
-    expect(companionWin.getBounds()).toEqual({ x: 160, y: 100, width: 360, height: 700 })
+    expect(companionWin.getBounds()).toEqual({ x: 60, y: 100, width: 460, height: 700 })
 
     vi.useRealTimers()
     mgr.dispose()
