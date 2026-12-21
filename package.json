@@ -10,6 +10,7 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
+    "postinstall": "install-electron",
     "dev": "pnpm build:mac-clip && pnpm build:win-snap && electron-vite dev",
     "build": "pnpm build:mac-clip && pnpm build:win-snap && electron-vite build",
     "build:mac-clip": "node scripts/build-mac-clip.mjs",
