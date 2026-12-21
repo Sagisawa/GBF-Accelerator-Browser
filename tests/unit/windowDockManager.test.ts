@@ -2053,6 +2053,18 @@ describe('WindowDockManager anchor sync and persistence', () => {
     expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('none')
     expect(companionWin.setBounds).not.toHaveBeenCalled()
 
+    // Undocked window moved without WM_ENTERSIZEMOVE (e.g. SetWindowPos / macOS) with +1px fractional-DPI height jitter still snaps
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 472,
+      y: 20,
+      width: 361,
+      height: 601,
+    }
+    companionWin.emit('move')
+    companionWin.emit('resize')
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('right')
+
     vi.useRealTimers()
     mgr.dispose()
   })

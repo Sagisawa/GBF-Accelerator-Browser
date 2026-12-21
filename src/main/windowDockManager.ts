@@ -89,6 +89,7 @@ interface ManagedDockWindow {
   lastAnchorBoundsAfterSync: WindowBounds | null
   lastSyncedSize: { width: number; height: number } | null
   lastObservedSizeAfterSync: { width: number; height: number } | null
+  lastKnownBounds: WindowBounds | null
   isMacChildAttached: boolean
   suppressNativeAttach: boolean
   isUserDragging: boolean
@@ -1470,12 +1471,18 @@ export class WindowDockManager {
           if (current && current.dockSide !== 'none') {
             this.syncAllDockedWindows()
           }
+          if (current && !options.win.isDestroyed()) {
+            current.lastKnownBounds = options.win.getBounds()
+          }
           persistPlacement()
           return
         }
       }
       if (shouldHandleMove) {
         handleChildMoveEnd()
+      }
+      if (current && !options.win.isDestroyed()) {
+        current.lastKnownBounds = options.win.getBounds()
       }
     }
 
@@ -1571,7 +1578,9 @@ export class WindowDockManager {
             ? { ...current.lastObservedBoundsAfterSync }
             : current.lastSyncedBounds
               ? { ...current.lastSyncedBounds }
-              : null
+              : current.lastKnownBounds
+                ? { ...current.lastKnownBounds }
+                : null
         }
         current.lastSyncedBounds = null
         current.lastObservedBoundsAfterSync = null
@@ -1607,7 +1616,9 @@ export class WindowDockManager {
             ? { ...current.lastObservedBoundsAfterSync }
             : current.lastSyncedBounds
               ? { ...current.lastSyncedBounds }
-              : null
+              : current.lastKnownBounds
+                ? { ...current.lastKnownBounds }
+                : null
         }
         current.desiredSize = this.sanitizeDesiredSize({ width: b.width, height: b.height })
         current.lastSyncedBounds = null
@@ -1747,6 +1758,7 @@ export class WindowDockManager {
       lastAnchorBoundsAfterSync: null,
       lastSyncedSize: null,
       lastObservedSizeAfterSync: null,
+      lastKnownBounds: options.win.isDestroyed() ? null : options.win.getBounds(),
       isMacChildAttached: false,
       suppressNativeAttach: false,
       isUserDragging: false,
@@ -2071,6 +2083,7 @@ export class WindowDockManager {
       entry.lastSyncedBounds = { ...target }
       const observedBounds = entry.win.getBounds()
       entry.lastObservedBoundsAfterSync = observedBounds
+      entry.lastKnownBounds = { ...observedBounds }
       entry.lastAnchorBoundsAfterSync = { ...anchorBounds }
       entry.lastSyncedSize = { width: target.width, height: target.height }
       entry.lastObservedSizeAfterSync = {
@@ -2205,6 +2218,7 @@ export class WindowDockManager {
         const observedBounds =
           didApply || !entry.lastObservedBoundsAfterSync ? entry.win.getBounds() : currentBounds
         entry.lastObservedBoundsAfterSync = observedBounds
+        entry.lastKnownBounds = { ...observedBounds }
         entry.lastAnchorBoundsAfterSync = { ...anchorBounds }
         entry.lastSyncedSize = { width: target.width, height: target.height }
         entry.lastObservedSizeAfterSync = {
