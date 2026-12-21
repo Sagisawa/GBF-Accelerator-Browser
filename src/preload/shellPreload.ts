@@ -131,6 +131,7 @@ export interface GbfShellApi {
   setLanguage(language: AppLanguage): Promise<AppSettings>
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
+  setWindowAutoSnapEnabled(enabled: boolean): Promise<AppSettings>
   setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
   setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings>
   setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): Promise<AppSettings>
@@ -381,6 +382,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, Boolean(enabled)),
   setOverlayPersistentWhenUnfocused: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
+  setWindowAutoSnapEnabled: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, Boolean(enabled)),
   setRaidIdAutoPasteEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
   setTrackpadSwipeEnabled: (enabled) =>

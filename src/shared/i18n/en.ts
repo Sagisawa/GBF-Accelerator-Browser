@@ -152,6 +152,8 @@ export const en: TranslationSchema = {
       keepRunningInBackgroundHint: 'Keeps game animations and timers (e.g. Full Auto) running when minimized, occluded, or hidden by Boss Key. Turn off to reduce background power usage.',
       overlayPersistentWhenUnfocused: 'Keep Bookmark Bar & Floating Balls Visible When Unfocused',
       overlayPersistentWhenUnfocusedHint: 'Keeps the bookmark bar and floating balls visible and clickable after switching to another window.',
+      windowAutoSnapEnabled: 'Auto-Snap Windows on Drag',
+      windowAutoSnapEnabledHint: 'Disable edge snapping when dragging child windows; manual docking still works.',
       toolPanelAttachment: 'Tool Panel Mode',
       attachmentDetached: 'Detached Window',
       attachmentInline: 'Inline Docked',

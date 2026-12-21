@@ -113,6 +113,13 @@ export function registerSystemIpc(ctx: IpcContext): void {
     },
   )
   ipcMain.handle(
+    IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED,
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setWindowAutoSnapEnabled(Boolean(enabled))
+    },
+  )
+  ipcMain.handle(
     IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED,
     (event, enabled: boolean) => {
       requireShellSender(event.sender)

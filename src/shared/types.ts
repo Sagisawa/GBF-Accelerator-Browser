@@ -646,6 +646,8 @@ export interface AppSettings {
    * above other applications when the window itself is pinned on top.
    */
   overlayPersistentWhenUnfocused: boolean
+  /** Auto-snap child windows (companions, tool panel, popups, alt profiles) when dragged near the main window edge. */
+  windowAutoSnapEnabled: boolean
   /** Paste a validated raid ID when clicking the empty input on the raid ID page. */
   raidIdAutoPasteEnabled: boolean
   /**
@@ -713,6 +715,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   userscriptsToolbarButtonEnabled: true,
   customExtensionsToolbarButtonEnabled: true,
   overlayPersistentWhenUnfocused: true,
+  windowAutoSnapEnabled: true,
   raidIdAutoPasteEnabled: true,
   trackpadSwipeEnabled: false,
   trackpadSwipeBackDirection: 'left',

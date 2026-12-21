@@ -61,6 +61,8 @@ export interface DetectSnapTargetInput {
   rightStackOffsetPx?: number
   workArea?: WindowBounds
   workAreaInset?: Partial<WindowFrameInsets>
+  autoSnapEnabled?: boolean
+  sameDisplay?: boolean
 }
 
 export interface RegisteredDockWindowOptions {
@@ -96,13 +98,44 @@ interface ManagedDockWindow {
   shouldAutoShowWithAnchor?: () => boolean
   shouldPersistPlacement?: () => boolean
   clearPendingSettle: () => void
+  cancelResizeSettleOnly: () => void
   flushPendingSettle: () => void
+  isDragActive: () => boolean
+  hasPendingMove: () => boolean
   cleanup: () => void
 }
 
 function boundsEqual(a: WindowBounds | null, b: WindowBounds): boolean {
   if (!a) return false
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+function displaysMatch(
+  a: Pick<Electron.Display, 'id' | 'workArea'> | null | undefined,
+  b: Pick<Electron.Display, 'id' | 'workArea'> | null | undefined,
+): boolean {
+  if (!a || !b) return true
+  if (typeof a.id === 'number' && typeof b.id === 'number') {
+    return a.id === b.id
+  }
+  if (a.workArea && b.workArea) {
+    return boundsEqual(a.workArea, b.workArea)
+  }
+  return true
+}
+
+function isEdgeOrCornerResize(
+  start: WindowBounds | null,
+  end: WindowBounds,
+  tolerancePx = 4,
+): boolean {
+  if (!start) return false
+  if (start.width === end.width && start.height === end.height) return false
+  const leftFixed = Math.abs(end.x - start.x) <= tolerancePx
+  const rightFixed = Math.abs(end.x + end.width - (start.x + start.width)) <= tolerancePx
+  const topFixed = Math.abs(end.y - start.y) <= tolerancePx
+  const bottomFixed = Math.abs(end.y + end.height - (start.y + start.height)) <= tolerancePx
+  return (leftFixed || rightFixed) && (topFixed || bottomFixed)
 }
 
 const frameInsetsCache = new WeakMap<BaseWindow, WindowFrameInsets>()
@@ -327,6 +360,9 @@ export function resolveEdgeSafeDockSide(input: {
 }
 
 export function detectSnapTarget(input: DetectSnapTargetInput): WindowDockSide {
+  if (input.sameDisplay === false || input.autoSnapEnabled === false) {
+    return 'none'
+  }
   const snapThreshold = Math.max(0, input.snapThresholdPx ?? DEFAULT_DOCK_SNAP_THRESHOLD_PX)
   const detachThreshold = Math.max(
     snapThreshold,
@@ -355,6 +391,8 @@ export function detectSnapTarget(input: DetectSnapTargetInput): WindowDockSide {
 
   let leftDetachGap = leftGap
   let rightDetachGap = rightGap
+  let leftBlockedByAnchor = false
+  let rightBlockedByAnchor = false
   if (input.workArea) {
     const insetLeft = Math.max(0, Math.round(input.workAreaInset?.left ?? 0))
     const insetRight = Math.max(0, Math.round(input.workAreaInset?.right ?? 0))
@@ -366,22 +404,38 @@ export function detectSnapTarget(input: DetectSnapTargetInput): WindowDockSide {
     const clampedRightX = Math.min(maxX, Math.max(minX, Math.round(rawRightX)))
     leftDetachGap = Math.min(leftGap, Math.abs(input.childBounds.x - clampedLeftX))
     rightDetachGap = Math.min(rightGap, Math.abs(input.childBounds.x - clampedRightX))
+
+    const anchorInsetLeft = Math.max(0, leftOverlap - insetRight)
+    const anchorInsetRight = Math.max(0, rightOverlap - insetLeft)
+    const anchorVisibleLeft = input.anchorBounds.x + anchorInsetLeft
+    const anchorVisibleRight = input.anchorBounds.x + input.anchorBounds.width - anchorInsetRight
+    const anchorVisibleWidth = Math.max(1, anchorVisibleRight - anchorVisibleLeft)
+    const childVisibleWidth = Math.max(1, childWidth - insetLeft - insetRight)
+    const severeOverlapThreshold = Math.min(childVisibleWidth, anchorVisibleWidth) * 0.5
+
+    const clampedLeftVisibleRight = clampedLeftX + childWidth - insetRight
+    const leftOverlapOntoAnchor = Math.max(0, clampedLeftVisibleRight - anchorVisibleLeft)
+    leftBlockedByAnchor = leftOverlapOntoAnchor >= severeOverlapThreshold
+
+    const clampedRightVisibleLeft = clampedRightX + insetLeft
+    const rightOverlapOntoAnchor = Math.max(0, anchorVisibleRight - clampedRightVisibleLeft)
+    rightBlockedByAnchor = rightOverlapOntoAnchor >= severeOverlapThreshold
   }
 
   if (input.currentDockSide === 'left') {
     if (leftDetachGap <= detachThreshold) return 'left'
-    if (rightGap <= snapThreshold) return 'right'
+    if (!rightBlockedByAnchor && rightGap <= snapThreshold) return 'right'
     return 'none'
   }
 
   if (input.currentDockSide === 'right') {
     if (rightDetachGap <= detachThreshold) return 'right'
-    if (leftGap <= snapThreshold) return 'left'
+    if (!leftBlockedByAnchor && leftGap <= snapThreshold) return 'left'
     return 'none'
   }
 
-  const canSnapLeft = leftGap <= snapThreshold
-  const canSnapRight = rightGap <= snapThreshold
+  const canSnapLeft = !leftBlockedByAnchor && leftGap <= snapThreshold
+  const canSnapRight = !rightBlockedByAnchor && rightGap <= snapThreshold
   if (canSnapLeft && canSnapRight) {
     return leftGap <= rightGap ? 'left' : 'right'
   }
@@ -419,6 +473,7 @@ export class WindowDockManager {
   private readonly registerPrimaryMouseDragListener: (
     listener: (isMouseUp: boolean) => void,
   ) => () => void
+  private readonly isAutoSnapEnabled: () => boolean
   private state: DockState
   private anchorWindow: BaseWindow | null = null
   private anchorCleanup: (() => void) | null = null
@@ -440,6 +495,7 @@ export class WindowDockManager {
     nativeIsChildWindowAttached?: (parent: BaseWindow, child: BaseWindow) => boolean
     isPrimaryMouseButtonPressed?: () => boolean
     registerPrimaryMouseDragListener?: (listener: (isMouseUp: boolean) => void) => () => void
+    isAutoSnapEnabled?: () => boolean
   }) {
     this.profileDataDir = options.profileDataDir
     this.dockStatePath = path.join(this.profileDataDir, 'dock-state.json')
@@ -484,6 +540,7 @@ export class WindowDockManager {
     this.registerPrimaryMouseDragListener =
       options.registerPrimaryMouseDragListener ??
       (this.platform === 'darwin' ? registerMacMouseDragListener : () => () => {})
+    this.isAutoSnapEnabled = options.isAutoSnapEnabled ?? (() => true)
     this.state = this.loadState()
   }
 
@@ -578,6 +635,12 @@ export class WindowDockManager {
       return screen.getDisplayMatching(bounds).workArea
     }
     return screen.getPrimaryDisplay().workArea
+  }
+
+  private isSameDisplayAsAnchor(anchorBounds: WindowBounds, childBounds: WindowBounds): boolean {
+    const anchorDisplay = screen.getDisplayMatching(anchorBounds)
+    const childDisplay = screen.getDisplayMatching(childBounds)
+    return displaysMatch(anchorDisplay, childDisplay)
   }
 
   private resolveDockInsetsWithSource(
@@ -774,6 +837,12 @@ export class WindowDockManager {
     return this.isSyncing
   }
 
+  isWindowDragging(windowKey: string): boolean {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry) return false
+    return entry.isUserDragging || entry.isDragActive()
+  }
+
   getWindowDesiredSize(windowKey: string): { width: number; height: number } | null {
     const entry = this.managedWindows.get(windowKey)
     if (!entry) return null
@@ -795,7 +864,13 @@ export class WindowDockManager {
   syncWindowSize(windowKey: string, size: { width?: number; height?: number }): void {
     const entry = this.managedWindows.get(windowKey)
     if (!entry) return
-    entry.clearPendingSettle?.()
+    if (!entry.isDragActive()) {
+      if (entry.hasPendingMove()) {
+        entry.flushPendingSettle()
+      } else {
+        entry.cancelResizeSettleOnly()
+      }
+    }
     let changed = false
     if (typeof size.width === 'number' && Number.isFinite(size.width)) {
       const nextW = Math.max(120, Math.round(size.width))
@@ -828,8 +903,10 @@ export class WindowDockManager {
     autoFlipSideWhenBlocked?: boolean
   }): { bounds: WindowBounds; dockSide: WindowDockSide } {
     const saved = this.state.placements[options.windowKey]
-    let dockSide: WindowDockSide =
-      options.preferredDockSide ?? saved?.dockSide ?? this.getDefaultModeForKind(options.kind)
+    const fallbackDefaultMode = this.isAutoSnapEnabled()
+      ? this.getDefaultModeForKind(options.kind)
+      : 'none'
+    let dockSide: WindowDockSide = options.preferredDockSide ?? saved?.dockSide ?? fallbackDefaultMode
     const size = saved?.bounds
       ? { width: saved.bounds.width, height: saved.bounds.height }
       : options.defaultSize
@@ -1195,8 +1272,11 @@ export class WindowDockManager {
     }
 
     const saved = this.state.placements[options.windowKey]
+    const fallbackDefaultMode = this.isAutoSnapEnabled()
+      ? this.getDefaultModeForKind(options.kind)
+      : 'none'
     const dockSide: WindowDockSide =
-      options.defaultDockSide ?? saved?.dockSide ?? this.getDefaultModeForKind(options.kind)
+      options.defaultDockSide ?? saved?.dockSide ?? fallbackDefaultMode
     const initialDesiredSize = this.sanitizeDesiredSize(
       options.initialSize ?? options.win.getBounds(),
     )
@@ -1208,6 +1288,7 @@ export class WindowDockManager {
     const hookedWin32Messages: number[] = []
     let hasPendingMoveAfterDrag = false
     let hasPendingResizeAfterDrag = false
+    let dragStartBounds: WindowBounds | null = null
 
     const isDragStillActive = (): boolean => {
       if (win32InSizeMove) return true
@@ -1241,6 +1322,17 @@ export class WindowDockManager {
       win32InSizeMove = false
       hasPendingMoveAfterDrag = false
       hasPendingResizeAfterDrag = false
+      dragStartBounds = null
+      const current = this.managedWindows.get(options.windowKey)
+      if (current) {
+        current.isUserDragging = false
+      }
+    }
+    const cancelResizeSettleOnly = (): void => {
+      if (isDragStillActive() || hasPendingMoveAfterDrag) return
+      clearPendingTimersOnly()
+      hasPendingResizeAfterDrag = false
+      dragStartBounds = null
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
         current.isUserDragging = false
@@ -1298,6 +1390,7 @@ export class WindowDockManager {
           hiddenNativeFallback,
         ).insets
         const workArea = this.getWorkAreaForBounds(anchorBounds)
+        const sameDisplay = this.isSameDisplayAsAnchor(anchorBounds, childBounds)
         const stackOffsets = this.getStackOffsetsBefore(current.windowKey, hiddenNativeFallback)
         const detected = detectSnapTarget({
           anchorBounds,
@@ -1309,6 +1402,8 @@ export class WindowDockManager {
           rightStackOffsetPx: stackOffsets.right,
           workArea,
           workAreaInset: childInsets,
+          autoSnapEnabled: this.isAutoSnapEnabled(),
+          sameDisplay,
         })
         if (detected !== current.dockSide) {
           current.dockSide = detected
@@ -1351,19 +1446,33 @@ export class WindowDockManager {
       if (options.win.isDestroyed()) {
         hasPendingMoveAfterDrag = false
         hasPendingResizeAfterDrag = false
+        dragStartBounds = null
         return
       }
+      const startBounds = dragStartBounds
+      dragStartBounds = null
       const shouldHandleResize = hasPendingResizeAfterDrag
       const shouldHandleMove = hasPendingMoveAfterDrag
       hasPendingResizeAfterDrag = false
       hasPendingMoveAfterDrag = false
 
       if (shouldHandleResize) {
-        if (current && current.dockSide !== 'none') {
-          this.syncAllDockedWindows()
+        const currentBounds = options.win.getBounds()
+        const anchorBounds = this.getAnchorBounds()
+        const sameDisplay = anchorBounds
+          ? this.isSameDisplayAsAnchor(anchorBounds, currentBounds)
+          : true
+        const preserveEdgeResize =
+          !shouldHandleMove ||
+          (sameDisplay &&
+            (startBounds === null || isEdgeOrCornerResize(startBounds, currentBounds)))
+        if (preserveEdgeResize) {
+          if (current && current.dockSide !== 'none') {
+            this.syncAllDockedWindows()
+          }
+          persistPlacement()
+          return
         }
-        persistPlacement()
-        return
       }
       if (shouldHandleMove) {
         handleChildMoveEnd()
@@ -1457,6 +1566,13 @@ export class WindowDockManager {
             return
           }
         }
+        if (!dragStartBounds) {
+          dragStartBounds = current.lastObservedBoundsAfterSync
+            ? { ...current.lastObservedBoundsAfterSync }
+            : current.lastSyncedBounds
+              ? { ...current.lastSyncedBounds }
+              : null
+        }
         current.lastSyncedBounds = null
         current.lastObservedBoundsAfterSync = null
         current.lastAnchorBoundsAfterSync = null
@@ -1485,6 +1601,13 @@ export class WindowDockManager {
           b.height === current.lastObservedBoundsAfterSync.height
         ) {
           return
+        }
+        if (!dragStartBounds) {
+          dragStartBounds = current.lastObservedBoundsAfterSync
+            ? { ...current.lastObservedBoundsAfterSync }
+            : current.lastSyncedBounds
+              ? { ...current.lastSyncedBounds }
+              : null
         }
         current.desiredSize = this.sanitizeDesiredSize({ width: b.width, height: b.height })
         current.lastSyncedBounds = null
@@ -1574,6 +1697,9 @@ export class WindowDockManager {
         }
         tryHookWin32Message(WM_ENTERSIZEMOVE, () => {
           win32InSizeMove = true
+          if (!options.win.isDestroyed()) {
+            dragStartBounds = options.win.getBounds()
+          }
           if (settleTimer) {
             clearTimeout(settleTimer)
             settleTimer = null
@@ -1630,7 +1756,10 @@ export class WindowDockManager {
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
       shouldPersistPlacement: options.shouldPersistPlacement,
       clearPendingSettle,
+      cancelResizeSettleOnly,
       flushPendingSettle,
+      isDragActive: isDragStillActive,
+      hasPendingMove: () => hasPendingMoveAfterDrag,
       cleanup: () => {
         clearPendingSettle()
         this.detachEntryChildWindow(managed)

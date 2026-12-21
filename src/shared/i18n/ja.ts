@@ -152,6 +152,8 @@ export const ja: TranslationSchema = {
       keepRunningInBackgroundHint: '最小化・他ウィンドウの背面・ボスキー非表示中もゲームの描画とタイマーを止めずに進行します（フルオート等）。オフで省電力になります。',
       overlayPersistentWhenUnfocused: '非アクティブ時も栞バー／浮遊ボタンを表示',
       overlayPersistentWhenUnfocusedHint: '他ウィンドウへ切り替えても栞バーと浮遊ボタンを表示し、クリック可能にします。',
+      windowAutoSnapEnabled: 'ドラッグ時のウィンドウ自動吸着',
+      windowAutoSnapEnabledHint: 'オフにするとサブウィンドウ移動時の自動吸着を無効化します（手動吸着は可）。',
       toolPanelAttachment: '機能パネルの表示方式',
       attachmentDetached: '独立ウィンドウ',
       attachmentInline: '本体一体型',

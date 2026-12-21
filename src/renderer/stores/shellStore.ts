@@ -1105,6 +1105,12 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setWindowAutoSnapEnabled(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setWindowAutoSnapEnabled(Boolean(enabled))
+    appSettings.value = next
+    return next
+  }
+
   async function setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings> {
     const next = await window.gbfShell.setRaidIdAutoPasteEnabled(Boolean(enabled))
     appSettings.value = next
@@ -1965,6 +1971,7 @@ export const useShellStore = defineStore('shell', () => {
     setLanguage,
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
+    setWindowAutoSnapEnabled,
     setRaidIdAutoPasteEnabled,
     setExtensionInGameToastEnabled,
     setExtensionDesktopNotificationEnabled,

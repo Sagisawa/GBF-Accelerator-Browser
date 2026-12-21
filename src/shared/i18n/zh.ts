@@ -150,6 +150,8 @@ export const zh = {
       keepRunningInBackgroundHint: '最小化、被遮挡或老板键隐藏时，仍保持游戏动画与定时器运行（如 FA 战斗），关闭可降低后台功耗。',
       overlayPersistentWhenUnfocused: '窗口失焦时保持书签栏/悬浮球显示',
       overlayPersistentWhenUnfocusedHint: '切到其它窗口后仍显示并可点击书签栏与悬浮球。',
+      windowAutoSnapEnabled: '拖动时自动吸附窗口',
+      windowAutoSnapEnabledHint: '关闭后拖动副窗靠近主窗口不会自动吸附，仍可手动吸附。',
       toolPanelAttachment: '功能面板显示方式',
       attachmentDetached: '独立窗口',
       attachmentInline: '主窗连体',

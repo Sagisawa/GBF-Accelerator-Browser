@@ -459,6 +459,14 @@ function applyBossKeyPreset(acc: string): void {
           @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
         />
 
+        <UiSettingRow
+          data-testid="window-auto-snap-row"
+          :label="t('settings.window.windowAutoSnapEnabled')"
+          :description="t('settings.window.windowAutoSnapEnabledHint')"
+          :model-value="store.appSettings.windowAutoSnapEnabled"
+          @update:model-value="store.setWindowAutoSnapEnabled($event)"
+        />
+
         <div data-testid="top-chrome-tier-row" class="py-2.5 hairline-b space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <span class="text-[13px] font-medium text-label-primary shrink-0">{{

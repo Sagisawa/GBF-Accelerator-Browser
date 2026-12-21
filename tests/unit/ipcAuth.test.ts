@@ -268,6 +268,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         setLanguage: vi.fn((language: string) => ({ ...appSettings, language })),
         setGameEntry: vi.fn((gameEntry: string) => ({ ...appSettings, gameEntry })),
         setDebugMode: vi.fn((debugMode: boolean) => ({ ...appSettings, debugMode })),
+        setWindowAutoSnapEnabled: vi.fn((windowAutoSnapEnabled: boolean) => ({
+          ...appSettings,
+          windowAutoSnapEnabled,
+        })),
         setTopChromeTier: vi.fn((topChromeTier: number) => ({
           ...appSettings,
           topChromeTier,
@@ -811,6 +815,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.APP_SET_THEME, () => ['dark']],
       [IPC_CHANNELS.APP_SET_LANGUAGE, () => ['ja']],
       [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
+      [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, () => [false]],
       [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],
       [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
       [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
@@ -860,6 +865,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     })
     expect(ipcHandlers.get(IPC_CHANNELS.APP_SET_THEME)!(shellEvent, 'dark')).toMatchObject({
       theme: 'dark',
+    })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED)!(shellEvent, false),
+    ).toMatchObject({
+      windowAutoSnapEnabled: false,
     })
     expect(ipcHandlers.get(IPC_CHANNELS.GESTURE_UPDATE_CONFIG)!(shellEvent, { enabled: true })).toEqual({
       ok: true,

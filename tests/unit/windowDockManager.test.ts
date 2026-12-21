@@ -1921,4 +1921,300 @@ describe('WindowDockManager anchor sync and persistence', () => {
     anchorWin.emit('blur')
     expect(nativeDetachChildWindow).not.toHaveBeenCalled()
   })
+
+  it('never auto-snaps across monitors, detaches docked windows dragged across mixed-DPI displays, and blocks severe anchor-overlap snaps', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    // Dual-monitor Issue #10 layout: left vertical display (100% DPI) beside right primary display (150% DPI)
+    const leftPortraitDisplay = {
+      id: 2,
+      workArea: { x: -1080, y: 0, width: 1080, height: 1880 },
+      scaleFactor: 1,
+    }
+    const rightPrimaryDisplay = {
+      id: 1,
+      workArea: { x: 0, y: 0, width: 1707, height: 912 },
+      scaleFactor: 1.5,
+    }
+    vi.mocked(screen.getDisplayMatching).mockImplementation((rect) => {
+      const centerX = rect.x + rect.width / 2
+      return (centerX < 0 ? leftPortraitDisplay : rightPrimaryDisplay) as unknown as Electron.Display
+    })
+
+    // Pure geometry: sameDisplay=false always returns 'none' even when flush across monitor seam
+    const anchorAtLeftEdge: WindowBounds = { x: 0, y: 0, width: 460, height: 900 }
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchorAtLeftEdge,
+        childBounds: { x: -420, y: 400, width: 420, height: 700 },
+        currentDockSide: 'none',
+        workArea: rightPrimaryDisplay.workArea,
+        sameDisplay: false,
+      }),
+    ).toBe('none')
+
+    // Pure geometry: even on the same display, refuse auto-snapping onto a side that clamps >= 50% over the anchor
+    expect(
+      detectSnapTarget({
+        anchorBounds: anchorAtLeftEdge,
+        childBounds: { x: -420, y: 100, width: 420, height: 700 },
+        currentDockSide: 'none',
+        workArea: rightPrimaryDisplay.workArea,
+        sameDisplay: true,
+      }),
+    ).toBe('none')
+
+    // Runtime: companion placed in bottom-right of left vertical monitor (touching x=0 seam) must NOT snap onto Display 1
+    const hookedHandlers = new Map<number, () => void>()
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta: () => false,
+    })
+
+    const anchorWin = new MockBrowserWindow(anchorAtLeftEdge)
+    const companionWin = Object.assign(
+      new MockBrowserWindow({ x: -420, y: 400, width: 420, height: 700 }),
+      {
+        hookWindowMessage: vi.fn((msg: number, cb: () => void) => {
+          hookedHandlers.set(msg, cb)
+        }),
+        unhookWindowMessage: vi.fn((msg: number) => {
+          hookedHandlers.delete(msg)
+        }),
+      },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:dual-mon',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'none',
+      autoFlipSideWhenBlocked: true,
+    })
+
+    companionWin.setBounds.mockClear()
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: -420,
+      y: 420,
+      width: 420,
+      height: 700,
+    }
+    companionWin.emit('move')
+    hookedHandlers.get(0x0232)?.()
+    vi.advanceTimersByTime(0)
+    expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: -420, y: 420, width: 420, height: 700 })
+
+    // Dock companion on the right of Display 1, then drag it onto Display 2 (mixed-DPI triggers BOTH 'move' AND 'resize')
+    mgr.setWindowDockSide('companion:dual-mon', 'right')
+    expect(companionWin.getBounds()).toEqual({ x: 460, y: 0, width: 420, height: 700 })
+    companionWin.setBounds.mockClear()
+
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: -500,
+      y: 350,
+      width: 360,
+      height: 600,
+    }
+    companionWin.emit('move')
+    companionWin.emit('resize')
+    hookedHandlers.get(0x0232)?.()
+    vi.advanceTimersByTime(0)
+
+    expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: -500, y: 350, width: 360, height: 600 })
+
+    // Reopening a companion whose saved dockSide was 'left' while anchor is flush at x=0 flips to 'right' instead of covering anchor
+    mgr.setWindowDockSide('companion:dual-mon', 'left')
+    // autoFlipSideWhenBlocked flips severely crushed left -> right immediately on sync
+    expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('right')
+    expect(companionWin.getBounds().x).toBe(460)
+
+    // Same-monitor titlebar drag with incidental 1px DPI resize jitter detaches instead of snapping back
+    companionWin.setBounds.mockClear()
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 700,
+      y: 80,
+      width: 361,
+      height: 600,
+    }
+    companionWin.emit('move')
+    companionWin.emit('resize')
+    hookedHandlers.get(0x0232)?.()
+    vi.advanceTimersByTime(0)
+    expect(mgr.getPlacement('companion:dual-mon')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('does not clobber active drag or pending move settle when syncWindowSize runs mid-load', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const hookedHandlers = new Map<number, () => void>()
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta: () => false,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 300, y: 100, width: 520, height: 780 })
+    const companionWin = Object.assign(
+      new MockBrowserWindow({ x: 0, y: 0, width: 380, height: 700 }),
+      {
+        hookWindowMessage: vi.fn((msg: number, cb: () => void) => {
+          hookedHandlers.set(msg, cb)
+        }),
+        unhookWindowMessage: vi.fn((msg: number) => {
+          hookedHandlers.delete(msg)
+        }),
+      },
+    )
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:mid-load',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'left',
+    })
+    expect(companionWin.getBounds()).toEqual({ x: 0, y: 100, width: 380, height: 700 })
+    companionWin.setBounds.mockClear()
+
+    // User starts dragging the docked companion rightward while page finishes loading
+    hookedHandlers.get(0x0231)?.()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 825,
+      y: 120,
+      width: 380,
+      height: 700,
+    }
+    companionWin.emit('move')
+    expect(mgr.isWindowDragging('companion:mid-load')).toBe(true)
+
+    // Programmatic syncWindowSize + syncAllDockedWindows mid-drag must NOT cancel drag or yank back to left
+    mgr.syncWindowSize('companion:mid-load', { width: 400 })
+    mgr.syncAllDockedWindows()
+    expect(mgr.isWindowDragging('companion:mid-load')).toBe(true)
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds().x).toBe(825)
+
+    // Releasing mouse settles cleanly to the right edge (within 24px of 300 + 520 = 820)
+    hookedHandlers.get(0x0232)?.()
+    // Even if syncWindowSize fires before the 0ms WM_EXITSIZEMOVE timer runs, it flushes the move settle first
+    mgr.syncWindowSize('companion:mid-load', { width: 400 })
+    mgr.syncAllDockedWindows()
+    expect(mgr.isWindowDragging('companion:mid-load')).toBe(false)
+    expect(mgr.getPlacement('companion:mid-load')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 820, y: 100, width: 400, height: 700 })
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
+
+  it('honors isAutoSnapEnabled=false by preventing drag auto-snap while keeping manual docking functional', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    let autoSnapEnabled = false
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      platform: 'win32',
+      nativeFrameInsetsProvider: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+      nativeMoveWindowByDelta: () => false,
+      isAutoSnapEnabled: () => autoSnapEnabled,
+    })
+
+    const anchorWin = new MockBrowserWindow({ x: 500, y: 100, width: 520, height: 780 })
+    const companionWin = new MockBrowserWindow({ x: 1200, y: 100, width: 360, height: 700 })
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:opt-out',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'none',
+    })
+
+    // New windows without saved placement default to 'none' (free) when auto-snap is disabled
+    const freshCompanionInit = mgr.resolveInitialBounds({
+      windowKey: 'companion:fresh-opt-out',
+      kind: 'companion',
+      defaultSize: { width: 360, height: 700 },
+    })
+    expect(freshCompanionInit.dockSide).toBe('none')
+
+    // Dragging a free window flush against the anchor's right edge (500 + 520 = 1020) does NOT auto-snap when disabled
+    companionWin.setBounds.mockClear()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 1024,
+      y: 120,
+      width: 360,
+      height: 700,
+    }
+    companionWin.emit('move')
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+
+    // Manual menu docking still works when auto-snap is disabled and follows anchor moves
+    mgr.setWindowDockSide('companion:opt-out', 'right')
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('right')
+    expect(companionWin.getBounds()).toEqual({ x: 1020, y: 100, width: 360, height: 700 })
+    anchorWin.setBounds({ x: 520, y: 100, width: 520, height: 780 })
+    expect(companionWin.getBounds()).toEqual({ x: 1040, y: 100, width: 360, height: 700 })
+
+    // Dragging an already-docked window even slightly (15px, < 40px detach threshold) or vertically detaches cleanly with zero snap-back
+    companionWin.setBounds.mockClear()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 1055,
+      y: 160,
+      width: 360,
+      height: 700,
+    }
+    companionWin.emit('move')
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+    expect(companionWin.getBounds()).toEqual({ x: 1055, y: 160, width: 360, height: 700 })
+
+    // Re-dock manually, then drag over to the opposite (left) edge: detaches to 'none' without auto-snapping left
+    mgr.setWindowDockSide('companion:opt-out', 'right')
+    companionWin.setBounds.mockClear()
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 160,
+      y: 100,
+      width: 360,
+      height: 700,
+    }
+    companionWin.emit('move')
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('none')
+    expect(companionWin.setBounds).not.toHaveBeenCalled()
+
+    // Re-enabling auto-snap immediately restores edge snapping on the next drag
+    autoSnapEnabled = true
+    ;(companionWin as unknown as { bounds: WindowBounds }).bounds = {
+      x: 165,
+      y: 110,
+      width: 360,
+      height: 700,
+    }
+    companionWin.emit('move')
+    vi.advanceTimersByTime(150)
+    expect(mgr.getPlacement('companion:opt-out')?.dockSide).toBe('left')
+    expect(companionWin.getBounds()).toEqual({ x: 160, y: 100, width: 360, height: 700 })
+
+    vi.useRealTimers()
+    mgr.dispose()
+  })
 })

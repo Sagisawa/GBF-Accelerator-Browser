@@ -69,7 +69,10 @@ describe('diffAppSettingsChanges', () => {
 
   it('ignores fields that carry no native side effect', () => {
     const prev = makeSettings()
-    const next = makeSettings({ raidIdAutoPasteEnabled: !prev.raidIdAutoPasteEnabled })
+    const next = makeSettings({
+      raidIdAutoPasteEnabled: !prev.raidIdAutoPasteEnabled,
+      windowAutoSnapEnabled: !prev.windowAutoSnapEnabled,
+    })
 
     const changes = diffAppSettingsChanges(prev, next)
 

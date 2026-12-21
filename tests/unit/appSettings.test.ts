@@ -202,6 +202,7 @@ describe('AppSettingsManager', () => {
       userscriptsToolbarButtonEnabled: true,
       customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
+      windowAutoSnapEnabled: true,
       raidIdAutoPasteEnabled: true,
       trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
       trackpadSwipeBackDirection: 'left',
@@ -255,6 +256,7 @@ describe('AppSettingsManager', () => {
       userscriptsToolbarButtonEnabled: true,
       customExtensionsToolbarButtonEnabled: true,
       overlayPersistentWhenUnfocused: true,
+      windowAutoSnapEnabled: true,
       raidIdAutoPasteEnabled: true,
       trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
       trackpadSwipeBackDirection: 'left',
@@ -414,6 +416,28 @@ describe('AppSettingsManager', () => {
     mgr.setOverlayPersistentWhenUnfocused(true)
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().overlayPersistentWhenUnfocused,
+    ).toBe(true)
+  })
+
+  it('defaults windowAutoSnapEnabled to true and persists opt-out changes', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().windowAutoSnapEnabled).toBe(true)
+
+    const disabled = mgr.setWindowAutoSnapEnabled(false)
+    expect(disabled.windowAutoSnapEnabled).toBe(false)
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ windowAutoSnapEnabled: false }),
+    )
+
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().windowAutoSnapEnabled,
+    ).toBe(false)
+
+    mgr.setWindowAutoSnapEnabled(true)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings().windowAutoSnapEnabled,
     ).toBe(true)
   })
 

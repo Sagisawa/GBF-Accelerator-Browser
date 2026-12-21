@@ -921,6 +921,7 @@ export class CompanionWindowManager {
           height: DEFAULT_COMPANION_HEIGHT,
         },
         preferredDockSide: options?.dockSide,
+        autoFlipSideWhenBlocked: true,
       })
       if (isExternalInitialUrl) {
         const workArea = screen.getDisplayMatching(initial.bounds).workArea
@@ -1410,6 +1411,7 @@ export class CompanionWindowManager {
       win,
       initialSize: { width: initial.bounds.width, height: initial.bounds.height },
       defaultDockSide: initial.dockSide,
+      autoFlipSideWhenBlocked: true,
       shouldPersistPlacement: () =>
         !entry.externalExpandRestoreSnapshot &&
         !isExternalBrowsingUrl(entry.currentUrl) &&
@@ -3087,6 +3089,10 @@ export class CompanionWindowManager {
     options?: { allowShrink?: boolean },
   ): void {
     if (entry.win.isDestroyed()) return
+    if (this.dockManager.isWindowDragging(entry.windowKey)) {
+      this.updateEntryViewBounds(entry)
+      return
+    }
 
     if (!entry.win.isMaximized() && !entry.win.isFullScreen() && !this.isEntrySnapped(entry)) {
       const [outerW] = entry.win.getSize()

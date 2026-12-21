@@ -629,6 +629,7 @@ export class DataManagementService {
         userscriptsToolbarButtonEnabled: settings.userscriptsToolbarButtonEnabled,
         customExtensionsToolbarButtonEnabled: settings.customExtensionsToolbarButtonEnabled,
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
+        windowAutoSnapEnabled: settings.windowAutoSnapEnabled,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
         trackpadSwipeEnabled: settings.trackpadSwipeEnabled,
         trackpadSwipeBackDirection: settings.trackpadSwipeBackDirection,
@@ -747,6 +748,9 @@ export class DataManagementService {
           : {}),
         ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
           ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }
+          : {}),
+        ...(typeof s.windowAutoSnapEnabled === 'boolean'
+          ? { windowAutoSnapEnabled: s.windowAutoSnapEnabled }
           : {}),
         ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
           ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }

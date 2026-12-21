@@ -91,6 +91,7 @@ export const IPC_CHANNELS = {
   APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED: 'app:setUserscriptsToolbarButtonEnabled',
   APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED: 'app:setCustomExtensionsToolbarButtonEnabled',
   APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED: 'app:setOverlayPersistentWhenUnfocused',
+  APP_SET_WINDOW_AUTO_SNAP_ENABLED: 'app:setWindowAutoSnapEnabled',
   APP_SET_RAID_ID_AUTO_PASTE_ENABLED: 'app:setRaidIdAutoPasteEnabled',
   APP_SET_TRACKPAD_SWIPE_ENABLED: 'app:setTrackpadSwipeEnabled',
   APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION: 'app:setTrackpadSwipeBackDirection',

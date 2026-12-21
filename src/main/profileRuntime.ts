@@ -184,6 +184,7 @@ export class ProfileRuntime {
     this.windowDockManager = new WindowDockManager({
       profileDataDir: this.profileDataDir,
       onCorruptStorage: this.reportCorruptStorage,
+      isAutoSnapEnabled: () => this.appSettingsManager.getSettings().windowAutoSnapEnabled,
     })
 
     this.windowManager = new WindowManager({

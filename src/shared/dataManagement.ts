@@ -103,6 +103,7 @@ export interface BrowserConfigBundle {
     userscriptsToolbarButtonEnabled?: boolean
     customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
+    windowAutoSnapEnabled?: boolean
     raidIdAutoPasteEnabled?: boolean
     trackpadSwipeEnabled?: boolean
     trackpadSwipeBackDirection?: 'left' | 'right'

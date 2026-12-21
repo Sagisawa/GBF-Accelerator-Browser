@@ -530,4 +530,41 @@ describe('WindowBehaviorCard.vue', () => {
     expect(addressBtn.attributes('aria-pressed')).toBe('true')
     expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
   })
+
+  it('renders the drag auto-snap toggle defaulting to on and forwards changes to store', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    const setAutoSnapSpy = vi
+      .spyOn(store, 'setWindowAutoSnapEnabled')
+      .mockImplementation(async (enabled) => {
+        store.appSettings.windowAutoSnapEnabled = enabled
+        return { ...store.appSettings }
+      })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const row = wrapper.get('[data-testid="window-auto-snap-row"]')
+    expect(row.text()).toContain(translate('zh', 'settings.window.windowAutoSnapEnabled'))
+    expect(row.text()).toContain(translate('zh', 'settings.window.windowAutoSnapEnabledHint'))
+
+    const toggle = row.get('button[role="switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+
+    await toggle.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setAutoSnapSpy).toHaveBeenCalledWith(false)
+    expect(toggle.attributes('aria-checked')).toBe('false')
+  })
 })

@@ -71,6 +71,7 @@ interface PersistedAppSettings {
   userscriptsToolbarButtonEnabled?: boolean
   customExtensionsToolbarButtonEnabled?: boolean
   overlayPersistentWhenUnfocused?: boolean
+  windowAutoSnapEnabled?: boolean
   raidIdAutoPasteEnabled?: boolean
   trackpadSwipeEnabled?: boolean
   trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
@@ -222,6 +223,10 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       typeof obj.overlayPersistentWhenUnfocused === 'boolean'
         ? obj.overlayPersistentWhenUnfocused
         : DEFAULT_APP_SETTINGS.overlayPersistentWhenUnfocused,
+    windowAutoSnapEnabled:
+      typeof obj.windowAutoSnapEnabled === 'boolean'
+        ? obj.windowAutoSnapEnabled
+        : DEFAULT_APP_SETTINGS.windowAutoSnapEnabled,
     raidIdAutoPasteEnabled:
       typeof obj.raidIdAutoPasteEnabled === 'boolean'
         ? obj.raidIdAutoPasteEnabled
@@ -345,6 +350,7 @@ export class AppSettingsManager {
       userscriptsToolbarButtonEnabled: target.userscriptsToolbarButtonEnabled,
       customExtensionsToolbarButtonEnabled: target.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
+      windowAutoSnapEnabled: target.windowAutoSnapEnabled,
       raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
       trackpadSwipeEnabled: target.trackpadSwipeEnabled,
       trackpadSwipeBackDirection: target.trackpadSwipeBackDirection,
@@ -387,6 +393,7 @@ export class AppSettingsManager {
       userscriptsToolbarButtonEnabled: this.settings.userscriptsToolbarButtonEnabled,
       customExtensionsToolbarButtonEnabled: this.settings.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
+      windowAutoSnapEnabled: this.settings.windowAutoSnapEnabled,
       raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
       trackpadSwipeEnabled: this.settings.trackpadSwipeEnabled,
       trackpadSwipeBackDirection: this.settings.trackpadSwipeBackDirection,
@@ -607,6 +614,7 @@ export class AppSettingsManager {
 
   private setBooleanFlag(
     key:
+      | 'windowAutoSnapEnabled'
       | 'extensionInGameToastEnabled'
       | 'extensionDesktopNotificationEnabled'
       | 'addressBarVisible',
@@ -623,6 +631,10 @@ export class AppSettingsManager {
     this.persist()
     this.emitChanged()
     return this.getSettings()
+  }
+
+  setWindowAutoSnapEnabled(enabled: boolean): AppSettings {
+    return this.setBooleanFlag('windowAutoSnapEnabled', enabled)
   }
 
   setExtensionInGameToastEnabled(enabled: boolean): AppSettings {
@@ -915,6 +927,7 @@ export class AppSettingsManager {
     userscriptsToolbarButtonEnabled?: boolean
     customExtensionsToolbarButtonEnabled?: boolean
     overlayPersistentWhenUnfocused?: boolean
+    windowAutoSnapEnabled?: boolean
     raidIdAutoPasteEnabled?: boolean
     trackpadSwipeEnabled?: boolean
     trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
@@ -969,6 +982,10 @@ export class AppSettingsManager {
         typeof input.overlayPersistentWhenUnfocused === 'boolean'
           ? input.overlayPersistentWhenUnfocused
           : this.settings.overlayPersistentWhenUnfocused,
+      windowAutoSnapEnabled:
+        typeof input.windowAutoSnapEnabled === 'boolean'
+          ? input.windowAutoSnapEnabled
+          : this.settings.windowAutoSnapEnabled,
       raidIdAutoPasteEnabled:
         typeof input.raidIdAutoPasteEnabled === 'boolean'
           ? input.raidIdAutoPasteEnabled
