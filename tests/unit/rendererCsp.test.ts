@@ -76,4 +76,15 @@ describe('renderer entry Content-Security-Policy', () => {
       expect(setsPlatformClass(entryScript!), `${htmlFile} -> ${entryScript}`).toBe(true)
     }
   })
+
+  it('keeps HarmonyOS Sans CJK fallback in Windows monospace, en UI, and diagnostics stacks', () => {
+    const mainCss = fs.readFileSync(path.join(rendererDir, 'assets', 'main.css'), 'utf8')
+    const winRootBlock = /html\.platform-win\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''
+    const winEnBlock = /html\.platform-win\[lang="en"\]\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''
+    const diagnosticsHtml = fs.readFileSync(path.join(rendererDir, 'diagnostics.html'), 'utf8')
+
+    expect(winRootBlock).toMatch(/--font-mono:[^;]*"HarmonyOS Sans"/)
+    expect(winEnBlock).toMatch(/--font-sans:[^;]*"HarmonyOS Sans"/)
+    expect(diagnosticsHtml).toMatch(/font-family:[^;]*"HarmonyOS Sans"/)
+  })
 })

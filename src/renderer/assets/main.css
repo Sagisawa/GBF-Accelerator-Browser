@@ -213,7 +213,7 @@
 
   html.platform-win {
     --font-sans: "Inter Variable", "HarmonyOS Sans", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-    --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, "HarmonyOS Sans", "Microsoft YaHei UI", ui-monospace, monospace;
     font-optical-sizing: auto;
   }
 
@@ -239,7 +239,7 @@
   }
 
   html.platform-win[lang="en"] {
-    --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans", "Microsoft YaHei UI", sans-serif;
   }
 
   html,
