@@ -982,7 +982,7 @@ export const zh = {
     colorLabel: '色标:',
     entryLabel: '入口:',
     entryFollowGlobal: '跟随全局',
-    entryWeb: 'Mobage/DMM',
+    entryWeb: '网页端',
     entrySteam: 'Steam',
     entryGree: 'GREE',
     entryBadgeWeb: '网页端',
