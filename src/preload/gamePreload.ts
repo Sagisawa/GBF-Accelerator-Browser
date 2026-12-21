@@ -55,8 +55,21 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
    * sub-resource can stall it indefinitely).
    */
   const BOOTSTRAP_FALLBACK_TIMEOUT_MS = 10_000
+  /**
+   * Confirmation window for an unstyled full-viewport block measurement (e.g. `#wrapper`
+   * briefly spanning `1265px` before `width: 320px` CSS applies on `/maintenance` or cold
+   * cache loads). Short enough that genuinely wide pages still expand promptly after `load`,
+   * yet long enough to swallow sub-100ms FOUC / `load`-handler layout races.
+   */
+  const UNSTYLED_FULL_WIDTH_POST_LOAD_CONFIRM_MS = 150
+  const UNSTYLED_FULL_WIDTH_PRE_LOAD_FALLBACK_MS = 1000
+  const UNSTYLED_FULL_WIDTH_MARGIN_PX = 64
+  const UNSTYLED_FULL_WIDTH_VIEWPORT_TOLERANCE_PX = 24
   let bootstrapFallbackTimerId: number | null = null
   let loadSettleTimerId: number | null = null
+  let fullWidthConfirmTimerId: number | null = null
+  let fullWidthConfirmMode: 'pre-load' | 'post-load' | null = null
+  let fullWidthConfirmed = false
 
   function parseZoomValue(el: Element | null): number {
     if (!el) return 1
@@ -217,6 +230,73 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     )
   }
 
+  function getViewportWidthPx(): number {
+    const docClientWidth =
+      typeof document.documentElement?.clientWidth === 'number' &&
+      Number.isFinite(document.documentElement.clientWidth)
+        ? document.documentElement.clientWidth
+        : 0
+    const winInnerWidth =
+      typeof window.innerWidth === 'number' && Number.isFinite(window.innerWidth)
+        ? window.innerWidth
+        : 0
+    if (winInnerWidth > 0 && docClientWidth > 0) {
+      return Math.abs(winInnerWidth - docClientWidth) <= 32 ? docClientWidth : winInnerWidth
+    }
+    return docClientWidth || winInnerWidth
+  }
+
+  function isLikelyUnstyledFullViewportColumn(
+    metrics: GamePageMetrics,
+    hasMeasuredColumn: boolean,
+  ): boolean {
+    if (!hasMeasuredColumn || !metrics.hasGameColumn || metrics.hasModalOverlay) {
+      return false
+    }
+    const expectedBaseWidth = Math.round(320 * metrics.zoom)
+    if (metrics.gameWidthPx <= expectedBaseWidth + UNSTYLED_FULL_WIDTH_MARGIN_PX) {
+      return false
+    }
+    const viewportWidth = getViewportWidthPx()
+    if (viewportWidth <= 0) {
+      return false
+    }
+    return (
+      metrics.leftOffsetPx + metrics.gameWidthPx >=
+      viewportWidth - UNSTYLED_FULL_WIDTH_VIEWPORT_TOLERANCE_PX
+    )
+  }
+
+  function resetFullWidthConfirm(): void {
+    if (fullWidthConfirmTimerId !== null) {
+      window.clearTimeout(fullWidthConfirmTimerId)
+      fullWidthConfirmTimerId = null
+    }
+    fullWidthConfirmMode = null
+    fullWidthConfirmed = false
+  }
+
+  function scheduleFullWidthConfirm(mode: 'pre-load' | 'post-load'): void {
+    if (fullWidthConfirmTimerId !== null) {
+      if (fullWidthConfirmMode === mode || fullWidthConfirmMode === 'post-load') {
+        return
+      }
+      window.clearTimeout(fullWidthConfirmTimerId)
+      fullWidthConfirmTimerId = null
+    }
+    fullWidthConfirmMode = mode
+    const delayMs =
+      mode === 'post-load'
+        ? UNSTYLED_FULL_WIDTH_POST_LOAD_CONFIRM_MS
+        : UNSTYLED_FULL_WIDTH_PRE_LOAD_FALLBACK_MS
+    fullWidthConfirmTimerId = window.setTimeout(() => {
+      fullWidthConfirmTimerId = null
+      fullWidthConfirmMode = null
+      fullWidthConfirmed = true
+      scheduleSync()
+    }, delayMs)
+  }
+
   function emitIfChanged(): void {
     const { metrics, hasMeasuredColumn } = readMetrics()
     // Avoid emitting an unstyled 320px container fallback while HTML/CSS/scripts are still loading.
@@ -226,7 +306,18 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
       !hasMeasuredColumn &&
       !metrics.hasModalOverlay
     ) {
+      resetFullWidthConfirm()
       return
+    }
+    // Defer transient unstyled full-viewport block measurements until CSS/load scripts settle,
+    // while still confirming genuinely full-width pages so they are never permanently clipped.
+    if (isLikelyUnstyledFullViewportColumn(metrics, hasMeasuredColumn)) {
+      if (!fullWidthConfirmed) {
+        scheduleFullWidthConfirm(document.readyState === 'complete' ? 'post-load' : 'pre-load')
+        return
+      }
+    } else {
+      resetFullWidthConfirm()
     }
     if (metricsEqual(lastMetrics, metrics)) return
     lastMetrics = metrics
@@ -459,6 +550,7 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
     }
     activeResizeObservers.length = 0
     clearSettleTimers()
+    resetFullWidthConfirm()
     forceSettleStartupObservers(false)
   })
   window.addEventListener('hashchange', () => {
