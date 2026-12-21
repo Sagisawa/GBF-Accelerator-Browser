@@ -500,17 +500,14 @@ export class WindowBoundsController {
       this.isProgrammaticResize ||
       this.isMatchingProgrammaticResizeEcho(mainWindow) ||
       mainWindow.isMaximized() ||
-      mainWindow.isFullScreen()
+      mainWindow.isFullScreen() ||
+      mainWindow.isMinimized()
     ) {
       host.updateViewBounds()
       return
     }
 
     if (this.pendingRestoreBounds) {
-      if (mainWindow.isMinimized()) {
-        host.updateViewBounds()
-        return
-      }
       this.activateRestoreTransition()
     }
     if (this.isRestoreTransitionActive()) {
@@ -1065,7 +1062,12 @@ export class WindowBoundsController {
       this.resizeBurstStartBounds = null
     }
 
-    if (!mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
+    if (
+      !mainWindow.isMaximized() &&
+      !mainWindow.isFullScreen() &&
+      !mainWindow.isMinimized() &&
+      !this.isRestoreTransitionActive()
+    ) {
       const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
       if (ctx) {
         const { plan, frameExtraW, currentBounds, workArea } = ctx

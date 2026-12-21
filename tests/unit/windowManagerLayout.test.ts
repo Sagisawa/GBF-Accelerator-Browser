@@ -1783,6 +1783,152 @@ describe('WindowManager minimize/restore transition', () => {
     expect(win.setBoundsCalls.length).toBe(callsAfterMinimize)
   })
 
+  it('skips layout setBounds when game metrics arrive while minimized or during restore transition', async () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir()
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+    })
+
+    try {
+      wm.createWindows()
+      const win = wm.getMainWindow() as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        minimized: boolean
+        maximized: boolean
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+        emit: (event: string) => void
+      }
+
+      await wm.applyLayoutPreferences({
+        rightCollapsed: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+      })
+      win.bounds = { x: 120, y: 80, width: 480, height: 900 }
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+
+      // 1. Minimized main window: incoming metrics with a wider column must not call setBounds
+      // against minimized OS coordinates (e.g. -32000 / 0x0).
+      win.minimized = true
+      win.emit('minimize')
+      const callsWhileMinimized = win.setBoundsCalls.length
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 640,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls.length).toBe(callsWhileMinimized)
+
+      // 2. Restore transition: metrics arriving right after restore (e.g. from visibilitychange)
+      // must not overwrite pre-minimize geometry while the 800ms guard is active.
+      win.minimized = false
+      win.bounds = { x: 120, y: 80, width: 480, height: 900 }
+      win.emit('restore')
+      const callsAfterRestore = win.setBoundsCalls.length
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 640,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls.length).toBe(callsAfterRestore)
+      expect(win.bounds.width).toBe(480)
+
+      // 3. Once the restore transition expires, normal layout fitting resumes.
+      vi.advanceTimersByTime(900)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 640,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.bounds.width).toBe(640)
+
+      // 4. Minimized without pre-minimize normal bounds (e.g. minimized from maximized):
+      // resize events arriving while minimized must not overwrite inline rightWidth or call setBounds.
+      wm.setToolPanelAttachmentMode('inline')
+      await wm.applyLayoutPreferences({ rightCollapsed: false, rightWidth: 400 })
+      expect(wm.getLayoutState().rightWidth).toBe(400)
+      win.maximized = true
+      win.emit('minimize')
+      win.maximized = false
+      win.minimized = true
+      const callsAfterMaxMinimize = win.setBoundsCalls.length
+      win.bounds = { x: 0, y: 0, width: 1400, height: 900 }
+      win.emit('resize')
+      vi.advanceTimersByTime(200)
+      expect(wm.getLayoutState().rightWidth).toBe(400)
+      expect(win.setBoundsCalls.length).toBe(callsAfterMaxMinimize)
+
+      // 5. Companion window minimized: incoming game metrics must not call setBounds.
+      companionMgr.open({ mobageBarVisible: true })
+      const compRecord = createdCompanionWindows.at(-1)!
+      const compGameView = createdWebContentsViews.at(-1)!
+      compRecord.win.minimized = true
+      compRecord.win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      const compCallsBefore = compRecord.setBoundsCalls.length
+      companionMgr.handleGameMetrics(compGameView.webContents as unknown as Electron.WebContents, {
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(compRecord.setBoundsCalls.length).toBe(compCallsBefore)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('still shrinks back when expanding a floating panel clamps onto a snap column edge', async () => {
     const dir = makeTempDir()
     const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })

@@ -3094,7 +3094,12 @@ export class CompanionWindowManager {
       return
     }
 
-    if (!entry.win.isMaximized() && !entry.win.isFullScreen() && !this.isEntrySnapped(entry)) {
+    if (
+      !entry.win.isMaximized() &&
+      !entry.win.isFullScreen() &&
+      !entry.win.isMinimized() &&
+      !this.isEntrySnapped(entry)
+    ) {
       const [outerW] = entry.win.getSize()
       const [contentW, contentH] = entry.win.getContentSize()
       const frameExtraW = Math.max(0, outerW - contentW)
