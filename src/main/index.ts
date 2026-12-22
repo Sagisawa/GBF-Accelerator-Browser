@@ -44,7 +44,11 @@ import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } fr
 import { GestureManager } from './gestureManager'
 import { bindModifierGestureDispatcher } from './macModifierGesture'
 import { buildCleanChromeUserAgent } from './gbfDomains'
-import { isStaleRuntimeClose, shouldQuitAfterWindowClose } from './lifecycle'
+import {
+  isStaleRuntimeClose,
+  orderRuntimesForBossKey,
+  shouldQuitAfterWindowClose,
+} from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { ManagedProxyManager } from './managedProxyManager'
 import { resolvePortableUserDataDir } from './portableUserData'
@@ -479,13 +483,28 @@ function handleBossKeyTriggered(): void {
 
   if (shouldHide) {
     ipcBridge?.closeTabOverflowMenu()
-    for (const runtime of runtimes.values()) {
+    updateDialogWindow?.hideForBossKey()
+    // Hide secondary runtimes before primary so docked secondary windows capture
+    // their own visibility before the primary dock manager's onHide runs.
+    const hideOrder = orderRuntimesForBossKey(
+      Array.from(runtimes.values()),
+      primaryProfileId,
+      'hide',
+    )
+    for (const runtime of hideOrder) {
       runtime.hideForBossKey(muteOnHide)
     }
   } else {
-    for (const runtime of runtimes.values()) {
+    const restoreOrder = orderRuntimesForBossKey(
+      Array.from(runtimes.values()),
+      primaryProfileId,
+      'restore',
+    )
+    for (const runtime of restoreOrder) {
       runtime.restoreFromBossKey()
     }
+    getPrimaryRuntime()?.windowDockManager.syncAllDockedWindows()
+    updateDialogWindow?.restoreFromBossKey()
     windowOpacityController?.resync()
   }
 }
@@ -1244,7 +1263,11 @@ async function bootstrap(): Promise<void> {
     openPathFn: (targetPath) => shell.openPath(targetPath),
     showItemInFolderFn: (targetPath) => shell.showItemInFolder(targetPath),
     showPromptDialogFn: () =>
-      updateDialogWindow ? updateDialogWindow.prompt() : Promise.resolve('not-now'),
+      appSettingsManager?.isBossKeyHidden()
+        ? Promise.resolve('not-now')
+        : updateDialogWindow
+          ? updateDialogWindow.prompt()
+          : Promise.resolve('not-now'),
     onStateChanged: (state) => {
       broadcastToAllShells(IPC_CHANNELS.UPDATE_STATE_CHANGED, state)
       const settings = appSettingsManager?.getSettings()
@@ -1426,6 +1449,10 @@ if (gotLock) {
       }
     })
     app.on('second-instance', () => {
+      if (!bootstrapCompleted) return
+      if (appSettingsManager?.isBossKeyHidden()) {
+        handleBossKeyTriggered()
+      }
       getPrimaryRuntime()?.focus()
     })
 

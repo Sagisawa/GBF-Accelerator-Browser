@@ -201,8 +201,16 @@ export interface CompanionWindowEntry {
   macTilingTracker: MacTilingResizeTracker
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null
-  childPopups: Map<BrowserWindow, { wasVisibleBeforeBossKey: boolean; wasMutedBeforeBossKey: boolean }>
+  childPopups: Map<
+    BrowserWindow,
+    {
+      wasVisibleBeforeBossKey: boolean
+      wasMinimizedBeforeBossKey: boolean
+      wasMutedBeforeBossKey: boolean
+    }
+  >
   wasVisibleBeforeBossKey: boolean
+  wasMinimizedBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
   externalExpandRestoreSnapshot: {
     preExpandBounds: Rectangle

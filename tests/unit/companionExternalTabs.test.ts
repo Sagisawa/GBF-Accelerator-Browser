@@ -538,6 +538,51 @@ describe('CompanionWindowManager external multi-tab', () => {
     }
   })
 
+  it('hides minimized companion windows on Win32 BossKey and restores them minimized', () => {
+    const dir = makeTempDir('ext-tabs-bosskey-min-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir, platform: 'win32' })
+    const mgr = createManager(dir, dockManager)
+
+    try {
+      mgr.open({ url: 'https://gbf.wiki/One' })
+      const win = createdCompanionWindows[0].win
+      const hideSpy = vi.spyOn(win, 'hide')
+      const showInactiveSpy = vi.spyOn(win, 'showInactive')
+      const minimizeSpy = vi.spyOn(win, 'minimize')
+
+      // Simulate Win32 minimized window state (isVisible=false, isMinimized=true, contentSize=[0,0])
+      const clipView = win.contentView.children[0]!
+      const initialClipBounds = { ...clipView.bounds }
+      expect(initialClipBounds.width).toBeGreaterThan(100)
+      expect(initialClipBounds.height).toBeGreaterThan(100)
+      const origGetContentSize = win.getContentSize.bind(win)
+      win.getContentSize = () => (win.isMinimized() ? [0, 0] : origGetContentSize())
+
+      win.minimized = true
+      win.visible = false
+
+      mgr.hideForBossKey(true)
+      expect(hideSpy).toHaveBeenCalledTimes(1)
+      expect(win.visible).toBe(false)
+
+      showInactiveSpy.mockClear()
+      minimizeSpy.mockClear()
+      mgr.restoreFromBossKey()
+      mgr.syncTopChromeSettings({ animate: false })
+      expect(showInactiveSpy).toHaveBeenCalledTimes(1)
+      expect(minimizeSpy).toHaveBeenCalledTimes(1)
+      expect(win.isMinimized()).toBe(true)
+      expect(clipView.bounds).toEqual(initialClipBounds)
+
+      // Taskbar restore without 'resize' preserves full view bounds
+      win.restore()
+      expect(clipView.bounds).toEqual(initialClipBounds)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
   it('passes top-bar target when opening bookmark manager from companion top bookmark bar or popup menu', () => {
     const dir = makeTempDir('ext-tabs-bm-manager-')
     const dockManager = new WindowDockManager({ profileDataDir: dir })

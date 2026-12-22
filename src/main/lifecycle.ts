@@ -70,3 +70,94 @@ export function isStaleRuntimeClose(
   if (current === undefined || current === null) return false
   return current !== closing
 }
+
+/**
+ * Orders profile runtimes for Boss Key transitions so secondary profile windows
+ * docked to the primary anchor capture and hide their own visibility BEFORE the
+ * primary main window hides and triggers dock hide sync, and restore AFTER the
+ * primary anchor is back.
+ */
+export function orderRuntimesForBossKey<T extends { profileId: string }>(
+  runtimes: readonly T[],
+  primaryProfileId: string | null,
+  action: 'hide' | 'restore',
+): T[] {
+  if (runtimes.length <= 1 || !primaryProfileId) {
+    return [...runtimes]
+  }
+  const primary: T[] = []
+  const secondary: T[] = []
+  for (const runtime of runtimes) {
+    if (runtime.profileId === primaryProfileId) {
+      primary.push(runtime)
+    } else {
+      secondary.push(runtime)
+    }
+  }
+  return action === 'hide' ? [...secondary, ...primary] : [...primary, ...secondary]
+}
+
+export interface BossKeyTargetWindow {
+  isDestroyed(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+  show(): void
+  showInactive(): void
+  hide(): void
+  minimize(): void
+}
+
+export interface BossKeyWindowVisibility {
+  wasVisible: boolean
+  wasMinimized: boolean
+}
+
+/**
+ * Captures whether a window is currently open on screen or on the taskbar/Dock.
+ * On Windows, a minimized window reports `isVisible() === false` while `isMinimized() === true`,
+ * so Boss Key hide/restore must treat `isVisible() || isMinimized()` as present.
+ */
+export function captureWindowBossKeyVisibility(
+  win: Pick<BossKeyTargetWindow, 'isDestroyed' | 'isVisible' | 'isMinimized'> | null | undefined,
+): BossKeyWindowVisibility {
+  if (!win || win.isDestroyed()) {
+    return { wasVisible: false, wasMinimized: false }
+  }
+  const wasMinimized = win.isMinimized()
+  return {
+    wasVisible: win.isVisible() || wasMinimized,
+    wasMinimized,
+  }
+}
+
+/**
+ * Restores a window hidden by Boss Key while preserving minimized state across Windows/macOS.
+ * `onAfterShow` runs before re-minimizing so always-on-top sync never un-minimizes an iconic HWND.
+ */
+export function restoreWindowBossKeyVisibility(
+  win:
+    | Pick<BossKeyTargetWindow, 'isDestroyed' | 'show' | 'showInactive' | 'minimize'>
+    | null
+    | undefined,
+  options: {
+    wasVisible: boolean
+    wasMinimized: boolean
+    activate?: boolean
+    onBeforeShow?: () => void
+    onAfterShow?: () => void
+  },
+): void {
+  if (!win || win.isDestroyed() || !options.wasVisible) return
+  if (!options.wasMinimized) {
+    options.onBeforeShow?.()
+  }
+  if (options.activate && !options.wasMinimized) {
+    win.show()
+  } else {
+    win.showInactive()
+  }
+  options.onAfterShow?.()
+  if (options.wasMinimized) {
+    win.minimize()
+  }
+}

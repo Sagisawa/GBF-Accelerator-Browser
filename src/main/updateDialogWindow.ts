@@ -8,6 +8,10 @@ import type {
   UpdateDialogSnapshot,
 } from '@shared/types'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from './lifecycle'
 
 export type UpdateDialogPromptOutcome = 'update' | 'not-now' | 'skip' | 'handled'
 
@@ -43,6 +47,9 @@ export class UpdateDialogWindow {
   private win: BrowserWindow | null = null
   private loaded = false
   private disposed = false
+  private bossKeyHidden = false
+  private wasVisibleBeforeBossKey = false
+  private wasMinimizedBeforeBossKey = false
   private lastAppliedTheme: UpdateDialogSnapshot['theme'] | null = null
   private pendingPrompt: {
     promise: Promise<UpdateDialogPromptOutcome>
@@ -62,8 +69,13 @@ export class UpdateDialogWindow {
     const snapshot = this.getSnapshot()
     const existing = this.win && !this.win.isDestroyed() ? this.win : null
     if (existing) {
-      if (existing.isMinimized()) existing.restore()
       this.pushSnapshot(snapshot)
+      if (this.bossKeyHidden) {
+        this.wasVisibleBeforeBossKey = true
+        this.wasMinimizedBeforeBossKey = false
+        return
+      }
+      if (existing.isMinimized()) existing.restore()
       if (this.loaded) {
         existing.show()
         existing.focus()
@@ -145,6 +157,8 @@ export class UpdateDialogWindow {
   }
 
   close(): void {
+    this.wasVisibleBeforeBossKey = false
+    this.wasMinimizedBeforeBossKey = false
     const win = this.win
     if (!win || win.isDestroyed()) {
       this.win = null
@@ -155,6 +169,28 @@ export class UpdateDialogWindow {
     this.loaded = false
     this.lastAppliedTheme = null
     win.destroy()
+  }
+
+  hideForBossKey(): void {
+    this.bossKeyHidden = true
+    const win = this.win
+    const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(win)
+    this.wasMinimizedBeforeBossKey = wasMinimized
+    this.wasVisibleBeforeBossKey =
+      Boolean(win && !win.isDestroyed()) && (wasVisible || !this.loaded)
+    if (win && !win.isDestroyed() && wasVisible) {
+      win.hide()
+    }
+  }
+
+  restoreFromBossKey(): void {
+    this.bossKeyHidden = false
+    const wasVisible = this.wasVisibleBeforeBossKey
+    const wasMinimized = this.wasMinimizedBeforeBossKey
+    this.wasVisibleBeforeBossKey = false
+    this.wasMinimizedBeforeBossKey = false
+    if (!this.loaded) return
+    restoreWindowBossKeyVisibility(this.win, { wasVisible, wasMinimized })
   }
 
   dispose(): void {
@@ -256,6 +292,11 @@ export class UpdateDialogWindow {
       shown = true
       this.loaded = true
       win.webContents.send(IPC_CHANNELS.UPDATE_DIALOG_SNAPSHOT, this.getSnapshot())
+      if (this.bossKeyHidden) {
+        this.wasVisibleBeforeBossKey = true
+        this.wasMinimizedBeforeBossKey = false
+        return
+      }
       win.show()
       win.focus()
     }

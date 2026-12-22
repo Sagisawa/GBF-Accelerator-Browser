@@ -2364,4 +2364,104 @@ describe('WindowDockManager anchor sync and persistence', () => {
 
     mgr.dispose()
   })
+
+  it('does not pop minimized docked windows open on anchor show and preserves minimized state across anchor hide/show', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir, platform: 'win32' })
+
+    const createWin32Window = (bounds: WindowBounds) => {
+      const win = new MockBrowserWindow(bounds)
+      const state = { visible: true, minimized: false }
+      win.isVisible = () => state.visible
+      win.isMinimized = () => state.minimized
+      win.minimize = vi.fn(() => {
+        state.minimized = true
+        state.visible = false
+        win.emit('minimize')
+      })
+      win.restore = vi.fn(() => {
+        state.minimized = false
+        state.visible = true
+        win.emit('restore')
+      })
+      win.showInactive = vi.fn(() => {
+        state.minimized = false
+        state.visible = true
+        win.emit('show')
+      })
+      win.hide = vi.fn(() => {
+        state.visible = false
+        win.emit('hide')
+      })
+      return win
+    }
+
+    const anchorWin = createWin32Window({ x: 200, y: 100, width: 520, height: 780 })
+    const visibleWin = createWin32Window({ x: 720, y: 100, width: 360, height: 780 })
+    const minimizedWin = createWin32Window({ x: 1080, y: 100, width: 360, height: 780 })
+    const closedPanel = createWin32Window({ x: 0, y: 100, width: 360, height: 780 })
+
+    let wantPanelVisible = false
+    closedPanel.hide()
+
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'companion:visible',
+      kind: 'companion',
+      win: visibleWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    mgr.registerWindow({
+      windowKey: 'companion:minimized',
+      kind: 'companion',
+      win: minimizedWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: closedPanel as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'left',
+      shouldAutoShowWithAnchor: () => wantPanelVisible,
+    })
+
+    // 1) User minimizes one docked child while anchor stays open; an anchor 'show' event
+    // (e.g. activate/focus or Boss Key restore of anchor) must NOT un-minimize it.
+    minimizedWin.minimize()
+    minimizedWin.showInactive.mockClear()
+    minimizedWin.setBounds.mockClear()
+    anchorWin.emit('show')
+    expect(minimizedWin.showInactive).not.toHaveBeenCalled()
+    expect(minimizedWin.isMinimized()).toBe(true)
+    expect(minimizedWin.isVisible()).toBe(false)
+    expect(closedPanel.isVisible()).toBe(false)
+
+    // 2) Direct anchor hide/show hides both visible and minimized children (skips closed),
+    // then restores visible child as visible, minimized child back to minimized, and closed stays hidden.
+    visibleWin.hide.mockClear()
+    minimizedWin.hide.mockClear()
+    closedPanel.hide.mockClear()
+    anchorWin.hide()
+    expect(visibleWin.hide).toHaveBeenCalledTimes(1)
+    expect(minimizedWin.hide).toHaveBeenCalledTimes(1)
+    expect(closedPanel.hide).not.toHaveBeenCalled()
+
+    visibleWin.showInactive.mockClear()
+    minimizedWin.showInactive.mockClear()
+    minimizedWin.minimize.mockClear()
+    closedPanel.showInactive.mockClear()
+    anchorWin.showInactive()
+    expect(visibleWin.showInactive).toHaveBeenCalledTimes(1)
+    expect(visibleWin.isVisible()).toBe(true)
+    expect(visibleWin.isMinimized()).toBe(false)
+    expect(minimizedWin.showInactive).toHaveBeenCalledTimes(1)
+    expect(minimizedWin.minimize).toHaveBeenCalledTimes(1)
+    expect(minimizedWin.isMinimized()).toBe(true)
+    expect(minimizedWin.isVisible()).toBe(false)
+    expect(closedPanel.showInactive).not.toHaveBeenCalled()
+    expect(closedPanel.isVisible()).toBe(false)
+
+    wantPanelVisible = true
+    mgr.dispose()
+  })
 })

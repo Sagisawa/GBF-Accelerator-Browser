@@ -94,6 +94,10 @@ import {
 } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from './lifecycle'
 import { GestureOverlay } from './gestureOverlay'
 import {
   isMacPrimaryMouseButtonPressed,
@@ -1168,6 +1172,7 @@ export class CompanionWindowManager {
       disposeModifierGesture: null,
       childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
+      wasMinimizedBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
       externalExpandRestoreSnapshot: null,
       programmaticResizeUntil: 0,
@@ -1342,13 +1347,15 @@ export class CompanionWindowManager {
     if (process.platform !== 'darwin') {
       win.on('moved', syncEntryOverlaysOnMove)
     }
-    win.on('restore', () => {
-      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
-      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
-    })
+    const syncEntryOnPresent = (): void => {
+      if (!this.updateEntryViewBounds(entry)) {
+        this.bookmarkManager?.syncOverlay(entry.runtimeKey)
+        this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      }
+    }
+    win.on('restore', syncEntryOnPresent)
     win.on('show', () => {
-      this.bookmarkManager?.syncOverlay(entry.runtimeKey)
-      this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      syncEntryOnPresent()
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -1485,6 +1492,7 @@ export class CompanionWindowManager {
     }
     entry.childPopups.set(popup, {
       wasVisibleBeforeBossKey: false,
+      wasMinimizedBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
     })
     if (entry.win.isAlwaysOnTop()) {
@@ -3219,13 +3227,15 @@ export class CompanionWindowManager {
   private updateEntryViewBounds(
     entry: CompanionWindowEntry,
     options?: { motionTick?: boolean },
-  ): void {
-    if (entry.win.isDestroyed()) return
+  ): boolean {
+    if (entry.win.isDestroyed()) return false
+    if (typeof entry.win.isMinimized === 'function' && entry.win.isMinimized()) return false
     const wc = entry.gameView.webContents
-    if (wc.isDestroyed()) return
+    if (wc.isDestroyed()) return false
     const motionTick = Boolean(options?.motionTick)
 
     const [contentWidth, contentHeight] = entry.win.getContentSize()
+    if (contentWidth <= 0 || contentHeight <= 0) return false
     if (entry.windowKind === 'external') {
       const clipBounds: Rectangle = {
         x: 0,
@@ -3259,7 +3269,7 @@ export class CompanionWindowManager {
       })
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
-      return
+      return true
     }
 
     if (!motionTick && entry.topChromeAnimator.isAnimating()) {
@@ -3358,7 +3368,7 @@ export class CompanionWindowManager {
       }
     }
     if (motionTick) {
-      return
+      return false
     }
     entry.winSnapCtrl.syncRect(entry.win, {
       contentWidth,
@@ -3370,6 +3380,7 @@ export class CompanionWindowManager {
     }
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
     this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    return true
   }
 
   handleGameMetrics(sender: WebContents, rawMetrics: unknown): boolean {
@@ -3630,7 +3641,9 @@ export class CompanionWindowManager {
           entry.childPopups.delete(popup)
           continue
         }
-        state.wasVisibleBeforeBossKey = popup.isVisible()
+        const popupVis = captureWindowBossKeyVisibility(popup)
+        state.wasMinimizedBeforeBossKey = popupVis.wasMinimized
+        state.wasVisibleBeforeBossKey = popupVis.wasVisible
         const pWc = popup.webContents
         state.wasMutedBeforeBossKey = !pWc.isDestroyed() ? pWc.isAudioMuted() : false
         if (muteOnHide && !pWc.isDestroyed()) {
@@ -3640,7 +3653,9 @@ export class CompanionWindowManager {
           popup.hide()
         }
       }
-      entry.wasVisibleBeforeBossKey = entry.win.isVisible()
+      const entryVis = captureWindowBossKeyVisibility(entry.win)
+      entry.wasMinimizedBeforeBossKey = entryVis.wasMinimized
+      entry.wasVisibleBeforeBossKey = entryVis.wasVisible
       if (entry.windowKind === 'external') {
         for (const tab of entry.tabs) {
           const tWc = tab.view.webContents
@@ -3691,11 +3706,20 @@ export class CompanionWindowManager {
         entry.isMuted = entry.wasMutedBeforeBossKey
       }
       this.pushEntryTitlebarState(entry)
-      if (entry.wasVisibleBeforeBossKey) {
-        entry.win.showInactive()
-        this.syncEntryChildAlwaysOnTop(entry, entry.win.isAlwaysOnTop())
-      }
+      const wasVisible = entry.wasVisibleBeforeBossKey
+      const wasMinimized = entry.wasMinimizedBeforeBossKey
       entry.wasVisibleBeforeBossKey = false
+      entry.wasMinimizedBeforeBossKey = false
+      restoreWindowBossKeyVisibility(entry.win, {
+        wasVisible,
+        wasMinimized,
+        onBeforeShow: () => {
+          this.dockManager.prepareWindowForShow(entry.windowKey)
+        },
+        onAfterShow: () => {
+          this.syncEntryChildAlwaysOnTop(entry, entry.win.isAlwaysOnTop())
+        },
+      })
       const entryOnTop = entry.win.isAlwaysOnTop()
       for (const [popup, state] of Array.from(entry.childPopups.entries())) {
         if (popup.isDestroyed()) {
@@ -3706,13 +3730,19 @@ export class CompanionWindowManager {
         if (!pWc.isDestroyed()) {
           pWc.setAudioMuted(state.wasMutedBeforeBossKey)
         }
-        if (state.wasVisibleBeforeBossKey) {
-          popup.showInactive()
-          if (entryOnTop) {
-            popup.setAlwaysOnTop(true, 'floating')
-          }
-        }
+        const popupWasVisible = state.wasVisibleBeforeBossKey
+        const popupWasMinimized = state.wasMinimizedBeforeBossKey
         state.wasVisibleBeforeBossKey = false
+        state.wasMinimizedBeforeBossKey = false
+        restoreWindowBossKeyVisibility(popup, {
+          wasVisible: popupWasVisible,
+          wasMinimized: popupWasMinimized,
+          onAfterShow: () => {
+            if (entryOnTop) {
+              popup.setAlwaysOnTop(true, 'floating')
+            }
+          },
+        })
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)

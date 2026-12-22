@@ -25,6 +25,10 @@ import {
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { applyOpacityToWindow } from './windowOpacityController'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from './lifecycle'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createExtensionSidePanelView } from './extensionSidePanelView'
@@ -604,32 +608,34 @@ export class ToolPanelWindow {
       this.wasMinimizedBeforeBossKey = false
       return
     }
-    this.wasMinimizedBeforeBossKey = win.isMinimized()
-    this.wasVisibleBeforeBossKey = win.isVisible() || this.wasMinimizedBeforeBossKey
-    if (this.wasVisibleBeforeBossKey) {
+    const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(win)
+    this.wasMinimizedBeforeBossKey = wasMinimized
+    this.wasVisibleBeforeBossKey = wasVisible
+    if (wasVisible) {
       this.unmountPrimarySidePanel(true)
       win.hide()
     }
   }
 
   restoreFromBossKey(): void {
-    if (!this.wasVisibleBeforeBossKey) return
+    const wasVisible = this.wasVisibleBeforeBossKey
     const wasMinimized = this.wasMinimizedBeforeBossKey
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
-    const win = this.getWindow()
-    if (!win) return
-    if (!wasMinimized) {
-      this.dockManager.prepareWindowForShow(TOOL_PANEL_WINDOW_KEY)
-    }
-    win.showInactive()
-    if (wasMinimized) {
-      win.minimize()
-    } else {
-      this.dockManager.syncAllDockedWindows()
-      this.updateSidePanelBounds()
-      this.ensureSidePanelMountedWhenVisible()
-    }
+    restoreWindowBossKeyVisibility(this.getWindow(), {
+      wasVisible,
+      wasMinimized,
+      onBeforeShow: () => {
+        this.dockManager.prepareWindowForShow(TOOL_PANEL_WINDOW_KEY)
+      },
+      onAfterShow: () => {
+        if (!wasMinimized) {
+          this.dockManager.syncAllDockedWindows()
+          this.updateSidePanelBounds()
+          this.ensureSidePanelMountedWhenVisible()
+        }
+      },
+    })
   }
 
   mountPrimarySidePanel(sidePanelUrl: string | null, gameSession: Session): void {

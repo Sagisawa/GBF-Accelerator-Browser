@@ -6799,4 +6799,56 @@ describe('Non-game viewport metrics guard', () => {
       vi.useRealTimers()
     }
   })
+
+  it('does not squash gameClipView/gameView to 1x1 when updateViewBounds runs while minimized during Boss Key restore', () => {
+    const dir = makeTempDir('bosskey-min-view-bounds-')
+    const origPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+
+    const wm = new WindowManager({
+      userDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+
+    try {
+      const { mainWindow } = wm.createWindows()
+      const mainWin = mainWindow as unknown as {
+        isMinimized: () => boolean
+        minimize: () => void
+        restore: () => void
+        getContentSize: () => [number, number]
+        contentView: { children: Array<{ bounds: Rectangle }> }
+      }
+      const mainClipView = mainWin.contentView.children[0]!
+      const mainGameView = wm.getGameView() as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+      }
+      const initialMainClip = { ...mainClipView.bounds }
+      const initialMainGame = { ...mainGameView.bounds }
+      expect(initialMainClip.width).toBeGreaterThan(100)
+      expect(initialMainClip.height).toBeGreaterThan(100)
+
+      // Simulate Win32 minimized behavior: getContentSize() returns [0, 0] while minimized,
+      // and taskbar restore() restores bounds without emitting a 'resize' event.
+      const origMainGetContentSize = mainWin.getContentSize.bind(mainWin)
+      mainWin.getContentSize = () => (mainWin.isMinimized() ? [0, 0] : origMainGetContentSize())
+
+      mainWin.minimize()
+      wm.hideForBossKey(true)
+      wm.restoreFromBossKey()
+      expect(mainWin.isMinimized()).toBe(true)
+      expect(mainClipView.bounds).toEqual(initialMainClip)
+      expect(mainGameView.bounds).toEqual(initialMainGame)
+
+      // Taskbar restore without 'resize' keeps full game view bounds intact
+      mainWin.restore()
+      expect(mainWin.isMinimized()).toBe(false)
+      expect(mainClipView.bounds).toEqual(initialMainClip)
+      expect(mainGameView.bounds).toEqual(initialMainGame)
+    } finally {
+      wm.dispose()
+      Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true })
+    }
+  })
 })

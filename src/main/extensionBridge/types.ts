@@ -92,6 +92,7 @@ export interface PopupWindowEntry {
   metaUrl: string
   dockKey: string
   wasVisibleBeforeBossKey: boolean
+  wasMinimizedBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
 }
 

@@ -94,6 +94,8 @@ interface ManagedDockWindow {
   suppressNativeAttach: boolean
   isUserDragging: boolean
   isHidden: boolean
+  hiddenWithAnchor: boolean
+  hiddenWithAnchorMinimized: boolean
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked: boolean
   autoFlipSideWhenBlocked: boolean
@@ -1177,18 +1179,29 @@ export class WindowDockManager {
       this.syncAllDockedWindows()
     }
     const onShow = (): void => {
+      const toShow: Array<{ entry: ManagedDockWindow; restoreMinimized: boolean }> = []
       for (const entry of this.getOrderedManagedWindows()) {
         if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
+        if (!entry.hiddenWithAnchor) continue
+        const restoreMinimized = entry.hiddenWithAnchorMinimized
+        entry.hiddenWithAnchor = false
+        entry.hiddenWithAnchorMinimized = false
         if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
-        this.prepareWindowForShow(entry.windowKey)
+        if (entry.win.isVisible()) continue
+        if (!restoreMinimized) {
+          this.prepareWindowForShow(entry.windowKey)
+        }
+        toShow.push({ entry, restoreMinimized })
       }
       this.runWithSyncGuard(() => {
-        for (const entry of this.getOrderedManagedWindows()) {
+        for (const { entry, restoreMinimized } of toShow) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
-          if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
           if (!entry.win.isVisible()) {
             entry.isHidden = false
             entry.win.showInactive()
+            if (restoreMinimized) {
+              entry.win.minimize()
+            }
           }
         }
       })
@@ -1199,7 +1212,12 @@ export class WindowDockManager {
       this.runWithSyncGuard(() => {
         for (const entry of this.managedWindows.values()) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
-          if (entry.win.isVisible()) {
+          if (entry.isHidden) continue
+          const isMinimized =
+            typeof entry.win.isMinimized === 'function' && entry.win.isMinimized()
+          if (entry.win.isVisible() || isMinimized) {
+            entry.hiddenWithAnchor = true
+            entry.hiddenWithAnchorMinimized = isMinimized
             entry.isHidden = true
             entry.win.hide()
           }
@@ -1683,6 +1701,10 @@ export class WindowDockManager {
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
         current.isHidden = false
+        if (!this.isSyncing) {
+          current.hiddenWithAnchor = false
+          current.hiddenWithAnchorMinimized = false
+        }
       }
       onChildAttachRefresh()
     }
@@ -1785,6 +1807,8 @@ export class WindowDockManager {
         typeof options.win.isVisible === 'function' &&
         !options.win.isVisible() &&
         !(typeof options.win.isMinimized === 'function' && options.win.isMinimized()),
+      hiddenWithAnchor: false,
+      hiddenWithAnchorMinimized: false,
       onDockSideChanged: options.onDockSideChanged,
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
@@ -1871,6 +1895,10 @@ export class WindowDockManager {
   private applyEntryDockSideUpdate(entry: ManagedDockWindow, dockSide: WindowDockSide): void {
     entry.clearPendingSettle()
     entry.dockSide = dockSide
+    if (dockSide === 'none') {
+      entry.hiddenWithAnchor = false
+      entry.hiddenWithAnchorMinimized = false
+    }
     entry.lastSyncedBounds = null
     entry.lastObservedBoundsAfterSync = null
     entry.lastAnchorBoundsAfterSync = null

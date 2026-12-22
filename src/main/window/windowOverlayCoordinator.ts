@@ -1,10 +1,15 @@
 import { app, BrowserWindow, type BaseWindow, type Rectangle } from 'electron'
 import type { AppTheme, GamePageMetrics } from '@shared/types'
 import { applyWindowIconForTheme } from '../appIcon'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from '../lifecycle'
 import { applyOpacityToWindow } from '../windowOpacityController'
 
 export interface TrackedPopupState {
   wasVisibleBeforeBossKey: boolean
+  wasMinimizedBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean
   usesAppIcon: boolean
 }
@@ -28,6 +33,7 @@ export class WindowOverlayCoordinator {
     }
     this.popupWindows.set(popup, {
       wasVisibleBeforeBossKey: false,
+      wasMinimizedBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
       usesAppIcon: options.usesAppIcon ?? true,
     })
@@ -91,7 +97,9 @@ export class WindowOverlayCoordinator {
         this.popupWindows.delete(popup)
         continue
       }
-      state.wasVisibleBeforeBossKey = popup.isVisible()
+      const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(popup)
+      state.wasMinimizedBeforeBossKey = wasMinimized
+      state.wasVisibleBeforeBossKey = wasVisible
       const pWc = popup.webContents
       state.wasMutedBeforeBossKey = !pWc.isDestroyed() ? pWc.isAudioMuted() : false
       if (muteOnHide && !pWc.isDestroyed()) {
@@ -113,18 +121,24 @@ export class WindowOverlayCoordinator {
       if (!pWc.isDestroyed()) {
         pWc.setAudioMuted(state.wasMutedBeforeBossKey)
       }
-      if (state.wasVisibleBeforeBossKey) {
-        popup.showInactive()
-        if (alwaysOnTop) {
-          popup.setAlwaysOnTop(true, 'floating')
-        }
-      }
+      const wasVisible = state.wasVisibleBeforeBossKey
+      const wasMinimized = state.wasMinimizedBeforeBossKey
       state.wasVisibleBeforeBossKey = false
+      state.wasMinimizedBeforeBossKey = false
+      restoreWindowBossKeyVisibility(popup, {
+        wasVisible,
+        wasMinimized,
+        onAfterShow: () => {
+          if (alwaysOnTop) {
+            popup.setAlwaysOnTop(true, 'floating')
+          }
+        },
+      })
     }
   }
 
   hideMainWindowForBossKey(mainWindow: BaseWindow | null): boolean {
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    if (mainWindow && captureWindowBossKeyVisibility(mainWindow).wasVisible) {
       if (
         process.platform === 'darwin' &&
         mainWindow.isFullScreen() &&
@@ -154,17 +168,17 @@ export class WindowOverlayCoordinator {
     ) {
       app.show()
     }
-    if (mainWindow && !mainWindow.isDestroyed() && options.wasVisible) {
-      if (options.wasMinimized) {
-        mainWindow.showInactive()
-      } else {
-        mainWindow.show()
-      }
-      if (options.alwaysOnTop) {
-        mainWindow.setAlwaysOnTop(true, 'floating')
-        this.syncAlwaysOnTop(mainWindow, true)
-      }
-    }
+    restoreWindowBossKeyVisibility(mainWindow, {
+      wasVisible: options.wasVisible,
+      wasMinimized: options.wasMinimized,
+      activate: true,
+      onAfterShow: () => {
+        if (options.alwaysOnTop && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setAlwaysOnTop(true, 'floating')
+          this.syncAlwaysOnTop(mainWindow, true)
+        }
+      },
+    })
   }
 
   static getGameClipScreenBounds(

@@ -40,6 +40,7 @@ import {
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
+import { captureWindowBossKeyVisibility } from './lifecycle'
 import {
   clampImmersiveHoverDelayMs,
   DEFAULT_GAME_ENTRY,
@@ -2007,12 +2008,9 @@ export class WindowManager {
 
   hideForBossKey(muteOnHide = true): void {
     this.endMainWindowDrag({ force: true })
-    this.wasVisibleBeforeBossKey = Boolean(
-      this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isVisible(),
-    )
-    this.wasMinimizedBeforeBossKey = Boolean(
-      this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isMinimized(),
-    )
+    const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(this.mainWindow)
+    this.wasMinimizedBeforeBossKey = wasMinimized
+    this.wasVisibleBeforeBossKey = wasVisible
     const wc = this.getAliveGameWebContents()
     this.wasMutedBeforeBossKey = wc ? wc.isAudioMuted() : this.gameViewCtrl.isMutedState()
 
@@ -2593,8 +2591,13 @@ export class WindowManager {
       this.updateViewBounds()
       this.emitLayoutState()
     })
-    mainWindow.on('restore', () => this.onOverlayBoundsChanged?.())
-    mainWindow.on('show', () => this.onOverlayBoundsChanged?.())
+    const syncMainWindowOnPresent = (): void => {
+      if (!this.updateViewBounds()) {
+        this.onOverlayBoundsChanged?.()
+      }
+    }
+    mainWindow.on('restore', syncMainWindowOnPresent)
+    mainWindow.on('show', syncMainWindowOnPresent)
     mainWindow.once('show', () => this.recordStartupMark('window-shown'))
     mainWindow.on('focus', () => {
       this.onOverlayBoundsChanged?.()
@@ -3888,9 +3891,14 @@ export class WindowManager {
     return this.gameViewCtrl.showDevTools()
   }
 
-  updateViewBounds(options?: { motionTick?: boolean }): void {
-    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isDragging) {
-      return
+  updateViewBounds(options?: { motionTick?: boolean }): boolean {
+    if (
+      !this.mainWindow ||
+      this.mainWindow.isDestroyed() ||
+      this.isDragging ||
+      (typeof this.mainWindow.isMinimized === 'function' && this.mainWindow.isMinimized())
+    ) {
+      return false
     }
     const motionTick = Boolean(options?.motionTick)
     if (
@@ -3902,6 +3910,9 @@ export class WindowManager {
       this.stopTopChromeMotion()
     }
     const [contentWidth, contentHeight] = this.mainWindow.getContentSize()
+    if (contentWidth <= 0 || contentHeight <= 0) {
+      return false
+    }
     const inline = this.toolPanelAttachment === 'inline'
     const resolvedTop = this.resolveTopChromeLayout(contentHeight)
     const chromeStateChanged =
@@ -4000,7 +4011,7 @@ export class WindowManager {
     }
 
     if (motionTick) {
-      return
+      return false
     }
 
     this.winSnapCtrl.syncRect(this.mainWindow, {
@@ -4023,5 +4034,6 @@ export class WindowManager {
       this.emitLayoutState()
     }
     this.onOverlayBoundsChanged?.()
+    return true
   }
 }

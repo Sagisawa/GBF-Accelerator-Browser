@@ -30,6 +30,10 @@ import {
   type ExtensionContextMenuItem,
 } from './extensionCompatProfile'
 import { isAllowedPopupUrl } from './gbfDomains'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from './lifecycle'
 import { normalizeExtensionRelPath } from './extensionStaging'
 import { pickSafePort } from './extensionBridge/netPorts'
 import type { WindowDockManager } from './windowDockManager'
@@ -1287,13 +1291,15 @@ export class ExtensionHostBridge {
   hidePopupsForBossKey(muteOnHide = true): void {
     for (const entry of this.popupWindows.values()) {
       if (entry.win.isDestroyed()) continue
-      entry.wasVisibleBeforeBossKey = entry.win.isVisible()
+      const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(entry.win)
+      entry.wasMinimizedBeforeBossKey = wasMinimized
+      entry.wasVisibleBeforeBossKey = wasVisible
       const wc = entry.win.webContents
       entry.wasMutedBeforeBossKey = !wc.isDestroyed() ? wc.isAudioMuted() : false
       if (muteOnHide && !wc.isDestroyed()) {
         wc.setAudioMuted(true)
       }
-      if (entry.wasVisibleBeforeBossKey) {
+      if (wasVisible) {
         entry.win.hide()
       }
     }
@@ -1302,6 +1308,7 @@ export class ExtensionHostBridge {
   restorePopupsFromBossKey(): void {
     const mainWin = this.adapter.getMainWindow()
     const parentAlwaysOnTop = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isAlwaysOnTop())
+    const dockManager = this.resolveDockManager()
     for (const entry of this.popupWindows.values()) {
       if (entry.win.isDestroyed()) continue
       const wc = entry.win.webContents
@@ -1309,15 +1316,24 @@ export class ExtensionHostBridge {
         const audioEnabled = this.isExtensionAudioEnabled(entry.extensionId)
         wc.setAudioMuted(entry.wasMutedBeforeBossKey || !audioEnabled)
       }
-      if (entry.wasVisibleBeforeBossKey) {
-        entry.win.showInactive()
-        if (parentAlwaysOnTop) {
-          entry.win.setAlwaysOnTop(true, 'floating')
-        }
-      }
+      const wasVisible = entry.wasVisibleBeforeBossKey
+      const wasMinimized = entry.wasMinimizedBeforeBossKey
       entry.wasVisibleBeforeBossKey = false
+      entry.wasMinimizedBeforeBossKey = false
+      restoreWindowBossKeyVisibility(entry.win, {
+        wasVisible,
+        wasMinimized,
+        onBeforeShow: () => {
+          dockManager?.prepareWindowForShow(entry.dockKey)
+        },
+        onAfterShow: () => {
+          if (parentAlwaysOnTop) {
+            entry.win.setAlwaysOnTop(true, 'floating')
+          }
+        },
+      })
     }
-    this.resolveDockManager()?.syncAllDockedWindows()
+    dockManager?.syncAllDockedWindows()
   }
 
   private isExclusivePopupEntry(entry: PopupWindowEntry): boolean {
@@ -3335,6 +3351,7 @@ export class ExtensionHostBridge {
       metaUrl: fullUrl,
       dockKey,
       wasVisibleBeforeBossKey: false,
+      wasMinimizedBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
     })
 

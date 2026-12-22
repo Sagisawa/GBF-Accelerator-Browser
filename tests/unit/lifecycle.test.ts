@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  captureWindowBossKeyVisibility,
   hasVisibleUserWindow,
   isStaleRuntimeClose,
+  orderRuntimesForBossKey,
+  restoreWindowBossKeyVisibility,
   shouldQuitAfterWindowClose,
   type QuitAfterWindowCloseState,
   type QuitCandidateWindow,
@@ -122,5 +125,80 @@ describe('isStaleRuntimeClose', () => {
     // otherwise the last window close would never drive the quit decision.
     expect(isStaleRuntimeClose(undefined, runtime)).toBe(false)
     expect(isStaleRuntimeClose(null, runtime)).toBe(false)
+  })
+})
+
+describe('orderRuntimesForBossKey', () => {
+  it('hides secondary profiles before primary and restores primary before secondary', () => {
+    const list = [{ profileId: 'default' }, { profileId: 'alt1' }, { profileId: 'alt2' }]
+    expect(orderRuntimesForBossKey(list, 'default', 'hide').map((r) => r.profileId)).toEqual([
+      'alt1',
+      'alt2',
+      'default',
+    ])
+    expect(orderRuntimesForBossKey(list, 'default', 'restore').map((r) => r.profileId)).toEqual([
+      'default',
+      'alt1',
+      'alt2',
+    ])
+  })
+
+  it('preserves input order when there is a single runtime or no primary id', () => {
+    const single = [{ profileId: 'default' }]
+    expect(orderRuntimesForBossKey(single, 'default', 'hide')).toEqual(single)
+    const multi = [{ profileId: 'a' }, { profileId: 'b' }]
+    expect(orderRuntimesForBossKey(multi, null, 'hide')).toEqual(multi)
+  })
+})
+
+describe('captureWindowBossKeyVisibility & restoreWindowBossKeyVisibility', () => {
+  it('treats Win32 minimized windows (isVisible=false, isMinimized=true) as present and restores them minimized', () => {
+    const order: string[] = []
+    const win = {
+      isDestroyed: () => false,
+      isVisible: () => false,
+      isMinimized: () => true,
+      show: vi.fn(() => order.push('show')),
+      showInactive: vi.fn(() => order.push('showInactive')),
+      minimize: vi.fn(() => order.push('minimize')),
+    }
+
+    const snap = captureWindowBossKeyVisibility(win)
+    expect(snap).toEqual({ wasVisible: true, wasMinimized: true })
+
+    restoreWindowBossKeyVisibility(win, {
+      ...snap,
+      activate: true,
+      onBeforeShow: () => order.push('before'),
+      onAfterShow: () => order.push('after'),
+    })
+    // Minimized restore skips onBeforeShow/show(), runs onAfterShow before minimize()
+    expect(order).toEqual(['showInactive', 'after', 'minimize'])
+  })
+
+  it('activates non-minimized windows when activate=true and ignores destroyed or hidden windows', () => {
+    const order: string[] = []
+    const win = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isMinimized: () => false,
+      show: vi.fn(() => order.push('show')),
+      showInactive: vi.fn(() => order.push('showInactive')),
+      minimize: vi.fn(() => order.push('minimize')),
+    }
+
+    restoreWindowBossKeyVisibility(win, {
+      wasVisible: true,
+      wasMinimized: false,
+      activate: true,
+      onBeforeShow: () => order.push('before'),
+      onAfterShow: () => order.push('after'),
+    })
+    expect(order).toEqual(['before', 'show', 'after'])
+
+    expect(captureWindowBossKeyVisibility(null)).toEqual({
+      wasVisible: false,
+      wasMinimized: false,
+    })
   })
 })
