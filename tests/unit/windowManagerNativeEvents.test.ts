@@ -230,6 +230,12 @@ vi.mock('../../src/main/winSnapHelper', () => ({
     syncTopDragBand(): boolean {
       return true
     }
+    supportsDirectResizeMinContentWidth(): boolean {
+      return true
+    }
+    syncDirectResizeMinContentWidth(): boolean {
+      return true
+    }
   },
 }))
 

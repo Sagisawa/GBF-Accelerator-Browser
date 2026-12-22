@@ -152,6 +152,7 @@ struct SubclassState {
   double topDragHeightDip = 0.0;
   double topDragLeftMarginDip = 0.0;
   double topDragRightMarginDip = 0.0;
+  double directResizeMinContentWidthDip = 0.0;
   bool hovered = false;
   bool pressed = false;
   bool nativeDragPending = false;
@@ -413,6 +414,31 @@ static void cleanupSubclassState(HWND hwnd, SubclassState* state, bool removeSub
   delete state;
 }
 
+static LONG computeDirectResizeMinWinWidthPx(HWND hwnd, double minContentWidthDip) {
+  if (!hwnd || !std::isfinite(minContentWidthDip) || minContentWidthDip <= 0.0 ||
+      minContentWidthDip > 10000.0) {
+    return 0;
+  }
+  RECT winRect{};
+  RECT clientRect{};
+  if (!GetWindowRect(hwnd, &winRect) || !GetClientRect(hwnd, &clientRect)) {
+    return 0;
+  }
+  const UINT dpi = getWindowDpi(hwnd);
+  const LONG minClientPx = static_cast<LONG>(
+      std::ceil((minContentWidthDip * static_cast<double>(dpi) / 96.0) - 1e-6));
+  if (minClientPx <= 0) {
+    return 0;
+  }
+  const LONG ncExtraW = (winRect.right - winRect.left) - (clientRect.right - clientRect.left);
+  const LONG maxReasonableNc =
+      maxLong(64, static_cast<LONG>((static_cast<LONGLONG>(dpi) * 48 + 48) / 96));
+  if (ncExtraW < 0 || ncExtraW > maxReasonableNc) {
+    return 0;
+  }
+  return minClientPx + ncExtraW;
+}
+
 static LRESULT CALLBACK SnapSubclassProc(HWND hwnd,
                                          UINT msg,
                                          WPARAM wParam,
@@ -525,6 +551,32 @@ static LRESULT CALLBACK SnapSubclassProc(HWND hwnd,
         return DefWindowProcW(hwnd, msg, wParam, lParam);
       }
       break;
+    }
+
+    case WM_SIZING: {
+      bool clamped = false;
+      if (state->directResizeMinContentWidthDip > 0.0 && lParam != 0 &&
+          !IsIconic(hwnd) && !IsZoomed(hwnd)) {
+        const bool leftEdge =
+            wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT || wParam == WMSZ_BOTTOMLEFT;
+        const bool rightEdge =
+            wParam == WMSZ_RIGHT || wParam == WMSZ_TOPRIGHT || wParam == WMSZ_BOTTOMRIGHT;
+        if (leftEdge || rightEdge) {
+          auto* rect = reinterpret_cast<RECT*>(lParam);
+          const LONG minWinW =
+              computeDirectResizeMinWinWidthPx(hwnd, state->directResizeMinContentWidthDip);
+          if (minWinW > 0 && (rect->right - rect->left) < minWinW) {
+            if (leftEdge) {
+              rect->left = rect->right - minWinW;
+            } else {
+              rect->right = rect->left + minWinW;
+            }
+            clamped = true;
+          }
+        }
+      }
+      LRESULT base = DefSubclassProc(hwnd, msg, wParam, lParam);
+      return clamped ? TRUE : base;
     }
 
     case kWmStartNativeDrag: {
@@ -736,6 +788,30 @@ static napi_value setTopDragBand(napi_env env, napi_callback_info info) {
   state->topDragLeftMarginDip = leftMarginDip > 0.0 ? leftMarginDip : 0.0;
   state->topDragRightMarginDip = rightMarginDip > 0.0 ? rightMarginDip : 0.0;
   state->topDragEnabled = enabled && state->topDragHeightDip > 0.0;
+  return makeBool(env, true);
+}
+
+static napi_value setDirectResizeMinContentWidth(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2]{};
+  if (g_napi.get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 2) {
+    return makeBool(env, false);
+  }
+  HWND hwnd = nullptr;
+  if (!extractHwndFromBuffer(env, argv[0], &hwnd)) {
+    return makeBool(env, false);
+  }
+  auto it = g_states.find(hwnd);
+  if (it == g_states.end() || !it->second) {
+    return makeBool(env, false);
+  }
+  double minContentWidthDip = 0.0;
+  if (g_napi.get_value_double(env, argv[1], &minContentWidthDip) != napi_ok ||
+      !std::isfinite(minContentWidthDip) || minContentWidthDip > 10000.0) {
+    return makeBool(env, false);
+  }
+  it->second->directResizeMinContentWidthDip =
+      minContentWidthDip > 0.0 ? minContentWidthDip : 0.0;
   return makeBool(env, true);
 }
 
@@ -1281,6 +1357,8 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
   exportFunction(env, exports, "setMaximizeHitRect", setMaximizeHitRect);
   exportFunction(env, exports, "detachMaximizeHitTest", detachMaximizeHitTest);
   exportFunction(env, exports, "setTopDragBand", setTopDragBand);
+  exportFunction(
+      env, exports, "setDirectResizeMinContentWidth", setDirectResizeMinContentWidth);
   exportFunction(env, exports, "isWindowArranged", isWindowArranged);
   exportFunction(env, exports, "getWindowFrameBounds", getWindowFrameBounds);
   exportFunction(env, exports, "moveWindowByDelta", moveWindowByDelta);

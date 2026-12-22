@@ -4163,6 +4163,90 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
     }
   })
 
+  it('syncs uncompensated Win11 WM_SIZING direct-resize min content width alongside compensated OS minWidth', () => {
+    const originalPlatform = process.platform
+    const isWin11Host = isWindows11Release(originalPlatform, os.release())
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const { wm, win } = setupInlineWindow('win11-direct-resize-min-')
+    const displayMock = vi.mocked(screen.getDisplayMatching)
+    const winSnapCtrl = (
+      wm as unknown as {
+        winSnapCtrl: {
+          syncDirectResizeMinContentWidth: (w: unknown, minDip: number) => boolean
+        }
+      }
+    ).winSnapCtrl
+    const boundsCtrl = (
+      wm as unknown as {
+        boundsCtrl: { resetForNewWindow: () => void }
+      }
+    ).boundsCtrl
+    // Reset cached dedup state before spying so assertions do not rely on unattached setup calls
+    boundsCtrl.resetForNewWindow()
+    const syncSpy = vi.spyOn(winSnapCtrl, 'syncDirectResizeMinContentWidth').mockReturnValue(true)
+    try {
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1536, height: 816 },
+      } as unknown as Electron.Display)
+      win.contentExtraW = 1
+      win.bounds = { x: 769, y: 0, width: 768, height: 816 }
+
+      // 1.0x 320px GBF column on 1080p@125% (1536px): OS minWidth subtracts 28px (293px) on Win11
+      // while direct-resize WM_SIZING floor stays at full 320px content width
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+      })
+      wm.setGameZoomFactor(1)
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
+        width: isWin11Host ? 293 : 321,
+        height: 400,
+      })
+      expect(syncSpy).toHaveBeenCalledWith(win, isWin11Host ? 320 : 0)
+      const callsAfter1x = syncSpy.mock.calls.length
+
+      // Repeated identical zoom does not re-sync native WM_SIZING floor
+      wm.setGameZoomFactor(1)
+      expect(syncSpy).toHaveBeenCalledTimes(callsAfter1x)
+
+      // 1.5x zoom (480px <= 512px 1/3 column width) updates both on Win11 and stays deduplicated at 0 elsewhere
+      wm.setGameZoomFactor(1.5)
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({
+        width: isWin11Host ? 453 : 481,
+        height: 400,
+      })
+      expect(syncSpy.mock.calls.at(-1)).toEqual([win, isWin11Host ? 480 : 0])
+      expect(syncSpy).toHaveBeenCalledTimes(isWin11Host ? callsAfter1x + 1 : callsAfter1x)
+
+      // Moving to a narrower 1280px (1080p@150%) display refreshes WM_SIZING floor on WM_EXITSIZEMOVE to 1/3 column width (426px)
+      displayMock.mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1280, height: 720 },
+      } as unknown as Electron.Display)
+      const hooks = (win as unknown as { windowMessageHooks: Map<number, () => void> })
+        .windowMessageHooks
+      hooks.get(0x0232)?.()
+      expect(win.setMinimumSizeCalls.at(-1)).toEqual({ width: 422, height: 400 })
+      expect(syncSpy.mock.calls.at(-1)).toEqual([win, isWin11Host ? 426 : 0])
+
+      // Modal overlay resets direct-resize floor back to <= 320px
+      wm.updateGameMetrics({
+        ...GAME_METRICS_480,
+        gameWidthPx: 320,
+        zoom: 1,
+        hasModalOverlay: true,
+      })
+      expect(syncSpy.mock.calls.at(-1)).toEqual([win, isWin11Host ? 320 : 0])
+    } finally {
+      syncSpy.mockRestore()
+      displayMock.mockImplementation(() => ({
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      }) as unknown as Electron.Display)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+    }
+  })
+
   it('does not evict or widen a window snapped to a narrow 1/3 slot or 25%|50%|25% center slot on resize settle', () => {
     vi.useFakeTimers()
     const originalPlatform = process.platform

@@ -5,6 +5,7 @@ import type { DiagnosticsSink } from '../diagnostics'
 import {
   computeGameViewportLayout,
   computeOsMinWindowOuterWidth,
+  computeWin11DirectResizeMinContentWidth,
   computeWindowFitPlan,
   isWindows11Release,
   isWindowSnappedToWorkArea,
@@ -40,6 +41,7 @@ const INLINE_RESTORE_DRIFT_TOLERANCE_PX = 4
 export interface WindowFitContext {
   plan: ReturnType<typeof computeWindowFitPlan>
   osMinOuterWidth: number
+  directResizeMinContentWidth: number
   contentW: number
   contentH: number
   frameExtraW: number
@@ -93,6 +95,7 @@ export class WindowBoundsController {
   private resizeSettleTimer: NodeJS.Timeout | null = null
   private boundsSaveTimer: NodeJS.Timeout | null = null
   private lastAppliedMinimumSize: { width: number; height: number } | null = null
+  private lastAppliedDirectResizeMinContentWidth: number | null = null
   private resizeSyncBurst = 0
   private lastResizeSyncAt = 0
   private lastObservedWindowSize: { width: number; height: number } | null = null
@@ -122,6 +125,10 @@ export class WindowBoundsController {
   private readonly queryNativeWindowArranged: (win: BaseWindow) => boolean | null
   private readonly queryMacLiveResize: (win: BaseWindow) => boolean | null
   private readonly queryMacPrimaryMousePressed: () => boolean
+  private readonly syncDirectResizeMinContentWidth?: (
+    win: BaseWindow,
+    minContentWidthDip: number,
+  ) => boolean | void
 
   constructor(options: {
     persistedWindowBounds?: PersistedWindowBounds
@@ -129,6 +136,7 @@ export class WindowBoundsController {
     queryNativeWindowArranged?: (win: BaseWindow) => boolean | null
     queryMacWindowInLiveResize?: (win: BaseWindow) => boolean | null
     queryMacPrimaryMouseButtonPressed?: () => boolean
+    syncDirectResizeMinContentWidth?: (win: BaseWindow, minContentWidthDip: number) => boolean | void
   }) {
     this.persistedWindowBounds = options.persistedWindowBounds
     this.diagnosticsSink = options.diagnosticsSink
@@ -138,6 +146,7 @@ export class WindowBoundsController {
       options.queryMacWindowInLiveResize ?? ((win) => queryMacWindowInLiveResize(win))
     this.queryMacPrimaryMousePressed =
       options.queryMacPrimaryMouseButtonPressed ?? (() => isMacPrimaryMouseButtonPressed())
+    this.syncDirectResizeMinContentWidth = options.syncDirectResizeMinContentWidth
   }
 
   getPersistedWindowBounds(): PersistedWindowBounds | undefined {
@@ -158,6 +167,7 @@ export class WindowBoundsController {
 
   resetForNewWindow(): void {
     this.lastAppliedMinimumSize = null
+    this.lastAppliedDirectResizeMinContentWidth = null
     this.resizeSyncBurst = 0
     this.lastResizeSyncAt = 0
     this.lastObservedWindowSize = null
@@ -996,7 +1006,7 @@ export class WindowBoundsController {
       metrics: inputs.metrics,
     })
 
-    const osMinOuterWidth = computeOsMinWindowOuterWidth({
+    const minWidthInput = {
       workAreaWidth: workArea.width,
       frameExtraW,
       planMinContentWidth: plan.minContentWidth,
@@ -1007,9 +1017,20 @@ export class WindowBoundsController {
       onboardingActive: inputs.onboardingActive,
       win11SnapDividerCompensation: IS_WINDOWS_11,
       metrics: inputs.metrics,
-    })
+    }
+    const osMinOuterWidth = computeOsMinWindowOuterWidth(minWidthInput)
+    const directResizeMinContentWidth = computeWin11DirectResizeMinContentWidth(minWidthInput)
 
-    return { plan, osMinOuterWidth, contentW, contentH, frameExtraW, currentBounds, workArea }
+    return {
+      plan,
+      osMinOuterWidth,
+      directResizeMinContentWidth,
+      contentW,
+      contentH,
+      frameExtraW,
+      currentBounds,
+      workArea,
+    }
   }
 
   private clampRestoreBoundsWithFrameInsets(
@@ -1136,7 +1157,11 @@ export class WindowBoundsController {
           ctx?.frameExtraW ?? Math.max(0, currentBounds.width - mainWindow.getContentSize()[0])
         const currentContentH = ctx?.contentH ?? mainWindow.getContentSize()[1]
         if (ctx) {
-          this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
+          this.applyMinimumWindowSize(
+            mainWindow,
+            ctx.osMinOuterWidth,
+            ctx.directResizeMinContentWidth,
+          )
         }
         const targetWorkArea = screen.getDisplayMatching(snapshot.preExpandBounds).workArea
         const restoredTarget = this.clampRestoreBoundsWithFrameInsets(
@@ -1196,7 +1221,11 @@ export class WindowBoundsController {
       const ctx = this.buildWindowFitPlan(mainWindow, host, options?.allowShrink ?? true)
       if (ctx) {
         const { plan, frameExtraW, currentBounds, workArea } = ctx
-        this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
+        this.applyMinimumWindowSize(
+          mainWindow,
+          ctx.osMinOuterWidth,
+          ctx.directResizeMinContentWidth,
+        )
 
         const allowGrow = options?.allowGrow ?? true
         const shouldResizeWidth =
@@ -1306,23 +1335,43 @@ export class WindowBoundsController {
     }
     const ctx = this.buildWindowFitPlan(mainWindow, host, false)
     if (ctx) {
-      this.applyMinimumWindowSize(mainWindow, ctx.osMinOuterWidth)
+      this.applyMinimumWindowSize(
+        mainWindow,
+        ctx.osMinOuterWidth,
+        ctx.directResizeMinContentWidth,
+      )
     }
   }
 
-  private applyMinimumWindowSize(mainWindow: BaseWindow, outerWidth: number): void {
+  private applyMinimumWindowSize(
+    mainWindow: BaseWindow,
+    outerWidth: number,
+    directResizeMinContentWidth = 0,
+  ): void {
     if (mainWindow.isDestroyed()) return
     const width = Math.max(1, Math.round(outerWidth))
     const height = MIN_WINDOW_HEIGHT
     if (
-      this.lastAppliedMinimumSize &&
-      this.lastAppliedMinimumSize.width === width &&
-      this.lastAppliedMinimumSize.height === height
+      !this.lastAppliedMinimumSize ||
+      this.lastAppliedMinimumSize.width !== width ||
+      this.lastAppliedMinimumSize.height !== height
     ) {
-      return
+      this.lastAppliedMinimumSize = { width, height }
+      mainWindow.setMinimumSize(width, height)
     }
-    this.lastAppliedMinimumSize = { width, height }
-    mainWindow.setMinimumSize(width, height)
+    const directMin =
+      Number.isFinite(directResizeMinContentWidth) && directResizeMinContentWidth > 0
+        ? Math.round(directResizeMinContentWidth)
+        : 0
+    if (
+      this.syncDirectResizeMinContentWidth &&
+      this.lastAppliedDirectResizeMinContentWidth !== directMin
+    ) {
+      const synced = this.syncDirectResizeMinContentWidth(mainWindow, directMin)
+      if (synced !== false) {
+        this.lastAppliedDirectResizeMinContentWidth = directMin
+      }
+    }
   }
 
   private reportWindowFit(

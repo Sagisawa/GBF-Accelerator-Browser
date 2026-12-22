@@ -473,6 +473,8 @@ export class WindowManager {
 
     this.boundsCtrl = new WindowBoundsController({
       diagnosticsSink: this.diagnosticsSink,
+      syncDirectResizeMinContentWidth: (win, minContentWidthDip) =>
+        this.winSnapCtrl.syncDirectResizeMinContentWidth(win, minContentWidthDip),
     })
     this.topChromeAnimator = new TopChromeHeightAnimator({
       onFrame: (extraHeight) => this.applyTopChromeMotionFrame(extraHeight, true),

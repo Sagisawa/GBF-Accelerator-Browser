@@ -53,6 +53,7 @@ export interface WinSnapNativeModule {
     rightMarginDip: number,
     enabled: boolean,
   ): boolean
+  setDirectResizeMinContentWidth?(windowHandle: Buffer, minContentWidthDip: number): boolean
   isWindowArranged?(windowHandle: Buffer): boolean | undefined
   getWindowFrameBounds?(windowHandle: Buffer): WinNativeWindowFrameBounds | undefined
   moveWindowByDelta?(windowHandle: Buffer, deltaPhysX: number, deltaPhysY: number): boolean
@@ -542,6 +543,7 @@ export class WinSnapMaximizeController {
   private lastEmitted: WinMaxButtonState | null = null
   private lastSyncedRect: WinMaximizeButtonRect | null = null
   private lastSyncedTopDragBand: WinTopDragBandRect | null = null
+  private lastSyncedDirectResizeMinContentWidth: number | null = null
   private callbacks: WinSnapMaximizeCallbacks | null = null
 
   constructor(options?: { loadAddon?: () => WinSnapNativeModule | null }) {
@@ -619,6 +621,7 @@ export class WinSnapMaximizeController {
     this.attached = false
     this.lastSyncedRect = null
     this.lastSyncedTopDragBand = null
+    this.lastSyncedDirectResizeMinContentWidth = null
     this.hovered = false
     this.active = false
     this.lastEmitted = null
@@ -639,6 +642,42 @@ export class WinSnapMaximizeController {
 
   supportsTopDragBand(): boolean {
     return this.attached && typeof this.addon?.setTopDragBand === 'function'
+  }
+
+  supportsDirectResizeMinContentWidth(): boolean {
+    return this.attached && typeof this.addon?.setDirectResizeMinContentWidth === 'function'
+  }
+
+  syncDirectResizeMinContentWidth(
+    win: BaseWindow | null,
+    minContentWidthDip: number,
+  ): boolean {
+    if (
+      !this.supportsDirectResizeMinContentWidth() ||
+      !win ||
+      win.isDestroyed() ||
+      typeof win.getNativeWindowHandle !== 'function'
+    ) {
+      return false
+    }
+    const next =
+      Number.isFinite(minContentWidthDip) && minContentWidthDip > 0
+        ? Math.round(minContentWidthDip)
+        : 0
+    if (this.lastSyncedDirectResizeMinContentWidth === next) {
+      return true
+    }
+    try {
+      const ok = Boolean(
+        this.addon!.setDirectResizeMinContentWidth!(win.getNativeWindowHandle(), next),
+      )
+      if (ok) {
+        this.lastSyncedDirectResizeMinContentWidth = next
+      }
+      return ok
+    } catch {
+      return false
+    }
   }
 
   syncTopDragBand(

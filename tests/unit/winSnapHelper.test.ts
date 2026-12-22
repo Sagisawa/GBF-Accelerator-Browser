@@ -821,4 +821,78 @@ describe('winSnapHelper', () => {
       }),
     ).toBe(false)
   })
+
+  it('syncs and deduplicates WM_SIZING direct-resize min content width via WinSnapMaximizeController', () => {
+    const handle = Buffer.alloc(8, 9)
+    const fakeWin = {
+      isDestroyed: () => false,
+      getNativeWindowHandle: () => handle,
+    } as unknown as BaseWindow
+
+    const minWidthCalls: number[] = []
+    let failNextCall = false
+    const mockAddon: WinSnapNativeModule = {
+      attachMaximizeHitTest: vi.fn(() => true),
+      setMaximizeHitRect: vi.fn(() => true),
+      detachMaximizeHitTest: vi.fn(() => true),
+      setDirectResizeMinContentWidth: vi.fn((_hwnd, minDip) => {
+        minWidthCalls.push(minDip)
+        if (failNextCall) {
+          failNextCall = false
+          return false
+        }
+        return true
+      }),
+    }
+
+    const ctrl = new WinSnapMaximizeController({ loadAddon: () => mockAddon })
+    expect(ctrl.supportsDirectResizeMinContentWidth()).toBe(false)
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 320)).toBe(false)
+
+    ctrl.attach(fakeWin, { onHoverActiveChanged: vi.fn(), onClick: vi.fn() })
+    expect(ctrl.supportsDirectResizeMinContentWidth()).toBe(true)
+
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 320.4)).toBe(true)
+    // Duplicate value is deduplicated
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 320)).toBe(true)
+    // Failed native call is not cached, so subsequent identical sync retries
+    failNextCall = true
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 480)).toBe(false)
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 480)).toBe(true)
+    // Non-positive and non-finite inputs normalize to 0 (disabled)
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, -10)).toBe(true)
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, Number.NaN)).toBe(true)
+
+    expect(minWidthCalls).toEqual([320, 480, 480, 0])
+
+    // Detach resets dedup cache; re-attaching re-syncs 0 cleanly
+    ctrl.detach(fakeWin)
+    expect(ctrl.supportsDirectResizeMinContentWidth()).toBe(false)
+    ctrl.attach(fakeWin, { onHoverActiveChanged: vi.fn(), onClick: vi.fn() })
+    expect(ctrl.syncDirectResizeMinContentWidth(fakeWin, 0)).toBe(true)
+    expect(minWidthCalls).toEqual([320, 480, 480, 0, 0])
+
+    // Legacy native binary without export or thrown error returns false safely
+    const legacyCtrl = new WinSnapMaximizeController({
+      loadAddon: () => ({
+        attachMaximizeHitTest: vi.fn(() => true),
+        setMaximizeHitRect: vi.fn(() => true),
+        detachMaximizeHitTest: vi.fn(() => true),
+      }),
+    })
+    legacyCtrl.attach(fakeWin, { onHoverActiveChanged: vi.fn(), onClick: vi.fn() })
+    expect(legacyCtrl.supportsDirectResizeMinContentWidth()).toBe(false)
+    expect(legacyCtrl.syncDirectResizeMinContentWidth(fakeWin, 320)).toBe(false)
+
+    const throwingCtrl = new WinSnapMaximizeController({
+      loadAddon: () => ({
+        ...mockAddon,
+        setDirectResizeMinContentWidth: vi.fn(() => {
+          throw new Error('native error')
+        }),
+      }),
+    })
+    throwingCtrl.attach(fakeWin, { onHoverActiveChanged: vi.fn(), onClick: vi.fn() })
+    expect(throwingCtrl.syncDirectResizeMinContentWidth(fakeWin, 320)).toBe(false)
+  })
 })

@@ -13,6 +13,7 @@ import {
   computeGameViewportScale,
   computeOsMinWindowOuterWidth,
   computeTopChromeExtraHeight,
+  computeWin11DirectResizeMinContentWidth,
   computeWindowFitPlan,
   DEFAULT_GAME_METRICS,
   EXTERNAL_PAGE_MIN_CONTENT_WIDTH,
@@ -1581,6 +1582,143 @@ describe('computeOsMinWindowOuterWidth', () => {
         metrics: metrics320,
       }),
     ).toBe(422)
+  })
+
+  it('computes uncompensated Win11 WM_SIZING direct-resize min content width capped to Snap slots', () => {
+    // Inactive (Win10 / macOS / omitted) returns 0 so native WM_SIZING clamp stays disabled
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 1536,
+        frameExtraW: 1,
+        planMinContentWidth: 320,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        win11SnapDividerCompensation: false,
+        metrics: metrics320,
+      }),
+    ).toBe(0)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 1536,
+        frameExtraW: 1,
+        planMinContentWidth: 320,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        metrics: metrics320,
+      }),
+    ).toBe(0)
+
+    // 1080p@125% (1536px workArea, 1/3 column = 512px):
+    // 0.75x..1.5x stop flush at exact game width while 2.0x (640px) clamps to 512px
+    for (const [zoom, expectedDirectMin] of [
+      [0.75, 240],
+      [1, 320],
+      [1.25, 400],
+      [1.5, 480],
+      [2, 512],
+    ] as const) {
+      expect(
+        computeWin11DirectResizeMinContentWidth({
+          workAreaWidth: 1536,
+          frameExtraW: 1,
+          planMinContentWidth: Math.round(320 * zoom),
+          leftSidebarWidth: 0,
+          mobageBarVisible: false,
+          webZoomFactor: zoom,
+          win11SnapDividerCompensation: true,
+          metrics: metrics320,
+        }),
+      ).toBe(expectedDirectMin)
+    }
+
+    // Standard exact-divisor displays preserve full core game width without losing 4px gutter/frame:
+    // 1920@1.5x -> 480px (1920/4), 2560@2.0x -> 640px (2560/4), 960@1.0x -> 320px (960/3)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 1920,
+        frameExtraW: 2,
+        planMinContentWidth: 480,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1.5,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(480)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 2,
+        planMinContentWidth: 640,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 2,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(640)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 960,
+        frameExtraW: 14,
+        planMinContentWidth: 320,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: metrics320,
+      }),
+    ).toBe(320)
+
+    // Excludes collapsible #submenu and inline panel, preserves visible Mobage bar
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 1266,
+        leftSidebarWidth: 0,
+        mobageBarVisible: true,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: { ...metrics480WithSubmenu, hasMobageBar: true, leftOffsetPx: 64 },
+      }),
+    ).toBe(544)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 2560,
+        frameExtraW: 14,
+        planMinContentWidth: 1266,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        webZoomFactor: 1,
+        win11SnapDividerCompensation: true,
+        metrics: { ...metrics480WithSubmenu, hasMobageBar: true, leftOffsetPx: 64 },
+      }),
+    ).toBe(480)
+
+    // Non-game / modal / onboarding stay capped at 320px (or narrow column width on ultra-narrow displays)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 1536,
+        frameExtraW: 1,
+        planMinContentWidth: 420,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        win11SnapDividerCompensation: true,
+        metrics: DEFAULT_GAME_METRICS,
+      }),
+    ).toBe(320)
+    expect(
+      computeWin11DirectResizeMinContentWidth({
+        workAreaWidth: 900,
+        frameExtraW: 14,
+        planMinContentWidth: 420,
+        leftSidebarWidth: 0,
+        mobageBarVisible: false,
+        win11SnapDividerCompensation: true,
+        metrics: { ...metrics480WithSubmenu, hasModalOverlay: true },
+      }),
+    ).toBe(300) // floor(900/3) = 300
   })
 
   it('classifies external browsing URLs while excluding GBF, auth, and non-web schemes', () => {
