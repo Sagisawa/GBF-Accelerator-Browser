@@ -452,8 +452,12 @@ export const useShellStore = defineStore('shell', () => {
         }
       }),
       api.onTarouNotification((note) => {
+        if (toastTimer !== null) {
+          clearTimeout(toastTimer)
+          toastTimer = null
+        }
         tarouToast.value = note
-        if (toastTimer !== null) clearTimeout(toastTimer)
+        if (!note) return
         toastTimer = window.setTimeout(() => {
           tarouToast.value = null
           toastTimer = null

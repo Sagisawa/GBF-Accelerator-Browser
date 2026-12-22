@@ -1162,6 +1162,8 @@ export const zh = {
       alwaysOnTopDisabledToast: '已取消',
       windowOpacityToastTitle: '窗口不透明度',
       windowOpacityRestoredToast: '已恢复 100% 不透明',
+      windowOpacityLowHintToast: '按 {shortcut} 可恢复 100%',
+      windowOpacityRestoreAction: '或点此恢复 100%',
       copyToastTitle: '剪贴板',
       copiedCurrentUrlToast: '已复制当前网址',
       copiedLinkUrlToast: '已复制链接地址',

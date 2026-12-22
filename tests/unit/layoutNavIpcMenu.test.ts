@@ -2,7 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { translate } from '@shared/i18n'
-import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
+import {
+  getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
+  getResetWindowOpacityShortcutLabel,
+} from '@shared/platform'
+import {
+  LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
+  LOW_WINDOW_OPACITY_TOAST_DURATION_MS,
+  LOW_WINDOW_OPACITY_TOAST_ID,
+  LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY,
+} from '@main/windowOpacityController'
 import type { GameEntryId } from '@shared/types'
 
 const ipcHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
@@ -70,6 +80,13 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let setTopChromeTier: ReturnType<typeof vi.fn>
   let setTopChromeOrder: ReturnType<typeof vi.fn>
   let setCompanionStartPage: ReturnType<typeof vi.fn>
+  let currentWindowOpacity: number
+  let currentWindowOpacityOnlyWhenUnfocused: boolean
+  let setWindowOpacity: ReturnType<typeof vi.fn>
+  let setWindowOpacityOnlyWhenUnfocused: ReturnType<typeof vi.fn>
+  let activeToastId: string | null
+  let notifyToolbarToast: ReturnType<typeof vi.fn>
+  let dismissToolbarToast: ReturnType<typeof vi.fn>
   let companionOpen: ReturnType<typeof vi.fn>
   let companionCloseAll: ReturnType<typeof vi.fn>
   let ensureMissingForSitesMock: ReturnType<typeof vi.fn>
@@ -119,6 +136,34 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     setCompanionStartPage = vi.fn((cfg: CompanionStartPageConfig) => {
       currentCompanionStartPage = cfg
     })
+    currentWindowOpacity = 1
+    currentWindowOpacityOnlyWhenUnfocused = false
+    setWindowOpacity = vi.fn((opacity: number) => {
+      currentWindowOpacity = opacity
+      return {
+        windowOpacity: currentWindowOpacity,
+        windowOpacityOnlyWhenUnfocused: currentWindowOpacityOnlyWhenUnfocused,
+      }
+    })
+    setWindowOpacityOnlyWhenUnfocused = vi.fn((enabled: boolean) => {
+      currentWindowOpacityOnlyWhenUnfocused = enabled
+      return {
+        windowOpacity: currentWindowOpacity,
+        windowOpacityOnlyWhenUnfocused: currentWindowOpacityOnlyWhenUnfocused,
+      }
+    })
+    activeToastId = null
+    notifyToolbarToast = vi.fn((_payload: unknown, options?: { id?: string }) => {
+      activeToastId = options?.id ?? null
+      return true
+    })
+    dismissToolbarToast = vi.fn((id: string) => {
+      if (activeToastId === id) {
+        activeToastId = null
+        return true
+      }
+      return false
+    })
     companionOpen = vi.fn()
     companionCloseAll = vi.fn()
     ensureMissingForSitesMock = vi.fn(async () => {})
@@ -126,6 +171,9 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     const fakeRuntime = {
       getMainWindow: () => ({ getContentSize: () => [600, 800] }),
       getEffectiveGameEntry: () => currentEntry,
+      notifyToolbarToast,
+      dismissToolbarToast,
+      isToolbarToastActive: (id: string) => activeToastId === id,
       companionWindows: {
         open: companionOpen,
         closeAll: companionCloseAll,
@@ -229,11 +277,15 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
           topChromeOrder: currentTopChromeOrder,
           companionStartPage: currentCompanionStartPage,
           addressBarQuickSites: currentQuickSites,
+          windowOpacity: currentWindowOpacity,
+          windowOpacityOnlyWhenUnfocused: currentWindowOpacityOnlyWhenUnfocused,
         }),
         setImmersiveToolbarTrigger,
         setTopChromeTier,
         setTopChromeOrder,
         setCompanionStartPage,
+        setWindowOpacity,
+        setWindowOpacityOnlyWhenUnfocused,
         applyAddressBarQuickSitePresets,
       },
       t: (key: string, params?: Record<string, string | number>) => translate('zh', key, params),
@@ -764,5 +816,84 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     expect(manageBookmarksItem).toBeDefined()
     manageBookmarksItem!.click?.({} as never, undefined, {} as never)
     expect(openBookmarkManager).toHaveBeenCalledWith('top-bar')
+  })
+
+  it('shows a high-contrast restore shortcut toast when toolbar opacity preset drops below 30% and dismisses it on restore', () => {
+    const handler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    handler({ sender: mainShellSender }, 120)
+
+    const findOpacitySubmenu = (): MenuItemConstructorOptions[] => {
+      const opacityItem = capturedTemplate.find(
+        (item) =>
+          item.label === translate('zh', 'menus.toolbar.windowOpacityMenu') ||
+          String(item.label ?? '').startsWith(`${translate('zh', 'menus.toolbar.windowOpacityMenu')} (`),
+      )
+      expect(opacityItem).toBeDefined()
+      return opacityItem!.submenu as MenuItemConstructorOptions[]
+    }
+
+    // Selecting 50% stays >= 30% -> no reminder toast
+    const sub1 = findOpacitySubmenu()
+    sub1.find((item) => item.label === '50%')!.click?.({} as never, undefined, {} as never)
+    expect(setWindowOpacity).toHaveBeenLastCalledWith(0.5)
+    expect(notifyToolbarToast).not.toHaveBeenCalled()
+
+    // Selecting 25% drops below 30% -> shows restore shortcut toast with readability floor
+    handler({ sender: mainShellSender }, 120)
+    const sub2 = findOpacitySubmenu()
+    sub2.find((item) => item.label === '25%')!.click?.({} as never, undefined, {} as never)
+    expect(setWindowOpacity).toHaveBeenLastCalledWith(0.25)
+    expect(notifyToolbarToast).toHaveBeenCalledTimes(1)
+    expect(notifyToolbarToast).toHaveBeenLastCalledWith(
+      {
+        title: translate('zh', 'menus.toolbar.windowOpacityToastTitle'),
+        message: translate('zh', 'menus.toolbar.windowOpacityLowHintToast', {
+          shortcut: getResetWindowOpacityShortcutLabel(process.platform, { compact: true }),
+        }),
+      },
+      {
+        id: LOW_WINDOW_OPACITY_TOAST_ID,
+        durationMs: LOW_WINDOW_OPACITY_TOAST_DURATION_MS,
+        minOpacity: LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY,
+        action: {
+          id: LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
+          label: translate('zh', 'menus.toolbar.windowOpacityRestoreAction'),
+          onClick: expect.any(Function),
+        },
+      },
+    )
+
+    // Enabling "Apply Only When Unfocused" restores focused clarity -> dismisses active low-opacity toast
+    handler({ sender: mainShellSender }, 120)
+    const sub3 = findOpacitySubmenu()
+    sub3
+      .find((item) => item.label === translate('zh', 'menus.toolbar.windowOpacityOnlyWhenUnfocused'))!
+      .click?.({} as never, undefined, {} as never)
+    expect(setWindowOpacityOnlyWhenUnfocused).toHaveBeenLastCalledWith(true)
+    expect(dismissToolbarToast).toHaveBeenCalledWith(LOW_WINDOW_OPACITY_TOAST_ID)
+
+    // Disabling "Apply Only When Unfocused" while still at 25% immediately dims -> shows reminder again
+    handler({ sender: mainShellSender }, 120)
+    const sub4 = findOpacitySubmenu()
+    sub4
+      .find((item) => item.label === translate('zh', 'menus.toolbar.windowOpacityOnlyWhenUnfocused'))!
+      .click?.({} as never, undefined, {} as never)
+    expect(setWindowOpacityOnlyWhenUnfocused).toHaveBeenLastCalledWith(false)
+    expect(notifyToolbarToast).toHaveBeenCalledTimes(2)
+
+    // Selecting 100% Opaque dismisses the reminder
+    handler({ sender: mainShellSender }, 120)
+    const sub5 = findOpacitySubmenu()
+    sub5
+      .find(
+        (item) =>
+          item.label ===
+          translate('zh', 'menus.toolbar.windowOpacityOpaque', {
+            shortcut: getResetWindowOpacityShortcutLabel(process.platform),
+          }),
+      )!
+      .click?.({} as never, undefined, {} as never)
+    expect(setWindowOpacity).toHaveBeenLastCalledWith(1)
+    expect(dismissToolbarToast).toHaveBeenCalledTimes(2)
   })
 })

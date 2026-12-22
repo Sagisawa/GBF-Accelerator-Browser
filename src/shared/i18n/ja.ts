@@ -1167,6 +1167,8 @@ export const ja: TranslationSchema = {
       alwaysOnTopDisabledToast: '解除しました',
       windowOpacityToastTitle: 'ウィンドウ不透明度',
       windowOpacityRestoredToast: '100% 不透明に戻しました',
+      windowOpacityLowHintToast: '{shortcut} で 100% に戻せます',
+      windowOpacityRestoreAction: 'またはクリックで 100% に戻す',
       copyToastTitle: 'クリップボード',
       copiedCurrentUrlToast: '現在の URL をコピーしました',
       copiedLinkUrlToast: 'リンクアドレスをコピーしました',

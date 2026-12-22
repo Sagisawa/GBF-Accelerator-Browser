@@ -1,5 +1,7 @@
 import { BaseWindow } from 'electron'
+import { getResetWindowOpacityShortcutLabel } from '@shared/platform'
 import { clampWindowOpacity, DEFAULT_WINDOW_OPACITY } from '@shared/types'
+import type { TopToastShowOptions } from './topToastOverlay'
 
 /**
  * Brief delay before treating a window blur as an application-wide blur so switching
@@ -8,10 +10,41 @@ import { clampWindowOpacity, DEFAULT_WINDOW_OPACITY } from '@shared/types'
  */
 export const WINDOW_OPACITY_BLUR_DEBOUNCE_MS = 60
 
+/** Below 30% effective opacity (i.e. <= 25%), remind the user of the instant 100% restore shortcut. */
+export const LOW_WINDOW_OPACITY_HINT_THRESHOLD = 0.3
+export const LOW_WINDOW_OPACITY_TOAST_ID = 'low-window-opacity-hint'
+export const LOW_WINDOW_OPACITY_RESTORE_ACTION_ID = 'restore-window-opacity'
+export const LOW_WINDOW_OPACITY_TOAST_DURATION_MS = 4500
+export const LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY = DEFAULT_WINDOW_OPACITY
+
 export interface OpacityTargetWindow {
   isDestroyed(): boolean
   getOpacity?: () => number
   setOpacity?: (opacity: number) => void
+}
+
+const windowOpacityFloors = new WeakMap<OpacityTargetWindow, number>()
+
+/**
+ * Registers or clears a temporary minimum OS opacity floor for a specific window
+ * (e.g. keeping the low-opacity shortcut toast crisp above a 5%-25% main window).
+ */
+export function setWindowOpacityFloor(
+  win: OpacityTargetWindow | null | undefined,
+  floor: number | null,
+): void {
+  if (!win) return
+  if (floor === null) {
+    windowOpacityFloors.delete(win)
+  } else {
+    windowOpacityFloors.set(win, clampWindowOpacity(floor))
+  }
+}
+
+export function getWindowOpacityFloor(
+  win: OpacityTargetWindow | null | undefined,
+): number | undefined {
+  return win ? windowOpacityFloors.get(win) : undefined
 }
 
 /**
@@ -25,7 +58,9 @@ export function applyOpacityToWindow(
   if (!win || win.isDestroyed() || typeof win.setOpacity !== 'function') {
     return false
   }
-  const safe = clampWindowOpacity(opacity)
+  const clamped = clampWindowOpacity(opacity)
+  const floor = windowOpacityFloors.get(win)
+  const safe = floor !== undefined ? Math.max(floor, clamped) : clamped
   if (typeof win.getOpacity === 'function') {
     try {
       const current = win.getOpacity()
@@ -42,6 +77,132 @@ export function applyOpacityToWindow(
   } catch {
     return false
   }
+}
+
+export function isLowWindowOpacity(opacity: number): boolean {
+  return clampWindowOpacity(opacity) < LOW_WINDOW_OPACITY_HINT_THRESHOLD - 0.001
+}
+
+export type LowWindowOpacityHintAction = 'show' | 'dismiss' | 'noop'
+
+export function resolveLowWindowOpacityHintAction(params: {
+  prevOpacity: number
+  nextOpacity: number
+  prevOnlyWhenUnfocused: boolean
+  nextOnlyWhenUnfocused: boolean
+  isHintActive: boolean
+}): LowWindowOpacityHintAction {
+  const prevEffective = params.prevOnlyWhenUnfocused
+    ? DEFAULT_WINDOW_OPACITY
+    : clampWindowOpacity(params.prevOpacity)
+  const nextEffective = params.nextOnlyWhenUnfocused
+    ? DEFAULT_WINDOW_OPACITY
+    : clampWindowOpacity(params.nextOpacity)
+
+  if (!isLowWindowOpacity(nextEffective)) {
+    return params.isHintActive ? 'dismiss' : 'noop'
+  }
+
+  if (!isLowWindowOpacity(prevEffective)) {
+    return 'show'
+  }
+
+  // Already below 30%: extend the active reminder silently while dragging, or re-remind
+  // when lowering opacity further after an earlier reminder has already hidden.
+  if (params.isHintActive || nextEffective < prevEffective - 0.001) {
+    return 'show'
+  }
+
+  return 'noop'
+}
+
+export interface LowWindowOpacityHintTarget {
+  notifyToolbarToast?: (
+    payload: { title: string; message: string },
+    options?: TopToastShowOptions,
+  ) => boolean
+  dismissToolbarToast?: (toastId: string) => boolean
+  isToolbarToastActive?: (toastId: string) => boolean
+  windowManager?: {
+    resetWindowOpacity?: (options?: { fromShortcut?: boolean }) => boolean
+  }
+}
+
+export function syncLowWindowOpacityHintForUserChange(params: {
+  t: (key: string, params?: Record<string, string | number>) => string
+  runtime: LowWindowOpacityHintTarget | null | undefined
+  prevOpacity: number | undefined
+  nextOpacity: number | undefined
+  prevOnlyWhenUnfocused: boolean | undefined
+  nextOnlyWhenUnfocused: boolean | undefined
+  platform?: NodeJS.Platform
+}): LowWindowOpacityHintAction {
+  const { runtime, nextOpacity } = params
+  if (!runtime || typeof nextOpacity !== 'number' || !Number.isFinite(nextOpacity)) {
+    return 'noop'
+  }
+  const isHintActive = runtime.isToolbarToastActive?.(LOW_WINDOW_OPACITY_TOAST_ID) ?? false
+  const action = resolveLowWindowOpacityHintAction({
+    prevOpacity: clampWindowOpacity(params.prevOpacity),
+    nextOpacity: clampWindowOpacity(nextOpacity),
+    prevOnlyWhenUnfocused: Boolean(params.prevOnlyWhenUnfocused),
+    nextOnlyWhenUnfocused: Boolean(params.nextOnlyWhenUnfocused),
+    isHintActive,
+  })
+  if (action === 'show') {
+    runtime.notifyToolbarToast?.(
+      {
+        title: params.t('menus.toolbar.windowOpacityToastTitle'),
+        message: params.t('menus.toolbar.windowOpacityLowHintToast', {
+          shortcut: getResetWindowOpacityShortcutLabel(params.platform ?? process.platform, {
+            compact: true,
+          }),
+        }),
+      },
+      {
+        id: LOW_WINDOW_OPACITY_TOAST_ID,
+        durationMs: LOW_WINDOW_OPACITY_TOAST_DURATION_MS,
+        minOpacity: LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY,
+        action: {
+          id: LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
+          label: params.t('menus.toolbar.windowOpacityRestoreAction'),
+          onClick: () => {
+            runtime.windowManager?.resetWindowOpacity?.({ fromShortcut: true })
+          },
+        },
+      },
+    )
+  } else if (action === 'dismiss') {
+    runtime.dismissToolbarToast?.(LOW_WINDOW_OPACITY_TOAST_ID)
+  }
+  return action
+}
+
+export function applyUserWindowOpacityChange<
+  TSettings extends { windowOpacity?: number; windowOpacityOnlyWhenUnfocused?: boolean },
+>(params: {
+  t: (key: string, params?: Record<string, string | number>) => string
+  runtime: LowWindowOpacityHintTarget | null | undefined
+  getSettings: (() => TSettings | undefined) | undefined
+  mutate: () => TSettings | undefined
+  platform?: NodeJS.Platform
+}): TSettings | undefined {
+  const prev = params.getSettings?.()
+  const prevOpacity = prev?.windowOpacity
+  const prevOnlyWhenUnfocused = prev?.windowOpacityOnlyWhenUnfocused
+  const next = params.mutate()
+  if (next) {
+    syncLowWindowOpacityHintForUserChange({
+      t: params.t,
+      runtime: params.runtime,
+      prevOpacity,
+      nextOpacity: next.windowOpacity,
+      prevOnlyWhenUnfocused,
+      nextOnlyWhenUnfocused: next.windowOpacityOnlyWhenUnfocused,
+      platform: params.platform,
+    })
+  }
+  return next
 }
 
 export interface WindowOpacityControllerOptions {

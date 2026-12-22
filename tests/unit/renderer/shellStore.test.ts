@@ -612,4 +612,28 @@ describe('useShellStore (happy-dom)', () => {
 
     store.dispose()
   })
+
+  it('clears tarouToast immediately when a null notification push arrives', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useShellStore()
+      await store.init()
+
+      emit('tarouNotification', { title: '剪贴板', message: '已复制当前网址' })
+      expect(store.tarouToast).toEqual({ title: '剪贴板', message: '已复制当前网址' })
+
+      emit('tarouNotification', null)
+      expect(store.tarouToast).toBeNull()
+
+      // Subsequent toast still auto-hides normally after 3500ms without stale timers interfering
+      emit('tarouNotification', { title: '窗口置顶', message: '已开启' })
+      expect(store.tarouToast).toEqual({ title: '窗口置顶', message: '已开启' })
+      vi.advanceTimersByTime(3500)
+      expect(store.tarouToast).toBeNull()
+
+      store.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

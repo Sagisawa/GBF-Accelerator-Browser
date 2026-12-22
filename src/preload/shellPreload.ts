@@ -250,7 +250,9 @@ export interface GbfShellApi {
     theme: 'light' | 'dark',
   ): Promise<void>
   onTarouStatusChanged(cb: (status: TarouHostStatus) => void): () => void
-  onTarouNotification(cb: (payload: { title: string; message: string }) => void): () => void
+  onTarouNotification(
+    cb: (payload: { title: string; message: string } | null) => void,
+  ): () => void
 
   getUserscriptStatus(): Promise<UserscriptHostStatus>
   setUserscriptsMasterEnabled(

@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { BaseWindow, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import { clampWindowOpacity } from '@shared/types'
 import type { DiagnosticsSink } from './diagnostics'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import {
@@ -9,7 +10,7 @@ import {
   setMacWindowExcludedFromWindowsMenu,
 } from './macClipHelper'
 import { registerWinCursorMoveListener } from './winSnapHelper'
-import { applyOpacityToWindow } from './windowOpacityController'
+import { applyOpacityToWindow, setWindowOpacityFloor } from './windowOpacityController'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
@@ -132,7 +133,7 @@ export class TransparentOverlayWindow {
   private readonly rendererDir: string
   private readonly preloadFile: string
   private readonly htmlFile: string
-  private readonly forwardMouseEvents: boolean
+  private forwardMouseEvents: boolean
   private readonly backgroundThrottling: boolean
   private readonly raiseOnShow: boolean
   private readonly deferShowWhenParentUnfocusedOnMac: boolean
@@ -161,6 +162,7 @@ export class TransparentOverlayWindow {
   private interactive = false
   private interactionActive = false
   private opacity = 1
+  private opacityFloor: number | null = null
   private cursorWasInside = false
   private lastForwardedLocal: { x: number; y: number } | null = null
   private unregisterMacMouseListener: (() => void) | null = null
@@ -242,7 +244,14 @@ export class TransparentOverlayWindow {
         ? parentOpacity
         : this.opacity
     this.opacity = initialOpacity
-    if (initialOpacity < 1) {
+    if (this.opacityFloor !== null) {
+      setWindowOpacityFloor(overlay, this.opacityFloor)
+    }
+    const effectiveInitialOpacity =
+      this.opacityFloor !== null
+        ? Math.max(this.opacityFloor, clampWindowOpacity(initialOpacity))
+        : initialOpacity
+    if (effectiveInitialOpacity < 1) {
       applyOpacityToWindow(overlay, initialOpacity)
     }
     if (!this.backgroundThrottling && typeof overlay.webContents.setBackgroundThrottling === 'function') {
@@ -337,6 +346,8 @@ export class TransparentOverlayWindow {
 
     overlay.on('closed', () => {
       if (this.overlayWindow !== overlay) return
+      setWindowOpacityFloor(overlay, null)
+      this.opacityFloor = null
       this.clearLoadRetryTimer()
       this.stopCursorTracking()
       this.cursorWasInside = false
@@ -407,8 +418,10 @@ export class TransparentOverlayWindow {
     this.interactionActive = false
     this.cursorWasInside = false
     this.lastForwardedLocal = null
+    this.opacityFloor = null
     this.onClosed?.()
     if (prev && !prev.isDestroyed()) {
+      setWindowOpacityFloor(prev, null)
       prev.destroy()
     }
     this.init(parent ?? undefined)
@@ -546,8 +559,45 @@ export class TransparentOverlayWindow {
     applyOpacityToWindow(this.overlayWindow, opacity)
   }
 
+  setOpacityFloor(floor: number | null): void {
+    this.opacityFloor = floor === null ? null : clampWindowOpacity(floor)
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      setWindowOpacityFloor(this.overlayWindow, this.opacityFloor)
+      applyOpacityToWindow(this.overlayWindow, this.opacity)
+    }
+  }
+
   isInteractive(): boolean {
     return this.interactive
+  }
+
+  setForwardMouseEvents(enabled: boolean): void {
+    const next = Boolean(enabled)
+    if (this.forwardMouseEvents === next) return
+    this.forwardMouseEvents = next
+    if (!next) {
+      this.stopCursorTracking()
+      this.cursorWasInside = false
+      this.lastForwardedLocal = null
+      if (this.interactive) {
+        this.setInteractive(false)
+      } else if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+        this.applyIgnoreMouseEvents(this.overlayWindow, false)
+      }
+      return
+    }
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      if (process.platform === 'darwin') {
+        if (this.parentWindow && !this.parentWindow.isDestroyed()) {
+          setMacWindowAcceptsMouseMoved(this.parentWindow, true)
+        }
+        setMacWindowAcceptsMouseMoved(this.overlayWindow, true)
+      }
+      this.applyIgnoreMouseEvents(this.overlayWindow, this.interactive)
+      if (this.isVisible()) {
+        this.startCursorTracking()
+      }
+    }
   }
 
   getBounds(): Rectangle | null {
@@ -690,7 +740,9 @@ export class TransparentOverlayWindow {
     this.cursorWasInside = false
     this.lastForwardedLocal = null
     this.interactionActive = false
+    this.opacityFloor = null
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      setWindowOpacityFloor(this.overlayWindow, null)
       this.overlayWindow.destroy()
     }
     this.overlayWindow = null

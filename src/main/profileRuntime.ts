@@ -39,7 +39,11 @@ import {
   registerModifierGestureTarget,
   setModifierGestureInputFocused,
 } from './macModifierGesture'
-import { TopToastOverlay } from './topToastOverlay'
+import {
+  dispatchToolbarToast,
+  TopToastOverlay,
+  type TopToastShowOptions,
+} from './topToastOverlay'
 import { ImmersiveHandleOverlay } from './immersiveHandleOverlay'
 import { TarouExtensionHost } from './tarouExtensionHost'
 import type { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
@@ -99,7 +103,7 @@ export class ProfileRuntime {
   readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
   readonly gestureOverlay: GestureOverlay
-  readonly topToastOverlay: TopToastOverlay | null
+  readonly topToastOverlay: TopToastOverlay
   readonly immersiveHandleOverlay: ImmersiveHandleOverlay
   readonly bookmarkOverlay: BookmarkOverlay
   readonly floatingBallOverlay: FloatingBallOverlay
@@ -496,15 +500,12 @@ export class ProfileRuntime {
       diagnosticsSink: options.diagnosticsSink,
       diagnosticsLabel: `gesture-overlay:${this.profileId}`,
     })
-    this.topToastOverlay =
-      process.platform !== 'darwin'
-        ? new TopToastOverlay({
-            preloadDir: options.preloadDir,
-            rendererDir: options.rendererDir,
-            theme: this.appSettingsManager.getSettings().theme,
-            language: this.appSettingsManager.getSettings().language,
-          })
-        : null
+    this.topToastOverlay = new TopToastOverlay({
+      preloadDir: options.preloadDir,
+      rendererDir: options.rendererDir,
+      theme: this.appSettingsManager.getSettings().theme,
+      language: this.appSettingsManager.getSettings().language,
+    })
     this.immersiveHandleOverlay = new ImmersiveHandleOverlay({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -601,7 +602,7 @@ export class ProfileRuntime {
     this.windowManager.setOnOverlayBoundsChanged(() => {
       this.bookmarkManager.syncOverlay(this.profileId)
       this.floatingBallManager.syncOverlay(this.profileId)
-      this.topToastOverlay?.syncBounds(this.windowManager.getTopToastAnchorBounds())
+      this.topToastOverlay.syncBounds(this.windowManager.getTopToastAnchorBounds())
       this.syncImmersiveHandleOverlay()
     })
     this.windowManager.setOnNativeDragEnded(() => {
@@ -691,7 +692,7 @@ export class ProfileRuntime {
     this.startupWindowsCreatedMs = windowsCreatedAtMs
 
     this.gestureOverlay.init(mainWindow)
-    this.topToastOverlay?.init(mainWindow)
+    this.topToastOverlay.init(mainWindow)
     this.immersiveHandleOverlay.init(mainWindow)
     this.bookmarkOverlay.init(mainWindow)
     this.floatingBallOverlay.init(mainWindow)
@@ -975,6 +976,7 @@ export class ProfileRuntime {
     return (
       this.windowManager.ownsWebContents(wc) ||
       this.toolPanelWindow.ownsWebContents(wc) ||
+      this.topToastOverlay.ownsWebContents(wc) ||
       this.immersiveHandleOverlay.ownsWebContents(wc) ||
       this.bookmarkOverlay.ownsWebContents(wc) ||
       this.floatingBallOverlay.ownsWebContents(wc) ||
@@ -1030,12 +1032,26 @@ export class ProfileRuntime {
     }
   }
 
-  notifyToolbarToast(payload: { title: string; message: string }): boolean {
-    if (this.topToastOverlay) {
-      return this.topToastOverlay.show(payload, this.windowManager.getTopToastAnchorBounds())
-    }
-    this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, payload)
-    return true
+  notifyToolbarToast(
+    payload: { title: string; message: string },
+    options?: TopToastShowOptions,
+  ): boolean {
+    return dispatchToolbarToast({
+      platform: process.platform,
+      payload,
+      options,
+      topToastOverlay: this.topToastOverlay,
+      getAnchorBounds: () => this.windowManager.getTopToastAnchorBounds(),
+      sendDomToast: (note) => this.sendToMainWindow(IPC_CHANNELS.TAROU_NOTIFICATION, note),
+    })
+  }
+
+  dismissToolbarToast(toastId: string): boolean {
+    return this.topToastOverlay.hideById(toastId)
+  }
+
+  isToolbarToastActive(toastId: string): boolean {
+    return this.topToastOverlay.isActiveId(toastId)
   }
 
   /**
@@ -1060,12 +1076,12 @@ export class ProfileRuntime {
 
   setTheme(theme: AppTheme): void {
     this.windowManager.setTheme(theme)
-    this.topToastOverlay?.setTheme(theme)
+    this.topToastOverlay.setTheme(theme)
   }
 
   setLanguage(language: AppLanguage): void {
     this.windowManager.setLanguage(language)
-    this.topToastOverlay?.setLanguage(language)
+    this.topToastOverlay.setLanguage(language)
   }
 
   syncWindowOpacity(opacity: number): void {
@@ -1075,7 +1091,7 @@ export class ProfileRuntime {
     this.floatingBallOverlay.syncOpacity(opacity)
     this.immersiveHandleOverlay.syncOpacity(opacity)
     this.gestureOverlay.syncOpacity(opacity)
-    this.topToastOverlay?.syncOpacity(opacity)
+    this.topToastOverlay.syncOpacity(opacity)
     this.companionWindows.syncWindowOpacity(opacity)
     this.extensionBridge.syncPopupsOpacity(opacity)
   }
@@ -1122,7 +1138,7 @@ export class ProfileRuntime {
     this.windowManager.syncWinNativeTopDragBand(0)
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
-    this.topToastOverlay?.hideImmediate()
+    this.topToastOverlay.hideImmediate()
     this.bookmarkOverlay.hideImmediate()
     this.immersiveHandleOverlay.hideImmediate()
     this.floatingBallOverlay.hideImmediate()
@@ -1216,7 +1232,7 @@ export class ProfileRuntime {
     this.floatingBallOverlay.dispose()
     this.floatingBallManager.dispose()
     this.gestureOverlay.dispose()
-    this.topToastOverlay?.dispose()
+    this.topToastOverlay.dispose()
     this.immersiveHandleOverlay.dispose()
     this.syncDownloadTaskbarProgress([])
     this.companionWindows.dispose()

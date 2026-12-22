@@ -33,6 +33,7 @@ import {
   buildTopChromeTierAndOrderSubmenu,
 } from '../topBookmarkMenu'
 import type { ProfileRuntime } from '../profileRuntime'
+import { applyUserWindowOpacityChange } from '../windowOpacityController'
 import type { IpcContext } from './context'
 
 const VALID_RIGHT_TABS = new Set<string>([
@@ -181,6 +182,23 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       })
     },
   )
+  ipcMain.on(IPC_CHANNELS.TOP_TOAST_SET_INTERACTIVE, (event, interactive: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
+    runtime.topToastOverlay.setInteractive(Boolean(interactive))
+  })
+  ipcMain.on(IPC_CHANNELS.TOP_TOAST_SET_HOVER, (event, hovered: boolean) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
+    runtime.topToastOverlay.setHover(Boolean(hovered))
+  })
+  ipcMain.on(IPC_CHANNELS.TOP_TOAST_ACTION, (event, actionId: string) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
+    if (typeof actionId === 'string' && actionId) {
+      runtime.topToastOverlay.handleAction(actionId)
+    }
+  })
   ipcMain.on(IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.immersiveHandleOverlay?.ownsWebContents(event.sender)) return
@@ -431,7 +449,12 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
                 type: 'radio' as const,
                 checked: Math.abs(currentOpacity - preset) <= 0.001,
                 click: () => {
-                  ctx.appSettingsManager?.setWindowOpacity?.(preset)
+                  applyUserWindowOpacityChange({
+                    t: ctx.t,
+                    runtime,
+                    getSettings: () => ctx.appSettingsManager?.getSettings?.(),
+                    mutate: () => ctx.appSettingsManager?.setWindowOpacity?.(preset),
+                  })
                 },
               }
             }),
@@ -441,7 +464,13 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
               type: 'checkbox' as const,
               checked: onlyWhenUnfocused,
               click: () => {
-                ctx.appSettingsManager?.setWindowOpacityOnlyWhenUnfocused?.(!onlyWhenUnfocused)
+                applyUserWindowOpacityChange({
+                  t: ctx.t,
+                  runtime,
+                  getSettings: () => ctx.appSettingsManager?.getSettings?.(),
+                  mutate: () =>
+                    ctx.appSettingsManager?.setWindowOpacityOnlyWhenUnfocused?.(!onlyWhenUnfocused),
+                })
               },
             },
           ],

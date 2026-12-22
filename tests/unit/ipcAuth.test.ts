@@ -47,7 +47,15 @@ vi.mock('electron', () => ({
 
 import { dialog } from 'electron'
 import { IpcBridge } from '@main/ipc'
+import {
+  LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
+  LOW_WINDOW_OPACITY_TOAST_DURATION_MS,
+  LOW_WINDOW_OPACITY_TOAST_ID,
+  LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY,
+} from '@main/windowOpacityController'
+import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { getResetWindowOpacityShortcutLabel } from '@shared/platform'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 
 afterEach(() => {
@@ -65,6 +73,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const handleOverlayWc = { id: 22, isDestroyed: () => false }
     const floatingBallOverlayWc = { id: 23, isDestroyed: () => false }
     const bookmarkOverlayWc = { id: 24, isDestroyed: () => false }
+    const topToastOverlayWc = { id: 25, isDestroyed: () => false }
     const unknownWc = { id: 99, isDestroyed: () => false }
 
     const updateGameMetrics = vi.fn()
@@ -74,6 +83,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const beginImmersiveHandleDrag = vi.fn()
     const updateImmersiveHandleDrag = vi.fn()
     const endImmersiveHandleDrag = vi.fn()
+    const setTopToastInteractive = vi.fn()
+    const setTopToastHover = vi.fn()
+    const handleTopToastAction = vi.fn()
     const beginMainWindowDrag = vi.fn()
     const updateMainWindowDrag = vi.fn()
     const endMainWindowDrag = vi.fn()
@@ -195,6 +207,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         closeAll: closeAllCompanions,
         listOpenWindows: () => [],
       },
+      topToastOverlay: {
+        ownsWebContents: (wc: unknown) => wc === topToastOverlayWc,
+        setInteractive: setTopToastInteractive,
+        setHover: setTopToastHover,
+        handleAction: handleTopToastAction,
+      },
       immersiveHandleOverlay: {
         ownsWebContents: (wc: unknown) => wc === handleOverlayWc,
         setInteractive: setImmersiveHandleInteractive,
@@ -286,14 +304,14 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           ...appSettings,
           topChromeOrder,
         })),
-        setWindowOpacity: vi.fn((windowOpacity: number) => ({
-          ...appSettings,
-          windowOpacity,
-        })),
-        setWindowOpacityOnlyWhenUnfocused: vi.fn((windowOpacityOnlyWhenUnfocused: boolean) => ({
-          ...appSettings,
-          windowOpacityOnlyWhenUnfocused,
-        })),
+        setWindowOpacity: vi.fn((windowOpacity: number) => {
+          appSettings = { ...appSettings, windowOpacity }
+          return appSettings
+        }),
+        setWindowOpacityOnlyWhenUnfocused: vi.fn((windowOpacityOnlyWhenUnfocused: boolean) => {
+          appSettings = { ...appSettings, windowOpacityOnlyWhenUnfocused }
+          return appSettings
+        }),
         completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
       profileManager: {
@@ -338,7 +356,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           sender === companionGameWc ||
           sender === handleOverlayWc ||
           sender === floatingBallOverlayWc ||
-          sender === bookmarkOverlayWc
+          sender === bookmarkOverlayWc ||
+          sender === topToastOverlayWc
             ? (runtime as never)
             : null,
         openProfile: vi.fn(async () => ({ ok: true })),
@@ -366,7 +385,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       handleOverlayEvent: { sender: handleOverlayWc },
       floatingBallOverlayEvent: { sender: floatingBallOverlayWc },
       bookmarkOverlayEvent: { sender: bookmarkOverlayWc },
+      topToastOverlayEvent: { sender: topToastOverlayWc },
       unknownEvent: { sender: unknownWc },
+      setTopToastInteractive,
+      setTopToastHover,
+      handleTopToastAction,
       setAppSettings: (next: Record<string, unknown>) => {
         appSettings = next
       },
@@ -1414,6 +1437,121 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       bridge.dispose()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('triggers and dismisses the low-opacity restore shortcut toast on shell APP_SET_WINDOW_OPACITY changes', () => {
+    const { bridge, inlineToolPanelEvent, runtime } = setupBridge()
+    let activeToastId: string | null = null
+    const notifyToolbarToast = vi.fn((_payload: unknown, options?: { id?: string }) => {
+      activeToastId = options?.id ?? null
+      return true
+    })
+    const dismissToolbarToast = vi.fn((id: string) => {
+      if (activeToastId === id) {
+        activeToastId = null
+        return true
+      }
+      return false
+    })
+    Object.assign(runtime, {
+      notifyToolbarToast,
+      dismissToolbarToast,
+      isToolbarToastActive: (id: string) => activeToastId === id,
+    })
+
+    const setOpacityHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_OPACITY)!
+    const setOnlyWhenUnfocusedHandler = ipcHandlers.get(
+      IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED,
+    )!
+    // 30% is not below 30% -> no reminder
+    setOpacityHandler(inlineToolPanelEvent, 0.3)
+    expect(notifyToolbarToast).not.toHaveBeenCalled()
+
+    // 25% crosses below 30% -> shows readable restore shortcut hint
+    setOpacityHandler(inlineToolPanelEvent, 0.25)
+    expect(notifyToolbarToast).toHaveBeenCalledTimes(1)
+    expect(notifyToolbarToast).toHaveBeenLastCalledWith(
+      {
+        title: translate('zh', 'menus.toolbar.windowOpacityToastTitle'),
+        message: translate('zh', 'menus.toolbar.windowOpacityLowHintToast', {
+          shortcut: getResetWindowOpacityShortcutLabel(process.platform, { compact: true }),
+        }),
+      },
+      {
+        id: LOW_WINDOW_OPACITY_TOAST_ID,
+        durationMs: LOW_WINDOW_OPACITY_TOAST_DURATION_MS,
+        minOpacity: LOW_WINDOW_OPACITY_TOAST_MIN_OPACITY,
+        action: {
+          id: LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
+          label: translate('zh', 'menus.toolbar.windowOpacityRestoreAction'),
+          onClick: expect.any(Function),
+        },
+      },
+    )
+
+    // Enabling only-when-unfocused while dimmed dismisses the active hint
+    setOnlyWhenUnfocusedHandler(inlineToolPanelEvent, true)
+    expect(dismissToolbarToast).toHaveBeenCalledWith(LOW_WINDOW_OPACITY_TOAST_ID)
+
+    // Disabling only-when-unfocused while still at 25% re-shows the hint
+    setOnlyWhenUnfocusedHandler(inlineToolPanelEvent, false)
+    expect(notifyToolbarToast).toHaveBeenCalledTimes(2)
+
+    // Returning to 30% dismisses the active hint
+    setOpacityHandler(inlineToolPanelEvent, 0.3)
+    expect(dismissToolbarToast).toHaveBeenCalledTimes(2)
+
+    bridge.dispose()
+  })
+
+  it('gates TOP_TOAST_* interactive IPC strictly to topToastOverlay and blocks it from shell IPCs', () => {
+    const {
+      bridge,
+      shellEvent,
+      inlineToolPanelEvent,
+      gameEvent,
+      companionEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
+      unknownEvent,
+      setTopToastInteractive,
+      setTopToastHover,
+      handleTopToastAction,
+    } = setupBridge()
+
+    // topToastOverlay must never pass privileged shell sender authorization
+    expect(() =>
+      ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_OPACITY)!(topToastOverlayEvent, 1),
+    ).toThrow('Unauthorized IPC sender')
+
+    const setInteractive = ipcOnListeners.get(IPC_CHANNELS.TOP_TOAST_SET_INTERACTIVE)!
+    const setHover = ipcOnListeners.get(IPC_CHANNELS.TOP_TOAST_SET_HOVER)!
+    const triggerAction = ipcOnListeners.get(IPC_CHANNELS.TOP_TOAST_ACTION)!
+
+    for (const unauthorized of [
+      shellEvent,
+      inlineToolPanelEvent,
+      gameEvent,
+      companionEvent,
+      handleOverlayEvent,
+      unknownEvent,
+    ]) {
+      setInteractive(unauthorized, true)
+      setHover(unauthorized, true)
+      triggerAction(unauthorized, LOW_WINDOW_OPACITY_RESTORE_ACTION_ID)
+    }
+    expect(setTopToastInteractive).not.toHaveBeenCalled()
+    expect(setTopToastHover).not.toHaveBeenCalled()
+    expect(handleTopToastAction).not.toHaveBeenCalled()
+
+    setInteractive(topToastOverlayEvent, true)
+    setHover(topToastOverlayEvent, true)
+    triggerAction(topToastOverlayEvent, LOW_WINDOW_OPACITY_RESTORE_ACTION_ID)
+    expect(setTopToastInteractive).toHaveBeenCalledWith(true)
+    expect(setTopToastHover).toHaveBeenCalledWith(true)
+    expect(handleTopToastAction).toHaveBeenCalledWith(LOW_WINDOW_OPACITY_RESTORE_ACTION_ID)
+
+    bridge.dispose()
   })
 })
 

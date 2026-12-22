@@ -33,6 +33,7 @@ import {
 } from '@shared/types'
 import type { IpcContext } from './context'
 import { isSystemSwipeBetweenPagesEnabled } from '../macTrackpadSwipeBack'
+import { applyUserWindowOpacityChange } from '../windowOpacityController'
 
 export function registerSystemIpc(ctx: IpcContext): void {
   /**
@@ -193,14 +194,24 @@ export function registerSystemIpc(ctx: IpcContext): void {
     IPC_CHANNELS.APP_SET_WINDOW_OPACITY,
     (event, opacity: number) => {
       requireShellSender(event.sender)
-      return ctx.appSettingsManager.setWindowOpacity(opacity)
+      return applyUserWindowOpacityChange({
+        t: ctx.t,
+        runtime: ctx.resolveShellRuntime(event.sender),
+        getSettings: () => ctx.appSettingsManager.getSettings(),
+        mutate: () => ctx.appSettingsManager.setWindowOpacity(opacity),
+      })
     },
   )
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED,
     (event, enabled: boolean) => {
       requireShellSender(event.sender)
-      return ctx.appSettingsManager.setWindowOpacityOnlyWhenUnfocused(Boolean(enabled))
+      return applyUserWindowOpacityChange({
+        t: ctx.t,
+        runtime: ctx.resolveShellRuntime(event.sender),
+        getSettings: () => ctx.appSettingsManager.getSettings(),
+        mutate: () => ctx.appSettingsManager.setWindowOpacityOnlyWhenUnfocused(Boolean(enabled)),
+      })
     },
   )
   ipcMain.handle(

@@ -89,12 +89,18 @@ export type ExperimentalSectionId =
   | 'quickSites'
   | 'update'
 
+export interface TopToastActionPayload {
+  id: string
+  label: string
+}
+
 export interface TopToastOverlayState {
   visible: boolean
   title: string
   message: string
   theme: AppTheme
   language?: AppLanguage
+  action?: TopToastActionPayload | null
 }
 
 export type ImmersiveToolbarTriggerMode = 'handle' | 'hover' | 'shortcut'

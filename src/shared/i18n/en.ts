@@ -1167,6 +1167,8 @@ export const en: TranslationSchema = {
       alwaysOnTopDisabledToast: 'Disabled',
       windowOpacityToastTitle: 'Window Opacity',
       windowOpacityRestoredToast: 'Restored to 100% opaque',
+      windowOpacityLowHintToast: 'Press {shortcut} to restore 100%',
+      windowOpacityRestoreAction: 'Or click to restore 100%',
       copyToastTitle: 'Clipboard',
       copiedCurrentUrlToast: 'Copied current URL',
       copiedLinkUrlToast: 'Copied link address',

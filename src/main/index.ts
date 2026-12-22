@@ -62,7 +62,11 @@ import { createElectronManualRedirectFetch } from './electronFetch'
 import { UpdaterManager } from './updaterManager'
 import { isMacScrollSwipeMonitorActive } from './macClipHelper'
 import { isSystemSwipeBetweenPagesEnabled } from './macTrackpadSwipeBack'
-import { WindowOpacityController } from './windowOpacityController'
+import {
+  isLowWindowOpacity,
+  LOW_WINDOW_OPACITY_TOAST_ID,
+  WindowOpacityController,
+} from './windowOpacityController'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -1039,8 +1043,12 @@ async function bootstrap(): Promise<void> {
     windowOpacity: initialSettings.windowOpacity,
     onlyWhenUnfocused: initialSettings.windowOpacityOnlyWhenUnfocused,
     onEffectiveOpacityChanged: (opacity) => {
+      const shouldDismissLowOpacityHint = !isLowWindowOpacity(opacity)
       for (const runtime of runtimes.values()) {
         runtime.syncWindowOpacity(opacity)
+        if (shouldDismissLowOpacityHint) {
+          runtime.dismissToolbarToast(LOW_WINDOW_OPACITY_TOAST_ID)
+        }
       }
     },
   })
