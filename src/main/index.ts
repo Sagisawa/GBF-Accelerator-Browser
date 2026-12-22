@@ -18,6 +18,7 @@ import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_WINDOW_OPACITY,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
@@ -800,7 +801,12 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     onFocusAddressBar: () => dispatchMenuCommand('focusAddressBar'),
     onToggleAlwaysOnTop: () => dispatchMenuCommand('toggleAlwaysOnTop'),
     onResetWindowOpacity: () => {
-      appSettingsManager?.setWindowOpacity(1)
+      const rt = resolveFocusedOrPrimaryRuntime()
+      if (rt) {
+        rt.windowManager.resetWindowOpacity({ fromShortcut: true })
+      } else {
+        appSettingsManager?.setWindowOpacity(DEFAULT_WINDOW_OPACITY)
+      }
     },
     onZoomIn: () => dispatchMenuCommand('zoomIn'),
     onZoomOut: () => dispatchMenuCommand('zoomOut'),

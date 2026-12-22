@@ -8,6 +8,7 @@ import {
 } from 'electron'
 import type { AppLanguage, AppTheme, GameEntryId } from '@shared/types'
 import { translate } from '@shared/i18n'
+import { isResetWindowOpacityShortcut } from '@shared/platform'
 import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
 import {
   GENERIC_EXTENSION_COMPAT_PROFILE,
@@ -28,6 +29,7 @@ export interface CreateExtensionSidePanelViewOptions {
   compatProfile?: ExtensionCompatProfile | null
   getCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
+  onResetWindowOpacity?: () => void
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
 }
 
@@ -63,6 +65,15 @@ export function createExtensionSidePanelView(
   panelView.webContents.setBackgroundThrottling(!keepRunning)
   panelView.webContents.setAudioMuted(options.getAudioMuted())
   resolveCompatProfile().onPopupCreated?.(panelView.webContents)
+
+  if (options.onResetWindowOpacity) {
+    panelView.webContents.on('before-input-event', (event, input) => {
+      if (isResetWindowOpacityShortcut(input, process.platform)) {
+        options.onResetWindowOpacity?.()
+        event.preventDefault()
+      }
+    })
+  }
 
   panelView.webContents.setWindowOpenHandler(({ url }) => {
     if (!isAllowedPopupUrl(url)) return { action: 'deny' }

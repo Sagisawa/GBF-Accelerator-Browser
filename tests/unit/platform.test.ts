@@ -3,10 +3,12 @@ import {
   getAddressBarShortcutLabel,
   getAlwaysOnTopShortcutLabel,
   getImmersiveModeShortcutLabel,
+  getResetWindowOpacityShortcutLabel,
   isAlwaysOnTopShortcut,
   isDarwinStandardAppCacheDir,
   isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
+  isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
   resolveInitialPlatform,
 } from '@shared/platform'
@@ -385,6 +387,94 @@ describe('always-on-top shortcut helpers', () => {
           control: false,
           meta: false,
           shift: false,
+          isAutoRepeat: true,
+        },
+        'win32',
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('reset window opacity shortcut helpers', () => {
+  it('formats platform-specific reset window opacity shortcut labels', () => {
+    expect(getResetWindowOpacityShortcutLabel('darwin')).toBe('Command+Shift+O')
+    expect(getResetWindowOpacityShortcutLabel('darwin', { compact: true })).toBe('⌘⇧O')
+    expect(getResetWindowOpacityShortcutLabel('win32')).toBe('Ctrl+Shift+O')
+    expect(getResetWindowOpacityShortcutLabel('win32', { compact: true })).toBe('Ctrl+Shift+O')
+    expect(getResetWindowOpacityShortcutLabel('linux')).toBe('Ctrl+Shift+O')
+  })
+
+  it('matches Command+Shift+O on macOS and Ctrl+Shift+O on Windows/Linux using physical KeyO first', () => {
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyO', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'O', meta: true, shift: true, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(true)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'O', code: 'KeyO', control: true, shift: true, meta: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'o', code: 'KeyO', meta: true, shift: false, control: false, alt: false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'O', code: 'KeyO', meta: true, shift: true, control: false, alt: true },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'O', code: 'KeyO', control: true, shift: true, meta: false, alt: false },
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'Process', code: 'KeyO', control: true, shift: true, meta: false, alt: false },
+        'linux',
+      ),
+    ).toBe(true)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'O', code: 'KeyO', meta: true, shift: true, control: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyDown', key: 'o', code: 'KeyO', control: true, shift: false, meta: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        { type: 'keyUp', key: 'O', code: 'KeyO', control: true, shift: true, meta: false, alt: false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isResetWindowOpacityShortcut(
+        {
+          type: 'keyDown',
+          key: 'O',
+          code: 'KeyO',
+          control: true,
+          shift: true,
+          meta: false,
+          alt: false,
           isAutoRepeat: true,
         },
         'win32',

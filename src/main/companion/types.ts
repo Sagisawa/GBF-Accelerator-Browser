@@ -57,6 +57,7 @@ export interface CompanionWindowManagerOptions {
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
   getDefaultWindowOpacity?: () => number
+  onResetWindowOpacity?: () => void
   onWindowFocusChanged?: (focused: boolean) => void
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean

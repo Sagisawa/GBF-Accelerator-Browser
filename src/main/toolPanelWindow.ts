@@ -20,6 +20,7 @@ import {
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
+  isResetWindowOpacityShortcut,
 } from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { applyOpacityToWindow } from './windowOpacityController'
@@ -86,6 +87,7 @@ export interface ToolPanelWindowOptions {
   onBeforeSidePanelExpand?: () => void
   onToggleImmersiveMode?: () => void
   onToggleAlwaysOnTop?: () => void
+  onResetWindowOpacity?: () => void
   onFocusAddressBar?: () => void
   onBeforeInputEvent?: (input: Electron.Input, source: 'shell') => boolean
   onWindowFocusChanged?: (focused: boolean) => void
@@ -434,6 +436,11 @@ export class ToolPanelWindow {
         event.preventDefault()
         return
       }
+      if (isResetWindowOpacityShortcut(input, process.platform)) {
+        this.options.onResetWindowOpacity?.()
+        event.preventDefault()
+        return
+      }
       if (isAlwaysOnTopShortcut(input, process.platform)) {
         this.options.onToggleAlwaysOnTop?.()
         event.preventDefault()
@@ -669,6 +676,7 @@ export class ToolPanelWindow {
       navigateGame: (url) => this.options.navigateGame(url),
       getCompatProfile: this.options.getExtensionCompatProfile,
       onCompanionOpenRequested: this.options.onCompanionOpenRequested,
+      onResetWindowOpacity: this.options.onResetWindowOpacity,
       trackPopupWindow: this.options.trackPopupWindow,
     })
     win.contentView.addChildView(panelView)

@@ -53,6 +53,7 @@ import {
   getAlwaysOnTopShortcutLabel,
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
+  isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
@@ -236,6 +237,7 @@ export class CompanionWindowManager {
   private overlayPersistentWhenUnfocused = true
   private windowOpacity = 1
   private readonly getDefaultWindowOpacity?: () => number
+  private readonly onResetWindowOpacity?: () => void
   private readonly onWindowFocusChanged?: (focused: boolean) => void
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (target?: number | 'top-bar') => void
@@ -285,6 +287,7 @@ export class CompanionWindowManager {
       options.getOverlayPersistentWhenUnfocused?.() ?? true
     this.getDefaultWindowOpacity = options.getDefaultWindowOpacity
     this.windowOpacity = options.getDefaultWindowOpacity?.() ?? 1
+    this.onResetWindowOpacity = options.onResetWindowOpacity
     this.onWindowFocusChanged = options.onWindowFocusChanged
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
@@ -1191,6 +1194,11 @@ export class CompanionWindowManager {
         event.preventDefault()
       })
       winWc.on('before-input-event', (event, input) => {
+        if (isResetWindowOpacityShortcut(input, process.platform)) {
+          event.preventDefault()
+          this.onResetWindowOpacity?.()
+          return
+        }
         if (isAlwaysOnTopShortcut(input, process.platform)) {
           event.preventDefault()
           this.toggleEntryAlwaysOnTop(entry)
@@ -2168,6 +2176,11 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-input-event', (event, input) => {
+      if (isResetWindowOpacityShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.onResetWindowOpacity?.()
+        return
+      }
       if (isAlwaysOnTopShortcut(input, process.platform)) {
         event.preventDefault()
         this.toggleEntryAlwaysOnTop(entry)
@@ -2414,6 +2427,11 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-input-event', (event, input) => {
+      if (isResetWindowOpacityShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.onResetWindowOpacity?.()
+        return
+      }
       if (isAlwaysOnTopShortcut(input, process.platform)) {
         event.preventDefault()
         this.toggleEntryAlwaysOnTop(entry)

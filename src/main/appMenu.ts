@@ -248,6 +248,7 @@ export function buildMacApplicationMenuTemplate(
         },
         {
           label: L.resetWindowOpacity,
+          accelerator: 'Cmd+Shift+O',
           click: () => actions.onResetWindowOpacity?.(),
         },
         { type: 'separator' },

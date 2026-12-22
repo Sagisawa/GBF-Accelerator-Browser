@@ -209,3 +209,35 @@ export function isAlwaysOnTopShortcut(
   if (!expectedModifiers || input.shift) return false
   return input.code === 'KeyT' || input.key?.toLowerCase() === 't'
 }
+
+/**
+ * Returns the platform-appropriate display label for restoring 100% window opacity
+ * (`Command+Shift+O` / `⌘⇧O` on macOS, `Ctrl+Shift+O` elsewhere).
+ */
+export function getResetWindowOpacityShortcutLabel(
+  platform: NodeJS.Platform | undefined,
+  options?: { compact?: boolean },
+): string {
+  if (platform === 'darwin') {
+    return options?.compact ? '⌘⇧O' : 'Command+Shift+O'
+  }
+  return 'Ctrl+Shift+O'
+}
+
+/**
+ * Matches `Command+Shift+O` (macOS) / `Ctrl+Shift+O` (Windows/Linux) against an
+ * Electron `before-input-event` payload using physical `code === 'KeyO'` first so
+ * non-Latin IME or macOS modifier combinations trigger reliably.
+ */
+export function isResetWindowOpacityShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return false
+  const isMac = platform === 'darwin'
+  const expectedPrimary = isMac
+    ? Boolean(input.meta) && !input.control
+    : Boolean(input.control) && !input.meta
+  if (!expectedPrimary || !input.shift || input.alt) return false
+  return input.code === 'KeyO' || input.key?.toLowerCase() === 'o'
+}

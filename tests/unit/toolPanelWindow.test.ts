@@ -712,6 +712,48 @@ describe('ToolPanelWindow', () => {
     dockManager.dispose()
   })
 
+  it('forwards the reset window opacity shortcut from the detached tool panel to the main window', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const onResetWindowOpacity = vi.fn()
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialVisible: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+      onResetWindowOpacity,
+    })
+
+    const win = panel.ensureWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    const preventDefault = vi.fn()
+    const input =
+      process.platform === 'darwin'
+        ? { type: 'keyDown', key: 'O', code: 'KeyO', meta: true, shift: true, control: false, alt: false }
+        : { type: 'keyDown', key: 'O', code: 'KeyO', control: true, shift: true, meta: false, alt: false }
+
+    win.webContents.emit('before-input-event', { preventDefault }, input)
+
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(onResetWindowOpacity).toHaveBeenCalledTimes(1)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
   it('preserves content height and compensates win32 DPI drift during setPanelWidth', () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })

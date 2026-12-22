@@ -601,6 +601,7 @@ describe('WindowBehaviorCard.vue', () => {
 
     const row = wrapper.get('[data-testid="window-opacity-row"]')
     expect(row.text()).toContain('窗口不透明度')
+    expect(row.text()).toContain('Ctrl+Shift+O')
     expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
 
     const slider = wrapper.get('[data-testid="window-opacity-slider"]')

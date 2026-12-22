@@ -35,6 +35,7 @@ import {
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
   isImmersiveModeShortcut,
+  isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
@@ -51,6 +52,7 @@ import {
   DEFAULT_PROFILE_PARTITION,
   DEFAULT_TOP_CHROME_ORDER,
   DEFAULT_TOP_CHROME_TIER,
+  DEFAULT_WINDOW_OPACITY,
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
   resolveHomePageUrl,
@@ -1631,6 +1633,10 @@ export class WindowManager {
       this.toggleImmersiveMode()
       return true
     }
+    if (isResetWindowOpacityShortcut(input, process.platform)) {
+      this.resetWindowOpacity({ fromShortcut: true })
+      return true
+    }
     if (!this.onboardingActive && isAlwaysOnTopShortcut(input, process.platform)) {
       this.toggleAlwaysOnTop({ fromShortcut: true })
       return true
@@ -1811,6 +1817,26 @@ export class WindowManager {
     applyOpacityToWindow(this.mainWindow, opacity)
     this.overlayCoord.syncOpacity(this.mainWindow, opacity)
     this.toolPanelDelegate?.syncOpacity?.(opacity)
+  }
+
+  resetWindowOpacity(options?: { fromShortcut?: boolean }): boolean {
+    if (this.isClosing || this.isDisposed) return false
+    const currentOpacity =
+      this.appSettingsManager?.getSettings().windowOpacity ?? this.windowOpacity
+    if (currentOpacity >= DEFAULT_WINDOW_OPACITY - 0.001) {
+      return false
+    }
+    if (this.appSettingsManager) {
+      this.appSettingsManager.setWindowOpacity(DEFAULT_WINDOW_OPACITY)
+    }
+    this.setWindowOpacity(DEFAULT_WINDOW_OPACITY)
+    if (options?.fromShortcut) {
+      this.onToastNotification?.({
+        title: this.t('menus.toolbar.windowOpacityToastTitle'),
+        message: this.t('menus.toolbar.windowOpacityRestoredToast'),
+      })
+    }
+    return true
   }
 
   isOnboardingActive(): boolean {
@@ -2901,6 +2927,9 @@ export class WindowManager {
       navigateGame: (targetUrl) => this.navigate(targetUrl),
       getCompatProfile: this.getExtensionCompatProfile,
       onCompanionOpenRequested: this.onCompanionOpenRequested,
+      onResetWindowOpacity: () => {
+        this.resetWindowOpacity({ fromShortcut: true })
+      },
       trackPopupWindow: (popup, opts) => this.trackPopupWindow(popup, opts),
     })
     win.contentView.addChildView(panelView)

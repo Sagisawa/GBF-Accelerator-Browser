@@ -278,6 +278,9 @@ export class ProfileRuntime {
       onToggleAlwaysOnTop: () => {
         this.windowManager.toggleAlwaysOnTop({ fromShortcut: true })
       },
+      onResetWindowOpacity: () => {
+        this.windowManager.resetWindowOpacity({ fromShortcut: true })
+      },
       onFocusAddressBar: () => {
         this.windowManager.focusAddressBar()
       },
@@ -323,6 +326,9 @@ export class ProfileRuntime {
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
       getDefaultWindowOpacity: () => this.getEffectiveWindowOpacity?.() ?? 1,
+      onResetWindowOpacity: () => {
+        this.windowManager.resetWindowOpacity({ fromShortcut: true })
+      },
       onWindowFocusChanged: (focused) => {
         this.onWindowFocusChanged?.(focused)
       },

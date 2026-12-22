@@ -7,6 +7,7 @@ import {
   getAddressBarShortcutLabel,
   getAlwaysOnTopShortcutLabel,
   getImmersiveModeShortcutLabel,
+  getResetWindowOpacityShortcutLabel,
 } from '@shared/platform'
 import {
   DEFAULT_GAME_ENTRY,
@@ -421,7 +422,12 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
             ...[...WINDOW_OPACITY_PRESETS].reverse().map((preset) => {
               const pct = Math.round(preset * 100)
               return {
-                label: pct === 100 ? ctx.t('menus.toolbar.windowOpacityOpaque') : `${pct}%`,
+                label:
+                  pct === 100
+                    ? ctx.t('menus.toolbar.windowOpacityOpaque', {
+                        shortcut: getResetWindowOpacityShortcutLabel(process.platform),
+                      })
+                    : `${pct}%`,
                 type: 'radio' as const,
                 checked: Math.abs(currentOpacity - preset) <= 0.001,
                 click: () => {

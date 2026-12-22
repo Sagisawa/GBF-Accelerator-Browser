@@ -58,10 +58,11 @@ describe('buildMacApplicationMenuTemplate', () => {
     ])
   })
 
-  it('wires view navigation, always-on-top, and zoom commands to provided callbacks', () => {
+  it('wires view navigation, always-on-top, reset window opacity, and zoom commands to provided callbacks', () => {
     const onReloadGame = vi.fn()
     const onFocusAddressBar = vi.fn()
     const onToggleAlwaysOnTop = vi.fn()
+    const onResetWindowOpacity = vi.fn()
     const onZoomIn = vi.fn()
     const template = buildMacApplicationMenuTemplate({
       appName: 'GBF Accelerator Browser',
@@ -71,6 +72,7 @@ describe('buildMacApplicationMenuTemplate', () => {
       onReloadGame,
       onFocusAddressBar,
       onToggleAlwaysOnTop,
+      onResetWindowOpacity,
       onZoomIn,
       onZoomOut: vi.fn(),
       onZoomReset: vi.fn(),
@@ -83,14 +85,17 @@ describe('buildMacApplicationMenuTemplate', () => {
     const zoomInItem = viewMenu.find((item) => item.accelerator === 'Cmd+Plus')
     const windowMenu = template[3].submenu as Electron.MenuItemConstructorOptions[]
     const alwaysOnTopItem = windowMenu.find((item) => item.accelerator === 'Cmd+T')
+    const resetOpacityItem = windowMenu.find((item) => item.accelerator === 'Cmd+Shift+O')
     reloadItem?.click?.({} as never, undefined, {} as never)
     goToUrlItem?.click?.({} as never, undefined, {} as never)
     zoomInItem?.click?.({} as never, undefined, {} as never)
     alwaysOnTopItem?.click?.({} as never, undefined, {} as never)
+    resetOpacityItem?.click?.({} as never, undefined, {} as never)
 
     expect(onReloadGame).toHaveBeenCalledTimes(1)
     expect(onFocusAddressBar).toHaveBeenCalledTimes(1)
     expect(onZoomIn).toHaveBeenCalledTimes(1)
     expect(onToggleAlwaysOnTop).toHaveBeenCalledTimes(1)
+    expect(onResetWindowOpacity).toHaveBeenCalledTimes(1)
   })
 })

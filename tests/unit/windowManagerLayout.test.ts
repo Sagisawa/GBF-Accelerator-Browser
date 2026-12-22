@@ -5470,6 +5470,126 @@ describe('External browsing companion window sizing and GBF restore', () => {
     wm.dispose()
   })
 
+  it('restores 100% window opacity via built-in shortcut across onboarding, unfocused-only config, and companion windows', () => {
+    const dir = makeTempDir()
+    let configuredOpacity = 0.05
+    let onlyWhenUnfocused = false
+    const setWindowOpacity = vi.fn((opacity: number) => {
+      configuredOpacity = opacity
+      return { windowOpacity: configuredOpacity, windowOpacityOnlyWhenUnfocused: onlyWhenUnfocused }
+    })
+    const fakeAppSettingsManager = {
+      getSettings: () => ({
+        windowOpacity: configuredOpacity,
+        windowOpacityOnlyWhenUnfocused: onlyWhenUnfocused,
+      }),
+      setWindowOpacity,
+    } as unknown as import('@main/appSettingsManager').AppSettingsManager
+
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      appSettingsManager: fakeAppSettingsManager,
+      initialWindowOpacity: configuredOpacity,
+    })
+    const toasts: Array<{ title: string; message: string }> = []
+    wm.setOnToastNotification((payload) => {
+      toasts.push(payload)
+    })
+
+    const { gameView } = wm.createWindows()
+    const gameWc = gameView.webContents as unknown as {
+      emit: (e: string, ...args: unknown[]) => void
+    }
+    const shortcutInput =
+      process.platform === 'darwin'
+        ? { type: 'keyDown', key: 'O', code: 'KeyO', meta: true, shift: true, control: false, alt: false }
+        : { type: 'keyDown', key: 'O', code: 'KeyO', control: true, shift: true, meta: false, alt: false }
+
+    // Must work even during onboarding so users at 5% opacity can always recover visibility
+    wm.setOnboardingActive(true)
+    const preventFirst = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventFirst }, shortcutInput)
+    expect(preventFirst).toHaveBeenCalledTimes(1)
+    expect(setWindowOpacity).toHaveBeenCalledWith(1)
+    expect(configuredOpacity).toBe(1)
+    expect(toasts).toEqual([
+      {
+        title: translate('zh', 'menus.toolbar.windowOpacityToastTitle'),
+        message: translate('zh', 'menus.toolbar.windowOpacityRestoredToast'),
+      },
+    ])
+
+    // Pressing again when already 100% stays silent without redundant writes or toasts
+    const preventNoop = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventNoop }, shortcutInput)
+    expect(preventNoop).toHaveBeenCalledTimes(1)
+    expect(setWindowOpacity).toHaveBeenCalledTimes(1)
+    expect(toasts).toHaveLength(1)
+
+    // With "only when unfocused" enabled and configured opacity < 100%, shortcut resets configured value too
+    configuredOpacity = 0.25
+    onlyWhenUnfocused = true
+    wm.setOnboardingActive(false)
+    const preventUnfocusedMode = vi.fn()
+    gameWc.emit('before-input-event', { preventDefault: preventUnfocusedMode }, shortcutInput)
+    expect(preventUnfocusedMode).toHaveBeenCalledTimes(1)
+    expect(setWindowOpacity).toHaveBeenCalledTimes(2)
+    expect(configuredOpacity).toBe(1)
+    expect(toasts).toHaveLength(2)
+
+    // Companion window titlebar and game view forward the shortcut to onResetWindowOpacity
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const onCompanionResetOpacity = vi.fn()
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: 'default',
+        name: '主账号',
+        partition: 'persist:gbf-game',
+        color: '#38bdf8',
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: 'persist:gbf-game',
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getDefaultGameEntry: () => 'web',
+      getTheme: () => 'light',
+      getLanguage: () => 'zh',
+      onResetWindowOpacity: onCompanionResetOpacity,
+    })
+
+    try {
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const compEntry = createdCompanionWindows.at(-1)!
+      const compGameView = createdWebContentsViews.at(-1)!
+      const preventTitlebar = vi.fn()
+      ;(compEntry.win.webContents as unknown as { emit: (e: string, ...args: unknown[]) => void }).emit(
+        'before-input-event',
+        { preventDefault: preventTitlebar },
+        shortcutInput,
+      )
+      expect(preventTitlebar).toHaveBeenCalledTimes(1)
+      expect(onCompanionResetOpacity).toHaveBeenCalledTimes(1)
+
+      const preventGame = vi.fn()
+      ;(compGameView.webContents as unknown as { emit: (e: string, ...args: unknown[]) => void }).emit(
+        'before-input-event',
+        { preventDefault: preventGame },
+        shortcutInput,
+      )
+      expect(preventGame).toHaveBeenCalledTimes(1)
+      expect(onCompanionResetOpacity).toHaveBeenCalledTimes(2)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+      wm.dispose()
+    }
+  })
+
   it('toggles companion window always-on-top via shortcut, titlebar action, menu item, and focused command', () => {
     const dir = makeTempDir()
     const dockManager = new WindowDockManager({ profileDataDir: dir })

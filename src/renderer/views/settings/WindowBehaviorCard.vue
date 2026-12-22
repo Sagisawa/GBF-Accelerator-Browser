@@ -50,6 +50,7 @@ import {
   getAddressBarShortcutLabel,
   getAlwaysOnTopShortcutLabel,
   getImmersiveModeShortcutLabel,
+  getResetWindowOpacityShortcutLabel,
 } from '@shared/platform'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -90,6 +91,9 @@ const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const addressBarShortcut = computed(() => getAddressBarShortcutLabel(store.appMeta.platform))
 const alwaysOnTopShortcut = computed(() => getAlwaysOnTopShortcutLabel(store.appMeta.platform))
+const resetWindowOpacityShortcut = computed(() =>
+  getResetWindowOpacityShortcutLabel(store.appMeta.platform),
+)
 const addressBarSearchOptions = computed<
   ReadonlyArray<{ value: AddressBarSearchEngine; label: string }>
 >(() => [
@@ -474,6 +478,7 @@ function applyBossKeyPreset(acc: string): void {
                 :title="
                   t('settings.window.windowOpacityResetTip', {
                     percent: windowOpacityPercent,
+                    shortcut: resetWindowOpacityShortcut,
                   })
                 "
                 @click="store.setWindowOpacity(DEFAULT_WINDOW_OPACITY)"
@@ -484,7 +489,7 @@ function applyBossKeyPreset(acc: string): void {
           </div>
 
           <div class="text-[12px] text-label-tertiary leading-snug">
-            {{ t('settings.window.windowOpacityHint') }}
+            {{ t('settings.window.windowOpacityHint', { shortcut: resetWindowOpacityShortcut }) }}
           </div>
 
           <div class="rounded-xl inset-panel px-2.5 py-2 flex items-center justify-between gap-3">
