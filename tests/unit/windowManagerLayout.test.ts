@@ -1929,6 +1929,260 @@ describe('WindowManager minimize/restore transition', () => {
     }
   })
 
+  it('preserves Windows Snap Layout bounds across minimize/restore when getNormalBounds holds pre-snap floating bounds', async () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    let isNativeArranged: boolean | null = false
+    arrangedMock.mockImplementation(() => isNativeArranged)
+    const dir = makeTempDir('snap-minimize-restore-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+
+    try {
+      wm.createWindows()
+      const win = wm.getMainWindow() as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        minimized: boolean
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+        getNormalBounds?: () => { x: number; y: number; width: number; height: number }
+        triggerWindowMessage: (message: number) => void
+        emit: (event: string) => void
+      }
+
+      // 1. Start as a floating window auto-fitted to the 480px game column (no black bars).
+      await wm.applyLayoutPreferences({
+        rightCollapsed: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+      })
+      const preSnapNormalBounds = { x: 200, y: 100, width: 480, height: 900 }
+      let normalBounds = { ...preSnapNormalBounds }
+      win.getNormalBounds = () => ({ ...normalBounds })
+      win.bounds = { ...preSnapNormalBounds }
+      win.emit('move')
+      win.emit('resize')
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      vi.advanceTimersByTime(300)
+
+      // 2. Snap into a wider Windows 11 Snap Layout slot (leaving black bars on both sides).
+      //    Win32 WINDOWPLACEMENT.rcNormalPosition (getNormalBounds) still holds preSnapNormalBounds.
+      const snappedSlotBounds = { x: 547, y: 0, width: 839, height: 1032 }
+      isNativeArranged = true
+      win.bounds = { ...snappedSlotBounds }
+      win.setBoundsCalls.length = 0
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(300)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedSlotBounds)
+
+      // 3. Minimize: Win32 IsIconic=TRUE forces IsWindowArranged=FALSE and moves window rect to -32000.
+      win.minimized = true
+      isNativeArranged = false
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      win.emit('minimize')
+      win.emit('resize')
+      expect(win.setBoundsCalls).toHaveLength(0)
+
+      // 4. Restore from taskbar: Windows restores the snapped slot and IsWindowArranged=TRUE.
+      //    Must NOT write preSnapNormalBounds back via setBounds.
+      win.minimized = false
+      isNativeArranged = true
+      win.bounds = { ...snappedSlotBounds }
+      win.emit('restore')
+      win.emit('resize')
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedSlotBounds)
+
+      // Incoming game metrics during and after the restore transition must keep the snap slot.
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      vi.advanceTimersByTime(1000)
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedSlotBounds)
+
+      // 5. A second consecutive minimize -> restore where `resize` arrives before `restore`
+      //    (no intermediate move/resize while visible) still preserves the snapped layout.
+      win.minimized = true
+      isNativeArranged = false
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      win.emit('minimize')
+      win.minimized = false
+      isNativeArranged = true
+      win.bounds = { ...snappedSlotBounds }
+      win.emit('resize')
+      win.emit('restore')
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedSlotBounds)
+
+      // 6. Once genuinely un-snapped into a floating window, minimize -> inflated restore still pins back.
+      isNativeArranged = false
+      const floatingBounds = { x: 200, y: 100, width: 480, height: 900 }
+      normalBounds = { ...floatingBounds }
+      win.bounds = { ...floatingBounds }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(300)
+      win.setBoundsCalls.length = 0
+
+      win.minimized = true
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      win.emit('minimize')
+
+      win.minimized = false
+      win.bounds = { x: 200, y: 100, width: 1916, height: 1200 }
+      win.emit('restore')
+      win.emit('resize')
+      expect(win.setBoundsCalls).toContainEqual(floatingBounds)
+      expect(win.bounds).toEqual(floatingBounds)
+
+      // 7. Native Win32 drag frames skip per-frame IsWindowArranged queries and refresh once on WM_EXITSIZEMOVE.
+      vi.advanceTimersByTime(1000)
+      arrangedMock.mockClear()
+      win.triggerWindowMessage(0x0231)
+      for (let i = 1; i <= 5; i += 1) {
+        win.bounds = { x: 200 + i * 10, y: 100, width: 480, height: 900 }
+        win.emit('move')
+      }
+      expect(arrangedMock).not.toHaveBeenCalled()
+      isNativeArranged = true
+      win.bounds = { ...snappedSlotBounds }
+      win.triggerWindowMessage(0x0232)
+      expect(arrangedMock).toHaveBeenCalledTimes(1)
+    } finally {
+      arrangedMock.mockImplementation(() => null)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves snapped bounds across minimize/restore on restore-time arranged check and geometric fallback', async () => {
+    vi.useFakeTimers()
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    const dir = makeTempDir('snap-restore-fallback-')
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+
+    try {
+      wm.createWindows()
+      const win = wm.getMainWindow() as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        minimized: boolean
+        setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+        getNormalBounds?: () => { x: number; y: number; width: number; height: number }
+        triggerWindowMessage: (message: number) => void
+        emit: (event: string) => void
+      }
+
+      await wm.applyLayoutPreferences({
+        rightCollapsed: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+      })
+      const preSnapNormalBounds = { x: 200, y: 100, width: 480, height: 900 }
+      win.getNormalBounds = () => ({ ...preSnapNormalBounds })
+
+      // 1. Restore-time native arranged guard: even if no pre-minimize move/resize observed
+      //    arranged=true, restoring with IsWindowArranged=true must not call setBounds.
+      let isNativeArranged: boolean | null = false
+      arrangedMock.mockImplementation(() => isNativeArranged)
+      win.bounds = { ...preSnapNormalBounds }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(300)
+      win.setBoundsCalls.length = 0
+
+      win.minimized = true
+      win.emit('minimize')
+
+      const snappedHalfBounds = { x: 0, y: 0, width: 960, height: 1080 }
+      win.minimized = false
+      isNativeArranged = true
+      win.bounds = { ...snappedHalfBounds }
+      win.emit('restore')
+      win.emit('resize')
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedHalfBounds)
+
+      // The restore-time arranged guard must have refreshed the snapshot so a subsequent
+      // minimize -> restore (even if IsWindowArranged lags on the first restore frame) does not
+      // fall back to stale pre-snap bounds.
+      win.minimized = true
+      isNativeArranged = false
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      win.emit('minimize')
+      win.minimized = false
+      win.bounds = { ...snappedHalfBounds }
+      win.emit('restore')
+      win.emit('resize')
+      isNativeArranged = true
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedHalfBounds)
+
+      // 2. Pre-1903 Win10 / missing native addon fallback (queryWinWindowArranged === null):
+      //    pre-minimize snapped bounds differ from getNormalBounds(), so restore must keep them.
+      isNativeArranged = null
+      win.bounds = { ...snappedHalfBounds }
+      win.emit('move')
+      win.emit('resize')
+      vi.advanceTimersByTime(300)
+      win.setBoundsCalls.length = 0
+
+      win.minimized = true
+      win.bounds = { x: -32000, y: -32000, width: 160, height: 28 }
+      win.emit('minimize')
+
+      win.minimized = false
+      win.bounds = { ...snappedHalfBounds }
+      win.emit('restore')
+      win.emit('resize')
+      vi.advanceTimersByTime(1000)
+      expect(win.setBoundsCalls).toHaveLength(0)
+      expect(win.bounds).toEqual(snappedHalfBounds)
+    } finally {
+      arrangedMock.mockImplementation(() => null)
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      wm.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('still shrinks back when expanding a floating panel clamps onto a snap column edge', async () => {
     const dir = makeTempDir()
     const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })

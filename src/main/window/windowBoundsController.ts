@@ -47,6 +47,12 @@ export interface WindowFitContext {
   workArea: Rectangle
 }
 
+interface ObservedWindowSnapshot {
+  bounds: Rectangle
+  contentBounds: Rectangle | null
+  nativeArranged: boolean | null
+}
+
 export interface BoundsControllerHost {
   getMainWindow(): BaseWindow | null
   getLayoutInputs(): {
@@ -90,7 +96,7 @@ export class WindowBoundsController {
   private resizeSyncBurst = 0
   private lastResizeSyncAt = 0
   private lastObservedWindowSize: { width: number; height: number } | null = null
-  private lastObservedBounds: Rectangle | null = null
+  private lastObservedSnapshot: ObservedWindowSnapshot | null = null
   private resizeBurstStartBounds: Rectangle | null = null
   private autoFitSuppressedUntil = 0
   private unmaximizeFitTimer: NodeJS.Timeout | null = null
@@ -98,9 +104,9 @@ export class WindowBoundsController {
   private lastIgnoredResizeLogAt = 0
   private lastMoveBounds: Rectangle | null = null
   private lastMoveLogAt = 0
-  private pendingRestoreBounds: Rectangle | null = null
+  private pendingRestore: { bounds: Rectangle | null } | null = null
   private restoreTransition:
-    | { bounds: Rectangle; activatedAt: number; deadline: number; sawInflation: boolean }
+    | { bounds: Rectangle | null; activatedAt: number; deadline: number; sawInflation: boolean }
     | null = null
   private inlineExpandRestoreSnapshot: {
     preExpandBounds: Rectangle
@@ -155,7 +161,9 @@ export class WindowBoundsController {
     this.resizeSyncBurst = 0
     this.lastResizeSyncAt = 0
     this.lastObservedWindowSize = null
-    this.lastObservedBounds = null
+    this.lastObservedSnapshot = null
+    this.pendingRestore = null
+    this.restoreTransition = null
     this.resizeBurstStartBounds = null
     this.autoFitSuppressedUntil = 0
     this.lastUserGeometryAt = 0
@@ -165,8 +173,6 @@ export class WindowBoundsController {
     this.nonConvergentFit = null
     this.macTilingTracker.reset()
     this.lastFitWrite = null
-    this.lastObservedBounds = null
-    this.resizeBurstStartBounds = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
     if (this.unmaximizeFitTimer) {
@@ -178,18 +184,18 @@ export class WindowBoundsController {
   }
 
   attachToWindow(mainWindow: BaseWindow, host: BoundsControllerHost): void {
-    this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
+    this.recordObservedSnapshot(mainWindow)
     this.resizeBurstStartBounds = null
     mainWindow.on('resize', () => {
       this.trackUserGeometryChange(mainWindow)
-      this.trackResizeAnchorBounds(mainWindow)
+      this.observeUserWindowGeometry(mainWindow)
       this.handleWindowResize(host)
       this.scheduleBoundsPersist(host)
     })
     mainWindow.on('move', () => {
       this.trackUserGeometryChange(mainWindow)
       if (!this.isProgrammaticResize && !this.isMatchingProgrammaticResizeEcho(mainWindow)) {
-        this.trackResizeAnchorBounds(mainWindow)
+        this.observeUserWindowGeometry(mainWindow)
         this.macTilingTracker.onMove(() => this.isWindowSnapped(mainWindow))
       }
       this.scheduleBoundsPersist(host)
@@ -200,19 +206,27 @@ export class WindowBoundsController {
         clearTimeout(this.unmaximizeFitTimer)
         this.unmaximizeFitTimer = null
       }
+      this.pendingRestore = null
+      this.restoreTransition = null
       this.autoFitSuppressedUntil = 0
       this.inlineExpandRestoreSnapshot = null
       this.lastFitWrite = null
       this.resizeBurstStartBounds = null
-      this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
+      if (mainWindow.isDestroyed()) {
+        this.lastObservedSnapshot = null
+      } else {
+        this.recordObservedSnapshot(mainWindow, { allowMaximized: true })
+      }
       this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       host.updateViewBounds()
     })
     mainWindow.on('unmaximize', () => {
+      this.pendingRestore = null
+      this.restoreTransition = null
       this.lastFitWrite = null
       this.resizeBurstStartBounds = null
-      this.lastObservedBounds = mainWindow.isDestroyed() ? null : { ...mainWindow.getBounds() }
+      this.recordObservedSnapshot(mainWindow)
       this.macTilingTracker.reset()
       this.captureCurrentWindowBounds(mainWindow, host, true)
       this.autoFitSuppressedUntil = Date.now() + AUTO_FIT_SUPPRESS_AFTER_UNMAXIMIZE_MS
@@ -231,6 +245,9 @@ export class WindowBoundsController {
       mainWindow.hookWindowMessage(WM_EXITSIZEMOVE, () => {
         this.isNativeSizeMoveActive = false
         this.lastUserGeometryAt = Date.now()
+        if (!this.isRestoreTransitionActive()) {
+          this.recordObservedSnapshot(mainWindow)
+        }
         this.refreshMinimumWindowSize(mainWindow, host)
         host.onNativeSizeMoveEnd?.()
         if (this.pendingSettleAfterSizeMove) {
@@ -258,6 +275,7 @@ export class WindowBoundsController {
     if (
       mainWindow.isMinimized() ||
       mainWindow.isFullScreen() ||
+      this.pendingRestore !== null ||
       this.isRestoreTransitionActive()
     ) {
       return
@@ -291,6 +309,7 @@ export class WindowBoundsController {
       mainWindow.isMaximized() ||
       mainWindow.isMinimized() ||
       mainWindow.isFullScreen() ||
+      this.pendingRestore !== null ||
       this.isRestoreTransitionActive()
     ) {
       return
@@ -359,7 +378,7 @@ export class WindowBoundsController {
   }
 
   clearPendingLifecycleTasks(): void {
-    this.pendingRestoreBounds = null
+    this.pendingRestore = null
     this.restoreTransition = null
     this.clearResizeTimers()
     this.isProgrammaticResize = false
@@ -369,7 +388,7 @@ export class WindowBoundsController {
     this.nonConvergentFit = null
     this.macTilingTracker.reset()
     this.lastFitWrite = null
-    this.lastObservedBounds = null
+    this.lastObservedSnapshot = null
     this.resizeBurstStartBounds = null
     this.isNativeSizeMoveActive = false
     this.pendingSettleAfterSizeMove = false
@@ -379,31 +398,115 @@ export class WindowBoundsController {
     }
   }
 
+  private recordObservedSnapshot(
+    mainWindow: BaseWindow,
+    options?: {
+      bounds?: Rectangle
+      nativeArranged?: boolean | null
+      skipNativeArrangedQuery?: boolean
+      allowMaximized?: boolean
+    },
+  ): ObservedWindowSnapshot | null {
+    if (
+      mainWindow.isDestroyed() ||
+      mainWindow.isFullScreen() ||
+      mainWindow.isMinimized() ||
+      (!options?.allowMaximized && mainWindow.isMaximized())
+    ) {
+      return null
+    }
+    const bounds = options?.bounds ? { ...options.bounds } : { ...mainWindow.getBounds() }
+    const nativeArranged = options?.skipNativeArrangedQuery
+      ? (this.lastObservedSnapshot?.nativeArranged ?? null)
+      : options?.nativeArranged !== undefined
+        ? options.nativeArranged
+        : this.queryNativeWindowArranged(mainWindow)
+    // `contentBounds` is only needed by the geometric fallback (`nativeArranged === null`);
+    // skip extra native/C++ reads during Win32 live drags and when IsWindowArranged is active.
+    const contentBounds = options?.skipNativeArrangedQuery
+      ? (this.lastObservedSnapshot?.contentBounds ?? null)
+      : nativeArranged === null && typeof mainWindow.getContentBounds === 'function'
+        ? { ...mainWindow.getContentBounds() }
+        : null
+    const snapshot: ObservedWindowSnapshot = { bounds, contentBounds, nativeArranged }
+    this.lastObservedSnapshot = snapshot
+    return snapshot
+  }
+
+  private wasWindowSnappedBeforeMinimize(
+    mainWindow: BaseWindow,
+    normalBounds: Rectangle | null,
+  ): boolean {
+    // Win32 IsWindowArranged(HWND) returns FALSE once IsIconic(HWND) is TRUE, so only
+    // query live while still unminimized; once minimized, rely on the last non-minimized
+    // native arranged state observed prior to minimize.
+    const liveArranged = !mainWindow.isMinimized()
+      ? this.queryNativeWindowArranged(mainWindow)
+      : null
+    if (liveArranged !== null) {
+      return liveArranged
+    }
+    const snapshot = this.lastObservedSnapshot
+    if (snapshot && snapshot.nativeArranged !== null) {
+      return snapshot.nativeArranged
+    }
+    const preMinimizeBounds = !mainWindow.isMinimized()
+      ? mainWindow.getBounds()
+      : (snapshot?.bounds ?? null)
+    if (!preMinimizeBounds || preMinimizeBounds.width <= 0 || preMinimizeBounds.height <= 0) {
+      return false
+    }
+    if (this.matchesProgrammaticNonSnappedBounds(preMinimizeBounds)) {
+      return false
+    }
+    const preMinimizeContentBounds = !mainWindow.isMinimized()
+      ? typeof mainWindow.getContentBounds === 'function'
+        ? mainWindow.getContentBounds()
+        : preMinimizeBounds
+      : (snapshot?.contentBounds ?? preMinimizeBounds)
+    const workArea = screen.getDisplayMatching(preMinimizeBounds).workArea
+    return isWindowSnappedToWorkArea({
+      bounds: preMinimizeBounds,
+      normalBounds,
+      contentBounds: preMinimizeContentBounds,
+      workArea,
+      platform: process.platform,
+      allowDarwinEdgeTiling: this.macTilingTracker.shouldAllowEdgeTiling(process.platform),
+    })
+  }
+
   private recordBoundsBeforeMinimize(mainWindow: BaseWindow): void {
     if (mainWindow.isDestroyed()) return
     this.clearResizeTimers()
     if (mainWindow.isMaximized() || mainWindow.isFullScreen()) {
-      this.pendingRestoreBounds = null
+      this.pendingRestore = null
       return
     }
-    const bounds =
-      typeof mainWindow.getNormalBounds === 'function'
-        ? mainWindow.getNormalBounds()
-        : mainWindow.getBounds()
+    const normalBounds =
+      typeof mainWindow.getNormalBounds === 'function' ? mainWindow.getNormalBounds() : null
+    if (this.wasWindowSnappedBeforeMinimize(mainWindow, normalBounds)) {
+      // Snapped/arranged windows retain their pre-snap floating bounds in Win32
+      // WINDOWPLACEMENT.rcNormalPosition (`getNormalBounds()`). Pinning back to those
+      // on restore would shrink the window and break OS Snap Layouts, so use a
+      // suppress-only restore transition instead of issuing setBounds.
+      this.pendingRestore = { bounds: null }
+      return
+    }
+    const bounds = normalBounds ?? mainWindow.getBounds()
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-      this.pendingRestoreBounds = null
+      this.pendingRestore = null
       return
     }
-    this.pendingRestoreBounds = { ...bounds }
+    this.pendingRestore = { bounds: { ...bounds } }
   }
 
   private activateRestoreTransition(): void {
-    const bounds = this.pendingRestoreBounds
-    if (!bounds) return
-    this.pendingRestoreBounds = null
+    const pending = this.pendingRestore
+    if (!pending) return
+    this.pendingRestore = null
     const now = Date.now()
     this.restoreTransition = {
-      bounds,
+      bounds: pending.bounds ? { ...pending.bounds } : null,
       activatedAt: now,
       deadline: now + RESTORE_TRANSITION_MS,
       sawInflation: false,
@@ -455,7 +558,7 @@ export class WindowBoundsController {
       expiresAt: Date.now() + PROGRAMMATIC_RESIZE_ECHO_MS,
     }
     this.lastObservedWindowSize = { width: boundsAfter.width, height: boundsAfter.height }
-    this.lastObservedBounds = { ...boundsAfter }
+    this.recordObservedSnapshot(win, { bounds: boundsAfter })
     this.resizeBurstStartBounds = null
     if (persistAfter && !host.isClosingOrDisposed()) {
       this.captureCurrentWindowBounds(win, host, true)
@@ -468,23 +571,40 @@ export class WindowBoundsController {
     const transition = this.restoreTransition
     if (!transition || !mainWindow || mainWindow.isDestroyed()) return
 
-    const current = mainWindow.getBounds()
-    const inflated =
-      current.width > transition.bounds.width + RESTORE_BOUNDS_TOLERANCE_PX ||
-      current.height > transition.bounds.height + RESTORE_BOUNDS_TOLERANCE_PX
+    const nativeArranged = this.queryNativeWindowArranged(mainWindow)
+    if (transition.bounds && nativeArranged === true) {
+      // Never write pre-minimize bounds onto a window that Windows restored into a Snap Layout.
+      transition.bounds = null
+    }
 
-    if (inflated) {
-      transition.sawInflation = true
-      this.runProgrammaticBoundsWrite(host, () => {
-        mainWindow.setBounds(transition.bounds)
-      })
-      host.updateViewBounds()
-      return
+    if (!transition.bounds && nativeArranged !== false) {
+      // Keep the pre-minimize snapshot fresh even if the restore transition expires by deadline
+      // without another resize event after RESTORE_TRANSITION_GRACE_MS, without letting a
+      // transient lagging restore frame clobber a known arranged snapshot.
+      this.recordObservedSnapshot(mainWindow, { nativeArranged })
+    }
+
+    if (transition.bounds) {
+      const current = mainWindow.getBounds()
+      const inflated =
+        current.width > transition.bounds.width + RESTORE_BOUNDS_TOLERANCE_PX ||
+        current.height > transition.bounds.height + RESTORE_BOUNDS_TOLERANCE_PX
+
+      if (inflated) {
+        transition.sawInflation = true
+        const restoreBounds = transition.bounds
+        this.runProgrammaticBoundsWrite(host, () => {
+          mainWindow.setBounds(restoreBounds)
+        })
+        host.updateViewBounds()
+        return
+      }
     }
 
     const elapsed = Date.now() - transition.activatedAt
     if (transition.sawInflation || elapsed > RESTORE_TRANSITION_GRACE_MS) {
       this.restoreTransition = null
+      this.recordObservedSnapshot(mainWindow, { nativeArranged })
       host.updateViewBounds()
       return
     }
@@ -507,7 +627,7 @@ export class WindowBoundsController {
       return
     }
 
-    if (this.pendingRestoreBounds) {
+    if (this.pendingRestore) {
       this.activateRestoreTransition()
     }
     if (this.isRestoreTransitionActive()) {
@@ -651,7 +771,7 @@ export class WindowBoundsController {
     }, 160)
   }
 
-  private trackResizeAnchorBounds(mainWindow: BaseWindow): void {
+  private observeUserWindowGeometry(mainWindow: BaseWindow): void {
     if (
       mainWindow.isDestroyed() ||
       this.isProgrammaticResize ||
@@ -659,16 +779,22 @@ export class WindowBoundsController {
       mainWindow.isMaximized() ||
       mainWindow.isFullScreen() ||
       mainWindow.isMinimized() ||
+      this.pendingRestore !== null ||
       this.isRestoreTransitionActive()
     ) {
       return
     }
-    const current = mainWindow.getBounds()
-    const previous = this.lastObservedBounds
-    if (!previous) {
-      this.lastObservedBounds = { ...current }
-      return
+    const previousBounds = this.lastObservedSnapshot?.bounds ?? null
+    const snapshot = this.recordObservedSnapshot(mainWindow, {
+      skipNativeArrangedQuery: this.isNativeSizeMoveActive,
+    })
+    if (snapshot) {
+      this.updateResizeBurstAnchor(previousBounds, snapshot.bounds)
     }
+  }
+
+  private updateResizeBurstAnchor(previous: Rectangle | null, current: Rectangle): void {
+    if (!previous) return
     if (
       current.x === previous.x &&
       current.y === previous.y &&
@@ -684,7 +810,6 @@ export class WindowBoundsController {
     } else {
       this.resizeBurstStartBounds = null
     }
-    this.lastObservedBounds = { ...current }
   }
 
   private trackObservedWindowSize(mainWindow: BaseWindow): boolean {
