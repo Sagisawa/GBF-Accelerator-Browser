@@ -260,6 +260,17 @@ const rawErrorOpen = ref(false)
         />
       </div>
 
+      <!-- Optional width-based auto-scaling for sidePanel & WindowPanel (> 360px) -->
+      <div v-if="store.tarouStatus.loaded" class="hairline-t pt-1">
+        <UiSettingRow
+          :label="t('tarou.autoScale')"
+          :description="t('tarou.autoScaleHint')"
+          :model-value="Boolean(store.tarouStatus.autoScaleEnabled)"
+          :aria-label="t('tarou.autoScale')"
+          @update:model-value="store.setTarouAutoScaleEnabled($event)"
+        />
+      </div>
+
       <UiButton
         v-if="store.tarouStatus.loaded && store.layout.tarouManageOpen"
         variant="primary"

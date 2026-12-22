@@ -12,10 +12,18 @@ import { type Session } from 'electron'
 import { cloneCapabilityGaps } from '@shared/extensionCapability'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, TarouHostStatus } from '@shared/types'
-import { resolveExtensionCompatProfile } from './extensionCompatProfile'
+import {
+  createTarouCompatProfile,
+  isTarouExtensionMeta,
+  resolveExtensionCompatProfile,
+} from './extensionCompatProfile'
 import { diagnoseExtensionLoadFailure, readLoadFailure } from './extensionLoadDiagnostics'
 import type { TarouContextMenuItem, ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
+import {
+  createTarouSidePanelStyleController,
+  type TarouSidePanelStyleController,
+} from './tarouPanelStyle'
 import {
   buildElectronShimScript,
   cleanStagedDirectorySafely,
@@ -43,6 +51,7 @@ interface PersistedHostConfig {
   sourceDir: string | null
   enabled: boolean
   soundEnabled?: boolean
+  autoScaleEnabled?: boolean
   shimVersion?: number
   preferCopyStaging?: boolean
   contextMenus?: TarouContextMenuItem[]
@@ -245,16 +254,24 @@ export class TarouExtensionHost {
   private readonly bridge: ExtensionHostBridge
   private readonly registry: ExtensionRegistry
   private readonly ownsRegistry: boolean
+  private readonly styleController: TarouSidePanelStyleController =
+    createTarouSidePanelStyleController(false)
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private gameSession: Session | null = null
   private loadedExtensionId: string | null = null
   private contextMenuFallbackTimer: NodeJS.Timeout | null = null
   private wakeWorkerTimer: NodeJS.Timeout | null = null
   private getLanguage: () => AppLanguage
-  private config: PersistedHostConfig = { sourceDir: null, enabled: true, soundEnabled: false }
+  private config: PersistedHostConfig = {
+    sourceDir: null,
+    enabled: true,
+    soundEnabled: false,
+    autoScaleEnabled: false,
+  }
   private status: TarouHostStatus = {
     enabled: true,
     soundEnabled: false,
+    autoScaleEnabled: false,
     loaded: false,
     sourceDir: null,
     sourceSource: 'not-found',
@@ -291,6 +308,8 @@ export class TarouExtensionHost {
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
     this.status.soundEnabled = this.isSoundEnabled()
+    this.status.autoScaleEnabled = this.isAutoScaleEnabled()
+    this.styleController.setAutoScaleEnabled(this.isAutoScaleEnabled())
   }
 
   setGetLanguage(cb: () => AppLanguage): void {
@@ -345,6 +364,23 @@ export class TarouExtensionHost {
     this.saveConfig()
     this.registry.setAudioEnabled(TAROU_EXTENSION_SLOT_ID, next)
     this.status = { ...this.status, soundEnabled: next }
+    this.onStatusChange?.(this.getStatus())
+    return this.getStatus()
+  }
+
+  isAutoScaleEnabled(): boolean {
+    return Boolean(this.config.autoScaleEnabled)
+  }
+
+  setAutoScaleEnabled(enabled: boolean): TarouHostStatus {
+    const next = Boolean(enabled)
+    if (this.isAutoScaleEnabled() === next && this.status.autoScaleEnabled === next) {
+      return this.getStatus()
+    }
+    this.config.autoScaleEnabled = next
+    this.saveConfig()
+    this.styleController.setAutoScaleEnabled(next)
+    this.status = { ...this.status, autoScaleEnabled: next }
     this.onStatusChange?.(this.getStatus())
     return this.getStatus()
   }
@@ -413,7 +449,8 @@ export class TarouExtensionHost {
     }
 
     cleanStagedDirectorySafely(this.stagedDir)
-    this.config = { sourceDir: null, enabled: false, soundEnabled: false }
+    this.config = { sourceDir: null, enabled: false, soundEnabled: false, autoScaleEnabled: false }
+    this.styleController.setAutoScaleEnabled(false)
     try {
       if (fs.existsSync(this.configPath)) {
         fs.rmSync(this.configPath, { force: true })
@@ -425,6 +462,7 @@ export class TarouExtensionHost {
     this.status = {
       enabled: false,
       soundEnabled: false,
+      autoScaleEnabled: false,
       loaded: false,
       sourceDir: null,
       sourceSource: 'not-found',
@@ -443,6 +481,7 @@ export class TarouExtensionHost {
 
   dispose(): void {
     this.clearPendingTimers()
+    this.styleController.dispose()
     const prevExtId = this.loadedExtensionId
     this.registry.unloadExtension(TAROU_EXTENSION_SLOT_ID)
     if (this.ownsRegistry) {
@@ -548,6 +587,7 @@ export class TarouExtensionHost {
       this.status = {
         enabled: false,
         soundEnabled: this.isSoundEnabled(),
+        autoScaleEnabled: this.isAutoScaleEnabled(),
         loaded: false,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -567,6 +607,7 @@ export class TarouExtensionHost {
       this.status = {
         enabled: true,
         soundEnabled: this.isSoundEnabled(),
+        autoScaleEnabled: this.isAutoScaleEnabled(),
         loaded: false,
         sourceDir: null,
         sourceSource: 'not-found',
@@ -595,7 +636,16 @@ export class TarouExtensionHost {
         audioEnabled: this.isSoundEnabled(),
         primary: true,
         forceReloadWorkerCache: needWorkerCachePurge,
-        compatProfile: (meta) => resolveExtensionCompatProfile(meta),
+        compatProfile: (meta) =>
+          isTarouExtensionMeta(meta)
+            ? createTarouCompatProfile({
+                styleController: this.styleController,
+                isAutoScaleEnabled: () => this.isAutoScaleEnabled(),
+                onToggleAutoScale: (enabled) => {
+                  this.setAutoScaleEnabled(enabled)
+                },
+              })
+            : resolveExtensionCompatProfile(meta),
       })
       if (!this.gameSession || !record) {
         return this.getStatus()
@@ -616,6 +666,7 @@ export class TarouExtensionHost {
       this.status = {
         enabled: true,
         soundEnabled: this.isSoundEnabled(),
+        autoScaleEnabled: this.isAutoScaleEnabled(),
         loaded: true,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -671,6 +722,7 @@ export class TarouExtensionHost {
       this.status = {
         enabled: true,
         soundEnabled: this.isSoundEnabled(),
+        autoScaleEnabled: this.isAutoScaleEnabled(),
         loaded: false,
         sourceDir: discovered.path,
         sourceSource: discovered.source,
@@ -713,6 +765,9 @@ export class TarouExtensionHost {
       }
       if (typeof parsed.soundEnabled === 'boolean') {
         this.config.soundEnabled = parsed.soundEnabled
+      }
+      if (typeof parsed.autoScaleEnabled === 'boolean') {
+        this.config.autoScaleEnabled = parsed.autoScaleEnabled
       }
       if (typeof parsed.shimVersion === 'number' && Number.isInteger(parsed.shimVersion)) {
         this.config.shimVersion = parsed.shimVersion

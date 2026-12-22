@@ -401,6 +401,7 @@ export class ProfileRuntime {
       onExclusivePopupOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
       playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
+      getLanguage: () => this.appSettingsManager.getSettings().language,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
       // GREE touch emulation shares the same CDP debugger; never detach it out from under it.
       canDetachDebugger: () => !this.windowManager.isMobileTouchEmulationHoldingCdp(),
@@ -891,6 +892,10 @@ export class ProfileRuntime {
     this.windowManager.setPrimarySidePanelAudioEnabled(status.soundEnabled)
     this.extensionBridge.setPrimaryExtensionAudioEnabled(status.soundEnabled)
     return status
+  }
+
+  setTarouAutoScaleEnabled(enabled: boolean): ReturnType<TarouExtensionHost['getStatus']> {
+    return this.tarouHost.setAutoScaleEnabled(enabled)
   }
 
   getMainWindow(): BaseWindow | null {

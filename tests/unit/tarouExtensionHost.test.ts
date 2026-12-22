@@ -778,6 +778,104 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(reloadedHost.getStatus().soundEnabled).toBe(true)
   })
 
+  it('defaults Tarou autoScaleEnabled to false, persists in tarou-host.json, and resets on resetConfig', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-autoscale-'))
+    tempDirs.push(tmp)
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+
+    const statusUpdates: Array<boolean | undefined> = []
+    const host = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    host.setOnStatusChange((status) => {
+      statusUpdates.push(status.autoScaleEnabled)
+    })
+
+    expect(host.isAutoScaleEnabled()).toBe(false)
+    expect(host.getStatus().autoScaleEnabled).toBe(false)
+
+    const enabledStatus = host.setAutoScaleEnabled(true)
+    expect(enabledStatus.autoScaleEnabled).toBe(true)
+    expect(host.isAutoScaleEnabled()).toBe(true)
+    expect(statusUpdates).toEqual([true])
+
+    const reloadedHost = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    expect(reloadedHost.isAutoScaleEnabled()).toBe(true)
+    expect(reloadedHost.getStatus().autoScaleEnabled).toBe(true)
+
+    const resetStatus = await reloadedHost.resetConfig(1)
+    expect(reloadedHost.isAutoScaleEnabled()).toBe(false)
+    expect(resetStatus.autoScaleEnabled).toBe(false)
+  })
+
+  it('exposes Tarou autoScale context menu toggle only for sidePanel and WindowPanel views', () => {
+    let autoScale = false
+    const onToggle = vi.fn((next: boolean) => {
+      autoScale = next
+    })
+    const profile = createTarouCompatProfile({
+      isAutoScaleEnabled: () => autoScale,
+      onToggleAutoScale: onToggle,
+    })
+
+    const sideExtras =
+      profile.getContextMenuExtras?.({
+        surface: 'sidePanel',
+        url: 'chrome-extension://abc/src/views/sidePanel/main.html',
+        language: 'zh',
+      }) ?? []
+    expect(sideExtras).toHaveLength(1)
+    expect(sideExtras[0]).toMatchObject({ type: 'checkbox', checked: false })
+    ;(sideExtras[0].click as (() => void) | undefined)?.()
+    expect(onToggle).toHaveBeenCalledWith(true)
+
+    const popupWindowPanelExtras =
+      profile.getContextMenuExtras?.({
+        surface: 'popup',
+        url: 'chrome-extension://abc/src/views/sidePanel/main.html?1',
+        language: 'en',
+      }) ?? []
+    expect(popupWindowPanelExtras).toHaveLength(1)
+    expect(popupWindowPanelExtras[0]).toMatchObject({ type: 'checkbox', checked: true })
+
+    // Non-sidePanel Tarou popups (ArtifactBox, CombatPanel, Settings) should not show the toggle.
+    expect(
+      profile.getContextMenuExtras?.({
+        surface: 'popup',
+        url: 'chrome-extension://abc/src/views/popup/main.html?ArtifactBox',
+        language: 'zh',
+      }),
+    ).toEqual([])
+    expect(
+      profile.getContextMenuExtras?.({
+        surface: 'popup',
+        url: 'chrome-extension://abc/src/views/combatPanel/main.html',
+        language: 'zh',
+      }),
+    ).toEqual([])
+  })
+
   it('attaches CDP on-demand only when debugger.attach / Network.enable is requested and detaches cleanly', async () => {
     const attachMock = vi.fn()
     const detachMock = vi.fn()

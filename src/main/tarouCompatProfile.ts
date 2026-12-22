@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, GameEntryId } from '@shared/types'
 import { isGBFGameApiHost, resolveTarouGbfWindowOpenUrl } from './gbfDomains'
@@ -8,12 +8,23 @@ import type {
   ExtensionContextMenuDispatchParams,
   ExtensionContextMenuItem,
 } from './extensionCompatProfile'
-import { attachTarouSidePanelNormalization } from './tarouPanelStyle'
+import {
+  attachTarouSidePanelNormalization,
+  type TarouSidePanelStyleController,
+} from './tarouPanelStyle'
 
 /** Mirrors the generic default so this profile stays import-cycle free. */
 const TAROU_FALLBACK_POPUP_BOUNDS = { width: 820, height: 760 }
 
-export function createTarouCompatProfile(): ExtensionCompatProfile {
+export interface TarouCompatProfileOptions {
+  styleController?: TarouSidePanelStyleController
+  isAutoScaleEnabled?: () => boolean
+  onToggleAutoScale?: (enabled: boolean) => void
+}
+
+export function createTarouCompatProfile(
+  options?: TarouCompatProfileOptions,
+): ExtensionCompatProfile {
   const isTarouExclusivePopup = (entry: { metaUrl: string; liveUrl: string }): boolean =>
     entry.metaUrl.includes('WindowPanel') ||
     entry.liveUrl.includes('WindowPanel') ||
@@ -122,7 +133,37 @@ export function createTarouCompatProfile(): ExtensionCompatProfile {
       return TAROU_FALLBACK_POPUP_BOUNDS
     },
     onPopupCreated(wc: WebContents): void {
+      if (options?.styleController) {
+        options.styleController.attach(wc)
+        return
+      }
       attachTarouSidePanelNormalization(wc)
+    },
+    getContextMenuExtras(context: {
+      surface: 'sidePanel' | 'popup'
+      url: string
+      language: AppLanguage
+    }): MenuItemConstructorOptions[] {
+      if (!options?.onToggleAutoScale) return []
+      const isTarouSidePanelView =
+        context.surface === 'sidePanel' ||
+        context.url.includes('src/views/sidePanel/main.html') ||
+        context.url.includes('WindowPanel')
+      if (!isTarouSidePanelView) return []
+      const checked = Boolean(
+        options.isAutoScaleEnabled?.() ?? options.styleController?.isAutoScaleEnabled(),
+      )
+      const menuNs = context.surface === 'sidePanel' ? 'tarouPanelMenu' : 'tarouPopupMenu'
+      return [
+        {
+          label: translate(context.language, `menus.${menuNs}.autoScale`),
+          type: 'checkbox',
+          checked,
+          click: () => {
+            options.onToggleAutoScale?.(!checked)
+          },
+        },
+      ]
     },
     resolveInterceptedTabUrl(
       rawUrl: string,

@@ -227,4 +227,27 @@ describe('TarouHostPanel.vue load-state messaging', () => {
 
     expect(wrapper.text()).not.toContain(zh('extensionHost.capabilityGapTitle'))
   })
+
+  it('renders the Tarou auto-scale toggle when loaded and forwards changes to the store', async () => {
+    const { wrapper, store } = mountPanel()
+    activeWrapper = wrapper
+    installState(store, {
+      loaded: true,
+      autoScaleEnabled: false,
+      sourceDir: 'D:\\Chrome-Extension-Tarou',
+      sourceSource: 'saved-config',
+      version: '4.0.9',
+    })
+    const spy = vi.spyOn(store, 'setTarouAutoScaleEnabled').mockResolvedValue()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain(zh('tarou.autoScale'))
+    expect(wrapper.text()).toContain(zh('tarou.autoScaleHint'))
+    const toggle = wrapper.find(`button[aria-label="${zh('tarou.autoScale')}"]`)
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.attributes('aria-checked')).toBe('false')
+
+    await toggle.trigger('click')
+    expect(spy).toHaveBeenCalledWith(true)
+  })
 })

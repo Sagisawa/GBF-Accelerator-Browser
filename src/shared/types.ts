@@ -539,6 +539,12 @@ export type TarouMenuActionId = 'reloadTarou' | 'manageTarou' | 'backToTarou'
 export interface TarouHostStatus {
   enabled: boolean
   soundEnabled: boolean
+  /**
+   * When true, allow Tarou's sidePanel/WindowPanel (`src/views/sidePanel/main.html`) to
+   * scale proportionally above 360px instead of locking at 1:1. Optional on the type so
+   * existing status literals stay valid; `TarouExtensionHost` always populates a boolean.
+   */
+  autoScaleEnabled?: boolean
   loaded: boolean
   sourceDir: string | null
   sourceSource: string

@@ -670,6 +670,9 @@ export const en: TranslationSchema = {
     toolbarButton: 'Show Tarou Button in Toolbar',
     toolbarButtonHint:
       'Show a Tarou icon in the top toolbar; click it to open or focus the standalone Battle Window.',
+    autoScale: 'Scale Panel with Width',
+    autoScaleHint:
+      'Scale Tarou side panel and Battle Window proportionally when wider than 360px (off keeps 1:1 size).',
     backToPanel: 'Back to Tarou Panel',
     srcNotFound: 'Not found in default paths',
     srcSaved: 'Saved folder',
@@ -1227,6 +1230,7 @@ export const en: TranslationSchema = {
       paste: 'Paste',
     },
     tarouPanelMenu: {
+      autoScale: 'Scale with Width',
       reloadPanel: 'Reload Tarou Panel',
       openDevTools: 'Open Tarou Panel DevTools',
       copy: 'Copy',
@@ -1249,6 +1253,7 @@ export const en: TranslationSchema = {
       dockLeft: 'Dock to Left of Main Window',
       dockRight: 'Dock to Right of Main Window',
       dockFree: 'Free Window',
+      autoScale: 'Scale with Width',
       reload: 'Reload',
       openDevTools: 'Open DevTools',
       cut: 'Cut',

@@ -667,6 +667,9 @@ export const zh = {
     dockRight: '吸附右侧',
     toolbarButton: '顶部工具栏显示太郎按钮',
     toolbarButtonHint: '在顶部工具栏显示太郎图标，点击即可弹出或聚焦独立战斗窗。',
+    autoScale: '面板随宽度等比放大',
+    autoScaleHint:
+      '开启后，侧边栏和独立战斗窗宽度超过 360px 时按比例放大内容（关闭则保持 1:1 原尺寸）。',
     backToPanel: '返回太郎助手面板',
     srcNotFound: '默认路径未找到',
     srcSaved: '已保存目录',
@@ -1222,6 +1225,7 @@ export const zh = {
       paste: '粘贴',
     },
     tarouPanelMenu: {
+      autoScale: '随宽度等比放大',
       reloadPanel: '刷新太郎面板',
       openDevTools: '打开太郎面板 DevTools',
       copy: '复制',
@@ -1244,6 +1248,7 @@ export const zh = {
       dockLeft: '吸附到主窗口左侧',
       dockRight: '吸附到主窗口右侧',
       dockFree: '自由窗口',
+      autoScale: '随宽度等比放大',
       reload: '重新加载',
       openDevTools: '打开 DevTools',
       cut: '剪切',

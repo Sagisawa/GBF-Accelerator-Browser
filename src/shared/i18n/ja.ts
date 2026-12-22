@@ -670,6 +670,9 @@ export const ja: TranslationSchema = {
     toolbarButton: 'ツールバーに Tarou ボタンを表示',
     toolbarButtonHint:
       '上部ツールバーに Tarou アイコンを表示し、クリックで独立戦闘窓を開くかフォーカスします。',
+    autoScale: 'パネル幅に合わせて拡大',
+    autoScaleHint:
+      'オンにすると、サイドパネルと独立戦闘窓の幅が 360px を超える際に等比拡大します（オフで 1:1 維持）。',
     backToPanel: 'Tarou パネルに戻る',
     srcNotFound: '既定パスで未検出',
     srcSaved: '保存済みパス',
@@ -1227,6 +1230,7 @@ export const ja: TranslationSchema = {
       paste: '貼り付け',
     },
     tarouPanelMenu: {
+      autoScale: '幅に合わせて拡大',
       reloadPanel: 'Tarou パネルを再読み込み',
       openDevTools: 'Tarou パネルの DevTools を開く',
       copy: 'コピー',
@@ -1249,6 +1253,7 @@ export const ja: TranslationSchema = {
       dockLeft: 'メイン窓の左側に吸着',
       dockRight: 'メイン窓の右側に吸着',
       dockFree: '自由ウィンドウ',
+      autoScale: '幅に合わせて拡大',
       reload: '再読み込み',
       openDevTools: 'DevTools を開く',
       cut: '切り取り',

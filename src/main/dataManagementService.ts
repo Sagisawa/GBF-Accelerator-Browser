@@ -115,6 +115,8 @@ export interface DataManagementRuntimeLike {
   tarouHost: {
     isSoundEnabled(): boolean
     setSoundEnabled(enabled: boolean): unknown
+    isAutoScaleEnabled?(): boolean
+    setAutoScaleEnabled?(enabled: boolean): unknown
     reload(initialGameTabId: number): Promise<unknown>
     resetConfig(initialGameTabId: number): Promise<unknown>
   }
@@ -136,6 +138,7 @@ export interface DataManagementRuntimeLike {
     closeAll(): void
   }
   setTarouSoundEnabled(enabled: boolean): unknown
+  setTarouAutoScaleEnabled?(enabled: boolean): unknown
   updateProfileInfo(profile: ProfileInfo, options?: { navigateIfEntryChanged?: boolean }): void
   syncGameEntry(options?: { navigateIfChanged?: boolean }): void
   dispose(): Promise<void>
@@ -457,12 +460,15 @@ export class DataManagementService {
         ? running.floatingBallManager.getState()
         : sanitizeFloatingBallState(readJsonFileSafe(path.join(dataDir, 'floating-ball.json')))
 
-      const rawTarou = readJsonFileSafe<{ soundEnabled?: unknown }>(
+      const rawTarou = readJsonFileSafe<{ soundEnabled?: unknown; autoScaleEnabled?: unknown }>(
         path.join(dataDir, 'tarou-host.json'),
       )
       const tarouSoundEnabled = running
         ? running.tarouHost.isSoundEnabled()
         : Boolean(rawTarou?.soundEnabled)
+      const tarouAutoScaleEnabled = running?.tarouHost.isAutoScaleEnabled
+        ? running.tarouHost.isAutoScaleEnabled()
+        : Boolean(rawTarou?.autoScaleEnabled)
 
       const dockPlacement =
         primaryDock.placements[`profile:${p.id}`] ??
@@ -477,6 +483,7 @@ export class DataManagementService {
         ...(p.gameEntry ? { gameEntry: p.gameEntry } : {}),
         ...(!p.isDefault && dockPlacement ? { dockSide: dockPlacement.dockSide } : {}),
         tarouSoundEnabled,
+        tarouAutoScaleEnabled,
         floatingBall,
         ...(layout ? { layout } : {}),
       }
@@ -555,16 +562,28 @@ export class DataManagementService {
         }
       }
 
-      if (typeof rawItem.tarouSoundEnabled === 'boolean') {
+      const hasTarouSound = typeof rawItem.tarouSoundEnabled === 'boolean'
+      const hasTarouAutoScale = typeof rawItem.tarouAutoScaleEnabled === 'boolean'
+      if (hasTarouSound || hasTarouAutoScale) {
         if (running) {
-          running.setTarouSoundEnabled(rawItem.tarouSoundEnabled)
+          if (hasTarouSound) {
+            running.setTarouSoundEnabled(rawItem.tarouSoundEnabled as boolean)
+          }
+          if (hasTarouAutoScale) {
+            if (running.setTarouAutoScaleEnabled) {
+              running.setTarouAutoScaleEnabled(rawItem.tarouAutoScaleEnabled as boolean)
+            } else {
+              running.tarouHost.setAutoScaleEnabled?.(rawItem.tarouAutoScaleEnabled as boolean)
+            }
+          }
         } else {
           const tarouPath = path.join(dataDir, 'tarou-host.json')
           const rawExistingTarou = readJsonFileSafe<unknown>(tarouPath)
           const existingTarou = isPlainObject(rawExistingTarou) ? rawExistingTarou : {}
           writeJsonFileSafe(tarouPath, {
             ...existingTarou,
-            soundEnabled: rawItem.tarouSoundEnabled,
+            ...(hasTarouSound ? { soundEnabled: rawItem.tarouSoundEnabled } : {}),
+            ...(hasTarouAutoScale ? { autoScaleEnabled: rawItem.tarouAutoScaleEnabled } : {}),
           })
         }
       }

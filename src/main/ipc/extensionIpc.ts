@@ -405,6 +405,12 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.setTarouSoundEnabled(Boolean(enabled))
   })
 
+  ipcMain.handle(IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED, (event, enabled: boolean) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    return runtime.setTarouAutoScaleEnabled(Boolean(enabled))
+  })
+
   ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')

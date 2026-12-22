@@ -249,6 +249,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         clearFinished: vi.fn(() => []),
       },
       setTarouSoundEnabled: vi.fn(() => ({ soundEnabled: false })),
+      setTarouAutoScaleEnabled: vi.fn((enabled: boolean) => ({ autoScaleEnabled: enabled })),
       extensionBridge: { openExtensionPopup: vi.fn() },
       sessionCtrl: { getSession: () => ({}) },
       sendToMainWindow: vi.fn(),
@@ -453,6 +454,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       expect(() => ipcHandlers.get(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED)!(badEvent, true)).toThrow(
         'Unauthorized IPC sender',
       )
+      expect(() =>
+        ipcHandlers.get(IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED)!(badEvent, true),
+      ).toThrow('Unauthorized IPC sender')
       await expect(ipcHandlers.get(IPC_CHANNELS.TAROU_RELOAD)!(badEvent)).rejects.toThrow(
         'Unauthorized IPC sender',
       )
@@ -503,6 +507,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     // Legitimate shell sender succeeds
     expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_LIST)!(shellEvent)).toEqual([])
     expect(ipcHandlers.get(IPC_CHANNELS.TAROU_GET_STATUS)!(shellEvent)).toMatchObject({ loaded: false })
+    expect(ipcHandlers.get(IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED)!(shellEvent, true)).toMatchObject({
+      autoScaleEnabled: true,
+    })
+    expect(runtime.setTarouAutoScaleEnabled).toHaveBeenLastCalledWith(true)
     expect(ipcHandlers.get(IPC_CHANNELS.USERSCRIPTS_GET_STATUS)!(shellEvent)).toMatchObject({ masterEnabled: false })
     expect(ipcHandlers.get(IPC_CHANNELS.DOWNLOADS_CANCEL)!(shellEvent, 'dl-1')).toBe(true)
 

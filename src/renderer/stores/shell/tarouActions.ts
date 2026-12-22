@@ -30,6 +30,10 @@ export function createTarouActions(ctx: TarouActionsContext) {
     await setTarouSoundEnabled(!tarouStatus.value.soundEnabled)
   }
 
+  async function setTarouAutoScaleEnabled(enabled: boolean): Promise<void> {
+    tarouStatus.value = await window.gbfShell.setTarouAutoScaleEnabled(Boolean(enabled))
+  }
+
   async function reloadTarou(): Promise<void> {
     tarouStatus.value = await window.gbfShell.reloadTarou()
   }
@@ -51,6 +55,7 @@ export function createTarouActions(ctx: TarouActionsContext) {
     setTarouEnabled,
     setTarouSoundEnabled,
     toggleTarouSound,
+    setTarouAutoScaleEnabled,
     reloadTarou,
     openTarouView,
     setTarouManageOpen,

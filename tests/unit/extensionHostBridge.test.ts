@@ -61,7 +61,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, Menu } from 'electron'
 import {
   resolveExtensionIconFromDir,
   resolveExtensionWindowIconPath,
@@ -1447,5 +1447,128 @@ describe('notification icon fetching hardening', () => {
     fetchMock.mockClear()
     await sendNotification('http://127.0.0.1:65530/icon.png')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('wires compatProfile popup context menu extras with live language for WindowPanel and omits them on ArtifactBox', () => {
+    const createPopupStub = (id: number, liveUrl: string) => {
+      const wcListeners = new Map<string, (...args: unknown[]) => void>()
+      return {
+        id,
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        isFocused: () => true,
+        isAlwaysOnTop: () => false,
+        setAlwaysOnTop: vi.fn(),
+        show: vi.fn(),
+        showInactive: vi.fn(),
+        focus: vi.fn(),
+        restore: vi.fn(),
+        close: vi.fn(),
+        loadURL: vi.fn(async () => {}),
+        getBounds: () => ({ x: 0, y: 0, width: 380, height: 780 }),
+        getTitle: () => 'Tarou',
+        on: vi.fn(),
+        webContents: {
+          id: 5000 + id,
+          isDestroyed: () => false,
+          setBackgroundThrottling: vi.fn(),
+          setAudioMuted: vi.fn(),
+          setZoomFactor: vi.fn(),
+          insertCSS: vi.fn(async () => 'css-key'),
+          getURL: () => liveUrl,
+          setWindowOpenHandler: vi.fn(),
+          on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+            wcListeners.set(event, cb)
+          }),
+          once: vi.fn(),
+          reload: vi.fn(),
+          openDevTools: vi.fn(),
+        },
+        emitContextMenu: () => {
+          wcListeners.get('context-menu')?.({}, {
+            isEditable: false,
+            selectionText: '',
+            editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: true },
+          })
+        },
+      }
+    }
+
+    const windowPanelWin = createPopupStub(701, 'chrome-extension://tarou/src/views/sidePanel/main.html?1')
+    const artifactBoxWin = createPopupStub(702, 'chrome-extension://tarou/src/views/popup/main.html?ArtifactBox')
+    vi.mocked(BrowserWindow)
+      .mockImplementationOnce((() => windowPanelWin) as never)
+      .mockImplementationOnce((() => artifactBoxWin) as never)
+
+    let autoScale = false
+    const onToggleAutoScale = vi.fn((next: boolean) => {
+      autoScale = next
+    })
+    const bridge = new ExtensionHostBridge({
+      compatProfile: createTarouCompatProfile({
+        isAutoScaleEnabled: () => autoScale,
+        onToggleAutoScale,
+      }),
+      getLanguage: () => 'en',
+      getMainWindow: () => null,
+      getGameSession: () =>
+        ({ extensions: { getExtension: () => null, getAllExtensions: () => [] } }) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    bridge.registerExtension({
+      extensionId: 'tarou',
+      extBaseUrl: 'chrome-extension://tarou/',
+      extensionName: 'Tarou',
+      compatProfile: createTarouCompatProfile({
+        isAutoScaleEnabled: () => autoScale,
+        onToggleAutoScale,
+      }),
+    })
+
+    const buildFromTemplate = vi.mocked(Menu.buildFromTemplate)
+    buildFromTemplate.mockClear()
+
+    // WindowPanel popup: shows English "Scale with Width" checkbox and updates state when clicked.
+    bridge.openExtensionPopup('src/views/popup/main.html?WindowPanel1', 'tarou')
+    windowPanelWin.emitContextMenu()
+    const firstTemplate = buildFromTemplate.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      type?: string
+      checked?: boolean
+      click?: () => void
+    }>
+    const scaleItem = firstTemplate.find((item) => item.label === 'Scale with Width')
+    expect(scaleItem).toMatchObject({ type: 'checkbox', checked: false })
+    scaleItem?.click?.()
+    expect(onToggleAutoScale).toHaveBeenCalledWith(true)
+
+    windowPanelWin.emitContextMenu()
+    const secondTemplate = buildFromTemplate.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      type?: string
+      checked?: boolean
+    }>
+    expect(secondTemplate.find((item) => item.label === 'Scale with Width')).toMatchObject({
+      type: 'checkbox',
+      checked: true,
+    })
+
+    // ArtifactBox popup: does not show the sidePanel/WindowPanel scaling checkbox.
+    bridge.openExtensionPopup('src/views/popup/main.html?ArtifactBox', 'tarou')
+    artifactBoxWin.emitContextMenu()
+    const artifactTemplate = buildFromTemplate.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+    }>
+    expect(artifactTemplate.some((item) => item.label === 'Scale with Width')).toBe(false)
   })
 })

@@ -126,6 +126,7 @@ function createTestHarness(
       ],
     }
     let soundEnabled = false
+    let autoScaleEnabled = false
 
     const rt: DataManagementRuntimeLike = {
       profileId: profile.id,
@@ -204,6 +205,11 @@ function createTestHarness(
           soundEnabled = enabled
           return { soundEnabled }
         },
+        isAutoScaleEnabled: () => autoScaleEnabled,
+        setAutoScaleEnabled: (enabled) => {
+          autoScaleEnabled = enabled
+          return { autoScaleEnabled }
+        },
         reload: async () => {
           tarouReloads.push(profile.id)
           return {}
@@ -211,6 +217,7 @@ function createTestHarness(
         resetConfig: async () => {
           tarouResets.push(profile.id)
           soundEnabled = false
+          autoScaleEnabled = false
           return {}
         },
       },
@@ -225,6 +232,10 @@ function createTestHarness(
       setTarouSoundEnabled: (enabled) => {
         soundEnabled = enabled
         return { soundEnabled }
+      },
+      setTarouAutoScaleEnabled: (enabled) => {
+        autoScaleEnabled = enabled
+        return { autoScaleEnabled }
       },
       updateProfileInfo: () => {},
       syncGameEntry: () => {},
@@ -486,11 +497,13 @@ describe('DataManagementService', () => {
     hA.runtimes.set(altA.id, hA.makeMockRuntime(altA))
     hA.runtimes.set(greeA.id, hA.makeMockRuntime(greeA))
     hA.runtimes.get(altA.id)!.setTarouSoundEnabled(true)
+    hA.runtimes.get(altA.id)!.setTarouAutoScaleEnabled?.(true)
 
     const bundle = await hA.service.exportBrowserConfig({ includeAccounts: true })
     expect(bundle.format).toBe(BROWSER_CONFIG_BUNDLE_FORMAT)
     expect(bundle.accounts).toHaveLength(3)
     expect(bundle.accounts?.find((a) => a.id === altA.id)?.tarouSoundEnabled).toBe(true)
+    expect(bundle.accounts?.find((a) => a.id === altA.id)?.tarouAutoScaleEnabled).toBe(true)
 
     // Importing with includeAccounts: false ignores accounts in the bundle
     const dirC = makeTempDir('data-mgmt-c-')
@@ -519,8 +532,9 @@ describe('DataManagementService', () => {
     expect(hB.profileManager.getProfile(greeA.id)?.gameEntry).toBe('gree')
     const tarouCfgB = JSON.parse(
       fs.readFileSync(path.join(hB.profileManager.resolveProfileDataDir(altA.id), 'tarou-host.json'), 'utf8'),
-    ) as { soundEnabled?: boolean }
+    ) as { soundEnabled?: boolean; autoScaleEnabled?: boolean }
     expect(tarouCfgB.soundEnabled).toBe(true)
+    expect(tarouCfgB.autoScaleEnabled).toBe(true)
 
     // Backward-compatible legacy accounts-only bundle import still works when includeAccounts is enabled
     const dirD = makeTempDir('data-mgmt-d-')

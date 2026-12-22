@@ -106,6 +106,7 @@ export function createShellStoreState() {
   const tarouStatus = ref<TarouHostStatus>({
     enabled: true,
     soundEnabled: false,
+    autoScaleEnabled: false,
     loaded: false,
     sourceDir: null,
     sourceSource: 'not-found',

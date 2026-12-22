@@ -84,6 +84,7 @@ export interface AccountProfileConfigEntry {
   gameEntry?: GameEntryId
   dockSide?: WindowDockSide
   tarouSoundEnabled?: boolean
+  tarouAutoScaleEnabled?: boolean
   floatingBall?: FloatingBallState
   layout?: AccountProfileLayoutSnapshot
 }

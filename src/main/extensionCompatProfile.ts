@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, GameEntryId } from '@shared/types'
 import { createTarouCompatProfile, isTarouExtensionMeta } from './tarouCompatProfile'
@@ -67,6 +67,15 @@ export interface ExtensionCompatProfile {
   getPopupDockKey?(popupKey: string, extensionId?: string): string | undefined
   getPopupDefaultBounds?(popupKey: string): { width: number; height: number } | undefined
   onPopupCreated?(wc: WebContents): void
+  /**
+   * Optional profile-specific menu items prepended into the extension sidePanel or popup
+   * context menu (for example, a view scaling toggle).
+   */
+  getContextMenuExtras?(context: {
+    surface: 'sidePanel' | 'popup'
+    url: string
+    language: AppLanguage
+  }): MenuItemConstructorOptions[]
   resolveInterceptedTabUrl?(
     rawUrl: string,
     currentGameUrl: string,

@@ -3,6 +3,7 @@ import {
   WebContentsView,
   type BaseWindow,
   type BrowserWindow,
+  type MenuItemConstructorOptions,
   type Session,
 } from 'electron'
 import type { AppLanguage, AppTheme, GameEntryId } from '@shared/types'
@@ -115,9 +116,17 @@ export function createExtensionSidePanelView(
 
   panelView.webContents.on('context-menu', (_e, params) => {
     const lang = options.getLanguage()
-    const ns = resolveCompatProfile().sidePanelMenuNamespace ?? 'extensionSidePanel'
+    const profile = resolveCompatProfile()
+    const ns = profile.sidePanelMenuNamespace ?? 'extensionSidePanel'
     const t = (key: string) => translate(lang, key)
-    const menu = Menu.buildFromTemplate([
+    const extraItems =
+      profile.getContextMenuExtras?.({
+        surface: 'sidePanel',
+        url: panelView.webContents.getURL(),
+        language: lang,
+      }) ?? []
+    const template: MenuItemConstructorOptions[] = [
+      ...(extraItems.length > 0 ? [...extraItems, { type: 'separator' as const }] : []),
       { label: t(`menus.${ns}.reloadPanel`), click: () => panelView.webContents.reload() },
       {
         label: t(`menus.${ns}.openDevTools`),
@@ -126,7 +135,8 @@ export function createExtensionSidePanelView(
       { type: 'separator' },
       { role: 'copy', label: t(`menus.${ns}.copy`), enabled: Boolean(params.selectionText) },
       { role: 'paste', label: t(`menus.${ns}.paste`), enabled: params.isEditable },
-    ])
+    ]
+    const menu = Menu.buildFromTemplate(template)
     const menuWin = options.getMenuWindow()
     if (menuWin && !menuWin.isDestroyed()) {
       menu.popup({ window: menuWin as BrowserWindow })

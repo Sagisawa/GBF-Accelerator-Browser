@@ -467,5 +467,37 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
       { selectionText: '', isEditable: false },
     )
     expect(menuTemplates[1][0].label).toBe('Reload Tarou Panel')
+
+    // When TarouCompatProfile provides an autoScale toggle hook, the sidePanel menu prepends it
+    let autoScale = false
+    createExtensionSidePanelView({
+      gameSession: { extensions: { getAllExtensions: () => [] } } as never,
+      getMenuWindow: () => ({ isDestroyed: () => false }) as never,
+      getTheme: () => 'light',
+      getLanguage: () => 'en',
+      getGameEntry: () => 'web',
+      getKeepRunningInBackground: () => true,
+      getAudioMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://example.com', title: 'Test' }),
+      navigateGame: () => {},
+      compatProfile: createTarouCompatProfile({
+        isAutoScaleEnabled: () => autoScale,
+        onToggleAutoScale: (next) => {
+          autoScale = next
+        },
+      }),
+    })
+    createdSidePanelViews[2].webContents.listeners.get('context-menu')?.(
+      {},
+      { selectionText: '', isEditable: false },
+    )
+    expect(menuTemplates[2][0]).toMatchObject({
+      label: 'Scale with Width',
+      type: 'checkbox',
+      checked: false,
+    })
+    ;(menuTemplates[2][0] as { click?: () => void }).click?.()
+    expect(autoScale).toBe(true)
+    expect(menuTemplates[2][2].label).toBe('Reload Tarou Panel')
   })
 })

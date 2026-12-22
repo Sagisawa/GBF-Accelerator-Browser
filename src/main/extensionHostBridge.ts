@@ -876,9 +876,12 @@ export class ExtensionHostBridge {
     this.getLanguageFn = cb
   }
 
+  private getLanguage(): AppLanguage {
+    return this.getLanguageFn?.() ?? this.adapter.getLanguage?.() ?? 'zh'
+  }
+
   private t(key: string): string {
-    const lang = this.getLanguageFn?.() ?? this.adapter.getLanguage?.() ?? 'zh'
-    return translate(lang, key)
+    return translate(this.getLanguage(), key)
   }
 
   setDockManager(dockManager: WindowDockManager | null): void {
@@ -3391,6 +3394,12 @@ export class ExtensionHostBridge {
 
       const popupMenuNs =
         state.compatProfile.popupMenuNamespace ?? GENERIC_EXTENSION_COMPAT_PROFILE.popupMenuNamespace ?? 'extensionPopupMenu'
+      const extraItems =
+        state.compatProfile.getContextMenuExtras?.({
+          surface: 'popup',
+          url: win.webContents.getURL() || fullUrl,
+          language: this.getLanguage(),
+        }) ?? []
 
       const template: MenuItemConstructorOptions[] = [
         {
@@ -3418,6 +3427,7 @@ export class ExtensionHostBridge {
           ],
         },
         { type: 'separator' },
+        ...(extraItems.length > 0 ? [...extraItems, { type: 'separator' as const }] : []),
         { label: this.t(`menus.${popupMenuNs}.reload`), click: () => win.webContents.reload() },
         {
           label: this.t(`menus.${popupMenuNs}.openDevTools`),
