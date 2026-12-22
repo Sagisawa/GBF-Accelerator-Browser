@@ -5,6 +5,7 @@ import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar
 import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
+  clampWindowOpacity,
   clampImmersiveHoverDelayMs,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
@@ -81,6 +82,8 @@ interface PersistedAppSettings {
   immersiveHoverArea?: ImmersiveHoverArea
   immersiveDragAreaHeightPx?: number
   immersiveHandleOpacity?: number
+  windowOpacity?: number
+  windowOpacityOnlyWhenUnfocused?: boolean
   extensionInGameToastEnabled?: boolean
   extensionDesktopNotificationEnabled?: boolean
   addressBarVisible?: boolean
@@ -137,6 +140,10 @@ export function sanitizeImmersiveDragAreaHeightPx(raw: unknown): number {
 
 export function sanitizeImmersiveHandleOpacity(raw: unknown): number {
   return clampImmersiveHandleOpacity(raw)
+}
+
+export function sanitizeWindowOpacity(raw: unknown): number {
+  return clampWindowOpacity(raw)
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -241,6 +248,11 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     immersiveHoverArea: sanitizeImmersiveHoverArea(obj.immersiveHoverArea),
     immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(obj.immersiveDragAreaHeightPx),
     immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(obj.immersiveHandleOpacity),
+    windowOpacity: sanitizeWindowOpacity(obj.windowOpacity),
+    windowOpacityOnlyWhenUnfocused:
+      typeof obj.windowOpacityOnlyWhenUnfocused === 'boolean'
+        ? obj.windowOpacityOnlyWhenUnfocused
+        : DEFAULT_APP_SETTINGS.windowOpacityOnlyWhenUnfocused,
     extensionInGameToastEnabled:
       typeof obj.extensionInGameToastEnabled === 'boolean'
         ? obj.extensionInGameToastEnabled
@@ -360,6 +372,8 @@ export class AppSettingsManager {
       immersiveHoverArea: target.immersiveHoverArea,
       immersiveDragAreaHeightPx: target.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: target.immersiveHandleOpacity,
+      windowOpacity: target.windowOpacity,
+      windowOpacityOnlyWhenUnfocused: target.windowOpacityOnlyWhenUnfocused,
       extensionInGameToastEnabled: target.extensionInGameToastEnabled,
       extensionDesktopNotificationEnabled: target.extensionDesktopNotificationEnabled,
       addressBarVisible: target.addressBarVisible,
@@ -403,6 +417,8 @@ export class AppSettingsManager {
       immersiveHoverArea: this.settings.immersiveHoverArea,
       immersiveDragAreaHeightPx: this.settings.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
+      windowOpacity: this.settings.windowOpacity,
+      windowOpacityOnlyWhenUnfocused: this.settings.windowOpacityOnlyWhenUnfocused,
       extensionInGameToastEnabled: this.settings.extensionInGameToastEnabled,
       extensionDesktopNotificationEnabled: this.settings.extensionDesktopNotificationEnabled,
       addressBarVisible: this.settings.addressBarVisible,
@@ -887,6 +903,34 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setWindowOpacity(opacity: number): AppSettings {
+    const next = sanitizeWindowOpacity(opacity)
+    if (this.settings.windowOpacity === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      windowOpacity: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setWindowOpacityOnlyWhenUnfocused(enabled: boolean): AppSettings {
+    const next = Boolean(enabled)
+    if (this.settings.windowOpacityOnlyWhenUnfocused === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      windowOpacityOnlyWhenUnfocused: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setKeepRunningInBackground(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
     if (this.settings.keepRunningInBackground === next) {
@@ -937,6 +981,8 @@ export class AppSettingsManager {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    windowOpacity?: number
+    windowOpacityOnlyWhenUnfocused?: boolean
     extensionInGameToastEnabled?: boolean
     extensionDesktopNotificationEnabled?: boolean
     addressBarVisible?: boolean
@@ -1023,6 +1069,14 @@ export class AppSettingsManager {
         input.immersiveHandleOpacity !== undefined
           ? sanitizeImmersiveHandleOpacity(input.immersiveHandleOpacity)
           : this.settings.immersiveHandleOpacity,
+      windowOpacity:
+        input.windowOpacity !== undefined
+          ? sanitizeWindowOpacity(input.windowOpacity)
+          : this.settings.windowOpacity,
+      windowOpacityOnlyWhenUnfocused:
+        typeof input.windowOpacityOnlyWhenUnfocused === 'boolean'
+          ? input.windowOpacityOnlyWhenUnfocused
+          : this.settings.windowOpacityOnlyWhenUnfocused,
       extensionInGameToastEnabled:
         typeof input.extensionInGameToastEnabled === 'boolean'
           ? input.extensionInGameToastEnabled

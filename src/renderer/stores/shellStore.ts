@@ -1357,6 +1357,18 @@ export const useShellStore = defineStore('shell', () => {
     return next
   }
 
+  async function setWindowOpacity(opacity: number): Promise<AppSettings> {
+    const next = await window.gbfShell.setWindowOpacity(opacity)
+    appSettings.value = next
+    return next
+  }
+
+  async function setWindowOpacityOnlyWhenUnfocused(enabled: boolean): Promise<AppSettings> {
+    const next = await window.gbfShell.setWindowOpacityOnlyWhenUnfocused(enabled)
+    appSettings.value = next
+    return next
+  }
+
   async function checkForUpdates(): Promise<UpdateStatusState> {
     const next = await window.gbfShell.checkForUpdates()
     updateState.value = next
@@ -1713,6 +1725,7 @@ export const useShellStore = defineStore('shell', () => {
           ...(input.name !== undefined ? { name: String(input.name) } : {}),
           ...(input.color !== undefined ? { color: String(input.color) } : {}),
           ...(input.opacity !== undefined ? { opacity: Number(input.opacity) } : {}),
+          ...(input.keymap !== undefined ? { keymap: String(input.keymap) } : {}),
           ...(input.position !== undefined ? { position: { ...input.position } } : {}),
         }
       : undefined
@@ -1730,6 +1743,7 @@ export const useShellStore = defineStore('shell', () => {
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
       ...(patch.color !== undefined ? { color: String(patch.color) } : {}),
       ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
+      ...(patch.keymap !== undefined ? { keymap: String(patch.keymap) } : {}),
     }
     const next = await window.gbfShell.updateFloatingBall(String(ballId), plainPatch)
     floatingBallState.value = next
@@ -2005,6 +2019,8 @@ export const useShellStore = defineStore('shell', () => {
     setImmersiveHoverArea,
     setImmersiveDragAreaHeightPx,
     setImmersiveHandleOpacity,
+    setWindowOpacity,
+    setWindowOpacityOnlyWhenUnfocused,
     checkForUpdates,
     downloadUpdate,
     cancelUpdateDownload,

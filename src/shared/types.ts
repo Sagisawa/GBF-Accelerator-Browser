@@ -213,6 +213,24 @@ export function clampImmersiveHandleOpacity(raw: unknown): number {
   )
 }
 
+/**
+ * OS-level window opacity (0.10..1.00). Floor at 10% so users can dim the window
+ * heavily without making it completely invisible and losing access to controls.
+ */
+export const DEFAULT_WINDOW_OPACITY = 1
+export const MIN_WINDOW_OPACITY = 0.1
+export const MAX_WINDOW_OPACITY = 1
+export const WINDOW_OPACITY_STEP = 0.05
+export const WINDOW_OPACITY_PRESETS: readonly number[] = [0.1, 0.25, 0.5, 0.75, 1]
+
+export function clampWindowOpacity(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_WINDOW_OPACITY
+  }
+  const clamped = Math.min(MAX_WINDOW_OPACITY, Math.max(MIN_WINDOW_OPACITY, raw))
+  return Math.round(Math.round(clamped / WINDOW_OPACITY_STEP) * WINDOW_OPACITY_STEP * 100) / 100
+}
+
 export type ImmersiveHandleDragSource = 'handle' | 'strip'
 
 export interface ImmersiveHandleOverlayState {
@@ -673,6 +691,10 @@ export interface AppSettings {
   immersiveDragAreaHeightPx: number
   /** Resting opacity of the immersive top-center handle pill (0.00..1.00). */
   immersiveHandleOpacity: number
+  /** OS-level opacity applied to browser windows and attached overlays (0.10..1.00). */
+  windowOpacity: number
+  /** When true, only apply `windowOpacity` while no window of this app is focused. */
+  windowOpacityOnlyWhenUnfocused: boolean
   /** Show an in-window top toast when an extension calls chrome.notifications.create/update. */
   extensionInGameToastEnabled: boolean
   /** Show a bottom-right desktop popup card when an extension calls chrome.notifications.create/update. */
@@ -725,6 +747,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   immersiveHoverArea: 'center',
   immersiveDragAreaHeightPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
+  windowOpacity: DEFAULT_WINDOW_OPACITY,
+  windowOpacityOnlyWhenUnfocused: false,
   extensionInGameToastEnabled: true,
   extensionDesktopNotificationEnabled: true,
   addressBarVisible: false,

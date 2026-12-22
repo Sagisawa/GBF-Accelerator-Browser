@@ -142,6 +142,8 @@ export interface GbfShellApi {
   setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings>
   setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings>
   setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
+  setWindowOpacity(opacity: number): Promise<AppSettings>
+  setWindowOpacityOnlyWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings>
   setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings>
   setAddressBarVisible(enabled: boolean): Promise<AppSettings>
@@ -404,6 +406,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, heightPx),
   setImmersiveHandleOpacity: (opacity) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY, opacity),
+  setWindowOpacity: (opacity) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_OPACITY, opacity),
+  setWindowOpacityOnlyWhenUnfocused: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, Boolean(enabled)),
   setExtensionInGameToastEnabled: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED, Boolean(enabled)),
   setExtensionDesktopNotificationEnabled: (enabled) =>

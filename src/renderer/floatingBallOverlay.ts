@@ -1,4 +1,5 @@
 import 'virtual:platform-fonts'
+import { formatBookmarkKeymapLabel } from '@shared/bookmarks'
 import {
   FLOATING_BALL_DRAG_THRESHOLD_PX,
   FLOATING_BALL_LONG_PRESS_MS,
@@ -197,6 +198,7 @@ function createBallDom(id: string): BallDomEntry {
       enabled: true,
       color: '#64748b',
       opacity: 0.78,
+      keymap: '',
       savedUrl: null,
       savedAt: null,
       position: { xRatio: 0.96, yRatio: 0.72 },
@@ -281,7 +283,7 @@ function applySnapshot(snapshot: FloatingBallOverlaySnapshot): void {
     entry.btn.setAttribute('aria-label', b.item.name)
 
     const target = formatFloatingBallUrlLabel(b.item.savedUrl)
-    entry.btn.title = b.item.savedUrl
+    const baseTip = b.item.savedUrl
       ? translate(snapshot.language, 'settings.floatingBall.hoverSavedTip', {
           name: b.item.name,
           target,
@@ -289,6 +291,15 @@ function applySnapshot(snapshot: FloatingBallOverlaySnapshot): void {
       : translate(snapshot.language, 'settings.floatingBall.hoverEmptyTip', {
           name: b.item.name,
         })
+    const keymapLabel = b.item.keymap
+      ? formatBookmarkKeymapLabel(b.item.keymap, snapshot.language)
+      : ''
+    entry.btn.title = keymapLabel
+      ? translate(snapshot.language, 'settings.floatingBall.hoverWithShortcutTip', {
+          tip: baseTip,
+          shortcut: keymapLabel,
+        })
+      : baseTip
 
     applyEntryTransform(entry)
   }

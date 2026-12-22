@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  AlertTriangle,
   Bookmark,
   CircleDot,
+  Keyboard,
   Navigation,
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-vue-next'
+import {
+  describeKeyboardKey,
+  describeMouseButton,
+  formatBookmarkKeymapLabel,
+} from '@shared/bookmarks'
 import {
   FLOATING_BALL_MAX_COUNT,
   FLOATING_BALL_MAX_OPACITY,
@@ -35,6 +43,96 @@ const balls = computed(() => store.floatingBallState.balls)
 const activeCount = computed(() => balls.value.filter((b) => b.enabled).length)
 const canAddMore = computed(() => balls.value.length < FLOATING_BALL_MAX_COUNT)
 const confirmDeleteBallId = ref<string | null>(null)
+const capturingBallId = ref<string | null>(null)
+
+function formatKeymapLabel(keymap: string): string {
+  return formatBookmarkKeymapLabel(keymap, store.appSettings.language)
+}
+
+function getConflictingBookmarkName(keymap: string): string | null {
+  const cleaned = keymap.trim()
+  if (!cleaned) return null
+  const conflict = store.bookmarkState.list.find(
+    (item) => item.keymap.trim() === cleaned && item.url && item.url !== 'none',
+  )
+  return conflict ? conflict.name : null
+}
+
+function startKeyCapture(ballId: string, event: MouseEvent): void {
+  if (capturingBallId.value === ballId) {
+    capturingBallId.value = null
+    return
+  }
+  capturingBallId.value = ballId
+  const el = event.currentTarget
+  if (el instanceof HTMLElement) {
+    el.focus()
+  }
+}
+
+function stopKeyCapture(ballId: string): void {
+  if (capturingBallId.value === ballId) {
+    capturingBallId.value = null
+  }
+}
+
+function clearBallKeymap(ballId: string): void {
+  if (capturingBallId.value === ballId) {
+    capturingBallId.value = null
+  }
+  void store.updateFloatingBall(ballId, { keymap: '' })
+}
+
+function onBallKeyCaptureKeyDown(ballId: string, event: KeyboardEvent): void {
+  if (capturingBallId.value !== ballId) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.code === 'Escape') {
+    capturingBallId.value = null
+    return
+  }
+  const formatted = describeKeyboardKey({
+    key: event.key,
+    code: event.code,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    metaKey: event.metaKey,
+  })
+  if (!formatted) return
+  capturingBallId.value = null
+  void store.updateFloatingBall(ballId, { keymap: formatted })
+}
+
+function onBallKeyCaptureMouseDown(ballId: string, event: MouseEvent): void {
+  if (capturingBallId.value !== ballId) return
+  const formatted = describeMouseButton({
+    button: event.button,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    metaKey: event.metaKey,
+  })
+  if (!formatted) return
+  event.preventDefault()
+  event.stopPropagation()
+  capturingBallId.value = null
+  void store.updateFloatingBall(ballId, { keymap: formatted })
+}
+
+function onBallKeyCaptureKeyUp(event: KeyboardEvent): void {
+  if (event.code === 'Space' || event.key === ' ' || event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+function onBallKeyCaptureMouseUp(event: MouseEvent): void {
+  if (event.button === 1 || event.button === 3 || event.button === 4) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
 
 function handleDeleteBall(ballId: string): void {
   if (confirmDeleteBallId.value !== ballId) {
@@ -228,6 +326,69 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
               {{ Math.round(ball.opacity * 100) }}%
             </span>
           </div>
+        </div>
+
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-label-secondary shrink-0 inline-flex items-center gap-1">
+              <Keyboard class="w-3.5 h-3.5 text-sys-blue/80" />
+              {{ t('settings.floatingBall.shortcutLabel') }}
+            </span>
+            <div class="flex items-center gap-1.5 flex-1 min-w-0 max-w-[200px] justify-end">
+              <button
+                type="button"
+                :data-testid="`floating-ball-shortcut-btn-${ball.id}`"
+                class="min-w-0 flex-1 rounded-lg px-2.5 py-1 text-[11.5px] font-mono text-center border transition-colors cursor-pointer truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                :class="
+                  capturingBallId === ball.id
+                    ? 'bg-sky-500/15 border-sky-500 text-sky-600 dark:text-sky-300 font-semibold'
+                    : ball.keymap
+                      ? 'ui-control text-label-primary font-medium'
+                      : 'ui-control text-label-tertiary hover:text-label-secondary'
+                "
+                :title="t('settings.floatingBall.shortcutHint')"
+                @click="startKeyCapture(ball.id, $event)"
+                @blur="stopKeyCapture(ball.id)"
+                @keydown="onBallKeyCaptureKeyDown(ball.id, $event)"
+                @keyup="onBallKeyCaptureKeyUp($event)"
+                @mousedown="onBallKeyCaptureMouseDown(ball.id, $event)"
+                @mouseup="onBallKeyCaptureMouseUp($event)"
+              >
+                {{
+                  capturingBallId === ball.id
+                    ? t('settings.floatingBall.shortcutRecording')
+                    : ball.keymap
+                      ? formatKeymapLabel(ball.keymap)
+                      : t('settings.floatingBall.shortcutUnbound')
+                }}
+              </button>
+              <button
+                v-if="ball.keymap"
+                type="button"
+                :data-testid="`floating-ball-shortcut-clear-${ball.id}`"
+                class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer"
+                :title="t('settings.floatingBall.shortcutClearTip')"
+                :aria-label="t('settings.floatingBall.shortcutClearTip')"
+                @click="clearBallKeymap(ball.id)"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+          <p
+            v-if="ball.keymap && getConflictingBookmarkName(ball.keymap)"
+            :data-testid="`floating-ball-shortcut-conflict-${ball.id}`"
+            class="text-[11px] text-amber-600 dark:text-amber-400 leading-snug inline-flex items-center gap-1 justify-end"
+          >
+            <AlertTriangle class="w-3 h-3 shrink-0" />
+            <span>
+              {{
+                t('settings.floatingBall.shortcutConflictBookmark', {
+                  name: getConflictingBookmarkName(ball.keymap) ?? '',
+                })
+              }}
+            </span>
+          </p>
         </div>
       </div>
 

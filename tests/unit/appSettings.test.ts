@@ -212,6 +212,8 @@ describe('AppSettingsManager', () => {
       immersiveHoverArea: 'center',
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
+      windowOpacity: 1,
+      windowOpacityOnlyWhenUnfocused: false,
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,
@@ -266,6 +268,8 @@ describe('AppSettingsManager', () => {
       immersiveHoverArea: 'center',
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
+      windowOpacity: 1,
+      windowOpacityOnlyWhenUnfocused: false,
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,
@@ -1023,5 +1027,47 @@ describe('AppSettingsManager', () => {
     const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
     expect(reset.topChromeOrder).toBe('address-first')
     expect(reset.topChromeTier).toBe(0)
+  })
+
+  it('persists, sanitizes, imports, and resets windowOpacity settings', () => {
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+
+    expect(mgr.getSettings().windowOpacity).toBe(1)
+    expect(mgr.getSettings().windowOpacityOnlyWhenUnfocused).toBe(false)
+
+    // Clamps below safety floor to 0.1 and steps to 0.05
+    expect(mgr.setWindowOpacity(0.02).windowOpacity).toBe(0.1)
+    expect(mgr.setWindowOpacity(0.54).windowOpacity).toBe(0.55)
+    expect(mgr.setWindowOpacityOnlyWhenUnfocused(true).windowOpacityOnlyWhenUnfocused).toBe(true)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(3)
+
+    // No-op when unchanged
+    mgr.setWindowOpacity(0.55)
+    mgr.setWindowOpacityOnlyWhenUnfocused(true)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(3)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().windowOpacity).toBe(0.55)
+    expect(reloaded.getSettings().windowOpacityOnlyWhenUnfocused).toBe(true)
+
+    expect(
+      sanitizeAppSettings({ windowOpacity: -1, windowOpacityOnlyWhenUnfocused: 'yes' }),
+    ).toMatchObject({
+      windowOpacity: 0.1,
+      windowOpacityOnlyWhenUnfocused: false,
+    })
+
+    const imported = reloaded.applyImportedSettings({
+      windowOpacity: 0.75,
+      windowOpacityOnlyWhenUnfocused: false,
+    })
+    expect(imported.windowOpacity).toBe(0.75)
+    expect(imported.windowOpacityOnlyWhenUnfocused).toBe(false)
+
+    const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.windowOpacity).toBe(1)
+    expect(reset.windowOpacityOnlyWhenUnfocused).toBe(false)
   })
 })

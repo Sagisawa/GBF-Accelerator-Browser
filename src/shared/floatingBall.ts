@@ -20,6 +20,7 @@ export const FLOATING_BALL_PRESET_COLORS: readonly string[] = [
   '#a78bfa',
 ]
 
+import { isUnsupportedMouseKeymap } from './bookmarks'
 import { isGBFGamePageHost } from './types'
 
 export interface FloatingBallPosition {
@@ -33,6 +34,7 @@ export interface FloatingBallItem {
   enabled: boolean
   color: string
   opacity: number
+  keymap: string
   savedUrl: string | null
   savedAt: number | null
   position: FloatingBallPosition
@@ -53,6 +55,7 @@ export interface FloatingBallCreateInput {
   name?: string
   color?: string
   opacity?: number
+  keymap?: string
   position?: FloatingBallPosition
 }
 
@@ -61,6 +64,7 @@ export interface FloatingBallItemPatch {
   enabled?: boolean
   color?: string
   opacity?: number
+  keymap?: string
 }
 
 export type FloatingBallFeedbackKind = 'saved' | 'empty' | 'navigated' | 'sameUrl' | 'error'
@@ -130,6 +134,7 @@ export function createDefaultFloatingBallItem(
     enabled: true,
     color,
     opacity: DEFAULT_FLOATING_BALL_OPACITY,
+    keymap: '',
     savedUrl: null,
     savedAt: null,
     position: {
@@ -226,6 +231,63 @@ export function sanitizeFloatingBallName(raw: unknown, fallback: string): string
   return trimmed || fallback
 }
 
+export function sanitizeFloatingBallKeymap(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim().slice(0, 32)
+  if (!trimmed || isUnsupportedMouseKeymap(trimmed)) return ''
+  return trimmed
+}
+
+export function deduplicateFloatingBallKeymaps(
+  balls: readonly FloatingBallItem[],
+): FloatingBallItem[] {
+  const seen = new Set<string>()
+  return balls.map((ball) => {
+    const cleaned = sanitizeFloatingBallKeymap(ball.keymap)
+    if (!cleaned || seen.has(cleaned)) {
+      return {
+        ...ball,
+        position: { ...ball.position },
+        keymap: '',
+      }
+    }
+    seen.add(cleaned)
+    return {
+      ...ball,
+      position: { ...ball.position },
+      keymap: cleaned,
+    }
+  })
+}
+
+export function assignFloatingBallKeymap(
+  balls: readonly FloatingBallItem[],
+  targetBallId: string,
+  rawKeymap: string,
+): FloatingBallItem[] {
+  const cleaned = sanitizeFloatingBallKeymap(rawKeymap)
+  return balls.map((ball) => {
+    if (ball.id === targetBallId) {
+      return {
+        ...ball,
+        position: { ...ball.position },
+        keymap: cleaned,
+      }
+    }
+    if (cleaned && ball.keymap === cleaned) {
+      return {
+        ...ball,
+        position: { ...ball.position },
+        keymap: '',
+      }
+    }
+    return {
+      ...ball,
+      position: { ...ball.position },
+    }
+  })
+}
+
 export function sanitizeFloatingBallItem(
   raw: unknown,
   fallbackIndex = 1,
@@ -246,6 +308,7 @@ export function sanitizeFloatingBallItem(
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
     color: sanitizeFloatingBallColor(obj.color),
     opacity: sanitizeFloatingBallOpacity(obj.opacity),
+    keymap: sanitizeFloatingBallKeymap(obj.keymap),
     savedUrl,
     savedAt: savedUrl ? rawSavedAt : null,
     position: sanitizeFloatingBallPosition(obj.position),
@@ -277,7 +340,7 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
     return {
       enabled: masterEnabled,
       reloadOnSameUrl,
-      balls,
+      balls: deduplicateFloatingBallKeymaps(balls),
     }
   }
 

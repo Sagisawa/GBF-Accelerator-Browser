@@ -50,6 +50,7 @@ import {
   sanitizeImmersiveHoverDelayMs,
   sanitizeImmersiveToolbarTrigger,
   sanitizeToolPanelAttachment,
+  sanitizeWindowOpacity,
   type AppSettingsManager,
 } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
@@ -639,6 +640,8 @@ export class DataManagementService {
         immersiveHoverArea: settings.immersiveHoverArea,
         immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
         immersiveHandleOpacity: settings.immersiveHandleOpacity,
+        windowOpacity: settings.windowOpacity,
+        windowOpacityOnlyWhenUnfocused: settings.windowOpacityOnlyWhenUnfocused,
         extensionInGameToastEnabled: settings.extensionInGameToastEnabled,
         extensionDesktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
         addressBarVisible: settings.addressBarVisible,
@@ -783,6 +786,16 @@ export class DataManagementService {
         ...(s.immersiveHandleOpacity !== undefined
           ? {
               immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(s.immersiveHandleOpacity),
+            }
+          : {}),
+        ...(s.windowOpacity !== undefined
+          ? {
+              windowOpacity: sanitizeWindowOpacity(s.windowOpacity),
+            }
+          : {}),
+        ...(typeof s.windowOpacityOnlyWhenUnfocused === 'boolean'
+          ? {
+              windowOpacityOnlyWhenUnfocused: s.windowOpacityOnlyWhenUnfocused,
             }
           : {}),
         ...(typeof s.extensionInGameToastEnabled === 'boolean'

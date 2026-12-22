@@ -15,10 +15,12 @@ import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
   clampImmersiveHoverDelayMs,
+  clampWindowOpacity,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   DEFAULT_IMMERSIVE_HANDLE_OPACITY,
   DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+  DEFAULT_WINDOW_OPACITY,
   IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
   IMMERSIVE_HANDLE_OPACITY_STEP,
   IMMERSIVE_HOVER_DELAY_STEP_MS,
@@ -27,13 +29,16 @@ import {
   MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MAX_IMMERSIVE_HANDLE_OPACITY,
   MAX_IMMERSIVE_HOVER_DELAY_MS,
+  MAX_WINDOW_OPACITY,
   MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
+  MIN_WINDOW_OPACITY,
   resolveTopChromeToggleTransition,
   sanitizeCompanionStartPageUrl,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
+  WINDOW_OPACITY_STEP,
   type AddressBarSearchEngine,
   type CompanionStartPageMode,
   type ImmersiveHoverArea,
@@ -80,6 +85,8 @@ const showImmersiveDetails = computed(
 )
 
 const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
+const windowOpacity = computed(() => clampWindowOpacity(store.appSettings.windowOpacity))
+const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100))
 const isMac = computed(() => store.appMeta.platform === 'darwin')
 const addressBarShortcut = computed(() => getAddressBarShortcutLabel(store.appMeta.platform))
 const alwaysOnTopShortcut = computed(() => getAlwaysOnTopShortcutLabel(store.appMeta.platform))
@@ -444,6 +451,58 @@ function applyBossKeyPreset(acc: string): void {
         >
           <template #meta><Pin class="w-3.5 h-3.5 text-sys-blue" /></template>
         </UiSettingRow>
+
+        <div data-testid="window-opacity-row" class="py-2.5 hairline-b space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+              t('settings.window.windowOpacityLabel')
+            }}</span>
+            <div class="flex items-center gap-2 ml-auto">
+              <UiRange
+                data-testid="window-opacity-slider"
+                :min="MIN_WINDOW_OPACITY"
+                :max="MAX_WINDOW_OPACITY"
+                :step="WINDOW_OPACITY_STEP"
+                :model-value="windowOpacity"
+                class="w-28 sm:w-32"
+                @update:model-value="store.setWindowOpacity(clampWindowOpacity($event))"
+              />
+              <button
+                type="button"
+                data-testid="window-opacity-reset"
+                class="min-w-[46px] px-2 py-0.5 rounded-lg ui-control font-mono tnum text-[11px] font-medium text-center cursor-pointer active:scale-95"
+                :title="
+                  t('settings.window.windowOpacityResetTip', {
+                    percent: windowOpacityPercent,
+                  })
+                "
+                @click="store.setWindowOpacity(DEFAULT_WINDOW_OPACITY)"
+              >
+                {{ windowOpacityPercent }}%
+              </button>
+            </div>
+          </div>
+
+          <div class="text-[12px] text-label-tertiary leading-snug">
+            {{ t('settings.window.windowOpacityHint') }}
+          </div>
+
+          <div class="rounded-xl inset-panel px-2.5 py-2 flex items-center justify-between gap-3">
+            <div class="min-w-0 pr-1">
+              <div class="text-[12px] font-medium text-label-primary">
+                {{ t('settings.window.windowOpacityOnlyWhenUnfocused') }}
+              </div>
+              <div class="text-[11px] text-label-tertiary leading-snug mt-0.5">
+                {{ t('settings.window.windowOpacityOnlyWhenUnfocusedHint') }}
+              </div>
+            </div>
+            <UiToggleSwitch
+              data-testid="window-opacity-unfocused-toggle"
+              :model-value="store.appSettings.windowOpacityOnlyWhenUnfocused"
+              @update:model-value="store.setWindowOpacityOnlyWhenUnfocused($event)"
+            />
+          </div>
+        </div>
 
         <UiSettingRow
           :label="t('settings.window.keepRunningInBackground')"

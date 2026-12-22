@@ -186,6 +186,20 @@ export function registerSystemIpc(ctx: IpcContext): void {
     },
   )
   ipcMain.handle(
+    IPC_CHANNELS.APP_SET_WINDOW_OPACITY,
+    (event, opacity: number) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setWindowOpacity(opacity)
+    },
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED,
+    (event, enabled: boolean) => {
+      requireShellSender(event.sender)
+      return ctx.appSettingsManager.setWindowOpacityOnlyWhenUnfocused(Boolean(enabled))
+    },
+  )
+  ipcMain.handle(
     IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED,
     (event, enabled: boolean) => {
       requireShellSender(event.sender)

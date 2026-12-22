@@ -56,6 +56,8 @@ export interface CompanionWindowManagerOptions {
   getAnchorWindow?: () => BaseWindow | null
   getDefaultZoomFactor?: () => number
   getDefaultAlwaysOnTop?: () => boolean
+  getDefaultWindowOpacity?: () => number
+  onWindowFocusChanged?: (focused: boolean) => void
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
   getDefaultGreeTouchEmulation?: () => boolean

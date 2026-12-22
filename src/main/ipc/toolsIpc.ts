@@ -309,11 +309,10 @@ export function registerToolsIpc(ctx: IpcContext): void {
     if (!isMainGame && !isCompanionGame) return
     const keyText = describeMouseButton(payload)
     if (!keyText) return
-    ctx.bookmarkManager.handleMouseKeymap(
-      keyText,
-      'game',
-      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
-    )
+    const runtimeId = runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId
+    if (!ctx.bookmarkManager.handleMouseKeymap(keyText, 'game', runtimeId)) {
+      runtime.floatingBallManager.handleMouseKeymap?.(keyText, 'game', runtimeId)
+    }
   })
   ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
     if (!ctx.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
@@ -335,6 +334,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
     if (!isMainGame && !isCompanionGame) return
     const runtimeId = runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId
     ctx.bookmarkManager.setGameInputFocused(Boolean(focused), runtimeId)
+    runtime.floatingBallManager.setGameInputFocused?.(Boolean(focused), runtimeId)
     // macOS modifier glide shares this read-only signal so typing (raid ID, chat) can
     // never start a gesture. No extra IPC channel and no shell sender assertion.
     setModifierGestureInputFocused(runtimeId, Boolean(focused))

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, type BaseWindow, type Rectangle } from 'electron'
 import type { AppTheme, GamePageMetrics } from '@shared/types'
 import { applyWindowIconForTheme } from '../appIcon'
+import { applyOpacityToWindow } from '../windowOpacityController'
 
 export interface TrackedPopupState {
   wasVisibleBeforeBossKey: boolean
@@ -16,6 +17,7 @@ export class WindowOverlayCoordinator {
     options: {
       isClosingOrDisposed: boolean
       alwaysOnTop: boolean
+      windowOpacity?: number
       usesAppIcon?: boolean
     },
   ): void {
@@ -31,6 +33,9 @@ export class WindowOverlayCoordinator {
     })
     if (options.alwaysOnTop) {
       popup.setAlwaysOnTop(true, 'floating')
+    }
+    if (typeof options.windowOpacity === 'number' && options.windowOpacity < 1) {
+      applyOpacityToWindow(popup, options.windowOpacity)
     }
     popup.once('closed', () => {
       this.popupWindows.delete(popup)
@@ -49,6 +54,17 @@ export class WindowOverlayCoordinator {
       if (!popup.isDestroyed()) {
         popup.setAlwaysOnTop(alwaysOnTop, 'floating')
       }
+    }
+  }
+
+  syncOpacity(mainWindow: BaseWindow | null, opacity: number): void {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      for (const child of mainWindow.getChildWindows()) {
+        applyOpacityToWindow(child, opacity)
+      }
+    }
+    for (const popup of this.popupWindows.keys()) {
+      applyOpacityToWindow(popup, opacity)
     }
   }
 

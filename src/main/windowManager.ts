@@ -63,6 +63,7 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import { applyOpacityToWindow } from './windowOpacityController'
 import { isPlainJsonObject, readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import { GAME_PARTITION } from './gameSession'
 import {
@@ -177,6 +178,7 @@ export interface ToolPanelDelegate {
   playAudioInSidePanel(audioUrl: string, volume?: number): void
   setKeepRunningInBackground(enabled: boolean): void
   syncAlwaysOnTop(alwaysOnTop: boolean): void
+  syncOpacity?(opacity: number): void
   setTheme(theme: AppTheme): void
   setLanguage(language: AppLanguage): void
   setProfile(profile: ProfileInfo): void
@@ -195,6 +197,8 @@ export interface WindowManagerOptions {
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  initialWindowOpacity?: number
+  onWindowFocusChanged?: (focused: boolean) => void
   onDisplayMetricsChanged?: () => void
   onGreeAuthPreconnectRequested?: () => void
   /** Passive favicon capture for external pages opened in the main game view. */
@@ -284,6 +288,7 @@ export class WindowManager {
   private startupShellLoadedAtMs: number | null = null
   private sidePanelManageOpen = false
   private alwaysOnTop = false
+  private windowOpacity = 1
   private keepRunningInBackground = true
   private overlayPersistentWhenUnfocused = true
   private wasVisibleBeforeBossKey = false
@@ -346,6 +351,7 @@ export class WindowManager {
   ) => void
   private onCompanionOpenRequested?: (url?: string) => void
   private onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
+  private onWindowFocusChanged?: (focused: boolean) => void
   private onDisplayMetricsChanged?: () => void
   private cleanupScreenDisplayListeners: (() => void) | null = null
   private onGreeAuthPreconnectRequested?: () => void
@@ -453,6 +459,10 @@ export class WindowManager {
     )
     this.onCompanionOpenRequested = options.onCompanionOpenRequested
     this.onAlwaysOnTopChanged = options.onAlwaysOnTopChanged
+    if (typeof options.initialWindowOpacity === 'number' && Number.isFinite(options.initialWindowOpacity)) {
+      this.windowOpacity = options.initialWindowOpacity
+    }
+    this.onWindowFocusChanged = options.onWindowFocusChanged
     this.onDisplayMetricsChanged = options.onDisplayMetricsChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
     this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
@@ -500,6 +510,7 @@ export class WindowManager {
           this.overlayCoord.trackPopupWindow(popup, {
             isClosingOrDisposed: this.isClosing || this.isDisposed,
             alwaysOnTop: this.alwaysOnTop,
+            windowOpacity: this.windowOpacity,
             usesAppIcon: opts?.usesAppIcon,
           }),
         onBeforeInputEvent: (input, source) => {
@@ -598,6 +609,7 @@ export class WindowManager {
       delegate.setGameEntry(this.gameEntry)
       delegate.setKeepRunningInBackground(this.keepRunningInBackground)
       delegate.syncAlwaysOnTop(this.alwaysOnTop)
+      delegate.syncOpacity?.(this.windowOpacity)
       this.setDelegatePrimarySidePanelAudioEnabled(this.primarySidePanelAudioEnabled, delegate)
       delegate.setActiveTabState(this.activeTab, this.sidePanelManageOpen)
     }
@@ -639,6 +651,7 @@ export class WindowManager {
     this.overlayCoord.trackPopupWindow(popup, {
       isClosingOrDisposed: this.isClosing || this.isDisposed,
       alwaysOnTop: this.alwaysOnTop,
+      windowOpacity: this.windowOpacity,
       usesAppIcon: options?.usesAppIcon,
     })
   }
@@ -1793,6 +1806,13 @@ export class WindowManager {
     this.toolPanelDelegate?.syncAlwaysOnTop(this.alwaysOnTop)
   }
 
+  setWindowOpacity(opacity: number): void {
+    this.windowOpacity = opacity
+    applyOpacityToWindow(this.mainWindow, opacity)
+    this.overlayCoord.syncOpacity(this.mainWindow, opacity)
+    this.toolPanelDelegate?.syncOpacity?.(opacity)
+  }
+
   isOnboardingActive(): boolean {
     return this.onboardingActive
   }
@@ -2499,6 +2519,9 @@ export class WindowManager {
     if (this.alwaysOnTop) {
       mainWindow.setAlwaysOnTop(true, 'floating')
     }
+    if (this.windowOpacity < 1) {
+      applyOpacityToWindow(mainWindow, this.windowOpacity)
+    }
 
     mainWindow.on('resize', () => {
       this.stopTopChromeMotion()
@@ -2550,6 +2573,7 @@ export class WindowManager {
       if (this.isImmersiveHoverWatchRequired()) {
         this.syncImmersiveHoverWatch()
       }
+      this.onWindowFocusChanged?.(true)
     })
     mainWindow.on('always-on-top-changed', (_e, isOnTop) => {
       if (this.alwaysOnTop !== isOnTop) {
@@ -2586,6 +2610,7 @@ export class WindowManager {
       if (this.isImmersiveHoverWatchRequired()) {
         this.syncImmersiveHoverWatch()
       }
+      this.onWindowFocusChanged?.(false)
     })
     mainWindow.on('close', () => {
       this.isClosing = true

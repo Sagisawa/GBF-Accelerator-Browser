@@ -27,6 +27,8 @@ export interface AppSettingsChangeSet {
   immersiveHoverArea: boolean
   /** Drag-band height or handle opacity; both are read by `syncImmersiveHandleOverlay`. */
   immersiveHandle: boolean
+  /** Window opacity slider or its "only when unfocused" mode changed. */
+  windowOpacity: boolean
   homePage: boolean
   gameEntry: boolean
   /** Persistent address bar visibility, search engine, or the saved quick-site list. */
@@ -77,6 +79,7 @@ function allChanges(next: AppSettings): AppSettingsChangeSet {
     immersiveHoverDelayMs: true,
     immersiveHoverArea: true,
     immersiveHandle: true,
+    windowOpacity: true,
     homePage: true,
     gameEntry: true,
     addressBar: true,
@@ -119,6 +122,9 @@ export function diffAppSettingsChanges(
     immersiveHandle:
       prev.immersiveDragAreaHeightPx !== next.immersiveDragAreaHeightPx ||
       prev.immersiveHandleOpacity !== next.immersiveHandleOpacity,
+    windowOpacity:
+      prev.windowOpacity !== next.windowOpacity ||
+      prev.windowOpacityOnlyWhenUnfocused !== next.windowOpacityOnlyWhenUnfocused,
     homePage: !equalHomePage(prev.homePage, next.homePage),
     gameEntry: prev.gameEntry !== next.gameEntry,
     addressBar:

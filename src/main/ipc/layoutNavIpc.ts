@@ -17,6 +17,7 @@ import {
   resolveCompanionStartPageUrl,
   sanitizeCompanionStartPage,
   sanitizeTopChromeOrder,
+  WINDOW_OPACITY_PRESETS,
   type ActiveRightTab,
   type CompanionStartPageMode,
   type CompanionTitlebarActionPayload,
@@ -406,6 +407,40 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           runtime.windowManager.toggleAlwaysOnTop()
         },
       },
+      (() => {
+        const settings = ctx.appSettingsManager?.getSettings?.()
+        const currentOpacity = settings?.windowOpacity ?? 1
+        const onlyWhenUnfocused = Boolean(settings?.windowOpacityOnlyWhenUnfocused)
+        const opacityPercent = Math.round(currentOpacity * 100)
+        return {
+          label:
+            opacityPercent < 100
+              ? ctx.t('menus.toolbar.windowOpacityMenuActive', { percent: opacityPercent })
+              : ctx.t('menus.toolbar.windowOpacityMenu'),
+          submenu: [
+            ...[...WINDOW_OPACITY_PRESETS].reverse().map((preset) => {
+              const pct = Math.round(preset * 100)
+              return {
+                label: pct === 100 ? ctx.t('menus.toolbar.windowOpacityOpaque') : `${pct}%`,
+                type: 'radio' as const,
+                checked: Math.abs(currentOpacity - preset) <= 0.001,
+                click: () => {
+                  ctx.appSettingsManager?.setWindowOpacity?.(preset)
+                },
+              }
+            }),
+            { type: 'separator' as const },
+            {
+              label: ctx.t('menus.toolbar.windowOpacityOnlyWhenUnfocused'),
+              type: 'checkbox' as const,
+              checked: onlyWhenUnfocused,
+              click: () => {
+                ctx.appSettingsManager?.setWindowOpacityOnlyWhenUnfocused?.(!onlyWhenUnfocused)
+              },
+            },
+          ],
+        }
+      })(),
       {
         label: ctx.t('menus.toolbar.immersiveMode', {
           shortcut: getImmersiveModeShortcutLabel(process.platform),

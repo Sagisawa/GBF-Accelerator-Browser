@@ -58,6 +58,8 @@ import {
 import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import { applyOpacityToWindow } from './windowOpacityController'
+import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import type { DiagnosticsSink } from './diagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
@@ -232,6 +234,9 @@ export class CompanionWindowManager {
   private readonly getTrackpadSwipeConfig?: () => TrackpadSwipeConfig
   private readonly diagnosticsSink?: DiagnosticsSink
   private overlayPersistentWhenUnfocused = true
+  private windowOpacity = 1
+  private readonly getDefaultWindowOpacity?: () => number
+  private readonly onWindowFocusChanged?: (focused: boolean) => void
   private readonly onNavigateMainWindow?: (url: string) => void
   private readonly onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   private readonly onOpenFloatingBallSettings?: () => void
@@ -278,6 +283,9 @@ export class CompanionWindowManager {
     this.getTrackpadSwipeConfig = options.getTrackpadSwipeConfig
     this.overlayPersistentWhenUnfocused =
       options.getOverlayPersistentWhenUnfocused?.() ?? true
+    this.getDefaultWindowOpacity = options.getDefaultWindowOpacity
+    this.windowOpacity = options.getDefaultWindowOpacity?.() ?? 1
+    this.onWindowFocusChanged = options.onWindowFocusChanged
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
@@ -981,6 +989,10 @@ export class CompanionWindowManager {
     if (alwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
     }
+    const initialOpacity = this.getDefaultWindowOpacity?.() ?? this.windowOpacity
+    if (initialOpacity < 1) {
+      applyOpacityToWindow(win, initialOpacity)
+    }
 
     const gameClipView = new View()
     win.contentView.addChildView(gameClipView, 0)
@@ -1195,7 +1207,8 @@ export class CompanionWindowManager {
         }
         if (
           isWindowsF5ReloadShortcut(input, process.platform) &&
-          !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+          !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5') &&
+          !this.floatingBallManager?.hasActiveKeymap('F5')
         ) {
           event.preventDefault()
           this.reloadEntry(entry)
@@ -1233,6 +1246,11 @@ export class CompanionWindowManager {
     bookmarkOverlay.init(win)
     floatingBallOverlay.init(win)
     this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
+    if (initialOpacity < 1) {
+      bookmarkOverlay.syncOpacity(initialOpacity)
+      floatingBallOverlay.syncOpacity(initialOpacity)
+      gestureOverlay.syncOpacity(initialOpacity)
+    }
 
     this.registerOverlayManagers(entry)
     this.configureWindowOpenHandler(wc, entry)
@@ -1330,6 +1348,7 @@ export class CompanionWindowManager {
     win.on('focus', () => {
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      this.onWindowFocusChanged?.(true)
     })
     win.on('minimize', () => {
       this.stopEntryTopChromeMotion(entry)
@@ -1353,6 +1372,7 @@ export class CompanionWindowManager {
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      this.onWindowFocusChanged?.(false)
     })
     win.on('close', () => {
       this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
@@ -1400,7 +1420,10 @@ export class CompanionWindowManager {
     win.on('app-command', (event, cmd) => {
       if (cmd !== 'browser-backward' && cmd !== 'browser-forward') return
       const baseKey = cmd === 'browser-backward' ? '鼠标侧键1' : '鼠标侧键2'
-      if (this.bookmarkManager?.handleAppCommand(baseKey, entry.runtimeKey)) {
+      if (
+        this.bookmarkManager?.handleAppCommand(baseKey, entry.runtimeKey) ||
+        this.floatingBallManager?.handleAppCommand(baseKey, entry.runtimeKey)
+      ) {
         event.preventDefault()
       }
     })
@@ -2159,13 +2182,17 @@ export class CompanionWindowManager {
         this.focusEntryAddressBar(entry)
         return
       }
-      if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
+      if (
+        this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey) ||
+        this.floatingBallManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)
+      ) {
         event.preventDefault()
         return
       }
       if (
         isWindowsF5ReloadShortcut(input, process.platform) &&
-        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5') &&
+        !this.floatingBallManager?.hasActiveKeymap('F5')
       ) {
         event.preventDefault()
         this.reloadEntry(entry)
@@ -2186,7 +2213,15 @@ export class CompanionWindowManager {
     })
 
     wc.on('before-mouse-event', (event, mouse) => {
-      if (this.bookmarkManager?.handleBeforeMouseEvent(mouse, 'game', entry.runtimeKey)) {
+      if (
+        dispatchBeforeMouseKeymap({
+          mouse,
+          source: 'game',
+          runtimeId: entry.runtimeKey,
+          bookmarkManager: this.bookmarkManager,
+          floatingBallManager: this.floatingBallManager,
+        })
+      ) {
         event.preventDefault()
       }
     })
@@ -2256,6 +2291,7 @@ export class CompanionWindowManager {
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
+      this.floatingBallManager?.setGameInputFocused(false, entry.runtimeKey)
       setModifierGestureInputFocused(entry.runtimeKey, false)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -2388,13 +2424,17 @@ export class CompanionWindowManager {
         this.focusEntryAddressBar(entry)
         return
       }
-      if (this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)) {
+      if (
+        this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey) ||
+        this.floatingBallManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)
+      ) {
         event.preventDefault()
         return
       }
       if (
         isWindowsF5ReloadShortcut(input, process.platform) &&
-        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5')
+        !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5') &&
+        !this.floatingBallManager?.hasActiveKeymap('F5')
       ) {
         event.preventDefault()
         this.reloadEntry(entry)
@@ -2414,7 +2454,15 @@ export class CompanionWindowManager {
       }
     })
     wc.on('before-mouse-event', (event, mouse) => {
-      if (this.bookmarkManager?.handleBeforeMouseEvent(mouse, 'game', entry.runtimeKey)) {
+      if (
+        dispatchBeforeMouseKeymap({
+          mouse,
+          source: 'game',
+          runtimeId: entry.runtimeKey,
+          bookmarkManager: this.bookmarkManager,
+          floatingBallManager: this.floatingBallManager,
+        })
+      ) {
         event.preventDefault()
       }
     })
@@ -3503,6 +3551,21 @@ export class CompanionWindowManager {
         this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
         this.pushEntryTitlebarState(entry)
       }
+    }
+  }
+
+  syncWindowOpacity(opacity: number): void {
+    this.windowOpacity = opacity
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed()) {
+        applyOpacityToWindow(entry.win, opacity)
+        for (const child of entry.win.getChildWindows()) {
+          applyOpacityToWindow(child, opacity)
+        }
+      }
+      entry.bookmarkOverlay.syncOpacity(opacity)
+      entry.floatingBallOverlay.syncOpacity(opacity)
+      entry.gestureOverlay.syncOpacity(opacity)
     }
   }
 

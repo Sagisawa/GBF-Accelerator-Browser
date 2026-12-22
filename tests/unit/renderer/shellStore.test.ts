@@ -188,6 +188,8 @@ describe('useShellStore (happy-dom)', () => {
         error: null,
       })),
       getDownloads: vi.fn(async () => []),
+      addFloatingBall: vi.fn(async () => createDefaultFloatingBallState()),
+      updateFloatingBall: vi.fn(async () => createDefaultFloatingBallState()),
       onManagedProxyStateChanged: on('managedProxy'),
       onSseStatus: on('sseStatus'),
       onSseLogs: on('sseLogs'),
@@ -535,6 +537,24 @@ describe('useShellStore (happy-dom)', () => {
 
     expect(store.pendingExperimentalSection).toBe('update')
     expect(mockApi.setActiveTab).toHaveBeenCalledWith('experimental')
+    store.dispose()
+  })
+
+  it('preserves keymap in plain IPC payloads for addFloatingBall and updateFloatingBall', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    const updatedState = createDefaultFloatingBallState()
+    updatedState.balls[0].keymap = 'Alt+1'
+    mockApi.updateFloatingBall.mockResolvedValueOnce(updatedState)
+
+    await store.updateFloatingBall('ball-1', { keymap: 'Alt+1' })
+    expect(mockApi.updateFloatingBall).toHaveBeenCalledWith('ball-1', { keymap: 'Alt+1' })
+    expect(store.floatingBallState.balls[0].keymap).toBe('Alt+1')
+
+    await store.addFloatingBall({ name: 'Raid', keymap: 'F2' })
+    expect(mockApi.addFloatingBall).toHaveBeenCalledWith({ name: 'Raid', keymap: 'F2' })
+
     store.dispose()
   })
 })

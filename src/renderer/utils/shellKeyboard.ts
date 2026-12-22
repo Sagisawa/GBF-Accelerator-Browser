@@ -1,4 +1,5 @@
 import { hasNonReloadBookmarkKeymap, type BookmarkItem } from '@shared/bookmarks'
+import type { FloatingBallState } from '@shared/floatingBall'
 import { isWindowsF5ReloadShortcut } from '@shared/platform'
 
 export interface ShellF5KeyboardStore {
@@ -7,6 +8,7 @@ export interface ShellF5KeyboardStore {
   appSettingsLoaded: boolean
   appSettings: { onboardingCompleted: boolean }
   bookmarkState: { list: BookmarkItem[] }
+  floatingBallState?: FloatingBallState
   reloadGame: () => void
 }
 
@@ -43,6 +45,12 @@ export function handleShellF5ReloadKeyDown(
   if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return false
   if (isEditableKeyboardTarget(event.target)) return false
   if (hasNonReloadBookmarkKeymap(store.bookmarkState.list, 'F5')) return false
+  if (
+    store.floatingBallState?.enabled &&
+    store.floatingBallState.balls.some((ball) => ball.enabled && ball.keymap.trim() === 'F5')
+  ) {
+    return false
+  }
   event.preventDefault()
   store.reloadGame()
   return true

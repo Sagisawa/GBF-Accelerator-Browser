@@ -9,6 +9,7 @@ import {
   setMacWindowExcludedFromWindowsMenu,
 } from './macClipHelper'
 import { registerWinCursorMoveListener } from './winSnapHelper'
+import { applyOpacityToWindow } from './windowOpacityController'
 
 export function overlayBoundsEqual(a: Rectangle | null, b: Rectangle): boolean {
   if (!a) return false
@@ -159,6 +160,7 @@ export class TransparentOverlayWindow {
   private lastBounds: Rectangle | null = null
   private interactive = false
   private interactionActive = false
+  private opacity = 1
   private cursorWasInside = false
   private lastForwardedLocal: { x: number; y: number } | null = null
   private unregisterMacMouseListener: (() => void) | null = null
@@ -230,6 +232,18 @@ export class TransparentOverlayWindow {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
     } else if (parent && !parent.isDestroyed() && typeof parent.isAlwaysOnTop === 'function' && parent.isAlwaysOnTop()) {
       overlay.setAlwaysOnTop(true, this.alwaysOnTopLevel ?? 'floating')
+    }
+    const parentOpacity =
+      parent && !parent.isDestroyed() && typeof parent.getOpacity === 'function'
+        ? parent.getOpacity()
+        : undefined
+    const initialOpacity =
+      typeof parentOpacity === 'number' && Number.isFinite(parentOpacity)
+        ? parentOpacity
+        : this.opacity
+    this.opacity = initialOpacity
+    if (initialOpacity < 1) {
+      applyOpacityToWindow(overlay, initialOpacity)
     }
     if (!this.backgroundThrottling && typeof overlay.webContents.setBackgroundThrottling === 'function') {
       overlay.webContents.setBackgroundThrottling(false)
@@ -525,6 +539,11 @@ export class TransparentOverlayWindow {
     } else {
       this.overlayWindow.setAlwaysOnTop(false)
     }
+  }
+
+  syncOpacity(opacity: number): void {
+    this.opacity = opacity
+    applyOpacityToWindow(this.overlayWindow, opacity)
   }
 
   isInteractive(): boolean {

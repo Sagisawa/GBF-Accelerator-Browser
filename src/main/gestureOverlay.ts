@@ -51,6 +51,10 @@ export class GestureOverlay {
     this.parentWindow = parent
   }
 
+  syncOpacity(opacity: number): void {
+    this.host.syncOpacity(opacity)
+  }
+
   /**
    * Creates the overlay ahead of the first rendered frame. `GestureManager` schedules this
    * after startup settles (with an immediate fallback on pointer-down) only while gestures

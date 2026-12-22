@@ -9,9 +9,11 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { Menu } from 'electron'
 import { FloatingBallManager, type FloatingBallRuntimeHandlers } from '../../src/main/floatingBallManager'
 import type { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
 import {
+  assignFloatingBallKeymap,
   computeFloatingBallPixelPos,
   createDefaultFloatingBallState,
   DEFAULT_FLOATING_BALL_COLOR,
@@ -22,6 +24,7 @@ import {
   hexToRgb,
   pixelPosToFloatingBallRatio,
   sanitizeFloatingBallColor,
+  sanitizeFloatingBallKeymap,
   sanitizeFloatingBallOpacity,
   sanitizeFloatingBallPosition,
   sanitizeFloatingBallState,
@@ -456,6 +459,148 @@ describe('FloatingBallManager', () => {
     expect(mgr.getState().reloadOnSameUrl).toBe(true)
     const reloaded = new FloatingBallManager({ profileDataDir: dir })
     expect(reloaded.getState().reloadOnSameUrl).toBe(true)
+
+    mgr.dispose()
+    reloaded.dispose()
+  })
+
+  it('sanitizes, deduplicates, and triggers keyboard/mouse shortcuts with focus & external-URL guards', () => {
+    expect(sanitizeFloatingBallKeymap('  Alt+1  ')).toBe('Alt+1')
+    expect(sanitizeFloatingBallKeymap('鼠标左键')).toBe('')
+    expect(sanitizeFloatingBallKeymap('鼠标侧键1')).toBe('鼠标侧键1')
+
+    const sanitized = sanitizeFloatingBallState({
+      enabled: true,
+      balls: [
+        { id: 'b1', name: 'One', keymap: 'F2' },
+        { id: 'b2', name: 'Two', keymap: 'F2' },
+        { id: 'b3', name: 'Three', keymap: '鼠标右键' },
+      ],
+    })
+    expect(sanitized.balls.map((b) => b.keymap)).toEqual(['F2', '', ''])
+
+    const reassigned = assignFloatingBallKeymap(sanitized.balls, 'b2', 'F2')
+    expect(reassigned.map((b) => b.keymap)).toEqual(['', 'F2', ''])
+
+    const dir = makeTempDir('fb-shortcuts-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+    const mainOv = createMockOverlay()
+    const compOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+    const compHandlers = createMockHandlers('https://game.granbluefantasy.jp/#mypage')
+    mgr.registerRuntime('default', mainOv.overlay, mainHandlers.handlers)
+    mgr.registerRuntime('default::companion:1', compOv.overlay, compHandlers.handlers)
+
+    const ball1Id = mgr.getState().balls[0].id
+    mgr.saveCurrentUrl(ball1Id, 'default')
+    mgr.updateBall(ball1Id, { keymap: 'F2' })
+    mgr.addBall({ name: 'Side', keymap: '鼠标侧键1' })
+    const ball2Id = mgr.getState().balls[1].id
+
+    // Reassigning F2 to ball2 clears ball1
+    mgr.updateBall(ball2Id, { keymap: 'F2' })
+    expect(mgr.getState().balls.map((b) => b.keymap)).toEqual(['', 'F2'])
+    // Restore distinct bindings
+    mgr.updateBall(ball1Id, { keymap: 'Alt+1' })
+    mgr.updateBall(ball2Id, { keymap: '鼠标侧键1' })
+    expect(mgr.hasActiveKeymap('Alt+1')).toBe(true)
+    expect(mgr.hasActiveKeymap('鼠标侧键1')).toBe(true)
+
+    // Keyboard shortcut navigates the targeted runtime
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+    const keyEvent = {
+      type: 'keyDown' as const,
+      key: '1',
+      code: 'Digit1',
+      alt: true,
+      control: false,
+      shift: false,
+      meta: false,
+      location: 0,
+      isAutoRepeat: false,
+      isComposing: false,
+      modifiers: ['alt'],
+    }
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'shell', 'default')).toBe(false)
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(true)
+    expect(mainHandlers.navigated.at(-1)).toBe('https://game.granbluefantasy.jp/#quest/assist')
+    expect(compHandlers.navigated).toHaveLength(0)
+
+    // Companion window triggers on its own runtime
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default::companion:1')).toBe(true)
+    expect(compHandlers.navigated.at(-1)).toBe('https://game.granbluefantasy.jp/#quest/assist')
+
+    // Ignored when input is focused in the game page
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+    mgr.setGameInputFocused(true, 'default')
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(false)
+    mgr.setGameInputFocused(false, 'default')
+
+    // Ignored on external browsing sites
+    mainHandlers.setUrl('https://gbf.wiki/Main_Page')
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(false)
+    expect(mgr.handleAppCommand('鼠标侧键1', 'default')).toBe(false)
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+
+    // Mouse side button triggers empty ball -> emits empty feedback & suppresses app-command + mouseUp
+    expect(
+      mgr.handleBeforeMouseEvent(
+        { type: 'mouseDown', button: 'back' as never, x: 10, y: 10, modifiers: [] },
+        'game',
+        'default',
+      ),
+    ).toBe(true)
+    expect(mainOv.feedbacks.at(-1)).toMatchObject({ ballId: ball2Id, kind: 'empty' })
+    expect(mgr.handleAppCommand('鼠标侧键1', 'default')).toBe(true)
+    expect(
+      mgr.handleBeforeMouseEvent(
+        { type: 'mouseUp', button: 'back' as never, x: 10, y: 10, modifiers: [] },
+        'game',
+        'default',
+      ),
+    ).toBe(true)
+
+    // Modified mouse shortcut defers to DOM IPC when before-mouse-event lacks modifiers
+    mgr.updateBall(ball2Id, { keymap: 'Shift+鼠标侧键1' })
+    const backMouseDownWithoutMods = {
+      type: 'mouseDown' as const,
+      button: 'back' as never,
+      x: 10,
+      y: 10,
+    }
+    expect(mgr.shouldDeferBeforeMouseEvent(backMouseDownWithoutMods, 'game')).toBe(true)
+    expect(mgr.shouldDeferBeforeMouseEvent(backMouseDownWithoutMods, 'shell')).toBe(false)
+    expect(mgr.handleBeforeMouseEvent(backMouseDownWithoutMods, 'game', 'default')).toBe(false)
+    expect(mgr.handleMouseKeymap('Shift+鼠标侧键1', 'game', 'default')).toBe(true)
+
+    // Disabled ball or master switch disables shortcut triggers
+    mgr.updateBall(ball1Id, { enabled: false })
+    expect(mgr.hasActiveKeymap('Alt+1')).toBe(false)
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(false)
+    mgr.updateBall(ball1Id, { enabled: true })
+    mgr.updateConfig({ enabled: false })
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(false)
+    mgr.updateConfig({ enabled: true })
+
+    // Context menu includes formatted shortcut label
+    const buildMenuMock = vi.mocked(Menu.buildFromTemplate)
+    buildMenuMock.mockClear()
+    const fakeHostWin = { isDestroyed: () => false } as never
+    mgr.registerRuntime('menu-rt', mainOv.overlay, {
+      ...mainHandlers.handlers,
+      getHostWindow: () => fakeHostWin,
+    })
+    mgr.showContextMenu(ball1Id, 'menu-rt')
+    expect(buildMenuMock).toHaveBeenCalled()
+    const template = buildMenuMock.mock.calls.at(-1)![0]
+    expect(template.some((item) => typeof item.label === 'string' && item.label.includes('(Alt+1)'))).toBe(
+      true,
+    )
+
+    // Persists keymaps across reloads
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().balls.find((b) => b.id === ball1Id)?.keymap).toBe('Alt+1')
+    expect(reloaded.getState().balls.find((b) => b.id === ball2Id)?.keymap).toBe('Shift+鼠标侧键1')
 
     mgr.dispose()
     reloaded.dispose()

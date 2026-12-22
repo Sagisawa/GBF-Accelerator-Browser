@@ -48,6 +48,7 @@ describe('diffAppSettingsChanges', () => {
         'toolPanelAttachment',
         'topChromeLayout',
         'trackpadSwipe',
+        'windowOpacity',
       ].sort(),
     )
   })
@@ -298,5 +299,21 @@ describe('diffAppSettingsChanges', () => {
       makeSettings({ ...prev, topChromeOrder: 'bookmarks-first' }),
     )
     expect(changedGroups(orderChanged)).toEqual(['topChromeLayout'])
+  })
+
+  it('flags only windowOpacity when windowOpacity or windowOpacityOnlyWhenUnfocused changes', () => {
+    const prev = makeSettings({ windowOpacity: 1, windowOpacityOnlyWhenUnfocused: false })
+
+    expect(
+      changedGroups(diffAppSettingsChanges(prev, makeSettings({ ...prev, windowOpacity: 0.6 }))),
+    ).toEqual(['windowOpacity'])
+    expect(
+      changedGroups(
+        diffAppSettingsChanges(
+          prev,
+          makeSettings({ ...prev, windowOpacityOnlyWhenUnfocused: true }),
+        ),
+      ),
+    ).toEqual(['windowOpacity'])
   })
 })

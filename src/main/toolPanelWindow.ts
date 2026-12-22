@@ -22,6 +22,7 @@ import {
   isImmersiveModeShortcut,
 } from '@shared/platform'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import { applyOpacityToWindow } from './windowOpacityController'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import type { DiagnosticsSink } from './diagnostics'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
@@ -68,6 +69,7 @@ export interface ToolPanelWindowOptions {
   initialTarouManageOpen?: boolean
   initialVisible?: boolean
   alwaysOnTop?: boolean
+  windowOpacity?: number
   keepRunningInBackground?: boolean
   primarySidePanelAudioEnabled?: boolean
   /** @deprecated use primarySidePanelAudioEnabled */
@@ -86,6 +88,7 @@ export interface ToolPanelWindowOptions {
   onToggleAlwaysOnTop?: () => void
   onFocusAddressBar?: () => void
   onBeforeInputEvent?: (input: Electron.Input, source: 'shell') => boolean
+  onWindowFocusChanged?: (focused: boolean) => void
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
   playAudioFallback?: (audioUrl: string, volume: number) => void
   diagnosticsSink?: DiagnosticsSink
@@ -116,6 +119,7 @@ export class ToolPanelWindow {
   private sidePanelManageOpen: boolean
   private visibleDesired: boolean
   private alwaysOnTop: boolean
+  private windowOpacity: number
   private keepRunningInBackground: boolean
   private primarySidePanelAudioEnabled: boolean
 
@@ -141,6 +145,7 @@ export class ToolPanelWindow {
     )
     this.visibleDesired = Boolean(options.initialVisible)
     this.alwaysOnTop = Boolean(options.alwaysOnTop)
+    this.windowOpacity = typeof options.windowOpacity === 'number' ? options.windowOpacity : 1
     this.keepRunningInBackground = options.keepRunningInBackground ?? true
     this.primarySidePanelAudioEnabled = Boolean(
       options.primarySidePanelAudioEnabled ?? options.tarouSoundEnabled,
@@ -256,6 +261,17 @@ export class ToolPanelWindow {
     const win = this.getWindow()
     if (win) {
       win.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+    }
+  }
+
+  syncOpacity(opacity: number): void {
+    this.windowOpacity = opacity
+    const win = this.getWindow()
+    if (win) {
+      applyOpacityToWindow(win, opacity)
+      for (const child of win.getChildWindows()) {
+        applyOpacityToWindow(child, opacity)
+      }
     }
   }
 
@@ -405,6 +421,9 @@ export class ToolPanelWindow {
     if (this.alwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
     }
+    if (this.windowOpacity < 1) {
+      applyOpacityToWindow(win, this.windowOpacity)
+    }
 
     win.webContents.on('page-title-updated', (event) => {
       event.preventDefault()
@@ -447,6 +466,12 @@ export class ToolPanelWindow {
     win.on('show', () => {
       this.updateSidePanelBounds()
       this.ensureSidePanelMountedWhenVisible()
+    })
+    win.on('focus', () => {
+      this.options.onWindowFocusChanged?.(true)
+    })
+    win.on('blur', () => {
+      this.options.onWindowFocusChanged?.(false)
     })
     win.on('restore', () => {
       this.updateSidePanelBounds()

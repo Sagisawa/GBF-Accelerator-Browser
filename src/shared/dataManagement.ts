@@ -113,6 +113,8 @@ export interface BrowserConfigBundle {
     immersiveHoverArea?: ImmersiveHoverArea
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
+    windowOpacity?: number
+    windowOpacityOnlyWhenUnfocused?: boolean
     extensionInGameToastEnabled?: boolean
     extensionDesktopNotificationEnabled?: boolean
     addressBarVisible?: boolean

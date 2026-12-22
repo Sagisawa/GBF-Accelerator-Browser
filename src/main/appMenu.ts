@@ -9,6 +9,7 @@ export interface MacAppMenuActions {
   onReloadGame: () => void
   onFocusAddressBar?: () => void
   onToggleAlwaysOnTop?: () => void
+  onResetWindowOpacity?: () => void
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomReset: () => void
@@ -40,6 +41,7 @@ interface MenuLabels {
   fullScreen: string
   window: string
   alwaysOnTop: string
+  resetWindowOpacity: string
   minimize: string
   zoom: string
   close: string
@@ -73,6 +75,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       fullScreen: 'フルスクリーンにする',
       window: 'ウインドウ',
       alwaysOnTop: '常に手前に表示',
+      resetWindowOpacity: 'ウィンドウ不透明度を 100% に戻す',
       minimize: 'しまう',
       zoom: '拡大/縮小',
       close: 'ウインドウを閉じる',
@@ -105,6 +108,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       fullScreen: 'Toggle Full Screen',
       window: 'Window',
       alwaysOnTop: 'Always on Top',
+      resetWindowOpacity: 'Reset Window Opacity (100%)',
       minimize: 'Minimize',
       zoom: 'Zoom',
       close: 'Close Window',
@@ -136,6 +140,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
     fullScreen: '进入/退出全屏幕',
     window: '窗口',
     alwaysOnTop: '窗口始终置顶',
+    resetWindowOpacity: '恢复窗口 100% 不透明',
     minimize: '最小化',
     zoom: '缩放',
     close: '关闭窗口',
@@ -240,6 +245,10 @@ export function buildMacApplicationMenuTemplate(
           label: L.alwaysOnTop,
           accelerator: 'Cmd+T',
           click: () => actions.onToggleAlwaysOnTop?.(),
+        },
+        {
+          label: L.resetWindowOpacity,
+          click: () => actions.onResetWindowOpacity?.(),
         },
         { type: 'separator' },
         { role: 'front', label: L.front },

@@ -122,6 +122,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       setOverlayInteractive: vi.fn(),
       setOverlayInteractionActive: vi.fn(),
       showContextMenu: vi.fn(),
+      handleMouseKeymap: vi.fn(() => false),
+      setGameInputFocused: vi.fn(),
     }
 
     const runtime = {
@@ -279,6 +281,14 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         setTopChromeOrder: vi.fn((topChromeOrder: string) => ({
           ...appSettings,
           topChromeOrder,
+        })),
+        setWindowOpacity: vi.fn((windowOpacity: number) => ({
+          ...appSettings,
+          windowOpacity,
+        })),
+        setWindowOpacityOnlyWhenUnfocused: vi.fn((windowOpacityOnlyWhenUnfocused: boolean) => ({
+          ...appSettings,
+          windowOpacityOnlyWhenUnfocused,
         })),
         completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
@@ -813,6 +823,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const shellOnlyHandles: Array<[string, () => unknown[]]> = [
       [IPC_CHANNELS.APP_SET_GAME_ENTRY, () => ['web']],
       [IPC_CHANNELS.APP_SET_THEME, () => ['dark']],
+      [IPC_CHANNELS.APP_SET_WINDOW_OPACITY, () => [0.6]],
+      [IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, () => [true]],
       [IPC_CHANNELS.APP_SET_LANGUAGE, () => ['ja']],
       [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
       [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, () => [false]],
@@ -937,8 +949,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       altKey: false,
     })
     expect(bookmarkManager.handleMouseKeymap).toHaveBeenCalled()
+    expect(floatingBallManager.handleMouseKeymap).toHaveBeenCalledWith('鼠标中键', 'game', 'default')
     ipcOnListeners.get(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED)!(gameEvent, true)
     expect(bookmarkManager.setGameInputFocused).toHaveBeenCalledWith(true, 'default')
+    expect(floatingBallManager.setGameInputFocused).toHaveBeenCalledWith(true, 'default')
 
     // Unknown senders gain nothing from those overlay/game channels.
     ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT)!(unknownEvent, { button: 1 })

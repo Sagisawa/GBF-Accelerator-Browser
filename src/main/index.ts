@@ -57,6 +57,7 @@ import { createElectronManualRedirectFetch } from './electronFetch'
 import { UpdaterManager } from './updaterManager'
 import { isMacScrollSwipeMonitorActive } from './macClipHelper'
 import { isSystemSwipeBetweenPagesEnabled } from './macTrackpadSwipeBack'
+import { WindowOpacityController } from './windowOpacityController'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -103,6 +104,7 @@ let quickSiteFaviconService: QuickSiteFaviconService | null = null
 let updateDialogWindow: UpdateDialogWindow | null = null
 let updaterManager: UpdaterManager | null = null
 let backgroundPowerBlocker: BackgroundPowerBlocker | null = null
+let windowOpacityController: WindowOpacityController | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
@@ -376,6 +378,14 @@ async function launchProfileRuntime(
     onToolPanelHidden: (win) => {
       ipcBridge?.closeTabOverflowMenuForParent(win)
     },
+    getEffectiveWindowOpacity: () => windowOpacityController?.getEffectiveOpacity() ?? 1,
+    onWindowFocusChanged: (focused) => {
+      if (focused) {
+        windowOpacityController?.handleWindowFocus()
+      } else {
+        windowOpacityController?.handleWindowBlur()
+      }
+    },
     onClosed: (closedId, closedByDispose) => {
       // Hibernate / account switch deletes the runtime from `runtimes` *before* awaiting
       // `dispose()`, so a re-launch for the same id can already own the slot when this stale
@@ -475,6 +485,7 @@ function handleBossKeyTriggered(): void {
     for (const runtime of runtimes.values()) {
       runtime.restoreFromBossKey()
     }
+    windowOpacityController?.resync()
   }
 }
 
@@ -788,6 +799,9 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     onReloadGame: () => dispatchMenuCommand('reload'),
     onFocusAddressBar: () => dispatchMenuCommand('focusAddressBar'),
     onToggleAlwaysOnTop: () => dispatchMenuCommand('toggleAlwaysOnTop'),
+    onResetWindowOpacity: () => {
+      appSettingsManager?.setWindowOpacity(1)
+    },
     onZoomIn: () => dispatchMenuCommand('zoomIn'),
     onZoomOut: () => dispatchMenuCommand('zoomOut'),
     onZoomReset: () => dispatchMenuCommand('zoomReset'),
@@ -928,6 +942,12 @@ async function bootstrap(): Promise<void> {
       if (changes.keepRunningInBackground) {
         backgroundPowerBlocker?.sync(settings.keepRunningInBackground)
       }
+      if (changes.windowOpacity) {
+        windowOpacityController?.updateConfig({
+          windowOpacity: settings.windowOpacity,
+          onlyWhenUnfocused: settings.windowOpacityOnlyWhenUnfocused,
+        })
+      }
       if (changes.language) {
         bookmarkManager?.syncLanguage()
         syncMacApplicationMenu(settings.language)
@@ -990,6 +1010,15 @@ async function bootstrap(): Promise<void> {
 
   backgroundPowerBlocker = new BackgroundPowerBlocker()
   backgroundPowerBlocker.sync(initialSettings.keepRunningInBackground)
+  windowOpacityController = new WindowOpacityController({
+    windowOpacity: initialSettings.windowOpacity,
+    onlyWhenUnfocused: initialSettings.windowOpacityOnlyWhenUnfocused,
+    onEffectiveOpacityChanged: (opacity) => {
+      for (const runtime of runtimes.values()) {
+        runtime.syncWindowOpacity(opacity)
+      }
+    },
+  })
   syncMacApplicationMenu(initialSettings.language)
   extensionNotificationOverlay = new ExtensionNotificationOverlay({
     preloadDir: path.join(__dirname, '../preload'),
@@ -1264,7 +1293,11 @@ async function bootstrap(): Promise<void> {
   updaterManager.scheduleStartupCheck()
 
   app.on('browser-window-focus', () => {
+    windowOpacityController?.handleWindowFocus()
     void managedProxyManager?.syncIfNeeded().catch(() => {})
+  })
+  app.on('browser-window-blur', () => {
+    windowOpacityController?.handleWindowBlur()
   })
 
 }
@@ -1353,6 +1386,8 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     }
     backgroundPowerBlocker?.dispose()
     backgroundPowerBlocker = null
+    windowOpacityController?.dispose()
+    windowOpacityController = null
     diagnostics.dispose()
 
     if (engineManager) {
@@ -1399,6 +1434,8 @@ if (gotLock) {
     updaterManager = null
     backgroundPowerBlocker?.dispose()
     backgroundPowerBlocker = null
+    windowOpacityController?.dispose()
+    windowOpacityController = null
     appSettingsManager?.dispose()
     bookmarkManager?.dispose()
     gestureManager?.dispose()

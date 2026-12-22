@@ -1,12 +1,27 @@
 import path from 'node:path'
-import { Menu, type BaseWindow, type MenuItemConstructorOptions, type Rectangle } from 'electron'
 import {
+  Menu,
+  type BaseWindow,
+  type Input,
+  type MenuItemConstructorOptions,
+  type MouseInputEvent,
+  type Rectangle,
+} from 'electron'
+import { isExternalBrowsingUrl } from '@shared/addressBar'
+import {
+  describeKeyboardKey,
+  formatBookmarkKeymapLabel,
+  isUnsupportedMouseKeymap,
+} from '@shared/bookmarks'
+import {
+  assignFloatingBallKeymap,
   createDefaultFloatingBallItem,
   createDefaultFloatingBallState,
   DEFAULT_FLOATING_BALL_POSITION,
   FLOATING_BALL_MAX_COUNT,
   formatFloatingBallUrlLabel,
   sanitizeFloatingBallColor,
+  sanitizeFloatingBallKeymap,
   sanitizeFloatingBallName,
   sanitizeFloatingBallOpacity,
   sanitizeFloatingBallPosition,
@@ -32,6 +47,15 @@ import {
   type CorruptJsonFileReport,
 } from './atomicFile'
 import type { FloatingBallOverlay } from './floatingBallOverlay'
+import {
+  consumeSuppressedMouseUp,
+  describeBeforeMouseEventKey,
+  isRecentMouseAppCommand,
+  mapBeforeMouseButton,
+  mapKeyTextToMouseButtonKey,
+  type MouseBaseKey,
+  type SuppressedMouseButtonKey,
+} from './mouseKeymapHelper'
 
 export type { FloatingBallNavigateResult, FloatingBallSaveResult }
 
@@ -50,6 +74,9 @@ interface RuntimeFloatingBallContext {
   runtimeId: string
   overlay: FloatingBallOverlay
   handlers: FloatingBallRuntimeHandlers
+  gameInputFocused: boolean
+  lastMouseTrigger: { keyText: string; at: number } | null
+  suppressedMouseButtons: Map<SuppressedMouseButtonKey, number>
 }
 
 export class FloatingBallManager {
@@ -91,6 +118,9 @@ export class FloatingBallManager {
       runtimeId,
       overlay,
       handlers,
+      gameInputFocused: false,
+      lastMouseTrigger: null,
+      suppressedMouseButtons: new Map(),
     })
     this.syncOverlay(runtimeId)
   }
@@ -260,16 +290,19 @@ export class FloatingBallManager {
       return this.getState()
     }
     const base = createDefaultFloatingBallItem(this.state.balls.length + 1, this.state.balls)
+    const keymap = sanitizeFloatingBallKeymap(input?.keymap)
     const nextBall: FloatingBallItem = {
       ...base,
       name: sanitizeFloatingBallName(input?.name, base.name),
       color: sanitizeFloatingBallColor(input?.color, base.color),
       opacity: sanitizeFloatingBallOpacity(input?.opacity, base.opacity),
+      keymap,
       position: input?.position ? sanitizeFloatingBallPosition(input.position) : base.position,
     }
+    const appended = [...this.state.balls, nextBall]
     this.state = {
       ...this.state,
-      balls: [...this.state.balls, nextBall],
+      balls: keymap ? assignFloatingBallKeymap(appended, nextBall.id, keymap) : appended,
     }
     this.saveState()
     this.broadcastState()
@@ -281,6 +314,8 @@ export class FloatingBallManager {
     if (idx < 0) return this.getState()
 
     const current = this.state.balls[idx]
+    const nextKeymap =
+      patch.keymap !== undefined ? sanitizeFloatingBallKeymap(patch.keymap) : current.keymap
     const next: FloatingBallItem = {
       ...current,
       position: { ...current.position },
@@ -294,6 +329,19 @@ export class FloatingBallManager {
       ...(patch.opacity !== undefined
         ? { opacity: sanitizeFloatingBallOpacity(patch.opacity, current.opacity) }
         : {}),
+      keymap: nextKeymap,
+    }
+
+    if (patch.keymap !== undefined) {
+      const updatedBalls = [...this.state.balls]
+      updatedBalls[idx] = next
+      this.state = {
+        ...this.state,
+        balls: assignFloatingBallKeymap(updatedBalls, ballId, nextKeymap),
+      }
+      this.saveState()
+      this.broadcastState()
+      return this.getState()
     }
 
     return this.replaceBallAt(idx, next)
@@ -440,6 +488,155 @@ export class FloatingBallManager {
     return { ok: true, navigated: true }
   }
 
+  setGameInputFocused(focused: boolean, runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    ctx.gameInputFocused = Boolean(focused)
+  }
+
+  private findActiveBallByKeymap(keymap: string): FloatingBallItem | null {
+    const cleaned = keymap.trim()
+    if (!this.state.enabled || !cleaned) return null
+    return this.state.balls.find((ball) => ball.enabled && ball.keymap === cleaned) ?? null
+  }
+
+  hasActiveKeymap(keymap: string): boolean {
+    return Boolean(this.findActiveBallByKeymap(keymap))
+  }
+
+  handleBeforeInputEvent(input: Input, source: 'game' | 'shell', runtimeId?: string): boolean {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) {
+      return false
+    }
+    if (source !== 'game' || !this.state.enabled) {
+      return false
+    }
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx || ctx.gameInputFocused || isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())) {
+      return false
+    }
+
+    const keyText = describeKeyboardKey({
+      key: input.key,
+      code: input.code,
+      ctrlKey: input.control,
+      altKey: input.alt,
+      shiftKey: input.shift,
+      metaKey: input.meta,
+    })
+    if (!keyText) return false
+
+    const matched = this.findActiveBallByKeymap(keyText)
+    if (!matched) return false
+
+    this.navigateSaved(matched.id, ctx.runtimeId)
+    return true
+  }
+
+  handleMouseKeymap(keyText: string, source: 'game' | 'shell', runtimeId?: string): boolean {
+    const cleaned = typeof keyText === 'string' ? keyText.trim() : ''
+    if (!cleaned || isUnsupportedMouseKeymap(cleaned)) return false
+    if (source !== 'game' || !this.state.enabled) return false
+
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx || isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())) {
+      return false
+    }
+
+    const matched = this.findActiveBallByKeymap(cleaned)
+    if (!matched) return false
+
+    ctx.lastMouseTrigger = { keyText: cleaned, at: Date.now() }
+    const mouseButtonKey = mapKeyTextToMouseButtonKey(cleaned)
+    if (mouseButtonKey) {
+      ctx.suppressedMouseButtons.set(mouseButtonKey, ctx.lastMouseTrigger.at)
+    }
+    this.navigateSaved(matched.id, ctx.runtimeId)
+    return true
+  }
+
+  private hasModifiedMouseKeymap(baseButtonKey: MouseBaseKey): boolean {
+    if (!this.state.enabled) return false
+    const suffix = `+${baseButtonKey}`
+    return this.state.balls.some((ball) => ball.enabled && ball.keymap.endsWith(suffix))
+  }
+
+  /**
+   * Returns true when a `before-mouse-event` mouseDown lacks modifiers and this manager has a
+   * modified binding for that button, so callers defer mouseDown to `gamePreload.ts` before
+   * either bookmarks or floating balls can hijack it as an unmodified click.
+   */
+  shouldDeferBeforeMouseEvent(mouse: MouseInputEvent, source: 'game' | 'shell'): boolean {
+    if (source !== 'game' || mouse.type !== 'mouseDown' || mouse.modifiers !== undefined) {
+      return false
+    }
+    const mapped = mapBeforeMouseButton(mouse.button as string | undefined)
+    if (!mapped) return false
+    return this.hasModifiedMouseKeymap(mapped.baseKey)
+  }
+
+  handleBeforeMouseEvent(
+    mouse: MouseInputEvent,
+    source: 'game' | 'shell',
+    runtimeId?: string,
+  ): boolean {
+    const mapped = mapBeforeMouseButton(mouse.button as string | undefined)
+    if (!mapped) return false
+
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    if (mouse.type === 'mouseUp') {
+      return consumeSuppressedMouseUp(ctx.suppressedMouseButtons, mapped.mouseButtonKey)
+    }
+
+    if (mouse.type !== 'mouseDown') return false
+
+    // Defer modified mouse bindings to gamePreload.ts when before-mouse-event lacks modifiers.
+    if (
+      source === 'game' &&
+      mouse.modifiers === undefined &&
+      this.hasModifiedMouseKeymap(mapped.baseKey)
+    ) {
+      ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+      return false
+    }
+
+    const keyText = describeBeforeMouseEventKey(mapped, mouse.modifiers)
+    if (!keyText) {
+      ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+      return false
+    }
+
+    const handled = this.handleMouseKeymap(keyText, source, runtimeId)
+    if (handled) {
+      ctx.suppressedMouseButtons.set(mapped.mouseButtonKey, Date.now())
+      return true
+    }
+
+    ctx.suppressedMouseButtons.delete(mapped.mouseButtonKey)
+    return false
+  }
+
+  handleAppCommand(baseButtonKey: '鼠标侧键1' | '鼠标侧键2', runtimeId?: string): boolean {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    if (isRecentMouseAppCommand(ctx.lastMouseTrigger, baseButtonKey)) {
+      return true
+    }
+
+    if (!this.state.enabled || isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())) {
+      return false
+    }
+
+    return this.state.balls.some(
+      (ball) =>
+        ball.enabled &&
+        (ball.keymap === baseButtonKey || ball.keymap.endsWith(`+${baseButtonKey}`)),
+    )
+  }
+
   showContextMenu(ballId: string, runtimeId?: string): void {
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
@@ -450,6 +647,9 @@ export class FloatingBallManager {
 
     const savedUrl = ball.savedUrl
     const targetLabel = savedUrl ? formatFloatingBallUrlLabel(savedUrl) : ''
+    const keymapLabel = ball.keymap
+      ? formatBookmarkKeymapLabel(ball.keymap, this.getLanguage())
+      : ''
 
     const template: MenuItemConstructorOptions[] = [
       {
@@ -460,7 +660,9 @@ export class FloatingBallManager {
       },
       { type: 'separator' },
       {
-        label: this.t('menus.floatingBallMenu.navigateSaved'),
+        label: keymapLabel
+          ? `${this.t('menus.floatingBallMenu.navigateSaved')} (${keymapLabel})`
+          : this.t('menus.floatingBallMenu.navigateSaved'),
         enabled: Boolean(savedUrl),
         click: () => {
           this.navigateSaved(ball.id, ctx.runtimeId)

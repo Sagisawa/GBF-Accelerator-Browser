@@ -78,6 +78,7 @@ import {
 } from './extensionBridge/urlAndIconUtils'
 import { createElectronSessionFetch } from './electronFetch'
 import { fetchWithSafeRedirects, readResponseBytesLimited } from './userscripts/remoteFetch'
+import { applyOpacityToWindow } from './windowOpacityController'
 export type {
   BridgeExtensionState,
   BridgeHostAdapter,
@@ -113,6 +114,7 @@ export class ExtensionHostBridge {
   private debuggerAttachedExtensions = new WeakMap<WebContents, Set<string>>()
   private dockManager: WindowDockManager | null = null
   private getLanguageFn: (() => AppLanguage) | null = null
+  private popupOpacity = 1
 
   constructor(adapter: BridgeHostAdapter) {
     this.adapter = adapter
@@ -1260,6 +1262,13 @@ export class ExtensionHostBridge {
       if (!entry.win.isDestroyed()) {
         entry.win.setAlwaysOnTop(alwaysOnTop, 'floating')
       }
+    }
+  }
+
+  syncPopupsOpacity(opacity: number): void {
+    this.popupOpacity = opacity
+    for (const entry of this.popupWindows.values()) {
+      applyOpacityToWindow(entry.win, opacity)
     }
   }
 
@@ -3280,6 +3289,9 @@ export class ExtensionHostBridge {
 
     if (parentAlwaysOnTop) {
       win.setAlwaysOnTop(true, 'floating')
+    }
+    if (this.popupOpacity < 1) {
+      applyOpacityToWindow(win, this.popupOpacity)
     }
     if (opts.focused === false) {
       // Chrome's `focused: false` keeps the window visible without stealing focus.

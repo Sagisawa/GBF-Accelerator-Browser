@@ -52,6 +52,7 @@ import { ToolPanelWindow } from './toolPanelWindow'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 import { configureGameSession } from './sessionStartup'
+import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 
 export interface ProfileRuntimeOptions {
   profile: ProfileInfo
@@ -72,6 +73,8 @@ export interface ProfileRuntimeOptions {
   onClosed?: (profileId: string, closedByDispose: boolean) => void
   onToolPanelShown?: (win: BrowserWindow) => void
   onToolPanelHidden?: (win: BrowserWindow) => void
+  getEffectiveWindowOpacity?: () => number
+  onWindowFocusChanged?: (focused: boolean) => void
   diagnosticsSink?: DiagnosticsSink
   /**
    * Resolves once the engine is settled and startup proxies are applied.
@@ -108,6 +111,8 @@ export class ProfileRuntime {
   private readonly gestureManager: GestureManager
   private readonly extensionNotificationOverlay?: ExtensionNotificationOverlay
   private readonly onClosed?: (profileId: string, closedByDispose: boolean) => void
+  private readonly getEffectiveWindowOpacity?: () => number
+  private readonly onWindowFocusChanged?: (focused: boolean) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly engineReadyForSession?: Promise<void>
   private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
@@ -137,6 +142,8 @@ export class ProfileRuntime {
     this.gestureManager = options.gestureManager
     this.extensionNotificationOverlay = options.extensionNotificationOverlay
     this.onClosed = options.onClosed
+    this.getEffectiveWindowOpacity = options.getEffectiveWindowOpacity
+    this.onWindowFocusChanged = options.onWindowFocusChanged
     this.diagnosticsSink = options.diagnosticsSink
     this.engineReadyForSession = options.engineReadyForSession
 
@@ -210,6 +217,10 @@ export class ProfileRuntime {
         this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
         this.immersiveHandleOverlay.syncAlwaysOnTop(alwaysOnTop)
       },
+      initialWindowOpacity: this.getEffectiveWindowOpacity?.() ?? 1,
+      onWindowFocusChanged: (focused) => {
+        this.onWindowFocusChanged?.(focused)
+      },
       onDisplayMetricsChanged: () => {
         this.windowDockManager.handleDisplayMetricsChanged()
       },
@@ -236,6 +247,7 @@ export class ProfileRuntime {
       initialPrimaryManageOpen: initialLayout.tarouManageOpen,
       initialVisible: !initialLayout.rightCollapsed,
       alwaysOnTop: initialLayout.alwaysOnTop,
+      windowOpacity: this.getEffectiveWindowOpacity?.() ?? 1,
       keepRunningInBackground: initialSettings.keepRunningInBackground,
       primarySidePanelAudioEnabled: false,
       getGameMuted: () => this.windowManager.getLayoutState().isMuted,
@@ -270,7 +282,11 @@ export class ProfileRuntime {
         this.windowManager.focusAddressBar()
       },
       onBeforeInputEvent: (input, source) =>
-        this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
+        this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId) ||
+        this.floatingBallManager.handleBeforeInputEvent(input, source, this.profileId),
+      onWindowFocusChanged: (focused) => {
+        this.onWindowFocusChanged?.(focused)
+      },
       trackPopupWindow: (popup, opts) => {
         this.windowManager.trackPopupWindow(popup, opts)
       },
@@ -306,6 +322,10 @@ export class ProfileRuntime {
       getAnchorWindow: () => this.windowManager.getMainWindow(),
       getDefaultZoomFactor: () => this.windowManager.getLayoutState().gameZoomFactor,
       getDefaultAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
+      getDefaultWindowOpacity: () => this.getEffectiveWindowOpacity?.() ?? 1,
+      onWindowFocusChanged: (focused) => {
+        this.onWindowFocusChanged?.(focused)
+      },
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
@@ -579,20 +599,33 @@ export class ProfileRuntime {
     this.windowManager.setOnNativeDragEnded(() => {
       this.immersiveHandleOverlay.finishNativeDrag()
     })
-    this.windowManager.setOnBeforeInputEvent((input, source) =>
-      this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId),
+    this.windowManager.setOnBeforeInputEvent(
+      (input, source) =>
+        this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId) ||
+        this.floatingBallManager.handleBeforeInputEvent(input, source, this.profileId),
     )
-    this.windowManager.setIsBuiltInF5ReloadDisabled(() =>
-      this.bookmarkManager.hasNonReloadBookmarkForKey('F5'),
+    this.windowManager.setIsBuiltInF5ReloadDisabled(
+      () =>
+        this.bookmarkManager.hasNonReloadBookmarkForKey('F5') ||
+        this.floatingBallManager.hasActiveKeymap('F5'),
     )
     this.windowManager.setOnBeforeMouseEvent((mouse, source) =>
-      this.bookmarkManager.handleBeforeMouseEvent(mouse, source, this.profileId),
+      dispatchBeforeMouseKeymap({
+        mouse,
+        source,
+        runtimeId: this.profileId,
+        bookmarkManager: this.bookmarkManager,
+        floatingBallManager: this.floatingBallManager,
+      }),
     )
-    this.windowManager.setOnBookmarkAppCommand((baseKey) =>
-      this.bookmarkManager.handleAppCommand(baseKey, this.profileId),
+    this.windowManager.setOnBookmarkAppCommand(
+      (baseKey) =>
+        this.bookmarkManager.handleAppCommand(baseKey, this.profileId) ||
+        this.floatingBallManager.handleAppCommand(baseKey, this.profileId),
     )
     this.windowManager.setOnGameInputFocusReset(() => {
       this.bookmarkManager.setGameInputFocused(false, this.profileId)
+      this.floatingBallManager.setGameInputFocused(false, this.profileId)
       setModifierGestureInputFocused(this.profileId, false)
     })
     this.windowManager.setOnGameWebContentsCreated((wc) => {
@@ -656,6 +689,10 @@ export class ProfileRuntime {
     this.floatingBallOverlay.init(mainWindow)
     if (this.windowManager.getLayoutState().alwaysOnTop) {
       this.windowManager.syncOverlaysAlwaysOnTop()
+    }
+    const initialOpacity = this.getEffectiveWindowOpacity?.() ?? 1
+    if (initialOpacity < 1) {
+      this.syncWindowOpacity(initialOpacity)
     }
 
     this.bookmarkManager.registerRuntime(this.profileId, this.bookmarkOverlay, {
@@ -1011,6 +1048,18 @@ export class ProfileRuntime {
   setLanguage(language: AppLanguage): void {
     this.windowManager.setLanguage(language)
     this.topToastOverlay?.setLanguage(language)
+  }
+
+  syncWindowOpacity(opacity: number): void {
+    if (this.disposed) return
+    this.windowManager.setWindowOpacity(opacity)
+    this.bookmarkOverlay.syncOpacity(opacity)
+    this.floatingBallOverlay.syncOpacity(opacity)
+    this.immersiveHandleOverlay.syncOpacity(opacity)
+    this.gestureOverlay.syncOpacity(opacity)
+    this.topToastOverlay?.syncOpacity(opacity)
+    this.companionWindows.syncWindowOpacity(opacity)
+    this.extensionBridge.syncPopupsOpacity(opacity)
   }
 
   setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): void {

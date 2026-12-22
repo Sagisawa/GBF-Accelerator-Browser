@@ -567,4 +567,58 @@ describe('WindowBehaviorCard.vue', () => {
     expect(setAutoSnapSpy).toHaveBeenCalledWith(false)
     expect(toggle.attributes('aria-checked')).toBe('false')
   })
+
+  it('renders window opacity slider (10%-100%), reset button, and unfocused-only toggle', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+
+    const setOpacitySpy = vi
+      .spyOn(store, 'setWindowOpacity')
+      .mockImplementation(async (opacity) => {
+        store.appSettings.windowOpacity = opacity
+        return { ...store.appSettings }
+      })
+    const setOnlyUnfocusedSpy = vi
+      .spyOn(store, 'setWindowOpacityOnlyWhenUnfocused')
+      .mockImplementation(async (enabled) => {
+        store.appSettings.windowOpacityOnlyWhenUnfocused = enabled
+        return { ...store.appSettings }
+      })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const row = wrapper.get('[data-testid="window-opacity-row"]')
+    expect(row.text()).toContain('窗口不透明度')
+    expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
+
+    const slider = wrapper.get('[data-testid="window-opacity-slider"]')
+    expect(slider.attributes('min')).toBe('0.1')
+    expect(slider.attributes('max')).toBe('1')
+    await slider.setValue('0.1')
+    await wrapper.vm.$nextTick()
+    expect(setOpacitySpy).toHaveBeenCalledWith(0.1)
+    expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('10%')
+
+    const unfocusedToggle = wrapper.get('[data-testid="window-opacity-unfocused-toggle"]')
+    await unfocusedToggle.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setOnlyUnfocusedSpy).toHaveBeenCalledWith(true)
+
+    await wrapper.get('[data-testid="window-opacity-reset"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setOpacitySpy).toHaveBeenCalledWith(1)
+    expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
+  })
 })

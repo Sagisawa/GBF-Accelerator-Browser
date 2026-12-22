@@ -102,6 +102,8 @@ export const IPC_CHANNELS = {
   APP_SET_IMMERSIVE_HOVER_AREA: 'app:setImmersiveHoverArea',
   APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX: 'app:setImmersiveDragAreaHeightPx',
   APP_SET_IMMERSIVE_HANDLE_OPACITY: 'app:setImmersiveHandleOpacity',
+  APP_SET_WINDOW_OPACITY: 'app:setWindowOpacity',
+  APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED: 'app:setWindowOpacityOnlyWhenUnfocused',
   APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED: 'app:setExtensionInGameToastEnabled',
   APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED: 'app:setExtensionDesktopNotificationEnabled',
   APP_SET_ADDRESS_BAR_VISIBLE: 'app:setAddressBarVisible',

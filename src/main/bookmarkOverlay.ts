@@ -74,6 +74,10 @@ export class BookmarkOverlay {
     this.host.syncAlwaysOnTop(alwaysOnTop)
   }
 
+  syncOpacity(opacity: number): void {
+    this.host.syncOpacity(opacity)
+  }
+
   setInteractive(interactive: boolean): void {
     this.host.setInteractive(interactive)
   }
