@@ -270,6 +270,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         getSettings: () => appSettings,
         setTheme: vi.fn((theme: string) => ({ ...appSettings, theme })),
         setLanguage: vi.fn((language: string) => ({ ...appSettings, language })),
+        setPanelFontScale: vi.fn((panelFontScale: number) => ({ ...appSettings, panelFontScale })),
         setGameEntry: vi.fn((gameEntry: string) => ({ ...appSettings, gameEntry })),
         setDebugMode: vi.fn((debugMode: boolean) => ({ ...appSettings, debugMode })),
         setWindowAutoSnapEnabled: vi.fn((windowAutoSnapEnabled: boolean) => ({
@@ -835,6 +836,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.APP_SET_WINDOW_OPACITY, () => [0.6]],
       [IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, () => [true]],
       [IPC_CHANNELS.APP_SET_LANGUAGE, () => ['ja']],
+      [IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, () => [1.3]],
       [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
       [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, () => [false]],
       [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],

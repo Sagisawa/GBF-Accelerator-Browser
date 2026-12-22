@@ -496,4 +496,92 @@ describe('ToolPanelWorkspace.vue', () => {
       })
     }
   })
+
+  it('scopes panelFontScale via data-panel-font-scale on the workspace root and widens tab pills at large tiers', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    installLoadedTarouState(store)
+    store.appSettings.panelFontScale = 1.0
+
+    const wrapper = mount(ToolPanelWorkspace, {
+      global: { plugins: [pinia] },
+    })
+    activeWrapper = wrapper
+
+    expect(wrapper.classes()).toContain('panel-font-scope')
+    expect(wrapper.attributes('data-panel-font-scale')).toBe('100')
+    expect(wrapper.get('button[role="tab"]').classes()).toContain('h-7')
+
+    store.appSettings.panelFontScale = 1.4
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.attributes('data-panel-font-scale')).toBe('140')
+    expect(wrapper.get('button[role="tab"]').classes()).toContain('h-8')
+  })
+
+  it('accounts for wider 32px compact tabs and overflow trigger at >= 130% panelFontScale', async () => {
+    vi.useFakeTimers()
+    const resizeCallbacks: Array<() => void> = []
+    const previousResizeObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb: () => void) {
+        resizeCallbacks.push(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    installLoadedTarouState(store)
+    store.layout.activeTab = 'experimental'
+    store.appSettings.panelFontScale = 1.0
+
+    try {
+      const wrapper = mount(ToolPanelWorkspace, {
+        global: { plugins: [pinia] },
+      })
+      activeWrapper = wrapper
+
+      // 264px header - 8px gap = 256px available:
+      // At 100% (28px inactive): 70 + 6*28 + 6*2 = 250px <= 256px (fits without overflow)
+      // At 140% (32px inactive): 70 + 6*32 + 6*2 = 274px > 256px (must overflow)
+      const rootEl = wrapper.element as HTMLElement
+      const headerEl = wrapper.get('[data-testid="tool-panel-header"]').element as HTMLElement
+      const navEl = wrapper.get('nav[role="tablist"]').element as HTMLElement
+      for (const el of [rootEl, headerEl, navEl]) {
+        Object.defineProperty(el, 'clientWidth', {
+          configurable: true,
+          get: () => 264,
+        })
+      }
+      const tabs = wrapper.findAll('button[role="tab"]')
+      const activeBtn = tabs[tabs.length - 1]!.element as HTMLElement
+      Object.defineProperty(activeBtn, 'offsetWidth', {
+        configurable: true,
+        get: () => 70,
+      })
+
+      resizeCallbacks.forEach((cb) => cb())
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('button[role="tab"]')).toHaveLength(7)
+
+      store.appSettings.panelFontScale = 1.4
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+
+      const visibleAt140 = wrapper.findAll('button[role="tab"]')
+      expect(visibleAt140.length).toBeLessThan(7)
+      expect(wrapper.find('button[aria-haspopup="menu"]').exists()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      globalThis.ResizeObserver = previousResizeObserver
+    }
+  })
 })

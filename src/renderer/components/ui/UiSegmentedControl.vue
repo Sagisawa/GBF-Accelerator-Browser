@@ -32,8 +32,14 @@ let resizeObserver: ResizeObserver | null = null
 const activeIndex = computed(() => props.options.findIndex((opt) => opt.value === props.modelValue))
 
 function setButtonRef(value: string, el: unknown): void {
+  const prev = buttonRefs.get(value)
+  if (prev === el) return
+  if (prev) {
+    resizeObserver?.unobserve(prev)
+  }
   if (el instanceof HTMLButtonElement) {
     buttonRefs.set(value, el)
+    resizeObserver?.observe(el)
   } else {
     buttonRefs.delete(value)
   }
@@ -73,6 +79,9 @@ watch(
         updatePill(false)
       })
       resizeObserver.observe(el)
+      for (const btn of buttonRefs.values()) {
+        resizeObserver.observe(btn)
+      }
     }
     await nextTick()
     updatePill(false)
@@ -124,7 +133,7 @@ onBeforeUnmount(() => {
       :data-label="opt.label"
       class="ui-segmented-btn relative z-10 flex-auto min-w-0 rounded-full transition-colors duration-150 cursor-pointer whitespace-nowrap overflow-hidden text-ellipsis text-center disabled:opacity-50"
       :class="[
-        size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-[12px]',
+        size === 'xs' ? 'px-2 py-1 text-fs-11' : 'px-2.5 py-1.5 text-fs-12',
         props.modelValue === opt.value
           ? 'text-sys-blue font-bold'
           : 'text-label-secondary hover:text-label-primary font-medium',

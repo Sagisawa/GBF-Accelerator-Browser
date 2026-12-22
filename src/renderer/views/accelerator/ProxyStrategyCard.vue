@@ -495,12 +495,12 @@ onBeforeUnmount(() => {
       <UiInsetPanel
         :tone="store.managedProxyState.noteCode === 'syncFailed' ? 'rose' : 'sky'"
         borderless
-        class="text-[12px] space-y-1 px-3 py-2"
+        class="text-fs-12 space-y-1 px-3 py-2"
       >
         <div class="font-mono text-label-primary break-all">
           {{ systemProxyStatusText }}
         </div>
-        <div v-if="systemProxyNoteText" class="text-[11.5px] text-sys-amber leading-relaxed">
+        <div v-if="systemProxyNoteText" class="text-fs-115 text-sys-amber leading-relaxed">
           {{ systemProxyNoteText }}
         </div>
       </UiInsetPanel>
@@ -530,7 +530,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="flex flex-col gap-2">
-      <span class="text-[12px] font-medium text-label-secondary">
+      <span class="text-fs-12 font-medium text-label-secondary">
         {{ t('accelerator.upstreamLabel') }}
       </span>
       <UiCompoundField>
@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
           type="text"
           :disabled="!isConnected || directMode"
           placeholder="socks5://127.0.0.1:7897"
-          class="flex-1 px-2.5 py-1 font-mono text-[12px]"
+          class="flex-1 px-2.5 py-1 font-mono text-fs-12"
           @input="onUpstreamInput"
           @focus="upstreamInputFocused = true"
           @blur="onUpstreamBlur"
@@ -608,7 +608,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="proxyFeedback"
       :tone="proxyFeedback.tone"
-      class="flex items-start justify-between gap-2 text-[12px] leading-relaxed animate-fade-soft"
+      class="flex items-start justify-between gap-2 text-fs-12 leading-relaxed animate-fade-soft"
     >
       <span class="min-w-0 break-words">{{ proxyFeedback.text }}</span>
       <button
@@ -625,9 +625,9 @@ onBeforeUnmount(() => {
       v-if="latencyResult"
       :tone="latencyResult.ok && !latencyResult.error ? 'neutral' : 'rose'"
       borderless
-      class="text-[12px] space-y-1.5 px-3 py-2"
+      class="text-fs-12 space-y-1.5 px-3 py-2"
     >
-      <div class="text-label-tertiary text-[11px] truncate">
+      <div class="text-label-tertiary text-fs-11 truncate">
         {{ latencyResult.route_desc || t('accelerator.routeDescFallback') }}
       </div>
       <div
@@ -673,7 +673,7 @@ onBeforeUnmount(() => {
         @update:model-value="setBooleanConfig('enable_ram_cache', $event)"
       >
         <div v-if="enableRamCache" class="pt-1 space-y-2">
-          <div class="flex items-center justify-between text-[12px]">
+          <div class="flex items-center justify-between text-fs-12">
             <span class="text-label-secondary">{{ t('accelerator.ramLimitLabel') }}</span>
             <span class="font-mono tnum font-semibold text-label-primary">
               {{ ramCacheMaxMb }} MB
@@ -700,7 +700,7 @@ onBeforeUnmount(() => {
     <button
       type="button"
       :aria-expanded="showAdvanced"
-      class="flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-[12px] font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
+      class="flex items-center justify-between w-full px-2.5 py-2 rounded-lg text-fs-12 font-medium text-label-secondary hover:text-label-primary hover:bg-slate-500/10 transition-colors cursor-pointer"
       @click="showAdvanced = !showAdvanced"
     >
       <span>{{ t('accelerator.advancedToggle') }}</span>
@@ -734,7 +734,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <UiInsetPanel v-if="store.statusMessage" tone="rose" class="text-[12px]">
+    <UiInsetPanel v-if="store.statusMessage" tone="rose" class="text-fs-12">
       {{ store.statusMessage }}
     </UiInsetPanel>
   </UiCard>

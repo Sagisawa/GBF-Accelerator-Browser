@@ -49,7 +49,7 @@ watch(enabled, (next) => {
       <template #icon><ArrowLeftRight class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-3 text-[12px]">
+    <div class="flex flex-col gap-3 text-fs-12">
       <UiSettingRow
         :label="t('settings.trackpadSwipe.enable')"
         :description="t('settings.trackpadSwipe.enableHint')"
@@ -60,7 +60,7 @@ watch(enabled, (next) => {
       <UiInsetPanel
         v-if="showSystemWarning"
         tone="amber"
-        class="flex flex-col gap-1 text-[12px]"
+        class="flex flex-col gap-1 text-fs-12"
         data-testid="trackpad-system-warning"
       >
         <div class="flex items-center gap-1.5 font-semibold">
@@ -77,10 +77,10 @@ watch(enabled, (next) => {
         :class="enabled ? '' : 'opacity-60'"
       >
         <div class="space-y-0.5 flex-1 min-w-[160px] pr-1">
-          <div class="text-[13px] font-medium text-label-primary leading-snug">
+          <div class="text-fs-13 font-medium text-label-primary leading-snug">
             {{ t('settings.trackpadSwipe.direction') }}
           </div>
-          <div class="text-[12px] text-label-tertiary leading-relaxed">
+          <div class="text-fs-12 text-label-tertiary leading-relaxed">
             {{ t('settings.trackpadSwipe.directionHint') }}
           </div>
         </div>

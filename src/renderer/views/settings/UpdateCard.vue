@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
       </template>
     </UiCardHeader>
 
-    <div class="flex flex-col gap-2.5 text-[12px]">
+    <div class="flex flex-col gap-2.5 text-fs-12">
       <UiSettingRow
         :label="t('settings.update.autoCheckLabel')"
         :description="t('settings.update.autoCheckHint')"
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
 
       <div
         v-if="visibleIgnoredUpdateVersion"
-        class="text-[11px] text-label-tertiary truncate"
+        class="text-fs-11 text-label-tertiary truncate"
       >
         {{
           t('settings.update.skippedNote', {
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
       <UiInsetPanel
         v-if="store.updateState.phase !== 'idle'"
         :tone="updateTone"
-        class="flex flex-col gap-2 text-[12px]"
+        class="flex flex-col gap-2 text-fs-12"
       >
         <div class="font-medium leading-snug break-words">
           {{ updateStatusMessage }}
@@ -172,14 +172,14 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-1.5 min-w-0 flex-1">
             <Package class="w-3.5 h-3.5 text-sys-blue shrink-0" />
             <span
-              class="font-mono text-[11px] truncate"
+              class="font-mono text-fs-11 truncate"
               :title="store.updateState.selectedAsset.name"
             >
               {{ store.updateState.selectedAsset.name }}
             </span>
             <span
               v-if="store.updateState.selectedAsset.size > 0"
-              class="text-[10.5px] opacity-75 font-mono tnum shrink-0"
+              class="text-fs-105 opacity-75 font-mono tnum shrink-0"
             >
               {{ formatByteSize(store.updateState.selectedAsset.size) }}
             </span>
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
 
         <p
           v-if="store.updateState.phase === 'available'"
-          class="text-[11px] opacity-85 leading-snug"
+          class="text-fs-11 opacity-85 leading-snug"
         >
           {{ t(resolveAvailableHintKey(store.updateState)) }}
         </p>
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
             store.updateState.installMode === 'download-only' &&
             store.updateState.downloadedFilePath
           "
-          class="text-[10.5px] font-mono opacity-80 truncate"
+          class="text-fs-105 font-mono opacity-80 truncate"
           :title="store.updateState.downloadedFilePath"
         >
           {{ t('settings.update.savedToLabel', { path: store.updateState.downloadedFilePath }) }}

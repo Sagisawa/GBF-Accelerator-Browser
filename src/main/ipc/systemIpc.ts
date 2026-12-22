@@ -98,6 +98,10 @@ export function registerSystemIpc(ctx: IpcContext): void {
     }
     return next
   })
+  ipcMain.handle(IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, (event, scale: number) => {
+    requireShellSender(event.sender)
+    return ctx.appSettingsManager.setPanelFontScale(scale)
+  })
   ipcMain.handle(
     IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND,
     (event, enabled: boolean) => {

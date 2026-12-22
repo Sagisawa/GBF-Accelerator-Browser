@@ -209,7 +209,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <UiCard>
       <UiCardHeader :title="t('accounts.title')">
         <template #icon><Users class="w-4 h-4 text-sys-blue" /></template>
@@ -231,7 +231,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                 v-model="editProfileName"
                 type="text"
                 maxlength="24"
-                class="flex-1 min-w-0 px-2 py-0.5 text-[12px]"
+                class="flex-1 min-w-0 px-2 py-0.5 text-fs-12"
                 @keydown.enter="commitEditProfile(p.id)"
                 @keydown.esc="cancelEditProfile"
               />
@@ -262,7 +262,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
                   class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
                   :style="{ backgroundColor: p.color }"
                 />
-                <span class="text-[13px] font-semibold text-label-primary truncate max-w-full">{{ displayProfileName(p) }}</span>
+                <span class="text-fs-13 font-semibold text-label-primary truncate max-w-full">{{ displayProfileName(p) }}</span>
                 <UiBadge v-if="p.isDefault" variant="neutral">{{ t('accounts.defaultBadge') }}</UiBadge>
                 <UiBadge v-if="p.gameEntry" variant="neutral" mono>
                   {{
@@ -337,7 +337,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
 
             <div
               v-if="p.id !== store.layout.profileId || !p.isDefault"
-              class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[11px]"
+              class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-fs-11"
             >
               <div v-if="p.id !== store.layout.profileId" class="flex flex-wrap items-center gap-1.5">
                 <UiButton
@@ -378,7 +378,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
               />
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[11px]">
+            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-fs-11">
               <span class="text-label-tertiary shrink-0">{{ t('accounts.entryLabel') }}</span>
               <UiSegmentedControl
                 class="max-w-full ml-auto"
@@ -392,7 +392,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
             <UiInsetPanel
               v-if="clearSessionProfileId === p.id"
               tone="amber"
-              class="flex flex-col gap-2 text-[11.5px] animate-fade-soft"
+              class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
             >
               <div class="font-semibold">
                 {{ t('accounts.clearSessionConfirmTitle', { name: displayProfileName(p) }) }}
@@ -428,7 +428,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
             type="text"
             maxlength="24"
             :placeholder="t('accounts.newNamePlaceholder')"
-            class="flex-1 min-w-0 px-2.5 py-1 text-[12px]"
+            class="flex-1 min-w-0 px-2.5 py-1 text-fs-12"
             @keydown.enter="handleCreateProfile"
           />
           <UiButton variant="primary" size="xs" class="shrink-0 whitespace-nowrap" @click="handleCreateProfile">
@@ -438,7 +438,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
         </UiCompoundField>
 
         <div class="flex flex-wrap items-center gap-1.5 px-0.5">
-          <span class="text-[11px] text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
+          <span class="text-fs-11 text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
           <button
             v-for="c in PROFILE_PRESET_COLORS"
             :key="c"
@@ -454,7 +454,7 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
       <UiInsetPanel
         v-if="profileFeedback"
         :tone="profileFeedback.type === 'err' ? 'rose' : 'sky'"
-        class="text-[12px] animate-fade-soft"
+        class="text-fs-12 animate-fade-soft"
       >
         {{ profileFeedback.text }}
       </UiInsetPanel>

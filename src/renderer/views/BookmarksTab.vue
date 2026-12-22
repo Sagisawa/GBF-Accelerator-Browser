@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <!-- Master Toggles -->
     <UiCard>
       <UiCardHeader :title="t('bookmarks.title')">
@@ -626,7 +626,7 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <p class="text-[12px] text-label-tertiary leading-relaxed">
+      <p class="text-fs-12 text-label-tertiary leading-relaxed">
         {{ t('bookmarks.intro') }}
       </p>
 
@@ -657,7 +657,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="feedback"
       :tone="feedback.type === 'error' ? 'rose' : feedback.type === 'warn' ? 'amber' : 'emerald'"
-      class="text-[12px] leading-relaxed flex items-start justify-between gap-2 animate-fade-soft"
+      class="text-fs-12 leading-relaxed flex items-start justify-between gap-2 animate-fade-soft"
     >
       <span>{{ feedback.text }}</span>
       <button
@@ -690,7 +690,7 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <div class="grid grid-cols-[68px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-[12px]">
+      <div class="grid grid-cols-[minmax(68px,auto)_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-fs-12">
         <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
         <input
           ref="nameInputRef"
@@ -698,7 +698,7 @@ onBeforeUnmount(() => {
           type="text"
           data-testid="bookmark-name-input"
           :placeholder="editorMinimalExternalTopBar ? t('bookmarks.topBarSiteNamePlaceholder') : t('bookmarks.namePlaceholder')"
-          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-[12px]"
+          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-fs-12"
           @keydown="editorMinimalExternalTopBar && onMinimalEditorInputKeydown($event)"
         />
 
@@ -709,7 +709,7 @@ onBeforeUnmount(() => {
           type="text"
           data-testid="bookmark-url-input"
           :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
-          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-[12px]"
+          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-fs-12"
           :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
           @keydown="onMinimalEditorInputKeydown"
         />
@@ -723,7 +723,7 @@ onBeforeUnmount(() => {
             type="text"
             data-testid="bookmark-url-input"
             placeholder="#mypage / https://... / reload"
-            class="flex-1 px-2 py-0.5 font-mono text-[12px]"
+            class="flex-1 px-2 py-0.5 font-mono text-fs-12"
           />
           <UiButton
             size="xs"
@@ -743,7 +743,7 @@ onBeforeUnmount(() => {
               v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
               :key="cmd"
               type="button"
-              class="ui-control px-2 py-0.5 rounded-full text-[11px] font-mono cursor-pointer"
+              class="ui-control px-2 py-0.5 rounded-full text-fs-11 font-mono cursor-pointer"
               @click="draft.url = cmd"
             >
               {{ cmd }}
@@ -786,13 +786,13 @@ onBeforeUnmount(() => {
               type="number"
               min="1"
               max="100"
-              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-[12px]"
+              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-fs-12"
             />
             <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
             <select
               v-model.number="draft.parent"
               data-testid="bookmark-parent-select"
-              class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-[12px] cursor-pointer"
+              class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-fs-12 cursor-pointer"
             >
               <option
                 v-for="opt in parentOptions"
@@ -812,7 +812,7 @@ onBeforeUnmount(() => {
               readonly
               :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
               :placeholder="t('bookmarks.clickToBindPlaceholder')"
-              class="flex-1 px-2 py-0.5 text-center font-mono text-[12px] cursor-pointer"
+              class="flex-1 px-2 py-0.5 text-center font-mono text-fs-12 cursor-pointer"
               :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
               @click="startKeyCapture"
               @blur="awaitingKeyCapture = false"
@@ -827,7 +827,7 @@ onBeforeUnmount(() => {
           </UiCompoundField>
           <p
             v-if="conflictingBookmark"
-            class="col-start-2 text-[11px] text-sys-amber leading-snug"
+            class="col-start-2 text-fs-11 text-sys-amber leading-snug"
           >
             {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
           </p>
@@ -840,7 +840,7 @@ onBeforeUnmount(() => {
                   type="button"
                   data-testid="bookmark-draft-overlay-toggle"
                   :aria-pressed="draft.showInOverlay"
-                  class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
                   :class="
                     draft.showInOverlay
                       ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
@@ -854,7 +854,7 @@ onBeforeUnmount(() => {
                   type="button"
                   data-testid="bookmark-draft-topbar-toggle"
                   :aria-pressed="draft.showInTopBar"
-                  class="px-2.5 py-1 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
                   :class="
                     draft.showInTopBar
                       ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
@@ -867,7 +867,7 @@ onBeforeUnmount(() => {
               </div>
               <p
                 v-if="!draft.showInOverlay && !draft.showInTopBar"
-                class="text-[11px] text-label-tertiary leading-snug"
+                class="text-fs-11 text-label-tertiary leading-snug"
               >
                 {{ t('bookmarks.bothHiddenHint') }}
               </p>
@@ -918,7 +918,7 @@ onBeforeUnmount(() => {
         v-if="confirmResetDefaults"
         data-testid="bookmarks-reset-confirm"
         tone="amber"
-        class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+        class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
       >
         <div class="font-semibold">{{ t('bookmarks.confirmResetTitle') }}</div>
         <p class="opacity-90 leading-snug">{{ t('bookmarks.confirmResetDesc') }}</p>
@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
         v-if="pendingDeleteEntry && !pendingDeleteInTopBar"
         data-testid="bookmarks-delete-confirm"
         tone="rose"
-        class="flex flex-wrap items-center justify-between gap-2 text-[12px] animate-fade-soft"
+        class="flex flex-wrap items-center justify-between gap-2 text-fs-12 animate-fade-soft"
       >
         <span class="font-medium truncate min-w-0">
           {{ t('bookmarks.deleteTip') }}:
@@ -959,7 +959,7 @@ onBeforeUnmount(() => {
       <div class="flex flex-col gap-1.5">
         <div
           v-if="groupedBookmarks.hiddenOnlyTopLevel.length > 0"
-          class="flex items-center justify-between gap-2 text-[11px] font-medium text-label-tertiary px-0.5"
+          class="flex items-center justify-between gap-2 text-fs-11 font-medium text-label-tertiary px-0.5"
         >
           <span>{{ t('bookmarks.overlaySectionLabel') }}</span>
           <span class="font-mono tnum">{{ groupedBookmarks.overlayTopLevel.length }}</span>
@@ -967,14 +967,14 @@ onBeforeUnmount(() => {
         <UiInsetPanel borderless data-testid="bookmarks-overlay-section" class="flex flex-wrap gap-1.5">
           <div
             v-if="groupedBookmarks.overlayTopLevel.length === 0"
-            class="w-full text-center text-[12px] text-label-tertiary py-2"
+            class="w-full text-center text-fs-12 text-label-tertiary py-2"
           >
             {{ t('bookmarks.emptyTopLevel') }}
           </div>
           <div
             v-for="entry in groupedBookmarks.overlayTopLevel"
             :key="`top-${entry.listIndex}`"
-            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
+            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-fs-12 shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
             :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80' : ''"
             :style="{
               backgroundColor: entry.item.background,
@@ -987,7 +987,7 @@ onBeforeUnmount(() => {
               class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
               @click="openEditModal(entry.listIndex)"
             >
-              <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+              <span class="opacity-75 font-mono tnum text-fs-10">#{{ entry.item.index }}</span>
               <TopBookmarkIcon
                 v-if="isBookmarkOverlayIconsEnabled(config)"
                 :url="entry.item.url"
@@ -998,7 +998,7 @@ onBeforeUnmount(() => {
               <span class="font-medium">{{ entry.item.name }}</span>
               <span
                 v-if="entry.item.keymap"
-                class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+                class="px-1 rounded bg-black/25 text-fs-10 font-mono font-bold"
               >
                 {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
               </span>
@@ -1037,7 +1037,7 @@ onBeforeUnmount(() => {
         :style="{ borderColor: group.parentColor }"
       >
         <span
-          class="absolute -top-2 right-2.5 px-2 py-0.5 rounded-full text-[10.5px] font-mono tnum font-bold shadow-xs leading-none"
+          class="absolute -top-2 right-2.5 px-2 py-0.5 rounded-full text-fs-105 font-mono tnum font-bold shadow-xs leading-none"
           :style="{
             backgroundColor: group.parentColor,
             color: getBookmarkFontColor(group.parentColor),
@@ -1048,7 +1048,7 @@ onBeforeUnmount(() => {
         <div
           v-for="entry in group.items"
           :key="`sub-item-${entry.listIndex}`"
-          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
+          class="group relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-fs-12 shadow-xs border border-black/15 transition-[filter,transform] duration-150 hover:brightness-95"
           :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80' : ''"
           :style="{
             backgroundColor: entry.item.background,
@@ -1061,7 +1061,7 @@ onBeforeUnmount(() => {
             class="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit focus:outline-none"
             @click="openEditModal(entry.listIndex)"
           >
-            <span class="opacity-75 font-mono tnum text-[10px]">#{{ entry.item.index }}</span>
+            <span class="opacity-75 font-mono tnum text-fs-10">#{{ entry.item.index }}</span>
             <TopBookmarkIcon
               v-if="isBookmarkOverlayIconsEnabled(config)"
               :url="entry.item.url"
@@ -1071,13 +1071,13 @@ onBeforeUnmount(() => {
             <span class="font-medium">{{ entry.item.name }}</span>
             <span
               v-if="!isBookmarkShownInOverlay(entry.item) && isBookmarkShownInTopBar(entry.item)"
-              class="px-1 rounded bg-black/25 text-[10px] font-medium"
+              class="px-1 rounded bg-black/25 text-fs-10 font-medium"
             >
               {{ t('bookmarks.topBarOnlyBadge') }}
             </span>
             <span
               v-if="entry.item.keymap"
-              class="px-1 rounded bg-black/25 text-[10px] font-mono font-bold"
+              class="px-1 rounded bg-black/25 text-fs-10 font-mono font-bold"
             >
               {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
             </span>
@@ -1112,7 +1112,7 @@ onBeforeUnmount(() => {
         v-if="groupedBookmarks.hiddenOnlyTopLevel.length > 0"
         class="flex flex-col gap-1.5 pt-2.5 hairline-t"
       >
-        <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-label-tertiary px-0.5">
+        <div class="flex items-center justify-between gap-2 text-fs-11 font-medium text-label-tertiary px-0.5">
           <span>{{ t('bookmarks.hiddenOnlySectionLabel') }}</span>
           <span class="font-mono tnum">{{ groupedBookmarks.hiddenOnlyTopLevel.length }}</span>
         </div>
@@ -1121,7 +1121,7 @@ onBeforeUnmount(() => {
             v-for="entry in groupedBookmarks.hiddenOnlyTopLevel"
             :key="`hidden-only-${entry.listIndex}`"
             data-testid="bookmarks-hidden-only-item"
-            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary opacity-75 hover:opacity-100 hover:border-sky-500/40 transition-[opacity,border-color]"
+            class="group relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-fs-12 border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary opacity-75 hover:opacity-100 hover:border-sky-500/40 transition-[opacity,border-color]"
             :class="confirmDeleteIndex === entry.listIndex && !pendingDeleteInTopBar ? 'ring-2 ring-rose-500/80 opacity-100' : ''"
             :title="`${entry.item.name} (${entry.item.url})`"
           >
@@ -1138,7 +1138,7 @@ onBeforeUnmount(() => {
               <span class="font-medium max-w-[128px] truncate">{{ entry.item.name }}</span>
               <span
                 v-if="entry.item.keymap"
-                class="px-1 rounded bg-black/[0.08] dark:bg-white/[0.12] text-[10px] font-mono font-bold text-label-secondary"
+                class="px-1 rounded bg-black/[0.08] dark:bg-white/[0.12] text-fs-10 font-mono font-bold text-label-secondary"
               >
                 {{ formatBookmarkKeymapLabel(entry.item.keymap, language) }}
               </span>
@@ -1187,12 +1187,12 @@ onBeforeUnmount(() => {
     <UiCard>
       <UiCardHeader :title="t('bookmarks.appearanceTitle')" />
 
-      <div class="flex flex-col text-[12px]">
+      <div class="flex flex-col text-fs-12">
         <div
           class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
           :title="config.position === 'left' ? t('bookmarks.posLeft') : t('bookmarks.posRight')"
         >
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.positionLabel')
           }}</span>
           <UiSegmentedControl
@@ -1206,7 +1206,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.alignLabel')
           }}</span>
           <UiSegmentedControl
@@ -1222,8 +1222,8 @@ onBeforeUnmount(() => {
         <div class="py-2.5 hairline-b flex flex-col gap-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <div class="min-w-0">
-              <div class="text-[13px] font-medium text-label-primary">{{ t('bookmarks.sizeLabel') }}</div>
-              <div class="text-[11px] text-label-tertiary font-mono tnum">{{ sizeDimensionHint }}</div>
+              <div class="text-fs-13 font-medium text-label-primary">{{ t('bookmarks.sizeLabel') }}</div>
+              <div class="text-fs-11 text-label-tertiary font-mono tnum">{{ sizeDimensionHint }}</div>
             </div>
             <UiSegmentedControl
               data-testid="bookmarks-size-control"
@@ -1296,7 +1296,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.mixedLabel')
           }}</span>
           <UiSegmentedControl
@@ -1330,7 +1330,7 @@ onBeforeUnmount(() => {
         />
 
         <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.scaleLabel')
           }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
@@ -1349,7 +1349,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.opacityLabel')
           }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
@@ -1369,7 +1369,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.marginLabel')
           }}</span>
           <div class="flex items-center gap-2 ml-auto">
@@ -1390,7 +1390,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="pt-2.5 pb-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('bookmarks.hideDelayLabel')
           }}</span>
           <div class="flex items-center gap-2 ml-auto">
@@ -1411,7 +1411,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <p class="text-[11.5px] text-label-tertiary leading-relaxed pt-2 hairline-t">
+      <p class="text-fs-115 text-label-tertiary leading-relaxed pt-2 hairline-t">
         {{ t('bookmarks.hideDelayNote') }}
       </p>
     </UiCard>

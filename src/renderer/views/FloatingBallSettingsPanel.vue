@@ -180,7 +180,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <!-- Master Control Card -->
     <UiCard>
       <UiCardHeader :title="t('settings.floatingBall.title')">
@@ -204,7 +204,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
         </template>
       </UiCardHeader>
 
-      <p class="text-[12px] text-label-tertiary leading-relaxed">
+      <p class="text-fs-12 text-label-tertiary leading-relaxed">
         {{ t('settings.floatingBall.description') }}
       </p>
 
@@ -216,7 +216,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           @update:model-value="store.setFloatingBallReloadOnSameUrl($event)"
         />
         <div class="flex items-center justify-between gap-2 pt-2.5">
-          <span class="text-[11.5px] font-mono tnum text-label-tertiary">
+          <span class="text-fs-115 font-mono tnum text-label-tertiary">
             {{ balls.length }} / {{ FLOATING_BALL_MAX_COUNT }}
           </span>
           <UiButton
@@ -232,7 +232,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
       </div>
     </UiCard>
 
-    <UiInsetPanel v-if="balls.length === 0" borderless class="text-[12px] text-center py-4 text-label-tertiary">
+    <UiInsetPanel v-if="balls.length === 0" borderless class="text-fs-12 text-center py-4 text-label-tertiary">
       {{ t('settings.floatingBall.emptyList') }}
     </UiInsetPanel>
 
@@ -262,7 +262,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
             :value="ball.name"
             maxlength="24"
             :placeholder="t('settings.floatingBall.namePlaceholder')"
-            class="ui-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold"
+            class="ui-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-fs-12 font-semibold"
             @change="onNameChange(ball, $event)"
           />
         </div>
@@ -278,7 +278,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
       <UiInsetPanel
         :tone="ball.savedUrl ? 'sky' : 'neutral'"
         borderless
-        class="text-[12px] font-mono break-all px-3 py-2"
+        class="text-fs-12 font-mono break-all px-3 py-2"
       >
         {{
           ball.savedUrl
@@ -290,7 +290,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
       </UiInsetPanel>
 
       <!-- Display Position, Tint Color & Density -->
-      <div class="flex flex-col gap-2.5 text-[12px]">
+      <div class="flex flex-col gap-2.5 text-fs-12">
         <div class="flex items-center justify-between gap-2">
           <span class="text-label-secondary shrink-0">
             {{ t('settings.floatingBall.displayModeLabel') }}
@@ -369,7 +369,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
               <button
                 type="button"
                 :data-testid="`floating-ball-shortcut-btn-${ball.id}`"
-                class="min-w-0 flex-1 rounded-lg px-2.5 py-1 text-[11.5px] font-mono text-center border transition-colors cursor-pointer truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                class="min-w-0 flex-1 rounded-lg px-2.5 py-1 text-fs-115 font-mono text-center border transition-colors cursor-pointer truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
                 :class="
                   capturingBallId === ball.id
                     ? 'bg-sky-500/15 border-sky-500 text-sky-600 dark:text-sky-300 font-semibold'
@@ -409,7 +409,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           <p
             v-if="ball.keymap && getConflictingBookmarkName(ball.keymap)"
             :data-testid="`floating-ball-shortcut-conflict-${ball.id}`"
-            class="text-[11px] text-amber-600 dark:text-amber-400 leading-snug inline-flex items-center gap-1 justify-end"
+            class="text-fs-11 text-amber-600 dark:text-amber-400 leading-snug inline-flex items-center gap-1 justify-end"
           >
             <AlertTriangle class="w-3 h-3 shrink-0" />
             <span>

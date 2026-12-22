@@ -97,6 +97,7 @@ export interface BrowserConfigBundle {
     gameEntry: GameEntryId
     theme: AppTheme
     language: AppLanguage
+    panelFontScale?: number
     keepRunningInBackground?: boolean
     bossKey: BossKeyConfig
     autoCheckUpdates?: boolean

@@ -19,9 +19,13 @@ import {
   type GlobalShortcutAdapter,
 } from '../../src/main/appSettingsManager'
 import {
+  clampPanelFontScale,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   DEFAULT_COMPANION_START_PAGE,
+  DEFAULT_PANEL_FONT_SCALE,
+  MAX_PANEL_FONT_SCALE,
+  MIN_PANEL_FONT_SCALE,
   resolveCompanionStartPageUrl,
   resolveHomePageUrl,
   sanitizeCompanionStartPage,
@@ -189,6 +193,7 @@ describe('AppSettingsManager', () => {
       gameEntry: 'steam',
       theme: 'light',
       language: 'ja',
+      panelFontScale: 1,
       keepRunningInBackground: false,
       bossKey: { enabled: true, accelerator: 'F9', muteOnHide: true },
       bossKeyRegistered: false,
@@ -245,6 +250,7 @@ describe('AppSettingsManager', () => {
       gameEntry: 'web',
       theme: 'light',
       language: 'zh',
+      panelFontScale: 1,
       keepRunningInBackground: true,
       bossKey: DEFAULT_BOSS_KEY_CONFIG,
       bossKeyRegistered: false,
@@ -302,6 +308,39 @@ describe('AppSettingsManager', () => {
     const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
     expect(reset.addressBarVisible).toBe(false)
     expect(reset.addressBarSearchEngine).toBe('google')
+  })
+
+  it('clamps, persists, imports, and resets panelFontScale cleanly', () => {
+    expect(clampPanelFontScale(undefined)).toBe(DEFAULT_PANEL_FONT_SCALE)
+    expect(clampPanelFontScale('1.3')).toBe(DEFAULT_PANEL_FONT_SCALE)
+    expect(clampPanelFontScale(Number.NaN)).toBe(DEFAULT_PANEL_FONT_SCALE)
+    expect(clampPanelFontScale(0.5)).toBe(MIN_PANEL_FONT_SCALE)
+    expect(clampPanelFontScale(2.4)).toBe(MAX_PANEL_FONT_SCALE)
+    expect(clampPanelFontScale(1.24)).toBe(1.2)
+    expect(clampPanelFontScale(1.26)).toBe(1.3)
+    expect(clampPanelFontScale(1.1 + 0.1)).toBe(1.2)
+
+    const dir = makeTempDir()
+    const onSettingsChanged = vi.fn()
+    const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
+    expect(mgr.getSettings().panelFontScale).toBe(1)
+
+    const updated = mgr.setPanelFontScale(1.34)
+    expect(updated.panelFontScale).toBe(1.3)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(1)
+
+    // No-op when rounded value is unchanged
+    mgr.setPanelFontScale(1.31)
+    expect(onSettingsChanged).toHaveBeenCalledTimes(1)
+
+    const reloaded = new AppSettingsManager({ userDataDir: dir })
+    expect(reloaded.getSettings().panelFontScale).toBe(1.3)
+
+    const imported = reloaded.applyImportedSettings({ panelFontScale: 1.5 })
+    expect(imported.panelFontScale).toBe(1.5)
+
+    const reset = reloaded.resetToDefaults({ keepOnboardingCompleted: true })
+    expect(reset.panelFontScale).toBe(1)
   })
 
   it('persists, toggles, merges presets, imports, and resets addressBarQuickSites', () => {

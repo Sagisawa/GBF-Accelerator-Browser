@@ -39,6 +39,7 @@ import {
 } from '@shared/addressBar'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
+import { formatPanelFontScalePercent } from '../../utils/panelFontScale'
 import TopBookmarkIcon from '../../components/ui/TopBookmarkIcon.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
@@ -60,6 +61,9 @@ const emit = defineEmits<{
 
 const store = useShellStore()
 const { language, t } = useI18n()
+const panelFontScalePercent = computed(() =>
+  formatPanelFontScalePercent(store.appSettings.panelFontScale),
+)
 
 const state = computed(() => store.bookmarkState)
 const config = computed(() => state.value.config)
@@ -648,12 +652,12 @@ onBeforeUnmount(() => {
       >
         <div class="flex items-center gap-2 min-w-0">
           <PanelTop class="w-4 h-4 text-sys-blue shrink-0" />
-          <span class="text-[13px] font-semibold tracking-tight text-label-primary truncate">
+          <span class="text-fs-13 font-semibold tracking-tight text-label-primary truncate">
             {{ t('bookmarks.topBarCardTitle') }}
           </span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-medium tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
+          <span class="px-2 py-0.5 rounded-full text-fs-11 font-medium tnum bg-black/[0.06] dark:bg-white/[0.10] text-label-secondary">
             {{ t('bookmarks.topBarCountBadge', { count: topBarEntries.length }) }}
           </span>
           <ChevronDown
@@ -668,7 +672,7 @@ onBeforeUnmount(() => {
         data-testid="top-bar-curation-body"
         class="flex flex-col gap-3 pt-2 hairline-t animate-fade-soft"
       >
-        <p class="text-[12px] text-label-tertiary leading-relaxed">
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('bookmarks.topBarCardDesc') }}
         </p>
 
@@ -710,7 +714,7 @@ onBeforeUnmount(() => {
         <UiInsetPanel
           v-if="customSiteOpen"
           data-testid="top-bar-add-site-form"
-          class="p-2.5 flex flex-col gap-1.5 text-[12px] animate-fade-soft"
+          class="p-2.5 flex flex-col gap-1.5 text-fs-12 animate-fade-soft"
         >
           <div class="flex flex-wrap items-center gap-1.5">
             <input
@@ -718,7 +722,7 @@ onBeforeUnmount(() => {
               type="text"
               data-testid="top-bar-site-url-input"
               :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
-              class="flex-[2] min-w-[160px] h-7 ui-input rounded-lg px-2.5 font-mono text-[12px]"
+              class="flex-[2] min-w-[160px] min-h-7 py-1 ui-input rounded-lg px-2.5 font-mono text-fs-12"
               :class="customSiteError ? '!border-rose-500/70' : ''"
               @input="customSiteError = false"
               @keydown="onCustomSiteInputKeydown"
@@ -728,7 +732,7 @@ onBeforeUnmount(() => {
               type="text"
               data-testid="top-bar-site-name-input"
               :placeholder="t('bookmarks.topBarSiteNamePlaceholder')"
-              class="flex-1 min-w-[100px] h-7 ui-input rounded-lg px-2.5 text-[12px]"
+              class="flex-1 min-w-[100px] min-h-7 py-1 ui-input rounded-lg px-2.5 text-fs-12"
               @keydown="onCustomSiteInputKeydown"
             />
             <UiButton
@@ -742,7 +746,7 @@ onBeforeUnmount(() => {
             </UiButton>
           </div>
 
-          <p v-if="customSiteError" class="text-[11px] text-rose-500 leading-snug">
+          <p v-if="customSiteError" class="text-fs-11 text-rose-500 leading-snug">
             {{ t('bookmarks.topBarSiteInvalidUrl') }}
           </p>
 
@@ -763,7 +767,7 @@ onBeforeUnmount(() => {
           v-if="pendingDeleteInTopBar && confirmDeleteIndex !== null"
           data-testid="top-bar-delete-confirm"
           tone="rose"
-          class="flex flex-wrap items-center justify-between gap-2 text-[12px] animate-fade-soft"
+          class="flex flex-wrap items-center justify-between gap-2 text-fs-12 animate-fade-soft"
         >
           <span class="font-medium truncate min-w-0">
             {{ t('bookmarks.deleteTip') }}: {{ pendingDeleteName }}
@@ -786,7 +790,7 @@ onBeforeUnmount(() => {
         >
           <div
             v-if="topBarEntries.length === 0"
-            class="w-full text-center text-[12px] text-label-tertiary py-2"
+            class="w-full text-center text-fs-12 text-label-tertiary py-2"
           >
             {{ t('bookmarks.topBarEmptyList') }}
           </div>
@@ -795,7 +799,7 @@ onBeforeUnmount(() => {
             :key="`topbar-${entry.key}`"
             data-testid="top-bar-order-item"
             tabindex="0"
-            class="group relative inline-flex items-center gap-1 rounded-lg pl-1.5 pr-1 py-1 text-[12px] border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary transition-[opacity,transform,border-color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+            class="group relative inline-flex items-center gap-1 rounded-lg pl-1.5 pr-1 py-1 text-fs-12 border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] text-label-primary transition-[opacity,transform,border-color] duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
             :class="[
               topBarEntries.length > 1
                 ? draggingPos !== null
@@ -833,7 +837,7 @@ onBeforeUnmount(() => {
             />
             <span
               v-else-if="entry.item.parent > 0"
-              class="px-1 rounded bg-black/[0.06] dark:bg-white/[0.10] text-[10px] font-mono tnum text-label-tertiary"
+              class="px-1 rounded bg-black/[0.06] dark:bg-white/[0.10] text-fs-10 font-mono tnum text-label-tertiary"
             >
               #{{ entry.item.parent }}
             </span>
@@ -885,7 +889,8 @@ onBeforeUnmount(() => {
           <div
             v-if="dragGhost"
             data-testid="top-bar-drag-ghost"
-            class="fixed left-0 top-0 z-50 pointer-events-none inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium border border-sky-500/50 bg-white/95 dark:bg-slate-800/95 text-label-primary shadow-md"
+            :data-panel-font-scale="panelFontScalePercent"
+            class="panel-font-scope fixed left-0 top-0 z-50 pointer-events-none inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-fs-12 font-medium border border-sky-500/50 bg-white/95 dark:bg-slate-800/95 text-label-primary shadow-md"
             :style="{
               transform: `translate3d(${Math.round(dragGhost.x + 10)}px, ${Math.round(dragGhost.y - 14)}px, 0)`,
             }"
@@ -900,7 +905,7 @@ onBeforeUnmount(() => {
         </Teleport>
 
         <div v-if="topBarCandidates.length > 0" data-testid="top-bar-candidates" class="flex flex-col gap-1.5 pt-1 hairline-t">
-          <span class="text-[11px] font-medium text-label-tertiary">
+          <span class="text-fs-11 font-medium text-label-tertiary">
             {{ t('bookmarks.topBarCandidatesLabel') }}
           </span>
           <div class="flex flex-wrap gap-1.5">
@@ -909,7 +914,7 @@ onBeforeUnmount(() => {
               :key="`cand-${cand.listIndex}`"
               type="button"
               data-testid="top-bar-add-candidate"
-              class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
+              class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-fs-12 ui-control hover:border-sky-500/45 transition-colors cursor-pointer"
               :title="t('bookmarks.pinToTopBarTip')"
               @click="toggleBookmarkInTopBar(cand.listIndex)"
             >
@@ -919,7 +924,7 @@ onBeforeUnmount(() => {
                 :favicons="store.quickSiteFavicons"
                 size="sm"
               />
-              <span v-if="cand.parentName" class="text-[11px] text-label-tertiary">{{ cand.parentName }} /</span>
+              <span v-if="cand.parentName" class="text-fs-11 text-label-tertiary">{{ cand.parentName }} /</span>
               <span class="max-w-[112px] truncate">{{ cand.item.name || 'NoName' }}</span>
             </button>
           </div>

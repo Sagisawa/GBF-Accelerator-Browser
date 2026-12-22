@@ -443,4 +443,124 @@ describe('ExperimentalTab.vue', () => {
       computedStyleSpy.mockRestore()
     }
   })
+
+  it('adjusts and resets panelFontScale via the Appearance stepper and respects min/max bounds', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings.panelFontScale = 1.0
+
+    const setter = vi.spyOn(store, 'setPanelFontScale').mockImplementation(async (nextScale) => {
+      store.appSettings.panelFontScale = nextScale
+      return { ...store.appSettings }
+    })
+
+    const wrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
+
+    const decBtn = wrapper.get('[data-testid="panel-font-scale-dec"]')
+    const resetBtn = wrapper.get('[data-testid="panel-font-scale-reset"]')
+    const incBtn = wrapper.get('[data-testid="panel-font-scale-inc"]')
+
+    expect(resetBtn.text().trim()).toBe('100%')
+    expect((decBtn.element as HTMLButtonElement).disabled).toBe(false)
+    expect((incBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    await incBtn.trigger('click')
+    expect(setter).toHaveBeenLastCalledWith(1.1)
+    expect(resetBtn.text().trim()).toBe('110%')
+
+    await resetBtn.trigger('click')
+    expect(setter).toHaveBeenLastCalledWith(1.0)
+    expect(resetBtn.text().trim()).toBe('100%')
+
+    await decBtn.trigger('click')
+    expect(setter).toHaveBeenLastCalledWith(0.9)
+    expect(resetBtn.text().trim()).toBe('90%')
+    expect((decBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    store.appSettings.panelFontScale = 1.5
+    await nextTick()
+    expect(resetBtn.text().trim()).toBe('150%')
+    expect((incBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('compensates scrollTop and supports keyboard stepping so +/- buttons stay anchored under the cursor', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings.panelFontScale = 1.0
+
+    vi.spyOn(store, 'setPanelFontScale').mockImplementation(async (nextScale) => {
+      store.appSettings.panelFontScale = nextScale
+      return { ...store.appSettings }
+    })
+
+    const wrapper = mount(ExperimentalTab, {
+      global: { plugins: [pinia], stubs: cardStubs },
+    })
+
+    const scrollContainer = wrapper.get('.panel-scroll').element as HTMLElement
+    const incBtn = wrapper.get('[data-testid="panel-font-scale-inc"]')
+    const decBtn = wrapper.get('[data-testid="panel-font-scale-dec"]')
+    const resetBtn = wrapper.get('[data-testid="panel-font-scale-reset"]')
+    const controlEl = incBtn.element.parentElement as HTMLElement
+
+    // Simulate content above growing by +14px and the stepper pill itself growing +2px in height
+    // per +10% step; anchoring the vertical center must compensate by 14 + 2/2 = 15px per step.
+    const rectSpy = vi.spyOn(controlEl, 'getBoundingClientRect').mockImplementation(() => {
+      const stepsAboveBase = Math.round((store.appSettings.panelFontScale - 1.0) * 10)
+      const top = 360 + stepsAboveBase * 14 - scrollContainer.scrollTop
+      const height = 28 + Math.max(0, stepsAboveBase) * 2
+      return { top, bottom: top + height, left: 400, right: 516, width: 116, height } as DOMRect
+    })
+
+    try {
+      scrollContainer.scrollTop = 0
+      await incBtn.trigger('click')
+      await nextTick()
+      expect(scrollContainer.scrollTop).toBe(15)
+
+      await incBtn.trigger('click')
+      await nextTick()
+      expect(scrollContainer.scrollTop).toBe(30)
+
+      await decBtn.trigger('click')
+      await nextTick()
+      expect(scrollContainer.scrollTop).toBe(15)
+
+      // Keyboard ArrowRight / ArrowLeft also step and anchor
+      await incBtn.trigger('keydown', { key: 'ArrowRight' })
+      await nextTick()
+      expect(store.appSettings.panelFontScale).toBe(1.2)
+      expect(scrollContainer.scrollTop).toBe(30)
+
+      await incBtn.trigger('keydown', { key: '0' })
+      await nextTick()
+      expect(store.appSettings.panelFontScale).toBe(1.0)
+      expect(scrollContainer.scrollTop).toBe(0)
+
+      // Reaching max via keyboard while focused on '+' transfers focus to reset so ArrowLeft still works
+      document.body.appendChild(wrapper.element)
+      store.appSettings.panelFontScale = 1.4
+      await nextTick()
+      ;(incBtn.element as HTMLButtonElement).focus()
+      expect(document.activeElement).toBe(incBtn.element)
+
+      await incBtn.trigger('keydown', { key: 'ArrowRight' })
+      await nextTick()
+      expect(store.appSettings.panelFontScale).toBe(1.5)
+      expect(document.activeElement).toBe(resetBtn.element)
+
+      await resetBtn.trigger('keydown', { key: 'ArrowLeft' })
+      await nextTick()
+      expect(store.appSettings.panelFontScale).toBe(1.4)
+    } finally {
+      rectSpy.mockRestore()
+      wrapper.unmount()
+    }
+  })
 })

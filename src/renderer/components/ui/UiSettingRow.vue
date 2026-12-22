@@ -34,11 +34,11 @@ function onRowClick(): void {
         :class="disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer select-none'"
         @click="onRowClick"
       >
-        <div class="text-[13px] font-medium text-label-primary leading-snug flex items-center gap-1.5 flex-wrap">
+        <div class="text-fs-13 font-medium text-label-primary leading-snug flex items-center gap-1.5 flex-wrap">
           <span>{{ label }}</span>
           <slot name="meta" />
         </div>
-        <div v-if="description" class="text-[12px] text-label-tertiary leading-relaxed">
+        <div v-if="description" class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ description }}
         </div>
       </div>

@@ -69,6 +69,7 @@ import type {
   ImportCustomExtensionResult,
 } from '@shared/customExtensions'
 import { applyDomLanguage } from '../utils/language'
+import { persistStoredPanelFontScale } from '../utils/panelFontScale'
 import { applyDomTheme, applyDomThemeWithTransition, type ThemeTransitionOrigin } from '../utils/theme'
 import { createPushEpochTracker, runOrderedShellStartup } from '../lib/shellSnapshotSync'
 import { createShellLogBuffer, createShellStoreState } from './shell/state'
@@ -155,6 +156,8 @@ export const useShellStore = defineStore('shell', () => {
   let lastSseStatusAt = 0
   let pendingSseStatus: GoRuntimeStatus | null = null
   let pendingSseLogs: LogEntry[] = []
+  let panelFontScaleRequestSeq = 0
+  let pendingPanelFontScale: number | null = null
   const unsubs: Array<() => void> = []
   const pushTracker = createPushEpochTracker([
     'managedProxyState',
@@ -291,9 +294,12 @@ export const useShellStore = defineStore('shell', () => {
       })
       bookmarkStateLoaded = true
       pushTracker.applyIfUnchanged('appSettings', startEpochs, nextAppSettings, (v) => {
-        appSettings.value = v
-        applyDomTheme(v.theme)
-        applyDomLanguage(v.language)
+        const effective =
+          pendingPanelFontScale !== null ? { ...v, panelFontScale: pendingPanelFontScale } : v
+        appSettings.value = effective
+        applyDomTheme(effective.theme)
+        applyDomLanguage(effective.language)
+        persistStoredPanelFontScale(effective.panelFontScale)
         appSettingsLoaded.value = true
       })
       pushTracker.applyIfUnchanged('profiles', startEpochs, nextProfiles, (v) => {
@@ -385,9 +391,14 @@ export const useShellStore = defineStore('shell', () => {
       }) ?? (() => {}),
       api.onAppSettingsChanged((nextSettings) => {
         pushTracker.markPush('appSettings')
-        appSettings.value = nextSettings
-        applyDomThemeWithTransition(nextSettings.theme)
-        applyDomLanguage(nextSettings.language)
+        const effectiveSettings =
+          pendingPanelFontScale !== null
+            ? { ...nextSettings, panelFontScale: pendingPanelFontScale }
+            : nextSettings
+        appSettings.value = effectiveSettings
+        applyDomThemeWithTransition(effectiveSettings.theme)
+        applyDomLanguage(effectiveSettings.language)
+        persistStoredPanelFontScale(effectiveSettings.panelFontScale)
         appSettingsLoaded.value = true
         flushPendingSse()
       }),
@@ -510,6 +521,8 @@ export const useShellStore = defineStore('shell', () => {
     lastSseStatusAt = 0
     pendingSseStatus = null
     pendingSseLogs = []
+    panelFontScaleRequestSeq += 1
+    pendingPanelFontScale = null
     bookmarkStateLoaded = false
     bookmarkStateLoading.value = false
     initialized = false
@@ -1057,6 +1070,7 @@ export const useShellStore = defineStore('shell', () => {
     appSettings.value = next
     applyDomTheme(next.theme)
     applyDomLanguage(next.language)
+    persistStoredPanelFontScale(next.panelFontScale)
     appSettingsLoaded.value = true
     flushPendingSse()
     return next
@@ -1086,6 +1100,29 @@ export const useShellStore = defineStore('shell', () => {
     appSettings.value = next
     applyDomLanguage(next.language)
     return next
+  }
+
+  async function setPanelFontScale(scale: number): Promise<AppSettings> {
+    const seq = ++panelFontScaleRequestSeq
+    const clamped = persistStoredPanelFontScale(scale)
+    pendingPanelFontScale = clamped
+    appSettings.value = { ...appSettings.value, panelFontScale: clamped }
+    try {
+      const next = await window.gbfShell.setPanelFontScale(clamped)
+      if (seq === panelFontScaleRequestSeq) {
+        pendingPanelFontScale = null
+        appSettings.value = next
+        persistStoredPanelFontScale(next.panelFontScale)
+      } else if (pendingPanelFontScale !== null) {
+        appSettings.value = { ...next, panelFontScale: pendingPanelFontScale }
+      }
+      return next
+    } catch (err) {
+      if (seq === panelFontScaleRequestSeq) {
+        pendingPanelFontScale = null
+      }
+      throw err
+    }
   }
 
   async function setGameEntry(entry: GameEntryId): Promise<AppSettings> {
@@ -2004,6 +2041,7 @@ export const useShellStore = defineStore('shell', () => {
     setTheme,
     toggleTheme,
     setLanguage,
+    setPanelFontScale,
     setKeepRunningInBackground,
     setOverlayPersistentWhenUnfocused,
     setWindowAutoSnapEnabled,

@@ -139,6 +139,11 @@ describe('useShellStore (happy-dom)', () => {
         onboardingCompleted: true,
         theme,
       })),
+      setPanelFontScale: vi.fn(async (panelFontScale: number) => ({
+        ...DEFAULT_APP_SETTINGS,
+        onboardingCompleted: true,
+        panelFontScale,
+      })),
       listProfiles: vi.fn(async () => []),
       getDockState: vi.fn(async (): Promise<DockState> => ({ ...DEFAULT_DOCK_STATE })),
       setToolPanelDockMode: vi.fn(async (mode) => ({
@@ -554,6 +559,56 @@ describe('useShellStore (happy-dom)', () => {
 
     await store.addFloatingBall({ name: 'Raid', keymap: 'F2' })
     expect(mockApi.addFloatingBall).toHaveBeenCalledWith({ name: 'Raid', keymap: 'F2' })
+
+    store.dispose()
+  })
+
+  it('prevents stale in-flight IPC responses or broadcasts from reverting rapid setPanelFontScale clicks', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    const firstDeferred = createDeferred<AppSettings>()
+    const secondDeferred = createDeferred<AppSettings>()
+    mockApi.setPanelFontScale
+      .mockImplementationOnce(() => firstDeferred.promise)
+      .mockImplementationOnce(() => secondDeferred.promise)
+
+    const p1 = store.setPanelFontScale(1.1)
+    expect(store.appSettings.panelFontScale).toBe(1.1)
+
+    const p2 = store.setPanelFontScale(1.2)
+    expect(store.appSettings.panelFontScale).toBe(1.2)
+
+    // Broadcast and response from the first click arrive before the second finishes:
+    // UI scale must stay at 1.2 without snapping back to 1.1.
+    const firstSnapshot = {
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      panelFontScale: 1.1,
+    }
+    for (const fn of listeners.appSettings ?? []) {
+      fn(firstSnapshot)
+    }
+    expect(store.appSettings.panelFontScale).toBe(1.2)
+
+    firstDeferred.resolve(firstSnapshot)
+    await p1
+    expect(store.appSettings.panelFontScale).toBe(1.2)
+
+    const secondSnapshot = {
+      ...DEFAULT_APP_SETTINGS,
+      onboardingCompleted: true,
+      panelFontScale: 1.2,
+    }
+    secondDeferred.resolve(secondSnapshot)
+    await p2
+    expect(store.appSettings.panelFontScale).toBe(1.2)
+
+    // After the latest request settles, external updates (e.g. reset) apply normally.
+    for (const fn of listeners.appSettings ?? []) {
+      fn({ ...DEFAULT_APP_SETTINGS, onboardingCompleted: true, panelFontScale: 1.0 })
+    }
+    expect(store.appSettings.panelFontScale).toBe(1.0)
 
     store.dispose()
   })

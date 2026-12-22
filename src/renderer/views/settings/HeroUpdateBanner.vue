@@ -32,7 +32,7 @@ const installPrimaryLabel = computed(() =>
     v-if="isVisible"
     data-testid="hero-update-banner"
     :tone="bannerTone"
-    class="shrink-0 flex flex-col gap-2 text-[12px] animate-fade-soft"
+    class="shrink-0 flex flex-col gap-2 text-fs-12 animate-fade-soft"
   >
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="font-medium leading-snug min-w-0 flex-1 break-words">

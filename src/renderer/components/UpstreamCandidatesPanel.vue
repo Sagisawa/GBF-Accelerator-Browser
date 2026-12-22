@@ -176,7 +176,7 @@ function getCandidateMetrics(url: string): {
     class="inset-panel rounded-xl p-2 space-y-1.5 animate-fade-soft"
   >
     <div class="flex items-center justify-between gap-2 px-1">
-      <div class="flex items-center gap-1.5 text-[11.5px] font-medium text-label-secondary min-w-0">
+      <div class="flex items-center gap-1.5 text-fs-115 font-medium text-label-secondary min-w-0">
         <Radio class="w-3.5 h-3.5 text-sys-blue shrink-0" />
         <span class="truncate">
           {{ t('accelerator.detectProxyListTitle', { count: candidates.length }) }}
@@ -214,7 +214,7 @@ function getCandidateMetrics(url: string): {
 
     <div
       v-if="disabled && disabledHint"
-      class="bg-sys-amberBg text-sys-amber rounded-lg px-2 py-1 text-[11px] leading-snug"
+      class="bg-sys-amberBg text-sys-amber rounded-lg px-2 py-1 text-fs-11 leading-snug"
     >
       {{ disabledHint }}
     </div>
@@ -254,39 +254,39 @@ function getCandidateMetrics(url: string): {
 
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-[12.5px] font-semibold text-label-primary truncate">
+            <span class="text-fs-125 font-semibold text-label-primary truncate">
               {{ formatCandidate(cand).displayName }}
             </span>
             <span
               v-if="formatCandidate(cand).protocol"
-              class="shrink-0 px-1.5 py-px rounded text-[10px] font-mono font-medium bg-slate-500/12 dark:bg-white/[0.08] text-label-secondary"
+              class="shrink-0 px-1.5 py-px rounded text-fs-10 font-mono font-medium bg-slate-500/12 dark:bg-white/[0.08] text-label-secondary"
             >
               {{ formatCandidate(cand).protocol }}
             </span>
           </div>
 
           <div class="flex items-center justify-between gap-2 mt-0.5 min-w-0">
-            <span class="font-mono tnum text-[11px] text-label-tertiary truncate">
+            <span class="font-mono tnum text-fs-11 text-label-tertiary truncate">
               {{ formatCandidate(cand).endpoint }}
             </span>
 
             <span
               v-if="getCandidateEntry(cand.url)?.status === 'testing'"
-              class="shrink-0 inline-flex items-center gap-1 text-[11px] font-mono text-sys-blue"
+              class="shrink-0 inline-flex items-center gap-1 text-fs-11 font-mono text-sys-blue"
             >
               <Loader2 class="w-3 h-3 animate-spin" />
               {{ t('accelerator.compareLatencyTesting') }}
             </span>
             <span
               v-else-if="getCandidateMetrics(cand.url)?.ok"
-              class="shrink-0 inline-flex items-center gap-1.5 font-mono tnum text-[11px]"
+              class="shrink-0 inline-flex items-center gap-1.5 font-mono tnum text-fs-11"
             >
               <span class="font-semibold" :class="getCandidateMetrics(cand.url)!.toneTextClass">
                 {{ getCandidateMetrics(cand.url)!.primaryMs }} ms
               </span>
               <span
                 v-if="getCandidateMetrics(cand.url)!.isFastest"
-                class="px-1.5 py-px rounded bg-sys-greenBg text-sys-green text-[10px] font-sans font-semibold leading-tight"
+                class="px-1.5 py-px rounded bg-sys-greenBg text-sys-green text-fs-10 font-sans font-semibold leading-tight"
               >
                 {{ t('accelerator.compareLatencyFastest') }}
               </span>
@@ -295,14 +295,14 @@ function getCandidateMetrics(url: string): {
                   getCandidateMetrics(cand.url)!.deltaMs !== null &&
                   getCandidateMetrics(cand.url)!.deltaMs! > 0
                 "
-                class="text-[10.5px] text-label-tertiary"
+                class="text-fs-105 text-label-tertiary"
               >
                 +{{ getCandidateMetrics(cand.url)!.deltaMs }} ms
               </span>
             </span>
             <span
               v-else-if="getCandidateEntry(cand.url)?.status === 'done'"
-              class="shrink-0 text-[11px] font-medium text-sys-red"
+              class="shrink-0 text-fs-11 font-medium text-sys-red"
               :title="getCandidateMetrics(cand.url)?.errorText"
             >
               {{ t('accelerator.compareLatencyFailed') }}
@@ -323,7 +323,7 @@ function getCandidateMetrics(url: string): {
 
             <div
               v-if="getCandidateMetrics(cand.url)?.ok"
-              class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-mono tnum text-label-tertiary"
+              class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-fs-105 font-mono tnum text-label-tertiary"
             >
               <span v-if="getCandidateMetrics(cand.url)!.warmMs !== null">
                 {{ t('accelerator.warmLabel') }} {{ getCandidateMetrics(cand.url)!.warmMs }} ms
@@ -345,7 +345,7 @@ function getCandidateMetrics(url: string): {
 
             <div
               v-else
-              class="text-[10.5px] text-sys-red truncate"
+              class="text-fs-105 text-sys-red truncate"
               :title="getCandidateMetrics(cand.url)?.errorText"
             >
               {{ getCandidateMetrics(cand.url)?.errorText }}
@@ -356,7 +356,7 @@ function getCandidateMetrics(url: string): {
         <div class="shrink-0 flex items-center">
           <span
             v-if="isCandidateApplying(cand.url)"
-            class="text-[11px] font-medium text-sys-blue"
+            class="text-fs-11 font-medium text-sys-blue"
           >
             {{ t('accelerator.detectProxyApplying') }}
           </span>
@@ -365,7 +365,7 @@ function getCandidateMetrics(url: string): {
           </UiBadge>
           <span
             v-else
-            class="px-2 py-0.5 rounded-full text-[11px] font-medium border border-hairline bg-surface-active text-label-secondary group-hover:border-sky-500/40 group-hover:bg-sys-blueBg group-hover:text-sys-blue transition-colors"
+            class="px-2 py-0.5 rounded-full text-fs-11 font-medium border border-hairline bg-surface-active text-label-secondary group-hover:border-sky-500/40 group-hover:bg-sys-blueBg group-hover:text-sys-blue transition-colors"
           >
             {{ actionLabel || t('accelerator.detectProxySwitchAction') }}
           </span>
@@ -377,7 +377,7 @@ function getCandidateMetrics(url: string): {
   <UiInsetPanel
     v-else-if="note"
     :tone="noteTone"
-    class="flex items-start justify-between gap-2 text-[12px] leading-relaxed animate-fade-soft"
+    class="flex items-start justify-between gap-2 text-fs-12 leading-relaxed animate-fade-soft"
   >
     <div class="flex items-start gap-2 min-w-0">
       <AlertCircle v-if="noteTone === 'rose'" class="w-4 h-4 shrink-0 mt-0.5" />

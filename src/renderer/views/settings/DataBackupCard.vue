@@ -115,16 +115,16 @@ async function handleConfirmClearAllData(): Promise<void> {
     </UiCardHeader>
 
     <div class="soft-tile rounded-xl p-3 flex flex-col gap-2.5">
-      <div class="text-[13px] font-semibold text-label-primary">
+      <div class="text-fs-13 font-semibold text-label-primary">
         {{ t('settings.dataManagement.configSectionTitle') }}
       </div>
-      <p class="text-[11.5px] text-label-tertiary leading-relaxed">
+      <p class="text-fs-115 text-label-tertiary leading-relaxed">
         {{ t('settings.dataManagement.configSectionDesc') }}
       </p>
       <UiCheckbox
         v-model="includeAccountsInBackup"
         tone="sky"
-        class="text-[11.5px] text-label-secondary"
+        class="text-fs-115 text-label-secondary"
       >
         {{ t('settings.dataManagement.includeAccountsOption') }}
       </UiCheckbox>
@@ -161,7 +161,7 @@ async function handleConfirmClearAllData(): Promise<void> {
       <UiInsetPanel
         v-if="confirmResetBrowser"
         tone="amber"
-        class="flex flex-col gap-2 text-[11.5px] animate-fade-soft"
+        class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
       >
         <div class="font-semibold">{{ t('settings.dataManagement.resetBrowserConfirmTitle') }}</div>
         <p class="opacity-90 leading-snug">
@@ -184,23 +184,23 @@ async function handleConfirmClearAllData(): Promise<void> {
     </div>
 
     <div class="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] dark:bg-rose-500/[0.07] p-3 flex flex-col gap-2.5">
-      <div class="text-[13px] font-semibold text-sys-red">
+      <div class="text-fs-13 font-semibold text-sys-red">
         {{ t('settings.dataManagement.dangerSectionTitle') }}
       </div>
-      <p class="text-[11.5px] text-label-tertiary leading-relaxed">
+      <p class="text-fs-115 text-label-tertiary leading-relaxed">
         {{ t('settings.dataManagement.dangerSectionDesc') }}
       </p>
       <UiCheckbox
         v-model="resetTarouHostOnClear"
         tone="rose"
-        class="text-[11.5px] text-label-secondary"
+        class="text-fs-115 text-label-secondary"
       >
         {{ t('settings.dataManagement.resetTarouOption') }}
       </UiCheckbox>
       <UiCheckbox
         v-model="clearEngineDiskCache"
         tone="rose"
-        class="text-[11.5px] text-label-secondary"
+        class="text-fs-115 text-label-secondary"
       >
         {{ t('settings.dataManagement.clearEngineCacheOption') }}
       </UiCheckbox>
@@ -219,7 +219,7 @@ async function handleConfirmClearAllData(): Promise<void> {
       <UiInsetPanel
         v-if="confirmClearAllData"
         tone="rose"
-        class="flex flex-col gap-2 text-[11.5px] animate-fade-soft"
+        class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
       >
         <div class="font-semibold">{{ t('settings.dataManagement.clearAllConfirmTitle') }}</div>
         <p class="opacity-90 leading-snug">
@@ -244,7 +244,7 @@ async function handleConfirmClearAllData(): Promise<void> {
     <UiInsetPanel
       v-if="dataFeedback"
       :tone="dataFeedback.type === 'err' ? 'rose' : dataFeedback.type === 'warn' ? 'amber' : 'sky'"
-      class="text-[12px] animate-fade-soft break-all"
+      class="text-fs-12 animate-fade-soft break-all"
     >
       {{ dataFeedback.text }}
     </UiInsetPanel>
@@ -252,7 +252,7 @@ async function handleConfirmClearAllData(): Promise<void> {
     <div class="hairline-t pt-2.5 flex flex-col">
       <div class="flex items-center gap-1.5 pt-0.5">
         <Bug class="w-3.5 h-3.5 text-sys-blue shrink-0" />
-        <span class="text-[12px] font-semibold text-label-secondary">
+        <span class="text-fs-12 font-semibold text-label-secondary">
           {{ t('settings.debugMode.title') }}
         </span>
       </div>

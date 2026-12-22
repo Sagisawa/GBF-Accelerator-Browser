@@ -289,6 +289,26 @@ export function clampGameZoomFactor(raw: unknown): number {
   return Math.round(clamped * 100) / 100
 }
 
+/**
+ * Font scale factor for the browser's built-in tool panel views (0.9..1.5, step 0.1).
+ * Discrete steps map to explicit integer pixel sizes so Windows ClearType stays crisp.
+ */
+export const DEFAULT_PANEL_FONT_SCALE = 1.0
+export const MIN_PANEL_FONT_SCALE = 0.9
+export const MAX_PANEL_FONT_SCALE = 1.5
+export const PANEL_FONT_SCALE_STEP = 0.1
+export const PANEL_FONT_SCALE_PRESETS: readonly number[] = [0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5]
+
+export function clampPanelFontScale(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_PANEL_FONT_SCALE
+  }
+  const clamped = Math.min(MAX_PANEL_FONT_SCALE, Math.max(MIN_PANEL_FONT_SCALE, raw))
+  return (
+    Math.round(Math.round(clamped / PANEL_FONT_SCALE_STEP) * PANEL_FONT_SCALE_STEP * 100) / 100
+  )
+}
+
 export type GameEntryId = 'web' | 'steam' | 'gree'
 
 export const DEFAULT_GAME_ENTRY: GameEntryId = 'web'
@@ -649,6 +669,8 @@ export interface AppSettings {
   gameEntry: GameEntryId
   theme: AppTheme
   language: AppLanguage
+  /** Font scale factor for built-in tool panel views (0.9..1.5, step 0.1). */
+  panelFontScale: number
   keepRunningInBackground: boolean
   bossKey: BossKeyConfig
   bossKeyRegistered: boolean
@@ -731,6 +753,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   gameEntry: DEFAULT_GAME_ENTRY,
   theme: 'light',
   language: 'zh',
+  panelFontScale: DEFAULT_PANEL_FONT_SCALE,
   keepRunningInBackground: true,
   bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
   bossKeyRegistered: false,

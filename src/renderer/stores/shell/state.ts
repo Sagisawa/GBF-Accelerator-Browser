@@ -39,6 +39,7 @@ import type { CustomExtensionsHostStatus } from '@shared/customExtensions'
 import type { UserscriptHostStatus } from '@shared/userscripts'
 import { resolveInitialPlatform } from '@shared/platform'
 import { getStoredLanguage } from '../../utils/language'
+import { getStoredPanelFontScale } from '../../utils/panelFontScale'
 import { getStoredTheme } from '../../utils/theme'
 import type {
   CacheFeedback,
@@ -134,6 +135,7 @@ export function createShellStoreState() {
     ...DEFAULT_APP_SETTINGS,
     theme: getStoredTheme(),
     language: getStoredLanguage(),
+    panelFontScale: getStoredPanelFontScale(),
     bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
     // Mirrors the main process platform default, so the macOS settings card does not
     // flash an "off" toggle in the window before the real settings arrive over IPC.

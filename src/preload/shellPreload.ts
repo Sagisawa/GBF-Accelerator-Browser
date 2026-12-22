@@ -129,6 +129,7 @@ export interface GbfShellApi {
   setGameEntry(entry: GameEntryId): Promise<AppSettings>
   setTheme(theme: AppTheme): Promise<AppSettings>
   setLanguage(language: AppLanguage): Promise<AppSettings>
+  setPanelFontScale(scale: number): Promise<AppSettings>
   setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
   setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
   setWindowAutoSnapEnabled(enabled: boolean): Promise<AppSettings>
@@ -383,6 +384,7 @@ const api: GbfShellApi = {
   setGameEntry: (entry) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_GAME_ENTRY, entry),
   setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
   setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
+  setPanelFontScale: (scale) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, scale),
   setKeepRunningInBackground: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, Boolean(enabled)),
   setOverlayPersistentWhenUnfocused: (enabled) =>

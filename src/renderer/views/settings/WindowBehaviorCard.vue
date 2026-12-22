@@ -416,9 +416,9 @@ function applyBossKeyPreset(acc: string): void {
       <template #icon><Monitor class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col text-[12px]">
+    <div class="flex flex-col text-fs-12">
       <div class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-        <span class="text-[13px] font-medium text-label-primary tnum">{{
+        <span class="text-fs-13 font-medium text-label-primary tnum">{{
           t('settings.window.gameZoom', { percent: zoomPercent })
         }}</span>
         <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
@@ -431,7 +431,7 @@ function applyBossKeyPreset(acc: string): void {
           </button>
           <button
             type="button"
-            class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+            class="px-2.5 min-h-6 py-0.5 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
             :title="t('settings.window.gameZoomResetTip', { percent: zoomPercent })"
             @click="store.setGameZoom(DEFAULT_GAME_ZOOM_FACTOR)"
           >
@@ -458,7 +458,7 @@ function applyBossKeyPreset(acc: string): void {
 
         <div data-testid="window-opacity-row" class="py-2.5 hairline-b space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.window.windowOpacityLabel')
             }}</span>
             <div class="flex items-center gap-2 ml-auto">
@@ -474,7 +474,7 @@ function applyBossKeyPreset(acc: string): void {
               <button
                 type="button"
                 data-testid="window-opacity-reset"
-                class="min-w-[46px] px-2 py-0.5 rounded-lg ui-control font-mono tnum text-[11px] font-medium text-center cursor-pointer active:scale-95"
+                class="min-w-[46px] px-2 py-0.5 rounded-lg ui-control font-mono tnum text-fs-11 font-medium text-center cursor-pointer active:scale-95"
                 :title="
                   t('settings.window.windowOpacityResetTip', {
                     percent: windowOpacityPercent,
@@ -488,16 +488,16 @@ function applyBossKeyPreset(acc: string): void {
             </div>
           </div>
 
-          <div class="text-[12px] text-label-tertiary leading-snug">
+          <div class="text-fs-12 text-label-tertiary leading-snug">
             {{ t('settings.window.windowOpacityHint', { shortcut: resetWindowOpacityShortcut }) }}
           </div>
 
           <div class="rounded-xl inset-panel px-2.5 py-2 flex items-center justify-between gap-3">
             <div class="min-w-0 pr-1">
-              <div class="text-[12px] font-medium text-label-primary">
+              <div class="text-fs-12 font-medium text-label-primary">
                 {{ t('settings.window.windowOpacityOnlyWhenUnfocused') }}
               </div>
-              <div class="text-[11px] text-label-tertiary leading-snug mt-0.5">
+              <div class="text-fs-11 text-label-tertiary leading-snug mt-0.5">
                 {{ t('settings.window.windowOpacityOnlyWhenUnfocusedHint') }}
               </div>
             </div>
@@ -533,7 +533,7 @@ function applyBossKeyPreset(acc: string): void {
 
         <div data-testid="top-chrome-tier-row" class="py-2.5 hairline-b space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.window.topChromeTierLabel')
             }}</span>
             <div class="inline-flex items-center gap-1.5 max-w-full ml-auto">
@@ -541,7 +541,7 @@ function applyBossKeyPreset(acc: string): void {
                 type="button"
                 data-testid="top-chrome-toggle-address"
                 :aria-pressed="hasDedicatedAddressBarRow"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-fs-11 border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
                 :class="
                   hasDedicatedAddressBarRow
                     ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300 font-semibold'
@@ -557,7 +557,7 @@ function applyBossKeyPreset(acc: string): void {
                 type="button"
                 data-testid="top-chrome-toggle-bookmarks"
                 :aria-pressed="hasBookmarkBarRow"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-fs-11 border transition-colors cursor-pointer whitespace-nowrap select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50"
                 :class="
                   hasBookmarkBarRow
                     ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300 font-semibold'
@@ -573,11 +573,11 @@ function applyBossKeyPreset(acc: string): void {
           </div>
 
           <div data-testid="address-bar-visible-row" class="space-y-2">
-            <div class="text-[12px] text-label-tertiary leading-relaxed">
+            <div class="text-fs-12 text-label-tertiary leading-relaxed">
               {{ t('settings.window.topChromeTierHint', { shortcut: addressBarShortcut }) }}
             </div>
 
-            <div class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-[12px]">
+            <div class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-fs-12">
               <div
                 v-if="hasBothTopChromeRows"
                 data-testid="top-chrome-order-row"
@@ -607,7 +607,7 @@ function applyBossKeyPreset(acc: string): void {
                   <div class="text-label-secondary font-medium leading-snug">
                     {{ t('settings.window.addressBarVisibleLabel') }}
                   </div>
-                  <div class="text-[11px] text-label-tertiary leading-snug mt-0.5">
+                  <div class="text-fs-11 text-label-tertiary leading-snug mt-0.5">
                     {{ t('settings.window.addressBarVisibleHint') }}
                   </div>
                 </div>
@@ -654,7 +654,7 @@ function applyBossKeyPreset(acc: string): void {
               type="button"
               data-testid="immersive-details-toggle"
               :aria-expanded="immersiveDetailsExpanded"
-              class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl inset-panel text-[12px] text-label-secondary hover:text-label-primary transition-colors cursor-pointer"
+              class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl inset-panel text-fs-12 text-label-secondary hover:text-label-primary transition-colors cursor-pointer"
               @click="immersiveDetailsExpanded = !immersiveDetailsExpanded"
             >
               <span class="inline-flex items-center gap-1.5 font-medium">
@@ -679,7 +679,7 @@ function applyBossKeyPreset(acc: string): void {
 
             <div
               v-if="showImmersiveDetails"
-              class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-[12px] animate-fade-soft"
+              class="rounded-xl inset-panel p-2.5 flex flex-col gap-2.5 text-fs-12 animate-fade-soft"
             >
               <div class="flex flex-col gap-1">
                 <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
@@ -696,7 +696,7 @@ function applyBossKeyPreset(acc: string): void {
                     "
                   />
                 </div>
-                <p class="text-[11px] text-label-tertiary leading-snug">
+                <p class="text-fs-11 text-label-tertiary leading-snug">
                   {{ immersiveTriggerHint }}
                 </p>
               </div>
@@ -723,7 +723,7 @@ function applyBossKeyPreset(acc: string): void {
                   <button
                     type="button"
                     data-testid="immersive-handle-opacity-reset"
-                    class="px-2 h-6 min-w-[46px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                    class="px-2 min-h-6 py-0.5 min-w-[46px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
                     :title="
                       t('settings.window.immersiveHandleOpacityResetTip', {
                         percent: immersiveHandleOpacityPercent,
@@ -779,7 +779,7 @@ function applyBossKeyPreset(acc: string): void {
                     <button
                       type="button"
                       data-testid="immersive-hover-delay-reset"
-                      class="px-2.5 h-6 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                      class="px-2.5 min-h-6 py-0.5 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
                       :title="
                         t('settings.window.immersiveHoverDelayResetTip', {
                           seconds: immersiveHoverDelaySecondsText,
@@ -826,7 +826,7 @@ function applyBossKeyPreset(acc: string): void {
                     <button
                       type="button"
                       data-testid="immersive-drag-area-reset"
-                      class="px-2.5 h-6 min-w-[52px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                      class="px-2.5 min-h-6 py-0.5 min-w-[52px] rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
                       :title="
                         t('settings.window.immersiveDragAreaResetTip', {
                           px: immersiveDragAreaHeightPx,
@@ -848,7 +848,7 @@ function applyBossKeyPreset(acc: string): void {
                     </button>
                   </div>
                 </div>
-                <p class="text-[11px] text-label-tertiary leading-snug">
+                <p class="text-fs-11 text-label-tertiary leading-snug">
                   {{ t('settings.window.immersiveDragAreaHint') }}
                 </p>
               </div>
@@ -862,7 +862,7 @@ function applyBossKeyPreset(acc: string): void {
         class="hairline-t pt-3 -mx-1.5 px-1.5 flex flex-col gap-2.5 scroll-mt-2"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('settings.window.companionWindows')
           }}</span>
           <UiButton
@@ -877,7 +877,7 @@ function applyBossKeyPreset(acc: string): void {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
             t('settings.window.companionStartPageLabel')
           }}</span>
           <UiSegmentedControl
@@ -903,12 +903,12 @@ function applyBossKeyPreset(acc: string): void {
             type="text"
             data-testid="companion-start-custom-url"
             placeholder="#quest/assist / https://gbf.wiki/"
-            class="w-full ui-input rounded-lg px-2.5 py-1.5 font-mono text-[12px]"
+            class="w-full ui-input rounded-lg px-2.5 py-1.5 font-mono text-fs-12"
             :class="isCompanionCustomUrlInvalid ? '!border-rose-500/70' : ''"
             @blur="commitCompanionCustomUrl"
             @keydown.enter="commitCompanionCustomUrl"
           />
-          <p v-if="isCompanionCustomUrlInvalid" class="text-[11px] text-sys-red leading-snug">
+          <p v-if="isCompanionCustomUrlInvalid" class="text-fs-11 text-sys-red leading-snug">
             {{ t('settings.window.companionStartInvalidUrl') }}
           </p>
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -942,7 +942,7 @@ function applyBossKeyPreset(acc: string): void {
               }}
             </UiButton>
           </div>
-          <p class="text-[11px] text-label-tertiary leading-snug">
+          <p class="text-fs-11 text-label-tertiary leading-snug">
             {{ t('settings.window.companionStartCustomHint') }}
           </p>
         </UiInsetPanel>
@@ -955,7 +955,7 @@ function applyBossKeyPreset(acc: string): void {
       <template #icon><Keyboard class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col text-[12px]">
+    <div class="flex flex-col text-fs-12">
       <UiSettingRow
         :label="t('settings.gameInput.raidAutoPaste')"
         :description="t('settings.gameInput.raidAutoPasteHint')"
@@ -966,7 +966,7 @@ function applyBossKeyPreset(acc: string): void {
       <div class="pt-2.5 flex flex-col gap-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-[13px] font-medium text-label-primary leading-snug">
+            <span class="text-fs-13 font-medium text-label-primary leading-snug">
               {{ t('settings.bossKey.title') }}
             </span>
             <UiBadge
@@ -1053,10 +1053,10 @@ function applyBossKeyPreset(acc: string): void {
             </div>
           </div>
 
-          <div v-if="bossKeyHint" class="text-[11.5px] text-sys-amber">
+          <div v-if="bossKeyHint" class="text-fs-115 text-sys-amber">
             {{ bossKeyHint }}
           </div>
-          <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-[12px]">
+          <UiInsetPanel v-if="store.appSettings.bossKeyError" tone="rose" class="text-fs-12">
             {{ t('settings.bossKey.conflictPrefix', { error: store.appSettings.bossKeyError }) }}
           </UiInsetPanel>
 

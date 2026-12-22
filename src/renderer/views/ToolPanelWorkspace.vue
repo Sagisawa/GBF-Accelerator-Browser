@@ -22,11 +22,12 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-vue-next'
-import type { ActiveRightTab, TarouMenuActionId } from '@shared/types'
+import { clampPanelFontScale, type ActiveRightTab, type TarouMenuActionId } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import { computeTabOverflow } from '../lib/tabOverflow'
 import { useGlassTabBar } from '../composables/useGlassTabBar'
+import { formatPanelFontScalePercent } from '../utils/panelFontScale'
 import { isEditableKeyboardTarget } from '../utils/shellKeyboard'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 import UiThemeToggle from '../components/ui/UiThemeToggle.vue'
@@ -188,7 +189,13 @@ watch(
 const hasTarouHeaderActions = computed(
   () => store.layout.activeTab === 'tarou' && store.tarouStatus.loaded,
 )
-const compactBaseThreshold = computed(() => (store.appSettings.language === 'zh' ? 580 : 660))
+const panelFontScale = computed(() => clampPanelFontScale(store.appSettings.panelFontScale))
+const panelFontScalePercent = computed(() => formatPanelFontScalePercent(panelFontScale.value))
+const isLargeTabText = computed(() => panelFontScale.value >= 1.3)
+const compactBaseThreshold = computed(() => {
+  const base = store.appSettings.language === 'zh' ? 580 : 660
+  return Math.round(base * Math.max(1, Math.min(1.25, panelFontScale.value)))
+})
 const isCompactTabs = computed(
   () =>
     panelWidth.value <
@@ -208,6 +215,7 @@ const {
   activeId: () => store.layout.activeTab,
   animateDeps: [
     isCompactTabs,
+    panelFontScale,
     () => store.tarouStatus.badgeText,
     () => store.appSettings.language,
   ],
@@ -278,8 +286,8 @@ const overflowButtonRef = ref<HTMLButtonElement | null>(null)
 const tarouMoreButtonRef = ref<HTMLButtonElement | null>(null)
 const actionGroupRef = ref<HTMLElement | null>(null)
 const COMPACT_TAB_WIDTH = 28
+const LARGE_COMPACT_TAB_WIDTH = 32
 const COMPACT_TAB_GAP = 2
-const OVERFLOW_BUTTON_WIDTH = 30
 let tabOverflowResizeObserver: ResizeObserver | null = null
 let tabOverflowTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -319,11 +327,13 @@ function reflowTabOverflow(): void {
     availableWidth = header.clientWidth - headerPadding - headerGap - action.offsetWidth
   }
 
+  const compactTabWidth = isLargeTabText.value ? LARGE_COMPACT_TAB_WIDTH : COMPACT_TAB_WIDTH
+  const overflowButtonWidth = compactTabWidth + gap
   const activeId = store.layout.activeTab
-  const activeWidth = tabButtonRefs[activeId]?.offsetWidth || COMPACT_TAB_WIDTH
+  const activeWidth = tabButtonRefs[activeId]?.offsetWidth || compactTabWidth
   const widths: Record<string, number> = {}
   for (const id of ids) {
-    widths[id] = id === activeId ? activeWidth : COMPACT_TAB_WIDTH
+    widths[id] = id === activeId ? activeWidth : compactTabWidth
   }
 
   const result = computeTabOverflow({
@@ -333,7 +343,7 @@ function reflowTabOverflow(): void {
     widths,
     gap,
     padding,
-    overflowButtonWidth: OVERFLOW_BUTTON_WIDTH,
+    overflowButtonWidth,
   })
   visibleTabIds.value = new Set(result.visibleIds as ActiveRightTab[])
   void nextTick().then(() => updateTabIndicator(false))
@@ -373,6 +383,7 @@ watch(
   [
     isCompactTabs,
     panelWidth,
+    panelFontScale,
     () => store.layout.activeTab,
     () => store.appSettings.language,
     () => store.tarouStatus.badgeText,
@@ -415,7 +426,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="relative w-full h-full flex flex-col overflow-hidden">
+  <div
+    ref="rootRef"
+    :data-panel-font-scale="panelFontScalePercent"
+    class="panel-font-scope relative w-full h-full flex flex-col overflow-hidden"
+  >
     <!-- 44px Tab Header (synchronized with TOOL_PANEL_TAB_BAR_HEIGHT & RIGHT_HEADER_HEIGHT).
          Floats above the scroll container instead of occupying its own row, so scrolled
          content passes behind the glass and the bar finally has something to blur. -->
@@ -472,9 +487,10 @@ onBeforeUnmount(() => {
           role="tab"
           :aria-selected="store.layout.activeTab === tab.id"
           :tabindex="store.layout.activeTab === tab.id ? 0 : -1"
-          class="relative z-10 h-7 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
+          class="relative z-10 rounded-full text-fs-tab transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 shrink-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
           :class="[
-            !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2.5' : 'w-7 px-0',
+            isLargeTabText ? 'h-8' : 'h-7',
+            !isCompactTabs || store.layout.activeTab === tab.id ? 'px-2.5' : isLargeTabText ? 'w-8 px-0' : 'w-7 px-0',
             store.layout.activeTab === tab.id
               ? 'text-sys-blue font-bold'
               : 'text-label-secondary hover:text-label-primary hover:bg-slate-500/10 font-medium',
@@ -496,7 +512,7 @@ onBeforeUnmount(() => {
           </span>
           <span
             v-if="tab.id === 'tarou' && store.tarouStatus.badgeText"
-            class="px-1.5 py-0.5 rounded-full bg-sys-blueBg text-sys-blue border border-sky-500/20 font-mono tnum text-[10px] leading-none"
+            class="px-1.5 py-0.5 rounded-full bg-sys-blueBg text-sys-blue border border-sky-500/20 font-mono tnum text-fs-10 leading-none"
           >
             {{ store.tarouStatus.badgeText }}
           </span>
@@ -505,7 +521,8 @@ onBeforeUnmount(() => {
           v-if="hiddenTabs.length > 0"
           ref="overflowButtonRef"
           type="button"
-          class="relative z-10 h-7 w-7 rounded-full text-label-secondary hover:text-label-primary hover:bg-slate-500/10 shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+          class="relative z-10 rounded-full text-label-secondary hover:text-label-primary hover:bg-slate-500/10 shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+          :class="isLargeTabText ? 'h-8 w-8' : 'h-7 w-7'"
           :title="t('tabs.moreTabsTitle')"
           :aria-label="t('tabs.moreTabsTitle')"
           aria-haspopup="menu"
@@ -606,7 +623,7 @@ onBeforeUnmount(() => {
         />
         <div
           v-else
-          class="h-full flex items-center justify-center text-xs text-label-tertiary"
+          class="h-full flex items-center justify-center text-fs-12 text-label-tertiary"
         >
           {{ t('tabs.sidePanelPlaceholder') }}
         </div>

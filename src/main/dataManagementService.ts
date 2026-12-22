@@ -49,6 +49,7 @@ import {
   sanitizeImmersiveHoverArea,
   sanitizeImmersiveHoverDelayMs,
   sanitizeImmersiveToolbarTrigger,
+  sanitizePanelFontScale,
   sanitizeToolPanelAttachment,
   sanitizeWindowOpacity,
   type AppSettingsManager,
@@ -642,6 +643,7 @@ export class DataManagementService {
         gameEntry: settings.gameEntry,
         theme: settings.theme,
         language: settings.language,
+        panelFontScale: settings.panelFontScale,
         keepRunningInBackground: settings.keepRunningInBackground,
         bossKey: { ...settings.bossKey },
         autoCheckUpdates: settings.autoCheckUpdates,
@@ -753,6 +755,9 @@ export class DataManagementService {
         ...(s.gameEntry !== undefined ? { gameEntry: sanitizeGameEntry(s.gameEntry) } : {}),
         ...(theme ? { theme } : {}),
         ...(language ? { language } : {}),
+        ...(s.panelFontScale !== undefined
+          ? { panelFontScale: sanitizePanelFontScale(s.panelFontScale) }
+          : {}),
         ...(typeof s.keepRunningInBackground === 'boolean'
           ? { keepRunningInBackground: s.keepRunningInBackground }
           : {}),

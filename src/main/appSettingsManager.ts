@@ -5,6 +5,7 @@ import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar
 import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
+  clampPanelFontScale,
   clampWindowOpacity,
   clampImmersiveHoverDelayMs,
   DEFAULT_APP_SETTINGS,
@@ -61,6 +62,7 @@ interface PersistedAppSettings {
   gameEntry?: GameEntryId
   theme?: AppTheme
   language?: AppLanguage
+  panelFontScale?: number
   keepRunningInBackground?: boolean
   bossKey: BossKeyConfig
   autoCheckUpdates?: boolean
@@ -154,6 +156,10 @@ export function sanitizeAppLanguage(raw: unknown): AppLanguage {
   return normalizeAppLanguage(raw)
 }
 
+export function sanitizePanelFontScale(raw: unknown): number {
+  return clampPanelFontScale(raw)
+}
+
 export function sanitizeIgnoredUpdateVersion(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
@@ -199,6 +205,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     gameEntry: sanitizeGameEntry(obj.gameEntry),
     theme: sanitizeAppTheme(obj.theme),
     language: sanitizeAppLanguage(obj.language),
+    panelFontScale: sanitizePanelFontScale(obj.panelFontScale),
     keepRunningInBackground:
       typeof obj.keepRunningInBackground === 'boolean'
         ? obj.keepRunningInBackground
@@ -330,6 +337,7 @@ export class AppSettingsManager {
       gameEntry: DEFAULT_APP_SETTINGS.gameEntry,
       theme: DEFAULT_APP_SETTINGS.theme,
       language: DEFAULT_APP_SETTINGS.language,
+      panelFontScale: DEFAULT_APP_SETTINGS.panelFontScale,
       bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
       bossKeyRegistered: false,
       bossKeyError: null,
@@ -351,6 +359,7 @@ export class AppSettingsManager {
       gameEntry: target.gameEntry,
       theme: target.theme,
       language: target.language,
+      panelFontScale: target.panelFontScale,
       keepRunningInBackground: target.keepRunningInBackground,
       bossKey: { ...target.bossKey },
       autoCheckUpdates: target.autoCheckUpdates,
@@ -394,6 +403,7 @@ export class AppSettingsManager {
       gameEntry: this.settings.gameEntry,
       theme: this.settings.theme,
       language: this.settings.language,
+      panelFontScale: this.settings.panelFontScale,
       keepRunningInBackground: this.settings.keepRunningInBackground,
       bossKey: { ...this.settings.bossKey },
       bossKeyRegistered: this.settings.bossKeyRegistered,
@@ -489,6 +499,20 @@ export class AppSettingsManager {
     this.settings = {
       ...this.settings,
       language: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setPanelFontScale(scale: number): AppSettings {
+    const next = sanitizePanelFontScale(scale)
+    if (this.settings.panelFontScale === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      panelFontScale: next,
     }
     this.persist()
     this.emitChanged()
@@ -964,6 +988,7 @@ export class AppSettingsManager {
     gameEntry?: GameEntryId
     theme?: AppTheme
     language?: AppLanguage
+    panelFontScale?: number
     keepRunningInBackground?: boolean
     bossKey?: Partial<BossKeyConfig>
     autoCheckUpdates?: boolean
@@ -1004,6 +1029,10 @@ export class AppSettingsManager {
       theme: input.theme !== undefined ? sanitizeAppTheme(input.theme) : this.settings.theme,
       language:
         input.language !== undefined ? sanitizeAppLanguage(input.language) : this.settings.language,
+      panelFontScale:
+        input.panelFontScale !== undefined
+          ? sanitizePanelFontScale(input.panelFontScale)
+          : this.settings.panelFontScale,
       keepRunningInBackground:
         typeof input.keepRunningInBackground === 'boolean'
           ? input.keepRunningInBackground

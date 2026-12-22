@@ -223,14 +223,14 @@ function formatWarning(code: CustomExtensionWarningCode): string {
       </template>
     </UiCardHeader>
 
-    <p class="text-[12px] text-label-tertiary leading-relaxed">
+    <p class="text-fs-12 text-label-tertiary leading-relaxed">
       {{ t('settings.customExtensions.description') }}
     </p>
 
     <UiInsetPanel
       v-if="pendingRiskConfirm && !store.customExtensionsStatus.masterEnabled"
       tone="amber"
-      class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+      class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
     >
       <div class="flex items-center gap-1.5 font-semibold">
         <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
@@ -252,12 +252,12 @@ function formatWarning(code: CustomExtensionWarningCode): string {
     <UiInsetPanel
       v-else-if="store.customExtensionsStatus.masterEnabled"
       tone="amber"
-      class="text-[12px]"
+      class="text-fs-12"
     >
       {{ t('settings.customExtensions.enabledNote') }}
     </UiInsetPanel>
 
-    <UiInsetPanel v-if="store.customExtensionsStatus.error" tone="rose" class="text-[12px]">
+    <UiInsetPanel v-if="store.customExtensionsStatus.error" tone="rose" class="text-fs-12">
       {{ store.customExtensionsStatus.error }}
     </UiInsetPanel>
 
@@ -290,7 +290,7 @@ function formatWarning(code: CustomExtensionWarningCode): string {
       <UiInsetPanel
         v-if="store.customExtensionsStatus.extensions.length === 0"
         borderless
-        class="text-[11.5px] text-label-tertiary px-3 py-2"
+        class="text-fs-115 text-label-tertiary px-3 py-2"
       >
         {{ t('settings.customExtensions.emptyList') }}
       </UiInsetPanel>
@@ -300,7 +300,7 @@ function formatWarning(code: CustomExtensionWarningCode): string {
           v-for="ext in store.customExtensionsStatus.extensions"
           :key="ext.id"
           borderless
-          class="flex flex-col gap-2 px-3 py-2.5 text-[11.5px]"
+          class="flex flex-col gap-2 px-3 py-2.5 text-fs-115"
         >
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0 flex items-center gap-2">
@@ -388,16 +388,16 @@ function formatWarning(code: CustomExtensionWarningCode): string {
             {{ ext.manifest.description }}
           </div>
 
-          <div v-if="ext.error" class="text-[11px] text-sys-red break-all">
+          <div v-if="ext.error" class="text-fs-11 text-sys-red break-all">
             {{ ext.error }}
           </div>
 
-          <div class="text-[11px] text-label-tertiary font-mono truncate" :title="ext.sourceDir">
+          <div class="text-fs-11 text-label-tertiary font-mono truncate" :title="ext.sourceDir">
             {{ t('settings.customExtensions.sourceDirPrefix') }}{{ ext.sourceDir }}
           </div>
 
           <div
-            class="text-[11px] text-label-tertiary font-mono truncate"
+            class="text-fs-11 text-label-tertiary font-mono truncate"
             :title="formatPermissionsSummary(ext)"
           >
             {{ t('settings.customExtensions.permissionsPrefix') }}{{ formatPermissionsSummary(ext) }}
@@ -449,7 +449,7 @@ function formatWarning(code: CustomExtensionWarningCode): string {
           <div
             v-for="warn in ext.warnings"
             :key="warn"
-            class="flex items-center gap-1 text-[11px] text-sys-amber"
+            class="flex items-center gap-1 text-fs-11 text-sys-amber"
           >
             <AlertTriangle class="w-3 h-3 shrink-0" />
             <span>{{ formatWarning(warn) }}</span>
@@ -472,7 +472,7 @@ function formatWarning(code: CustomExtensionWarningCode): string {
     <UiInsetPanel
       v-if="feedback"
       :tone="feedback.type === 'err' ? 'rose' : feedback.type === 'warn' ? 'amber' : 'sky'"
-      class="text-[11.5px] animate-fade-soft break-all"
+      class="text-fs-115 animate-fade-soft break-all"
     >
       {{ feedback.text }}
     </UiInsetPanel>

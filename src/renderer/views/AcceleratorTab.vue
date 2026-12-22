@@ -139,7 +139,7 @@ const totalApisText = computed(() => {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <!-- Mini Cockpit Card -->
     <UiCard>
       <div class="flex items-center justify-between gap-2 pb-3 hairline-b">
@@ -147,7 +147,7 @@ const totalApisText = computed(() => {
           <AccelStatusIcon :connected="isConnected" class="w-10 h-10 shrink-0 -my-0.5" />
           <div class="min-w-0 flex flex-col gap-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[15px] font-bold text-label-primary tracking-tight leading-none">
+              <span class="text-fs-15 font-bold text-label-primary tracking-tight leading-none">
                 {{ t('accelerator.engineTitle') }}
               </span>
               <UiBadge
@@ -192,7 +192,7 @@ const totalApisText = computed(() => {
         </div>
       </div>
 
-      <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[12px] leading-relaxed">
+      <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-fs-12 leading-relaxed">
         {{ store.engineInfo.error }}
       </UiInsetPanel>
 
@@ -200,12 +200,12 @@ const totalApisText = computed(() => {
       <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] space-y-2.5 p-3">
         <div class="flex items-baseline justify-between gap-2">
           <div class="flex flex-col gap-0.5">
-            <span class="text-[12px] font-medium text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
-            <span class="text-[11.5px] font-mono tnum text-label-tertiary">
+            <span class="text-fs-12 font-medium text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
+            <span class="text-fs-115 font-mono tnum text-label-tertiary">
               RAM {{ store.runtimeStatus?.cache?.ram_mb ?? 0 }} MB
             </span>
           </div>
-          <span class="text-[22px] leading-none font-bold font-mono tnum tracking-tight text-sys-green">
+          <span class="text-fs-22 leading-none font-bold font-mono tnum tracking-tight text-sys-green">
             {{ store.hitRatePercent }}%
           </span>
         </div>
@@ -228,7 +228,7 @@ const totalApisText = computed(() => {
           />
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-label-secondary font-mono tnum pt-0.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-fs-11 text-label-secondary font-mono tnum pt-0.5">
           <span class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             {{ t('accelerator.ramLegend', { count: ramHits.toLocaleString() }) }}
@@ -247,15 +247,15 @@ const totalApisText = computed(() => {
       <!-- Ports & CA Pinning -->
       <div class="grid grid-cols-2 gap-2">
         <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2">
-          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.portsLabel') }}</div>
-          <div class="font-mono tnum text-[13px] font-bold mt-0.5 text-label-primary">
+          <div class="text-label-tertiary text-fs-11">{{ t('accelerator.portsLabel') }}</div>
+          <div class="font-mono tnum text-fs-13 font-bold mt-0.5 text-label-primary">
             :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
           </div>
         </div>
         <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2" :title="caTileTooltip">
-          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.caPinningLabel') }}</div>
+          <div class="text-label-tertiary text-fs-11">{{ t('accelerator.caPinningLabel') }}</div>
           <div
-            class="flex items-center gap-1 mt-0.5 font-mono tnum text-[13px] font-bold"
+            class="flex items-center gap-1 mt-0.5 font-mono tnum text-fs-13 font-bold"
             :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
           >
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
@@ -277,10 +277,10 @@ const totalApisText = computed(() => {
           class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2 flex flex-col justify-between"
           :title="apiP50Tooltip"
         >
-          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiP50') }}</div>
+          <div class="text-label-tertiary text-fs-11">{{ t('accelerator.apiP50') }}</div>
           <div
             data-testid="accel-api-p50-value"
-            class="font-mono tnum text-[14px] font-bold mt-0.5 truncate"
+            class="font-mono tnum text-fs-14 font-bold mt-0.5 truncate"
             :class="apiP50ToneClass"
           >
             {{ apiP50Text }}
@@ -306,14 +306,14 @@ const totalApisText = computed(() => {
           </svg>
         </div>
         <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
-          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.connReuse') }}</div>
-          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
+          <div class="text-label-tertiary text-fs-11">{{ t('accelerator.connReuse') }}</div>
+          <div class="font-mono tnum text-fs-14 font-bold mt-0.5 text-label-primary truncate">
             {{ connReuseText }}
           </div>
         </div>
         <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
-          <div class="text-label-tertiary text-[11px]">{{ t('accelerator.apiRequests') }}</div>
-          <div class="font-mono tnum text-[14px] font-bold mt-0.5 text-label-primary truncate">
+          <div class="text-label-tertiary text-fs-11">{{ t('accelerator.apiRequests') }}</div>
+          <div class="font-mono tnum text-fs-14 font-bold mt-0.5 text-label-primary truncate">
             {{ totalApisText }}
           </div>
         </div>

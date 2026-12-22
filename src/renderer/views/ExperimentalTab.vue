@@ -5,12 +5,19 @@ import {
   FlaskConical,
   Github,
   LayoutGrid,
+  Minus,
   MousePointerClick,
   Palette,
+  Plus,
   Sparkles,
 } from 'lucide-vue-next'
 import {
+  clampPanelFontScale,
+  DEFAULT_PANEL_FONT_SCALE,
   getGameEntryUrl,
+  MAX_PANEL_FONT_SCALE,
+  MIN_PANEL_FONT_SCALE,
+  PANEL_FONT_SCALE_STEP,
   type AppLanguage,
   type AppTheme,
   type ExperimentalSectionId,
@@ -143,10 +150,79 @@ const {
   activeId: activeSubTab,
   animateDeps: [
     () => store.appSettings.language,
+    () => store.appSettings.panelFontScale,
     hasActiveExperimentalFeatures,
     updateSubTabDot,
   ],
 })
+
+const panelFontScale = computed(() => clampPanelFontScale(store.appSettings.panelFontScale))
+const panelFontScalePercent = computed(() => Math.round(panelFontScale.value * 100))
+const panelFontScaleControlRef = ref<HTMLElement | null>(null)
+const panelFontScaleResetRef = ref<HTMLButtonElement | null>(null)
+
+function getControlCenterY(control: HTMLElement): number {
+  const rect = control.getBoundingClientRect()
+  return rect.top + rect.height / 2
+}
+
+function applyPanelFontScaleAnchored(targetScale: number): void {
+  const nextScale = clampPanelFontScale(targetScale)
+  if (nextScale === panelFontScale.value) return
+  const container = scrollContainerRef.value
+  const control = panelFontScaleControlRef.value
+  const beforeCenterY = container && control ? getControlCenterY(control) : null
+  void store.setPanelFontScale(nextScale)
+  if (beforeCenterY === null || !container || !control) return
+  void nextTick().then(() => {
+    const afterCenterY = getControlCenterY(control)
+    const delta = afterCenterY - beforeCenterY
+    if (Number.isFinite(delta) && Math.abs(delta) >= 0.5) {
+      container.scrollTop = Math.max(0, container.scrollTop + delta)
+    }
+  })
+}
+
+function stepPanelFontScale(direction: 1 | -1): void {
+  applyPanelFontScaleAnchored(panelFontScale.value + direction * PANEL_FONT_SCALE_STEP)
+}
+
+function resetPanelFontScale(): void {
+  applyPanelFontScaleAnchored(DEFAULT_PANEL_FONT_SCALE)
+}
+
+function onPanelFontScaleKeydown(event: KeyboardEvent): void {
+  let nextTarget: number | null = null
+  if (
+    event.key === 'ArrowRight' ||
+    event.key === 'ArrowUp' ||
+    event.key === '+' ||
+    event.key === '='
+  ) {
+    event.preventDefault()
+    nextTarget = clampPanelFontScale(panelFontScale.value + PANEL_FONT_SCALE_STEP)
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown' || event.key === '-') {
+    event.preventDefault()
+    nextTarget = clampPanelFontScale(panelFontScale.value - PANEL_FONT_SCALE_STEP)
+  } else if (event.key === '0') {
+    event.preventDefault()
+    nextTarget = DEFAULT_PANEL_FONT_SCALE
+  } else {
+    return
+  }
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+  const willDisableFocusedButton =
+    (nextTarget <= MIN_PANEL_FONT_SCALE &&
+      activeEl instanceof HTMLButtonElement &&
+      activeEl.dataset.testid === 'panel-font-scale-dec') ||
+    (nextTarget >= MAX_PANEL_FONT_SCALE &&
+      activeEl instanceof HTMLButtonElement &&
+      activeEl.dataset.testid === 'panel-font-scale-inc')
+  if (willDisableFocusedButton) {
+    panelFontScaleResetRef.value?.focus()
+  }
+  applyPanelFontScaleAnchored(nextTarget)
+}
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
   { value: 'zh', label: '简中' },
@@ -297,7 +373,7 @@ watch(
 <template>
   <div
     ref="scrollContainerRef"
-    class="panel-scroll panel-scroll-with-subtabs h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12px]"
+    class="panel-scroll panel-scroll-with-subtabs h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-12"
   >
     <!-- Upper header unit: Brand Hero + conditional update notice -->
     <div ref="heroUnitRef" class="flex flex-col gap-4 pt-[52px] shrink-0">
@@ -308,13 +384,13 @@ watch(
         />
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[15px] font-bold text-label-primary tracking-tight leading-tight">
+            <span class="text-fs-15 font-bold text-label-primary tracking-tight leading-tight">
               {{ store.appMeta.shortName }}
             </span>
             <UiBadge variant="neutral" mono>v{{ store.appMeta.version }}</UiBadge>
             <button
               type="button"
-              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border border-hairline bg-surface-active text-label-secondary hover:text-label-primary hover:bg-slate-500/12 active:scale-95 transition-all cursor-pointer shrink-0 select-none"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-fs-11 font-medium leading-tight border border-hairline bg-surface-active text-label-secondary hover:text-label-primary hover:bg-slate-500/12 active:scale-95 transition-all cursor-pointer shrink-0 select-none"
               :title="t('settings.about.openRepoTip', { url: store.appMeta.repoUrl })"
               @click="store.openAppRepo()"
             >
@@ -322,7 +398,7 @@ watch(
               <span>{{ t('settings.about.openRepo') }}</span>
             </button>
           </div>
-          <p class="text-[12px] text-label-tertiary mt-0.5 truncate" :title="t('settings.about.tagline')">
+          <p class="text-fs-12 text-label-tertiary mt-0.5 truncate" :title="t('settings.about.tagline')">
             {{ t('settings.about.tagline') }}
           </p>
         </div>
@@ -376,7 +452,7 @@ watch(
           :title="tab.label"
           :aria-selected="activeSubTab === tab.value"
           :tabindex="activeSubTab === tab.value ? 0 : -1"
-          class="relative z-10 h-7 px-2.5 rounded-full text-[11.5px] transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 min-w-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
+          class="relative z-10 min-h-7 py-1 px-2.5 rounded-full text-fs-subtab transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1 min-w-0 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
           :class="
             activeSubTab === tab.value
               ? 'text-sys-blue font-bold'
@@ -414,9 +490,9 @@ watch(
           <template #icon><Palette class="w-4 h-4 text-sys-blue" /></template>
         </UiCardHeader>
 
-        <div class="flex flex-col text-[12px]">
+        <div class="flex flex-col text-fs-12">
           <div class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.appearance.themeLabel')
             }}</span>
             <UiSegmentedControl
@@ -428,7 +504,7 @@ watch(
             />
           </div>
           <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.appearance.languageLabel')
             }}</span>
             <UiSegmentedControl
@@ -440,10 +516,57 @@ watch(
             />
           </div>
           <div
+            data-testid="panel-font-scale-row"
+            class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+            :title="t('settings.appearance.panelFontScaleHint')"
+          >
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
+              t('settings.appearance.panelFontScaleLabel')
+            }}</span>
+            <div
+              ref="panelFontScaleControlRef"
+              class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto shrink-0"
+              @keydown="onPanelFontScaleKeydown"
+            >
+              <button
+                type="button"
+                data-testid="panel-font-scale-dec"
+                class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                :disabled="panelFontScale <= MIN_PANEL_FONT_SCALE"
+                :title="t('settings.appearance.panelFontScaleDecrease')"
+                :aria-label="t('settings.appearance.panelFontScaleDecrease')"
+                @click="stepPanelFontScale(-1)"
+              >
+                <Minus class="w-3 h-3" />
+              </button>
+              <button
+                ref="panelFontScaleResetRef"
+                type="button"
+                data-testid="panel-font-scale-reset"
+                class="w-[64px] shrink-0 px-1 min-h-6 py-0.5 rounded-lg text-center text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+                :title="t('settings.appearance.panelFontScaleResetTip', { percent: panelFontScalePercent })"
+                @click="resetPanelFontScale"
+              >
+                {{ panelFontScalePercent }}%
+              </button>
+              <button
+                type="button"
+                data-testid="panel-font-scale-inc"
+                class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                :disabled="panelFontScale >= MAX_PANEL_FONT_SCALE"
+                :title="t('settings.appearance.panelFontScaleIncrease')"
+                :aria-label="t('settings.appearance.panelFontScaleIncrease')"
+                @click="stepPanelFontScale(1)"
+              >
+                <Plus class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+          <div
             class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
             :title="t('settings.window.attachmentHint')"
           >
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.window.toolPanelAttachment')
             }}</span>
             <UiSegmentedControl
@@ -458,7 +581,7 @@ watch(
             class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
             :title="t('settings.window.gameEntryHint')"
           >
-            <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+            <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
               t('settings.window.gameEntry')
             }}</span>
             <UiSegmentedControl
@@ -471,7 +594,7 @@ watch(
           </div>
           <div class="py-2.5 pb-0.5 flex flex-col gap-2">
             <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <span class="text-[13px] font-medium text-label-primary shrink-0">{{
+              <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
                 t('settings.appearance.homeLabel')
               }}</span>
               <UiSegmentedControl
@@ -488,12 +611,12 @@ watch(
             >
               <input
                 type="url"
-                class="w-full ui-input rounded-lg px-2.5 py-1.5 text-[12px]"
+                class="w-full ui-input rounded-lg px-2.5 py-1.5 text-fs-12"
                 :value="store.appSettings.homePage.customUrl"
                 :placeholder="homeCustomPlaceholder"
                 @change="store.setHomePage({ mode: 'custom', customUrl: ($event.target as HTMLInputElement).value })"
               />
-              <p class="text-[11px] text-label-tertiary leading-snug">
+              <p class="text-fs-11 text-label-tertiary leading-snug">
                 {{ t('settings.appearance.homeCustomHint') }}
               </p>
             </div>
@@ -532,14 +655,14 @@ watch(
           </template>
         </UiCardHeader>
 
-        <p class="text-[12px] text-label-tertiary leading-relaxed">
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('settings.raidAnim.descriptionPrefix') }}<code class="code-chip">game.granbluefantasy.jp</code> / <code class="code-chip">gbf.game.mbga.jp</code> / <code class="code-chip">steam.granbluefantasy.com</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="code-chip">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="code-chip">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
         </p>
 
         <UiInsetPanel
           v-if="pendingAnimRiskConfirm && !store.layout.skipRaidAnimCss"
           tone="amber"
-          class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+          class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
         >
           <div class="font-semibold">{{ t('settings.raidAnim.confirmTitle') }}</div>
           <p class="opacity-90 leading-relaxed">
@@ -558,7 +681,7 @@ watch(
         <UiInsetPanel
           v-else-if="store.layout.skipRaidAnimCss"
           tone="amber"
-          class="text-[12px]"
+          class="text-fs-12"
         >
           {{ t('settings.raidAnim.enabledNote') }}
         </UiInsetPanel>
@@ -578,13 +701,13 @@ watch(
           </template>
         </UiCardHeader>
 
-        <p class="text-[12px] text-label-tertiary leading-relaxed">
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('settings.greeTouch.description') }}
         </p>
 
         <UiInsetPanel
           :tone="store.layout.greeTouchEmulation ? 'emerald' : 'amber'"
-          class="text-[12px]"
+          class="text-fs-12"
         >
           {{
             t(
@@ -614,7 +737,7 @@ watch(
             </UiButton>
           </template>
         </UiCardHeader>
-        <p class="text-[12px] text-label-tertiary leading-relaxed">
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('settings.onboarding.description') }}
         </p>
       </UiCard>

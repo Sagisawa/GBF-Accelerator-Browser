@@ -82,7 +82,7 @@ const rawErrorOpen = ref(false)
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <UiCard>
       <UiCardHeader :title="t('tarou.title')">
         <template #icon><TarouDogIcon class="w-4 h-4 text-sys-blue" /></template>
@@ -115,13 +115,13 @@ const rawErrorOpen = ref(false)
         <div class="flex items-start gap-2">
           <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
           <div class="flex flex-col gap-0.5 min-w-0">
-            <div class="text-[13px] font-semibold">
+            <div class="text-fs-13 font-semibold">
               {{ bannerTitle }}
             </div>
-            <div class="text-[12px] opacity-85">
+            <div class="text-fs-12 opacity-85">
               {{ t('tarou.probeSource') }}<span class="font-mono">{{ scanSourceLabel }}</span>
             </div>
-            <div v-if="dirFound && store.tarouStatus.enabled" class="text-[12px] opacity-85">
+            <div v-if="dirFound && store.tarouStatus.enabled" class="text-fs-12 opacity-85">
               {{ t('tarou.loadFailedDirOk') }}
             </div>
           </div>
@@ -130,7 +130,7 @@ const rawErrorOpen = ref(false)
         <UiInsetPanel
           v-if="!dirFound"
           borderless
-          class="flex flex-col gap-1.5 text-[12px] text-label-secondary px-3 py-2.5"
+          class="flex flex-col gap-1.5 text-fs-12 text-label-secondary px-3 py-2.5"
         >
           <div class="flex items-center gap-1.5 font-semibold text-label-primary">
             <FileCode2 class="w-3.5 h-3.5 text-sys-blue shrink-0" />
@@ -146,12 +146,12 @@ const rawErrorOpen = ref(false)
         </UiInsetPanel>
       </UiInsetPanel>
 
-      <UiInsetPanel v-if="loadFailureText" tone="rose" class="flex flex-col gap-2 text-[12px]">
+      <UiInsetPanel v-if="loadFailureText" tone="rose" class="flex flex-col gap-2 text-fs-12">
         <div class="flex items-start gap-2">
           <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
           <div class="flex flex-col gap-1 min-w-0">
             <div class="font-semibold">{{ loadFailureText }}</div>
-            <div v-if="loadFailure?.file" class="font-mono text-[11px] opacity-85 break-all">
+            <div v-if="loadFailure?.file" class="font-mono text-fs-11 opacity-85 break-all">
               {{ loadFailure.file }}
             </div>
             <div v-if="missingResources.length" class="opacity-85 break-all">
@@ -162,25 +162,25 @@ const rawErrorOpen = ref(false)
         </div>
         <button
           type="button"
-          class="self-start text-[11px] underline underline-offset-2 opacity-75 hover:opacity-100"
+          class="self-start text-fs-11 underline underline-offset-2 opacity-75 hover:opacity-100"
           @click="rawErrorOpen = !rawErrorOpen"
         >
           {{ rawErrorOpen ? t('tarou.hideRawError') : t('tarou.viewRawError') }}
         </button>
         <pre
           v-if="rawErrorOpen"
-          class="font-mono text-[11px] whitespace-pre-wrap break-all opacity-85"
+          class="font-mono text-fs-11 whitespace-pre-wrap break-all opacity-85"
         >{{ store.tarouStatus.error }}</pre>
       </UiInsetPanel>
 
-      <UiInsetPanel v-else-if="store.tarouStatus.error" tone="rose" class="text-[12px]">
+      <UiInsetPanel v-else-if="store.tarouStatus.error" tone="rose" class="text-fs-12">
         {{ store.tarouStatus.error }}
       </UiInsetPanel>
 
       <UiInsetPanel
         v-if="store.tarouStatus.loaded && store.tarouStatus.capabilityGaps.length > 0"
         tone="amber"
-        class="flex flex-col gap-1.5 text-[12px]"
+        class="flex flex-col gap-1.5 text-fs-12"
       >
         <div class="flex items-start gap-2">
           <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
@@ -198,7 +198,7 @@ const rawErrorOpen = ref(false)
         </div>
       </UiInsetPanel>
 
-      <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">
+      <UiInsetPanel borderless class="font-mono text-fs-12 text-label-primary break-all px-3 py-2">
         {{ store.tarouStatus.sourceDir || t('tarou.notDetectedDir') }}
       </UiInsetPanel>
 
@@ -237,7 +237,7 @@ const rawErrorOpen = ref(false)
         v-if="store.tarouStatus.loaded"
         class="hairline-t pt-3 flex flex-col gap-2"
       >
-        <div class="flex items-center gap-1.5 text-[12px] text-label-primary font-medium">
+        <div class="flex items-center gap-1.5 text-fs-12 text-label-primary font-medium">
           <PanelLeft class="w-3.5 h-3.5 text-sys-blue" />
           <span>{{ t('tarou.windowPanelDock') }}</span>
         </div>

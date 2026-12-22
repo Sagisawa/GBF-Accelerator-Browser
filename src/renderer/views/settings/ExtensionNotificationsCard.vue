@@ -16,7 +16,7 @@ const { t } = useI18n()
       <template #icon><Bell class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>
 
-    <div class="flex flex-col text-[12px]">
+    <div class="flex flex-col text-fs-12">
       <UiSettingRow
         :label="t('settings.notifications.inGameToast')"
         :description="t('settings.notifications.inGameToastHint')"

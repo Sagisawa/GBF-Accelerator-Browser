@@ -40,11 +40,11 @@ const variantClass = computed(() => {
 const sizeClass = computed(() => {
   switch (props.size) {
     case 'xs':
-      return 'text-[11.5px] px-2.5 py-1 gap-1'
+      return 'text-fs-115 px-2.5 py-1 gap-1'
     case 'md':
-      return 'text-[13px] px-3.5 py-2 gap-1.5 font-semibold'
+      return 'text-fs-13 px-3.5 py-2 gap-1.5 font-semibold'
     default:
-      return 'text-[12px] px-2.5 py-1.5 gap-1.5'
+      return 'text-fs-12 px-2.5 py-1.5 gap-1.5'
   }
 })
 </script>

@@ -11,11 +11,11 @@ const blocks = computed(() => parseReleaseNotesBlocks(props.notes))
 </script>
 
 <template>
-  <div v-if="blocks.length === 0" class="text-[12px] text-label-tertiary leading-relaxed">
+  <div v-if="blocks.length === 0" class="text-fs-12 text-label-tertiary leading-relaxed">
     {{ emptyText ?? '' }}
   </div>
 
-  <div v-else class="flex flex-col gap-2 text-[12px] text-label-secondary leading-relaxed">
+  <div v-else class="flex flex-col gap-2 text-fs-12 text-label-secondary leading-relaxed">
     <template v-for="(block, idx) in blocks" :key="idx">
       <h3
         v-if="block.type === 'heading'"
@@ -23,10 +23,10 @@ const blocks = computed(() => parseReleaseNotesBlocks(props.notes))
         :class="[
           idx > 0 ? 'pt-1.5' : '',
           block.level === 1
-            ? 'text-[15px] font-bold'
+            ? 'text-fs-15 font-bold'
             : block.level === 2
-              ? 'text-[14px] font-bold'
-              : 'text-[13px] font-semibold',
+              ? 'text-fs-14 font-bold'
+              : 'text-fs-13 font-semibold',
         ]"
       >
         {{ block.text }}

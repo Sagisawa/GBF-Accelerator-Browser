@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
 
     <div
       data-testid="logs-filter-bar"
-      class="flex items-center gap-1 text-[11px]"
+      class="flex items-center gap-1 text-fs-11"
     >
       <button
         type="button"
@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
         <span>{{ t('accelerator.logsFilterWarn') }}</span>
         <span
           v-if="warnOrErrorCount > 0"
-          class="font-mono tnum text-[10px] px-1 rounded-full bg-amber-500/15 text-sys-amber"
+          class="font-mono tnum text-fs-10 px-1 rounded-full bg-amber-500/15 text-sys-amber"
         >
           {{ warnOrErrorCount }}
         </span>
@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
         <span>{{ t('accelerator.logsFilterError') }}</span>
         <span
           v-if="errorCount > 0"
-          class="font-mono tnum text-[10px] px-1 rounded-full bg-rose-500/15 text-sys-red"
+          class="font-mono tnum text-fs-10 px-1 rounded-full bg-rose-500/15 text-sys-red"
         >
           {{ errorCount }}
         </span>
@@ -210,18 +210,18 @@ onBeforeUnmount(() => {
     <div
       ref="logContainerRef"
       data-testid="logs-scroll-container"
-      class="soft-tile rounded-xl min-h-[132px] max-h-[240px] overflow-y-auto font-mono text-[11px] leading-relaxed space-y-1.5 px-3 py-2.5"
+      class="soft-tile rounded-xl min-h-[132px] max-h-[240px] overflow-y-auto font-mono text-fs-11 leading-relaxed space-y-1.5 px-3 py-2.5"
       @scroll="onLogScroll"
     >
       <div
         v-if="store.logs.length === 0"
-        class="text-label-tertiary py-3 text-center text-[12px] font-sans"
+        class="text-label-tertiary py-3 text-center text-fs-12 font-sans"
       >
         {{ t('accelerator.noLogs') }}
       </div>
       <div
         v-else-if="visibleLogs.length === 0"
-        class="text-label-tertiary py-3 text-center text-[12px] font-sans"
+        class="text-label-tertiary py-3 text-center text-fs-12 font-sans"
       >
         {{ t('accelerator.logsNoFilteredLogs') }}
       </div>
@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
         <span v-if="item.time" class="text-label-tertiary tnum shrink-0">[{{ item.time }}]</span>
         <span
           v-if="item.level"
-          class="px-1.5 py-0.5 rounded text-[10px] leading-none font-semibold shrink-0 mt-0.5"
+          class="px-1.5 py-0.5 rounded text-fs-10 leading-none font-semibold shrink-0 mt-0.5"
           :class="
             item.level === 'ERROR'
               ? 'bg-sys-redBg text-sys-red'

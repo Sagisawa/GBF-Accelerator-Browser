@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
       </template>
     </UiCardHeader>
 
-    <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all leading-relaxed px-3 py-2">
+    <UiInsetPanel borderless class="font-mono text-fs-12 text-label-primary break-all leading-relaxed px-3 py-2">
       {{ activeCacheDir || '-' }}
     </UiInsetPanel>
 
@@ -299,7 +299,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="showDarwinMigrateBanner"
       tone="amber"
-      class="space-y-2 text-[12px]"
+      class="space-y-2 text-fs-12"
     >
       <div class="flex items-start gap-2 leading-relaxed">
         <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
@@ -345,7 +345,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="migrateConflictTargetDir !== null"
       :tone="confirmMigrateOverwrite ? 'rose' : 'amber'"
-      class="space-y-2 text-[12px]"
+      class="space-y-2 text-fs-12"
     >
       <template v-if="confirmMigrateOverwrite">
         <div class="leading-relaxed">
@@ -353,7 +353,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           v-if="migrateConflictTargetDir"
-          class="font-mono text-[11px] break-all opacity-90"
+          class="font-mono text-fs-11 break-all opacity-90"
         >
           {{ migrateConflictTargetDir }}
         </div>
@@ -383,7 +383,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           v-if="migrateConflictTargetDir"
-          class="font-mono text-[11px] break-all opacity-90"
+          class="font-mono text-fs-11 break-all opacity-90"
         >
           {{ migrateConflictTargetDir }}
         </div>
@@ -420,7 +420,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="isMaintenanceBusy"
       tone="sky"
-      class="space-y-2 text-[12px]"
+      class="space-y-2 text-fs-12"
     >
       <div class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-1.5 min-w-0 font-medium">
@@ -457,7 +457,7 @@ onBeforeUnmount(() => {
 
       <div
         v-if="auditProgressDetail || slimProgressDetail"
-        class="font-mono tnum text-[11px] leading-relaxed opacity-90"
+        class="font-mono tnum text-fs-11 leading-relaxed opacity-90"
       >
         {{ auditProgressDetail || slimProgressDetail }}
       </div>
@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
       </UiButton>
     </div>
 
-    <UiInsetPanel v-if="confirmSlimOld" tone="amber" class="space-y-2 text-[12px]">
+    <UiInsetPanel v-if="confirmSlimOld" tone="amber" class="space-y-2 text-fs-12">
       <div class="leading-relaxed">
         {{ t('accelerator.slimOldConfirm', { keep: SLIM_KEEP_VERSIONS }) }}
       </div>
@@ -521,7 +521,7 @@ onBeforeUnmount(() => {
       </div>
     </UiInsetPanel>
 
-    <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-[12px]">
+    <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-fs-12">
       <div class="leading-relaxed">
         {{ t('accelerator.clearAllConfirm') }}
       </div>
@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
     <UiInsetPanel
       v-if="store.cacheFeedback"
       :tone="store.cacheFeedback.tone"
-      class="flex items-start justify-between gap-2 text-[12px] leading-relaxed"
+      class="flex items-start justify-between gap-2 text-fs-12 leading-relaxed"
     >
       <span class="min-w-0 break-words">{{ store.cacheFeedback.text }}</span>
       <button

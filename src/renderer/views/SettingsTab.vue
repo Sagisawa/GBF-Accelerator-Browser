@@ -424,7 +424,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-[12.5px]">
+  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <!-- macOS-only: the gesture source is a native NSEvent monitor. -->
     <TrackpadSwipeCard v-if="isMacPlatform" />
 
@@ -441,7 +441,7 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <p class="text-[12px] text-label-tertiary leading-relaxed">
+      <p class="text-fs-12 text-label-tertiary leading-relaxed">
         {{ isMacPlatform ? t('gestures.introMac') : t('gestures.intro') }}
       </p>
 
@@ -454,10 +454,10 @@ onBeforeUnmount(() => {
           data-testid="gesture-modifier-trigger"
         >
           <div class="space-y-0.5 flex-1 min-w-[160px] pr-1">
-            <div class="text-[13px] font-medium text-label-primary leading-snug">
+            <div class="text-fs-13 font-medium text-label-primary leading-snug">
               {{ t('gestures.modifierTrigger') }}
             </div>
-            <div class="text-[12px] text-label-tertiary leading-relaxed">
+            <div class="text-fs-12 text-label-tertiary leading-relaxed">
               {{ t('gestures.modifierTriggerHint') }}
             </div>
           </div>
@@ -484,7 +484,7 @@ onBeforeUnmount(() => {
           @update:model-value="updatePatch({ showHint: $event })"
         />
 
-        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2.5 hairline-b text-[12.5px] text-label-primary">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2.5 hairline-b text-fs-125 text-label-primary">
           <span class="font-medium shrink-0">{{ t('gestures.trailColor') }}</span>
           <div class="flex flex-wrap items-center gap-1.5 ml-auto">
             <button
@@ -511,7 +511,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2.5 text-[12.5px] text-label-primary">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2.5 text-fs-125 text-label-primary">
           <span class="font-medium tnum shrink-0">{{ t('gestures.trailWidth', { width: config.trailWidth }) }}</span>
           <UiRange
             :min="1"
@@ -546,7 +546,7 @@ onBeforeUnmount(() => {
         v-if="confirmResetDefaults"
         data-testid="gestures-reset-confirm"
         tone="amber"
-        class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+        class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
       >
         <div class="font-semibold">{{ t('gestures.confirmResetTitle') }}</div>
         <p class="opacity-90 leading-snug">{{ t('gestures.confirmResetDesc') }}</p>
@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
         </div>
       </UiInsetPanel>
 
-      <div v-if="config.bindings.length === 0" class="text-[12px] text-label-tertiary py-3 text-center">
+      <div v-if="config.bindings.length === 0" class="text-fs-12 text-label-tertiary py-3 text-center">
         {{ t('gestures.emptyBindings') }}
       </div>
 
@@ -578,7 +578,7 @@ onBeforeUnmount(() => {
 
             <select
               :value="binding.action"
-              class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1 text-[12px] cursor-pointer"
+              class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1 text-fs-12 cursor-pointer"
               @change="
                 changeBindingAction(
                   binding.pattern,
@@ -631,7 +631,7 @@ onBeforeUnmount(() => {
               v-model="urlDrafts[binding.pattern]"
               type="text"
               placeholder="https://game.granbluefantasy.jp/#..."
-              class="flex-1 px-2 py-0.5 font-mono text-[12px]"
+              class="flex-1 px-2 py-0.5 font-mono text-fs-12"
               @blur="commitBindingUrl(binding.pattern)"
               @keydown.enter="commitBindingUrl(binding.pattern)"
             />
@@ -648,7 +648,7 @@ onBeforeUnmount(() => {
           </UiCompoundField>
           <div
             v-if="binding.action === 'navCustom' && isBindingDraftInvalid(binding.pattern)"
-            class="pl-1 text-[11px] text-sys-red"
+            class="pl-1 text-fs-11 text-sys-red"
           >
             {{ t('gestures.invalidUrl') }}
           </div>
@@ -677,7 +677,7 @@ onBeforeUnmount(() => {
           ]"
           :key="dir.id"
           type="button"
-          class="ui-control flex-1 py-1.5 rounded-lg font-bold text-sm cursor-pointer active:scale-95"
+          class="ui-control flex-1 py-1.5 rounded-lg font-bold text-fs-14 cursor-pointer active:scale-95"
           @click="appendDirection(dir.id)"
         >
           {{ dir.arrow }}
@@ -703,7 +703,7 @@ onBeforeUnmount(() => {
           @lostpointercapture="onPadPointerEnd"
           @pointerleave="onPadPointerLeave"
         />
-        <span class="pointer-events-none text-[12px] text-label-tertiary text-center px-3">
+        <span class="pointer-events-none text-fs-12 text-label-tertiary text-center px-3">
           {{
             newPattern
               ? t('gestures.recordedLabel', { arrows: formatGestureArrows(newPattern) })
@@ -715,7 +715,7 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2">
         <select
           v-model="newAction"
-          class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-[12px] cursor-pointer"
+          class="ui-select flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-fs-12 cursor-pointer"
         >
           <option v-for="act in localizedGestureActions" :key="act.id" :value="act.id">
             {{ act.label }} — {{ act.description }}
@@ -734,7 +734,7 @@ onBeforeUnmount(() => {
             v-model="newCustomUrl"
             type="text"
             placeholder="https://game.granbluefantasy.jp/#..."
-            class="flex-1 px-2 py-0.5 font-mono text-[12px]"
+            class="flex-1 px-2 py-0.5 font-mono text-fs-12"
           />
           <UiButton
             size="xs"
@@ -747,7 +747,7 @@ onBeforeUnmount(() => {
             {{ t('gestures.setCurrentPage') }}
           </UiButton>
         </UiCompoundField>
-        <div class="text-[11px] text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
+        <div class="text-fs-11 text-label-tertiary truncate px-0.5" :title="store.layout.currentUrl">
           {{ t('gestures.currentPageLabel', { url: store.layout.currentUrl }) }}
         </div>
       </div>

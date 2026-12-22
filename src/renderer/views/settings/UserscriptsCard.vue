@@ -327,14 +327,14 @@ function formatUserscriptWarning(code: string): string {
       </template>
     </UiCardHeader>
 
-    <p class="text-[12px] text-label-tertiary leading-relaxed">
+    <p class="text-fs-12 text-label-tertiary leading-relaxed">
       {{ t('settings.userscripts.description') }}
     </p>
 
     <UiInsetPanel
       v-if="pendingUserscriptRiskConfirm && !store.userscriptStatus.masterEnabled"
       tone="amber"
-      class="flex flex-col gap-2 text-[12px] animate-fade-soft"
+      class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
     >
       <div class="flex items-center gap-1.5 font-semibold">
         <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
@@ -356,12 +356,12 @@ function formatUserscriptWarning(code: string): string {
     <UiInsetPanel
       v-else-if="store.userscriptStatus.masterEnabled"
       tone="amber"
-      class="text-[12px]"
+      class="text-fs-12"
     >
       {{ t('settings.userscripts.enabledNote') }}
     </UiInsetPanel>
 
-    <UiInsetPanel v-if="store.userscriptStatus.error" tone="rose" class="text-[12px]">
+    <UiInsetPanel v-if="store.userscriptStatus.error" tone="rose" class="text-fs-12">
       {{ store.userscriptStatus.error }}
     </UiInsetPanel>
 
@@ -374,7 +374,7 @@ function formatUserscriptWarning(code: string): string {
           <input
             v-model="userscriptUrlInput"
             type="url"
-            class="flex-1 min-w-0 h-7 px-2.5 rounded-lg ui-input text-[11.5px] font-mono"
+            class="flex-1 min-w-0 min-h-7 py-1 px-2.5 rounded-lg ui-input text-fs-115 font-mono"
             :placeholder="t('settings.userscripts.urlPlaceholder')"
             :disabled="userscriptControlsDisabled"
             @keydown.enter.prevent="handleImportUserscriptUrl"
@@ -395,11 +395,11 @@ function formatUserscriptWarning(code: string): string {
           </UiButton>
         </div>
 
-        <UiInsetPanel borderless class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]">
+        <UiInsetPanel borderless class="flex flex-col gap-1.5 px-3 py-2 text-fs-115">
           <div class="font-medium text-label-secondary">
             {{ t('settings.userscripts.exampleSectionTitle') }}
           </div>
-          <p class="text-[11px] text-label-tertiary leading-snug">
+          <p class="text-fs-11 text-label-tertiary leading-snug">
             {{ t('settings.userscripts.exampleSectionDesc') }}
           </p>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -407,7 +407,7 @@ function formatUserscriptWarning(code: string): string {
               <div class="text-label-primary font-medium truncate">
                 {{ t('settings.userscripts.exampleBlhxfyName') }}
               </div>
-              <div class="text-[10.5px] text-label-tertiary font-mono truncate">
+              <div class="text-fs-105 text-label-tertiary font-mono truncate">
                 {{ COMMUNITY_EXAMPLE_SCRIPT_URL }}
               </div>
             </div>
@@ -449,7 +449,7 @@ function formatUserscriptWarning(code: string): string {
       <UiInsetPanel
         v-if="store.userscriptStatus.scripts.length === 0"
         borderless
-        class="text-[11.5px] text-label-tertiary px-3 py-2"
+        class="text-fs-115 text-label-tertiary px-3 py-2"
       >
         {{ t('settings.userscripts.emptyList') }}
       </UiInsetPanel>
@@ -459,7 +459,7 @@ function formatUserscriptWarning(code: string): string {
           v-for="script in store.userscriptStatus.scripts"
           :key="script.id"
           borderless
-          class="flex flex-col gap-1.5 px-3 py-2 text-[11.5px]"
+          class="flex flex-col gap-1.5 px-3 py-2 text-fs-115"
         >
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
@@ -552,20 +552,20 @@ function formatUserscriptWarning(code: string): string {
           </div>
 
           <div
-            class="text-[11px] text-label-tertiary font-mono truncate"
+            class="text-fs-11 text-label-tertiary font-mono truncate"
             :title="script.effectiveMatches.join(', ')"
           >
             {{ t('settings.userscripts.scopePrefix') }}{{ script.effectiveMatches.join(', ') }}
           </div>
           <div
             v-if="script.sourceUrl || script.sourcePath"
-            class="text-[11px] text-label-tertiary font-mono truncate"
+            class="text-fs-11 text-label-tertiary font-mono truncate"
             :title="script.sourceUrl || script.sourcePath || undefined"
           >
             {{ t('settings.userscripts.sourcePrefix') }}{{ script.sourceUrl || script.sourcePath }}
           </div>
           <div
-            class="text-[11px] text-label-tertiary font-mono truncate"
+            class="text-fs-11 text-label-tertiary font-mono truncate"
             :title="formatPermissionsSummary(script)"
           >
             {{ t('settings.userscripts.permissionsPrefix') }}{{ formatPermissionsSummary(script) }}
@@ -574,7 +574,7 @@ function formatUserscriptWarning(code: string): string {
           <div
             v-for="warn in script.warnings"
             :key="warn"
-            class="flex items-center gap-1 text-[11px] text-sys-amber"
+            class="flex items-center gap-1 text-fs-11 text-sys-amber"
           >
             <AlertTriangle class="w-3 h-3 shrink-0" />
             <span>{{ formatUserscriptWarning(warn) }}</span>
@@ -595,7 +595,7 @@ function formatUserscriptWarning(code: string): string {
 
       <UiCheckbox
         tone="amber"
-        class="text-[11.5px] text-label-tertiary pt-0.5"
+        class="text-fs-115 text-label-tertiary pt-0.5"
         :model-value="store.userscriptStatus.clipboardReadEnabled"
         :disabled="userscriptControlsDisabled"
         :title="t('settings.userscripts.clipboardReadDesc')"
@@ -608,7 +608,7 @@ function formatUserscriptWarning(code: string): string {
     <UiInsetPanel
       v-if="userscriptFeedback"
       :tone="userscriptFeedback.type === 'err' ? 'rose' : userscriptFeedback.type === 'warn' ? 'amber' : 'sky'"
-      class="flex flex-wrap items-center justify-between gap-2 text-[11.5px] animate-fade-soft break-all"
+      class="flex flex-wrap items-center justify-between gap-2 text-fs-115 animate-fade-soft break-all"
     >
       <span>{{ userscriptFeedback.text }}</span>
       <UiButton
