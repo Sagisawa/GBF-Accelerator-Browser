@@ -44,8 +44,6 @@ const scanSourceLabel = computed(() => {
   if (src === 'env:TAROU_EXTENSION_DIR') return t('tarou.srcEnv')
   if (src === 'default-drive-d') return t('tarou.srcDefaultD')
   if (src === 'default-mac-home') return '~/Chrome-Extension-Tarou'
-  if (src === 'mac-downloads') return '~/Downloads/Chrome-Extension-Tarou'
-  if (src === 'mac-documents') return '~/Documents/Chrome-Extension-Tarou'
   if (src === 'mac-app-support') return '~/Library/Application Support/.../tarou'
   if (src === 'bundled-extensions') return t('tarou.srcBundled')
   if (src.startsWith('scan:')) return `${src.slice(5)}:\\Chrome-Extension-Tarou`

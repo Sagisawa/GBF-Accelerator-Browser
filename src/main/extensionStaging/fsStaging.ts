@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   extractMv3ManifestMetadata,
@@ -28,6 +29,60 @@ const FAST_RESOURCE_DIRS = new Set([
 ])
 
 const SKIPPED_TREE_DIRS = new Set(['.git', 'node_modules'])
+
+const MAC_TCC_PROTECTED_SUBDIRS = ['Desktop', 'Documents', 'Downloads'] as const
+
+function tryRealpathOrResolve(targetPath: string): string {
+  const resolved = path.resolve(targetPath)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+/**
+ * Returns true when `dirPath` resides inside a macOS TCC-protected user folder
+ * (`~/Desktop`, `~/Documents`, `~/Downloads`).
+ *
+ * On macOS, staging symlinks into these folders causes Chromium Helper processes
+ * to cross TCC boundaries repeatedly at runtime. Returning true lets staging copy
+ * resource directories into `userData` instead. Always false on non-macOS platforms
+ * so Windows/Linux junction/symlink staging stays completely unchanged.
+ */
+export function isMacTccProtectedPath(
+  dirPath: string,
+  options?: { platform?: NodeJS.Platform; homeDir?: string },
+): boolean {
+  const platform = options?.platform ?? process.platform
+  if (platform !== 'darwin' || !dirPath) return false
+  const homeDir = options?.homeDir ?? os.homedir()
+  if (!homeDir) return false
+
+  const normalize = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const targetCandidates = new Set<string>([
+    normalize(path.resolve(dirPath)),
+    normalize(tryRealpathOrResolve(dirPath)),
+  ])
+
+  const resolvedHome = path.resolve(homeDir)
+  const realHome = tryRealpathOrResolve(homeDir)
+  const homeRoots = resolvedHome === realHome ? [resolvedHome] : [resolvedHome, realHome]
+
+  for (const homeRoot of homeRoots) {
+    for (const sub of MAC_TCC_PROTECTED_SUBDIRS) {
+      const root = normalize(path.join(homeRoot, sub))
+      if (!root) continue
+      const prefix = `${root}/`
+      for (const candidate of targetCandidates) {
+        if (candidate === root || candidate.startsWith(prefix)) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
 
 const GENERATED_STAGING_ROOT_FILES = new Set([
   'manifest.json',
@@ -157,9 +212,13 @@ export function createStagingPlan(
     copyResourceDirs?: boolean
     wakeupPortName?: string
     interceptScriptingApi?: boolean
+    platform?: NodeJS.Platform
+    homeDir?: string
   },
 ): StagingPlan {
-  const copyResourceDirs = Boolean(options?.copyResourceDirs)
+  const copyResourceDirs =
+    Boolean(options?.copyResourceDirs) ||
+    isMacTccProtectedPath(sourceDir, { platform: options?.platform, homeDir: options?.homeDir })
   const wakeupPortName = options?.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
   const interceptScripting = Boolean(options?.interceptScriptingApi)
   const resolved = path.resolve(sourceDir)

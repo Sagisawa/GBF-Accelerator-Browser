@@ -123,10 +123,12 @@ function buildTarouSourceCandidates(options: {
       candidates.push({ dir: `${drive}:\\Chrome-Extension-Tarou`, label: `scan:${drive}`, isDriveScan: true })
     }
   } else if (platform === 'darwin' && homeDir) {
+    // Intentionally exclude ~/Downloads, ~/Documents, and ~/Desktop from blind auto-discovery:
+    // probing paths inside macOS TCC-protected folders triggers system permission prompts on
+    // startup even when Tarou is absent or disabled. Users who keep Tarou there can still select
+    // it explicitly via the folder picker (saved-config).
     candidates.push(
       { dir: path.join(homeDir, 'Chrome-Extension-Tarou'), label: 'default-mac-home', isDriveScan: false },
-      { dir: path.join(homeDir, 'Downloads', 'Chrome-Extension-Tarou'), label: 'mac-downloads', isDriveScan: false },
-      { dir: path.join(homeDir, 'Documents', 'Chrome-Extension-Tarou'), label: 'mac-documents', isDriveScan: false },
       {
         dir: path.join(homeDir, 'Library', 'Application Support', 'GBF Accelerator Browser', 'extensions', 'tarou'),
         label: 'mac-app-support',

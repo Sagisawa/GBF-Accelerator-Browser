@@ -68,8 +68,12 @@ mac:
   artifactName: GBF-Accelerator-Browser-${version}-${arch}-mac.${ext}
   icon: build/icon.icns
   category: public.app-category.utilities
+  # Explicitly ad-hoc sign via @electron/osx-sign so Info.plist, bundleId, and nested
+  # helpers/resources are properly sealed (preventing "not signed at all" / repeated TCC prompts).
+  identity: "-"
   hardenedRuntime: false
   gatekeeperAssess: false
+  notarize: false
   target:
     - target: dmg
       arch:

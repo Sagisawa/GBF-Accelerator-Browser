@@ -18,6 +18,7 @@ import {
   resolveExtensionCompatProfile,
 } from '@main/extensionCompatProfile'
 import {
+  isMacTccProtectedPath,
   stageMv3Extension,
   validateMv3ExtensionDir,
 } from '@main/extensionStaging'
@@ -947,21 +948,208 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     fs.mkdirSync(path.dirname(macDownloadsDest), { recursive: true })
     fs.renameSync(macDownloadsTarou, macDownloadsDest)
 
-    const syncMacDownloads = discoverTarouSourceDir({
+    const macDocumentsTarou = makeSyntheticTarouSource(path.join(macHome, 'Documents', 'tmp-src'))
+    const macDocumentsDest = path.join(macHome, 'Documents', 'Chrome-Extension-Tarou')
+    fs.mkdirSync(path.dirname(macDocumentsDest), { recursive: true })
+    fs.renameSync(macDocumentsTarou, macDocumentsDest)
+
+    // macOS blind auto-discovery must NOT touch TCC-protected ~/Downloads or ~/Documents
+    const syncMacProtectedOnly = discoverTarouSourceDir({
       appRootDir: tmp,
       platform: 'darwin',
       homeDir: macHome,
     })
-    const asyncMacDownloads = await discoverTarouSourceDirAsync({
+    const asyncMacProtectedOnly = await discoverTarouSourceDirAsync({
       appRootDir: tmp,
       platform: 'darwin',
       homeDir: macHome,
     })
-    expect(syncMacDownloads).toEqual({
+    expect(syncMacProtectedOnly).toEqual({ path: null, source: 'not-found' })
+    expect(asyncMacProtectedOnly).toEqual(syncMacProtectedOnly)
+
+    // Explicit user selection inside ~/Downloads still resolves as saved-config
+    const syncMacExplicit = discoverTarouSourceDir({
+      persistedDir: macDownloadsDest,
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const asyncMacExplicit = await discoverTarouSourceDirAsync({
+      persistedDir: macDownloadsDest,
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(syncMacExplicit).toEqual({
       path: path.resolve(macDownloadsDest),
-      source: 'mac-downloads',
+      source: 'saved-config',
     })
-    expect(asyncMacDownloads).toEqual(syncMacDownloads)
+    expect(asyncMacExplicit).toEqual(syncMacExplicit)
+
+    // Non-TCC macOS default paths (App Support and ~/Chrome-Extension-Tarou) still auto-discover
+    const macAppSupportTarou = makeSyntheticTarouSource(path.join(macHome, 'tmp-app-support'))
+    const macAppSupportDest = path.join(
+      macHome,
+      'Library',
+      'Application Support',
+      'GBF Accelerator Browser',
+      'extensions',
+      'tarou',
+    )
+    fs.mkdirSync(path.dirname(macAppSupportDest), { recursive: true })
+    fs.renameSync(macAppSupportTarou, macAppSupportDest)
+
+    const syncMacAppSupport = discoverTarouSourceDir({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const asyncMacAppSupport = await discoverTarouSourceDirAsync({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(syncMacAppSupport).toEqual({
+      path: path.resolve(macAppSupportDest),
+      source: 'mac-app-support',
+    })
+    expect(asyncMacAppSupport).toEqual(syncMacAppSupport)
+
+    const macHomeTarou = makeSyntheticTarouSource(path.join(macHome, 'tmp-home-src'))
+    const macHomeDest = path.join(macHome, 'Chrome-Extension-Tarou')
+    fs.renameSync(macHomeTarou, macHomeDest)
+
+    const syncMacHome = discoverTarouSourceDir({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const asyncMacHome = await discoverTarouSourceDirAsync({
+      appRootDir: tmp,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(syncMacHome).toEqual({
+      path: path.resolve(macHomeDest),
+      source: 'default-mac-home',
+    })
+    expect(asyncMacHome).toEqual(syncMacHome)
+  })
+
+  it('copies resource directories instead of symlinking when staging from macOS TCC-protected folders and re-stages on asset updates', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-mac-tcc-stage-'))
+    tempDirs.push(tmp)
+
+    const macHome = path.join(tmp, 'mac-home')
+    const downloadsDir = path.join(macHome, 'Downloads')
+    const srcDir = makeSyntheticTarouSource(path.join(downloadsDir, 'ext-src'))
+    const symlinkToDownloads = path.join(macHome, 'linked-ext')
+    fs.symlinkSync(srcDir, symlinkToDownloads, process.platform === 'win32' ? 'junction' : 'dir')
+
+    expect(isMacTccProtectedPath(srcDir, { platform: 'darwin', homeDir: macHome })).toBe(true)
+    expect(
+      isMacTccProtectedPath(path.join(macHome, 'downloads', 'ext-src'), {
+        platform: 'darwin',
+        homeDir: macHome,
+      }),
+    ).toBe(true)
+    expect(
+      isMacTccProtectedPath(path.join(macHome, 'Documents', 'ext'), {
+        platform: 'darwin',
+        homeDir: macHome,
+      }),
+    ).toBe(true)
+    expect(
+      isMacTccProtectedPath(path.join(macHome, 'Desktop', 'ext'), {
+        platform: 'darwin',
+        homeDir: macHome,
+      }),
+    ).toBe(true)
+    expect(isMacTccProtectedPath(symlinkToDownloads, { platform: 'darwin', homeDir: macHome })).toBe(
+      true,
+    )
+    expect(
+      isMacTccProtectedPath(path.join(macHome, 'DownloadsBackup', 'ext'), {
+        platform: 'darwin',
+        homeDir: macHome,
+      }),
+    ).toBe(false)
+    expect(
+      isMacTccProtectedPath(path.join(macHome, 'Chrome-Extension-Tarou'), {
+        platform: 'darwin',
+        homeDir: macHome,
+      }),
+    ).toBe(false)
+    // Non-macOS platforms are completely unaffected
+    expect(isMacTccProtectedPath(srcDir, { platform: 'win32', homeDir: macHome })).toBe(false)
+    expect(isMacTccProtectedPath(srcDir, { platform: 'linux', homeDir: macHome })).toBe(false)
+
+    // macOS staging inside ~/Downloads copies assets/ (no symlink) and detects updates
+    const macStagedDir = path.join(tmp, 'staged-mac')
+    const first = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir: macStagedDir,
+      bridgePort: 10099,
+      bridgeToken: 'tok-mac',
+      initialGameTabId: 1,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(first.usedLinks).toBe(false)
+    expect(first.reused).toBe(false)
+    expect(fs.lstatSync(path.join(macStagedDir, 'assets')).isSymbolicLink()).toBe(false)
+    expect(fs.readFileSync(path.join(macStagedDir, 'assets', 'keep.txt'), 'utf8')).toBe(
+      'IMPORTANT_SOURCE_ASSET',
+    )
+
+    // Unchanged source reuses cached staging without re-copying
+    const second = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir: macStagedDir,
+      bridgePort: 10099,
+      bridgeToken: 'tok-mac',
+      initialGameTabId: 1,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(second.reused).toBe(true)
+    expect(second.usedLinks).toBe(false)
+
+    // Updating a file inside assets/ triggers automatic re-staging with updated contents
+    // Use a distinct byte length so size:mtimeMs cannot collide within the same millisecond on fast CI.
+    fs.writeFileSync(
+      path.join(srcDir, 'assets', 'keep.txt'),
+      'UPDATED_TAROU_ASSET_V2_WITH_NEW_LENGTH',
+      'utf8',
+    )
+    const third = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir: macStagedDir,
+      bridgePort: 10099,
+      bridgeToken: 'tok-mac',
+      initialGameTabId: 1,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    expect(third.reused).toBe(false)
+    expect(third.usedLinks).toBe(false)
+    expect(fs.readFileSync(path.join(macStagedDir, 'assets', 'keep.txt'), 'utf8')).toBe(
+      'UPDATED_TAROU_ASSET_V2_WITH_NEW_LENGTH',
+    )
+
+    // Windows staging from the exact same Downloads path still uses links/junctions
+    const winStagedDir = path.join(tmp, 'staged-win')
+    const winResult = stageMv3Extension({
+      sourceDir: srcDir,
+      stagedDir: winStagedDir,
+      bridgePort: 10099,
+      bridgeToken: 'tok-win',
+      initialGameTabId: 1,
+      platform: 'win32',
+      homeDir: macHome,
+    })
+    expect(winResult.usedLinks).toBe(true)
+    expect(fs.lstatSync(path.join(winStagedDir, 'assets')).isSymbolicLink()).toBe(true)
   })
 
   it('localizes validation and host error messages while preserving zh defaults', async () => {

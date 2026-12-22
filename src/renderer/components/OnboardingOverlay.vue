@@ -160,8 +160,6 @@ const tarouSourceLabel = computed(() => {
   if (src === 'saved-config') return t('onboarding.tarouSrcSaved')
   if (src === 'default-drive-d') return t('onboarding.tarouSrcDefaultD')
   if (src === 'default-mac-home') return '~/Chrome-Extension-Tarou'
-  if (src === 'mac-downloads') return '~/Downloads/Chrome-Extension-Tarou'
-  if (src === 'mac-documents') return '~/Documents/Chrome-Extension-Tarou'
   if (src === 'mac-app-support') return '~/Library/Application Support/.../tarou'
   if (src === 'bundled-extensions') return t('onboarding.tarouSrcBundled')
   if (src.startsWith('scan:')) return `${src.slice(5)}:\\Chrome-Extension-Tarou`

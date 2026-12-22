@@ -30,7 +30,7 @@ export {
   DEFAULT_WAKEUP_PORT_NAME,
   EXTENSION_SHIM_VERSION,
 } from './extensionStaging/shimBuilder'
-export { cleanStagedDirectorySafely } from './extensionStaging/fsStaging'
+export { cleanStagedDirectorySafely, isMacTccProtectedPath } from './extensionStaging/fsStaging'
 export {
   extractMv3ManifestMetadata,
   normalizeExtensionRelPath,
@@ -56,6 +56,8 @@ export function stageMv3Extension(options: {
   copyResourceDirs?: boolean
   forceRestage?: boolean
   wakeupPortName?: string
+  platform?: NodeJS.Platform
+  homeDir?: string
 }): StageExtensionResult {
   const wakeupPortName = options.wakeupPortName ?? DEFAULT_WAKEUP_PORT_NAME
   const check = validateMv3ExtensionDir(options.sourceDir, {
@@ -73,6 +75,8 @@ export function stageMv3Extension(options: {
     copyResourceDirs: options.copyResourceDirs,
     wakeupPortName,
     interceptScriptingApi: options.interceptScriptingApi,
+    platform: options.platform,
+    homeDir: options.homeDir,
   })
 
   const reusableMeta = options.forceRestage ? null : canReuseStagedExtension(options.stagedDir, plan)
