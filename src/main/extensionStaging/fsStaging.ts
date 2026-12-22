@@ -364,6 +364,28 @@ export function copyResourceDirectory(srcSub: string, dstSub: string): void {
   fs.cpSync(srcSub, dstSub, { recursive: true })
 }
 
+/**
+ * Reads the previously staged extension `sourceDir` recorded in `<stagedDir>/.stage-meta.json`.
+ * Only reads inside `userData` (`stagedDir`) without touching external user directories.
+ */
+export function readStagedSourceDir(stagedDir: string): string | null {
+  const metaPath = path.join(stagedDir, '.stage-meta.json')
+  try {
+    const raw = fs.readFileSync(metaPath, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<StageMeta>
+    if (typeof parsed.sourceSignature !== 'string') return null
+    for (const line of parsed.sourceSignature.split('\n')) {
+      if (line.startsWith('dir=')) {
+        const value = line.slice(4).trim()
+        return value ? path.resolve(value) : null
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export function canReuseStagedExtension(
   stagedDir: string,
   plan: StagingPlan,

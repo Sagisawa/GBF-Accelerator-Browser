@@ -20,6 +20,8 @@ import {
   buildElectronShimScript,
   cleanStagedDirectorySafely,
   EXTENSION_SHIM_VERSION,
+  isMacTccProtectedPath,
+  readStagedSourceDir,
   stageMv3Extension,
   validateMv3ExtensionDir,
   validateMv3ExtensionDirAsync,
@@ -238,6 +240,8 @@ export class TarouExtensionHost {
   private readonly configPath: string
   private readonly stagedDir: string
   private readonly appRootDir: string
+  private readonly platform: NodeJS.Platform
+  private readonly homeDir: string
   private readonly bridge: ExtensionHostBridge
   private readonly registry: ExtensionRegistry
   private readonly ownsRegistry: boolean
@@ -272,11 +276,15 @@ export class TarouExtensionHost {
     registry?: ExtensionRegistry
     getLanguage?: () => AppLanguage
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
+    platform?: NodeJS.Platform
+    homeDir?: string
   }) {
     this.onCorruptStorage = options.onCorruptStorage
     this.configPath = path.join(options.userDataDir, 'tarou-host.json')
     this.stagedDir = path.join(options.userDataDir, 'tarou-staged')
     this.appRootDir = options.appRootDir
+    this.platform = options.platform ?? process.platform
+    this.homeDir = options.homeDir ?? os.homedir()
     this.bridge = options.bridge
     this.ownsRegistry = !options.registry
     this.registry = options.registry ?? new ExtensionRegistry({ bridge: options.bridge })
@@ -480,14 +488,60 @@ export class TarouExtensionHost {
       this.bridge.setExtensionMeta(null)
     }
 
-    const discovered = await discoverTarouSourceDirAsync({
+    let discovered = await discoverTarouSourceDirAsync({
       persistedDir: this.config.sourceDir,
       envDir: process.env.TAROU_EXTENSION_DIR,
       appRootDir: this.appRootDir,
+      platform: this.platform,
+      homeDir: this.homeDir,
     })
 
     if (!this.gameSession) {
       return this.getStatus()
+    }
+
+    // One-time seamless migration for existing macOS users who previously relied on blind
+    // auto-discovery of ~/Downloads or ~/Documents (sourceDir: null). We only inspect our
+    // own userData `.stage-meta.json`, so brand-new / non-Tarou macOS users never touch TCC folders.
+    if (
+      this.config.enabled &&
+      !discovered.path &&
+      !this.config.sourceDir &&
+      !process.env.TAROU_EXTENSION_DIR &&
+      this.platform === 'darwin'
+    ) {
+      const priorStagedSource = readStagedSourceDir(this.stagedDir)
+      if (
+        priorStagedSource &&
+        isMacTccProtectedPath(priorStagedSource, {
+          platform: this.platform,
+          homeDir: this.homeDir,
+        })
+      ) {
+        const migratedCheck = await validateTarouDirAsync(priorStagedSource)
+        if (!this.gameSession) {
+          return this.getStatus()
+        }
+        if (migratedCheck.valid) {
+          this.config.sourceDir = priorStagedSource
+          this.saveConfig()
+          discovered = { path: priorStagedSource, source: 'saved-config' }
+        } else {
+          // If the old TCC folder was genuinely removed (ENOENT), clear stale staging so future
+          // launches never probe it again; preserve staging on EPERM/EACCES (temporary TCC deny).
+          try {
+            await fs.promises.access(priorStagedSource)
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+              try {
+                cleanStagedDirectorySafely(this.stagedDir)
+              } catch {
+                // Ignore cleanup error
+              }
+            }
+          }
+        }
+      }
     }
 
     if (!this.config.enabled) {

@@ -19,6 +19,7 @@ import {
 } from '@main/extensionCompatProfile'
 import {
   isMacTccProtectedPath,
+  readStagedSourceDir,
   stageMv3Extension,
   validateMv3ExtensionDir,
 } from '@main/extensionStaging'
@@ -1585,5 +1586,229 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     expect(savedCfg.preferCopyStaging).toBeUndefined()
 
     host.dispose()
+  })
+
+  it('migrates previously staged macOS TCC Tarou directory into saved-config while keeping new/moved/deleted cases clean', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-mac-migrate-'))
+    tempDirs.push(tmp)
+
+    const macHome = path.join(tmp, 'mac-home')
+    const downloadsTarou = makeSyntheticTarouSource(path.join(macHome, 'Downloads', 'tmp-dl'))
+    const downloadsDest = path.join(macHome, 'Downloads', 'Chrome-Extension-Tarou')
+    fs.mkdirSync(path.dirname(downloadsDest), { recursive: true })
+    fs.renameSync(downloadsTarou, downloadsDest)
+
+    const makeBridgeAndSession = () => {
+      const bridge = new ExtensionHostBridge({
+        getMainWindow: () => null,
+        getGameSession: () => ({}) as never,
+        getGameWebContents: () => null,
+        getGameTabInfo: () => ({
+          id: 1,
+          windowId: 1,
+          url: 'https://game.granbluefantasy.jp/',
+          title: 'GBF',
+        }),
+        navigateGame: () => {},
+        getSidePanelInfo: () => ({ mounted: false, url: null }),
+        openSidePanel: () => {},
+        playAudioInExtension: () => {},
+      })
+      const loadExtension = vi.fn(async () => ({
+        id: 'ext-migrated-tarou',
+        name: 'Tarou',
+        version: '4.0.9',
+        url: 'chrome-extension://ext-migrated-tarou/',
+      }))
+      const fakeSession = {
+        extensions: {
+          loadExtension,
+          removeExtension: vi.fn(),
+        },
+      }
+      return { bridge, loadExtension, fakeSession }
+    }
+
+    // 1) readStagedSourceDir returns null when missing or corrupt
+    const missingStagedDir = path.join(tmp, 'missing-staged')
+    expect(readStagedSourceDir(missingStagedDir)).toBeNull()
+    fs.mkdirSync(missingStagedDir, { recursive: true })
+    fs.writeFileSync(path.join(missingStagedDir, '.stage-meta.json'), '{bad json', 'utf8')
+    expect(readStagedSourceDir(missingStagedDir)).toBeNull()
+
+    // 2) Brand-new macOS user (no tarou-staged): does NOT probe ~/Downloads
+    const freshUd = path.join(tmp, 'ud-fresh')
+    fs.mkdirSync(freshUd, { recursive: true })
+    const fresh = makeBridgeAndSession()
+    const freshHost = new TarouExtensionHost({
+      userDataDir: freshUd,
+      appRootDir: tmp,
+      bridge: fresh.bridge,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const freshStatus = await freshHost.init(fresh.fakeSession as never, 1)
+    expect(freshStatus.loaded).toBe(false)
+    expect(freshStatus.sourceDir).toBeNull()
+    expect(freshStatus.sourceSource).toBe('not-found')
+    freshHost.dispose()
+
+    // 3) Existing macOS user with prior tarou-staged from ~/Downloads & sourceDir: null:
+    //    seamlessly migrates into tarou-host.json saved-config and loads Tarou
+    const existingUd = path.join(tmp, 'ud-existing')
+    const existingStaged = path.join(existingUd, 'tarou-staged')
+    fs.mkdirSync(existingStaged, { recursive: true })
+    fs.writeFileSync(
+      path.join(existingUd, 'tarou-host.json'),
+      JSON.stringify({ sourceDir: null, enabled: true, soundEnabled: false, shimVersion: 11 }),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(existingStaged, '.stage-meta.json'),
+      JSON.stringify({
+        sourceSignature: `shim=11\ndir=${downloadsDest}\nmanifest.json=100:1`,
+        name: 'Tarou',
+        version: '4.0.9',
+      }),
+      'utf8',
+    )
+    expect(readStagedSourceDir(existingStaged)).toBe(path.resolve(downloadsDest))
+
+    const existing = makeBridgeAndSession()
+    const existingHost = new TarouExtensionHost({
+      userDataDir: existingUd,
+      appRootDir: tmp,
+      bridge: existing.bridge,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const migratedStatus = await existingHost.init(existing.fakeSession as never, 1)
+    expect(migratedStatus.loaded).toBe(true)
+    expect(migratedStatus.sourceDir).toBe(path.resolve(downloadsDest))
+    expect(migratedStatus.sourceSource).toBe('saved-config')
+    const persistedCfg = JSON.parse(
+      fs.readFileSync(path.join(existingUd, 'tarou-host.json'), 'utf8'),
+    ) as { sourceDir?: string | null }
+    expect(persistedCfg.sourceDir).toBe(path.resolve(downloadsDest))
+    existingHost.dispose()
+
+    // 4) Disabled existing user does NOT touch or migrate ~/Downloads while Tarou is turned off
+    const disabledUd = path.join(tmp, 'ud-disabled')
+    const disabledStaged = path.join(disabledUd, 'tarou-staged')
+    fs.mkdirSync(disabledStaged, { recursive: true })
+    fs.writeFileSync(
+      path.join(disabledUd, 'tarou-host.json'),
+      JSON.stringify({ sourceDir: null, enabled: false, soundEnabled: false }),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(disabledStaged, '.stage-meta.json'),
+      JSON.stringify({
+        sourceSignature: `shim=11\ndir=${downloadsDest}\nmanifest.json=100:1`,
+        name: 'Tarou',
+        version: '4.0.9',
+      }),
+      'utf8',
+    )
+    const disabled = makeBridgeAndSession()
+    const disabledHost = new TarouExtensionHost({
+      userDataDir: disabledUd,
+      appRootDir: tmp,
+      bridge: disabled.bridge,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const disabledStatus = await disabledHost.init(disabled.fakeSession as never, 1)
+    expect(disabledStatus.loaded).toBe(false)
+    expect(disabledStatus.sourceDir).toBeNull()
+    const disabledCfg = JSON.parse(
+      fs.readFileSync(path.join(disabledUd, 'tarou-host.json'), 'utf8'),
+    ) as { sourceDir?: string | null }
+    expect(disabledCfg.sourceDir).toBeNull()
+    disabledHost.dispose()
+
+    // 5) Non-macOS (win32) never triggers macOS staged-dir migration
+    const winUd = path.join(tmp, 'ud-win')
+    const winStaged = path.join(winUd, 'tarou-staged')
+    fs.mkdirSync(winStaged, { recursive: true })
+    fs.writeFileSync(
+      path.join(winStaged, '.stage-meta.json'),
+      JSON.stringify({
+        sourceSignature: `shim=11\ndir=${downloadsDest}\nmanifest.json=100:1`,
+        name: 'Tarou',
+        version: '4.0.9',
+      }),
+      'utf8',
+    )
+    const winObj = makeBridgeAndSession()
+    const winHost = new TarouExtensionHost({
+      userDataDir: winUd,
+      appRootDir: tmp,
+      bridge: winObj.bridge,
+      platform: 'win32',
+      homeDir: macHome,
+    })
+    const winStatus = await winHost.init(winObj.fakeSession as never, 1)
+    expect(winStatus.sourceDir).not.toBe(path.resolve(downloadsDest))
+    winHost.dispose()
+
+    // 6) Existing macOS user who moved Tarou to ~/Chrome-Extension-Tarou takes the new path instead
+    const homeTarou = makeSyntheticTarouSource(path.join(macHome, 'tmp-home'))
+    const homeDest = path.join(macHome, 'Chrome-Extension-Tarou')
+    fs.renameSync(homeTarou, homeDest)
+    const movedUd = path.join(tmp, 'ud-moved')
+    const movedStaged = path.join(movedUd, 'tarou-staged')
+    fs.mkdirSync(movedStaged, { recursive: true })
+    fs.writeFileSync(
+      path.join(movedStaged, '.stage-meta.json'),
+      JSON.stringify({
+        sourceSignature: `shim=11\ndir=${downloadsDest}\nmanifest.json=100:1`,
+        name: 'Tarou',
+        version: '4.0.9',
+      }),
+      'utf8',
+    )
+    const moved = makeBridgeAndSession()
+    const movedHost = new TarouExtensionHost({
+      userDataDir: movedUd,
+      appRootDir: tmp,
+      bridge: moved.bridge,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const movedStatus = await movedHost.init(moved.fakeSession as never, 1)
+    expect(movedStatus.loaded).toBe(true)
+    expect(movedStatus.sourceDir).toBe(path.resolve(homeDest))
+    expect(movedStatus.sourceSource).toBe('default-mac-home')
+    movedHost.dispose()
+
+    // 7) Existing macOS user who deleted ~/Downloads/Chrome-Extension-Tarou cleans stale tarou-staged
+    fs.rmSync(homeDest, { recursive: true, force: true })
+    fs.rmSync(downloadsDest, { recursive: true, force: true })
+    const deletedUd = path.join(tmp, 'ud-deleted')
+    const deletedStaged = path.join(deletedUd, 'tarou-staged')
+    fs.mkdirSync(deletedStaged, { recursive: true })
+    fs.writeFileSync(
+      path.join(deletedStaged, '.stage-meta.json'),
+      JSON.stringify({
+        sourceSignature: `shim=11\ndir=${downloadsDest}\nmanifest.json=100:1`,
+        name: 'Tarou',
+        version: '4.0.9',
+      }),
+      'utf8',
+    )
+    const deleted = makeBridgeAndSession()
+    const deletedHost = new TarouExtensionHost({
+      userDataDir: deletedUd,
+      appRootDir: tmp,
+      bridge: deleted.bridge,
+      platform: 'darwin',
+      homeDir: macHome,
+    })
+    const deletedStatus = await deletedHost.init(deleted.fakeSession as never, 1)
+    expect(deletedStatus.loaded).toBe(false)
+    expect(deletedStatus.sourceDir).toBeNull()
+    expect(fs.existsSync(deletedStaged)).toBe(false)
+    deletedHost.dispose()
   })
 })

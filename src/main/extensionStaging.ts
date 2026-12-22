@@ -30,7 +30,11 @@ export {
   DEFAULT_WAKEUP_PORT_NAME,
   EXTENSION_SHIM_VERSION,
 } from './extensionStaging/shimBuilder'
-export { cleanStagedDirectorySafely, isMacTccProtectedPath } from './extensionStaging/fsStaging'
+export {
+  cleanStagedDirectorySafely,
+  isMacTccProtectedPath,
+  readStagedSourceDir,
+} from './extensionStaging/fsStaging'
 export {
   extractMv3ManifestMetadata,
   normalizeExtensionRelPath,
