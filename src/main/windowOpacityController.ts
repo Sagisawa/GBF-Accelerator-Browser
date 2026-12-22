@@ -45,7 +45,7 @@ export function applyOpacityToWindow(
 }
 
 export interface WindowOpacityControllerOptions {
-  /** Initial configured opacity (0.10..1.00). */
+  /** Initial configured opacity (0.05..1.00). */
   windowOpacity?: number
   /** Initial "only when unfocused" flag. */
   onlyWhenUnfocused?: boolean

@@ -15,9 +15,10 @@ afterEach(() => {
 })
 
 describe('clampWindowOpacity', () => {
-  it('enforces the 10% safety floor, 100% ceiling, and 5% step', () => {
+  it('enforces the 5% safety floor, 100% ceiling, and 5% step', () => {
     expect(clampWindowOpacity(0)).toBe(MIN_WINDOW_OPACITY)
-    expect(clampWindowOpacity(0.05)).toBe(MIN_WINDOW_OPACITY)
+    expect(clampWindowOpacity(0.02)).toBe(MIN_WINDOW_OPACITY)
+    expect(clampWindowOpacity(0.05)).toBe(0.05)
     expect(clampWindowOpacity(0.1)).toBe(0.1)
     expect(clampWindowOpacity(1.4)).toBe(1)
     expect(clampWindowOpacity(0.54)).toBe(0.55)

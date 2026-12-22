@@ -1037,8 +1037,8 @@ describe('AppSettingsManager', () => {
     expect(mgr.getSettings().windowOpacity).toBe(1)
     expect(mgr.getSettings().windowOpacityOnlyWhenUnfocused).toBe(false)
 
-    // Clamps below safety floor to 0.1 and steps to 0.05
-    expect(mgr.setWindowOpacity(0.02).windowOpacity).toBe(0.1)
+    // Clamps below safety floor to 0.05 and steps to 0.05
+    expect(mgr.setWindowOpacity(0.02).windowOpacity).toBe(0.05)
     expect(mgr.setWindowOpacity(0.54).windowOpacity).toBe(0.55)
     expect(mgr.setWindowOpacityOnlyWhenUnfocused(true).windowOpacityOnlyWhenUnfocused).toBe(true)
     expect(onSettingsChanged).toHaveBeenCalledTimes(3)
@@ -1055,7 +1055,7 @@ describe('AppSettingsManager', () => {
     expect(
       sanitizeAppSettings({ windowOpacity: -1, windowOpacityOnlyWhenUnfocused: 'yes' }),
     ).toMatchObject({
-      windowOpacity: 0.1,
+      windowOpacity: 0.05,
       windowOpacityOnlyWhenUnfocused: false,
     })
 

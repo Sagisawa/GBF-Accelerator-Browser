@@ -568,7 +568,7 @@ describe('WindowBehaviorCard.vue', () => {
     expect(toggle.attributes('aria-checked')).toBe('false')
   })
 
-  it('renders window opacity slider (10%-100%), reset button, and unfocused-only toggle', async () => {
+  it('renders window opacity slider (5%-100%), reset button, and unfocused-only toggle', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -604,12 +604,12 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
 
     const slider = wrapper.get('[data-testid="window-opacity-slider"]')
-    expect(slider.attributes('min')).toBe('0.1')
+    expect(slider.attributes('min')).toBe('0.05')
     expect(slider.attributes('max')).toBe('1')
-    await slider.setValue('0.1')
+    await slider.setValue('0.05')
     await wrapper.vm.$nextTick()
-    expect(setOpacitySpy).toHaveBeenCalledWith(0.1)
-    expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('10%')
+    expect(setOpacitySpy).toHaveBeenCalledWith(0.05)
+    expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('5%')
 
     const unfocusedToggle = wrapper.get('[data-testid="window-opacity-unfocused-toggle"]')
     await unfocusedToggle.trigger('click')

@@ -150,7 +150,7 @@ export const en: TranslationSchema = {
       alwaysOnTop: 'Always on Top ({shortcut})',
       windowOpacityLabel: 'Window Opacity',
       windowOpacityResetTip: 'Current {percent}% (click to restore 100% opaque)',
-      windowOpacityHint: 'Uses native OS window opacity (10% floor) without touching the game page; also resettable anytime from the toolbar More menu.',
+      windowOpacityHint: 'Uses native OS window opacity (5% floor) without touching the game page; also resettable anytime from the toolbar More menu.',
       windowOpacityOnlyWhenUnfocused: 'Apply Only When Unfocused',
       windowOpacityOnlyWhenUnfocusedHint: 'Automatically dims when you switch to another app and restores 100% clarity as soon as any browser window is focused.',
       keepRunningInBackground: 'Keep Running in Background (Disable Throttling)',

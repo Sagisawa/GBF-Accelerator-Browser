@@ -150,7 +150,7 @@ export const ja: TranslationSchema = {
       alwaysOnTop: 'メインウィンドウを常に手前に表示 ({shortcut})',
       windowOpacityLabel: 'ウィンドウ不透明度',
       windowOpacityResetTip: '現在 {percent}%（クリックで 100% に戻す）',
-      windowOpacityHint: 'OS 標準のウィンドウ透明度を使用します（誤操作防止のため下限 10%）。ゲームページには一切干渉せず、ツールバーのメニューからも戻せます。',
+      windowOpacityHint: 'OS 標準のウィンドウ透明度を使用します（誤操作防止のため下限 5%）。ゲームページには一切干渉せず、ツールバーのメニューからも戻せます。',
       windowOpacityOnlyWhenUnfocused: '非アクティブ時のみ半透明にする',
       windowOpacityOnlyWhenUnfocusedHint: '他のアプリへ切り替えると自動で半透明になり、本ブラウザのウィンドウに戻ると即座に 100% 表示へ復帰します。',
       keepRunningInBackground: 'バックグラウンド動作を維持（スロットリング無効）',

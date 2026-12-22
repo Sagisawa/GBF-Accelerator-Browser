@@ -148,7 +148,7 @@ export const zh = {
       alwaysOnTop: '主窗口始终置顶 ({shortcut})',
       windowOpacityLabel: '窗口不透明度',
       windowOpacityResetTip: '当前 {percent}%（点击恢复 100% 不透明）',
-      windowOpacityHint: '使用系统原生窗口透明度（最低 10% 防丢失），不侵入游戏页面；也可在顶栏「更多」菜单随时恢复。',
+      windowOpacityHint: '使用系统原生窗口透明度（最低 5% 防丢失），不侵入游戏页面；也可在顶栏「更多」菜单随时恢复。',
       windowOpacityOnlyWhenUnfocused: '仅在窗口失焦时半透明',
       windowOpacityOnlyWhenUnfocusedHint: '切到其他软件时自动半透明，点回本浏览器任意窗口立即恢复 100% 清晰。',
       keepRunningInBackground: '后台保持运行（禁用节流）',

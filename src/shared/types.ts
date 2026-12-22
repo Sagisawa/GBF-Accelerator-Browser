@@ -214,14 +214,14 @@ export function clampImmersiveHandleOpacity(raw: unknown): number {
 }
 
 /**
- * OS-level window opacity (0.10..1.00). Floor at 10% so users can dim the window
+ * OS-level window opacity (0.05..1.00). Floor at 5% so users can dim the window
  * heavily without making it completely invisible and losing access to controls.
  */
 export const DEFAULT_WINDOW_OPACITY = 1
-export const MIN_WINDOW_OPACITY = 0.1
+export const MIN_WINDOW_OPACITY = 0.05
 export const MAX_WINDOW_OPACITY = 1
 export const WINDOW_OPACITY_STEP = 0.05
-export const WINDOW_OPACITY_PRESETS: readonly number[] = [0.1, 0.25, 0.5, 0.75, 1]
+export const WINDOW_OPACITY_PRESETS: readonly number[] = [0.05, 0.25, 0.5, 0.75, 1]
 
 export function clampWindowOpacity(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
@@ -691,7 +691,7 @@ export interface AppSettings {
   immersiveDragAreaHeightPx: number
   /** Resting opacity of the immersive top-center handle pill (0.00..1.00). */
   immersiveHandleOpacity: number
-  /** OS-level opacity applied to browser windows and attached overlays (0.10..1.00). */
+  /** OS-level opacity applied to browser windows and attached overlays (0.05..1.00). */
   windowOpacity: number
   /** When true, only apply `windowOpacity` while no window of this app is focused. */
   windowOpacityOnlyWhenUnfocused: boolean
