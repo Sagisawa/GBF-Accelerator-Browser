@@ -231,6 +231,14 @@ export function registerToolsIpc(ctx: IpcContext): void {
     ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
     return { ok: true }
   })
+  ipcMain.handle(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION_FROM_SHELL, (event, index: number) => {
+    requireShellSender(event.sender)
+    if (!Number.isInteger(index)) return { ok: false }
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return { ok: false }
+    const ok = Boolean(ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId))
+    return { ok }
+  })
   ipcMain.handle(
     IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR,
     (event, fromIndex: number, toPosition: number) => {
@@ -259,6 +267,15 @@ export function registerToolsIpc(ctx: IpcContext): void {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.activateBookmarkByIndex(
+      index,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+    )
+  })
+  ipcMain.on(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION, (event, index: number) => {
+    if (!Number.isInteger(index)) return
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
+    ctx.bookmarkManager.openBookmarkInCompanion?.(
       index,
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )

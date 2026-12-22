@@ -1328,6 +1328,10 @@ export const useShellStore = defineStore('shell', () => {
     await window.gbfShell.activateBookmarkFromShell?.(index)
   }
 
+  async function openBookmarkInCompanionFromShell(index: number): Promise<void> {
+    await window.gbfShell.openBookmarkInCompanionFromShell?.(index)
+  }
+
   async function reorderTopBarBookmark(fromIndex: number, toPosition: number): Promise<BookmarkState | null> {
     if (typeof window.gbfShell.reorderTopBarBookmark !== 'function') return null
     const next = await window.gbfShell.reorderTopBarBookmark(fromIndex, toPosition)
@@ -2069,6 +2073,7 @@ export const useShellStore = defineStore('shell', () => {
     setTopChromeTier,
     setTopChromeOrder,
     activateBookmarkFromShell,
+    openBookmarkInCompanionFromShell,
     reorderTopBarBookmark,
     popupTopBookmarkMenu,
     openBookmarkManager,

@@ -861,6 +861,7 @@ export const zh = {
     keymapLabel: '启用书签快捷键',
     keymapDesc: '支持键盘按键及鼠标中键/侧键（游戏输入框聚焦时自动避让键盘）',
     hoverBindLabel: '悬停书签后按键盘/鼠标直接绑定',
+    hoverBindDesc: '关闭后可用中键在伴随窗打开；{modKey}+左键 始终可直接打开。',
     reloadOnSameUrlLabel: '同页书签重复点击时刷新',
     reloadOnSameUrlDesc: '书签目标与当前页面地址完全一致时，再次点击该书签会刷新游戏页。',
     addTitle: '添加书签',

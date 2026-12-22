@@ -609,6 +609,19 @@ describe('CompanionTitlebarApp.vue', () => {
       await wrapper.get('[data-testid="top-bookmark-item"]').trigger('click')
       expect(actionSpy).toHaveBeenLastCalledWith({ action: 'activateBookmark', bookmarkIndex: 0 })
 
+      await wrapper.get('[data-testid="top-bookmark-item"]').trigger('auxclick', { button: 1 })
+      expect(actionSpy).toHaveBeenLastCalledWith({
+        action: 'openBookmarkInCompanion',
+        bookmarkIndex: 0,
+      })
+
+      actionSpy.mockClear()
+      await wrapper.get('[data-testid="top-bookmark-item"]').trigger('click', { ctrlKey: true })
+      expect(actionSpy).toHaveBeenLastCalledWith({
+        action: 'openBookmarkInCompanion',
+        bookmarkIndex: 0,
+      })
+
       // Double-click cycles 2 -> 0
       await handle.trigger('dblclick')
       expect(actionSpy).toHaveBeenLastCalledWith({ action: 'setTopChromeTier', tier: 0 })

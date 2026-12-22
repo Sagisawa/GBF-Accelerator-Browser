@@ -864,6 +864,7 @@ export const ja: TranslationSchema = {
     keymapLabel: '栞ショートカットを有効化',
     keymapDesc: 'キーボードおよびマウス中・サイドボタンに対応（入力欄では自動回避）',
     hoverBindLabel: '栞にカーソルを合わせてキー/マウスで割り当て',
+    hoverBindDesc: 'オフ時は中クリックでコンパニオン窓を開きます。{modKey}+左クリックは常時対応。',
     reloadOnSameUrlLabel: '同一ページの栞を再クリックで再読み込み',
     reloadOnSameUrlDesc: '栞の遷移先が現在のページ URL と完全一致する場合、もう一度押すとゲームページを再読み込みします。',
     addTitle: '栞を追加',

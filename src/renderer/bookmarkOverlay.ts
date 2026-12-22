@@ -1,7 +1,6 @@
 import 'virtual:platform-fonts'
 import {
   computeBookmarkEffectiveScale,
-  describeMouseButton,
   formatBookmarkKeymapBadge,
   formatBookmarkKeymapLabel,
   getBookmarkCustomFontSize,
@@ -18,6 +17,7 @@ import {
   resolveBookmarkSemanticIconKind,
   type BookmarkSemanticIconKind,
 } from './lib/bookmarkIconSvg'
+import { attachBookmarkOverlayMouseHandlers } from './lib/bookmarkOverlayInput'
 import { applyPlatformClass } from './lib/platformClass'
 
 applyPlatformClass()
@@ -28,6 +28,7 @@ declare global {
       getState(): Promise<BookmarkOverlayState>
       onStateChanged(cb: (state: BookmarkOverlayState) => void): () => void
       activateIndex(index: number): void
+      openInCompanion(index: number): void
       setHoveredIndex(index: number | null): void
       setInteractive(interactive: boolean): void
       openContextMenu(index: number | null): void
@@ -646,59 +647,16 @@ window.addEventListener('blur', () => {
   }
 })
 
-rootEl?.addEventListener('click', (e) => {
-  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
-    'a.bookmark-item-lacia[data-bookmark-index]',
-  )
-  if (!target) return
-  e.preventDefault()
-  const idx = Number.parseInt(target.dataset.bookmarkIndex ?? '', 10)
-  if (Number.isInteger(idx)) {
-    window.bookmarkOverlay?.activateIndex(idx)
-  }
-})
-
-rootEl?.addEventListener('contextmenu', (e) => {
-  e.preventDefault()
-  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
-    'a.bookmark-item-lacia[data-bookmark-index]',
-  )
-  const idx = target ? Number.parseInt(target.dataset.bookmarkIndex ?? '', 10) : null
-  window.bookmarkOverlay?.openContextMenu(
-    idx !== null && Number.isInteger(idx) ? idx : null,
-  )
-})
-
-rootEl?.addEventListener('mousedown', (e) => {
-  if (!currentState?.config.hoverBindEnabled) return
-  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
-    'a.bookmark-item-lacia[data-bookmark-index]',
-  )
-  if (!target) return
-  const formatted = describeMouseButton({
-    button: e.button,
-    ctrlKey: e.ctrlKey,
-    altKey: e.altKey,
-    shiftKey: e.shiftKey,
-    metaKey: e.metaKey,
+if (rootEl) {
+  attachBookmarkOverlayMouseHandlers({
+    rootEl,
+    isHoverBindEnabled: () => Boolean(currentState?.config.hoverBindEnabled),
+    activateIndex: (idx) => window.bookmarkOverlay?.activateIndex(idx),
+    openInCompanion: (idx) => window.bookmarkOverlay?.openInCompanion(idx),
+    openContextMenu: (idx) => window.bookmarkOverlay?.openContextMenu(idx),
+    bindHoveredMouse: (idx, keymap) => window.bookmarkOverlay?.bindHoveredMouse(idx, keymap),
   })
-  if (!formatted) return
-  e.preventDefault()
-  e.stopPropagation()
-  const idx = Number.parseInt(target.dataset.bookmarkIndex ?? '', 10)
-  window.bookmarkOverlay?.bindHoveredMouse(Number.isInteger(idx) ? idx : null, formatted)
-})
-
-rootEl?.addEventListener('auxclick', (e) => {
-  if (!currentState?.config.hoverBindEnabled) return
-  if (e.button !== 1 && e.button !== 3 && e.button !== 4) return
-  const target = (e.target as Element | null)?.closest<HTMLAnchorElement>(
-    'a.bookmark-item-lacia[data-bookmark-index]',
-  )
-  if (!target) return
-  e.preventDefault()
-  e.stopPropagation()
-})
+}
 
 document.addEventListener(
   'wheel',

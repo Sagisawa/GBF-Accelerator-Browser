@@ -79,6 +79,7 @@ watch(
     :manage-label="t('toolbar.bookmarkBarManage')"
     :more-tip="t('toolbar.bookmarkBarMoreTip')"
     @activate="store.activateBookmarkFromShell($event)"
+    @open-in-companion="store.openBookmarkInCompanionFromShell($event)"
     @reorder="store.reorderTopBarBookmark($event.fromIndex, $event.toPosition)"
     @popup-folder="store.popupTopBookmarkMenu({ mode: 'folder', ...$event })"
     @popup-context="store.popupTopBookmarkMenu({ mode: 'context', ...$event })"

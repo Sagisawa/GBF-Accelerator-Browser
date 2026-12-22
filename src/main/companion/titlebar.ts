@@ -119,6 +119,7 @@ export interface CompanionTitlebarActionHooks {
   setTopChromeOrder?(order: TopChromeOrder): void
   topChromeDragPreview?(extraHeight: number | null, animateBack?: boolean): void
   activateBookmark?(index: number): void
+  openBookmarkInCompanion?(index: number): void
   popupBookmarkMenu?(payload: {
     mode: 'all' | 'folder' | 'context'
     anchorX?: number
@@ -212,6 +213,11 @@ export function dispatchCompanionTitlebarAction(
     case 'activateBookmark':
       if (typeof payload.bookmarkIndex === 'number' && Number.isFinite(payload.bookmarkIndex)) {
         hooks.activateBookmark?.(payload.bookmarkIndex)
+      }
+      return
+    case 'openBookmarkInCompanion':
+      if (typeof payload.bookmarkIndex === 'number' && Number.isFinite(payload.bookmarkIndex)) {
+        hooks.openBookmarkInCompanion?.(payload.bookmarkIndex)
       }
       return
     case 'popupBookmarkMenu':

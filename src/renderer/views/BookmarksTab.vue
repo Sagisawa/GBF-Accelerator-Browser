@@ -641,6 +641,11 @@ onBeforeUnmount(() => {
         </UiSettingRow>
         <UiSettingRow
           :label="t('bookmarks.hoverBindLabel')"
+          :description="
+            t('bookmarks.hoverBindDesc', {
+              modKey: store.appMeta.platform === 'darwin' ? '⌘' : 'Ctrl',
+            })
+          "
           :model-value="config.hoverBindEnabled"
           @update:model-value="updateConfigPatch({ hoverBindEnabled: $event })"
         />

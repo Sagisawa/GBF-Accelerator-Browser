@@ -627,4 +627,105 @@ describe('CompanionWindowManager external multi-tab', () => {
       dockManager.dispose()
     }
   })
+
+  it('opens background-tab links from companion windows in new companion windows and handles openBookmarkInCompanion', () => {
+    const dir = makeTempDir('ext-tabs-bg-companion-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const bookmarkManager = {
+      registerRuntime: vi.fn(),
+      unregisterRuntime: vi.fn(),
+      syncOverlay: vi.fn(),
+      setHoveredIndex: vi.fn(),
+      setGameInputFocused: vi.fn(),
+      hasNonReloadBookmarkForKey: vi.fn(() => false),
+      getState: vi.fn(() => ({ list: [], config: {} })),
+      activateBookmarkByIndex: vi.fn(),
+      openBookmarkInCompanion: vi.fn(() => true),
+      reorderTopBarBookmark: vi.fn(),
+      getExternalQuickSites: vi.fn(() => []),
+    }
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      bookmarkManager: bookmarkManager as never,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+    })
+
+    try {
+      // 1) Game companion window: middle-click / Ctrl+click on GBF link opens a NEW game companion window
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })
+      expect(createdCompanionWindows).toHaveLength(1)
+      const firstGameView = createdWebContentsViews[0]!
+      const firstGameWc = firstGameView.webContents
+      const initialLoads = [...firstGameWc.loadUrlCalls]
+
+      expect(
+        firstGameWc.windowOpenHandler!({
+          url: 'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+          disposition: 'background-tab',
+        }),
+      ).toEqual({ action: 'deny' })
+      expect(createdCompanionWindows).toHaveLength(2)
+      expect(firstGameWc.loadUrlCalls).toEqual(initialLoads)
+      expect(createdWebContentsViews[1]!.webContents.loadUrlCalls).toContain(
+        'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+      )
+
+      // 2) Game companion window: background-tab external link opens an external companion window
+      expect(
+        firstGameWc.windowOpenHandler!({
+          url: 'https://gbf.wiki/Dark_Opus_Weapons',
+          disposition: 'background-tab',
+        }),
+      ).toEqual({ action: 'deny' })
+      expect(createdCompanionWindows).toHaveLength(3)
+      const externalView = createdWebContentsViews[2]!
+      expect(externalView.webContents.loadUrlCalls).toContain('https://gbf.wiki/Dark_Opus_Weapons')
+
+      // 3) External companion window: background-tab GBF link opens a game companion window
+      expect(
+        externalView.webContents.windowOpenHandler!({
+          url: 'https://game.granbluefantasy.jp/#quest/assist',
+          disposition: 'background-tab',
+        }),
+      ).toEqual({ action: 'deny' })
+      expect(createdCompanionWindows).toHaveLength(4)
+      expect(createdWebContentsViews[3]!.webContents.loadUrlCalls).toContain(
+        'https://game.granbluefantasy.jp/#quest/assist',
+      )
+
+      // 4) Game companion window: foreground-tab to GBF still navigates in-place, auth origin stays popup
+      expect(
+        firstGameWc.windowOpenHandler!({
+          url: 'https://game.granbluefantasy.jp/#list',
+          disposition: 'foreground-tab',
+        }),
+      ).toEqual({ action: 'deny' })
+      expect(firstGameWc.loadUrlCalls).toContain('https://game.granbluefantasy.jp/#list')
+      expect(
+        firstGameWc.windowOpenHandler!({
+          url: 'https://connect.mobage.jp/login',
+          disposition: 'background-tab',
+        }).action,
+      ).toBe('allow')
+
+      // 5) Companion titlebar openBookmarkInCompanion delegates to bookmarkManager with entry runtimeKey
+      const titlebarWc = createdCompanionWindows[0]!.win.webContents as unknown as Electron.WebContents
+      mgr.handleTitlebarAction(titlebarWc, {
+        action: 'openBookmarkInCompanion',
+        bookmarkIndex: 2,
+      })
+      expect(bookmarkManager.openBookmarkInCompanion).toHaveBeenCalledWith(
+        2,
+        expect.stringContaining('default::'),
+      )
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
 })

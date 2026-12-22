@@ -12,6 +12,7 @@ import {
   isPassthroughHost,
   isTrustedAuthOrigin,
   sanitizeMobageAuthSetCookieHeaders,
+  shouldOpenPopupUrlInCompanion,
   shouldResetMobageChipsCookies,
 } from '@main/gbfDomains'
 import {
@@ -55,6 +56,52 @@ describe('gbfDomains (aligned with Go proxy.go)', () => {
     expect(isAllowedPopupUrl('javascript:alert(1)')).toBe(false)
     expect(isAllowedPopupUrl('file:///C:/Windows/win.ini')).toBe(false)
     expect(isAllowedPopupUrl('data:text/html,<h1>x</h1>')).toBe(false)
+  })
+
+  it('routes explicit background-tab links for GBF/external pages to companion while sparing OAuth popups', () => {
+    expect(
+      shouldOpenPopupUrlInCompanion('https://game.granbluefantasy.jp/#party/index/0/npc/0', 'background-tab'),
+    ).toBe(true)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://gbf.game.mbga.jp/#quest/assist', 'background-tab'),
+    ).toBe(true)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://steam.granbluefantasy.com/#mypage', 'background-tab'),
+    ).toBe(true)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://gbf.wiki/Dark_Opus_Weapons', 'background-tab'),
+    ).toBe(true)
+    expect(
+      shouldOpenPopupUrlInCompanion('http://localhost:8080/guide', 'background-tab'),
+    ).toBe(true)
+
+    // Non-background dispositions preserve window.opener for normal popups / target=_blank
+    expect(
+      shouldOpenPopupUrlInCompanion('https://game.granbluefantasy.jp/#mypage', 'foreground-tab'),
+    ).toBe(false)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://gbf.wiki/Main_Page', 'new-window'),
+    ).toBe(false)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://gbf.wiki/Main_Page', undefined),
+    ).toBe(false)
+
+    // Auth / portal origins and blank / non-web schemes never get redirected to companion
+    expect(
+      shouldOpenPopupUrlInCompanion('https://connect.mobage.jp/login', 'background-tab'),
+    ).toBe(false)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://sp.mbga.jp/_auth', 'background-tab'),
+    ).toBe(false)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://login.gree.net/auth', 'background-tab'),
+    ).toBe(false)
+    expect(
+      shouldOpenPopupUrlInCompanion('https://accounts.dmm.com/service/login', 'background-tab'),
+    ).toBe(false)
+    expect(shouldOpenPopupUrlInCompanion('about:blank', 'background-tab')).toBe(false)
+    expect(shouldOpenPopupUrlInCompanion('', 'background-tab')).toBe(false)
+    expect(shouldOpenPopupUrlInCompanion('javascript:alert(1)', 'background-tab')).toBe(false)
   })
 
   it('strips Electron and app tokens from User-Agent while keeping standard Chrome version', () => {

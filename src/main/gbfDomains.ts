@@ -191,6 +191,34 @@ export function isAllowedPopupUrl(rawUrl: string): boolean {
   return lower.startsWith('https://') || lower.startsWith('http://')
 }
 
+/**
+ * Returns true when a Chromium `window-open` request represents an explicit
+ * user middle-click or Ctrl/Cmd+click (`background-tab`) on a real HTTP(S) link
+ * targeting either a GBF game page or an external browsing site, so it can open
+ * in a same-account companion window instead of a bare popup.
+ *
+ * Excludes non-`background-tab` dispositions (`foreground-tab` / `new-window`)
+ * and non-game auth/portal hosts so OAuth/login popups keep `window.opener`.
+ */
+export function shouldOpenPopupUrlInCompanion(rawUrl: string, disposition?: string): boolean {
+  if (disposition !== 'background-tab') {
+    return false
+  }
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed === 'about:blank') {
+    return false
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false
+    }
+    return isGBFGameApiHost(parsed.hostname) || isExternalBrowsingUrl(trimmed)
+  } catch {
+    return false
+  }
+}
+
 export function buildCleanChromeUserAgent(rawUa: string): string {
   return rawUa
     .replace(/\s*gbf-accelerator-browser\/[^\s]+/gi, '')

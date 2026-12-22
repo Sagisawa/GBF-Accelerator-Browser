@@ -33,6 +33,7 @@ import {
 import {
   isAllowedPopupUrl,
   shouldIgnoreGameMetricsForUrls,
+  shouldOpenPopupUrlInCompanion,
   shouldResetGameMetricsForUrl,
 } from '../gbfDomains'
 import { MacViewClipper } from '../macClipHelper'
@@ -1145,13 +1146,25 @@ export class GameViewController {
   }
 
   private configureWindowOpenHandler(wc: WebContents): void {
-    wc.setWindowOpenHandler(({ url }) => {
+    wc.setWindowOpenHandler(({ url, disposition }) => {
       if (!isAllowedPopupUrl(url)) {
         this.diagnosticsSink?.({
           category: 'nav',
           event: 'window-open-blocked',
           data: { url: redactUrlForDiagnostics(url) },
         })
+        return { action: 'deny' }
+      }
+      if (
+        this.callbacks.onCompanionOpenRequested &&
+        shouldOpenPopupUrlInCompanion(url, disposition)
+      ) {
+        this.diagnosticsSink?.({
+          category: 'nav',
+          event: 'window-open-companion',
+          data: { url: redactUrlForDiagnostics(url), disposition },
+        })
+        this.callbacks.onCompanionOpenRequested(url)
         return { action: 'deny' }
       }
       this.diagnosticsSink?.({

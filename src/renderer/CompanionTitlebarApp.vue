@@ -808,6 +808,9 @@ onBeforeUnmount(() => {
             :manage-label="t('toolbar.bookmarkBarManage')"
             :more-tip="t('toolbar.bookmarkBarMoreTip')"
             @activate="sendActionPayload({ action: 'activateBookmark', bookmarkIndex: $event })"
+            @open-in-companion="
+              sendActionPayload({ action: 'openBookmarkInCompanion', bookmarkIndex: $event })
+            "
             @reorder="
               sendActionPayload({
                 action: 'reorderTopBarBookmark',
@@ -923,6 +926,9 @@ onBeforeUnmount(() => {
             :manage-label="t('toolbar.bookmarkBarManage')"
             :more-tip="t('toolbar.bookmarkBarMoreTip')"
             @activate="sendActionPayload({ action: 'activateBookmark', bookmarkIndex: $event })"
+            @open-in-companion="
+              sendActionPayload({ action: 'openBookmarkInCompanion', bookmarkIndex: $event })
+            "
             @reorder="
               sendActionPayload({
                 action: 'reorderTopBarBookmark',

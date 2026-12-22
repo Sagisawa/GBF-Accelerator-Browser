@@ -864,6 +864,7 @@ export const en: TranslationSchema = {
     keymapLabel: 'Enable Bookmark Shortcuts',
     keymapDesc: 'Supports keyboard and middle/side mouse buttons (yields in inputs)',
     hoverBindLabel: 'Bind Key or Mouse by Hovering',
+    hoverBindDesc: 'Middle-click opens in companion when off; {modKey}+click always opens.',
     reloadOnSameUrlLabel: 'Reload When Re-Clicking Same-Page Bookmark',
     reloadOnSameUrlDesc: 'When a bookmark target exactly matches the current page URL, clicking it again reloads the game page.',
     addTitle: 'Add Bookmark',

@@ -29,7 +29,7 @@ import {
   type ExtensionCompatProfile,
   type ExtensionContextMenuItem,
 } from './extensionCompatProfile'
-import { isAllowedPopupUrl } from './gbfDomains'
+import { isAllowedPopupUrl, shouldOpenPopupUrlInCompanion } from './gbfDomains'
 import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
@@ -3363,9 +3363,13 @@ export class ExtensionHostBridge {
       defaultDockSide: resolved?.dockSide,
     })
 
-    win.webContents.setWindowOpenHandler(({ url }) => {
+    win.webContents.setWindowOpenHandler(({ url, disposition }) => {
       if (!isAllowedPopupUrl(url)) return { action: 'deny' }
       if (this.openInterceptedUrlIfHandled(url, this.adapter.getGameTabInfo().url, state, true)) {
+        return { action: 'deny' }
+      }
+      if (this.adapter.openCompanionWindow && shouldOpenPopupUrlInCompanion(url, disposition)) {
+        this.adapter.openCompanionWindow(url)
         return { action: 'deny' }
       }
       const childIconPath =

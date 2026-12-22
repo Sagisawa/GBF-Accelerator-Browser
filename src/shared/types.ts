@@ -950,6 +950,7 @@ export type CompanionTitlebarAction =
   | 'setTopChromeOrder'
   | 'topChromeDragPreview'
   | 'activateBookmark'
+  | 'openBookmarkInCompanion'
   | 'popupBookmarkMenu'
   | 'openBookmarkManager'
   | 'reorderTopBarBookmark'

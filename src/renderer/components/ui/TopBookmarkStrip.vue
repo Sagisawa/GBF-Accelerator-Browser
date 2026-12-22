@@ -4,6 +4,7 @@ import { Bookmark, ChevronDown, ChevronsRight } from 'lucide-vue-next'
 import {
   formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
+  SPECIAL_BOOKMARK_URLS,
   type BookmarkItem,
   type TopBarBookmarkEntry,
 } from '@shared/bookmarks'
@@ -36,6 +37,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   activate: [index: number]
+  'open-in-companion': [index: number]
   reorder: [payload: { fromIndex: number; toPosition: number }]
   'popup-folder': [payload: { anchorX?: number; parentId: number }]
   'popup-context': [payload: { anchorX?: number; bookmarkIndex: number }]
@@ -258,6 +260,8 @@ function onWindowPointerCancel(event: PointerEvent): void {
 function onSlotPointerDown(entry: TopBarBookmarkEntry, pos: number, event: PointerEvent): void {
   if (
     event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
     (event.pointerType === 'touch' && !event.isPrimary) ||
     pendingDrag !== null
   ) {
@@ -340,9 +344,19 @@ function getAnchorX(event: MouseEvent): number | undefined {
   return Math.round(el.getBoundingClientRect().left)
 }
 
+function canOpenEntryInCompanion(entry: TopBarBookmarkEntry): boolean {
+  return Boolean(entry.item.url) && !SPECIAL_BOOKMARK_URLS.has(entry.item.url)
+}
+
 function onBookmarkClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
   if (suppressNextClick) {
     suppressNextClick = false
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    if (canOpenEntryInCompanion(entry)) {
+      emit('open-in-companion', entry.originalIndex)
+    }
     return
   }
   if (entry.hasChildren && entry.item.url === 'none') {
@@ -353,6 +367,11 @@ function onBookmarkClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
     return
   }
   emit('activate', entry.originalIndex)
+}
+
+function onBookmarkMiddleClick(entry: TopBarBookmarkEntry): void {
+  if (!canOpenEntryInCompanion(entry)) return
+  emit('open-in-companion', entry.originalIndex)
 }
 
 function onBookmarkFolderClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
@@ -450,6 +469,8 @@ onBeforeUnmount(() => {
             :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
             :title="formatTooltip(entry)"
             @click="onBookmarkClick(entry, $event)"
+            @mousedown.middle.prevent
+            @auxclick.middle.prevent="onBookmarkMiddleClick(entry)"
             @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
           >
             <TopBookmarkIcon

@@ -5,6 +5,7 @@ import type { BookmarkOverlayState } from '@shared/bookmarks'
 const CHANNEL_GET_STATE = 'bookmark:getState'
 const CHANNEL_STATE_CHANGED = 'bookmark:stateChanged'
 const CHANNEL_ACTIVATE_INDEX = 'bookmark:activateIndex'
+const CHANNEL_OPEN_IN_COMPANION = 'bookmark:openInCompanion'
 const CHANNEL_SET_HOVERED_INDEX = 'bookmark:setHoveredIndex'
 const CHANNEL_SET_INTERACTIVE = 'bookmark:overlaySetInteractive'
 const CHANNEL_CONTEXT_MENU = 'bookmark:overlayContextMenu'
@@ -14,6 +15,7 @@ export interface BookmarkOverlayApi {
   getState(): Promise<BookmarkOverlayState>
   onStateChanged(cb: (state: BookmarkOverlayState) => void): () => void
   activateIndex(index: number): void
+  openInCompanion(index: number): void
   setHoveredIndex(index: number | null): void
   setInteractive(interactive: boolean): void
   openContextMenu(index: number | null): void
@@ -28,6 +30,7 @@ const api: BookmarkOverlayApi = {
     return () => ipcRenderer.removeListener(CHANNEL_STATE_CHANGED, listener)
   },
   activateIndex: (index) => ipcRenderer.send(CHANNEL_ACTIVATE_INDEX, index),
+  openInCompanion: (index) => ipcRenderer.send(CHANNEL_OPEN_IN_COMPANION, index),
   setHoveredIndex: (index) => ipcRenderer.send(CHANNEL_SET_HOVERED_INDEX, index),
   setInteractive: (interactive) => ipcRenderer.send(CHANNEL_SET_INTERACTIVE, interactive),
   openContextMenu: (index) => ipcRenderer.send(CHANNEL_CONTEXT_MENU, index),

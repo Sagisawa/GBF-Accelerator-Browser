@@ -91,6 +91,7 @@ import {
   isExternalBrowsingUrl,
   isGBFGameApiHost,
   shouldIgnoreGameMetricsForUrls,
+  shouldOpenPopupUrlInCompanion,
   shouldResetGameMetricsForUrl,
 } from './gbfDomains'
 import type { GestureManager } from './gestureManager'
@@ -1766,6 +1767,10 @@ export class CompanionWindowManager {
         }
         return { action: 'deny' }
       }
+      if (shouldOpenPopupUrlInCompanion(url, disposition)) {
+        this.open({ url })
+        return { action: 'deny' }
+      }
       try {
         const parsed = new URL(url)
         if (entry.windowKind === 'game' && isGBFGameApiHost(parsed.hostname)) {
@@ -2891,6 +2896,9 @@ export class CompanionWindowManager {
         this.setEntryTopChromeDragPreview(entry, extraHeight, { animateBack }),
       activateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+      },
+      openBookmarkInCompanion: (index) => {
+        this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
       openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),

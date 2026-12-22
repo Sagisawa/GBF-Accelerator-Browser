@@ -92,6 +92,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       importFromJsonText: vi.fn(() => ({ ok: true })),
       exportPayload: vi.fn(() => ({ items: [] })),
       activateBookmarkByIndex: vi.fn(() => true),
+      openBookmarkInCompanion: vi.fn(() => true),
       reorderTopBarBookmark: vi.fn(() => ({ list: [], config: {} })),
       setHoveredIndex: vi.fn(),
       setOverlayInteractive: vi.fn(),
@@ -843,6 +844,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
       [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
       [IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, () => [{ enabled: false }]],
+      [IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION_FROM_SHELL, () => [0]],
       [IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL, () => ['ball-1', { label: 'x' }]],
     ]
 
@@ -898,6 +900,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ok: true,
     })
     expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_SET_LIST)!(shellEvent, [])).toEqual({ ok: true })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION_FROM_SHELL)!(shellEvent, 0),
+    ).toEqual({ ok: true })
     await expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_IMPORT_JSON)!(shellEvent)).resolves.toEqual({
       canceled: true,
     })
@@ -1059,6 +1064,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     const overlayListeners: Array<[string, unknown[]]> = [
       [IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, [2]],
+      [IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION, [4]],
       [IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, [1]],
       [IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, [true]],
       [IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, [null]],
@@ -1079,6 +1085,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     }
 
     expect(bookmarkManager.activateBookmarkByIndex).not.toHaveBeenCalled()
+    expect(bookmarkManager.openBookmarkInCompanion).not.toHaveBeenCalled()
     expect(bookmarkManager.setHoveredIndex).not.toHaveBeenCalled()
     expect(bookmarkManager.setOverlayInteractive).not.toHaveBeenCalled()
     expect(bookmarkManager.showOverlayContextMenu).not.toHaveBeenCalled()
@@ -1091,6 +1098,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     // Their own overlay senders keep working.
     ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(bookmarkOverlayEvent, 3)
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(3, 'default')
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION)!(bookmarkOverlayEvent, 4)
+    expect(bookmarkManager.openBookmarkInCompanion).toHaveBeenCalledWith(4, 'default')
     ipcOnListeners.get(IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION)!(
       floatingBallOverlayEvent,
       'ball-1',

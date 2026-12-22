@@ -14,7 +14,7 @@ import {
   GENERIC_EXTENSION_COMPAT_PROFILE,
   type ExtensionCompatProfile,
 } from './extensionCompatProfile'
-import { isAllowedPopupUrl } from './gbfDomains'
+import { isAllowedPopupUrl, shouldOpenPopupUrlInCompanion } from './gbfDomains'
 
 export interface CreateExtensionSidePanelViewOptions {
   gameSession: Session
@@ -75,7 +75,7 @@ export function createExtensionSidePanelView(
     })
   }
 
-  panelView.webContents.setWindowOpenHandler(({ url }) => {
+  panelView.webContents.setWindowOpenHandler(({ url, disposition }) => {
     if (!isAllowedPopupUrl(url)) return { action: 'deny' }
     const targetInterceptedUrl =
       resolveCompatProfile().resolveInterceptedTabUrl?.(
@@ -89,6 +89,10 @@ export function createExtensionSidePanelView(
       } else {
         options.navigateGame(targetInterceptedUrl)
       }
+      return { action: 'deny' }
+    }
+    if (options.onCompanionOpenRequested && shouldOpenPopupUrlInCompanion(url, disposition)) {
+      options.onCompanionOpenRequested(url)
       return { action: 'deny' }
     }
     const theme = options.getTheme()

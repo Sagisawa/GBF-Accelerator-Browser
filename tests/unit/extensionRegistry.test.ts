@@ -500,4 +500,60 @@ describe('Generic MV3 ExtensionRegistry, Bridge isolation & SidePanel decoupling
     expect(autoScale).toBe(true)
     expect(menuTemplates[2][2].label).toBe('Reload Tarou Panel')
   })
+
+  it('routes background-tab links from generic extension side panels to companion while preserving popups', () => {
+    const onCompanionOpenRequested = vi.fn()
+    createExtensionSidePanelView({
+      gameSession: { extensions: { getAllExtensions: () => [] } } as never,
+      getMenuWindow: () => ({ isDestroyed: () => false }) as never,
+      getTheme: () => 'light',
+      getLanguage: () => 'en',
+      getGameEntry: () => 'web',
+      getKeepRunningInBackground: () => true,
+      getAudioMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/#mypage', title: 'GBF' }),
+      navigateGame: () => {},
+      onCompanionOpenRequested,
+    })
+
+    const panel = createdSidePanelViews[createdSidePanelViews.length - 1]!
+    const handler = panel.webContents.setWindowOpenHandler.mock.calls[0]![0] as (details: {
+      url: string
+      disposition?: string
+    }) => { action: string }
+
+    expect(
+      handler({
+        url: 'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+        disposition: 'background-tab',
+      }),
+    ).toEqual({ action: 'deny' })
+    expect(onCompanionOpenRequested).toHaveBeenLastCalledWith(
+      'https://game.granbluefantasy.jp/#party/index/0/npc/0',
+    )
+
+    expect(
+      handler({
+        url: 'https://gbf.wiki/Main_Page',
+        disposition: 'background-tab',
+      }),
+    ).toEqual({ action: 'deny' })
+    expect(onCompanionOpenRequested).toHaveBeenLastCalledWith('https://gbf.wiki/Main_Page')
+
+    // Foreground popups & auth hosts continue using normal popup creation
+    onCompanionOpenRequested.mockClear()
+    expect(
+      handler({
+        url: 'https://gbf.wiki/Main_Page',
+        disposition: 'foreground-tab',
+      }).action,
+    ).toBe('allow')
+    expect(
+      handler({
+        url: 'https://connect.mobage.jp/login',
+        disposition: 'background-tab',
+      }).action,
+    ).toBe('allow')
+    expect(onCompanionOpenRequested).not.toHaveBeenCalled()
+  })
 })
