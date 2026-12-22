@@ -27,6 +27,7 @@ import {
   type SetProfileDockModeInput,
   type WindowDockSide,
 } from '@shared/types'
+import { getSemanticBookmarkMenuIcon } from '../bookmarkMenuIcons'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
 import {
   buildTopBookmarkPopupMenuTemplate,
@@ -835,8 +836,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         parentId: payload?.parentId,
         currentTier: settings?.topChromeTier ?? 0,
         currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
+        language: settings?.language ?? 'zh',
         canAddCurrentPage,
         getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
+        getSemanticIcon: (url, hasChildren) =>
+          getSemanticBookmarkMenuIcon(url, hasChildren, settings?.theme ?? 'light'),
         t: (key, params) => ctx.t(key, params),
         onActivateBookmark: (index) => {
           ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)

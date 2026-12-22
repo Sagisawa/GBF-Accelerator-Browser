@@ -1,6 +1,7 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
+  formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
   SPECIAL_BOOKMARK_URLS,
   type BookmarkItem,
@@ -12,6 +13,7 @@ import {
   resolveTopChromeToggleTransition,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
+  type AppLanguage,
   type TopChromeOrder,
   type TopChromeRowKind,
   type TopChromeTier,
@@ -87,9 +89,12 @@ export interface TopBookmarkPopupMenuOptions {
   parentId?: number
   currentTier: TopChromeTier
   currentOrder: TopChromeOrder
+  language?: AppLanguage
   canAddCurrentPage?: boolean
   /** Synchronous, memory-only icon lookup for external bookmark URLs. */
   getSiteIcon?: (url: string) => NativeImage | undefined
+  /** Synchronous, memory-only semantic fallback icon lookup for internal / uncached bookmarks. */
+  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined
   t: (key: string, params?: Record<string, string | number>) => string
   onActivateBookmark: (index: number) => void
   onOpenInCompanion?: (index: number) => void
@@ -106,21 +111,31 @@ function escapeMenuLabel(value: string): string {
   return (value || 'NoName').replace(/&/g, '&&')
 }
 
-function formatBookmarkMenuLabel(name: string, keymap?: string): string {
+function formatBookmarkMenuLabel(
+  name: string,
+  keymap?: string,
+  language: AppLanguage = 'zh',
+): string {
   const base = escapeMenuLabel(name)
-  return keymap ? `${base}\t${keymap.replace(/&/g, '&&')}` : base
+  const formattedKeymap = keymap ? formatBookmarkKeymapLabel(keymap, language) : ''
+  return formattedKeymap ? `${base} (${formattedKeymap.replace(/&/g, '&&')})` : base
 }
 
 function isNavigableUrl(url: string): boolean {
   return Boolean(url) && !SPECIAL_BOOKMARK_URLS.has(url)
 }
 
-function lookupExternalBookmarkIcon(
+function lookupBookmarkMenuIcon(
   url: string,
+  hasChildren: boolean,
   getSiteIcon?: (url: string) => NativeImage | undefined,
+  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined,
 ): NativeImage | undefined {
-  if (!getSiteIcon || !isExternalBrowsingUrl(url)) return undefined
-  return getSiteIcon(url)
+  if (isExternalBrowsingUrl(url)) {
+    const siteIcon = getSiteIcon?.(url)
+    if (siteIcon) return siteIcon
+  }
+  return getSemanticIcon?.(url, hasChildren)
 }
 
 function buildBookmarkMenuItem(
@@ -128,21 +143,28 @@ function buildBookmarkMenuItem(
   idx: number,
   indexed: ReadonlyArray<{ entry: BookmarkItem; idx: number }>,
   onActivateBookmark: (index: number) => void,
+  language: AppLanguage,
   getSiteIcon?: (url: string) => NativeImage | undefined,
+  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined,
 ): MenuItemConstructorOptions {
-  const icon = lookupExternalBookmarkIcon(entry.url, getSiteIcon)
   const children =
     entry.parent === 0 && entry.index > 0
       ? indexed
           .filter(({ entry: child }) => child.parent === entry.index)
           .sort((a, b) => a.entry.index - b.entry.index)
       : []
+  const icon = lookupBookmarkMenuIcon(
+    entry.url,
+    children.length > 0,
+    getSiteIcon,
+    getSemanticIcon,
+  )
   if (children.length > 0) {
     const submenu: MenuItemConstructorOptions[] = []
     if (entry.url !== 'none') {
       submenu.push(
         {
-          label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+          label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
           ...(icon ? { icon } : {}),
           click: () => {
             onActivateBookmark(idx)
@@ -152,9 +174,9 @@ function buildBookmarkMenuItem(
       )
     }
     for (const { entry: child, idx: childIdx } of children) {
-      const childIcon = lookupExternalBookmarkIcon(child.url, getSiteIcon)
+      const childIcon = lookupBookmarkMenuIcon(child.url, false, getSiteIcon, getSemanticIcon)
       submenu.push({
-        label: formatBookmarkMenuLabel(child.name, child.keymap),
+        label: formatBookmarkMenuLabel(child.name, child.keymap, language),
         enabled: child.url !== 'none',
         ...(childIcon ? { icon: childIcon } : {}),
         click: () => {
@@ -169,7 +191,7 @@ function buildBookmarkMenuItem(
     }
   }
   return {
-    label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+    label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
     enabled: entry.url !== 'none',
     ...(icon ? { icon } : {}),
     click: () => {
@@ -186,6 +208,7 @@ export function buildTopBookmarkPopupMenuTemplate(
   options: TopBookmarkPopupMenuOptions,
 ): MenuItemConstructorOptions[] {
   const { list, mode } = options
+  const language: AppLanguage = options.language ?? 'zh'
   const template: MenuItemConstructorOptions[] = []
   const indexed = list.map((entry, idx) => ({ entry, idx }))
 
@@ -210,12 +233,24 @@ export function buildTopBookmarkPopupMenuTemplate(
           .filter(({ entry }) => entry.parent === item.index)
           .sort((a, b) => a.entry.index - b.entry.index)
         if (children.length > 0) {
+          const folderIcon = lookupBookmarkMenuIcon(
+            item.url,
+            true,
+            options.getSiteIcon,
+            options.getSemanticIcon,
+          )
           template.push({
             label: escapeMenuLabel(item.name),
+            ...(folderIcon ? { icon: folderIcon } : {}),
             submenu: children.map(({ entry, idx }) => {
-              const childIcon = lookupExternalBookmarkIcon(entry.url, options.getSiteIcon)
+              const childIcon = lookupBookmarkMenuIcon(
+                entry.url,
+                false,
+                options.getSiteIcon,
+                options.getSemanticIcon,
+              )
               return {
-                label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+                label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
                 enabled: entry.url !== 'none',
                 ...(childIcon ? { icon: childIcon } : {}),
                 click: () => {
@@ -296,9 +331,14 @@ export function buildTopBookmarkPopupMenuTemplate(
       .filter(({ entry }) => entry.parent === options.parentId)
       .sort((a, b) => a.entry.index - b.entry.index)
     if (parentEntry && parentEntry.entry.url !== 'none') {
-      const parentIcon = lookupExternalBookmarkIcon(parentEntry.entry.url, options.getSiteIcon)
+      const parentIcon = lookupBookmarkMenuIcon(
+        parentEntry.entry.url,
+        false,
+        options.getSiteIcon,
+        options.getSemanticIcon,
+      )
       template.push({
-        label: formatBookmarkMenuLabel(parentEntry.entry.name, parentEntry.entry.keymap),
+        label: formatBookmarkMenuLabel(parentEntry.entry.name, parentEntry.entry.keymap, language),
         ...(parentIcon ? { icon: parentIcon } : {}),
         click: () => {
           options.onActivateBookmark(parentEntry.idx)
@@ -309,9 +349,14 @@ export function buildTopBookmarkPopupMenuTemplate(
       }
     }
     for (const { entry, idx } of children) {
-      const childIcon = lookupExternalBookmarkIcon(entry.url, options.getSiteIcon)
+      const childIcon = lookupBookmarkMenuIcon(
+        entry.url,
+        false,
+        options.getSiteIcon,
+        options.getSemanticIcon,
+      )
       template.push({
-        label: formatBookmarkMenuLabel(entry.name, entry.keymap),
+        label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
         enabled: entry.url !== 'none',
         ...(childIcon ? { icon: childIcon } : {}),
         click: () => {
@@ -331,7 +376,9 @@ export function buildTopBookmarkPopupMenuTemplate(
           entry.originalIndex,
           indexed,
           options.onActivateBookmark,
+          language,
           options.getSiteIcon,
+          options.getSemanticIcon,
         ),
       )
     }

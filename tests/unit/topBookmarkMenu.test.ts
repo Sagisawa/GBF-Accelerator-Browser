@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeImage } from 'electron'
 import type { BookmarkItem } from '@shared/bookmarks'
+import {
+  resolveBookmarkSemanticIconKind,
+  type BookmarkSemanticIconKind,
+} from '@shared/bookmarkIcons'
 import { translate } from '@shared/i18n'
 import { resolveTopChromeToggleTransition } from '@shared/types'
+import { rasterizeBookmarkIconToBgra } from '@main/bookmarkMenuIcons'
 import { buildTopBookmarkPopupMenuTemplate, buildTopChromeTierAndOrderSubmenu } from '@main/topBookmarkMenu'
 
 const t = (key: string, params?: Record<string, string | number>) => translate('zh', key, params)
@@ -191,7 +196,8 @@ describe('topBookmarkMenu', () => {
     expect(template[0]?.icon).toBe(fakeWikiIcon)
     expect(template[1]?.label).toBe('刷新')
     expect(template[1]?.icon).toBeUndefined()
-    expect(template[2]?.label).toBe('首页\tH')
+    expect(template[2]?.label).toBe('首页 (H)')
+    expect(template[2]?.label).not.toContain('\t')
     expect(template[2]?.icon).toBeUndefined()
     expect(template[3]?.label).toBe('分组')
 
@@ -238,6 +244,215 @@ describe('topBookmarkMenu', () => {
     expect(submenu).toHaveLength(1)
     expect(submenu[0]?.label).toBe('GBF Wiki')
     expect(submenu[0]?.icon).toBe(fakeWikiIcon)
+  })
+
+  it('formats localized mouse/keyboard keymaps without tab characters and attaches semantic icons when provided', () => {
+    const fakeWikiIcon = { isEmpty: () => false } as unknown as NativeImage
+    const fakeIcons = new Map<string, NativeImage>()
+    const getSemanticIcon = (url: string, hasChildren: boolean): NativeImage => {
+      const kind = resolveBookmarkSemanticIconKind(url, hasChildren)
+      let icon = fakeIcons.get(kind)
+      if (!icon) {
+        icon = { isEmpty: () => false, kind } as unknown as NativeImage
+        fakeIcons.set(kind, icon)
+      }
+      return icon
+    }
+
+    const list: BookmarkItem[] = [
+      {
+        id: 'bm-raid',
+        name: '副本列表',
+        url: '#quest/assist',
+        background: '#c96883',
+        index: 1,
+        parent: 0,
+        keymap: '鼠标侧键2',
+      },
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 2,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        id: 'bm-uncached',
+        name: 'Example',
+        url: 'https://example.org/',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        id: 'bm-folder',
+        name: '分组',
+        url: 'none',
+        background: '#5fc829',
+        index: 10,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        id: 'bm-child',
+        name: '子页',
+        url: '#arcarum2',
+        background: '#259a80',
+        index: 1,
+        parent: 10,
+        keymap: '鼠标侧键1',
+      },
+    ]
+
+    const zhTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'all',
+      list,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      language: 'zh',
+      getSiteIcon: (url) => (url === 'https://gbf.wiki/' ? fakeWikiIcon : undefined),
+      getSemanticIcon,
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    expect(zhTemplate[0]?.label).toBe('副本列表 (鼠标上侧键)')
+    expect(zhTemplate[0]?.label).not.toContain('\t')
+    expect(zhTemplate[0]?.icon).toBe(fakeIcons.get('quest'))
+    // Cached external favicon takes precedence over semantic globe fallback
+    expect(zhTemplate[1]?.icon).toBe(fakeWikiIcon)
+    // Uncached external bookmark falls back to semantic globe icon
+    expect(zhTemplate[2]?.icon).toBe(fakeIcons.get('globe'))
+    // Folder header and child both receive semantic icons and localized labels
+    expect(zhTemplate[3]?.icon).toBe(fakeIcons.get('folder'))
+    const folderSubmenu = Array.isArray(zhTemplate[3]?.submenu) ? zhTemplate[3].submenu : []
+    expect(folderSubmenu[0]?.label).toBe('子页 (鼠标下侧键)')
+    expect(folderSubmenu[0]?.icon).toBe(fakeIcons.get('arcarum'))
+
+    const enTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'all',
+      list,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      language: 'en',
+      t: (key, params) => translate('en', key, params),
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    expect(enTemplate[0]?.label).toBe('副本列表 (Mouse Upper Side)')
+
+    const jaTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'all',
+      list,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      language: 'ja',
+      t: (key, params) => translate('ja', key, params),
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    expect(jaTemplate[0]?.label).toBe('副本列表 (マウス上側ボタン)')
+
+    // Folder popup mode also formats localized keymaps and attaches semantic/site icons
+    const folderTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'folder',
+      list,
+      parentId: 10,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      language: 'en',
+      getSiteIcon: (url) => (url === 'https://gbf.wiki/' ? fakeWikiIcon : undefined),
+      getSemanticIcon,
+      t: (key, params) => translate('en', key, params),
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    expect(folderTemplate[0]?.label).toBe('子页 (Mouse Lower Side)')
+    expect(folderTemplate[0]?.icon).toBe(fakeIcons.get('arcarum'))
+
+    // Context mode attaches semantic icon to both folder header and children
+    const contextTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'context',
+      list,
+      bookmarkIndex: 3,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      language: 'zh',
+      getSemanticIcon,
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    const contextFolder = contextTemplate.find((item) => item.label === '分组')
+    expect(contextFolder?.icon).toBe(fakeIcons.get('folder'))
+    const contextSubmenu = Array.isArray(contextFolder?.submenu) ? contextFolder.submenu : []
+    expect(contextSubmenu[0]?.label).toBe('子页 (鼠标下侧键)')
+    expect(contextSubmenu[0]?.icon).toBe(fakeIcons.get('arcarum'))
+  })
+
+  it('rasterizes every semantic bookmark icon kind to valid premultiplied BGRA bitmaps', () => {
+    const allKinds: BookmarkSemanticIconKind[] = [
+      'globe',
+      'reload',
+      'back',
+      'forward',
+      'back-forward',
+      'folder',
+      'home',
+      'unclaimed',
+      'history',
+      'raid-id',
+      'trial',
+      'coop',
+      'coop-room',
+      'party',
+      'sandbox',
+      'arcarum',
+      'drops',
+      'shop',
+      'gacha',
+      'present',
+      'inventory',
+      'upgrade',
+      'guild',
+      'settings',
+      'result',
+      'profile',
+      'quest',
+      'bookmark',
+    ]
+
+    for (const kind of allKinds) {
+      const buf = rasterizeBookmarkIconToBgra(kind, 16, [63, 63, 70])
+      expect(buf.length).toBe(16 * 16 * 4)
+      let nonTransparentPixels = 0
+      for (let i = 0; i < buf.length; i += 4) {
+        const b = buf[i]!
+        const g = buf[i + 1]!
+        const r = buf[i + 2]!
+        const a = buf[i + 3]!
+        // Premultiplied BGRA invariant: each channel must not exceed alpha
+        expect(b).toBeLessThanOrEqual(a)
+        expect(g).toBeLessThanOrEqual(a)
+        expect(r).toBeLessThanOrEqual(a)
+        if (a > 0) nonTransparentPixels += 1
+      }
+      expect(nonTransparentPixels).toBeGreaterThan(15)
+    }
   })
 
   it('maps independent top-chrome row toggles cleanly onto tier/order transitions', () => {

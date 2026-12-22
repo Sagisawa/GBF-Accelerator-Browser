@@ -174,6 +174,7 @@ import {
   type OpenCompanionWindowOptions,
 } from './companion/types'
 import { buildExternalTabContextMenuTemplate } from './companion/menus'
+import { getSemanticBookmarkMenuIcon } from './bookmarkMenuIcons'
 import {
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
@@ -2992,8 +2993,11 @@ export class CompanionWindowManager {
       parentId: payload.parentId,
       currentTier: entry.resolvedTopChromeTier,
       currentOrder: this.getEntryTopChromeOrder(entry),
+      language: this.getLanguage(),
       canAddCurrentPage,
       getSiteIcon: this.getQuickSiteIcon,
+      getSemanticIcon: (url, hasChildren) =>
+        getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
       t: (key, params) => this.t(key, params),
       onActivateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
