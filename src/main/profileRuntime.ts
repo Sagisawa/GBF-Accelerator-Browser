@@ -307,6 +307,7 @@ export class ProfileRuntime {
       onCorruptStorage: this.reportCorruptStorage,
       onStateChanged: (state) => {
         this.sendToShell(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
+        this.companionWindows?.syncFloatingBalls()
       },
     })
 
@@ -735,6 +736,12 @@ export class ProfileRuntime {
         this.companionWindows.open({ url })
       },
       openFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
+      showToastFeedback: (payload) => {
+        this.notifyToolbarToast(payload)
+      },
+      popupToolbarMenu: (template, anchorX, anchorY) => {
+        this.windowManager.popupToolbarMenu(template, anchorX, anchorY)
+      },
     })
 
     this.gestureManager.registerRuntime(this.profileId, this.gestureOverlay, {

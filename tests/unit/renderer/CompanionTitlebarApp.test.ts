@@ -735,4 +735,171 @@ describe('CompanionTitlebarApp.vue', () => {
       document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
     }
   })
+
+  it('renders pinned toolbar floating balls on game companion titlebars and dispatches navigate/save/menu actions', async () => {
+    vi.useFakeTimers()
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+    const sendAction = vi.fn()
+    const baseState: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'light',
+      language: 'zh',
+      windowKind: 'game',
+      title: '伴随窗 · 主账号',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+      floatingBallState: {
+        enabled: true,
+        reloadOnSameUrl: false,
+        balls: [
+          {
+            id: 'ball-1',
+            name: '#1',
+            enabled: true,
+            displayMode: 'toolbar',
+            color: '#38bdf8',
+            opacity: 0.78,
+            keymap: 'F2',
+            savedUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+            savedAt: 1000,
+            position: { xRatio: 0.96, yRatio: 0.72 },
+          },
+          {
+            id: 'ball-2',
+            name: '#2',
+            enabled: true,
+            displayMode: 'toolbar',
+            color: '#34d399',
+            opacity: 0.78,
+            keymap: '',
+            savedUrl: null,
+            savedAt: null,
+            position: { xRatio: 0.96, yRatio: 0.58 },
+          },
+          {
+            id: 'ball-3',
+            name: '#3',
+            enabled: true,
+            displayMode: 'toolbar',
+            color: '#fbbf24',
+            opacity: 0.78,
+            keymap: '',
+            savedUrl: null,
+            savedAt: null,
+            position: { xRatio: 0.96, yRatio: 0.44 },
+          },
+        ],
+      },
+    }
+
+    const previousApi = window.companionTitlebar
+    const previousInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 })
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(async () => baseState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return vi.fn()
+        }),
+        onMaxButtonState: vi.fn(() => vi.fn()),
+        onFocusAddressBar: vi.fn(() => vi.fn()),
+        sendAction,
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await Promise.resolve()
+      await wrapper.vm.$nextTick()
+
+      const ball1Btn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-1"]')
+      await ball1Btn.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'floatingBallNavigate',
+        ballId: 'ball-1',
+      })
+
+      ball1Btn.element.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 0, pointerId: 3, clientX: 40, clientY: 16 }),
+      )
+      vi.advanceTimersByTime(560)
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'floatingBallSave',
+        ballId: 'ball-1',
+      })
+      window.dispatchEvent(
+        new PointerEvent('pointerup', { button: 0, pointerId: 3, clientX: 40, clientY: 16 }),
+      )
+
+      await ball1Btn.trigger('contextmenu', { clientX: 52 })
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'floatingBallContextMenu',
+        ballId: 'ball-1',
+        anchorX: 52,
+      })
+
+      const overflowBtn = wrapper.get('[data-testid="toolbar-floating-ball-overflow"]')
+      expect(overflowBtn.attributes('data-overflow-count')).toBe('2')
+      expect(overflowBtn.text()).toBe('')
+      await overflowBtn.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'floatingBallOverflowMenu',
+        ballIds: ['ball-2', 'ball-3'],
+        anchorX: expect.any(Number),
+      })
+
+      // Single-window external companion windows (without tabs) clear floatingBallState and hide the strip
+      onStateListener!({
+        ...baseState,
+        windowKind: 'external',
+        floatingBallState: undefined,
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-strip"]').exists()).toBe(false)
+
+      // External tabbed companion windows do not render floating ball toolbar buttons
+      onStateListener!({
+        ...baseState,
+        windowKind: 'external',
+        tabs: [
+          {
+            id: 'tab-1',
+            title: 'Wiki',
+            url: 'https://gbf.wiki/Main_Page',
+            isLoading: false,
+            isActive: true,
+          },
+        ],
+        activeTabId: 'tab-1',
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-strip"]').exists()).toBe(false)
+
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: previousInnerWidth,
+      })
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
 })

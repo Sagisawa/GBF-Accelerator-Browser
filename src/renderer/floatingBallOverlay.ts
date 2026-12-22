@@ -196,6 +196,7 @@ function createBallDom(id: string): BallDomEntry {
       id,
       name: id,
       enabled: true,
+      displayMode: 'overlay',
       color: '#64748b',
       opacity: 0.78,
       keymap: '',

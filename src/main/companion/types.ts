@@ -22,6 +22,7 @@ import { MobileTouchEmulationController } from '../mobileTouchEmulation'
 import { BookmarkOverlay } from '../bookmarkOverlay'
 import { FloatingBallOverlay } from '../floatingBallOverlay'
 import { GestureOverlay } from '../gestureOverlay'
+import { TopToastOverlay } from '../topToastOverlay'
 import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
 import type { TopChromeHeightAnimator } from '../window/topChromeAnimator'
 import type { TrackpadSwipeConfig } from '../macTrackpadSwipeBack'
@@ -168,6 +169,7 @@ export interface CompanionWindowEntry {
   bookmarkOverlay: BookmarkOverlay
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
+  topToastOverlay: TopToastOverlay
   winSnapCtrl: WinSnapMaximizeController
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController

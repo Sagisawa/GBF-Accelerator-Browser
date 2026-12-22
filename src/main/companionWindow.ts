@@ -65,6 +65,7 @@ import { BookmarkOverlay } from './bookmarkOverlay'
 import type { DiagnosticsSink } from './diagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
+import { TopToastOverlay } from './topToastOverlay'
 import {
   clampWindowBoundsToWorkArea,
   computeDefaultWindowHeight,
@@ -503,7 +504,9 @@ export class CompanionWindowManager {
   }
 
   syncLanguage(): void {
+    const language = this.getLanguage()
     for (const entry of this.windows.values()) {
+      entry.topToastOverlay.setLanguage(language)
       if (!entry.win.isDestroyed()) {
         // Re-derives from the live URL: a window sitting on an external wiki must keep its page
         // title instead of being reset to the branded companion title.
@@ -815,12 +818,21 @@ export class CompanionWindowManager {
     }
   }
 
+  syncFloatingBalls(): void {
+    for (const entry of this.windows.values()) {
+      if (!entry.win.isDestroyed() && entry.windowKind === 'game') {
+        this.pushEntryTitlebarState(entry)
+      }
+    }
+  }
+
   syncTheme(theme: AppTheme = this.getTheme()): void {
     const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
     if (this.lastSyncedTheme === normalized) return
     this.lastSyncedTheme = normalized
     const bg = getCompanionBgForTheme(normalized)
     for (const entry of this.windows.values()) {
+      entry.topToastOverlay.setTheme(normalized)
       if (!entry.win.isDestroyed()) {
         if (typeof entry.win.setBackgroundColor === 'function') {
           entry.win.setBackgroundColor(bg)
@@ -1047,6 +1059,12 @@ export class CompanionWindowManager {
       preloadDir: this.preloadDir,
       rendererDir: this.rendererDir,
     })
+    const topToastOverlay = new TopToastOverlay({
+      preloadDir: this.preloadDir,
+      rendererDir: this.rendererDir,
+      theme: theme === 'dark' ? 'dark' : 'light',
+      language: this.getLanguage(),
+    })
 
     const wc = gameView.webContents
     const wcId = wc.id
@@ -1128,6 +1146,7 @@ export class CompanionWindowManager {
       bookmarkOverlay,
       floatingBallOverlay,
       gestureOverlay,
+      topToastOverlay,
       winSnapCtrl: new WinSnapMaximizeController(),
       reloadGuard: new ReloadMetricsGuard({
         onSettled: (committedMetrics) => {
@@ -1258,11 +1277,13 @@ export class CompanionWindowManager {
     gestureOverlay.init(win)
     bookmarkOverlay.init(win)
     floatingBallOverlay.init(win)
+    topToastOverlay.init(win)
     this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
     if (initialOpacity < 1) {
       bookmarkOverlay.syncOpacity(initialOpacity)
       floatingBallOverlay.syncOpacity(initialOpacity)
       gestureOverlay.syncOpacity(initialOpacity)
+      topToastOverlay.syncOpacity(initialOpacity)
     }
 
     this.registerOverlayManagers(entry)
@@ -1342,6 +1363,7 @@ export class CompanionWindowManager {
       }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      entry.topToastOverlay.syncBounds(this.getEntryTopToastAnchorBounds(entry))
     }
     win.on('move', syncEntryOverlaysOnMove)
     if (process.platform !== 'darwin') {
@@ -1371,6 +1393,7 @@ export class CompanionWindowManager {
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      entry.topToastOverlay.hideImmediate()
     })
     win.on('hide', () => {
       this.stopEntryTopChromeMotion(entry)
@@ -1378,6 +1401,7 @@ export class CompanionWindowManager {
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+      entry.topToastOverlay.hideImmediate()
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -1426,6 +1450,7 @@ export class CompanionWindowManager {
       entry.bookmarkOverlay.dispose()
       entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
+      entry.topToastOverlay.dispose()
       if (typeof winWc?.id === 'number') {
         this.winWcToKey.delete(winWc.id)
       }
@@ -1471,6 +1496,7 @@ export class CompanionWindowManager {
   private syncEntryChildAlwaysOnTop(entry: CompanionWindowEntry, alwaysOnTop: boolean): void {
     entry.bookmarkOverlay.syncAlwaysOnTop(alwaysOnTop)
     entry.floatingBallOverlay.syncAlwaysOnTop(alwaysOnTop)
+    entry.topToastOverlay.syncAlwaysOnTop(alwaysOnTop)
     if (entry.win.isDestroyed()) return
     for (const child of entry.win.getChildWindows()) {
       if (!child.isDestroyed()) {
@@ -1549,6 +1575,52 @@ export class CompanionWindowManager {
     return this.getEntryClipScreenBounds(entry) !== null
   }
 
+  private getEntryTopToastAnchorBounds(entry: CompanionWindowEntry): Rectangle | null {
+    const clipBounds = this.getEntryClipScreenBounds(entry)
+    if (clipBounds) {
+      return clipBounds
+    }
+    if (
+      entry.win.isDestroyed() ||
+      entry.win.isMinimized() ||
+      !entry.win.isVisible()
+    ) {
+      return null
+    }
+    const content = entry.win.getContentBounds()
+    const topOffset = Math.max(0, entry.topBarHeight)
+    const height = content.height - topOffset
+    if (content.width <= 0 || height <= 0) {
+      return null
+    }
+    return {
+      x: content.x,
+      y: content.y + topOffset,
+      width: content.width,
+      height,
+    }
+  }
+
+  private popupEntryToolbarMenuTemplate(
+    entry: CompanionWindowEntry,
+    template: MenuItemConstructorOptions[],
+    anchorX?: number,
+    anchorY?: number,
+  ): void {
+    if (entry.win.isDestroyed()) return
+    const [contentWidth, contentHeight] = entry.win.getContentSize()
+    const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }
+    if (typeof anchorX === 'number' && Number.isFinite(anchorX)) {
+      popupOptions.x = Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(anchorX)))
+      const targetY =
+        typeof anchorY === 'number' && Number.isFinite(anchorY)
+          ? anchorY
+          : COMPANION_TITLE_BAR_HEIGHT
+      popupOptions.y = Math.max(0, Math.min(Math.max(0, contentHeight - 1), Math.round(targetY)))
+    }
+    Menu.buildFromTemplate(template).popup(popupOptions)
+  }
+
   private shouldShowEntryFloatingBallOverlay(entry: CompanionWindowEntry): boolean {
     if (
       entry.win.isDestroyed() ||
@@ -1622,6 +1694,12 @@ export class CompanionWindowManager {
         this.open({ url })
       },
       openFloatingBallSettings: () => this.onOpenFloatingBallSettings?.(),
+      showToastFeedback: (payload) => {
+        entry.topToastOverlay.show(payload, this.getEntryTopToastAnchorBounds(entry))
+      },
+      popupToolbarMenu: (template, anchorX, anchorY) => {
+        this.popupEntryToolbarMenuTemplate(entry, template, anchorX, anchorY)
+      },
     })
 
     this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gestureOverlay, {
@@ -2665,6 +2743,9 @@ export class CompanionWindowManager {
         : {
             topChromeTier: entry.resolvedTopChromeTier,
             topChromeOrder: this.getEntryTopChromeOrder(entry),
+            ...(this.floatingBallManager
+              ? { floatingBallState: this.floatingBallManager.getState() }
+              : {}),
             ...(options?.includeBookmarks
               ? (() => {
                   const bmState = this.bookmarkManager?.getState()
@@ -2815,6 +2896,25 @@ export class CompanionWindowManager {
       openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       reorderTopBarBookmark: (fromIndex, toPosition) => {
         this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
+      },
+      floatingBallNavigate: (ballId) => {
+        this.floatingBallManager?.navigateSaved(ballId, entry.runtimeKey)
+        this.focusEntryGameView(entry)
+      },
+      floatingBallSave: (ballId) => {
+        this.floatingBallManager?.saveCurrentUrl(ballId, entry.runtimeKey)
+        this.focusEntryGameView(entry)
+      },
+      floatingBallContextMenu: (ballId, anchorX) => {
+        this.floatingBallManager?.showContextMenu(ballId, entry.runtimeKey, {
+          anchorX,
+          fromToolbar: true,
+        })
+      },
+      floatingBallOverflowMenu: (ballIds, anchorX) => {
+        this.floatingBallManager?.showToolbarOverflowMenu(ballIds, entry.runtimeKey, {
+          anchorX,
+        })
       },
     }
     dispatchCompanionTitlebarAction(payload, hooks)
@@ -3380,6 +3480,7 @@ export class CompanionWindowManager {
     }
     this.bookmarkManager?.syncOverlay(entry.runtimeKey)
     this.floatingBallManager?.syncOverlay(entry.runtimeKey)
+    entry.topToastOverlay.syncBounds(this.getEntryTopToastAnchorBounds(entry))
     return true
   }
 
@@ -3595,6 +3696,7 @@ export class CompanionWindowManager {
       entry.bookmarkOverlay.syncOpacity(opacity)
       entry.floatingBallOverlay.syncOpacity(opacity)
       entry.gestureOverlay.syncOpacity(opacity)
+      entry.topToastOverlay.syncOpacity(opacity)
     }
   }
 
@@ -3636,6 +3738,7 @@ export class CompanionWindowManager {
       cancelModifierGesture(entry.runtimeKey)
       entry.bookmarkOverlay.hideImmediate()
       entry.floatingBallOverlay.hideImmediate()
+      entry.topToastOverlay.hideImmediate()
       for (const [popup, state] of Array.from(entry.childPopups.entries())) {
         if (popup.isDestroyed()) {
           entry.childPopups.delete(popup)
@@ -3767,6 +3870,7 @@ export class CompanionWindowManager {
       entry.bookmarkOverlay.dispose()
       entry.floatingBallOverlay.dispose()
       entry.gestureOverlay.dispose()
+      entry.topToastOverlay.dispose()
       this.dockManager.unregisterWindow(entry.windowKey)
       if (!entry.win.isDestroyed()) {
         entry.win.close()

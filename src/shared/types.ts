@@ -1,6 +1,7 @@
 import type { BookmarkItem } from './bookmarks'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
+import type { FloatingBallState } from './floatingBall'
 
 export type AddressBarSearchEngine = 'google' | 'bing' | 'none'
 
@@ -929,6 +930,10 @@ export type CompanionTitlebarAction =
   | 'popupBookmarkMenu'
   | 'openBookmarkManager'
   | 'reorderTopBarBookmark'
+  | 'floatingBallNavigate'
+  | 'floatingBallSave'
+  | 'floatingBallContextMenu'
+  | 'floatingBallOverflowMenu'
 
 export interface CompanionTitlebarActionPayload {
   action: CompanionTitlebarAction
@@ -943,6 +948,8 @@ export interface CompanionTitlebarActionPayload {
   targetPosition?: number
   bookmarkMenuMode?: 'all' | 'folder' | 'context'
   parentId?: number
+  ballId?: string
+  ballIds?: string[]
 }
 
 export interface CompanionTitlebarState {
@@ -986,6 +993,7 @@ export interface CompanionTitlebarState {
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
   bookmarkFavicons?: QuickSiteFaviconMap
+  floatingBallState?: FloatingBallState
 }
 
 export interface CompanionTitlebarMaxButtonState {

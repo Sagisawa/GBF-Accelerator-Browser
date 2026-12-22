@@ -29,6 +29,7 @@ import DownloadPill from '../components/ui/DownloadPill.vue'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 import ToolbarAddressBar from '../components/ui/ToolbarAddressBar.vue'
+import ToolbarFloatingBallStrip from '../components/ui/ToolbarFloatingBallStrip.vue'
 import WindowCaptionButtons from '../components/ui/WindowCaptionButtons.vue'
 
 const store = useShellStore()
@@ -267,6 +268,16 @@ function openCustomExtensionsMenu(event: MouseEvent): void {
   void window.gbfShell.popupToolbarCustomExtensionsMenu(anchorX)
 }
 
+function handleFloatingBallNavigate(ballId: string): void {
+  void store.navigateFloatingBall(ballId)
+  window.gbfShell?.focusGameView?.()
+}
+
+function handleFloatingBallSave(ballId: string): void {
+  void store.saveCurrentFloatingBallUrl(ballId)
+  window.gbfShell?.focusGameView?.()
+}
+
 // 左侧图标簇的三个可选按钮（太郎 / 用户脚本 / 自定义扩展）的显示条件，与下方 v-if 一一对应。
 const tarouToolbarButtonVisible = computed(
   () => store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled,
@@ -383,6 +394,16 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       >
         <Puzzle class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
+
+      <ToolbarFloatingBallStrip
+        :state="store.floatingBallState"
+        :language="store.appSettings.language"
+        :button-size-class="NAV_BTN_SIZE_CLASS"
+        @navigate="handleFloatingBallNavigate"
+        @save="handleFloatingBallSave"
+        @context-menu="store.popupFloatingBallToolbarContextMenu($event.ballId, $event.anchorX)"
+        @overflow-menu="store.popupFloatingBallToolbarOverflowMenu($event.ballIds, $event.anchorX)"
+      />
     </nav>
 
     <!-- Center: Optional Address Bar (with draggable gutters) or Clean Draggable Spacer -->

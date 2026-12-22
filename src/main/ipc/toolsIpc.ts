@@ -463,6 +463,37 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
+  ipcMain.handle(
+    IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_CONTEXT_MENU,
+    (event, ballId: string, anchorX?: number) => {
+      requireShellSender(event.sender)
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      if (typeof ballId !== 'string' || !ballId) return
+      const safeAnchorX =
+        typeof anchorX === 'number' && Number.isFinite(anchorX) ? anchorX : undefined
+      runtime.floatingBallManager.showContextMenu(ballId, runtime.profileId, {
+        anchorX: safeAnchorX,
+        fromToolbar: true,
+      })
+    },
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_OVERFLOW_MENU,
+    (event, ballIds: string[], anchorX?: number) => {
+      requireShellSender(event.sender)
+      const runtime = ctx.resolveRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      const safeIds = Array.isArray(ballIds)
+        ? ballIds.filter((id): id is string => typeof id === 'string')
+        : []
+      const safeAnchorX =
+        typeof anchorX === 'number' && Number.isFinite(anchorX) ? anchorX : undefined
+      runtime.floatingBallManager.showToolbarOverflowMenu(safeIds, runtime.profileId, {
+        anchorX: safeAnchorX,
+      })
+    },
+  )
 
   ipcMain.handle(IPC_CHANNELS.DOWNLOADS_GET_LIST, (event) => {
     return ctx.resolveShellRuntime(event.sender)?.downloadManager.getDownloads() ?? []

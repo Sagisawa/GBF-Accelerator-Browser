@@ -122,6 +122,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       setOverlayInteractive: vi.fn(),
       setOverlayInteractionActive: vi.fn(),
       showContextMenu: vi.fn(),
+      showToolbarOverflowMenu: vi.fn(),
       handleMouseKeymap: vi.fn(() => false),
       setGameInputFocused: vi.fn(),
     }
@@ -1156,6 +1157,27 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     ).toEqual({ ok: true, navigated: true })
     expect(floatingBallManager.saveCurrentUrl).toHaveBeenCalledWith('ball-1', 'default')
     expect(floatingBallManager.navigateSaved).toHaveBeenCalledWith('ball-1', 'default')
+
+    // Toolbar floating-ball popup menus are shell-only
+    const toolbarCtxHandler = ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_CONTEXT_MENU)!
+    const toolbarOverflowHandler = ipcHandlers.get(
+      IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_OVERFLOW_MENU,
+    )!
+    for (const badEvent of [gameEvent, bookmarkOverlayEvent, floatingBallOverlayEvent, unknownEvent]) {
+      expect(() => toolbarCtxHandler(badEvent, 'ball-1', 80)).toThrow('Unauthorized IPC sender')
+      expect(() => toolbarOverflowHandler(badEvent, ['ball-2'], 120)).toThrow(
+        'Unauthorized IPC sender',
+      )
+    }
+    toolbarCtxHandler(shellEvent, 'ball-1', 80)
+    expect(floatingBallManager.showContextMenu).toHaveBeenCalledWith('ball-1', 'default', {
+      anchorX: 80,
+      fromToolbar: true,
+    })
+    toolbarOverflowHandler(shellEvent, ['ball-2'], 120)
+    expect(floatingBallManager.showToolbarOverflowMenu).toHaveBeenCalledWith(['ball-2'], 'default', {
+      anchorX: 120,
+    })
 
     bridge.dispose()
   })

@@ -98,4 +98,55 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     await wrapper.vm.$nextTick()
     expect(updateIpcSpy).toHaveBeenCalledWith('ball-1', { keymap: '' })
   })
+
+  it('switches displayMode per ball between overlay and toolbar and hides overlay-only controls for pinned balls', async () => {
+    const updateBallSpy = vi.fn(
+      async (ballId: string, patch: { displayMode?: 'overlay' | 'toolbar' }) => ({
+        ...store.floatingBallState,
+        balls: store.floatingBallState.balls.map((b) =>
+          b.id === ballId && patch.displayMode !== undefined
+            ? { ...b, displayMode: patch.displayMode }
+            : { ...b },
+        ),
+      }),
+    )
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setEngineLogStreamActive: vi.fn(),
+        updateFloatingBall: updateBallSpy,
+      },
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive(createDefaultFloatingBallState())
+
+    const wrapper = mount(FloatingBallSettingsPanel, {
+      global: { plugins: [pinia] },
+    })
+
+    // Default overlay mode shows glass density slider and reset-position button
+    expect(wrapper.text()).toContain(translate('zh', 'settings.floatingBall.title'))
+    expect(wrapper.text()).toContain(translate('zh', 'settings.floatingBall.opacityLabel'))
+    expect(wrapper.text()).toContain(translate('zh', 'settings.floatingBall.resetPosBtn'))
+
+    const segmented = wrapper.get('[data-testid="floating-ball-display-mode-ball-1"]')
+    const toolbarOpt = segmented.find(
+      `button[data-label="${translate('zh', 'settings.floatingBall.displayModeToolbar')}"]`,
+    )
+    expect(toolbarOpt.exists()).toBe(true)
+
+    await toolbarOpt.trigger('click')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+
+    expect(updateBallSpy).toHaveBeenCalledWith('ball-1', { displayMode: 'toolbar' })
+    expect(wrapper.text()).toContain(translate('zh', 'settings.floatingBall.colorLabelToolbar'))
+    expect(wrapper.text()).not.toContain(translate('zh', 'settings.floatingBall.opacityLabel'))
+    expect(wrapper.text()).not.toContain(translate('zh', 'settings.floatingBall.resetPosBtn'))
+  })
 })

@@ -158,4 +158,39 @@ describe('FloatingBallOverlay hideImmediate', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('stays hidden when all enabled balls are pinned to toolbar, and renders only overlay balls when mixed', () => {
+    const overlay = new FloatingBallOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
+    overlay.init({} as unknown as BaseWindow)
+
+    const state = createDefaultFloatingBallState()
+    state.enabled = true
+    state.balls[0].displayMode = 'toolbar'
+    overlay.syncLayout({
+      visible: true,
+      clipBounds: { x: 0, y: 0, width: 480, height: 800 },
+      state,
+      theme: 'light',
+      language: 'zh',
+    })
+    expect(hostState.showInactiveCalls).toBe(0)
+    expect(hostState.visible).toBe(false)
+
+    // Adding an overlay ball shows the overlay containing only that ball
+    state.balls.push({
+      ...state.balls[0],
+      id: 'ball-2',
+      name: '#2',
+      displayMode: 'overlay',
+    })
+    overlay.syncLayout({
+      visible: true,
+      clipBounds: { x: 0, y: 0, width: 480, height: 800 },
+      state,
+      theme: 'light',
+      language: 'zh',
+    })
+    expect(hostState.showInactiveCalls).toBe(1)
+    expect(overlay.getCurrentSnapshot()?.balls.map((b) => b.item.id)).toEqual(['ball-2'])
+  })
 })

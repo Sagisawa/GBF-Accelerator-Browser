@@ -310,6 +310,8 @@ export interface GbfShellApi {
   navigateFloatingBall(ballId: string): Promise<FloatingBallNavigateResult>
   clearFloatingBallUrl(ballId: string): Promise<FloatingBallState>
   resetFloatingBallPosition(ballId: string): Promise<FloatingBallState>
+  popupFloatingBallToolbarContextMenu(ballId: string, anchorX?: number): Promise<void>
+  popupFloatingBallToolbarOverflowMenu(ballIds: string[], anchorX?: number): Promise<void>
   onFloatingBallStateChanged(cb: (state: FloatingBallState) => void): () => void
 }
 
@@ -622,6 +624,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, ballId),
   resetFloatingBallPosition: (ballId) =>
     ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, ballId),
+  popupFloatingBallToolbarContextMenu: (ballId, anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_CONTEXT_MENU, ballId, anchorX),
+  popupFloatingBallToolbarOverflowMenu: (ballIds, anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_OVERFLOW_MENU, ballIds, anchorX),
   onFloatingBallStateChanged: (cb) => subscribe(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, cb),
 }
 

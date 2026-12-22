@@ -1103,4 +1103,197 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders pinned toolbar floating balls with short-click jump, long-press save without stray release navigation, context menu, and overflow menu', async () => {
+    vi.useFakeTimers()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.layout = reactive({
+      ...store.layout,
+      profileId: DEFAULT_PROFILE_ID,
+      profileName: DEFAULT_PROFILE_NAME,
+      profileColor: DEFAULT_PROFILE_COLOR,
+    })
+    store.floatingBallState = reactive({
+      enabled: true,
+      reloadOnSameUrl: false,
+      balls: [
+        {
+          id: 'ball-1',
+          name: '古战场',
+          enabled: true,
+          displayMode: 'overlay',
+          color: '#38bdf8',
+          opacity: 0.78,
+          keymap: 'Alt+1',
+          savedUrl: 'https://game.granbluefantasy.jp/#quest/supporter/1/1',
+          savedAt: 1000,
+          position: { xRatio: 0.96, yRatio: 0.72 },
+        },
+        {
+          id: 'ball-2',
+          name: '沙盒',
+          enabled: true,
+          displayMode: 'overlay',
+          color: '#34d399',
+          opacity: 0.78,
+          keymap: '',
+          savedUrl: null,
+          savedAt: null,
+          position: { xRatio: 0.96, yRatio: 0.58 },
+        },
+        {
+          id: 'ball-3',
+          name: '共斗',
+          enabled: true,
+          displayMode: 'overlay',
+          color: '#fbbf24',
+          opacity: 0.78,
+          keymap: '',
+          savedUrl: null,
+          savedAt: null,
+          position: { xRatio: 0.96, yRatio: 0.44 },
+        },
+      ],
+    })
+
+    const navigateFloatingBall = vi.fn(async () => ({ ok: true, navigated: true }))
+    const saveCurrentFloatingBallUrl = vi.fn(async () => ({
+      ok: true,
+      state: store.floatingBallState,
+    }))
+    const popupFloatingBallToolbarContextMenu = vi.fn(async () => {})
+    const popupFloatingBallToolbarOverflowMenu = vi.fn(async () => {})
+    const focusGameView = vi.fn()
+    const previousGbfShell = (window as unknown as { gbfShell?: unknown }).gbfShell
+    const previousInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        navigateFloatingBall,
+        saveCurrentFloatingBallUrl,
+        popupFloatingBallToolbarContextMenu,
+        popupFloatingBallToolbarOverflowMenu,
+        focusGameView,
+      },
+    })
+
+    try {
+      const wrapper = mount(TopToolbar, {
+        global: { plugins: [pinia] },
+      })
+
+      // When all balls are in overlay mode, toolbar strip stays hidden
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-strip"]').exists()).toBe(false)
+
+      // Pinning ball-1 renders only ball-1 in the toolbar (ball-2 & ball-3 stay floating)
+      store.floatingBallState.balls[0].displayMode = 'toolbar'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-strip"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-1"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-2"]').exists()).toBe(false)
+
+      // Pinning ball-2 & ball-3 as well brings all 3 into the toolbar strip
+      store.floatingBallState.balls[1].displayMode = 'toolbar'
+      store.floatingBallState.balls[2].displayMode = 'toolbar'
+      await wrapper.vm.$nextTick()
+
+      const ball1Btn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-1"]')
+      expect(ball1Btn.attributes('data-saved')).toBe('true')
+      expect(ball1Btn.attributes('title')).toContain('古战场')
+      expect(ball1Btn.attributes('title')).toContain('Alt+1')
+
+      // Short press (pointerdown -> pointerup -> click) navigates exactly once
+      ball1Btn.element.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 16 }),
+      )
+      vi.advanceTimersByTime(120)
+      ball1Btn.element.dispatchEvent(
+        new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 20, clientY: 16 }),
+      )
+      await ball1Btn.trigger('click')
+      await Promise.resolve()
+      expect(navigateFloatingBall).toHaveBeenCalledTimes(1)
+      expect(navigateFloatingBall).toHaveBeenCalledWith('ball-1')
+      expect(focusGameView).toHaveBeenCalledTimes(1)
+      expect(saveCurrentFloatingBallUrl).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10)
+
+      // Long press (>= 550ms) saves current page, returns focus to game view, and releasing 350ms later + browser click must NOT navigate
+      navigateFloatingBall.mockClear()
+      ball1Btn.element.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 20, clientY: 16 }),
+      )
+      vi.advanceTimersByTime(560)
+      await Promise.resolve()
+      expect(saveCurrentFloatingBallUrl).toHaveBeenCalledTimes(1)
+      expect(saveCurrentFloatingBallUrl).toHaveBeenCalledWith('ball-1')
+      expect(focusGameView).toHaveBeenCalledTimes(2)
+
+      vi.advanceTimersByTime(350)
+      window.dispatchEvent(
+        new PointerEvent('pointerup', { button: 0, pointerId: 2, clientX: 20, clientY: 16 }),
+      )
+      await ball1Btn.trigger('click')
+      await Promise.resolve()
+      expect(navigateFloatingBall).not.toHaveBeenCalled()
+
+      // Cancels pending long-press if the pressed ball leaves the toolbar mid-press
+      saveCurrentFloatingBallUrl.mockClear()
+      const ball2Btn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-2"]')
+      ball2Btn.element.dispatchEvent(
+        new PointerEvent('pointerdown', { button: 0, pointerId: 3, clientX: 48, clientY: 16 }),
+      )
+      vi.advanceTimersByTime(200)
+      store.floatingBallState.balls[1].displayMode = 'overlay'
+      await wrapper.vm.$nextTick()
+      vi.advanceTimersByTime(450)
+      expect(saveCurrentFloatingBallUrl).not.toHaveBeenCalled()
+      store.floatingBallState.balls[1].displayMode = 'toolbar'
+      await wrapper.vm.$nextTick()
+
+      // Right-click opens toolbar context menu
+      await ball1Btn.trigger('contextmenu', { clientX: 64 })
+      expect(popupFloatingBallToolbarContextMenu).toHaveBeenCalledWith('ball-1', 64)
+
+      // Narrow viewport collapses 3 balls into 1 direct + icon overflow button (never wastes a slot on a 1-item overflow)
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 })
+      window.dispatchEvent(new Event('resize'))
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-1"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-2"]').exists()).toBe(false)
+      const overflowBtn = wrapper.get('[data-testid="toolbar-floating-ball-overflow"]')
+      expect(overflowBtn.attributes('data-overflow-count')).toBe('2')
+      expect(overflowBtn.text()).toBe('')
+      await overflowBtn.trigger('click')
+      expect(popupFloatingBallToolbarOverflowMenu).toHaveBeenCalledWith(
+        ['ball-2', 'ball-3'],
+        expect.any(Number),
+      )
+
+      // When only 2 balls exist on a narrow viewport, both render directly with no overflow trigger
+      store.floatingBallState.balls = store.floatingBallState.balls.slice(0, 2)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-1"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-2"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-overflow"]').exists()).toBe(false)
+
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: previousInnerWidth,
+      })
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: previousGbfShell,
+      })
+    }
+  })
 })

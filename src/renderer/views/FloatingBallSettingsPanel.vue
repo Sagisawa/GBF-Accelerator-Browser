@@ -23,6 +23,7 @@ import {
   FLOATING_BALL_PRESET_COLORS,
   formatFloatingBallUrlLabel,
   hexToRgb,
+  type FloatingBallDisplayMode,
   type FloatingBallItem,
 } from '@shared/floatingBall'
 import { useI18n } from '../i18n'
@@ -33,6 +34,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiRange from '../components/ui/UiRange.vue'
+import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 
@@ -40,6 +42,10 @@ const store = useShellStore()
 const { t } = useI18n()
 
 const balls = computed(() => store.floatingBallState.balls)
+const displayModeOptions = computed(() => [
+  { value: 'overlay', label: t('settings.floatingBall.displayModeOverlay') },
+  { value: 'toolbar', label: t('settings.floatingBall.displayModeToolbar') },
+])
 const activeCount = computed(() => balls.value.filter((b) => b.enabled).length)
 const canAddMore = computed(() => balls.value.length < FLOATING_BALL_MAX_COUNT)
 const confirmDeleteBallId = ref<string | null>(null)
@@ -156,6 +162,11 @@ function buildGlassPreviewStyle(ball: FloatingBallItem): Record<string, string> 
       : '0 4px 10px -3px rgba(0,0,0,0.35), inset 0 1px 1px rgba(255,255,255,0.35)',
     opacity: String(Math.max(0.55, alpha)),
   }
+}
+
+function onBallDisplayModeChange(ballId: string, value: string): void {
+  const displayMode: FloatingBallDisplayMode = value === 'toolbar' ? 'toolbar' : 'overlay'
+  void store.updateFloatingBall(ballId, { displayMode })
 }
 
 function onNameChange(ball: FloatingBallItem, event: Event): void {
@@ -278,10 +289,30 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
         }}
       </UiInsetPanel>
 
-      <!-- Liquid Glass Tint Color & Density -->
+      <!-- Display Position, Tint Color & Density -->
       <div class="flex flex-col gap-2.5 text-[12px]">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.colorLabel') }}</span>
+          <span class="text-label-secondary shrink-0">
+            {{ t('settings.floatingBall.displayModeLabel') }}
+          </span>
+          <UiSegmentedControl
+            :data-testid="`floating-ball-display-mode-${ball.id}`"
+            size="xs"
+            class="shrink-0"
+            :model-value="ball.displayMode"
+            :options="displayModeOptions"
+            @update:model-value="onBallDisplayModeChange(ball.id, $event)"
+          />
+        </div>
+
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary shrink-0">
+            {{
+              ball.displayMode === 'toolbar'
+                ? t('settings.floatingBall.colorLabelToolbar')
+                : t('settings.floatingBall.colorLabel')
+            }}
+          </span>
           <div class="flex items-center gap-1.5 flex-wrap justify-end">
             <button
               v-for="preset in FLOATING_BALL_PRESET_COLORS"
@@ -311,7 +342,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-2">
+        <div v-if="ball.displayMode !== 'toolbar'" class="flex items-center justify-between gap-2">
           <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.opacityLabel') }}</span>
           <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
             <UiRange
@@ -416,7 +447,12 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
           >
             {{ t('settings.floatingBall.clearBtn') }}
           </UiButton>
-          <UiButton size="xs" variant="desktop" @click="store.resetFloatingBallPosition(ball.id)">
+          <UiButton
+            v-if="ball.displayMode !== 'toolbar'"
+            size="xs"
+            variant="desktop"
+            @click="store.resetFloatingBallPosition(ball.id)"
+          >
             <template #icon><RotateCcw class="w-3 h-3" /></template>
             {{ t('settings.floatingBall.resetPosBtn') }}
           </UiButton>

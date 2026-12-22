@@ -21,6 +21,7 @@ import {
   FLOATING_BALL_MAX_COUNT,
   formatFloatingBallUrlLabel,
   sanitizeFloatingBallColor,
+  sanitizeFloatingBallDisplayMode,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallName,
   sanitizeFloatingBallOpacity,
@@ -68,6 +69,12 @@ export interface FloatingBallRuntimeHandlers {
   reload?: () => void
   openInCompanionWindow?: (url: string) => void
   openFloatingBallSettings?: () => void
+  showToastFeedback?: (payload: { title: string; message: string }) => void
+  popupToolbarMenu?: (
+    template: MenuItemConstructorOptions[],
+    anchorX?: number,
+    anchorY?: number,
+  ) => void
 }
 
 interface RuntimeFloatingBallContext {
@@ -200,6 +207,13 @@ export class FloatingBallManager {
   ): void {
     const ctx = this.resolveContext(runtimeId)
     if (!ctx) return
+    const ball = this.state.balls.find((item) => item.id === ballId)
+    if (ball?.displayMode === 'toolbar') {
+      const baseTitle = this.t('tabs.floatingBall')
+      const title = `${baseTitle} · ${ball.name}`
+      ctx.handlers.showToastFeedback?.({ title, message: text })
+      return
+    }
     ctx.overlay.showFeedback({
       id: this.nextFeedbackId++,
       ballId,
@@ -227,8 +241,11 @@ export class FloatingBallManager {
 
     const theme = this.getTheme()
     const language = this.getLanguage()
+    const hasOverlayBall = this.state.balls.some(
+      (ball) => ball.enabled && ball.displayMode === 'overlay',
+    )
     for (const ctx of targets) {
-      const visible = this.state.enabled && ctx.handlers.shouldShowOverlay()
+      const visible = this.state.enabled && hasOverlayBall && ctx.handlers.shouldShowOverlay()
       const clipBounds = visible ? ctx.handlers.getOverlayBounds() : null
       ctx.overlay.syncLayout({
         visible,
@@ -294,6 +311,7 @@ export class FloatingBallManager {
     const nextBall: FloatingBallItem = {
       ...base,
       name: sanitizeFloatingBallName(input?.name, base.name),
+      displayMode: sanitizeFloatingBallDisplayMode(input?.displayMode, base.displayMode),
       color: sanitizeFloatingBallColor(input?.color, base.color),
       opacity: sanitizeFloatingBallOpacity(input?.opacity, base.opacity),
       keymap,
@@ -323,6 +341,9 @@ export class FloatingBallManager {
         ? { name: sanitizeFloatingBallName(patch.name, current.name) }
         : {}),
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.displayMode !== undefined
+        ? { displayMode: sanitizeFloatingBallDisplayMode(patch.displayMode, current.displayMode) }
+        : {}),
       ...(patch.color !== undefined
         ? { color: sanitizeFloatingBallColor(patch.color, current.color) }
         : {}),
@@ -464,7 +485,11 @@ export class FloatingBallManager {
         ctx.runtimeId,
         ball.id,
         'empty',
-        this.t('settings.floatingBall.toastEmpty'),
+        this.t(
+          ball.displayMode === 'toolbar'
+            ? 'settings.floatingBall.toastEmptyToolbar'
+            : 'settings.floatingBall.toastEmpty',
+        ),
       )
       return { ok: false, navigated: false, reason: 'empty' }
     }
@@ -637,31 +662,55 @@ export class FloatingBallManager {
     )
   }
 
-  showContextMenu(ballId: string, runtimeId?: string): void {
-    const ctx = this.resolveContext(runtimeId)
-    if (!ctx) return
+  private escapeMenuLabel(text: string): string {
+    return text.replace(/&/g, '&&')
+  }
+
+  private popupContextTemplate(
+    ctx: RuntimeFloatingBallContext,
+    template: MenuItemConstructorOptions[],
+    options?: { anchorX?: number; anchorY?: number; fromToolbar?: boolean },
+  ): void {
     const win = ctx.handlers.getHostWindow()
     if (!win || win.isDestroyed()) return
-    const ball = this.state.balls.find((b) => b.id === ballId)
-    if (!ball) return
+    if (options?.fromToolbar && ctx.handlers.popupToolbarMenu) {
+      ctx.handlers.popupToolbarMenu(template, options.anchorX, options.anchorY)
+      return
+    }
+    const popupOpts: { window: BaseWindow; x?: number; y?: number } = { window: win }
+    if (typeof options?.anchorX === 'number' && Number.isFinite(options.anchorX)) {
+      popupOpts.x = Math.round(options.anchorX)
+    }
+    if (typeof options?.anchorY === 'number' && Number.isFinite(options.anchorY)) {
+      popupOpts.y = Math.round(options.anchorY)
+    }
+    Menu.buildFromTemplate(template).popup(popupOpts)
+  }
 
+  private buildBallActionItems(
+    ctx: RuntimeFloatingBallContext,
+    ball: FloatingBallItem,
+  ): MenuItemConstructorOptions[] {
     const savedUrl = ball.savedUrl
     const targetLabel = savedUrl ? formatFloatingBallUrlLabel(savedUrl) : ''
     const keymapLabel = ball.keymap
       ? formatBookmarkKeymapLabel(ball.keymap, this.getLanguage())
       : ''
+    const safeName = this.escapeMenuLabel(ball.name)
+    const safeTarget = this.escapeMenuLabel(targetLabel)
+    const safeKeymap = this.escapeMenuLabel(keymapLabel)
 
-    const template: MenuItemConstructorOptions[] = [
+    const items: MenuItemConstructorOptions[] = [
       {
         label: savedUrl
-          ? this.t('menus.floatingBallMenu.savedTarget', { name: ball.name, target: targetLabel })
-          : this.t('menus.floatingBallMenu.unsavedTarget', { name: ball.name }),
+          ? this.t('menus.floatingBallMenu.savedTarget', { name: safeName, target: safeTarget })
+          : this.t('menus.floatingBallMenu.unsavedTarget', { name: safeName }),
         enabled: false,
       },
       { type: 'separator' },
       {
-        label: keymapLabel
-          ? `${this.t('menus.floatingBallMenu.navigateSaved')} (${keymapLabel})`
+        label: safeKeymap
+          ? `${this.t('menus.floatingBallMenu.navigateSaved')} (${safeKeymap})`
           : this.t('menus.floatingBallMenu.navigateSaved'),
         enabled: Boolean(savedUrl),
         click: () => {
@@ -671,7 +720,7 @@ export class FloatingBallManager {
     ]
 
     if (ctx.handlers.openInCompanionWindow) {
-      template.push({
+      items.push({
         label: this.t('menus.floatingBallMenu.openInCompanion'),
         enabled: Boolean(savedUrl),
         click: () => {
@@ -682,9 +731,12 @@ export class FloatingBallManager {
       })
     }
 
-    template.push(
+    const isToolbar = ball.displayMode === 'toolbar'
+    items.push(
       {
-        label: this.t('menus.floatingBallMenu.saveCurrent'),
+        label: this.t(
+          isToolbar ? 'menus.floatingBallMenu.saveCurrentToolbar' : 'menus.floatingBallMenu.saveCurrent',
+        ),
         click: () => {
           this.saveCurrentUrl(ball.id, ctx.runtimeId)
         },
@@ -696,6 +748,25 @@ export class FloatingBallManager {
           this.clearSavedUrl(ball.id)
         },
       },
+    )
+    return items
+  }
+
+  showContextMenu(
+    ballId: string,
+    runtimeId?: string,
+    options?: { anchorX?: number; anchorY?: number; fromToolbar?: boolean },
+  ): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    const win = ctx.handlers.getHostWindow()
+    if (!win || win.isDestroyed()) return
+    const ball = this.state.balls.find((b) => b.id === ballId)
+    if (!ball) return
+
+    const isToolbar = ball.displayMode === 'toolbar'
+    const template: MenuItemConstructorOptions[] = [
+      ...this.buildBallActionItems(ctx, ball),
       { type: 'separator' },
       {
         label: this.t('menus.floatingBallMenu.reloadOnSameUrl'),
@@ -705,20 +776,36 @@ export class FloatingBallManager {
           this.updateConfig({ reloadOnSameUrl: !this.state.reloadOnSameUrl })
         },
       },
-      { type: 'separator' },
       {
+        label: isToolbar
+          ? this.t('menus.floatingBallMenu.switchToOverlay')
+          : this.t('menus.floatingBallMenu.pinToToolbar'),
+        click: () => {
+          this.updateBall(ball.id, {
+            displayMode: isToolbar ? 'overlay' : 'toolbar',
+          })
+        },
+      },
+      { type: 'separator' },
+    ]
+
+    if (!isToolbar) {
+      template.push({
         label: this.t('menus.floatingBallMenu.resetPosition'),
         click: () => {
           this.resetPosition(ball.id)
         },
+      })
+    }
+
+    template.push({
+      label: this.t(
+        isToolbar ? 'menus.floatingBallMenu.hideBallToolbar' : 'menus.floatingBallMenu.hideBall',
+      ),
+      click: () => {
+        this.updateBall(ball.id, { enabled: false })
       },
-      {
-        label: this.t('menus.floatingBallMenu.hideBall'),
-        click: () => {
-          this.updateBall(ball.id, { enabled: false })
-        },
-      },
-    )
+    })
 
     if (ctx.handlers.openFloatingBallSettings) {
       template.push(
@@ -732,7 +819,94 @@ export class FloatingBallManager {
       )
     }
 
-    Menu.buildFromTemplate(template).popup({ window: win })
+    this.popupContextTemplate(ctx, template, options)
+  }
+
+  showToolbarOverflowMenu(
+    ballIds: readonly string[],
+    runtimeId?: string,
+    options?: { anchorX?: number; anchorY?: number },
+  ): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    const win = ctx.handlers.getHostWindow()
+    if (!win || win.isDestroyed()) return
+
+    const requestedIds = new Set(
+      Array.isArray(ballIds) ? ballIds.filter((id): id is string => typeof id === 'string') : [],
+    )
+    const toolbarBalls = this.state.balls.filter(
+      (ball) => ball.enabled && ball.displayMode === 'toolbar',
+    )
+    const targetBalls =
+      requestedIds.size > 0
+        ? toolbarBalls.filter((ball) => requestedIds.has(ball.id))
+        : toolbarBalls
+    const resolvedBalls = targetBalls.length > 0 ? targetBalls : toolbarBalls
+
+    const template: MenuItemConstructorOptions[] = []
+    for (const ball of resolvedBalls) {
+      const targetLabel = ball.savedUrl ? formatFloatingBallUrlLabel(ball.savedUrl) : ''
+      const keymapLabel = ball.keymap
+        ? formatBookmarkKeymapLabel(ball.keymap, this.getLanguage())
+        : ''
+      const safeName = this.escapeMenuLabel(ball.name)
+      const safeTarget = this.escapeMenuLabel(targetLabel)
+      const baseLabel = targetLabel ? `${safeName} · ${safeTarget}` : safeName
+      const submenuLabel = keymapLabel
+        ? `${baseLabel} (${this.escapeMenuLabel(keymapLabel)})`
+        : baseLabel
+
+      template.push({
+        label: submenuLabel,
+        submenu: [
+          ...this.buildBallActionItems(ctx, ball),
+          { type: 'separator' },
+          {
+            label: this.t('menus.floatingBallMenu.switchToOverlay'),
+            click: () => {
+              this.updateBall(ball.id, { displayMode: 'overlay' })
+            },
+          },
+          {
+            label: this.t('menus.floatingBallMenu.hideBallToolbar'),
+            click: () => {
+              this.updateBall(ball.id, { enabled: false })
+            },
+          },
+        ],
+      })
+    }
+
+    if (template.length > 0) {
+      template.push({ type: 'separator' })
+    }
+
+    template.push({
+      label: this.t('menus.floatingBallMenu.reloadOnSameUrl'),
+      type: 'checkbox',
+      checked: this.state.reloadOnSameUrl,
+      click: () => {
+        this.updateConfig({ reloadOnSameUrl: !this.state.reloadOnSameUrl })
+      },
+    })
+
+    if (ctx.handlers.openFloatingBallSettings) {
+      template.push(
+        { type: 'separator' },
+        {
+          label: this.t('menus.floatingBallMenu.manageSettings'),
+          click: () => {
+            ctx.handlers.openFloatingBallSettings?.()
+          },
+        },
+      )
+    }
+
+    this.popupContextTemplate(ctx, template, {
+      ...options,
+      fromToolbar: true,
+    })
   }
 
   dispose(): void {

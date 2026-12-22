@@ -24,6 +24,7 @@ import {
   hexToRgb,
   pixelPosToFloatingBallRatio,
   sanitizeFloatingBallColor,
+  sanitizeFloatingBallDisplayMode,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallOpacity,
   sanitizeFloatingBallPosition,
@@ -170,10 +171,18 @@ describe('floatingBall shared helpers', () => {
 
     const withReloadEnabled = sanitizeFloatingBallState({
       enabled: true,
+      displayMode: 'toolbar',
       reloadOnSameUrl: true,
-      balls: [],
+      balls: [
+        { id: 'legacy-ball', name: 'Legacy' },
+        { id: 'explicit-overlay', name: 'Explicit', displayMode: 'overlay' },
+      ],
     })
     expect(withReloadEnabled.reloadOnSameUrl).toBe(true)
+    expect(withReloadEnabled.balls[0].displayMode).toBe('toolbar')
+    expect(withReloadEnabled.balls[1].displayMode).toBe('overlay')
+    expect(sanitizeFloatingBallDisplayMode('toolbar')).toBe('toolbar')
+    expect(sanitizeFloatingBallDisplayMode('invalid')).toBe('overlay')
   })
 })
 
@@ -585,7 +594,12 @@ describe('FloatingBallManager', () => {
     // Context menu includes formatted shortcut label
     const buildMenuMock = vi.mocked(Menu.buildFromTemplate)
     buildMenuMock.mockClear()
-    const fakeHostWin = { isDestroyed: () => false } as never
+    const fakeHostWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => true,
+      focus: vi.fn(),
+    } as never
     mgr.registerRuntime('menu-rt', mainOv.overlay, {
       ...mainHandlers.handlers,
       getHostWindow: () => fakeHostWin,
@@ -601,6 +615,152 @@ describe('FloatingBallManager', () => {
     const reloaded = new FloatingBallManager({ profileDataDir: dir })
     expect(reloaded.getState().balls.find((b) => b.id === ball1Id)?.keymap).toBe('Alt+1')
     expect(reloaded.getState().balls.find((b) => b.id === ball2Id)?.keymap).toBe('Shift+鼠标侧键1')
+
+    mgr.dispose()
+    reloaded.dispose()
+  })
+
+  it('supports per-ball toolbar displayMode: mixes overlay & toolbar balls, hides overlay when none float, keeps shortcuts active, and routes feedback/menus per ball', () => {
+    const dir = makeTempDir('fb-toolbar-mode-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+
+    const mainOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+    const toastPayloads: Array<{ title: string; message: string }> = []
+    const popupToolbarMenu = vi.fn()
+    const openFloatingBallSettings = vi.fn()
+    const fakeHostWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => true,
+      focus: vi.fn(),
+    } as never
+
+    mgr.registerRuntime('default', mainOv.overlay, {
+      ...mainHandlers.handlers,
+      getHostWindow: () => fakeHostWin,
+      openFloatingBallSettings,
+      showToastFeedback: (payload) => {
+        toastPayloads.push(payload)
+      },
+      popupToolbarMenu,
+    })
+
+    const ball1Id = mgr.getState().balls[0].id
+    mgr.updateBall(ball1Id, { keymap: 'Alt+2' })
+    mgr.addBall({ name: 'Co-op' })
+    const ball2Id = mgr.getState().balls[1].id
+
+    // Pin ONLY ball1 via its overlay context menu -> ball2 remains floating on overlay
+    const buildMenuMock = vi.mocked(Menu.buildFromTemplate)
+    buildMenuMock.mockClear()
+    mgr.showContextMenu(ball1Id, 'default')
+    const overlayMenu = buildMenuMock.mock.calls.at(-1)![0]
+    expect(overlayMenu.some((item) => item.label === '重置此悬浮球位置')).toBe(true)
+    const pinItem = overlayMenu.find((item) => item.label === '固定到顶栏')
+    expect(pinItem).toBeDefined()
+    pinItem?.click?.({} as never, undefined, {} as never)
+
+    expect(mgr.getState().balls.find((b) => b.id === ball1Id)?.displayMode).toBe('toolbar')
+    expect(mgr.getState().balls.find((b) => b.id === ball2Id)?.displayMode).toBe('overlay')
+    // Overlay stays visible because ball2 is still floating
+    expect(mainOv.overlay.syncLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        visible: true,
+      }),
+    )
+
+    // Pin ball2 as well -> no overlay balls left, so overlay hides completely
+    mgr.updateBall(ball2Id, { displayMode: 'toolbar' })
+    expect(mainOv.overlay.syncLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        visible: false,
+        clipBounds: null,
+      }),
+    )
+
+    // Empty navigate & save on toolbar ball1 emit toast feedback instead of overlay feedback
+    const overlayFeedbackBefore = mainOv.feedbacks.length
+    expect(mgr.navigateSaved(ball1Id, 'default')).toEqual({
+      ok: false,
+      navigated: false,
+      reason: 'empty',
+    })
+    expect(mainOv.feedbacks).toHaveLength(overlayFeedbackBefore)
+    expect(toastPayloads.at(-1)).toEqual({
+      title: '悬浮球 · #1',
+      message: '请先长按顶栏按钮保存当前网页',
+    })
+
+    expect(mgr.saveCurrentUrl(ball1Id, 'default').ok).toBe(true)
+    expect(mainOv.feedbacks).toHaveLength(overlayFeedbackBefore)
+    expect(toastPayloads.at(-1)).toEqual({
+      title: '悬浮球 · #1',
+      message: '已保存：#quest/assist',
+    })
+
+    // Keyboard shortcuts keep working for toolbar-pinned balls
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+    const keyEvent = {
+      type: 'keyDown' as const,
+      key: '2',
+      code: 'Digit2',
+      alt: true,
+      control: false,
+      shift: false,
+      meta: false,
+      location: 0,
+      isAutoRepeat: false,
+      isComposing: false,
+      modifiers: ['alt'],
+    }
+    expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(true)
+    expect(mainHandlers.navigated.at(-1)).toBe('https://game.granbluefantasy.jp/#quest/assist')
+
+    // Toolbar context menu uses popupToolbarMenu, omits Reset Position, and offers Switch to Overlay
+    popupToolbarMenu.mockClear()
+    mgr.showContextMenu(ball1Id, 'default', { anchorX: 120, fromToolbar: true })
+    expect(popupToolbarMenu).toHaveBeenCalledTimes(1)
+    const [toolbarCtxTemplate, ctxAnchorX] = popupToolbarMenu.mock.calls[0]
+    expect(ctxAnchorX).toBe(120)
+    expect(
+      toolbarCtxTemplate.some((item: { label?: string }) => item.label === '重置此悬浮球位置'),
+    ).toBe(false)
+    expect(
+      toolbarCtxTemplate.some((item: { label?: string }) => item.label === '恢复画面悬浮'),
+    ).toBe(true)
+
+    // Overflow menu exposes submenus for overflowed toolbar balls (with save current & switch to overlay)
+    popupToolbarMenu.mockClear()
+    mgr.showToolbarOverflowMenu([ball2Id], 'default', { anchorX: 180 })
+    expect(popupToolbarMenu).toHaveBeenCalledTimes(1)
+    const [overflowTemplate, overflowAnchorX] = popupToolbarMenu.mock.calls[0]
+    expect(overflowAnchorX).toBe(180)
+    const ball2Menu = overflowTemplate.find(
+      (item: { label?: string; submenu?: unknown }) => item.label === 'Co-op' && Array.isArray(item.submenu),
+    )
+    expect(ball2Menu).toBeDefined()
+    const saveSubItem = ball2Menu.submenu.find(
+      (item: { label?: string }) => item.label === '保存当前网页到此按钮',
+    )
+    expect(saveSubItem).toBeDefined()
+    saveSubItem.click()
+    expect(mgr.getState().balls.find((b) => b.id === ball2Id)?.savedUrl).toBe(
+      'https://game.granbluefantasy.jp/#quest/assist',
+    )
+
+    // Persists per-ball displayMode across reloads
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().balls.find((b) => b.id === ball1Id)?.displayMode).toBe('toolbar')
+    expect(reloaded.getState().balls.find((b) => b.id === ball2Id)?.displayMode).toBe('toolbar')
+
+    // Clicking Switch to Overlay inside ball2 submenu restores ONLY ball2 to overlay
+    const switchOverlayItem = ball2Menu.submenu.find(
+      (item: { label?: string }) => item.label === '恢复画面悬浮',
+    )
+    switchOverlayItem?.click?.()
+    expect(mgr.getState().balls.find((b) => b.id === ball2Id)?.displayMode).toBe('overlay')
+    expect(mgr.getState().balls.find((b) => b.id === ball1Id)?.displayMode).toBe('toolbar')
 
     mgr.dispose()
     reloaded.dispose()

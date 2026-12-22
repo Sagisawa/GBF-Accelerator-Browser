@@ -134,7 +134,7 @@ export class FloatingBallOverlay {
     }
 
     const { visible, clipBounds, state, theme, language } = params
-    const activeBalls = state.balls.filter((b) => b.enabled)
+    const activeBalls = state.balls.filter((b) => b.enabled && b.displayMode === 'overlay')
     if (
       !visible ||
       !state.enabled ||
@@ -287,7 +287,7 @@ export class FloatingBallOverlay {
     language: AppLanguage,
   ): FloatingBallOverlaySnapshot {
     const balls: FloatingBallOverlayBallSnapshot[] = state.balls
-      .filter((item) => item.enabled)
+      .filter((item) => item.enabled && item.displayMode === 'overlay')
       .map((item) => ({
         item: { ...item, position: { ...item.position } },
         pixelPos: computeFloatingBallPixelPos(

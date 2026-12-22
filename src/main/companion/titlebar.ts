@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron'
 import type { BookmarkItem } from '@shared/bookmarks'
+import type { FloatingBallState } from '@shared/floatingBall'
 import type {
   AddressBarSearchEngine,
   AppLanguage,
@@ -44,6 +45,7 @@ export interface CompanionTitlebarStateInput {
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
   bookmarkFavicons?: QuickSiteFaviconMap
+  floatingBallState?: FloatingBallState
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -89,6 +91,9 @@ export function buildCompanionTitlebarState(
     ...(input.bookmarkFavicons !== undefined
       ? { bookmarkFavicons: input.bookmarkFavicons }
       : {}),
+    ...(input.floatingBallState !== undefined
+      ? { floatingBallState: input.floatingBallState }
+      : {}),
   }
 }
 
@@ -122,6 +127,10 @@ export interface CompanionTitlebarActionHooks {
   }): void
   openBookmarkManager?(): void
   reorderTopBarBookmark?(fromIndex: number, toPosition: number): void
+  floatingBallNavigate?(ballId: string): void
+  floatingBallSave?(ballId: string): void
+  floatingBallContextMenu?(ballId: string, anchorX?: number): void
+  floatingBallOverflowMenu?(ballIds: string[], anchorX?: number): void
 }
 
 /** Dispatches a titlebar IPC action to the narrow hook it maps to. */
@@ -228,6 +237,29 @@ export function dispatchCompanionTitlebarAction(
       ) {
         hooks.reorderTopBarBookmark?.(payload.bookmarkIndex, payload.targetPosition)
       }
+      return
+    case 'floatingBallNavigate':
+      if (typeof payload.ballId === 'string' && payload.ballId) {
+        hooks.floatingBallNavigate?.(payload.ballId)
+      }
+      return
+    case 'floatingBallSave':
+      if (typeof payload.ballId === 'string' && payload.ballId) {
+        hooks.floatingBallSave?.(payload.ballId)
+      }
+      return
+    case 'floatingBallContextMenu':
+      if (typeof payload.ballId === 'string' && payload.ballId) {
+        hooks.floatingBallContextMenu?.(payload.ballId, payload.anchorX)
+      }
+      return
+    case 'floatingBallOverflowMenu':
+      hooks.floatingBallOverflowMenu?.(
+        Array.isArray(payload.ballIds)
+          ? payload.ballIds.filter((id): id is string => typeof id === 'string')
+          : [],
+        payload.anchorX,
+      )
       return
     default:
       return

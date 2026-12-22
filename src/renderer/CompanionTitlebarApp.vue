@@ -31,6 +31,7 @@ import {
 } from '@shared/types'
 import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
 import ToolbarAddressBar from './components/ui/ToolbarAddressBar.vue'
+import ToolbarFloatingBallStrip from './components/ui/ToolbarFloatingBallStrip.vue'
 import TopBookmarkStrip from './components/ui/TopBookmarkStrip.vue'
 import WindowCaptionButtons from './components/ui/WindowCaptionButtons.vue'
 
@@ -172,6 +173,10 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
       next.bookmarkFavicons && typeof next.bookmarkFavicons === 'object'
         ? next.bookmarkFavicons
         : (state.value.bookmarkFavicons ?? {}),
+    floatingBallState:
+      next.windowKind === 'external'
+        ? undefined
+        : (next.floatingBallState ?? state.value.floatingBallState),
   }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
@@ -588,6 +593,32 @@ onBeforeUnmount(() => {
         >
           <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
+
+        <ToolbarFloatingBallStrip
+          v-if="state.windowKind !== 'external'"
+          :state="state.floatingBallState"
+          :language="state.language"
+          compact
+          button-size-class="w-6 h-6 min-[420px]:w-7 min-[420px]:h-7"
+          @navigate="(ballId) => sendActionPayload({ action: 'floatingBallNavigate', ballId })"
+          @save="(ballId) => sendActionPayload({ action: 'floatingBallSave', ballId })"
+          @context-menu="
+            (payload) =>
+              sendActionPayload({
+                action: 'floatingBallContextMenu',
+                ballId: payload.ballId,
+                anchorX: payload.anchorX,
+              })
+          "
+          @overflow-menu="
+            (payload) =>
+              sendActionPayload({
+                action: 'floatingBallOverflowMenu',
+                ballIds: payload.ballIds,
+                anchorX: payload.anchorX,
+              })
+          "
+        />
 
         <div class="min-w-0 h-full flex items-center gap-1.5 ml-0.5 flex-1">
           <!-- Identity slot: account colour dot on GBF-family pages, the site icon on external

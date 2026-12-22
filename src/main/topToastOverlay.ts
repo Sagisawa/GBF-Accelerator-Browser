@@ -67,6 +67,10 @@ export class TopToastOverlay {
     this.host.syncOpacity(opacity)
   }
 
+  syncAlwaysOnTop(alwaysOnTop: boolean): void {
+    this.host.syncAlwaysOnTop(alwaysOnTop)
+  }
+
   /** @returns true when the toast was actually rendered, so callers can retry a dropped notice. */
   show(toast: { title: string; message: string }, anchorBounds: Rectangle | null): boolean {
     const stripBounds = resolveTopToastStripBounds(anchorBounds)

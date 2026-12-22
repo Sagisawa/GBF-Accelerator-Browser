@@ -1724,6 +1724,7 @@ export const useShellStore = defineStore('shell', () => {
     const plainInput: FloatingBallCreateInput | undefined = input
       ? {
           ...(input.name !== undefined ? { name: String(input.name) } : {}),
+          ...(input.displayMode !== undefined ? { displayMode: input.displayMode } : {}),
           ...(input.color !== undefined ? { color: String(input.color) } : {}),
           ...(input.opacity !== undefined ? { opacity: Number(input.opacity) } : {}),
           ...(input.keymap !== undefined ? { keymap: String(input.keymap) } : {}),
@@ -1742,6 +1743,7 @@ export const useShellStore = defineStore('shell', () => {
     const plainPatch: FloatingBallItemPatch = {
       ...(patch.name !== undefined ? { name: String(patch.name) } : {}),
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.displayMode !== undefined ? { displayMode: patch.displayMode } : {}),
       ...(patch.color !== undefined ? { color: String(patch.color) } : {}),
       ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
       ...(patch.keymap !== undefined ? { keymap: String(patch.keymap) } : {}),
@@ -1777,6 +1779,23 @@ export const useShellStore = defineStore('shell', () => {
     const next = await window.gbfShell.resetFloatingBallPosition(String(ballId))
     floatingBallState.value = next
     return next
+  }
+
+  async function popupFloatingBallToolbarContextMenu(
+    ballId: string,
+    anchorX?: number,
+  ): Promise<void> {
+    await window.gbfShell?.popupFloatingBallToolbarContextMenu?.(String(ballId), anchorX)
+  }
+
+  async function popupFloatingBallToolbarOverflowMenu(
+    ballIds: readonly string[],
+    anchorX?: number,
+  ): Promise<void> {
+    await window.gbfShell?.popupFloatingBallToolbarOverflowMenu?.(
+      ballIds.map((id) => String(id)),
+      anchorX,
+    )
   }
 
   async function setUserscriptsMasterEnabled(
@@ -2072,6 +2091,8 @@ export const useShellStore = defineStore('shell', () => {
     navigateFloatingBall,
     clearFloatingBallUrl,
     resetFloatingBallPosition,
+    popupFloatingBallToolbarContextMenu,
+    popupFloatingBallToolbarOverflowMenu,
     setUserscriptsMasterEnabled,
     setUserscriptsClipboardReadEnabled,
     importUserscriptFile,

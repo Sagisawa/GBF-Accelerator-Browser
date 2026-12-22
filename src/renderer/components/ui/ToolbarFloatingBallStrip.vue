@@ -1,0 +1,483 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChevronsRight } from 'lucide-vue-next'
+import { formatBookmarkKeymapLabel } from '@shared/bookmarks'
+import {
+  FLOATING_BALL_LONG_PRESS_MS,
+  formatFloatingBallUrlLabel,
+  hexToRgb,
+  type FloatingBallItem,
+  type FloatingBallState,
+} from '@shared/floatingBall'
+import { translate } from '@shared/i18n'
+import type { AppLanguage } from '@shared/types'
+
+const CANCEL_MOVE_THRESHOLD_PX = 12
+const SAVED_FLASH_DURATION_MS = 700
+const TOOLBAR_BTN_SURFACE_CLASS =
+  'hover:bg-black/[0.06] dark:hover:bg-white/[0.10] hover:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_1px_3px_rgba(0,0,0,0.28)] active:bg-black/[0.11] dark:active:bg-white/[0.15] active:shadow-none'
+
+const props = withDefaults(
+  defineProps<{
+    state?: FloatingBallState | null
+    language: AppLanguage
+    compact?: boolean
+    buttonSizeClass?: string
+  }>(),
+  {
+    state: null,
+    compact: false,
+    buttonSizeClass: 'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7',
+  },
+)
+
+const emit = defineEmits<{
+  navigate: [ballId: string]
+  save: [ballId: string]
+  'context-menu': [payload: { ballId: string; anchorX?: number }]
+  'overflow-menu': [payload: { ballIds: string[]; anchorX?: number }]
+}>()
+
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
+const pressingBallId = ref<string | null>(null)
+const pressProgress = ref(0)
+const justSavedBallId = ref<string | null>(null)
+
+let activePointerId: number | null = null
+let activeButtonEl: HTMLElement | null = null
+let pendingReleasePointerId: number | null = null
+let pendingReleaseBallId: string | null = null
+let pressStartX = 0
+let pressStartY = 0
+let pressStartMs = 0
+let longPressTimer: number | null = null
+let ringRafId: number | null = null
+let savedFlashTimer: number | null = null
+let suppressNextClickBallId: string | null = null
+let suppressClickResetTimer: number | null = null
+
+const isVisible = computed(
+  () => Boolean(props.state?.enabled) && activeBalls.value.length > 0,
+)
+
+const activeBalls = computed<FloatingBallItem[]>(() =>
+  (props.state?.balls ?? []).filter((ball) => ball.enabled && ball.displayMode === 'toolbar'),
+)
+
+const slotBudget = computed(() => {
+  const width = viewportWidth.value
+  if (props.compact) {
+    if (width < 440) return 2
+    if (width < 580) return 3
+    return 4
+  }
+  if (width < 420) return 2
+  if (width < 560) return 3
+  if (width < 720) return 4
+  return 6
+})
+
+const directBalls = computed(() => {
+  const list = activeBalls.value
+  const budget = slotBudget.value
+  if (list.length <= budget) return list
+  return list.slice(0, Math.max(1, budget - 1))
+})
+
+const overflowBalls = computed(() => {
+  const list = activeBalls.value
+  const budget = slotBudget.value
+  if (list.length <= budget) return []
+  return list.slice(Math.max(1, budget - 1))
+})
+
+function t(key: string, params?: Record<string, string | number>): string {
+  return translate(props.language, key, params)
+}
+
+function formatTooltip(ball: FloatingBallItem): string {
+  const base = ball.savedUrl
+    ? t('settings.floatingBall.hoverSavedTip', {
+        name: ball.name,
+        target: formatFloatingBallUrlLabel(ball.savedUrl),
+      })
+    : t('settings.floatingBall.hoverEmptyToolbarTip', {
+        name: ball.name,
+      })
+  if (!ball.keymap) return base
+  return t('settings.floatingBall.hoverWithShortcutTip', {
+    tip: base,
+    shortcut: formatBookmarkKeymapLabel(ball.keymap, props.language),
+  })
+}
+
+function buildSavedTintFill(ball: FloatingBallItem): string {
+  const { r, g, b } = hexToRgb(ball.color)
+  return `rgba(${r}, ${g}, ${b}, 0.11)`
+}
+
+function onWindowResize(): void {
+  if (typeof window !== 'undefined') {
+    viewportWidth.value = window.innerWidth
+  }
+}
+
+function removePressWindowListeners(): void {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('pointerup', onWindowPointerFinish)
+  window.removeEventListener('pointercancel', onWindowPointerFinish)
+  window.removeEventListener('blur', onWindowBlur)
+}
+
+function clearLongPressTimers(): void {
+  if (longPressTimer !== null) {
+    window.clearTimeout(longPressTimer)
+    longPressTimer = null
+  }
+  if (ringRafId !== null) {
+    window.cancelAnimationFrame(ringRafId)
+    ringRafId = null
+  }
+}
+
+function clearSuppressNextClick(): void {
+  suppressNextClickBallId = null
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+    suppressClickResetTimer = null
+  }
+}
+
+function cancelPress(): void {
+  clearLongPressTimers()
+  removePressWindowListeners()
+  pressingBallId.value = null
+  pressProgress.value = 0
+  activePointerId = null
+  activeButtonEl = null
+  pendingReleasePointerId = null
+  pendingReleaseBallId = null
+}
+
+function onWindowBlur(): void {
+  cancelPress()
+  clearSuppressNextClick()
+}
+
+function scheduleSuppressClick(ballId: string): void {
+  suppressNextClickBallId = ballId
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+  }
+  suppressClickResetTimer = window.setTimeout(() => {
+    suppressNextClickBallId = null
+    suppressClickResetTimer = null
+  }, 0)
+}
+
+function holdSuppressClickUntilRelease(ballId: string, pointerId: number): void {
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+    suppressClickResetTimer = null
+  }
+  suppressNextClickBallId = ballId
+  pendingReleasePointerId = pointerId
+  pendingReleaseBallId = ballId
+}
+
+function triggerSavedFlash(ballId: string): void {
+  justSavedBallId.value = ballId
+  if (savedFlashTimer !== null) {
+    window.clearTimeout(savedFlashTimer)
+  }
+  savedFlashTimer = window.setTimeout(() => {
+    if (justSavedBallId.value === ballId) {
+      justSavedBallId.value = null
+    }
+    savedFlashTimer = null
+  }, SAVED_FLASH_DURATION_MS)
+}
+
+function tickRingProgress(): void {
+  if (!pressingBallId.value) return
+  const elapsed = performance.now() - pressStartMs
+  const progress = Math.min(1, Math.max(0, elapsed / FLOATING_BALL_LONG_PRESS_MS))
+  pressProgress.value = progress
+  if (progress < 1) {
+    ringRafId = window.requestAnimationFrame(tickRingProgress)
+  } else {
+    ringRafId = null
+  }
+}
+
+function onBallPointerDown(ballId: string, event: PointerEvent): void {
+  if (event.button !== 0 || (event.pointerType === 'touch' && !event.isPrimary)) {
+    return
+  }
+  cancelPress()
+  clearSuppressNextClick()
+  activePointerId = event.pointerId
+  activeButtonEl = (event.currentTarget as HTMLElement | null) ?? null
+  pressingBallId.value = ballId
+  pressStartX = event.clientX
+  pressStartY = event.clientY
+  pressStartMs = performance.now()
+  pressProgress.value = 0
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerup', onWindowPointerFinish)
+    window.addEventListener('pointercancel', onWindowPointerFinish)
+    window.addEventListener('blur', onWindowBlur)
+    if (typeof window.requestAnimationFrame === 'function') {
+      ringRafId = window.requestAnimationFrame(tickRingProgress)
+    }
+    const startedPointerId = event.pointerId
+    longPressTimer = window.setTimeout(() => {
+      longPressTimer = null
+      if (pressingBallId.value !== ballId || activePointerId !== startedPointerId) return
+      const buttonEl = activeButtonEl
+      pressProgress.value = 1
+      clearLongPressTimers()
+      pressingBallId.value = null
+      pressProgress.value = 0
+      activePointerId = null
+      activeButtonEl = null
+      holdSuppressClickUntilRelease(ballId, startedPointerId)
+      triggerSavedFlash(ballId)
+      buttonEl?.blur?.()
+      emit('save', ballId)
+    }, FLOATING_BALL_LONG_PRESS_MS)
+  }
+}
+
+function onBallPointerMove(ballId: string, event: PointerEvent): void {
+  if (pressingBallId.value !== ballId || event.pointerId !== activePointerId) return
+  if (Math.hypot(event.clientX - pressStartX, event.clientY - pressStartY) > CANCEL_MOVE_THRESHOLD_PX) {
+    const pointerId = activePointerId
+    clearLongPressTimers()
+    pressingBallId.value = null
+    pressProgress.value = 0
+    activePointerId = null
+    activeButtonEl = null
+    holdSuppressClickUntilRelease(ballId, pointerId)
+  }
+}
+
+function onBallPointerLeave(ballId: string): void {
+  if (pressingBallId.value === ballId && activePointerId !== null) {
+    const pointerId = activePointerId
+    clearLongPressTimers()
+    pressingBallId.value = null
+    pressProgress.value = 0
+    activePointerId = null
+    activeButtonEl = null
+    holdSuppressClickUntilRelease(ballId, pointerId)
+  }
+}
+
+function onBallPointerUp(ballId: string, event: PointerEvent): void {
+  if (pressingBallId.value !== ballId || event.pointerId !== activePointerId) return
+  const buttonEl = (event.currentTarget as HTMLElement | null) ?? activeButtonEl
+  cancelPress()
+  scheduleSuppressClick(ballId)
+  buttonEl?.blur?.()
+  emit('navigate', ballId)
+}
+
+function onWindowPointerFinish(event: PointerEvent): void {
+  if (pendingReleasePointerId !== null && event.pointerId === pendingReleasePointerId) {
+    const ballId = pendingReleaseBallId
+    pendingReleasePointerId = null
+    pendingReleaseBallId = null
+    removePressWindowListeners()
+    if (ballId) {
+      scheduleSuppressClick(ballId)
+    }
+    return
+  }
+  if (activePointerId === null || event.pointerId !== activePointerId) return
+  cancelPress()
+}
+
+function onBallClick(ballId: string, event: MouseEvent): void {
+  if (suppressNextClickBallId === ballId) {
+    suppressNextClickBallId = null
+    return
+  }
+  ;(event.currentTarget as HTMLElement | null)?.blur?.()
+  emit('navigate', ballId)
+}
+
+watch(
+  () => directBalls.value.map((ball) => ball.id).join('|'),
+  () => {
+    if (
+      pressingBallId.value &&
+      !directBalls.value.some((ball) => ball.id === pressingBallId.value)
+    ) {
+      cancelPress()
+    }
+  },
+)
+
+function onBallContextMenu(ballId: string, event: MouseEvent): void {
+  if (pressingBallId.value === ballId) {
+    scheduleSuppressClick(ballId)
+    cancelPress()
+  }
+  emit('context-menu', {
+    ballId,
+    anchorX: Math.round(event.clientX),
+  })
+}
+
+function onOverflowTrigger(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : Math.round(event.clientX)
+  emit('overflow-menu', {
+    ballIds: overflowBalls.value.map((ball) => ball.id),
+    anchorX,
+  })
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    viewportWidth.value = window.innerWidth
+    window.addEventListener('resize', onWindowResize)
+  }
+})
+
+onBeforeUnmount(() => {
+  cancelPress()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onWindowResize)
+  }
+  if (savedFlashTimer !== null) {
+    window.clearTimeout(savedFlashTimer)
+    savedFlashTimer = null
+  }
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+    suppressClickResetTimer = null
+  }
+})
+</script>
+
+<template>
+  <div
+    v-if="isVisible"
+    data-testid="toolbar-floating-ball-strip"
+    class="titlebar-no-drag inline-flex items-center gap-0.5 shrink-0"
+  >
+    <span
+      class="w-px h-3.5 mx-0.5 shrink-0 bg-black/[0.10] dark:bg-white/[0.14]"
+      aria-hidden="true"
+    />
+
+    <button
+      v-for="ball in directBalls"
+      :key="ball.id"
+      type="button"
+      :data-testid="`toolbar-floating-ball-btn-${ball.id}`"
+      :data-saved="ball.savedUrl ? 'true' : 'false'"
+      :data-pressing="pressingBallId === ball.id ? 'true' : 'false'"
+      class="titlebar-no-drag relative rounded-lg flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 select-none"
+      :class="[
+        buttonSizeClass,
+        TOOLBAR_BTN_SURFACE_CLASS,
+        pressingBallId === ball.id ? 'scale-[0.94] bg-black/[0.08] dark:bg-white/[0.12]' : '',
+        justSavedBallId === ball.id
+          ? 'ring-2 ring-emerald-400/80 bg-emerald-500/15 scale-[1.04]'
+          : '',
+      ]"
+      :title="formatTooltip(ball)"
+      :aria-label="formatTooltip(ball)"
+      @pointerdown="onBallPointerDown(ball.id, $event)"
+      @pointermove="onBallPointerMove(ball.id, $event)"
+      @pointerleave="onBallPointerLeave(ball.id)"
+      @pointerup="onBallPointerUp(ball.id, $event)"
+      @click="onBallClick(ball.id, $event)"
+      @contextmenu.prevent="onBallContextMenu(ball.id, $event)"
+    >
+      <svg
+        v-if="pressingBallId === ball.id"
+        viewBox="0 0 28 28"
+        class="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+        aria-hidden="true"
+      >
+        <rect
+          x="1.5"
+          y="1.5"
+          width="25"
+          height="25"
+          rx="7"
+          fill="none"
+          :stroke="ball.color"
+          stroke-width="2"
+          stroke-linecap="round"
+          pathLength="100"
+          stroke-dasharray="100"
+          :stroke-dashoffset="100 * (1 - pressProgress)"
+        />
+      </svg>
+
+      <!-- Crisp 14px line-art AssistiveTouch icon matching the toolbar's Lucide stroke weight -->
+      <svg
+        viewBox="0 0 24 24"
+        class="w-3.5 h-3.5 shrink-0 pointer-events-none"
+        aria-hidden="true"
+      >
+        <template v-if="ball.savedUrl">
+          <rect
+            x="2.5"
+            y="2.5"
+            width="19"
+            height="19"
+            rx="5.5"
+            :fill="buildSavedTintFill(ball)"
+            :stroke="ball.color"
+            stroke-width="1.8"
+          />
+          <circle cx="12" cy="12" r="3.3" :fill="ball.color" />
+        </template>
+        <template v-else>
+          <rect
+            x="2.5"
+            y="2.5"
+            width="19"
+            height="19"
+            rx="5.5"
+            fill="none"
+            :stroke="ball.color"
+            stroke-width="1.75"
+            stroke-opacity="0.62"
+          />
+          <circle
+            cx="12"
+            cy="12"
+            r="2.8"
+            fill="none"
+            :stroke="ball.color"
+            stroke-width="1.65"
+            stroke-opacity="0.62"
+          />
+        </template>
+      </svg>
+    </button>
+
+    <button
+      v-if="overflowBalls.length > 0"
+      type="button"
+      data-testid="toolbar-floating-ball-overflow"
+      :data-overflow-count="overflowBalls.length"
+      class="titlebar-no-drag w-5 h-5 min-[360px]:w-5 min-[360px]:h-6 min-[420px]:w-6 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0 select-none"
+      :class="TOOLBAR_BTN_SURFACE_CLASS"
+      :title="t('settings.floatingBall.toolbarOverflowTip', { count: overflowBalls.length })"
+      :aria-label="t('settings.floatingBall.toolbarOverflowTip', { count: overflowBalls.length })"
+      @click="onOverflowTrigger"
+      @contextmenu.prevent="onOverflowTrigger"
+    >
+      <ChevronsRight class="w-3.5 h-3.5" :stroke-width="1.75" />
+    </button>
+  </div>
+</template>

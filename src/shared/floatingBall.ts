@@ -23,6 +23,10 @@ export const FLOATING_BALL_PRESET_COLORS: readonly string[] = [
 import { isUnsupportedMouseKeymap } from './bookmarks'
 import { isGBFGamePageHost } from './types'
 
+export type FloatingBallDisplayMode = 'overlay' | 'toolbar'
+
+export const DEFAULT_FLOATING_BALL_DISPLAY_MODE: FloatingBallDisplayMode = 'overlay'
+
 export interface FloatingBallPosition {
   xRatio: number
   yRatio: number
@@ -32,6 +36,7 @@ export interface FloatingBallItem {
   id: string
   name: string
   enabled: boolean
+  displayMode: FloatingBallDisplayMode
   color: string
   opacity: number
   keymap: string
@@ -53,6 +58,7 @@ export interface FloatingBallConfigPatch {
 
 export interface FloatingBallCreateInput {
   name?: string
+  displayMode?: FloatingBallDisplayMode
   color?: string
   opacity?: number
   keymap?: string
@@ -62,6 +68,7 @@ export interface FloatingBallCreateInput {
 export interface FloatingBallItemPatch {
   name?: string
   enabled?: boolean
+  displayMode?: FloatingBallDisplayMode
   color?: string
   opacity?: number
   keymap?: string
@@ -132,6 +139,7 @@ export function createDefaultFloatingBallItem(
     id: `ball-${idNum}`,
     name: `#${idNum}`,
     enabled: true,
+    displayMode: DEFAULT_FLOATING_BALL_DISPLAY_MODE,
     color,
     opacity: DEFAULT_FLOATING_BALL_OPACITY,
     keymap: '',
@@ -150,6 +158,13 @@ export function createDefaultFloatingBallState(): FloatingBallState {
     reloadOnSameUrl: false,
     balls: [createDefaultFloatingBallItem(1)],
   }
+}
+
+export function sanitizeFloatingBallDisplayMode(
+  raw: unknown,
+  fallback: FloatingBallDisplayMode = DEFAULT_FLOATING_BALL_DISPLAY_MODE,
+): FloatingBallDisplayMode {
+  return raw === 'toolbar' || raw === 'overlay' ? raw : fallback
 }
 
 export const DEFAULT_FLOATING_BALL_STATE: FloatingBallState = createDefaultFloatingBallState()
@@ -291,6 +306,7 @@ export function assignFloatingBallKeymap(
 export function sanitizeFloatingBallItem(
   raw: unknown,
   fallbackIndex = 1,
+  fallbackDisplayMode: FloatingBallDisplayMode = DEFAULT_FLOATING_BALL_DISPLAY_MODE,
 ): FloatingBallItem | null {
   if (!raw || typeof raw !== 'object') return null
   const obj = raw as Record<string, unknown>
@@ -306,6 +322,7 @@ export function sanitizeFloatingBallItem(
     id,
     name: sanitizeFloatingBallName(obj.name, `#${fallbackIndex}`),
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+    displayMode: sanitizeFloatingBallDisplayMode(obj.displayMode, fallbackDisplayMode),
     color: sanitizeFloatingBallColor(obj.color),
     opacity: sanitizeFloatingBallOpacity(obj.opacity),
     keymap: sanitizeFloatingBallKeymap(obj.keymap),
@@ -321,13 +338,14 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
   }
   const obj = raw as Record<string, unknown>
   const masterEnabled = typeof obj.enabled === 'boolean' ? obj.enabled : true
+  const legacyDisplayMode = sanitizeFloatingBallDisplayMode(obj.displayMode)
   const reloadOnSameUrl = typeof obj.reloadOnSameUrl === 'boolean' ? obj.reloadOnSameUrl : false
 
   if (Array.isArray(obj.balls)) {
     const balls: FloatingBallItem[] = []
     const seenIds = new Set<string>()
     for (let i = 0; i < obj.balls.length && balls.length < FLOATING_BALL_MAX_COUNT; i += 1) {
-      const item = sanitizeFloatingBallItem(obj.balls[i], i + 1)
+      const item = sanitizeFloatingBallItem(obj.balls[i], i + 1, legacyDisplayMode)
       if (!item) continue
       let uniqueId = item.id
       let suffix = 2
@@ -358,6 +376,7 @@ export function sanitizeFloatingBallState(raw: unknown): FloatingBallState {
       balls: [
         {
           ...base,
+          displayMode: legacyDisplayMode,
           savedUrl,
           savedAt: savedUrl ? rawSavedAt : null,
           position: sanitizeFloatingBallPosition(obj.position),
