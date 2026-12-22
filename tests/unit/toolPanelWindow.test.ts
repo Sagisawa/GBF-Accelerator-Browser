@@ -112,6 +112,11 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
         this.visible = false
         this.emit('hide')
       })
+      minimize = vi.fn(() => {
+        this.minimized = true
+        this.visible = false
+        this.emit('minimize')
+      })
       restore = vi.fn(() => {
         this.minimized = false
         this.emit('restore')
@@ -854,6 +859,113 @@ describe('ToolPanelWindow', () => {
     panel.show({ focus: true })
     expect(onShown).toHaveBeenCalledTimes(2)
     expect(onShown).toHaveBeenLastCalledWith(win)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
+
+  it('stays closed on docked anchor minimize/restore and handles hide-while-minimized cleanly', () => {
+    const dir = makeTempDir()
+    const dockManager = new WindowDockManager({ profileDataDir: dir, platform: 'win32' })
+    const anchor = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
+    anchor.visible = true
+    // Match real Win32 Electron restore() behavior (restoring also makes the window visible)
+    const applyWin32Restore = (w: InstanceType<typeof MockBrowserWindow>) => {
+      w.restore = vi.fn(() => {
+        w.minimized = false
+        w.visible = true
+        w.emit('restore')
+      })
+    }
+    applyWin32Restore(anchor)
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+
+    const onUserHidden = vi.fn()
+    const onShown = vi.fn()
+    const onHidden = vi.fn()
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: false,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: '', title: '' }),
+      navigateGame: vi.fn(),
+      onUserHidden,
+      onShown,
+      onHidden,
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    // Open docked tool panel, then close it
+    panel.show()
+    const win = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+    applyWin32Restore(win)
+    expect(win.isVisible()).toBe(true)
+    expect(onShown).toHaveBeenCalledTimes(1)
+
+    const closeEvent = { preventDefault: vi.fn() }
+    win.emit('close', closeEvent)
+    expect(closeEvent.preventDefault).toHaveBeenCalledTimes(1)
+    expect(onUserHidden).toHaveBeenCalledTimes(1)
+    expect(win.isVisible()).toBe(false)
+    expect(panel.isVisibleDesired()).toBe(false)
+
+    // Minimize and restore main window: closed docked tool panel must NOT reopen
+    win.minimize.mockClear()
+    win.restore.mockClear()
+    anchor.minimize()
+    expect(win.minimize).not.toHaveBeenCalled()
+    expect(win.isMinimized()).toBe(false)
+
+    anchor.restore()
+    expect(win.restore).not.toHaveBeenCalled()
+    expect(win.isVisible()).toBe(false)
+    expect(panel.isVisibleDesired()).toBe(false)
+
+    // Re-open, minimize tool panel itself, then hide/close it: hide() must still call win.hide()
+    // even though isVisible() is false while minimized, and neither anchor restore nor Boss Key
+    // may resurrect the closed panel.
+    panel.show()
+    expect(onShown).toHaveBeenCalledTimes(2)
+    win.minimize()
+    expect(win.isVisible()).toBe(false)
+    expect(win.isMinimized()).toBe(true)
+
+    win.hide.mockClear()
+    panel.hide()
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(win.isVisible()).toBe(false)
+    expect(win.isMinimized()).toBe(true) // Win32 SW_HIDE preserves iconic state
+
+    win.restore.mockClear()
+    anchor.minimize()
+    anchor.restore()
+    expect(win.restore).not.toHaveBeenCalled()
+    expect(win.isVisible()).toBe(false)
+
+    win.showInactive.mockClear()
+    panel.hideForBossKey()
+    panel.restoreFromBossKey()
+    expect(win.showInactive).not.toHaveBeenCalled()
+    expect(win.isVisible()).toBe(false)
+
+    // Explicitly opening the panel again still restores it and triggers onShown
+    panel.show()
+    expect(win.isVisible()).toBe(true)
+    expect(win.isMinimized()).toBe(false)
+    expect(onShown).toHaveBeenCalledTimes(3)
 
     panel.dispose()
     dockManager.dispose()

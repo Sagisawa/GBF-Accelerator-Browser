@@ -2251,4 +2251,117 @@ describe('WindowDockManager anchor sync and persistence', () => {
     vi.useRealTimers()
     mgr.dispose()
   })
+
+  it('does not minimize or reopen hidden docked windows when the anchor minimizes and restores on Windows', () => {
+    const dir = makeTempDir()
+    const mgr = new WindowDockManager({ profileDataDir: dir, platform: 'win32' })
+
+    // Match real Win32 Electron BrowserWindow semantics:
+    // - minimize() sets isMinimized=true and isVisible=false (even when already hidden)
+    // - hide() sets isVisible=false while leaving isMinimized unchanged (WS_MINIMIZE persists)
+    // - restore() sets isMinimized=false and isVisible=true (pops the window back onto screen)
+    const createWin32Window = (bounds: WindowBounds) => {
+      const win = new MockBrowserWindow(bounds)
+      const state = { visible: true, minimized: false }
+      win.isVisible = () => state.visible
+      win.isMinimized = () => state.minimized
+      win.minimize = vi.fn(() => {
+        state.minimized = true
+        state.visible = false
+        win.emit('minimize')
+      })
+      win.restore = vi.fn(() => {
+        state.minimized = false
+        state.visible = true
+        win.emit('restore')
+      })
+      win.showInactive = vi.fn(() => {
+        state.minimized = false
+        state.visible = true
+        win.emit('show')
+      })
+      win.hide = vi.fn(() => {
+        state.visible = false
+        win.emit('hide')
+      })
+      return win
+    }
+
+    const anchorWin = createWin32Window({ x: 200, y: 100, width: 520, height: 780 })
+    const panelWin = createWin32Window({ x: 720, y: 100, width: 380, height: 780 })
+    const companionWin = createWin32Window({ x: 1100, y: 100, width: 400, height: 780 })
+
+    let wantPanelVisible = true
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BrowserWindow)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: panelWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+      matchAnchorHeightWhenDocked: true,
+      shouldAutoShowWithAnchor: () => wantPanelVisible,
+    })
+    mgr.registerWindow({
+      windowKey: 'companion:1',
+      kind: 'companion',
+      win: companionWin as unknown as Electron.BrowserWindow,
+      defaultDockSide: 'right',
+    })
+
+    // 1) User closes the docked tool panel (hidden, not destroyed), then minimizes & restores anchor
+    wantPanelVisible = false
+    panelWin.hide()
+    panelWin.minimize.mockClear()
+    panelWin.restore.mockClear()
+    companionWin.minimize.mockClear()
+    companionWin.restore.mockClear()
+
+    anchorWin.minimize()
+    expect(panelWin.minimize).not.toHaveBeenCalled()
+    expect(panelWin.isMinimized()).toBe(false)
+    expect(companionWin.minimize).toHaveBeenCalledTimes(1)
+    expect(companionWin.isMinimized()).toBe(true)
+
+    anchorWin.restore()
+    expect(panelWin.restore).not.toHaveBeenCalled()
+    expect(panelWin.isVisible()).toBe(false)
+    expect(companionWin.restore).toHaveBeenCalledTimes(1)
+    expect(companionWin.isVisible()).toBe(true)
+
+    // 2) Docked window minimized by user and then hidden (Win32 keeps isMinimized=true after hide())
+    // must still stay hidden on anchor minimize/restore — even without shouldAutoShowWithAnchor
+    companionWin.minimize()
+    companionWin.hide()
+    expect(companionWin.isVisible()).toBe(false)
+    expect(companionWin.isMinimized()).toBe(true)
+    companionWin.minimize.mockClear()
+    companionWin.restore.mockClear()
+
+    anchorWin.minimize()
+    expect(companionWin.minimize).not.toHaveBeenCalled()
+    anchorWin.restore()
+    expect(companionWin.restore).not.toHaveBeenCalled()
+    expect(companionWin.isVisible()).toBe(false)
+
+    // 3) Once shown again, docked window resumes following anchor minimize/restore normally
+    wantPanelVisible = true
+    panelWin.showInactive()
+    companionWin.showInactive()
+    panelWin.minimize.mockClear()
+    panelWin.restore.mockClear()
+    companionWin.minimize.mockClear()
+    companionWin.restore.mockClear()
+
+    anchorWin.minimize()
+    expect(panelWin.minimize).toHaveBeenCalledTimes(1)
+    expect(companionWin.minimize).toHaveBeenCalledTimes(1)
+
+    anchorWin.restore()
+    expect(panelWin.restore).toHaveBeenCalledTimes(1)
+    expect(panelWin.isVisible()).toBe(true)
+    expect(companionWin.restore).toHaveBeenCalledTimes(1)
+    expect(companionWin.isVisible()).toBe(true)
+
+    mgr.dispose()
+  })
 })

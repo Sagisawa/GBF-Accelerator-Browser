@@ -563,11 +563,11 @@ export class ToolPanelWindow {
     if (this.isDisposed) return
     this.visibleDesired = true
     const win = this.ensureWindow()
+    const wasVisible = win.isVisible()
     if (win.isMinimized()) {
       win.restore()
     }
-    const isVisible = win.isVisible()
-    if (!isVisible) {
+    if (!win.isVisible()) {
       this.dockManager.prepareWindowForShow(TOOL_PANEL_WINDOW_KEY)
       if (options?.focus === false) {
         win.showInactive()
@@ -580,7 +580,7 @@ export class ToolPanelWindow {
     this.dockManager.syncAllDockedWindows()
     this.updateSidePanelBounds()
     this.ensureSidePanelMountedWhenVisible()
-    if (!isVisible) {
+    if (!wasVisible) {
       this.options.onShown?.(win)
     }
   }
@@ -590,7 +590,7 @@ export class ToolPanelWindow {
     this.unmountPrimarySidePanel(true)
     const win = this.getWindow()
     if (!win) return
-    if (win.isVisible()) {
+    if (win.isVisible() || win.isMinimized()) {
       win.hide()
     }
     this.dockManager.syncAllDockedWindows()
@@ -599,7 +599,7 @@ export class ToolPanelWindow {
 
   hideForBossKey(): void {
     const win = this.getWindow()
-    if (!win) {
+    if (!win || !this.visibleDesired) {
       this.wasVisibleBeforeBossKey = false
       this.wasMinimizedBeforeBossKey = false
       return

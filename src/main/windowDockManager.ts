@@ -93,6 +93,7 @@ interface ManagedDockWindow {
   isMacChildAttached: boolean
   suppressNativeAttach: boolean
   isUserDragging: boolean
+  isHidden: boolean
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked: boolean
   autoFlipSideWhenBlocked: boolean
@@ -1146,9 +1147,12 @@ export class WindowDockManager {
       this.runWithSyncGuard(() => {
         for (const entry of this.managedWindows.values()) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
-          if (!entry.win.isMinimized()) {
-            entry.win.minimize()
-          }
+          // Never minimize a hidden window (e.g. a closed ToolPanelWindow): on Windows,
+          // calling minimize() on a hidden HWND marks it iconic so the subsequent anchor
+          // restore() would call restore() and pop the closed window back open.
+          if (!entry.win.isVisible() || entry.win.isMinimized()) continue
+          entry.isHidden = false
+          entry.win.minimize()
         }
       })
     }
@@ -1161,6 +1165,10 @@ export class WindowDockManager {
           entry.lastAnchorBoundsAfterSync = null
           entry.lastSyncedSize = null
           entry.lastObservedSizeAfterSync = null
+          // Skip windows that were hidden (even if Win32 left WS_MINIMIZE set after hide())
+          // or explicitly opt out of auto-showing with the anchor.
+          if (entry.isHidden) continue
+          if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
           if (entry.win.isMinimized()) {
             entry.win.restore()
           }
@@ -1179,6 +1187,7 @@ export class WindowDockManager {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
           if (entry.shouldAutoShowWithAnchor && !entry.shouldAutoShowWithAnchor()) continue
           if (!entry.win.isVisible()) {
+            entry.isHidden = false
             entry.win.showInactive()
           }
         }
@@ -1191,6 +1200,7 @@ export class WindowDockManager {
         for (const entry of this.managedWindows.values()) {
           if (entry.dockSide === 'none' || entry.win.isDestroyed()) continue
           if (entry.win.isVisible()) {
+            entry.isHidden = true
             entry.win.hide()
           }
         }
@@ -1650,6 +1660,14 @@ export class WindowDockManager {
       onChildDetachTrigger()
     }
 
+    const onChildHide = (): void => {
+      const current = this.managedWindows.get(options.windowKey)
+      if (current) {
+        current.isHidden = true
+      }
+      onChildHideOrClose()
+    }
+
     const onChildAttachRefresh = (): void => {
       if (this.isSyncing || options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
@@ -1659,6 +1677,14 @@ export class WindowDockManager {
           this.syncAllDockedWindows()
         }
       }
+    }
+
+    const onChildShowOrRestore = (): void => {
+      const current = this.managedWindows.get(options.windowKey)
+      if (current) {
+        current.isHidden = false
+      }
+      onChildAttachRefresh()
     }
 
     const onChildAlwaysOnTopChanged = (): void => {
@@ -1727,13 +1753,13 @@ export class WindowDockManager {
     }
     options.win.on('resize', onResize)
     options.win.on('focus', onChildFocus)
-    options.win.on('hide', onChildHideOrClose)
+    options.win.on('hide', onChildHide)
     options.win.on('minimize', onChildHideOrClose)
     options.win.on('maximize', onChildDetachTrigger)
     options.win.on('enter-full-screen', onChildDetachTrigger)
     options.win.on('close', onChildHideOrClose)
-    options.win.on('show', onChildAttachRefresh)
-    options.win.on('restore', onChildAttachRefresh)
+    options.win.on('show', onChildShowOrRestore)
+    options.win.on('restore', onChildShowOrRestore)
     options.win.on('unmaximize', onChildAttachRefresh)
     options.win.on('leave-full-screen', onChildAttachRefresh)
     options.win.on('always-on-top-changed', onChildAlwaysOnTopChanged)
@@ -1754,6 +1780,11 @@ export class WindowDockManager {
       isMacChildAttached: false,
       suppressNativeAttach: false,
       isUserDragging: false,
+      isHidden:
+        !options.win.isDestroyed() &&
+        typeof options.win.isVisible === 'function' &&
+        !options.win.isVisible() &&
+        !(typeof options.win.isMinimized === 'function' && options.win.isMinimized()),
       onDockSideChanged: options.onDockSideChanged,
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
@@ -1783,13 +1814,13 @@ export class WindowDockManager {
           }
           options.win.removeListener('resize', onResize)
           options.win.removeListener('focus', onChildFocus)
-          options.win.removeListener('hide', onChildHideOrClose)
+          options.win.removeListener('hide', onChildHide)
           options.win.removeListener('minimize', onChildHideOrClose)
           options.win.removeListener('maximize', onChildDetachTrigger)
           options.win.removeListener('enter-full-screen', onChildDetachTrigger)
           options.win.removeListener('close', onChildHideOrClose)
-          options.win.removeListener('show', onChildAttachRefresh)
-          options.win.removeListener('restore', onChildAttachRefresh)
+          options.win.removeListener('show', onChildShowOrRestore)
+          options.win.removeListener('restore', onChildShowOrRestore)
           options.win.removeListener('unmaximize', onChildAttachRefresh)
           options.win.removeListener('leave-full-screen', onChildAttachRefresh)
           options.win.removeListener('always-on-top-changed', onChildAlwaysOnTopChanged)
