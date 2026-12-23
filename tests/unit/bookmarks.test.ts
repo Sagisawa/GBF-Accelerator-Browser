@@ -38,6 +38,7 @@ import {
   isLegacyOverlayOnlyBookmarkPayload,
   isTopBarOrderCustomized,
   localizeDefaultBookmarks,
+  mergeOverlayBookmarkStatePreservingTopBar,
   moveTopBarBookmarkInState,
   reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
@@ -149,8 +150,18 @@ describe('bookmarks', () => {
     expect(describeKeyboardKey({ key: 'ArrowUp', code: 'ArrowUp' })).toBe('↑')
     expect(describeKeyboardKey({ key: ' ', code: 'Space' })).toBe('Space')
     expect(describeKeyboardKey({ key: 'Escape', code: 'Escape' })).toBe('Esc')
-    expect(describeKeyboardKey({ key: '1', code: 'Numpad1' })).toBe('Num1')
+    expect(describeKeyboardKey({ key: '1', code: 'Numpad1' })).toBe('1')
+    expect(describeKeyboardKey({ key: '0', code: 'Numpad0' })).toBe('0')
+    expect(describeKeyboardKey({ key: '9', code: 'Numpad9', ctrlKey: true })).toBe('Ctrl+9')
+    expect(describeKeyboardKey({ key: 'End', code: 'Numpad1' })).toBe('End')
+    expect(describeKeyboardKey({ key: 'ArrowDown', code: 'Numpad2' })).toBe('↓')
+    expect(describeKeyboardKey({ key: 'PageDown', code: 'Numpad3' })).toBe('PageDown')
+    expect(describeKeyboardKey({ key: 'Home', code: 'Numpad7' })).toBe('Home')
+    expect(describeKeyboardKey({ key: 'PageUp', code: 'Numpad9' })).toBe('PageUp')
+    expect(describeKeyboardKey({ key: 'Insert', code: 'Numpad0' })).toBe('Insert')
+    expect(describeKeyboardKey({ key: 'Clear', code: 'Numpad5' })).toBe('Clear')
     expect(describeKeyboardKey({ key: '+', code: 'NumpadAdd' })).toBe('Num+')
+    expect(describeKeyboardKey({ key: 'Enter', code: 'NumpadEnter' })).toBe('NumEnter')
     expect(
       describeKeyboardKey({
         key: 'r',
@@ -631,12 +642,59 @@ describe('bookmarks', () => {
     expect(manager.handleMouseKeymap('鼠标中键', 'game')).toBe(true)
     expect(navigated).toEqual(['https://game.granbluefantasy.jp/#coopraid/offer/null/0/1'])
 
-    // setList deduplicates any duplicate keymaps passed in
+    // setList deduplicates any duplicate keymaps passed in (including legacy Num0-Num9 aliases)
     const dupState = manager.setList([
       { name: 'A1', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: 'Q' },
       { name: 'A2', url: '#trial_battle', background: '#eee3c8', index: 2, parent: 0, keymap: 'Q' },
+      { name: 'D1', url: '#coopraid', background: '#ffeb3b', index: 3, parent: 0, keymap: '1' },
+      { name: 'D2', url: '#arcarum2', background: '#259a80', index: 4, parent: 0, keymap: 'Num1' },
+      { name: 'D3', url: '#arcarum3', background: '#cddc39', index: 5, parent: 0, keymap: 'Ctrl+Num2' },
+      { name: 'Op', url: '#shop', background: '#8dc3dd', index: 6, parent: 0, keymap: 'Num+' },
     ])
-    expect(dupState.list.map((b) => b.keymap)).toEqual(['Q', ''])
+    expect(dupState.list.map((b) => b.keymap)).toEqual(['Q', '', '1', '', 'Ctrl+2', 'Num+'])
+
+    // Both top-row Digit1 and Numpad1 trigger the bookmark bound to '1'
+    navigated.length = 0
+    expect(
+      manager.handleBeforeInputEvent(
+        {
+          type: 'keyDown',
+          key: '1',
+          code: 'Numpad1',
+          isAutoRepeat: false,
+          isComposing: false,
+          shift: false,
+          control: false,
+          alt: false,
+          meta: false,
+          modifiers: [],
+          location: 3,
+        },
+        'game',
+      ),
+    ).toBe(true)
+    expect(
+      manager.handleBeforeInputEvent(
+        {
+          type: 'keyDown',
+          key: '2',
+          code: 'Numpad2',
+          isAutoRepeat: false,
+          isComposing: false,
+          shift: false,
+          control: true,
+          alt: false,
+          meta: false,
+          modifiers: ['control'],
+          location: 3,
+        },
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual([
+      'https://game.granbluefantasy.jp/#coopraid',
+      'https://game.granbluefantasy.jp/#arcarum3',
+    ])
 
     manager.dispose()
   })
@@ -2091,6 +2149,150 @@ describe('bookmarks', () => {
     expect(isBookmarkShownInOverlay(importedPlaceholder!)).toBe(true)
     expect(isBookmarkShownInTopBar(importedPlaceholder!)).toBe(false)
     expect(importedPlaceholder!.id).not.toBe('bm-p0-i3')
+
+    manager.dispose()
+  })
+
+  it('normalizes legacy Num0-Num9 keymaps on load, warnings, and top-bar merge', () => {
+    const warnings: string[] = []
+    const sanitized = sanitizeBookmarkState(
+      {
+        data: [
+          { name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '1' },
+          { name: '共斗', url: '#coopraid', background: '#ffeb3b', index: 2, parent: 0, keymap: 'Num1' },
+          { name: '木桩', url: '#trial_battle', background: '#eee3c8', index: 3, parent: 0, keymap: 'Alt+Num2' },
+        ],
+        config: {},
+      },
+      { warnings, language: 'zh' },
+    )
+    expect(sanitized.list.map((b) => b.keymap)).toEqual(['1', '', 'Alt+2'])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('共斗')
+    expect(warnings[0]).toContain('1')
+
+    // Preserved top-bar item with unnormalized legacy 'Num1' yields to incoming overlay item bound to '1'
+    const merged = mergeOverlayBookmarkStatePreservingTopBar(
+      {
+        list: [
+          {
+            id: 'bm-top',
+            name: '顶栏保留',
+            url: '#arcarum2',
+            background: '#259a80',
+            index: 1,
+            parent: 0,
+            keymap: 'Num1',
+            showInOverlay: false,
+          },
+          {
+            id: 'bm-top-2',
+            name: '顶栏保留2',
+            url: '#arcarum3',
+            background: '#cddc39',
+            index: 2,
+            parent: 0,
+            keymap: 'Num3',
+            showInOverlay: false,
+          },
+        ],
+        config: { ...DEFAULT_BOOKMARK_CONFIG },
+      },
+      [
+        {
+          name: '新书签',
+          url: '#coopraid',
+          background: '#ffeb3b',
+          index: 5,
+          parent: 0,
+          keymap: '1',
+        },
+      ],
+      { ...DEFAULT_BOOKMARK_CONFIG },
+    )
+    expect(merged.list.find((item) => item.name === '新书签')?.keymap).toBe('1')
+    expect(merged.list.find((item) => item.name === '顶栏保留')?.keymap).toBe('')
+    expect(merged.list.find((item) => item.name === '顶栏保留2')?.keymap).toBe('3')
+
+    // Legacy persisted bookmarks.json with Num1 loads normalized and triggers on top-row Digit1
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-legacy-numpad-'))
+    tempDirs.push(userDataDir)
+    fs.writeFileSync(
+      path.join(userDataDir, 'bookmarks.json'),
+      JSON.stringify({
+        list: [
+          {
+            id: 'bm-legacy',
+            name: '旧小键盘书签',
+            url: '#trial_battle',
+            background: '#eee3c8',
+            index: 1,
+            parent: 0,
+            keymap: 'Num1',
+          },
+        ],
+        config: { ...DEFAULT_BOOKMARK_CONFIG },
+      }),
+      'utf8',
+    )
+    const navigated: string[] = []
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: { syncLayout: vi.fn() } as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => null,
+        shouldShowOverlay: () => false,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: (url) => navigated.push(url),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    expect(manager.getState().list[0]?.keymap).toBe('1')
+    expect(
+      manager.handleBeforeInputEvent(
+        {
+          type: 'keyDown',
+          key: '1',
+          code: 'Digit1',
+          isAutoRepeat: false,
+          isComposing: false,
+          shift: false,
+          control: false,
+          alt: false,
+          meta: false,
+          modifiers: [],
+          location: 0,
+        },
+        'game',
+      ),
+    ).toBe(true)
+    expect(navigated).toEqual(['https://game.granbluefantasy.jp/#trial_battle'])
+
+    // NumLock-off End on Numpad1 does not misfire the bookmark bound to '1'
+    expect(
+      manager.handleBeforeInputEvent(
+        {
+          type: 'keyDown',
+          key: 'End',
+          code: 'Numpad1',
+          isAutoRepeat: false,
+          isComposing: false,
+          shift: false,
+          control: false,
+          alt: false,
+          meta: false,
+          modifiers: [],
+          location: 3,
+        },
+        'game',
+      ),
+    ).toBe(false)
 
     manager.dispose()
   })

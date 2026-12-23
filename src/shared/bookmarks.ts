@@ -740,6 +740,14 @@ const NUMPAD_SYMBOL_MAP: Record<string, string> = {
 }
 
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS'])
+const NUMPAD_NAVIGATION_KEYS = new Set([
+  'Insert',
+  'End',
+  'PageDown',
+  'Clear',
+  'Home',
+  'PageUp',
+])
 
 export interface KeyboardKeyInput {
   key: string
@@ -748,6 +756,14 @@ export interface KeyboardKeyInput {
   altKey?: boolean
   shiftKey?: boolean
   metaKey?: boolean
+}
+
+const LEGACY_NUMPAD_DIGIT_KEYMAP_RE = /^((?:(?:Ctrl|Alt|Shift|Meta)\+)*)Num([0-9])$/
+
+export function normalizeLegacyNumpadDigitKeymap(keymap: string): string {
+  const trimmed = keymap.trim()
+  if (!trimmed) return ''
+  return trimmed.replace(LEGACY_NUMPAD_DIGIT_KEYMAP_RE, '$1$2')
 }
 
 export function describeKeyboardKey(input: KeyboardKeyInput): string {
@@ -759,6 +775,8 @@ export function describeKeyboardKey(input: KeyboardKeyInput): string {
   let base = ''
   if (KEY_SYMBOL_MAP[rawKey]) {
     base = KEY_SYMBOL_MAP[rawKey]
+  } else if (/^Numpad[0-9]$/.test(code)) {
+    base = NUMPAD_NAVIGATION_KEYS.has(rawKey) ? rawKey : code.slice('Numpad'.length)
   } else if (/^Numpad/.test(code)) {
     base = NUMPAD_SYMBOL_MAP[code] ?? `Num${code.slice('Numpad'.length)}`
   } else if (/^Key[A-Z]$/.test(code)) {
@@ -924,12 +942,12 @@ export function assignBookmarkKeymap(
   if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= list.length) {
     return list.map((item) => ({ ...item }))
   }
-  const cleaned = keymap.trim()
+  const cleaned = normalizeLegacyNumpadDigitKeymap(keymap)
   return list.map((item, idx) => {
     if (idx === targetIndex) {
       return { ...item, keymap: cleaned }
     }
-    if (cleaned && item.keymap.trim() === cleaned) {
+    if (cleaned && normalizeLegacyNumpadDigitKeymap(item.keymap) === cleaned) {
       return { ...item, keymap: '' }
     }
     return { ...item }
@@ -991,7 +1009,7 @@ export function deduplicateBookmarkKeymaps(
 ): BookmarkItem[] {
   const seen = new Set<string>()
   return list.map((item) => {
-    const cleaned = item.keymap.trim()
+    const cleaned = normalizeLegacyNumpadDigitKeymap(item.keymap)
     if (!cleaned) {
       return item.keymap === '' ? { ...item } : { ...item, keymap: '' }
     }
@@ -1029,9 +1047,11 @@ export function sanitizeBookmarkItem(
   const parent = Number.isFinite(rawParent) ? Math.max(0, Math.min(100, Math.trunc(rawParent))) : 0
 
   let keymap = typeof rec.keymap === 'string' ? rec.keymap.trim() : ''
-  keymap = keymap
-    .replace(/鼠标下侧键/g, '鼠标侧键1')
-    .replace(/鼠标上侧键/g, '鼠标侧键2')
+  keymap = normalizeLegacyNumpadDigitKeymap(
+    keymap
+      .replace(/鼠标下侧键/g, '鼠标侧键1')
+      .replace(/鼠标上侧键/g, '鼠标侧键2'),
+  )
   if (keymap && isUnsupportedMouseKeymap(keymap)) {
     warnings?.push(formatUnsupportedMouseKeymapWarning(name, keymap, language))
     keymap = ''
@@ -1492,7 +1512,9 @@ export function mergeOverlayBookmarkStatePreservingTopBar(
   })
 
   const incomingKeymaps = new Set(
-    nextOverlayItems.map((item) => item.keymap.trim()).filter(Boolean),
+    nextOverlayItems
+      .map((item) => normalizeLegacyNumpadDigitKeymap(item.keymap))
+      .filter(Boolean),
   )
   const accumulated: BookmarkItem[] = [...nextOverlayItems]
   const preservedTopBarOnly: BookmarkItem[] = []
@@ -1502,12 +1524,12 @@ export function mergeOverlayBookmarkStatePreservingTopBar(
     }
     // Re-allocate a non-colliding index after incoming overlay slots so preserved top-bar
     // items neither share folder parent IDs with overlay items nor steal incoming keymaps.
-    const cleanedKeymap = entry.item.keymap.trim()
+    const cleanedKeymap = normalizeLegacyNumpadDigitKeymap(entry.item.keymap)
     const next: BookmarkItem = {
       ...entry.item,
       index: allocateAppendedTopBookmarkIndex(accumulated),
       parent: 0,
-      keymap: cleanedKeymap && incomingKeymaps.has(cleanedKeymap) ? '' : entry.item.keymap,
+      keymap: cleanedKeymap && incomingKeymaps.has(cleanedKeymap) ? '' : cleanedKeymap,
       showInOverlay: false,
     }
     delete next.showInTopBar

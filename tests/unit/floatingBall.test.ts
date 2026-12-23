@@ -475,6 +475,9 @@ describe('FloatingBallManager', () => {
 
   it('sanitizes, deduplicates, and triggers keyboard/mouse shortcuts with focus & external-URL guards', () => {
     expect(sanitizeFloatingBallKeymap('  Alt+1  ')).toBe('Alt+1')
+    expect(sanitizeFloatingBallKeymap('  Alt+Num1  ')).toBe('Alt+1')
+    expect(sanitizeFloatingBallKeymap('Num0')).toBe('0')
+    expect(sanitizeFloatingBallKeymap('Num+')).toBe('Num+')
     expect(sanitizeFloatingBallKeymap('鼠标左键')).toBe('')
     expect(sanitizeFloatingBallKeymap('鼠标侧键1')).toBe('鼠标侧键1')
 
@@ -490,6 +493,16 @@ describe('FloatingBallManager', () => {
 
     const reassigned = assignFloatingBallKeymap(sanitized.balls, 'b2', 'F2')
     expect(reassigned.map((b) => b.keymap)).toEqual(['', 'F2', ''])
+
+    const legacyReassigned = assignFloatingBallKeymap(
+      [
+        { ...sanitized.balls[0], id: 'b1', keymap: 'Alt+Num1' },
+        { ...sanitized.balls[1], id: 'b2', keymap: '' },
+      ],
+      'b2',
+      'Alt+1',
+    )
+    expect(legacyReassigned.map((b) => b.keymap)).toEqual(['', 'Alt+1'])
 
     const dir = makeTempDir('fb-shortcuts-')
     const mgr = new FloatingBallManager({ profileDataDir: dir })
@@ -534,6 +547,17 @@ describe('FloatingBallManager', () => {
     expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default')).toBe(true)
     expect(mainHandlers.navigated.at(-1)).toBe('https://game.granbluefantasy.jp/#quest/assist')
     expect(compHandlers.navigated).toHaveLength(0)
+
+    // Numpad digit shares the same binding as top-row digit
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+    expect(
+      mgr.handleBeforeInputEvent(
+        { ...keyEvent, code: 'Numpad1', location: 3 },
+        'game',
+        'default',
+      ),
+    ).toBe(true)
+    expect(mainHandlers.navigated.at(-1)).toBe('https://game.granbluefantasy.jp/#quest/assist')
 
     // Companion window triggers on its own runtime
     expect(mgr.handleBeforeInputEvent(keyEvent, 'game', 'default::companion:1')).toBe(true)

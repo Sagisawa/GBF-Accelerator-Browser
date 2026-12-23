@@ -20,7 +20,7 @@ export const FLOATING_BALL_PRESET_COLORS: readonly string[] = [
   '#a78bfa',
 ]
 
-import { isUnsupportedMouseKeymap } from './bookmarks'
+import { isUnsupportedMouseKeymap, normalizeLegacyNumpadDigitKeymap } from './bookmarks'
 import { isGBFGamePageHost } from './types'
 
 export type FloatingBallDisplayMode = 'overlay' | 'toolbar'
@@ -248,7 +248,7 @@ export function sanitizeFloatingBallName(raw: unknown, fallback: string): string
 
 export function sanitizeFloatingBallKeymap(raw: unknown): string {
   if (typeof raw !== 'string') return ''
-  const trimmed = raw.trim().slice(0, 32)
+  const trimmed = normalizeLegacyNumpadDigitKeymap(raw.trim().slice(0, 32))
   if (!trimmed || isUnsupportedMouseKeymap(trimmed)) return ''
   return trimmed
 }
@@ -289,7 +289,7 @@ export function assignFloatingBallKeymap(
         keymap: cleaned,
       }
     }
-    if (cleaned && ball.keymap === cleaned) {
+    if (cleaned && sanitizeFloatingBallKeymap(ball.keymap) === cleaned) {
       return {
         ...ball,
         position: { ...ball.position },
