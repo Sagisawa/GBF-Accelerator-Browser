@@ -1,6 +1,6 @@
 {
   "name": "gbf-accelerator-browser",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Clean-room Electron + Vue 3 browser integrated with GBF-Accelerator",
