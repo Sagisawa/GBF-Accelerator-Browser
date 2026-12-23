@@ -45,6 +45,7 @@ export class BookmarkOverlay {
       preloadFile: 'bookmarkOverlayPreload.js',
       htmlFile: 'bookmarkOverlay.html',
       forwardMouseEvents: true,
+      winClickThroughCursorMode: { kind: 'ipc', channel: IPC_CHANNELS.BOOKMARK_OVERLAY_CURSOR },
       onReady: () => {
         if (this.pendingState) {
           const next = this.pendingState

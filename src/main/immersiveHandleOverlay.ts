@@ -102,6 +102,7 @@ export class ImmersiveHandleOverlay {
       raiseOnShow: true,
       deferShowWhenParentUnfocusedOnMac: true,
       preArmInteractiveFromCursorPoll: true,
+      winClickThroughCursorMode: { kind: 'main-hit-test' },
       shouldBeInteractiveAt: (pt) => this.isPointOverHandle(pt.x, pt.y),
       onStaleInteractionEnd: () => {
         this.endDrag(true)

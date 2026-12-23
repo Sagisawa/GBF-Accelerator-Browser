@@ -214,7 +214,11 @@ describe('ImmersiveHandleOverlay', () => {
       height: IMMERSIVE_HANDLE_HEIGHT,
     })
     expect(win.setIgnoreMouseEvents).toHaveBeenCalledTimes(1)
-    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    if (process.platform === 'win32') {
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+    } else {
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    }
     expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
     expect(win.showInactive).toHaveBeenCalledTimes(1)
     expect(overlay.ownsWebContents(win.webContents as unknown as Electron.WebContents)).toBe(true)
@@ -291,7 +295,11 @@ describe('ImmersiveHandleOverlay', () => {
     overlay.setInteractive(true)
     expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
     overlay.setInteractive(false)
-    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    if (process.platform === 'win32') {
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+    } else {
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    }
 
     overlay.syncLayout({
       visible: false,
@@ -479,11 +487,13 @@ describe('ImmersiveHandleOverlay', () => {
       win.webContents.emit('did-finish-load')
       win.setIgnoreMouseEvents.mockClear()
 
-      // Cursor below the band stays click-through
+      // Cursor below the band stays click-through without sending synthetic mouseMove events
+      win.webContents.sendInputEvent.mockClear()
       cursorPoint.x = 400
       cursorPoint.y = 64 + 30
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
       expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
 
       // Cursor ~15px from the top edge arms interactive immediately on the next poll tick
       cursorPoint.y = 64 + 15
@@ -496,8 +506,9 @@ describe('ImmersiveHandleOverlay', () => {
       win.webContents.sendInputEvent.mockClear()
       cursorPoint.y = 64 + 30
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
       expect(win.webContents.sendInputEvent).toHaveBeenCalledWith({ type: 'mouseLeave', x: -1, y: -1 })
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
 
       // Re-arm and start a drag: moving cursor outside overlay bounds keeps interactive=true until endDrag
       cursorPoint.y = 64 + 10
@@ -512,7 +523,7 @@ describe('ImmersiveHandleOverlay', () => {
       // Ending the drag outside the hit band disarms on the next poll tick
       overlay.endDrag(false)
       vi.advanceTimersByTime(CURSOR_POLL_INTERVAL_MS)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
     } finally {
       overlay.dispose()
       vi.useRealTimers()

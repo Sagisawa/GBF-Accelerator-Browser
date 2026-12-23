@@ -243,6 +243,7 @@ export const IPC_CHANNELS = {
   BOOKMARK_REORDER_TOP_BAR: 'bookmark:reorderTopBar',
   BOOKMARK_SET_HOVERED_INDEX: 'bookmark:setHoveredIndex',
   BOOKMARK_OVERLAY_SET_INTERACTIVE: 'bookmark:overlaySetInteractive',
+  BOOKMARK_OVERLAY_CURSOR: 'bookmark:overlayCursor',
   BOOKMARK_OVERLAY_CONTEXT_MENU: 'bookmark:overlayContextMenu',
   BOOKMARK_HOVER_BIND_MOUSE: 'bookmark:hoverBindMouse',
   BOOKMARK_MOUSE_INPUT: 'bookmark:mouseInput',

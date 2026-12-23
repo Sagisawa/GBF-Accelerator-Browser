@@ -1696,4 +1696,197 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('uses silent click-through without { forward: true } or non-interactive mouseMove when winClickThroughCursorMode is main-hit-test on win32', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    winCursorWatchState.enabled = true
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'floatingBallOverlayPreload.js',
+      htmlFile: 'floatingBallOverlay.html',
+      forwardMouseEvents: true,
+      preArmInteractiveFromCursorPoll: true,
+      winClickThroughCursorMode: { kind: 'main-hit-test' },
+      shouldBeInteractiveAt: (pt) => pt.x >= 200 && pt.x < 248 && pt.y >= 300 && pt.y < 348,
+    })
+
+    try {
+      host.init(parent)
+      const overlayWin = createdWindows[createdWindows.length - 1]
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      overlayWin.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 320, height: 500 })
+      host.showInactive()
+      await Promise.resolve()
+
+      overlayWin.setIgnoreMouseEvents.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+
+      // Moving over non-ball game pixels sends ZERO synthetic mouseMove events
+      cursorState.x = 180
+      cursorState.y = 220
+      winCursorWatchState.emit(parent)
+      cursorState.x = 240
+      cursorState.y = 260
+      winCursorWatchState.emit(parent)
+      expect(overlayWin.setIgnoreMouseEvents).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      // Moving outside bounds from non-interactive state sends ZERO mouseMove/mouseLeave
+      cursorState.x = 20
+      cursorState.y = 20
+      winCursorWatchState.emit(parent)
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      // Entering the ball arms interactive and dispatches a single mouseMove for immediate :hover
+      cursorState.x = 320
+      cursorState.y = 420
+      winCursorWatchState.emit(parent)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: 220,
+        y: 320,
+      })
+
+      // Leaving the ball disarms back to plain setIgnoreMouseEvents(true) and sends mouseLeave only
+      overlayWin.setIgnoreMouseEvents.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+      cursorState.x = 180
+      cursorState.y = 220
+      winCursorWatchState.emit(overlayWin)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+      expect(overlayWin.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
+
+      // Also verify standalone `main-hit-test` (without `preArmInteractiveFromCursorPoll`)
+      // both arms on enter and disarms on leave without relying on the separate flag.
+      const standaloneHost = new TransparentOverlayWindow({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        preloadFile: 'floatingBallOverlayPreload.js',
+        htmlFile: 'floatingBallOverlay.html',
+        forwardMouseEvents: true,
+        winClickThroughCursorMode: { kind: 'main-hit-test' },
+        shouldBeInteractiveAt: (pt) => pt.x >= 200 && pt.x < 248 && pt.y >= 300 && pt.y < 348,
+      })
+      try {
+        standaloneHost.init(parent)
+        const standaloneWin = createdWindows[createdWindows.length - 1]
+        standaloneWin.webContents.emit('did-finish-load')
+        standaloneHost.setBoundsIfChanged({ x: 100, y: 100, width: 320, height: 500 })
+        standaloneHost.showInactive()
+        await Promise.resolve()
+
+        standaloneWin.setIgnoreMouseEvents.mockClear()
+        standaloneWin.webContents.sendInputEvent.mockClear()
+        cursorState.x = 320
+        cursorState.y = 420
+        winCursorWatchState.emit(parent)
+        expect(standaloneWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+        standaloneWin.setIgnoreMouseEvents.mockClear()
+        standaloneWin.webContents.sendInputEvent.mockClear()
+        cursorState.x = 180
+        cursorState.y = 220
+        winCursorWatchState.emit(standaloneWin)
+        expect(standaloneWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+        expect(standaloneWin.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+          type: 'mouseLeave',
+          x: -1,
+          y: -1,
+        })
+      } finally {
+        standaloneHost.dispose()
+      }
+    } finally {
+      host.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('pushes non-interactive cursor samples via winClickThroughCursorMode ipc on win32 without { forward: true } or sendInputEvent', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    winCursorWatchState.enabled = true
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'bookmarkOverlayPreload.js',
+      htmlFile: 'bookmarkOverlay.html',
+      forwardMouseEvents: true,
+      winClickThroughCursorMode: { kind: 'ipc', channel: 'bookmark:overlayCursor' },
+    })
+
+    try {
+      host.init(parent as unknown as Electron.BrowserWindow)
+      const overlayWin = createdWindows[createdWindows.length - 1]
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      overlayWin.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 150, height: 400 })
+      host.showInactive()
+      await Promise.resolve()
+
+      overlayWin.webContents.send.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+
+      // Moving inside overlay bounds delivers IPC move samples with zero sendInputEvent
+      cursorState.x = 120
+      cursorState.y = 180
+      winCursorWatchState.emit(parent as unknown as Electron.BrowserWindow)
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.send).toHaveBeenCalledTimes(1)
+      expect(overlayWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'move',
+        x: 20,
+        y: 80,
+      })
+
+      // Leaving bounds delivers IPC leave with zero sendInputEvent
+      cursorState.x = 300
+      cursorState.y = 180
+      winCursorWatchState.emit(parent as unknown as Electron.BrowserWindow)
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'leave',
+      })
+
+      // Unfocused anti-wedge disarm resets plain setIgnoreMouseEvents(true) and sends IPC leave
+      host.setInteractive(true)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      parent.isFocused.mockReturnValue(false)
+      overlayWin.setIgnoreMouseEvents.mockClear()
+      overlayWin.webContents.send.mockClear()
+      overlayWin.webContents.sendInputEvent.mockClear()
+      winCursorWatchState.emit(parent as unknown as Electron.BrowserWindow)
+      expect(overlayWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      expect(overlayWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+      expect(overlayWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'leave',
+      })
+    } finally {
+      host.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

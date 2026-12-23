@@ -11,6 +11,7 @@ declare global {
     bookmarkOverlay?: {
       getState(): Promise<BookmarkOverlayState>
       onStateChanged(cb: (state: BookmarkOverlayState) => void): () => void
+      onCursor?(cb: (event: { type: 'move'; x: number; y: number } | { type: 'leave' }) => void): () => void
       activateIndex(index: number): void
       openInCompanion(index: number): void
       setHoveredIndex(index: number | null): void
@@ -40,6 +41,14 @@ if (rootEl) {
 
   document.documentElement.addEventListener('mouseleave', () => {
     controller.handlePointerLeave()
+  })
+
+  window.bookmarkOverlay?.onCursor?.((event) => {
+    if (event.type === 'move') {
+      controller.handlePointerAt(event.x, event.y)
+    } else {
+      controller.handlePointerLeave()
+    }
   })
 
   window.addEventListener('blur', () => {

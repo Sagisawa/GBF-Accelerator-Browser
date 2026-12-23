@@ -92,6 +92,24 @@ export function shouldForwardCursorWhileInteractive(platform: NodeJS.Platform): 
   return platform === 'darwin'
 }
 
+export type OverlayCursorForwardEvent =
+  | { type: 'move'; x: number; y: number }
+  | { type: 'leave' }
+
+/**
+ * win32 only: mutually-exclusive silent click-through cursor strategies that replace
+ * `setIgnoreMouseEvents(true, { forward: true })` (`WH_MOUSE_LL`) and non-interactive
+ * `sendInputEvent({ type: 'mouseMove' })` so transparent overlays above `gameView` never
+ * trigger Win32 `SetCursor(IDC_ARROW)` flicker against `gameView`'s active cursor.
+ * - `'main-hit-test'` (paired with `shouldBeInteractiveAt`): hit-testing stays strictly in
+ *   the main process and only switches interactive on target entry.
+ * - `'ipc'`: pushes `OverlayCursorForwardEvent` samples to `channel` for dynamic DOM
+ *   hit-testing (e.g. side bookmark strip) without invoking Chromium's input/cursor path.
+ */
+export type WinClickThroughCursorMode =
+  | { kind: 'main-hit-test' }
+  | { kind: 'ipc'; channel: string }
+
 export interface TransparentOverlayWindowOptions {
   preloadDir: string
   rendererDir: string
@@ -118,6 +136,11 @@ export interface TransparentOverlayWindowOptions {
    * Prevents a quick press on a thin hit region from slipping through to the window underneath.
    */
   preArmInteractiveFromCursorPoll?: boolean
+  /**
+   * win32 only: silent click-through cursor strategy (see `WinClickThroughCursorMode`).
+   * Omit to use the legacy `setIgnoreMouseEvents(true, { forward: true })` + `sendInputEvent` path.
+   */
+  winClickThroughCursorMode?: WinClickThroughCursorMode
   onInteractiveChanged?: (interactive: boolean) => void
   onStaleInteractionEnd?: () => void
   onReady?: () => void
@@ -144,6 +167,7 @@ export class TransparentOverlayWindow {
   private readonly diagnosticsLabel: string
   private readonly shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
   private readonly preArmInteractiveFromCursorPoll: boolean
+  private readonly winClickThroughCursorMode?: WinClickThroughCursorMode
   private readonly onInteractiveChanged?: (interactive: boolean) => void
   private readonly onStaleInteractionEnd?: () => void
   private readonly onReady?: () => void
@@ -189,6 +213,7 @@ export class TransparentOverlayWindow {
     this.diagnosticsLabel = options.diagnosticsLabel ?? options.htmlFile
     this.shouldBeInteractiveAt = options.shouldBeInteractiveAt
     this.preArmInteractiveFromCursorPoll = Boolean(options.preArmInteractiveFromCursorPoll)
+    this.winClickThroughCursorMode = options.winClickThroughCursorMode
     this.onInteractiveChanged = options.onInteractiveChanged
     this.onStaleInteractionEnd = options.onStaleInteractionEnd
     this.onReady = options.onReady
@@ -641,6 +666,7 @@ export class TransparentOverlayWindow {
       !interactive &&
       !this.isForwardingCursor &&
       !this.preArmInteractiveFromCursorPoll &&
+      !this.isWinMainProcessHitTestOnly() &&
       this.usingNativeWinCursorWatch &&
       this.isVisible()
     ) {
@@ -788,7 +814,11 @@ export class TransparentOverlayWindow {
     if (this.interactive && !shouldForwardCursorWhileInteractive(process.platform)) {
       this.cursorWasInside = false
       this.lastForwardedLocal = null
-      if (this.preArmInteractiveFromCursorPoll && this.shouldBeInteractiveAt && !this.interactionActive) {
+      if (
+        (this.preArmInteractiveFromCursorPoll || this.isWinMainProcessHitTestOnly()) &&
+        this.shouldBeInteractiveAt &&
+        !this.interactionActive
+      ) {
         const stillOverTarget =
           inside &&
           this.shouldBeInteractiveAt({
@@ -797,8 +827,7 @@ export class TransparentOverlayWindow {
           })
         if (!stillOverTarget) {
           this.setInteractive(false)
-          wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
-          wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+          this.dispatchLeaveToOverlay(wc, { fromInteractive: true })
         }
         return
       }
@@ -813,8 +842,7 @@ export class TransparentOverlayWindow {
         !this.parentWindow.isFocused()
       ) {
         this.setInteractive(false)
-        wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
-        wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+        this.dispatchLeaveToOverlay(wc, { fromInteractive: true })
       }
       return
     }
@@ -847,6 +875,16 @@ export class TransparentOverlayWindow {
         if (shouldInteract !== this.interactive) {
           this.setInteractive(shouldInteract)
         }
+      } else if (this.isWinMainProcessHitTestOnly()) {
+        if (
+          !this.interactive &&
+          !this.interactionActive &&
+          this.shouldBeInteractiveAt!({ x: localX, y: localY })
+        ) {
+          this.setInteractive(true)
+          wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+        }
+        return
       } else if (
         this.preArmInteractiveFromCursorPoll &&
         this.shouldBeInteractiveAt &&
@@ -865,7 +903,16 @@ export class TransparentOverlayWindow {
         return
       }
       this.lastForwardedLocal = { x: localX, y: localY }
-      wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+      const winCursorChannel = this.getWinCursorIpcChannel()
+      if (winCursorChannel) {
+        wc.send(winCursorChannel, {
+          type: 'move',
+          x: localX,
+          y: localY,
+        } satisfies OverlayCursorForwardEvent)
+      } else {
+        wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+      }
       return
     }
 
@@ -880,15 +927,49 @@ export class TransparentOverlayWindow {
       ) {
         this.setInteractive(false)
       }
-      wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
-      wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+      this.dispatchLeaveToOverlay(wc, { fromInteractive: false })
     }
+  }
+
+  private dispatchLeaveToOverlay(wc: WebContents, options: { fromInteractive: boolean }): void {
+    const winCursorChannel = this.getWinCursorIpcChannel()
+    if (winCursorChannel) {
+      wc.send(winCursorChannel, { type: 'leave' } satisfies OverlayCursorForwardEvent)
+      return
+    }
+    if (this.isWinMainProcessHitTestOnly()) {
+      if (options.fromInteractive) {
+        wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+      }
+      return
+    }
+    wc.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+    wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+  }
+
+  private isWinMainProcessHitTestOnly(): boolean {
+    return (
+      process.platform === 'win32' &&
+      this.winClickThroughCursorMode?.kind === 'main-hit-test' &&
+      Boolean(this.shouldBeInteractiveAt)
+    )
+  }
+
+  private getWinCursorIpcChannel(): string | null {
+    if (process.platform !== 'win32' || this.winClickThroughCursorMode?.kind !== 'ipc') {
+      return null
+    }
+    return this.winClickThroughCursorMode.channel || null
+  }
+
+  private usesSilentWinClickThrough(): boolean {
+    return this.isWinMainProcessHitTestOnly() || this.getWinCursorIpcChannel() !== null
   }
 
   private applyIgnoreMouseEvents(overlay: BrowserWindow, interactive: boolean): void {
     if (interactive) {
       overlay.setIgnoreMouseEvents(false)
-    } else if (this.forwardMouseEvents) {
+    } else if (this.forwardMouseEvents && !this.usesSilentWinClickThrough()) {
       overlay.setIgnoreMouseEvents(true, { forward: true })
     } else {
       overlay.setIgnoreMouseEvents(true)

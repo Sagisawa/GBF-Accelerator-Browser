@@ -40,6 +40,8 @@ export class FloatingBallOverlay {
       preloadFile: 'floatingBallOverlayPreload.js',
       htmlFile: 'floatingBallOverlay.html',
       forwardMouseEvents: true,
+      preArmInteractiveFromCursorPoll: true,
+      winClickThroughCursorMode: { kind: 'main-hit-test' },
       shouldBeInteractiveAt: (pt) => this.isPointOverBall(pt.x, pt.y),
       onInteractiveChanged: (interactive) => this.handleInteractiveChanged(interactive),
       onStaleInteractionEnd: () => this.finishStaleMacInteraction(),
@@ -214,9 +216,10 @@ export class FloatingBallOverlay {
   private isPointOverBall(localX: number, localY: number): boolean {
     const snapshot = this.lastSnapshot ?? this.pendingSnapshot ?? this.buildSnapshotFromLastLayout()
     if (!snapshot) return false
-    // .floating-ball-btn is 46x46 plus 1px border (48x48); add 1px tolerance for fast sweeps.
-    const minOffset = -1
-    const maxOffset = FLOATING_BALL_SIZE_PX + 3
+    // .floating-ball-btn is 46x46 plus 1px border (48x48); macOS keeps a 1px tolerance for fast sweeps.
+    const minOffset = process.platform === 'darwin' ? -1 : 0
+    const maxOffset =
+      process.platform === 'darwin' ? FLOATING_BALL_SIZE_PX + 3 : FLOATING_BALL_SIZE_PX + 2
     return snapshot.balls.some(
       (b) =>
         localX >= b.pixelPos.x + minOffset &&
