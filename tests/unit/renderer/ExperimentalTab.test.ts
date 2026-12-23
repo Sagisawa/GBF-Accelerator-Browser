@@ -137,7 +137,7 @@ describe('ExperimentalTab.vue', () => {
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.layout.gameEntry = 'gree'
-    expect(store.layout.greeTouchEmulation).toBe('auto')
+    expect(store.layout.greeTouchEmulation).toBe('always')
 
     const setter = vi.spyOn(store, 'setGreeTouchEmulation').mockImplementation(async (mode) => {
       store.layout.greeTouchEmulation = mode
@@ -151,16 +151,16 @@ describe('ExperimentalTab.vue', () => {
     const control = wrapper.get('[data-testid="gree-touch-mode-control"]')
     const buttons = control.findAll('button')
     expect(buttons.map((b) => b.text().trim())).toEqual([
-      translate('zh', 'settings.greeTouch.modeAuto'),
       translate('zh', 'settings.greeTouch.modeAlways'),
+      translate('zh', 'settings.greeTouch.modeAuto'),
       translate('zh', 'settings.greeTouch.modeOff'),
     ])
-    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.autoNote'))
+    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.alwaysNote'))
 
     await buttons[1]!.trigger('click')
     await nextTick()
-    expect(setter).toHaveBeenCalledWith('always')
-    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.alwaysNote'))
+    expect(setter).toHaveBeenCalledWith('auto')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.autoNote'))
 
     await buttons[2]!.trigger('click')
     await nextTick()

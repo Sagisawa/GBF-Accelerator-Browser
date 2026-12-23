@@ -426,8 +426,8 @@ export const en: TranslationSchema = {
       modeAlways: 'Always On',
       modeOff: 'Off',
       description: 'Some GREE animation screens (Draws, Roulette, Results, Uncap, etc.) only respond to touch. Emulation lets mouse clicks work and shows a circle cursor.',
-      autoNote: 'Auto (default): Normal cursor on regular pages; switches to touch circle only on known touch screens.',
-      alwaysNote: 'Always On: Circle cursor across all GREE game pages, covering new touch-only events too.',
+      autoNote: 'Auto: Normal cursor on regular pages; switches to touch circle only on known touch screens.',
+      alwaysNote: 'Always On (default): Circle cursor across all GREE game pages, covering current and future touch-only screens.',
       offNote: 'Off: Normal cursor everywhere, but touch-only animation screens cannot be clicked.',
     },
     userscripts: {

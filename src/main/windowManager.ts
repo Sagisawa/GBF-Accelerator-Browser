@@ -153,6 +153,7 @@ interface PersistedLayout {
   activeTab: ActiveRightTab
   rightCollapsed: boolean
   detachedPanelMigrated?: boolean
+  greeTouchAlwaysDefaultMigrated?: boolean
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
@@ -276,6 +277,7 @@ export class WindowManager {
   private activeTab: ActiveRightTab = 'tarou'
   private rightCollapsed = false
   private detachedPanelMigrated = false
+  private greeTouchAlwaysDefaultMigrated = false
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
   /** GREE SP only: controls when mouse input is translated into touch events (see MobileTouchEmulationController). */
@@ -841,10 +843,12 @@ export class WindowManager {
         data: { quarantinedPath: result.report.quarantinedPath },
       })
       this.detachedPanelMigrated = true
+      this.greeTouchAlwaysDefaultMigrated = true
       return
     }
     if (result.status !== 'ok') {
       this.detachedPanelMigrated = true
+      this.greeTouchAlwaysDefaultMigrated = true
       return
     }
 
@@ -876,9 +880,15 @@ export class WindowManager {
       if (typeof data.skipRaidAnimCss === 'boolean') {
         void this.gameViewCtrl.setSkipRaidAnimCss(data.skipRaidAnimCss)
       }
-      if (isGreeTouchEmulationInput(data.greeTouchEmulation)) {
+      const needsGreeTouchAlwaysMigration = data.greeTouchAlwaysDefaultMigrated !== true
+      if (needsGreeTouchAlwaysMigration) {
+        // One-time upgrade migration: promote existing layouts to the new `'always'` default
+        // once, then persist any subsequent user choice verbatim.
+        this.greeTouchEmulation = DEFAULT_GREE_TOUCH_EMULATION_MODE
+      } else if (isGreeTouchEmulationInput(data.greeTouchEmulation)) {
         this.greeTouchEmulation = normalizeGreeTouchEmulationMode(data.greeTouchEmulation)
       }
+      this.greeTouchAlwaysDefaultMigrated = true
       this.applyGreeTouchEmulation()
       const restoredBounds = sanitizePersistedWindowBounds(data.windowBounds)
       const needsDetachedPanelMigration = data.detachedPanelMigrated !== true
@@ -896,11 +906,12 @@ export class WindowManager {
       this.gameViewCtrl.setGameZoomFactorValue(data.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR)
       this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
       this.immersiveMode = typeof data.immersiveMode === 'boolean' ? data.immersiveMode : false
-      if (needsDetachedPanelMigration) {
+      if (needsDetachedPanelMigration || needsGreeTouchAlwaysMigration) {
         this.savePersistedLayout()
       }
     } catch (err) {
       this.detachedPanelMigrated = true
+      this.greeTouchAlwaysDefaultMigrated = true
       this.diagnosticsSink?.({
         category: 'app',
         event: 'layout-restore-failed',
@@ -917,6 +928,7 @@ export class WindowManager {
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
         detachedPanelMigrated: this.detachedPanelMigrated,
+        greeTouchAlwaysDefaultMigrated: this.greeTouchAlwaysDefaultMigrated,
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
@@ -3721,9 +3733,9 @@ export class WindowManager {
   }
 
   /**
-   * GREE-only mode for mouse-to-touch translation (`'auto'` for canvas scenes, `'always'`
-   * across GBF game pages excluding `#authentication`, or `'off'` for native mouse only).
-   * Accepts legacy boolean values (`true` -> `'auto'`, `false` -> `'off'`).
+   * GREE-only mode for mouse-to-touch translation (`'always'` default across GBF game pages
+   * excluding `#authentication`, `'auto'` for canvas scenes, or `'off'` for native mouse only).
+   * Accepts legacy boolean values (`true` -> `'always'`, `false` -> `'off'`).
    */
   async setGreeTouchEmulation(mode: GreeTouchEmulationMode | boolean): Promise<LayoutState> {
     await this.applyGreeTouchEmulationPreference(normalizeGreeTouchEmulationMode(mode))

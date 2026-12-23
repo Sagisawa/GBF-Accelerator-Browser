@@ -33,8 +33,10 @@ export const MOBILE_TOUCH_MAX_POINTS = 5
  *   - `cjs/teamraid_win/lose_*`, `guild_ability`, `teamraid_lotteryitem_result`, `gacha_event_*`
  *     → Guild Wars & event box gacha productions
  *   - `cjs/terra_checkpoint_route*`, `terra_map_goal/result`    → Terra board-map event
- *   - `cjs/world_map_*`, `quest_island_select_*`, `quest_map_*`, `island_release_*`
- *     → main-story map / airspace / island selection (excluding `#quest/assist*` & `#quest/supporter*`)
+ *   - `cjs/world_map_*`, `quest_island_select_*`, `island_release_*`
+ *     → airspace / island selection & island release canvases (`#quest/world`, `#quest/island`,
+ *       `#quest/air_space`, `#quest/play_cjs`; excludes the `#quest` hub itself so `'auto'` users
+ *       opening the DOM quest menu do not stay stuck in touch emulation on hash navigation)
  *   - `cjs/opening`                                             → tutorial / opening movie
  */
 const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
@@ -64,9 +66,9 @@ const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
   /^#event\/[^/?#]+\/gacha\/(?:action|result)(?:[/?]|$)/i,
   // #event/terra*/... — Terra exploration board-map event
   /^#event\/terra[^/?#]*(?:[/?]|$)/i,
-  // #quest (root/index/world/island/air_space/play_cjs) — story map & island selection,
-  // deliberately excluding pure-DOM raid finder / supporter / extra / multi / fate routes
-  /^#quest(?:$|\/(?:index(?:_open_airspace)?|world|island|air_space|play_cjs)(?:[/?]|$)|\?)/i,
+  // #quest/world|island|air_space|play_cjs — dedicated map / island / cjs screens,
+  // deliberately excluding the `#quest` hub & DOM quest/raid finder routes
+  /^#quest\/(?:world|island|air_space|play_cjs)(?:[/?]|$)/i,
   // #tutorial/... and #opmovie — opening sequence
   /^#(?:tutorial|opmovie)(?:[/?]|$)/i,
 ]
@@ -79,8 +81,8 @@ const EXCLUDED_AUTH_HASH = /^#authentication(?:[/?#]|$)/i
 
 /**
  * Whether `rawUrl` should receive GREE touch emulation under the requested `mode`:
- * - `'auto'` (default): only the known createjs canvas production routes (`TOUCH_ONLY_SURFACES`).
- * - `'always'`: all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
+ * - `'always'` (default): all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
+ * - `'auto'`: only the known createjs canvas production routes (`TOUCH_ONLY_SURFACES`).
  * - `'off'`: never.
  */
 export function isGreeTouchEmulationTargetUrl(

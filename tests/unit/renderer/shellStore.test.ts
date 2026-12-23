@@ -38,7 +38,7 @@ function makeLayout(overrides: Partial<LayoutState> = {}): LayoutState {
     currentUrl: 'https://game.granbluefantasy.jp/',
     tarouManageOpen: false,
     skipRaidAnimCss: false,
-    greeTouchEmulation: 'auto',
+    greeTouchEmulation: 'always',
     gameZoomFactor: 1,
     alwaysOnTop: false,
     gameEntry: DEFAULT_GAME_ENTRY,

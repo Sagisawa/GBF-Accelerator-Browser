@@ -269,21 +269,21 @@ const isGreeEntry = computed(() => store.layout.gameEntry === 'gree')
 const greeTouchOptions = computed<
   ReadonlyArray<{ value: GreeTouchEmulationMode; label: string }>
 >(() => [
-  { value: 'auto', label: t('settings.greeTouch.modeAuto') },
   { value: 'always', label: t('settings.greeTouch.modeAlways') },
+  { value: 'auto', label: t('settings.greeTouch.modeAuto') },
   { value: 'off', label: t('settings.greeTouch.modeOff') },
 ])
 
 const greeTouchInsetTone = computed<'emerald' | 'sky' | 'amber'>(() => {
-  if (store.layout.greeTouchEmulation === 'always') return 'sky'
+  if (store.layout.greeTouchEmulation === 'auto') return 'sky'
   if (store.layout.greeTouchEmulation === 'off') return 'amber'
   return 'emerald'
 })
 
 const greeTouchNoteKey = computed(() => {
-  if (store.layout.greeTouchEmulation === 'always') return 'settings.greeTouch.alwaysNote'
+  if (store.layout.greeTouchEmulation === 'auto') return 'settings.greeTouch.autoNote'
   if (store.layout.greeTouchEmulation === 'off') return 'settings.greeTouch.offNote'
-  return 'settings.greeTouch.autoNote'
+  return 'settings.greeTouch.alwaysNote'
 })
 
 function onGreeTouchModeChange(nextMode: string): void {

@@ -516,7 +516,7 @@ export function resolveGBFGameOrigin(
 
 export type GreeTouchEmulationMode = 'auto' | 'always' | 'off'
 
-export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'auto'
+export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'always'
 
 /** True for valid three-mode strings or legacy boolean preferences (`true`/`false`). */
 export function isGreeTouchEmulationInput(raw: unknown): raw is GreeTouchEmulationMode | boolean {
@@ -525,14 +525,14 @@ export function isGreeTouchEmulationInput(raw: unknown): raw is GreeTouchEmulati
 
 /**
  * Normalizes persisted/imported GREE touch emulation preferences.
- * Legacy boolean `true` maps to `'auto'` (scene-scoped default) and `false` maps to `'off'`.
+ * Legacy boolean `true` maps to `'always'` (default) and `false` maps to `'off'`.
  */
 export function normalizeGreeTouchEmulationMode(
   raw: unknown,
   fallback: GreeTouchEmulationMode = DEFAULT_GREE_TOUCH_EMULATION_MODE,
 ): GreeTouchEmulationMode {
   if (raw === 'auto' || raw === 'always' || raw === 'off') return raw
-  if (raw === true) return 'auto'
+  if (raw === true) return 'always'
   if (raw === false) return 'off'
   return fallback
 }
@@ -550,9 +550,9 @@ export interface LayoutState {
   skipRaidAnimCss: boolean
   /**
    * GREE (mobile SP) only: controls when mouse input also emits touch events.
-   * - `'auto'` (default): only on the known createjs canvas production routes
+   * - `'always'` (default): across all GBF game pages (excluding `#authentication` and non-GBF hosts).
+   * - `'auto'`: only on the known createjs canvas production routes
    *   (`TOUCH_ONLY_SURFACES` in `src/main/mobileTouchEmulation.ts`).
-   * - `'always'`: across all GBF game pages (excluding `#authentication` and non-GBF hosts).
    * - `'off'`: disabled; always uses the stock native mouse cursor.
    * Ignored for `web`/`steam` entries.
    */

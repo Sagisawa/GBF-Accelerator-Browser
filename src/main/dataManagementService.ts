@@ -561,7 +561,13 @@ export class DataManagementService {
           const layoutPath = path.join(dataDir, 'layout.json')
           const rawExisting = readJsonFileSafe<unknown>(layoutPath)
           const existing = isPlainObject(rawExisting) ? rawExisting : {}
-          writeJsonFileSafe(layoutPath, { ...existing, ...layoutPrefs })
+          writeJsonFileSafe(layoutPath, {
+            ...existing,
+            ...layoutPrefs,
+            ...(layoutPrefs.greeTouchEmulation !== undefined
+              ? { greeTouchAlwaysDefaultMigrated: true }
+              : {}),
+          })
         }
       }
 
@@ -933,6 +939,7 @@ export class DataManagementService {
       writeJsonFileSafe(defaultLayoutPath, {
         ...existingLayout,
         ...layoutPrefs,
+        greeTouchAlwaysDefaultMigrated: true,
       })
     }
 

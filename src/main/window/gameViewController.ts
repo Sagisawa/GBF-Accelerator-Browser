@@ -359,7 +359,7 @@ export class GameViewController {
   }
 
   /**
-   * Compatibility wrapper accepting either a mode string or legacy boolean (`true` -> `'auto'`,
+   * Compatibility wrapper accepting either a mode string or legacy boolean (`true` -> `'always'`,
    * `false` -> `'off'`).
    */
   async setMobileTouchEmulationEnabled(

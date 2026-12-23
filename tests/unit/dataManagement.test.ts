@@ -110,7 +110,7 @@ function createTestHarness(
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
-      greeTouchEmulation: 'auto' as GreeTouchEmulationMode,
+      greeTouchEmulation: 'always' as GreeTouchEmulationMode,
       gameZoomFactor: 1,
       alwaysOnTop: false,
       immersiveMode: false,
@@ -153,7 +153,7 @@ function createTestHarness(
             mobageBarVisible: false,
             gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
-            greeTouchEmulation: 'auto',
+            greeTouchEmulation: 'always',
             gameZoomFactor: 1,
             alwaysOnTop: false,
             immersiveMode: false,
@@ -871,12 +871,17 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(altRuntime.windowManager.getLayoutState().rightWidth).toBe(400)
     expect(altRuntime.floatingBallManager.getState().enabled).toBe(true)
     // The default profile's on-disk layout still received the imported values
-    // (including normalizing legacy boolean `false` -> `'off'`).
+    // (including normalizing legacy boolean `false` -> `'off'` and marking the upgrade migration complete).
     const diskLayout = JSON.parse(
       fs.readFileSync(path.join(dir, 'layout.json'), 'utf8'),
-    ) as { rightWidth: number; greeTouchEmulation: GreeTouchEmulationMode }
+    ) as {
+      rightWidth: number
+      greeTouchEmulation: GreeTouchEmulationMode
+      greeTouchAlwaysDefaultMigrated?: boolean
+    }
     expect(diskLayout.rightWidth).toBe(520)
     expect(diskLayout.greeTouchEmulation).toBe('off')
+    expect(diskLayout.greeTouchAlwaysDefaultMigrated).toBe(true)
   })
 
   it('preserves three-mode greeTouchEmulation values across browser config import', async () => {
@@ -896,7 +901,7 @@ describe('DataManagementService Wave 2 safety', () => {
         mobageBarVisible: false,
         gbfSubmenuVisible: false,
         skipRaidAnimCss: false,
-        greeTouchEmulation: 'always',
+        greeTouchEmulation: 'auto',
         gameZoomFactor: 1,
         alwaysOnTop: false,
       },
@@ -905,7 +910,7 @@ describe('DataManagementService Wave 2 safety', () => {
       includeAccounts: false,
     })
     expect(res.ok).toBe(true)
-    expect(defaultRuntime.windowManager.getLayoutState().greeTouchEmulation).toBe('always')
+    expect(defaultRuntime.windowManager.getLayoutState().greeTouchEmulation).toBe('auto')
   })
 
   it('caps imported accounts instead of creating an unbounded number of profiles', async () => {

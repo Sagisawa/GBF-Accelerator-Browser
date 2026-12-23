@@ -6970,28 +6970,19 @@ describe('Non-game viewport metrics guard', () => {
     try {
       const { gameView } = wm.createWindows()
       const gameWc = gameView.webContents as unknown as {
+        urlOverride?: string
         emit: (event: string, ...args: unknown[]) => boolean
         loadURL: (url: string) => Promise<void>
       }
-      await gameWc.loadURL('https://game.granbluefantasy.jp/#mypage')
+      const mypageUrl = 'https://game.granbluefantasy.jp/#mypage'
+      gameWc.urlOverride = mypageUrl
+      await gameWc.loadURL(mypageUrl)
+      gameWc.emit('dom-ready')
+      await new Promise((resolve) => setTimeout(resolve, 0))
 
-      // Mode `'auto'` on `#mypage`: touch emulation is NOT applied, so before-mouse-event stays inert.
-      expect(wm.isMobileTouchEmulationApplied()).toBe(false)
-      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
-        type: 'mouseDown',
-        button: 'right',
-        x: 100,
-        y: 100,
-      })
-      gameWc.emit('context-menu', {}, { x: 100, y: 100, editFlags: {} })
-      expect(phases).toEqual([])
-      expect(deferCalls).toEqual([{ deferOnMouseDown: false }])
-
-      // Mode `'always'` on `#mypage`: touch emulation IS applied, so before-mouse-event drives gestures
-      // and context-menu passes `{ deferOnMouseDown: true }`.
-      await wm.setGreeTouchEmulation('always')
+      // Default mode `'always'` on `#mypage`: touch emulation IS applied immediately, so
+      // before-mouse-event drives gestures and context-menu passes `{ deferOnMouseDown: true }`.
       expect(wm.isMobileTouchEmulationApplied()).toBe(true)
-      deferCalls.length = 0
 
       gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
         type: 'mouseDown',
@@ -7010,6 +7001,25 @@ describe('Non-game viewport metrics guard', () => {
 
       expect(phases).toEqual(['down', 'move', 'up'])
       expect(deferCalls).toEqual([{ deferOnMouseDown: true }])
+
+      // Switching to `'auto'` on `#mypage` clears touch emulation so before-mouse-event stays inert.
+      await wm.setGreeTouchEmulation('auto')
+      expect(wm.isMobileTouchEmulationApplied()).toBe(false)
+      phases.length = 0
+      deferCalls.length = 0
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseDown',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      gameWc.emit('context-menu', {}, { x: 100, y: 100, editFlags: {} })
+      expect(phases).toEqual([])
+      expect(deferCalls).toEqual([{ deferOnMouseDown: false }])
+
+      // Re-enable `'always'` to test disabled-gesture short-circuit and destroy cancellation.
+      await wm.setGreeTouchEmulation('always')
+      expect(wm.isMobileTouchEmulationApplied()).toBe(true)
 
       // When mouse gestures are disabled, before-mouse-event short-circuits completely.
       phases.length = 0
@@ -7042,6 +7052,71 @@ describe('Non-game viewport metrics guard', () => {
       expect(onGestureCancel).toHaveBeenCalledTimes(1)
     } finally {
       wm.dispose()
+    }
+  })
+
+  it('migrates legacy persisted layouts to always once on upgrade and preserves later user changes', async () => {
+    for (const legacyValue of [true, false, 'auto', undefined] as const) {
+      const dir = makeTempDir(`gree-touch-migrate-${String(legacyValue)}-`)
+      const layoutPath = path.join(dir, 'layout.json')
+      fs.writeFileSync(
+        layoutPath,
+        JSON.stringify({
+          rightWidth: 400,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          detachedPanelMigrated: true,
+          ...(legacyValue !== undefined ? { greeTouchEmulation: legacyValue } : {}),
+        }),
+        'utf8',
+      )
+
+      // First boot after upgrade migrates once to `'always'` and writes the migration marker.
+      const wm1 = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        gameEntry: 'gree',
+      })
+      try {
+        expect(wm1.getLayoutState().greeTouchEmulation).toBe('always')
+        const migratedDisk = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+          greeTouchEmulation?: string
+          greeTouchAlwaysDefaultMigrated?: boolean
+        }
+        expect(migratedDisk.greeTouchEmulation).toBe('always')
+        expect(migratedDisk.greeTouchAlwaysDefaultMigrated).toBe(true)
+
+        // User explicitly switches to `'auto'`; subsequent restarts must preserve it.
+        await wm1.setGreeTouchEmulation('auto')
+      } finally {
+        wm1.dispose()
+      }
+
+      const wm2 = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        gameEntry: 'gree',
+      })
+      try {
+        expect(wm2.getLayoutState().greeTouchEmulation).toBe('auto')
+        await wm2.setGreeTouchEmulation('off')
+      } finally {
+        wm2.dispose()
+      }
+
+      const wm3 = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        gameEntry: 'gree',
+      })
+      try {
+        expect(wm3.getLayoutState().greeTouchEmulation).toBe('off')
+      } finally {
+        wm3.dispose()
+      }
     }
   })
 })
