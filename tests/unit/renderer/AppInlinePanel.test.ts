@@ -678,4 +678,126 @@ describe('App.vue inline vs detached tool panel mode', () => {
       }
     }
   })
+
+  it('returns focus to gameView when clicking blank black-border shell areas without interfering with covered states', async () => {
+    const focusGameViewSpy = vi.fn()
+    const prevGbfShell = (window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell
+    ;(window as unknown as { gbfShell: Record<string, unknown> }).gbfShell = {
+      ...(prevGbfShell ?? {}),
+      setEngineLogStreamActive: vi.fn(),
+      focusGameView: focusGameViewSpy,
+    }
+
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      vi.spyOn(store, 'init').mockResolvedValue()
+      vi.spyOn(store, 'dispose').mockImplementation(() => {})
+
+      store.appMeta = reactive({
+        ...store.appMeta,
+        platform: 'win32',
+      })
+      store.appSettingsLoaded = true
+      store.appSettings = reactive({
+        ...DEFAULT_APP_SETTINGS,
+        onboardingCompleted: true,
+        toolPanelAttachment: 'detached',
+      })
+      store.layout = reactive({
+        ...store.layout,
+        isStarting: false,
+        gameLoadError: null,
+        isDragging: false,
+        gameHoleWidth: 480,
+      })
+
+      const wrapper = mountApp(pinia)
+      await flushPromises()
+
+      const main = wrapper.find('main')
+      expect(main.exists()).toBe(true)
+
+      // Win32 blank area accepts primary/middle/right mouse buttons and ignores exotic buttons
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 1 }))
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }))
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 3 }))
+      expect(focusGameViewSpy).toHaveBeenCalledTimes(3)
+
+      // Covered states never steal focus away from recovery UI, startup, onboarding, or drag
+      focusGameViewSpy.mockClear()
+      store.layout.isStarting = true
+      await flushPromises()
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      store.layout.isStarting = false
+      store.layout.gameLoadError = {
+        errorCode: -105,
+        errorDescription: 'ERR_NAME_NOT_RESOLVED',
+        validatedUrl: 'https://game.granbluefantasy.jp/',
+        isMainFrame: true,
+        timestamp: Date.now(),
+      }
+      await flushPromises()
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      const retryBtn = main.find('button')
+      expect(retryBtn.exists()).toBe(true)
+      retryBtn.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      store.layout.gameLoadError = null
+      store.layout.isDragging = true
+      await flushPromises()
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      store.layout.isDragging = false
+      store.appSettings.onboardingCompleted = false
+      await flushPromises()
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      store.appSettings.onboardingCompleted = true
+      store.appSettingsLoaded = false
+      await flushPromises()
+      main.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      expect(focusGameViewSpy).not.toHaveBeenCalled()
+
+      // macOS renders dedicated left/right gutters and routes mousedown on both to focusGameView
+      store.appSettingsLoaded = true
+      store.appMeta.platform = 'darwin'
+      await flushPromises()
+
+      const rightGutter = wrapper.find('[data-testid="game-gutter-right"]')
+      expect(rightGutter.exists()).toBe(true)
+      rightGutter.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      expect(focusGameViewSpy).toHaveBeenCalledTimes(1)
+
+      // Force leftGutterPx > 0 via a mocked ResizeObserver
+      const origRO = globalThis.ResizeObserver
+      try {
+        globalThis.ResizeObserver = class MockRO {
+          private readonly cb: ResizeObserverCallback
+          constructor(cb: ResizeObserverCallback) {
+            this.cb = cb
+          }
+          observe(target: Element): void {
+            Object.defineProperty(target, 'clientWidth', { value: 900, configurable: true })
+            this.cb([], this as unknown as ResizeObserver)
+          }
+          unobserve(): void {}
+          disconnect(): void {}
+        } as unknown as typeof ResizeObserver
+        const roWrapper = mountApp(pinia)
+        await flushPromises()
+        const leftGutter = roWrapper.find('[data-testid="game-gutter-left"]')
+        expect(leftGutter.exists()).toBe(true)
+        leftGutter.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+        expect(focusGameViewSpy).toHaveBeenCalledTimes(2)
+      } finally {
+        globalThis.ResizeObserver = origRO
+      }
+    } finally {
+      if (prevGbfShell) {
+        ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = prevGbfShell
+      } else {
+        delete (window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell
+      }
+    }
+  })
 })

@@ -2464,4 +2464,229 @@ describe('WindowDockManager anchor sync and persistence', () => {
     wantPanelVisible = true
     mgr.dispose()
   })
+
+  it('records dock-state-loaded, dock-bounds-resolved, and dock-window-registered diagnostics when enabled', () => {
+    const dir = makeTempDir('dock-diag-')
+    const placements: Record<string, unknown> = {
+      'toolPanel:main': {
+        windowKey: 'toolPanel:main',
+        kind: 'toolPanel',
+        dockSide: 'right',
+        bounds: { x: 1354, y: 0, width: 400, height: 900 },
+      },
+      'companion:saved': {
+        windowKey: 'companion:saved',
+        kind: 'companion',
+        dockSide: 'none',
+        bounds: { x: 200, y: 180, width: 500, height: 600 },
+      },
+    }
+    for (let i = 0; i < 25; i++) {
+      placements[`extra:${i}`] = {
+        windowKey: `extra:${i}`,
+        kind: 'companion',
+        dockSide: 'none',
+        bounds: { x: 100 + i, y: 100, width: 300, height: 400 },
+      }
+    }
+    fs.writeFileSync(
+      path.join(dir, 'dock-state.json'),
+      JSON.stringify({
+        toolPanelMode: 'right',
+        tarouPopupMode: 'none',
+        profileWindowMode: 'none',
+        companionMode: 'none',
+        placements,
+      }),
+      'utf8',
+    )
+
+    const events: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+    const enabledSink = Object.assign(
+      (entry: { category: string; event: string; data?: Record<string, unknown> }) => {
+        events.push(entry)
+      },
+      { isEnabled: () => true },
+    )
+    const mgr = new WindowDockManager({
+      profileDataDir: dir,
+      diagnosticsSink: enabledSink,
+    })
+
+    const loadedEvent = events.find((e) => e.event === 'dock-state-loaded')
+    expect(loadedEvent).toBeDefined()
+    expect(loadedEvent?.category).toBe('viewport')
+    expect(loadedEvent?.data?.status).toBe('ok')
+    expect(loadedEvent?.data?.placementCount).toBe(27)
+    expect(Object.keys(loadedEvent?.data?.placements as Record<string, unknown>)).toHaveLength(20)
+
+    const anchorWin = new MockBrowserWindow({ x: 800, y: 100, width: 480, height: 900 })
+    mgr.setAnchorWindow(anchorWin as unknown as Electron.BaseWindow)
+
+    const docked = mgr.resolveInitialBounds({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      defaultSize: { width: 400, height: 900 },
+      matchAnchorHeightWhenDocked: true,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'dock-bounds-resolved',
+        data: expect.objectContaining({
+          windowKey: 'toolPanel:main',
+          resolutionPath: 'docked',
+          savedDockSide: 'right',
+          resolvedDockSide: docked.dockSide,
+          resolvedBounds: docked.bounds,
+        }),
+      }),
+    )
+
+    const saved = mgr.resolveInitialBounds({
+      windowKey: 'companion:saved',
+      kind: 'companion',
+      defaultSize: { width: 500, height: 600 },
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'dock-bounds-resolved',
+        data: expect.objectContaining({
+          windowKey: 'companion:saved',
+          resolutionPath: 'saved-bounds',
+          resolvedBounds: saved.bounds,
+        }),
+      }),
+    )
+
+    const centered = mgr.resolveInitialBounds({
+      windowKey: 'companion:new',
+      kind: 'companion',
+      defaultSize: { width: 500, height: 600 },
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'dock-bounds-resolved',
+        data: expect.objectContaining({
+          windowKey: 'companion:new',
+          resolutionPath: 'centered',
+          resolvedBounds: centered.bounds,
+        }),
+      }),
+    )
+
+    const toolWin = new MockBrowserWindow(docked.bounds)
+    mgr.registerWindow({
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      win: toolWin as unknown as Electron.BaseWindow,
+      initialSize: { width: docked.bounds.width, height: docked.bounds.height },
+      defaultDockSide: docked.dockSide,
+      matchAnchorHeightWhenDocked: true,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'dock-window-registered',
+        data: expect.objectContaining({
+          windowKey: 'toolPanel:main',
+          kind: 'toolPanel',
+          initialDockSide: docked.dockSide,
+          matchAnchorHeightWhenDocked: true,
+          isVisible: true,
+        }),
+      }),
+    )
+
+    events.length = 0
+    mgr.prepareWindowForShow('toolPanel:main')
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'dock-bounds-prepared',
+        data: expect.objectContaining({
+          windowKey: 'toolPanel:main',
+          kind: 'toolPanel',
+          initialDockSide: docked.dockSide,
+          resolvedDockSide: docked.dockSide,
+          sideChanged: false,
+          isVisible: true,
+        }),
+      }),
+    )
+    mgr.dispose()
+
+    // Tool panel placed after >20 older entries is still retained and truncation is reported
+    const overflowDir = makeTempDir('dock-diag-overflow-')
+    const overflowPlacements: Record<string, unknown> = {}
+    for (let i = 0; i < 25; i++) {
+      overflowPlacements[`old:${i}`] = {
+        windowKey: `old:${i}`,
+        kind: 'companion',
+        dockSide: 'none',
+        bounds: { x: 100 + i, y: 100, width: 300, height: 400 },
+        updatedAt: 100 + i,
+      }
+    }
+    overflowPlacements['toolPanel:main'] = {
+      windowKey: 'toolPanel:main',
+      kind: 'toolPanel',
+      dockSide: 'left',
+      bounds: { x: 0, y: 0, width: 400, height: 800 },
+      updatedAt: 1,
+    }
+    fs.writeFileSync(
+      path.join(overflowDir, 'dock-state.json'),
+      JSON.stringify({
+        toolPanelMode: 'right',
+        tarouPopupMode: 'none',
+        profileWindowMode: 'none',
+        companionMode: 'none',
+        placements: overflowPlacements,
+      }),
+      'utf8',
+    )
+    const overflowEvents: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+    const overflowSink = Object.assign(
+      (entry: { category: string; event: string; data?: Record<string, unknown> }) => {
+        overflowEvents.push(entry)
+      },
+      { isEnabled: () => true },
+    )
+    const overflowMgr = new WindowDockManager({
+      profileDataDir: overflowDir,
+      diagnosticsSink: overflowSink,
+    })
+    const overflowLoaded = overflowEvents.find((e) => e.event === 'dock-state-loaded')
+    expect(overflowLoaded?.data?.placementCount).toBe(26)
+    expect(overflowLoaded?.data?.placementsTruncated).toBe(true)
+    const overflowSummary = overflowLoaded?.data?.placements as Record<string, unknown>
+    expect(Object.keys(overflowSummary)).toHaveLength(20)
+    expect(overflowSummary['toolPanel:main']).toBeDefined()
+    expect(overflowSummary['old:24']).toBeDefined()
+    expect(overflowSummary['old:0']).toBeUndefined()
+    overflowMgr.dispose()
+
+    // Disabled diagnostics sink receives zero calls
+    const disabledCalls: unknown[] = []
+    const disabledSink = Object.assign(
+      (entry: unknown) => {
+        disabledCalls.push(entry)
+      },
+      { isEnabled: () => false },
+    )
+    const quietMgr = new WindowDockManager({
+      profileDataDir: dir,
+      diagnosticsSink: disabledSink,
+    })
+    quietMgr.resolveInitialBounds({
+      windowKey: 'companion:new',
+      kind: 'companion',
+      defaultSize: { width: 400, height: 500 },
+    })
+    expect(disabledCalls).toHaveLength(0)
+    quietMgr.dispose()
+  })
 })

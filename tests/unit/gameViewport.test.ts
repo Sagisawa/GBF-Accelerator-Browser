@@ -373,6 +373,80 @@ describe('gameViewport', () => {
         { width: 420, height: 360 },
       ),
     ).toEqual({ x: 100, y: 100, width: 420, height: 360 })
+
+    // User-dragged tall window keeps y while titlebar remains visible/draggable in workArea
+    const tallWorkArea = { x: 0, y: 0, width: 2560, height: 1392 }
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 195, width: 320, height: 1391 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 195, width: 320, height: 1391 })
+
+    // Boundary: exactly 40px of top remains visible -> keep y; 39px -> pull back to maxY
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 1352, width: 320, height: 1391 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 1352, width: 320, height: 1391 })
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 1353, width: 320, height: 1391 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 1, width: 320, height: 1391 })
+    // Fractional y rounds before reachability check (avoids 1352.4 -> 1 cliff)
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 1352.4, width: 320, height: 1391 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 1352, width: 320, height: 1391 })
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 1352.6, width: 320, height: 1391 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 1, width: 320, height: 1391 })
+
+    // Height exceeding workArea shrinks height while keeping reachable y (no cliff at workHeight)
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 1112, y: 195, width: 320, height: 1400 },
+        tallWorkArea,
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 1112, y: 195, width: 320, height: 1392 })
+
+    // Stacked secondary monitor with negative workArea.y preserves reachable y
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 100, y: -900, width: 400, height: 1079 },
+        { x: 0, y: -1080, width: 1920, height: 1080 },
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 100, y: -900, width: 400, height: 1079 })
+
+    // Fractional negative and non-finite y normalize to +0 / workArea.y
+    const negZeroResult = clampWindowBoundsToWorkArea(
+      { x: 100, y: -0.4, width: 400, height: 500 },
+      primaryWorkArea,
+      { width: 320, height: 400 },
+    )
+    expect(Object.is(negZeroResult.y, 0)).toBe(true)
+    expect(
+      clampWindowBoundsToWorkArea(
+        { x: 100, y: Number.NaN, width: 400, height: 500 },
+        { x: 0, y: 20, width: 1920, height: 1040 },
+        { width: 320, height: 400 },
+      ),
+    ).toEqual({ x: 100, y: 20, width: 400, height: 500 })
   })
 
   it('preserves wider snapped or manually resized window widths when allowShrink is false', () => {

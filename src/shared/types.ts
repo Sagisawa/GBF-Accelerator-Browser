@@ -273,6 +273,8 @@ export interface WindowBounds {
 
 export interface PersistedWindowBounds extends WindowBounds {
   isMaximized: boolean
+  /** True when the window was snapped via OS Snap / Snap Layouts when persisted. */
+  wasSnapped?: boolean
 }
 
 export interface GameLoadError {

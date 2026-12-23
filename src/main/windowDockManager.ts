@@ -14,6 +14,11 @@ import {
   type WindowDockPlacement,
   type WindowDockSide,
 } from '@shared/types'
+import {
+  emitDiagnosticsIfEnabled,
+  isDiagnosticsSinkEnabled,
+} from '@shared/diagnostics'
+import type { DiagnosticsSink } from './diagnostics'
 import { clampWindowBoundsToWorkArea } from './gameViewport'
 import {
   attachMacChildWindow,
@@ -180,6 +185,34 @@ function sanitizeBounds(raw: unknown): WindowBounds | undefined {
     width: Math.round(obj.width),
     height: Math.round(obj.height),
   }
+}
+
+const MAX_DIAGNOSTICS_DOCK_PLACEMENTS = 20
+
+function summarizeDockPlacements(
+  placements: Record<string, WindowDockPlacement>,
+): Record<string, { kind: DockWindowKind; dockSide: WindowDockSide; bounds: WindowBounds | null }> {
+  const out: Record<
+    string,
+    { kind: DockWindowKind; dockSide: WindowDockSide; bounds: WindowBounds | null }
+  > = {}
+  const entries = Object.entries(placements).sort(([keyA, a], [keyB, b]) => {
+    const aTool = a.kind === 'toolPanel' ? 0 : 1
+    const bTool = b.kind === 'toolPanel' ? 0 : 1
+    if (aTool !== bTool) return aTool - bTool
+    const aTime = typeof a.updatedAt === 'number' && Number.isFinite(a.updatedAt) ? a.updatedAt : 0
+    const bTime = typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) ? b.updatedAt : 0
+    if (aTime !== bTime) return bTime - aTime
+    return keyA.localeCompare(keyB)
+  })
+  for (const [key, value] of entries.slice(0, MAX_DIAGNOSTICS_DOCK_PLACEMENTS)) {
+    out[key] = {
+      kind: value.kind,
+      dockSide: value.dockSide,
+      bounds: value.bounds ? { ...value.bounds } : null,
+    }
+  }
+  return out
 }
 
 export function sanitizeDockState(raw: unknown): DockState {
@@ -455,6 +488,7 @@ export class WindowDockManager {
   private readonly supportsDipDeltaMove: boolean
   private readonly supportsNativeChildDock: boolean
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
+  private readonly diagnosticsSink?: DiagnosticsSink
   private readonly nativeFrameInsetsProvider: (win: BaseWindow | null) => WindowFrameInsets | null
   private readonly nativeMoveWindowByDelta: (
     win: BaseWindow,
@@ -489,6 +523,7 @@ export class WindowDockManager {
     profileDataDir: string
     onStateChanged?: (state: DockState) => void
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
+    diagnosticsSink?: DiagnosticsSink
     platform?: NodeJS.Platform
     nativeFrameInsetsProvider?: (win: BaseWindow | null) => WindowFrameInsets | null
     nativeMoveWindowByDelta?: (win: BaseWindow, deltaPhysX: number, deltaPhysY: number) => boolean
@@ -513,6 +548,7 @@ export class WindowDockManager {
       Boolean(options.nativeAttachChildWindow) || this.platform === 'darwin'
     this.onStateChanged = options.onStateChanged
     this.onCorruptStorage = options.onCorruptStorage
+    this.diagnosticsSink = options.diagnosticsSink
     this.nativeFrameInsetsProvider =
       options.nativeFrameInsetsProvider ??
       ((win) => {
@@ -549,12 +585,66 @@ export class WindowDockManager {
 
   private loadState(): DockState {
     const result = readJsonFileWithQuarantine(this.dockStatePath, { isValid: isPlainJsonObject })
+    let state: DockState
     if (result.status === 'corrupt') {
       this.onCorruptStorage?.(result.report)
+      state = sanitizeDockState(null)
     } else if (result.status === 'ok') {
-      return sanitizeDockState(result.value)
+      state = sanitizeDockState(result.value)
+    } else {
+      state = sanitizeDockState(null)
     }
-    return sanitizeDockState(null)
+    if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
+      const placementCount = Object.keys(state.placements).length
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+        category: 'viewport',
+        event: 'dock-state-loaded',
+        data: {
+          status: result.status,
+          toolPanelMode: state.toolPanelMode,
+          tarouPopupMode: state.tarouPopupMode,
+          profileWindowMode: state.profileWindowMode,
+          companionMode: state.companionMode,
+          placementCount,
+          placementsTruncated: placementCount > MAX_DIAGNOSTICS_DOCK_PLACEMENTS,
+          placements: summarizeDockPlacements(state.placements),
+        },
+      })
+    }
+    return state
+  }
+
+  private emitDockBoundsResolved(input: {
+    windowKey: string
+    kind: DockWindowKind
+    resolutionPath: 'docked' | 'saved-bounds' | 'centered'
+    savedDockSide: WindowDockSide | null
+    savedBounds: WindowBounds | null
+    preferredDockSide: WindowDockSide | null
+    fallbackDefaultMode: WindowDockSide
+    resolvedDockSide: WindowDockSide
+    resolvedBounds: WindowBounds
+    anchorBounds: WindowBounds | null
+    workArea: WindowBounds
+  }): void {
+    if (!isDiagnosticsSinkEnabled(this.diagnosticsSink)) return
+    emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+      category: 'viewport',
+      event: 'dock-bounds-resolved',
+      data: {
+        windowKey: input.windowKey,
+        kind: input.kind,
+        resolutionPath: input.resolutionPath,
+        savedDockSide: input.savedDockSide,
+        savedBounds: input.savedBounds ? { ...input.savedBounds } : null,
+        preferredDockSide: input.preferredDockSide,
+        fallbackDefaultMode: input.fallbackDefaultMode,
+        resolvedDockSide: input.resolvedDockSide,
+        resolvedBounds: { ...input.resolvedBounds },
+        anchorBounds: input.anchorBounds ? { ...input.anchorBounds } : null,
+        workArea: { ...input.workArea },
+      },
+    })
   }
 
   private saveStateNow(force = false): void {
@@ -952,16 +1042,30 @@ export class WindowDockManager {
         const resolvedSize = options.matchAnchorHeightWhenDocked
           ? { width: size.width, height: anchorBounds.height }
           : size
+        const resolvedBounds = computeDockedWindowBounds({
+          anchorBounds,
+          childSize: resolvedSize,
+          dockSide,
+          stackOffsetPx,
+          workArea,
+          overlapPx,
+          workAreaInset: childInsets,
+        })
+        this.emitDockBoundsResolved({
+          windowKey: options.windowKey,
+          kind: options.kind,
+          resolutionPath: 'docked',
+          savedDockSide: saved?.dockSide ?? null,
+          savedBounds: saved?.bounds ?? null,
+          preferredDockSide: options.preferredDockSide ?? null,
+          fallbackDefaultMode,
+          resolvedDockSide: dockSide,
+          resolvedBounds,
+          anchorBounds,
+          workArea,
+        })
         return {
-          bounds: computeDockedWindowBounds({
-            anchorBounds,
-            childSize: resolvedSize,
-            dockSide,
-            stackOffsetPx,
-            workArea,
-            overlapPx,
-            workAreaInset: childInsets,
-          }),
+          bounds: resolvedBounds,
           dockSide,
         }
       }
@@ -969,11 +1073,25 @@ export class WindowDockManager {
 
     if (saved?.bounds) {
       const workArea = this.getWorkAreaForBounds(saved.bounds)
+      const resolvedBounds = clampWindowBoundsToWorkArea(saved.bounds, workArea, {
+        width: Math.min(200, size.width),
+        height: Math.min(160, size.height),
+      })
+      this.emitDockBoundsResolved({
+        windowKey: options.windowKey,
+        kind: options.kind,
+        resolutionPath: 'saved-bounds',
+        savedDockSide: saved.dockSide,
+        savedBounds: saved.bounds,
+        preferredDockSide: options.preferredDockSide ?? null,
+        fallbackDefaultMode,
+        resolvedDockSide: dockSide,
+        resolvedBounds,
+        anchorBounds,
+        workArea,
+      })
       return {
-        bounds: clampWindowBoundsToWorkArea(saved.bounds, workArea, {
-          width: Math.min(200, size.width),
-          height: Math.min(160, size.height),
-        }),
+        bounds: resolvedBounds,
         dockSide,
       }
     }
@@ -992,11 +1110,25 @@ export class WindowDockManager {
           width: size.width,
           height: size.height,
         }
+    const resolvedBounds = clampWindowBoundsToWorkArea(centered, workArea, {
+      width: Math.min(200, size.width),
+      height: Math.min(160, size.height),
+    })
+    this.emitDockBoundsResolved({
+      windowKey: options.windowKey,
+      kind: options.kind,
+      resolutionPath: 'centered',
+      savedDockSide: saved?.dockSide ?? null,
+      savedBounds: saved?.bounds ?? null,
+      preferredDockSide: options.preferredDockSide ?? null,
+      fallbackDefaultMode,
+      resolvedDockSide: dockSide,
+      resolvedBounds,
+      anchorBounds,
+      workArea,
+    })
     return {
-      bounds: clampWindowBoundsToWorkArea(centered, workArea, {
-        width: Math.min(200, size.width),
-        height: Math.min(160, size.height),
-      }),
+      bounds: resolvedBounds,
       dockSide,
     }
   }
@@ -1865,6 +1997,31 @@ export class WindowDockManager {
     if (dockSide !== 'none') {
       this.syncAllDockedWindows()
     }
+    if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
+      const current = this.managedWindows.get(options.windowKey)
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+        category: 'viewport',
+        event: 'dock-window-registered',
+        data: {
+          windowKey: options.windowKey,
+          kind: options.kind,
+          initialDockSide: dockSide,
+          finalDockSide: current?.dockSide ?? dockSide,
+          initialSize: { ...initialDesiredSize },
+          autoSnapEnabled: this.isAutoSnapEnabled(),
+          matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
+          anchorBounds: this.getAnchorBounds() ?? null,
+          isVisible:
+            !options.win.isDestroyed() && typeof options.win.isVisible === 'function'
+              ? options.win.isVisible()
+              : null,
+          actualBounds:
+            !options.win.isDestroyed() && typeof options.win.getBounds === 'function'
+              ? options.win.getBounds()
+              : null,
+        },
+      })
+    }
     persistPlacement()
   }
 
@@ -2084,6 +2241,7 @@ export class WindowDockManager {
     const hiddenNativeFallback = anchor.fromNative ? anchorInsets : null
     const workArea = this.getWorkAreaForBounds(anchorBounds)
     let sideChanged = false
+    const initialDockSide = entry.dockSide
 
     this.runWithSyncGuard(() => {
       const currentBounds = entry.win.getBounds()
@@ -2127,7 +2285,8 @@ export class WindowDockManager {
         boundsEqual(entry.lastSyncedBounds, target) &&
         entry.lastObservedBoundsAfterSync !== null &&
         boundsEqual(currentBounds, entry.lastObservedBoundsAfterSync)
-      if (!boundsEqual(currentBounds, target) && !matchesLastSynced) {
+      const didApply = !boundsEqual(currentBounds, target) && !matchesLastSynced
+      if (didApply) {
         this.applyDockedWindowBounds(entry, currentBounds, target)
       }
       entry.lastSyncedBounds = { ...target }
@@ -2148,6 +2307,29 @@ export class WindowDockManager {
           bounds: { ...target },
           updatedAt: Date.now(),
         }
+      }
+      if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
+        emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+          category: 'viewport',
+          event: 'dock-bounds-prepared',
+          data: {
+            windowKey: entry.windowKey,
+            kind: entry.kind,
+            initialDockSide,
+            resolvedDockSide: side,
+            sideChanged,
+            boundsChanged: didApply,
+            isVisible:
+              !entry.win.isDestroyed() && typeof entry.win.isVisible === 'function'
+                ? entry.win.isVisible()
+                : null,
+            beforeBounds: { ...currentBounds },
+            targetBounds: { ...target },
+            actualBounds: { ...observedBounds },
+            anchorBounds: { ...anchorBounds },
+            workArea: { ...workArea },
+          },
+        })
       }
     })
 

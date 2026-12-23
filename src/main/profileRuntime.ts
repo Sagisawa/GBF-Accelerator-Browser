@@ -194,6 +194,7 @@ export class ProfileRuntime {
     this.downloadManager.attachSession(this.sessionCtrl.getSession())
     this.windowDockManager = new WindowDockManager({
       profileDataDir: this.profileDataDir,
+      diagnosticsSink: options.diagnosticsSink,
       onCorruptStorage: this.reportCorruptStorage,
       isAutoSnapEnabled: () => this.appSettingsManager.getSettings().windowAutoSnapEnabled,
     })

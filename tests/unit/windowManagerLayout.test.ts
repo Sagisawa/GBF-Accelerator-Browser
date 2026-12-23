@@ -7119,4 +7119,462 @@ describe('Non-game viewport metrics guard', () => {
       }
     }
   })
+
+  it('records layout-loaded and window-bounds-restored diagnostics on startup', () => {
+    const dir = makeTempDir('startup-bounds-diag-')
+    const events: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+    const sink = Object.assign(
+      (entry: { category: string; event: string; data?: Record<string, unknown> }) => {
+        events.push(entry)
+      },
+      { isEnabled: () => true },
+    )
+
+    // Missing layout.json records status: 'missing'
+    const wmMissing = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: sink,
+    })
+    wmMissing.dispose()
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'layout-loaded',
+        data: expect.objectContaining({
+          status: 'missing',
+          savedBounds: null,
+        }),
+      }),
+    )
+
+    // Persisted layout with rejected windowBounds sets windowBoundsRejected: true
+    events.length = 0
+    const layoutPath = path.join(dir, 'layout.json')
+    fs.writeFileSync(
+      layoutPath,
+      JSON.stringify({
+        rightWidth: 420,
+        activeTab: 'accelerator',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchAlwaysDefaultMigrated: true,
+        windowBounds: { x: 10, y: 20, width: 50, height: 50 },
+      }),
+      'utf8',
+    )
+    const wmRejected = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: sink,
+    })
+    wmRejected.dispose()
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'layout-loaded',
+        data: expect.objectContaining({
+          status: 'ok',
+          rightWidth: 420,
+          activeTab: 'accelerator',
+          rightCollapsed: true,
+          savedBounds: null,
+          windowBoundsRejected: true,
+        }),
+      }),
+    )
+
+    // Valid persisted bounds -> records both layout-loaded and window-bounds-restored
+    events.length = 0
+    fs.writeFileSync(
+      layoutPath,
+      JSON.stringify({
+        rightWidth: 420,
+        activeTab: 'tarou',
+        rightCollapsed: false,
+        detachedPanelMigrated: true,
+        greeTouchAlwaysDefaultMigrated: true,
+        windowBounds: { x: 1112, y: 195, width: 320, height: 1040, isMaximized: false },
+      }),
+      'utf8',
+    )
+    const wmValid = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: sink,
+    })
+    try {
+      wmValid.createWindows()
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          category: 'viewport',
+          event: 'layout-loaded',
+          data: expect.objectContaining({
+            status: 'ok',
+            savedBounds: { x: 1112, y: 195, width: 320, height: 1040, isMaximized: false },
+            windowBoundsRejected: false,
+          }),
+        }),
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          category: 'viewport',
+          event: 'window-bounds-restored',
+          data: expect.objectContaining({
+            savedBounds: { x: 1112, y: 195, width: 320, height: 1040, isMaximized: false },
+            restoredBounds: { x: 1112, y: 195, width: 320, height: 1040 },
+            boundsClamped: false,
+            isMaximizedRequested: false,
+          }),
+        }),
+      )
+    } finally {
+      wmValid.dispose()
+    }
+
+    // Corrupt layout.json records both layout-storage-corrupt and viewport/layout-loaded
+    events.length = 0
+    const corruptDir = makeTempDir('startup-bounds-corrupt-')
+    fs.writeFileSync(path.join(corruptDir, 'layout.json'), '{not-json', 'utf8')
+    const wmCorrupt = new WindowManager({
+      profileDataDir: corruptDir,
+      preloadDir: corruptDir,
+      rendererDir: corruptDir,
+      diagnosticsSink: sink,
+    })
+    wmCorrupt.dispose()
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'app',
+        event: 'layout-storage-corrupt',
+      }),
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        category: 'viewport',
+        event: 'layout-loaded',
+        data: expect.objectContaining({
+          status: 'corrupt',
+          savedBounds: null,
+        }),
+      }),
+    )
+
+    // Disabled sink receives zero calls during loadPersistedLayout and createWindows
+    const disabledEvents: unknown[] = []
+    const disabledSink = Object.assign(
+      (entry: unknown) => {
+        disabledEvents.push(entry)
+      },
+      { isEnabled: () => false },
+    )
+    const wmQuiet = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      diagnosticsSink: disabledSink,
+    })
+    try {
+      wmQuiet.createWindows()
+      expect(disabledEvents).toHaveLength(0)
+    } finally {
+      wmQuiet.dispose()
+    }
+  })
+
+  const snapTestGameMetrics = {
+    hasGameColumn: true,
+    hasMobageBar: false,
+    leftOffsetPx: 0,
+    gameWidthPx: 480,
+    hasSubmenu: false,
+    submenuOpen: false,
+    submenuWidthPx: 0,
+    hasModalOverlay: false,
+    zoom: 1.5,
+  }
+
+  function withMockedNativeArranged(
+    impl: (win: Parameters<typeof queryWinWindowArranged>[0]) => boolean | null,
+    fn: () => void,
+  ): void {
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    const prevImpl = arrangedMock.getMockImplementation()
+    arrangedMock.mockImplementation(impl)
+    try {
+      fn()
+    } finally {
+      if (prevImpl) {
+        arrangedMock.mockImplementation(prevImpl)
+      } else {
+        arrangedMock.mockReset()
+      }
+    }
+  }
+
+  it('persists wasSnapped on close and preserves snapped width across consecutive restarts until moved or resized', () => {
+    let isNativeArranged: boolean | null = true
+    const dir = makeTempDir('was-snapped-persist-')
+    const layoutPath = path.join(dir, 'layout.json')
+
+    const readLayout = () =>
+      JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+        windowBounds?: {
+          x: number
+          y: number
+          width: number
+          height: number
+          isMaximized: boolean
+          wasSnapped?: boolean
+        }
+      }
+
+    withMockedNativeArranged(
+      () => isNativeArranged,
+      () => {
+        // Session 1: close while Win11 Snap / IsWindowArranged === true
+        const wm1 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        try {
+          const { mainWindow } = wm1.createWindows()
+          const win1 = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            emit: (event: string) => void
+          }
+          wm1.toggleRightCollapse()
+          win1.bounds = { x: 400, y: 120, width: 820, height: 800 }
+          win1.emit('close')
+        } finally {
+          wm1.dispose()
+        }
+        expect(readLayout().windowBounds).toEqual({
+          x: 400,
+          y: 120,
+          width: 820,
+          height: 800,
+          isMaximized: false,
+          wasSnapped: true,
+        })
+
+        // Session 2: restart when OS no longer reports IsWindowArranged === true
+        isNativeArranged = false
+        const events: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+        const sink = Object.assign(
+          (input: { category: string; event: string; data?: Record<string, unknown> }) => {
+            events.push(input)
+          },
+          { isEnabled: () => true },
+        )
+        const wm2 = new WindowManager({
+          profileDataDir: dir,
+          preloadDir: dir,
+          rendererDir: dir,
+          diagnosticsSink: sink,
+        })
+        try {
+          const { mainWindow } = wm2.createWindows()
+          const win2 = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            setBoundsCalls: Array<{ x: number; y: number; width: number; height: number }>
+            emit: (event: string) => void
+          }
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              category: 'viewport',
+              event: 'window-bounds-restored',
+              data: expect.objectContaining({
+                restoredSnappedHold: true,
+              }),
+            }),
+          )
+          wm2.updateGameMetrics(snapTestGameMetrics)
+          expect(win2.bounds.width).toBe(820)
+          expect(win2.setBoundsCalls).toHaveLength(0)
+
+          // Minimize + restore before moving still preserves the snapped bounds
+          win2.emit('minimize')
+          win2.emit('restore')
+          expect(win2.bounds.width).toBe(820)
+
+          // Closing without moving/resizing preserves wasSnapped: true for the next restart
+          win2.emit('close')
+        } finally {
+          wm2.dispose()
+        }
+        expect(readLayout().windowBounds?.wasSnapped).toBe(true)
+
+        // Session 3: user drags the window out -> hold clears -> closing clears wasSnapped
+        const wm3 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        try {
+          const { mainWindow } = wm3.createWindows()
+          const win3 = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            emit: (event: string) => void
+          }
+          wm3.updateGameMetrics(snapTestGameMetrics)
+          expect(win3.bounds.width).toBe(820)
+
+          win3.bounds = { x: 250, y: 120, width: 820, height: 800 }
+          win3.emit('move')
+          wm3.updateGameMetrics(snapTestGameMetrics)
+          expect(win3.bounds.width).toBe(480)
+          win3.emit('close')
+        } finally {
+          wm3.dispose()
+        }
+        expect(readLayout().windowBounds?.wasSnapped).toBeUndefined()
+      },
+    )
+  })
+
+  it('does not set wasSnapped for non-snapped floating windows and still shrinks them on startup game-metrics', () => {
+    const dir = makeTempDir('non-snapped-floating-')
+    const layoutPath = path.join(dir, 'layout.json')
+
+    withMockedNativeArranged(
+      () => false,
+      () => {
+        const wm1 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        try {
+          const { mainWindow } = wm1.createWindows()
+          const win1 = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            emit: (event: string) => void
+          }
+          wm1.toggleRightCollapse()
+          win1.bounds = { x: 300, y: 150, width: 760, height: 700 }
+          win1.emit('close')
+        } finally {
+          wm1.dispose()
+        }
+
+        const saved = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+          windowBounds?: { wasSnapped?: boolean; width: number }
+        }
+        expect(saved.windowBounds?.wasSnapped).toBeUndefined()
+        expect(saved.windowBounds?.width).toBe(760)
+
+        const wm2 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        try {
+          const { mainWindow } = wm2.createWindows()
+          const win2 = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+          }
+          wm2.updateGameMetrics(snapTestGameMetrics)
+          expect(win2.bounds.width).toBe(480)
+        } finally {
+          wm2.dispose()
+        }
+      },
+    )
+  })
+
+  it('re-arms restored snapped hold when collapsing an expanded inline tool panel', () => {
+    const dir = makeTempDir('was-snapped-inline-toggle-')
+    const layoutPath = path.join(dir, 'layout.json')
+
+    fs.writeFileSync(
+      layoutPath,
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchAlwaysDefaultMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        windowBounds: {
+          x: 400,
+          y: 120,
+          width: 820,
+          height: 800,
+          isMaximized: false,
+          wasSnapped: true,
+        },
+      }),
+      'utf8',
+    )
+
+    withMockedNativeArranged(
+      () => false,
+      () => {
+        const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+        try {
+          wm.setToolPanelAttachmentMode('inline')
+          const { mainWindow } = wm.createWindows()
+          const win = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            emit: (event: string) => void
+          }
+          wm.updateGameMetrics(snapTestGameMetrics)
+          expect(win.bounds.width).toBe(820)
+
+          // Expand inline panel: 480 + 400 = 880 (> 820, clears restored hold during expand)
+          wm.toggleRightCollapse()
+          expect(win.bounds.width).toBe(880)
+
+          // Collapse inline panel: restores 820 AND must re-arm hold so game-metrics keep 820
+          wm.toggleRightCollapse()
+          expect(win.bounds.width).toBe(820)
+          wm.updateGameMetrics(snapTestGameMetrics)
+          expect(win.bounds.width).toBe(820)
+
+          win.emit('close')
+        } finally {
+          wm.dispose()
+        }
+        const saved = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+          windowBounds?: { width: number; wasSnapped?: boolean }
+        }
+        expect(saved.windowBounds?.width).toBe(820)
+        expect(saved.windowBounds?.wasSnapped).toBe(true)
+      },
+    )
+  })
+
+  it('flushes pending snapped bounds and wasSnapped when minimized before the debounce fires', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('was-snapped-minimize-flush-')
+    const layoutPath = path.join(dir, 'layout.json')
+
+    try {
+      withMockedNativeArranged(
+        () => true,
+        () => {
+          const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+          try {
+            const { mainWindow } = wm.createWindows()
+            const win = mainWindow as unknown as {
+              bounds: { x: number; y: number; width: number; height: number }
+              minimized: boolean
+              emit: (event: string) => void
+            }
+            win.bounds = { x: 100, y: 0, width: 960, height: 1040 }
+            win.emit('resize')
+            // Simulate Windows flipping isMinimized() = true immediately before emitting minimize
+            win.minimized = true
+            win.emit('minimize')
+            win.emit('close')
+          } finally {
+            wm.dispose()
+          }
+          const saved = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+            windowBounds?: { x: number; y: number; width: number; height: number; wasSnapped?: boolean }
+          }
+          expect(saved.windowBounds).toEqual({
+            x: 100,
+            y: 0,
+            width: 960,
+            height: 1040,
+            isMaximized: false,
+            wasSnapped: true,
+          })
+        },
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

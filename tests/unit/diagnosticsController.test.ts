@@ -166,4 +166,29 @@ describe('DiagnosticsController enable/disable', () => {
     expect(entry.message).not.toContain('abc123secret')
     expect(entry.message).toContain('token=')
   })
+
+  it('redacts secrets in structured data object keys as well as values', () => {
+    const controller = makeController()
+    controller.setSettingEnabled(true)
+
+    controller.record({
+      category: 'viewport',
+      event: 'dock-state-loaded',
+      data: {
+        placements: {
+          'extPopup:id:/popup.html?token=supersecretvalue': {
+            kind: 'extensionPopup',
+            dockSide: 'none',
+            bounds: { x: 10, y: 20, width: 300, height: 400 },
+          },
+        },
+        note: 'token=anothersecret',
+      },
+    })
+
+    const serialized = JSON.stringify(controller.getSnapshot().entries[0])
+    expect(serialized).not.toContain('supersecretvalue')
+    expect(serialized).not.toContain('anothersecret')
+    expect(serialized).toContain('token=<redacted>')
+  })
 })

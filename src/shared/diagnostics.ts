@@ -164,3 +164,21 @@ export function redactDiagnosticsText(raw: string, maxLength = 1200): string {
 export function isSensitiveDiagnosticsKey(key: string): boolean {
   return SENSITIVE_QUERY_KEYS.test(key)
 }
+
+export interface DiagnosticsSinkLike {
+  (input: DiagnosticsEntryInput): void
+  isEnabled?: () => boolean
+}
+
+export function isDiagnosticsSinkEnabled(sink: DiagnosticsSinkLike | undefined): boolean {
+  if (!sink) return false
+  return typeof sink.isEnabled !== 'function' || sink.isEnabled()
+}
+
+export function emitDiagnosticsIfEnabled(
+  sink: DiagnosticsSinkLike | undefined,
+  input: DiagnosticsEntryInput,
+): void {
+  if (!isDiagnosticsSinkEnabled(sink)) return
+  sink?.(input)
+}

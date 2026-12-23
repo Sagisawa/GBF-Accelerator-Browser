@@ -263,6 +263,13 @@ function onShellKeyDown(event: KeyboardEvent): void {
   handleShellF5ReloadKeyDown(event, store)
 }
 
+function focusGameViewFromBlankArea(event: MouseEvent): void {
+  if (isCenterCovered.value || !store.appSettingsLoaded) return
+  if (event.target !== event.currentTarget) return
+  if (event.button !== 0 && event.button !== 1 && event.button !== 2) return
+  window.gbfShell?.focusGameView?.()
+}
+
 onMounted(() => {
   window.addEventListener('keydown', onShellKeyDown)
   void store.init({ role: 'main' })
@@ -380,17 +387,22 @@ onBeforeUnmount(() => {
             ? 'bg-transparent'
             : 'items-center justify-center bg-canvas p-4'
         "
+        @mousedown="focusGameViewFromBlankArea"
       >
         <template v-if="isMacOverlay && !isCenterCovered">
           <div
             v-if="leftGutterPx > 0"
+            data-testid="game-gutter-left"
             class="h-full bg-canvas shrink-0"
             :style="{ width: `${leftGutterPx}px` }"
+            @mousedown="focusGameViewFromBlankArea"
           />
           <div class="h-full bg-transparent shrink-0" :style="centerHoleStyle" />
           <div
             v-if="typeof store.layout.gameHoleWidth === 'number' && store.layout.gameHoleWidth > 0"
+            data-testid="game-gutter-right"
             class="flex-1 h-full bg-canvas"
+            @mousedown="focusGameViewFromBlankArea"
           />
         </template>
 

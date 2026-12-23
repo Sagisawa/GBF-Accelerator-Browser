@@ -27,7 +27,11 @@ import type {
   TopChromeOrder,
   TopChromeTier,
 } from '@shared/types'
-import { redactUrlForDiagnostics } from '@shared/diagnostics'
+import {
+  emitDiagnosticsIfEnabled,
+  isDiagnosticsSinkEnabled,
+  redactUrlForDiagnostics,
+} from '@shared/diagnostics'
 import { isExternalBrowsingUrl, resolveExternalPageDisplayTitle, sanitizeExternalPageTitle } from '@shared/addressBar'
 import { translate } from '@shared/i18n'
 import {
@@ -244,6 +248,7 @@ function sanitizePersistedWindowBounds(raw: unknown): PersistedWindowBounds | un
     width: Math.round(obj.width),
     height: Math.round(obj.height),
     isMaximized: Boolean(obj.isMaximized),
+    ...(obj.wasSnapped === true ? { wasSnapped: true } : {}),
   }
 }
 
@@ -578,7 +583,7 @@ export class WindowManager {
         onGameMetricsChanged: (_prevHasGameColumn, prevHoleWidth, options) => {
           const suppressShrink = Boolean(options?.suppressShrink)
           this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-            allowShrink: !suppressShrink && !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+            allowShrink: !suppressShrink && !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
           })
           if (this.getGameHoleWidth() !== prevHoleWidth) {
             this.emitLayoutState()
@@ -613,7 +618,7 @@ export class WindowManager {
             return
           }
           this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-            allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+            allowShrink: !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
           })
         },
         onStateChanged: () => this.emitLayoutState(),
@@ -836,11 +841,20 @@ export class WindowManager {
       isValid: isPlainJsonObject,
     })
     if (result.status === 'corrupt') {
-      this.diagnosticsSink?.({
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
         category: 'app',
         event: 'layout-storage-corrupt',
         message: `${result.report.filePath} (${result.report.reason})`,
         data: { quarantinedPath: result.report.quarantinedPath },
+      })
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+        category: 'viewport',
+        event: 'layout-loaded',
+        data: {
+          profileId: this.profile.id,
+          status: result.status,
+          savedBounds: null,
+        },
       })
       this.detachedPanelMigrated = true
       this.greeTouchAlwaysDefaultMigrated = true
@@ -849,6 +863,15 @@ export class WindowManager {
     if (result.status !== 'ok') {
       this.detachedPanelMigrated = true
       this.greeTouchAlwaysDefaultMigrated = true
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+        category: 'viewport',
+        event: 'layout-loaded',
+        data: {
+          profileId: this.profile.id,
+          status: result.status,
+          savedBounds: null,
+        },
+      })
       return
     }
 
@@ -890,7 +913,8 @@ export class WindowManager {
       }
       this.greeTouchAlwaysDefaultMigrated = true
       this.applyGreeTouchEmulation()
-      const restoredBounds = sanitizePersistedWindowBounds(data.windowBounds)
+      const rawWindowBounds = sanitizePersistedWindowBounds(data.windowBounds)
+      const restoredBounds = rawWindowBounds ? { ...rawWindowBounds } : undefined
       const needsDetachedPanelMigration = data.detachedPanelMigrated !== true
       if (
         needsDetachedPanelMigration &&
@@ -906,6 +930,32 @@ export class WindowManager {
       this.gameViewCtrl.setGameZoomFactorValue(data.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR)
       this.alwaysOnTop = typeof data.alwaysOnTop === 'boolean' ? data.alwaysOnTop : false
       this.immersiveMode = typeof data.immersiveMode === 'boolean' ? data.immersiveMode : false
+      if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
+        emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+          category: 'viewport',
+          event: 'layout-loaded',
+          data: {
+            profileId: this.profile.id,
+            status: 'ok',
+            rightWidth: this.rightWidth,
+            activeTab: this.activeTab,
+            rightCollapsed: this.rightCollapsed,
+            toolPanelAttachment: this.toolPanelAttachment,
+            mobageBarVisible: this.mobageBarVisible,
+            gbfSubmenuVisible: this.gbfSubmenuVisible,
+            skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
+            greeTouchEmulation: this.greeTouchEmulation,
+            gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
+            alwaysOnTop: this.alwaysOnTop,
+            immersiveMode: this.immersiveMode,
+            ...(needsDetachedPanelMigration ? { rawWindowBounds: rawWindowBounds ?? null } : {}),
+            savedBounds: restoredBounds ? { ...restoredBounds } : null,
+            windowBoundsRejected: data.windowBounds !== undefined && rawWindowBounds === undefined,
+            detachedPanelMigrationApplied: needsDetachedPanelMigration,
+            greeTouchAlwaysMigrationApplied: needsGreeTouchAlwaysMigration,
+          },
+        })
+      }
       if (needsDetachedPanelMigration || needsGreeTouchAlwaysMigration) {
         this.savePersistedLayout()
       }
@@ -1905,6 +1955,7 @@ export class WindowManager {
     this.onboardingActive = next
     if (next) {
       this.boundsCtrl.clearInlineExpandSnapshot()
+      this.boundsCtrl.clearRestoredSnappedHold()
       const wasRevealed = this.immersiveToolbarRevealed
       this.immersiveToolbarRevealed = false
       this.endMainWindowDrag({ force: true })
@@ -1923,7 +1974,7 @@ export class WindowManager {
     } else {
       this.syncCenterSlotVisibility()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-        allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+        allowShrink: !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
       })
       this.syncInlineToolPanelView()
       this.syncInlinePrimarySidePanel()
@@ -2027,7 +2078,7 @@ export class WindowManager {
     this.boundsCtrl.clearInlineExpandSnapshot()
     this.savePersistedLayout()
     if (this.isClosing || this.isDisposed) return
-    const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+    const allowShrink = !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow)
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
     this.emitLayoutState()
     this.onOverlayBoundsChanged?.()
@@ -2502,9 +2553,9 @@ export class WindowManager {
         ? this.rightWidth + SPLITTER_WIDTH
         : 0
     const estimatedWidth = LEFT_SIDEBAR_WIDTH + DEFAULT_GAME_COLUMN_ESTIMATE + inlineRight
-    const primaryWorkAreaWidth = screen.getPrimaryDisplay().workArea.width
+    const primaryWorkArea = screen.getPrimaryDisplay().workArea
     const initialContentWidth = this.onboardingActive
-      ? Math.min(primaryWorkAreaWidth, Math.max(LOGIN_FALLBACK_CENTER_WIDTH, estimatedWidth))
+      ? Math.min(primaryWorkArea.width, Math.max(LOGIN_FALLBACK_CENTER_WIDTH, estimatedWidth))
       : estimatedWidth
 
     const minStartupWidth = Math.max(
@@ -2515,17 +2566,18 @@ export class WindowManager {
       ),
     )
     const savedBounds = this.boundsCtrl.getPersistedWindowBounds()
-    const restoredBounds = savedBounds
-      ? clampWindowBoundsToWorkArea(
-          savedBounds,
-          screen.getDisplayMatching(savedBounds).workArea,
-          { width: minStartupWidth, height: MIN_WINDOW_HEIGHT },
-        )
-      : null
+    const matchedWorkArea = savedBounds ? screen.getDisplayMatching(savedBounds).workArea : null
+    const restoredBounds =
+      savedBounds && matchedWorkArea
+        ? clampWindowBoundsToWorkArea(savedBounds, matchedWorkArea, {
+            width: minStartupWidth,
+            height: MIN_WINDOW_HEIGHT,
+          })
+        : null
 
     const defaultHeight = restoredBounds
       ? 920
-      : computeDefaultWindowHeight(screen.getPrimaryDisplay().workArea.height, 640)
+      : computeDefaultWindowHeight(primaryWorkArea.height, 640)
     const iconPath = resolveAppIconPath(this.theme)
     const baseWindowOptions = {
       ...(restoredBounds
@@ -2596,6 +2648,40 @@ export class WindowManager {
       typeof mainWindow.isMaximized === 'function'
         ? mainWindow.isMaximized()
         : Boolean(savedBounds?.isMaximized)
+    const restoredSnappedHold =
+      Boolean(savedBounds?.wasSnapped) && !this.isMaximized && !this.onboardingActive
+        ? this.boundsCtrl.armRestoredSnappedHold(mainWindow)
+        : false
+    if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
+      emitDiagnosticsIfEnabled(this.diagnosticsSink, {
+        category: 'viewport',
+        event: 'window-bounds-restored',
+        data: {
+          profileId: this.profile.id,
+          savedBounds: savedBounds ? { ...savedBounds } : null,
+          matchedWorkArea: matchedWorkArea ? { ...matchedWorkArea } : null,
+          primaryWorkArea: { ...primaryWorkArea },
+          minStartupWidth,
+          minWindowHeight: MIN_WINDOW_HEIGHT,
+          restoredBounds: restoredBounds ? { ...restoredBounds } : null,
+          isMaximizedRequested: Boolean(savedBounds?.isMaximized),
+          isMaximizedActual: this.isMaximized,
+          restoredSnappedHold,
+          actualWindowBounds:
+            !mainWindow.isDestroyed() && typeof mainWindow.getBounds === 'function'
+              ? mainWindow.getBounds()
+              : null,
+          boundsClamped: Boolean(
+            savedBounds &&
+              restoredBounds &&
+              (savedBounds.x !== restoredBounds.x ||
+                savedBounds.y !== restoredBounds.y ||
+                savedBounds.width !== restoredBounds.width ||
+                savedBounds.height !== restoredBounds.height),
+          ),
+        },
+      })
+    }
     if (this.alwaysOnTop) {
       mainWindow.setAlwaysOnTop(true, 'floating')
     }
@@ -3040,7 +3126,7 @@ export class WindowManager {
       this.unmountInlineToolPanelView()
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-          allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+          allowShrink: !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
         })
       }
       if (this.primarySidePanelUrl && this.sidePanelSession) {
@@ -3260,7 +3346,7 @@ export class WindowManager {
       this.isDragging = false
     }
     if (this.toolPanelAttachment === 'inline') {
-      const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+      const allowShrink = !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow)
       this.savePersistedLayout()
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
         allowShrink,
@@ -3299,7 +3385,7 @@ export class WindowManager {
     this.syncCenterSlotVisibility()
     if (!dragging && this.toolPanelAttachment === 'inline') {
       this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-        allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+        allowShrink: !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
       })
     }
     this.emitLayoutState()
@@ -3631,7 +3717,7 @@ export class WindowManager {
 
   toggleMobageBar(): LayoutState {
     this.boundsCtrl.clearInlineExpandSnapshot()
-    const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+    const allowShrink = !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow)
     this.mobageBarVisible = !this.mobageBarVisible
     this.savePersistedLayout()
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
@@ -3641,7 +3727,7 @@ export class WindowManager {
 
   toggleGbfSubmenu(): LayoutState {
     this.boundsCtrl.clearInlineExpandSnapshot()
-    const allowShrink = !this.boundsCtrl.isWindowSnapped(this.mainWindow)
+    const allowShrink = !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow)
     this.gbfSubmenuVisible = !this.gbfSubmenuVisible
     this.savePersistedLayout()
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, { allowShrink })
@@ -3893,7 +3979,7 @@ export class WindowManager {
     }
     this.savePersistedLayout(options?.force === true)
     this.boundsCtrl.syncWindowToLayout(this.boundsHost, {
-      allowShrink: !this.boundsCtrl.isWindowSnapped(this.mainWindow),
+      allowShrink: !this.boundsCtrl.shouldPreserveSnappedWidth(this.mainWindow),
     })
     if (immersiveModeChanged || this.toolPanelAttachment === 'inline') {
       this.updateViewBounds()

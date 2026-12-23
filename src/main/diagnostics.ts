@@ -48,7 +48,7 @@ function sanitizeDiagnosticsData(
   if (Array.isArray(value)) return value.map((entry) => sanitizeDiagnosticsData(entry, depth - 1))
   const out: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = sanitizeDiagnosticsData(entry, depth - 1)
+    out[sanitizeDiagnosticsString(key)] = sanitizeDiagnosticsData(entry, depth - 1)
   }
   return out
 }

@@ -702,9 +702,14 @@ export function computeDefaultWindowHeight(
   return Math.min(cappedMax, Math.max(Math.min(minHeight, safeWorkHeight), target))
 }
 
+const MIN_VISIBLE_TITLEBAR_HEIGHT_PX = 40
+
 /**
  * Clamps persisted window bounds into an active display workArea so windows restored
  * after monitor disconnection or resolution shrinkage remain visible and usable.
+ *
+ * Vertically, a user-dragged tall window may extend below the bottom of the workArea
+ * as long as its titlebar stays visible and draggable within the workArea.
  */
 export function clampWindowBoundsToWorkArea(
   savedBounds: WindowBounds,
@@ -726,7 +731,18 @@ export function clampWindowBoundsToWorkArea(
   const maxX = workArea.x + Math.max(0, workWidth - width)
   const maxY = workArea.y + Math.max(0, workHeight - height)
   const x = Math.round(clampNumber(savedBounds.x, workArea.x, maxX, workArea.x))
-  const y = Math.round(clampNumber(savedBounds.y, workArea.y, maxY, workArea.y))
+
+  const minVisibleTop = Math.min(workHeight, MIN_VISIBLE_TITLEBAR_HEIGHT_PX)
+  const maxVisibleY = workArea.y + Math.max(0, workHeight - minVisibleTop)
+  const roundedY =
+    typeof savedBounds.y === 'number' && Number.isFinite(savedBounds.y)
+      ? Math.round(savedBounds.y)
+      : Number.NaN
+  const rawY =
+    Number.isFinite(roundedY) && roundedY >= workArea.y && roundedY <= maxVisibleY
+      ? roundedY
+      : Math.round(clampNumber(savedBounds.y, workArea.y, maxY, workArea.y))
+  const y = rawY === 0 ? 0 : rawY
 
   return { x, y, width, height }
 }
