@@ -66,9 +66,10 @@ export interface ReloadMetricsGuardDecision {
 }
 
 /**
- * Guards main/companion windows against transient 320px/empty GamePageMetrics emitted while a
- * GBF page is reloading or initializing zoom scripts, deferring smaller metrics until either
- * the page recovers its pre-reload width or the post-load settle timer expires.
+ * Guards main/companion windows against transient 320px/empty GamePageMetrics and transient
+ * Mobage left-bar drops (`hasMobageBar: false` / `leftOffsetPx: 0`) emitted while a GBF page
+ * is reloading or initializing zoom/menubar scripts, deferring them until either the page
+ * recovers its pre-reload layout or the post-load settle timer expires.
  */
 export class ReloadMetricsGuard {
   private mainFrameLoading = false
@@ -160,7 +161,8 @@ export class ReloadMetricsGuard {
       this.sawCommittedRecoveredMetrics &&
       !this.deferredMetrics &&
       currentWidth !== null &&
-      currentWidth >= preReloadWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX
+      currentWidth >= preReloadWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX &&
+      !this.isTransientMobageBarDrop(currentMetrics, mobageBarVisible, mobileMode)
 
     if (alreadyRecovered) {
       this.preReloadMetrics = null
@@ -216,8 +218,13 @@ export class ReloadMetricsGuard {
 
     const isTransientShrinkOrEmpty =
       nextWidth === null || nextWidth < preReloadWidth - WINDOW_FIT_WIDTH_TOLERANCE_PX
+    const isTransientMobageDrop = this.isTransientMobageBarDrop(
+      next,
+      mobageBarVisible,
+      mobileMode,
+    )
 
-    if (isTransientShrinkOrEmpty) {
+    if (isTransientShrinkOrEmpty || isTransientMobageDrop) {
       this.deferredMetrics = { ...next }
       if (!this.mainFrameLoading && !this.settleTimer) {
         this.scheduleSettle()
@@ -250,6 +257,20 @@ export class ReloadMetricsGuard {
     this.suppressedShrinkWhileLoading = false
     this.preReloadMetrics = null
     this.deferredMetrics = null
+  }
+
+  private isTransientMobageBarDrop(
+    metrics: GamePageMetrics,
+    mobageBarVisible: boolean,
+    mobileMode: boolean,
+  ): boolean {
+    if (!this.preReloadMetrics || mobageBarVisible || mobileMode) {
+      return false
+    }
+    const hadMobageBar =
+      this.preReloadMetrics.hasMobageBar && this.preReloadMetrics.leftOffsetPx > 0
+    const hasMobageBar = metrics.hasMobageBar && metrics.leftOffsetPx > 0
+    return hadMobageBar && !hasMobageBar
   }
 
   private scheduleSettle(): void {

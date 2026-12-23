@@ -654,6 +654,8 @@ export class GameViewController {
         data: {
           hasGameColumn: nextMetrics.hasGameColumn,
           gameWidthPx: nextMetrics.gameWidthPx,
+          leftOffsetPx: nextMetrics.leftOffsetPx,
+          hasMobageBar: nextMetrics.hasMobageBar,
           zoom: nextMetrics.zoom,
         },
       })

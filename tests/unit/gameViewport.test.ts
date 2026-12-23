@@ -1258,6 +1258,125 @@ describe('ReloadMetricsGuard', () => {
     expect(guard.shouldSuppressShrink()).toBe(false)
   })
 
+  it('defers transient Mobage bar drops on same-width reloads when Mobage bar is hidden until leftOffsetPx recovers', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    const NORMAL_320_WITH_MOBAGE: GamePageMetrics = {
+      hasGameColumn: true,
+      hasMobageBar: true,
+      leftOffsetPx: 64,
+      gameWidthPx: 320,
+      hasSubmenu: true,
+      submenuOpen: false,
+      submenuWidthPx: 64,
+      hasModalOverlay: false,
+      zoom: 1,
+    }
+    const TRANSIENT_320_NO_MOBAGE: GamePageMetrics = {
+      ...NORMAL_320_WITH_MOBAGE,
+      hasMobageBar: false,
+      leftOffsetPx: 0,
+    }
+
+    // Case 1: recovery arrives before did-finish-load (exact refresh race from live logs)
+    guard.onNavigationStart(NORMAL_320_WITH_MOBAGE)
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_NO_MOBAGE, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+    expect(guard.evaluateIncomingMetrics(NORMAL_320_WITH_MOBAGE, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+    guard.onLoadFinished(NORMAL_320_WITH_MOBAGE, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 100)
+    expect(onSettled).not.toHaveBeenCalled()
+
+    // Case 2: recovery arrives after did-finish-load -> keeps guarding until recovery clears settle timer
+    guard.onNavigationStart(NORMAL_320_WITH_MOBAGE)
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(TRANSIENT_320_NO_MOBAGE, false, false, 1)).toEqual({
+      applyNow: false,
+      suppressShrink: true,
+    })
+    guard.onLoadFinished(NORMAL_320_WITH_MOBAGE, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(true)
+
+    vi.advanceTimersByTime(25)
+    expect(guard.evaluateIncomingMetrics(NORMAL_320_WITH_MOBAGE, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: false,
+    })
+    expect(guard.shouldSuppressShrink()).toBe(false)
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS + 100)
+    expect(onSettled).not.toHaveBeenCalled()
+  })
+
+  it('commits genuinely Mobage-bar-free pages after settle delay without blocking non-zero offset fallbacks or mobile SP mode', () => {
+    vi.useFakeTimers()
+    const onSettled = vi.fn()
+    const guard = new ReloadMetricsGuard({ onSettled })
+
+    const NORMAL_320_WITH_MOBAGE: GamePageMetrics = {
+      hasGameColumn: true,
+      hasMobageBar: true,
+      leftOffsetPx: 64,
+      gameWidthPx: 320,
+      hasSubmenu: false,
+      submenuOpen: false,
+      submenuWidthPx: 0,
+      hasModalOverlay: false,
+      zoom: 1,
+    }
+    const SLIDE_OPEN_320: GamePageMetrics = {
+      ...NORMAL_320_WITH_MOBAGE,
+      leftOffsetPx: 220,
+    }
+    const NO_MOBAGE_320: GamePageMetrics = {
+      ...NORMAL_320_WITH_MOBAGE,
+      hasMobageBar: false,
+      leftOffsetPx: 0,
+    }
+
+    // Genuine non-Mobage page (e.g. /maintenance) settles after POST_LOAD_SHRINK_SETTLE_MS
+    guard.onNavigationStart(NORMAL_320_WITH_MOBAGE)
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(NO_MOBAGE_320, false, false, 1).applyNow).toBe(false)
+    guard.onLoadFinished(NORMAL_320_WITH_MOBAGE, false, false, 1)
+    vi.advanceTimersByTime(POST_LOAD_SHRINK_SETTLE_MS - 1)
+    expect(onSettled).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenCalledWith(NO_MOBAGE_320)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+
+    // Non-zero leftOffsetPx fallback (220 -> 64 after slide drawer closes on reload) applies immediately
+    guard.onNavigationStart(SLIDE_OPEN_320)
+    guard.onNavigationCommitted(false)
+    expect(guard.evaluateIncomingMetrics(NORMAL_320_WITH_MOBAGE, false, false, 1)).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+    guard.onLoadFinished(NORMAL_320_WITH_MOBAGE, false, false, 1)
+    expect(guard.shouldSuppressShrink()).toBe(false)
+
+    // Mobile SP mode (GREE) never defers missing Mobage bars
+    guard.onNavigationStart(NORMAL_320_WITH_MOBAGE)
+    guard.onNavigationCommitted(false)
+    expect(
+      guard.evaluateIncomingMetrics(NO_MOBAGE_320, false, false, 1, { mobileViewportMode: true }),
+    ).toEqual({
+      applyNow: true,
+      suppressShrink: true,
+    })
+    guard.onLoadFinished(NO_MOBAGE_320, false, false, 1, { mobileViewportMode: true })
+    expect(guard.shouldSuppressShrink()).toBe(false)
+  })
+
   it('locks mobile SP viewport to 320px * webZoomFactor across panel transitions and zoom levels without 1280px inflation', () => {
     const spMetrics: GamePageMetrics = {
       hasGameColumn: true,
