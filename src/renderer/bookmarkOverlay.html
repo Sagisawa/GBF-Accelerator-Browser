@@ -111,20 +111,18 @@
 
       .bookmark-container-sub {
         z-index: 2;
+        opacity: 0;
       }
 
-      .bookmark-container-sub .bookmark-item-lacia {
+      .bookmark-container-sub .bookmark-item-lacia,
+      .bookmark-container-sub a.bookmark-item-lacia {
         opacity: 0;
         pointer-events: none;
       }
 
-      .bookmark-container-sub .bookmark-item-lacia.bookmark-item-parent {
-        opacity: 1;
-        pointer-events: auto;
-      }
-
       .bookmark-container-sub.sub-open {
         z-index: 4;
+        opacity: 1;
       }
 
       .bookmark-container-sub.sub-open .bookmark-item-lacia {

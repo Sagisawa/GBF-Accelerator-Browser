@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_BOOKMARK_CONFIG, type BookmarkItem, type BookmarkOverlayState } from '@shared/bookmarks'
+import { createBookmarkOverlayController } from '@renderer/lib/bookmarkOverlayController'
 import { attachBookmarkOverlayMouseHandlers } from '@renderer/lib/bookmarkOverlayInput'
 
 describe('bookmarkOverlayInput mouse interactions', () => {
@@ -112,5 +116,601 @@ describe('bookmarkOverlayInput mouse interactions', () => {
     links[1]!.dispatchEvent(new MouseEvent('auxclick', { button: 3, bubbles: true, cancelable: true }))
     links[1]!.dispatchEvent(new MouseEvent('auxclick', { button: 4, bubbles: true, cancelable: true }))
     expect(openInCompanion).not.toHaveBeenCalled()
+  })
+})
+
+function buildOverlayState(
+  list: BookmarkItem[],
+  configOverrides: Partial<BookmarkOverlayState['config']> = {},
+): BookmarkOverlayState {
+  return {
+    list,
+    config: {
+      ...DEFAULT_BOOKMARK_CONFIG,
+      hideDelay: -2,
+      showIcons: true,
+      ...configOverrides,
+    },
+    effectiveScale: 1,
+    language: 'zh',
+  }
+}
+
+describe('createBookmarkOverlayController two-level sub-bookmark behavior', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    document.body.innerHTML = ''
+    document.head.innerHTML = ''
+  })
+
+  function mountController(options?: {
+    hitTarget?: () => Element | null
+    viewport?: { width: number; height: number }
+  }) {
+    document.body.innerHTML = '<div id="gbf-bookmark-lacia"></div>'
+    const rootEl = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement
+    const setInteractive = vi.fn()
+    const setHoveredIndex = vi.fn()
+    let currentHitTarget: Element | null = null
+
+    const controller = createBookmarkOverlayController({
+      rootEl,
+      setInteractive,
+      setHoveredIndex,
+      elementFromPoint: () => (options?.hitTarget ? options.hitTarget() : currentHitTarget),
+      getViewportSize: () => options?.viewport ?? { width: 120, height: 800 },
+    })
+
+    return {
+      rootEl,
+      controller,
+      setInteractive,
+      setHoveredIndex,
+      setHitTarget: (el: Element | null) => {
+        currentHitTarget = el
+      },
+      getMainContainer: () =>
+        rootEl.querySelector<HTMLDivElement>('.bookmark-container:not(.bookmark-container-sub)'),
+      getSubContainer: (parentId: number) =>
+        rootEl.querySelector<HTMLDivElement>(
+          `.bookmark-container-sub[data-parent-id="${parentId}"]`,
+        ),
+    }
+  }
+
+  it('keeps parent slot content intact in main list when a child shares the same slot index', () => {
+    const { rootEl, controller, getMainContainer, getSubContainer } = mountController()
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '古戰場',
+          url: '#event/teamraid',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '塔罗',
+          url: 'none',
+          background: '#259a80',
+          index: 10,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '古戰肉',
+          url: '#quest/supporter/101/1',
+          background: '#ff972d',
+          index: 7,
+          parent: 7,
+          keymap: '',
+        },
+        {
+          name: '古戰90',
+          url: '#quest/supporter/102/1',
+          background: '#8dc3dd',
+          index: 8,
+          parent: 7,
+          keymap: '',
+        },
+        {
+          name: '世界',
+          url: '#quest/supporter/201/1',
+          background: '#ffeb3b',
+          index: 10,
+          parent: 10,
+          keymap: '',
+        },
+      ]),
+    )
+
+    // Closed state: main list is active and displays parent bookmarks at slots #7 and #10.
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    const main = getMainContainer()
+    expect(main).not.toBeNull()
+
+    const mainSlot7 = main!.children[6] as HTMLAnchorElement
+    expect(mainSlot7.tagName).toBe('A')
+    expect(mainSlot7.textContent).toContain('古戰場')
+    expect(mainSlot7.dataset.bookmarkIndex).toBe('0')
+    expect(mainSlot7.dataset.subParentId).toBe('7')
+    expect(mainSlot7.classList.contains('bookmark-item-parent')).toBe(false)
+
+    const mainSlot10 = main!.children[9] as HTMLAnchorElement
+    expect(mainSlot10.tagName).toBe('A')
+    expect(mainSlot10.textContent).toContain('塔罗')
+    expect(mainSlot10.dataset.bookmarkIndex).toBe('1')
+    expect(mainSlot10.dataset.subParentId).toBe('10')
+    expect(mainSlot10.querySelector('svg')?.dataset.iconKind).toBe('folder')
+
+    // Sub-containers remain closed and same-slot children are NEVER tagged as `.bookmark-item-parent`.
+    const sub7 = getSubContainer(7)
+    expect(sub7).not.toBeNull()
+    expect(sub7!.classList.contains('sub-open')).toBe(false)
+    const sub7Slot7 = sub7!.children[6] as HTMLAnchorElement
+    expect(sub7Slot7.tagName).toBe('A')
+    expect(sub7Slot7.textContent).toContain('古戰肉')
+    expect(sub7Slot7.dataset.bookmarkIndex).toBe('2')
+    expect(sub7Slot7.dataset.subParentId).toBe('7')
+    expect(sub7Slot7.classList.contains('bookmark-item-parent')).toBe(false)
+
+    const sub10 = getSubContainer(10)
+    expect(sub10).not.toBeNull()
+    expect(sub10!.classList.contains('sub-open')).toBe(false)
+    const sub10Slot10 = sub10!.children[9] as HTMLAnchorElement
+    expect(sub10Slot10.tagName).toBe('A')
+    expect(sub10Slot10.textContent).toContain('世界')
+    expect(sub10Slot10.classList.contains('bookmark-item-parent')).toBe(false)
+
+    controller.dispose()
+  })
+
+  it('opens sub-menu on hovering parent trigger, targets same-slot child, and restores parent on leave', () => {
+    const {
+      rootEl,
+      controller,
+      setHitTarget,
+      setHoveredIndex,
+      setInteractive,
+      getMainContainer,
+      getSubContainer,
+    } = mountController()
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: 'BP',
+          url: '#quest/assist',
+          background: '#c96883',
+          index: 6,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '古戰場',
+          url: '#event/teamraid',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '古戰肉',
+          url: '#quest/supporter/101/1',
+          background: '#ff972d',
+          index: 7,
+          parent: 7,
+          keymap: '',
+        },
+        {
+          name: '古戰90',
+          url: '#quest/supporter/102/1',
+          background: '#8dc3dd',
+          index: 8,
+          parent: 7,
+          keymap: '',
+        },
+      ]),
+    )
+
+    const main = getMainContainer()!
+    const sub7 = getSubContainer(7)!
+    const mainSlot6 = main.children[5] as HTMLAnchorElement
+    const mainSlot7 = main.children[6] as HTMLAnchorElement
+    const sub7Slot8 = sub7.children[7] as HTMLAnchorElement
+
+    // Hovering a regular item keeps sub-menus closed.
+    setHitTarget(mainSlot6)
+    controller.handlePointerAt(10, 120)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(controller.getOpenSubParentId()).toBeNull()
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(0)
+
+    // Hovering parent #7 opens sub-menu #7 and points hovered index at the newly exposed child #7.
+    setHitTarget(mainSlot7)
+    controller.handlePointerAt(10, 145)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(true)
+    expect(sub7.classList.contains('sub-open')).toBe(true)
+    expect(controller.getOpenSubParentId()).toBe(7)
+    expect(setInteractive).toHaveBeenLastCalledWith(true)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(2)
+
+    // Moving to child #8 inside the opened sub-menu keeps it open and tracks child #8.
+    setHitTarget(sub7Slot8)
+    controller.handlePointerAt(10, 170)
+    expect(sub7.classList.contains('sub-open')).toBe(true)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(3)
+
+    // Leaving the overlay closes sub-menu #7 so parent #7 is visible again.
+    controller.handlePointerLeave()
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(sub7.classList.contains('sub-open')).toBe(false)
+    expect(controller.getOpenSubParentId()).toBeNull()
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(null)
+    expect(setInteractive).toHaveBeenLastCalledWith(false)
+
+    controller.dispose()
+  })
+
+  it('keeps parent item at parent slot inside sub-menu when no child occupies the parent slot', () => {
+    const { controller, setHitTarget, setHoveredIndex, getMainContainer, getSubContainer } =
+      mountController()
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '自發',
+          url: '#quest/extra',
+          background: '#8dc3dd',
+          index: 5,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '子副本A',
+          url: '#quest/supporter/301/1',
+          background: '#ff972d',
+          index: 6,
+          parent: 5,
+          keymap: '',
+        },
+      ]),
+    )
+
+    const main = getMainContainer()!
+    const sub5 = getSubContainer(5)!
+    const mainSlot5 = main.children[4] as HTMLAnchorElement
+    const sub5Slot5 = sub5.children[4] as HTMLAnchorElement
+    const sub5Slot6 = sub5.children[5] as HTMLAnchorElement
+
+    expect(sub5Slot5.tagName).toBe('A')
+    expect(sub5Slot5.textContent).toContain('自發')
+    expect(sub5Slot5.dataset.bookmarkIndex).toBe('0')
+    expect(sub5Slot5.classList.contains('bookmark-item-parent')).toBe(true)
+
+    expect(sub5Slot6.tagName).toBe('A')
+    expect(sub5Slot6.textContent).toContain('子副本A')
+    expect(sub5Slot6.classList.contains('bookmark-item-parent')).toBe(false)
+
+    // Hovering parent #5 opens sub-menu #5 and keeps hovered index on parent #5 at slot 5.
+    setHitTarget(mainSlot5)
+    controller.handlePointerAt(10, 100)
+    expect(sub5.classList.contains('sub-open')).toBe(true)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(0)
+
+    controller.dispose()
+  })
+
+  it('updates parent trigger dataset and sub-containers cleanly when children are added or removed', () => {
+    const { rootEl, controller, setHitTarget, getMainContainer, getSubContainer } =
+      mountController()
+
+    // Initial: #7 has no children
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '古戰場',
+          url: 'none',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+        },
+      ]),
+    )
+
+    const main = getMainContainer()!
+    const mainSlot7 = main.children[6] as HTMLAnchorElement
+    expect(mainSlot7.dataset.subParentId).toBeUndefined()
+    expect(mainSlot7.querySelector('svg')?.dataset.iconKind).toBe('bookmark')
+    expect(getSubContainer(7)).toBeNull()
+
+    // Add child at same slot #7: existing main anchor is updated in place with trigger metadata & folder icon.
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '古戰場',
+          url: 'none',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '古戰肉',
+          url: '#quest/supporter/101/1',
+          background: '#ff972d',
+          index: 7,
+          parent: 7,
+          keymap: '',
+        },
+      ]),
+    )
+
+    expect(main.children[6]).toBe(mainSlot7)
+    expect(mainSlot7.textContent).toContain('古戰場')
+    expect(mainSlot7.dataset.subParentId).toBe('7')
+    expect(mainSlot7.querySelector('svg')?.dataset.iconKind).toBe('folder')
+    expect(getSubContainer(7)).not.toBeNull()
+
+    // Open sub-menu #7, then remove its child: sub-menu closes and trigger attribute clears.
+    setHitTarget(mainSlot7)
+    controller.handlePointerAt(10, 145)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(true)
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '古戰場',
+          url: 'none',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+        },
+      ]),
+    )
+
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(getSubContainer(7)).toBeNull()
+    expect(mainSlot7.dataset.subParentId).toBeUndefined()
+    expect(mainSlot7.querySelector('svg')?.dataset.iconKind).toBe('bookmark')
+
+    controller.dispose()
+  })
+
+  it('ignores orphaned sub-bookmarks whose parent is hidden from the overlay', () => {
+    const { controller, getMainContainer, getSubContainer } = mountController()
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '隐藏父书签',
+          url: '#event/teamraid',
+          background: '#297fc8',
+          index: 7,
+          parent: 0,
+          keymap: '',
+          showInOverlay: false,
+        },
+        {
+          name: '古戰肉',
+          url: '#quest/supporter/101/1',
+          background: '#ff972d',
+          index: 7,
+          parent: 7,
+          keymap: '',
+        },
+      ]),
+    )
+
+    expect(getMainContainer()?.children.length ?? 0).toBe(0)
+    expect(getSubContainer(7)).toBeNull()
+
+    controller.dispose()
+  })
+
+  it('preserves clamped scroll offset when opening a scrolled parent sub-menu', () => {
+    const { controller, setHitTarget, getMainContainer, getSubContainer } = mountController({
+      viewport: { width: 120, height: 300 },
+    })
+
+    controller.applyState(
+      buildOverlayState([
+        {
+          name: '底部父书签',
+          url: '#event/teamraid',
+          background: '#297fc8',
+          index: 20,
+          parent: 0,
+          keymap: '',
+        },
+        {
+          name: '底部子书签20',
+          url: '#quest/supporter/101/1',
+          background: '#ff972d',
+          index: 20,
+          parent: 20,
+          keymap: '',
+        },
+      ]),
+    )
+
+    const main = getMainContainer()!
+    const sub20 = getSubContainer(20)!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ height: 700 } as DOMRect)
+    vi.spyOn(sub20, 'getBoundingClientRect').mockReturnValue({ height: 700 } as DOMRect)
+
+    const preventDefault = vi.fn()
+    controller.handleWheel({ deltaY: 200, preventDefault })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(main.style.transform).toBe('translateY(-120px)')
+
+    // Hovering parent #20 opens sub-menu #20 at the same scroll offset so slot #20 stays aligned.
+    setHitTarget(main.children[19] as HTMLAnchorElement)
+    controller.handlePointerAt(10, 120)
+    expect(sub20.classList.contains('sub-open')).toBe(true)
+    expect(sub20.style.transform).toBe('translateY(-120px)')
+    expect(main.style.transform).toBe('')
+
+    // Scrolling further inside sub-menu #20 must not pollute the main list after closing.
+    controller.handleWheel({ deltaY: 300, preventDefault })
+    expect(sub20.style.transform).toBe('translateY(-300px)')
+
+    controller.handlePointerLeave()
+    expect(sub20.classList.contains('sub-open')).toBe(false)
+    expect(main.style.transform).toBe('translateY(-120px)')
+
+    // Opening a shorter sub-menu that clamps scrollOffsetY still restores main's original offset on close.
+    vi.spyOn(sub20, 'getBoundingClientRect').mockReturnValue({ height: 350 } as DOMRect)
+    setHitTarget(main.children[19] as HTMLAnchorElement)
+    controller.handlePointerAt(10, 120)
+    expect(sub20.style.transform).toBe('translateY(-50px)')
+
+    controller.handlePointerLeave()
+    expect(main.style.transform).toBe('translateY(-120px)')
+
+    controller.dispose()
+  })
+
+  it('resets open sub-menu and hover state when overlay is disabled and re-enabled', () => {
+    const {
+      rootEl,
+      controller,
+      setHitTarget,
+      setHoveredIndex,
+      setInteractive,
+      getMainContainer,
+      getSubContainer,
+    } = mountController()
+
+    const items: BookmarkItem[] = [
+      {
+        name: '古戰場',
+        url: '#event/teamraid',
+        background: '#297fc8',
+        index: 7,
+        parent: 0,
+        keymap: '',
+      },
+      {
+        name: '古戰肉',
+        url: '#quest/supporter/101/1',
+        background: '#ff972d',
+        index: 7,
+        parent: 7,
+        keymap: '',
+      },
+    ]
+
+    controller.applyState(buildOverlayState(items, { enabled: true }))
+    const main = getMainContainer()!
+    const sub7 = getSubContainer(7)!
+
+    setHitTarget(main.children[6] as HTMLAnchorElement)
+    controller.handlePointerAt(10, 145)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(true)
+    expect(sub7.classList.contains('sub-open')).toBe(true)
+
+    // Disable overlay without any mouseleave/blur (non-focusable overlay window).
+    controller.applyState(buildOverlayState(items, { enabled: false }))
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(sub7.classList.contains('sub-open')).toBe(false)
+    expect(controller.getOpenSubParentId()).toBeNull()
+    expect(setInteractive).toHaveBeenLastCalledWith(false)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(null)
+
+    // Re-enabling must start cleanly on the main list rather than re-opening the stale sub-menu.
+    controller.applyState(buildOverlayState(items, { enabled: true }))
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(sub7.classList.contains('sub-open')).toBe(false)
+    expect(controller.getOpenSubParentId()).toBeNull()
+
+    controller.dispose()
+  })
+
+  it('expands from edge-peeking hideDelay=-1 on parent hover and collapses cleanly after grace timer', () => {
+    vi.useFakeTimers()
+    const {
+      rootEl,
+      controller,
+      setHitTarget,
+      setHoveredIndex,
+      setInteractive,
+      getMainContainer,
+      getSubContainer,
+    } = mountController()
+
+    controller.applyState(
+      buildOverlayState(
+        [
+          {
+            name: '古戰場',
+            url: '#event/teamraid',
+            background: '#297fc8',
+            index: 7,
+            parent: 0,
+            keymap: '',
+          },
+          {
+            name: '古戰肉',
+            url: '#quest/supporter/101/1',
+            background: '#ff972d',
+            index: 7,
+            parent: 7,
+            keymap: '',
+          },
+        ],
+        { hideDelay: -1, margin: 13 },
+      ),
+    )
+
+    const main = getMainContainer()!
+    const sub7 = getSubContainer(7)!
+
+    // Idle edge-peeking state: negative left offset, closed sub-menu, parent #7 visible in main list.
+    expect(rootEl.classList.contains('keep-bookmark')).toBe(true)
+    expect(rootEl.classList.contains('is-expanded')).toBe(false)
+    expect(rootEl.style.left).toMatch(/^-\d+/)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect((main.children[6] as HTMLAnchorElement).textContent).toContain('古戰場')
+
+    // Hovering peeking edge of parent #7 expands bar to left=0px and opens sub-menu #7.
+    setHitTarget(main.children[6] as HTMLAnchorElement)
+    controller.handlePointerAt(6, 145)
+    expect(rootEl.classList.contains('is-expanded')).toBe(true)
+    expect(rootEl.style.left).toBe('0px')
+    expect(rootEl.classList.contains('has-sub-open')).toBe(true)
+    expect(sub7.classList.contains('sub-open')).toBe(true)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(1)
+
+    // Moving onto an empty slot inside the expanded column triggers 140ms grace collapse.
+    setHitTarget(null)
+    controller.handlePointerAt(10, 20)
+    expect(setInteractive).toHaveBeenLastCalledWith(false)
+    expect(rootEl.classList.contains('is-expanded')).toBe(true)
+
+    vi.advanceTimersByTime(140)
+    expect(rootEl.classList.contains('is-expanded')).toBe(false)
+    expect(rootEl.style.left).toMatch(/^-\d+/)
+    expect(rootEl.classList.contains('has-sub-open')).toBe(false)
+    expect(sub7.classList.contains('sub-open')).toBe(false)
+
+    controller.dispose()
+  })
+
+  it('keeps closed sub-containers fully hidden and non-interactive in bookmarkOverlay.html CSS', () => {
+    const htmlPath = path.resolve(process.cwd(), 'src/renderer/bookmarkOverlay.html')
+    const html = fs.readFileSync(htmlPath, 'utf8')
+
+    // Closed sub-containers must never expose `.bookmark-item-parent` over the main list.
+    expect(html).not.toMatch(/\.bookmark-container-sub\s+\.bookmark-item-lacia\.bookmark-item-parent/)
+    expect(html).toMatch(/\.bookmark-container-sub\s*\{[^}]*opacity:\s*0/)
+    expect(html).toMatch(
+      /\.bookmark-container-sub\s+\.bookmark-item-lacia,\s*\.bookmark-container-sub\s+a\.bookmark-item-lacia\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/,
+    )
+    expect(html).toMatch(/\.bookmark-container-sub\.sub-open\s*\{[^}]*z-index:\s*4;[^}]*opacity:\s*1/)
   })
 })
