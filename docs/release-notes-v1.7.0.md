@@ -9,6 +9,7 @@
 - **低不透明度恢复提示**：当有效窗口不透明度低于 `30%`（`25%` 及以下）时，顶部会以 `100%` 可读不透明度弹出提醒，显示恢复快捷键并提供一键恢复按钮（支持悬停暂停自动隐藏）。
 - **快捷键统一**：书签与悬浮球快捷键将小键盘 `0`–`9` 与主键盘数字键统一映射，自动兼容迁移旧版 `Num0`–`Num9` 绑定。
 - **内嵌侧栏与 GREE / 视口修复**：修复内嵌主侧栏折叠或切页后点击失效的问题；修复 GREE 移动 SP `#quest/assist_entry_id` 救援码输入框（仅限 `.frm-battle-key` 初始 `type="password"`）首击自动粘贴；刷新期间保留预刷新 Mobage 左栏裁切偏移以减少短暂闪现。
+- **用户脚本 `@require` UMD 沙箱隔离修复**：带非 `none` `@grant` 的实验性本地用户脚本在执行 `@require` 期间临时遮蔽 `define` / `module` / `exports`（进入脚本主体前恢复），防止 jQuery 等 UMD 依赖向页面 RequireJS 注册模块进而干扰游戏加载（`#11`）；同时保持 `@require` 与脚本主体共享同一块级作用域（`const` / `let` / `class` / `var` 均可见）。
 - **Windows 后台保活、穿透光标与停靠修复**：最小化或被遮挡时保持 Windows 游戏视图渲染（禁用原生遮挡节流，并通过隐藏非最小化宿主窗口托管游戏视图，维持 `resizeCount === 0`）；透明浮层改用主进程命中测试 / IPC 转发以避免穿透光标闪烁；加固最小化状态下 Boss Key、停靠子窗同步及恢复边界，防止已关闭的停靠工具面板在主窗恢复时弹回；修复顶栏书签菜单快捷键显示并补齐语义图标；修复悬浮书签同槽位子项遮挡父级书签并隔离主/子列表滚动。
 
 ## 下载与安装
@@ -28,6 +29,7 @@
 - **Low-Opacity Restore Toast**: Lowering effective window opacity below `30%` now displays a crisp `100%`-opacity reminder toast with the restore shortcut and a clickable restore button (pausing auto-hide on hover).
 - **Unified Digit Shortcuts**: Unified `Numpad0`–`Numpad9` with top-row `0`–`9` shortcuts for bookmarks and floating balls, automatically migrating legacy `Num0`–`Num9` bindings.
 - **Inline Side-Panel, GREE & Viewport Fixes**: Fixed inline primary side-panel clicks after collapsing or switching tabs, restored first-click raid-ID auto-paste on GREE mobile SP (strictly scoped to initial `type="password"` `.frm-battle-key` inputs), and deferred transient Mobage left-bar drops during page reload.
+- **Userscript `@require` UMD Sandbox Fix**: Temporarily shadow `define` / `module` / `exports` while executing cached `@require` dependencies inside non-`none` `@grant` sandboxes (restoring before the script body runs) so UMD libraries such as jQuery do not register into GBF's RequireJS loader and stall page initialization (`#11`), while keeping `@require` and script body in the same lexical block scope.
 - **Windows Keep-Alive, Cursor Flicker & Docking Fixes**: Kept Windows game views rendering when minimized or occluded (disabling native occlusion throttling and parking clip views in a hidden non-minimized host window while preserving `resizeCount === 0`), to avoid click-through cursor flicker over the game view via main-process hit-testing / IPC forwarding, hardened minimized Boss Key / dock restore / closed tool-panel suppression, fixed Windows bookmark menu shortcut glyphs with semantic icons, and prevented same-slot child bookmarks from covering parent items while isolating scroll positions.
 
 </details>

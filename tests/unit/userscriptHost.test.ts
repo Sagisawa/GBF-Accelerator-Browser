@@ -1257,6 +1257,299 @@ console.log('hi');`,
     host.dispose()
   })
 
+  it('shadows define/module/exports during @require execution in grant sandbox while preserving lexical declarations and restoring them for script body', async () => {
+    const jqLikeCode = `(function (global, factory) {
+      if (typeof module === 'object' && typeof module.exports === 'object') {
+        module.exports = { leaked: 'cjs' };
+      } else {
+        factory(global);
+      }
+    })(typeof window !== 'undefined' ? window : this, function (window) {
+      var jq = { fn: { jquery: '2.1.4' } };
+      jq.sawBareDefine = typeof define;
+      jq.sawWinDefine = typeof window.define;
+      jq.sawGlobalDefine = typeof globalThis.define;
+      jq.sawBareModule = typeof module;
+      jq.sawBareExports = typeof exports;
+      if (typeof define === 'function' && define.amd) {
+        define('jquery', [], function () { return jq; });
+      }
+      if (typeof window.define === 'function' && window.define.amd) {
+        window.define('jquery-win', [], function () { return jq; });
+      }
+      if (typeof exports === 'object') {
+        exports.leaked = true;
+      }
+      window.jQuery = window.$ = jq;
+    });`
+    const lexicalHelperCode = [
+      `var classicAfterUmd = 'classic-ok';`,
+      `const es6ConstAfterUmd = 42;`,
+      `let es6LetAfterUmd = 'let-ok';`,
+      `class Es6ClassAfterUmd { tag() { return 'class-ok'; } }`,
+      `function fnAfterUmd() { return 'fn-ok'; }`,
+    ].join('\n')
+    const customDefineCode = `window.define = function customRequireDefine() { return 'custom'; };`
+    const throwingReqCode = `
+      window.unsafeWindow.__probeAfterThrow = function () {
+        return {
+          bareDefine: typeof define,
+          winDefine: typeof window.define,
+          bareModule: typeof module,
+          sameHostDefine: window.define === window.unsafeWindow.define,
+        };
+      };
+      throw new Error('boom-in-require');
+    `
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-umd-'))
+    tempDirs.push(tmp)
+    const userDataDir = path.join(tmp, 'profile-data')
+
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === 'https://cdn.example.com/jquery-2.1.4.min.js') {
+        return new Response(jqLikeCode, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      if (url === 'https://cdn.example.com/lexical-helper.js') {
+        return new Response(lexicalHelperCode, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      if (url === 'https://cdn.example.com/custom-define.js') {
+        return new Response(customDefineCode, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      if (url === 'https://cdn.example.com/throw.js') {
+        return new Response(throwingReqCode, { status: 200, headers: { 'content-type': 'application/javascript' } })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const { session } = createMockSession()
+    const host = new UserscriptHost({ userDataDir, fetchFn, lookupFn: publicLookup })
+    await host.init(session)
+
+    const umdScript = path.join(tmp, 'umd-require.user.js')
+    fs.writeFileSync(
+      umdScript,
+      `// ==UserScript==
+// @name UMD Require Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_getValue
+// @require https://cdn.example.com/jquery-2.1.4.min.js
+// @require https://cdn.example.com/lexical-helper.js
+// ==/UserScript==
+(function() {
+  globalThis.__umdCheck = {
+    version: $.fn.jquery,
+    winVersion: window.jQuery.fn.jquery,
+    sawBareDefine: $.sawBareDefine,
+    sawWinDefine: $.sawWinDefine,
+    sawGlobalDefine: $.sawGlobalDefine,
+    sawBareModule: $.sawBareModule,
+    sawBareExports: $.sawBareExports,
+    classicVar: classicAfterUmd,
+    es6Const: es6ConstAfterUmd,
+    es6Let: es6LetAfterUmd,
+    es6Class: new Es6ClassAfterUmd().tag(),
+    fnDecl: fnAfterUmd(),
+    bodyBareDefine: typeof define,
+    bodyWinDefine: typeof window.define,
+    bodyBareModule: typeof module,
+    bodyBareExports: typeof exports,
+    bodyHasRequire: typeof require,
+    bodyDefineAmd: Boolean(define && define.amd && define.amd.jQuery),
+  };
+})();
+`,
+      'utf8',
+    )
+
+    const customDefineScript = path.join(tmp, 'custom-define.user.js')
+    fs.writeFileSync(
+      customDefineScript,
+      `// ==UserScript==
+// @name Custom Define Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_getValue
+// @require https://cdn.example.com/custom-define.js
+// ==/UserScript==
+globalThis.__customDefineResult = {
+  bare: typeof define === 'function' ? define() : null,
+  win: typeof window.define === 'function' ? window.define() : null,
+  isolatedFromHost: window.define !== window.unsafeWindow.define,
+};
+`,
+      'utf8',
+    )
+
+    const throwScript = path.join(tmp, 'throw-require.user.js')
+    fs.writeFileSync(
+      throwScript,
+      `// ==UserScript==
+// @name Throw Require Test
+// @match https://game.granbluefantasy.jp/*
+// @grant GM_getValue
+// @require https://cdn.example.com/throw.js
+// ==/UserScript==
+globalThis.__shouldNotRun = true;
+`,
+      'utf8',
+    )
+
+    const umdImport = await host.importFile(umdScript)
+    expect(umdImport.ok).toBe(true)
+    const customDefineImport = await host.importFile(customDefineScript)
+    expect(customDefineImport.ok).toBe(true)
+    const throwImport = await host.importFile(throwScript)
+    expect(throwImport.ok).toBe(true)
+
+    await host.setMasterEnabled(true, { riskAcknowledged: true })
+    const readRunner = (id: string) =>
+      fs.readFileSync(
+        path.join(userDataDir, 'userscripts-staged', 'scripts', `${id}.runner.js`),
+        'utf8',
+      )
+    const umdRunnerCode = readRunner(umdImport.item!.id)
+    const customDefineRunnerCode = readRunner(customDefineImport.item!.id)
+    const throwRunnerCode = readRunner(throwImport.item!.id)
+
+    const defineCalls: unknown[][] = []
+    const hostDefine = Object.assign(
+      function define(...args: unknown[]) {
+        defineCalls.push(args)
+      },
+      { amd: { jQuery: true } },
+    )
+    const hostRequire = vi.fn()
+    const hostModule = { exports: {} as Record<string, unknown> }
+    const hostExports: Record<string, unknown> = hostModule.exports
+    const hostJquery = { host: 'gbf' }
+
+    const createHostSandbox = (withCjs: boolean) => {
+      const fakeWindow: Record<string, unknown> = {
+        location: { href: 'https://game.granbluefantasy.jp/#quest/assist' },
+        fetch: async () => new Response('ok'),
+        localStorage: { getItem: () => null, setItem: () => {} },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => true,
+        define: hostDefine,
+        require: hostRequire,
+        $: hostJquery,
+        jQuery: hostJquery,
+        ...(withCjs ? { module: hostModule, exports: hostExports } : {}),
+      }
+      fakeWindow.window = fakeWindow
+      fakeWindow.self = fakeWindow
+      const sandbox: Record<string, unknown> = {
+        window: fakeWindow,
+        document: { readyState: 'complete', addEventListener: () => {}, removeEventListener: () => {} },
+        define: hostDefine,
+        require: hostRequire,
+        ...(withCjs ? { module: hostModule, exports: hostExports } : {}),
+        CustomEvent: class {
+          type: string
+          detail: string
+          constructor(type: string, init?: { detail?: string }) {
+            this.type = type
+            this.detail = init?.detail ?? ''
+          }
+        },
+        URL,
+        URLSearchParams,
+        Headers,
+        Response,
+        console: { ...console, error: vi.fn() },
+      }
+      sandbox.globalThis = sandbox
+      return { fakeWindow, sandbox }
+    }
+
+    // Case A: AMD-only host page (matches GBF RequireJS: define.amd present, no module/exports)
+    const amdOnly = createHostSandbox(false)
+    vm.runInNewContext(umdRunnerCode, amdOnly.sandbox)
+    expect(defineCalls).toEqual([])
+    expect(amdOnly.fakeWindow.$).toBe(hostJquery)
+    expect(amdOnly.fakeWindow.jQuery).toBe(hostJquery)
+    expect(amdOnly.fakeWindow.define).toBe(hostDefine)
+    expect(amdOnly.sandbox.__umdCheck).toEqual({
+      version: '2.1.4',
+      winVersion: '2.1.4',
+      sawBareDefine: 'undefined',
+      sawWinDefine: 'undefined',
+      sawGlobalDefine: 'undefined',
+      sawBareModule: 'undefined',
+      sawBareExports: 'undefined',
+      classicVar: 'classic-ok',
+      es6Const: 42,
+      es6Let: 'let-ok',
+      es6Class: 'class-ok',
+      fnDecl: 'fn-ok',
+      bodyBareDefine: 'function',
+      bodyWinDefine: 'function',
+      bodyBareModule: 'undefined',
+      bodyBareExports: 'undefined',
+      bodyHasRequire: 'function',
+      bodyDefineAmd: true,
+    })
+
+    // Case B: Host page with AMD + CommonJS globals (define + module + exports)
+    const amdAndCjs = createHostSandbox(true)
+    vm.runInNewContext(umdRunnerCode, amdAndCjs.sandbox)
+    expect(defineCalls).toEqual([])
+    expect(hostModule.exports).toEqual({})
+    expect(hostExports).toEqual({})
+    expect(amdAndCjs.fakeWindow.$).toBe(hostJquery)
+    expect(amdAndCjs.fakeWindow.jQuery).toBe(hostJquery)
+    expect(amdAndCjs.fakeWindow.define).toBe(hostDefine)
+    expect(amdAndCjs.sandbox.__umdCheck).toEqual({
+      version: '2.1.4',
+      winVersion: '2.1.4',
+      sawBareDefine: 'undefined',
+      sawWinDefine: 'undefined',
+      sawGlobalDefine: 'undefined',
+      sawBareModule: 'undefined',
+      sawBareExports: 'undefined',
+      classicVar: 'classic-ok',
+      es6Const: 42,
+      es6Let: 'let-ok',
+      es6Class: 'class-ok',
+      fnDecl: 'fn-ok',
+      bodyBareDefine: 'function',
+      bodyWinDefine: 'function',
+      bodyBareModule: 'object',
+      bodyBareExports: 'object',
+      bodyHasRequire: 'function',
+      bodyDefineAmd: true,
+    })
+
+    // Case C: Explicit window.define assignment inside @require stays isolated in sandbox and survives exit()
+    const customDefineEnv = createHostSandbox(true)
+    vm.runInNewContext(customDefineRunnerCode, customDefineEnv.sandbox)
+    expect(customDefineEnv.sandbox.__customDefineResult).toEqual({
+      bare: 'custom',
+      win: 'custom',
+      isolatedFromHost: true,
+    })
+    expect(customDefineEnv.fakeWindow.define).toBe(hostDefine)
+
+    // Case D: Throwing @require cleans up sandboxOwn shadowing via outer finally
+    const throwEnv = createHostSandbox(true)
+    vm.runInNewContext(throwRunnerCode, throwEnv.sandbox)
+    expect(throwEnv.sandbox.__shouldNotRun).toBeUndefined()
+    expect(throwEnv.fakeWindow.define).toBe(hostDefine)
+    expect(throwEnv.fakeWindow.module).toBe(hostModule)
+    expect(throwEnv.fakeWindow.exports).toBe(hostExports)
+    const probeAfterThrow = throwEnv.fakeWindow.__probeAfterThrow as () => Record<string, unknown>
+    expect(probeAfterThrow()).toEqual({
+      bareDefine: 'function',
+      winDefine: 'function',
+      bareModule: 'object',
+      sameHostDefine: true,
+    })
+
+    await host.setMasterEnabled(false)
+    host.dispose()
+  })
+
   it('supports GM_addElement, GM.addElement, and FormData/binary uploads through GM_xmlhttpRequest and relay', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'us-host-fd-el-'))
     tempDirs.push(tmp)

@@ -625,7 +625,7 @@ export function buildUserscriptRunner(params: {
   const combinedSourceBody =
     requiresBlock.length > 0
       ? hasSandboxGrants
-        ? `with (__usRequireScope) {\n${requiresBlock}\n${sourceText}\n}`
+        ? `with (__usRequireScope) {\n__usUmdGuard.enter();\n${requiresBlock}\n__usUmdGuard.exit();\n${sourceText}\n}`
         : `${requiresBlock}\n${sourceText}`
       : sourceText
   const metaJson = JSON.stringify({
@@ -1279,6 +1279,7 @@ export function buildUserscriptRunner(params: {
         execSelf: rawWindow,
         execGlobalThis: rawGlobalThis,
         requireScope: Object.create(null),
+        umdGuard: { enter() {}, exit() {} },
       };
     }
 
@@ -1327,7 +1328,34 @@ export function buildUserscriptRunner(params: {
       'GM_notification',
       'GM_log',
       '__usRequireScope',
+      '__usUmdGuard',
     ]);
+    const UMD_GLOBAL_NAMES = ['define', 'module', 'exports'];
+    let shadowedUmd = null;
+    const umdGuard = {
+      enter() {
+        if (shadowedUmd) return;
+        shadowedUmd = [];
+        for (let i = 0; i < UMD_GLOBAL_NAMES.length; i++) {
+          const name = UMD_GLOBAL_NAMES[i];
+          if (!Object.prototype.hasOwnProperty.call(sandboxOwn, name)) {
+            sandboxOwn[name] = undefined;
+            shadowedUmd.push(name);
+          }
+        }
+      },
+      exit() {
+        if (!shadowedUmd) return;
+        const names = shadowedUmd;
+        shadowedUmd = null;
+        for (let i = 0; i < names.length; i++) {
+          const name = names[i];
+          if (sandboxOwn[name] === undefined) {
+            delete sandboxOwn[name];
+          }
+        }
+      },
+    };
     const requireScope = new Proxy(sandboxOwn, {
       has(target, prop) {
         if (prop === Symbol.unscopables || reservedScopeNames.has(prop)) return false;
@@ -1436,11 +1464,12 @@ export function buildUserscriptRunner(params: {
       execSelf: sandboxWindow,
       execGlobalThis: sandboxGlobalThis,
       requireScope,
+      umdGuard,
     };
   }
 
   function runUserScriptBody() {
-    const { execWindow, execSelf, execGlobalThis, requireScope } = createSandboxEnv();
+    const { execWindow, execSelf, execGlobalThis, requireScope, umdGuard } = createSandboxEnv();
     try {
       (function (
         window,
@@ -1466,6 +1495,7 @@ export function buildUserscriptRunner(params: {
         GM_notification,
         GM_log,
         __usRequireScope,
+        __usUmdGuard,
       ) {
 ${combinedSourceBody}
       }).call(
@@ -1493,9 +1523,12 @@ ${combinedSourceBody}
         GM_notification,
         GM_log,
         requireScope,
+        umdGuard,
       );
     } catch (err) {
       console.error('[ExperimentalUserscript:' + SCRIPT_META.name + '] Runtime error:', err);
+    } finally {
+      umdGuard.exit();
     }
   }
 
