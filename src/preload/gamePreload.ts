@@ -682,12 +682,21 @@ const GAME_METRICS_CHANNEL = 'game:metricsChanged'
 
   const RAID_ID_CLICK_CHANNEL = 'game:raidIdInputClicked'
   const RAID_ID_HASH_PREFIX = '#quest/assist_entry_id'
-  const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'tel'])
+  // GBF SP (GREE mobile UA) initially renders `<input class="frm-battle-key" type="password">`
+  // to open an ASCII mobile keyboard, then flips it to `type="text"` 100ms after first focus
+  // (`view/quest/assist_id.js` -> `changeInputType`). Gate `password` strictly to `.frm-battle-key`
+  // so generic password fields stay excluded.
+  const RAID_ID_INPUT_CLASS = 'frm-battle-key'
+  const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'tel', 'email', 'url'])
   const MOUSEDOWN_FOCUS_WINDOW_MS = 150
 
   function isEmptyRaidIdInput(target: EventTarget | null): target is HTMLInputElement {
     if (!(target instanceof HTMLInputElement)) return false
-    if (!TEXT_INPUT_TYPES.has((target.type || 'text').toLowerCase())) return false
+    const inputType = (target.type || 'text').toLowerCase()
+    const isAllowedType =
+      TEXT_INPUT_TYPES.has(inputType) ||
+      (inputType === 'password' && target.classList?.contains(RAID_ID_INPUT_CLASS) === true)
+    if (!isAllowedType) return false
     return !target.disabled && !target.readOnly && target.value === ''
   }
 

@@ -1715,4 +1715,173 @@ describe('gamePreload', () => {
     expect(preLoadTimer!.cleared).toBe(true)
     expect(sentMessages).toHaveLength(0)
   })
+
+  it('triggers raid ID auto-paste on the first click for mobile SP frm-battle-key password and text-like inputs while rejecting generic password/non-text inputs', async () => {
+    const sentMessages: Array<{ channel: string; payload: unknown }> = []
+    vi.doMock('electron', () => ({
+      ipcRenderer: {
+        send: (channel: string, payload: unknown) => {
+          sentMessages.push({ channel, payload })
+        },
+      },
+    }))
+
+    class MockHTMLInputElement {
+      type: string
+      disabled = false
+      readOnly = false
+      value = ''
+      classList: { contains: (name: string) => boolean }
+      constructor(type: string, classes: string[] = []) {
+        this.type = type
+        const set = new Set(classes)
+        this.classList = { contains: (name: string) => set.has(name) }
+      }
+    }
+    class MockHTMLTextAreaElement {}
+    class MockHTMLSelectElement {}
+
+    const prevInput = Object.getOwnPropertyDescriptor(globalThis, 'HTMLInputElement')
+    const prevTextarea = Object.getOwnPropertyDescriptor(globalThis, 'HTMLTextAreaElement')
+    const prevSelect = Object.getOwnPropertyDescriptor(globalThis, 'HTMLSelectElement')
+
+    try {
+      const winListeners = new Map<string, EventListener[]>()
+      const mockDocument = {
+        hidden: false,
+        readyState: 'complete' as DocumentReadyState,
+        head: { tagName: 'HEAD' },
+        body: { tagName: 'BODY', parentElement: null, children: [] },
+        documentElement: { tagName: 'HTML', clientWidth: 320, parentElement: null },
+        activeElement: null as unknown,
+        getElementById: () => null,
+        querySelector: () => null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }
+      const mockWindow = {
+        location: {
+          hostname: 'game.granbluefantasy.jp',
+          protocol: 'https:',
+          hash: '#quest/assist_entry_id/0',
+        },
+        scrollX: 0,
+        innerWidth: 320,
+        requestAnimationFrame: vi.fn(() => 1),
+        setTimeout: vi.fn(() => 1),
+        clearTimeout: vi.fn(),
+        getComputedStyle: vi.fn(() => ({ zoom: '1', display: 'block', visibility: 'visible' })),
+        addEventListener: vi.fn((type: string, cb: EventListener) => {
+          const list = winListeners.get(type) ?? []
+          list.push(cb)
+          winListeners.set(type, list)
+        }),
+        removeEventListener: vi.fn(),
+      }
+
+      class MockMutationObserver {
+        observe() {}
+        disconnect() {}
+      }
+
+      Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true })
+      Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true })
+      Object.defineProperty(globalThis, 'MutationObserver', {
+        value: MockMutationObserver,
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'Node', { value: class {}, configurable: true })
+      Object.defineProperty(globalThis, 'HTMLInputElement', {
+        value: MockHTMLInputElement,
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'HTMLTextAreaElement', {
+        value: MockHTMLTextAreaElement,
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'HTMLSelectElement', {
+        value: MockHTMLSelectElement,
+        configurable: true,
+      })
+
+      await import('../../src/preload/gamePreload')
+
+      const emit = (type: string, event: Record<string, unknown>) => {
+        for (const fn of winListeners.get(type) ?? []) {
+          fn(event as unknown as Event)
+        }
+      }
+      const raidPasteCount = () =>
+        sentMessages.filter((m) => m.channel === 'game:raidIdInputClicked').length
+
+      // Live GREE SP renders `<input class="frm-battle-key" type="password" value="" maxlength="10">`
+      // before GBF's 100ms `changeInputType` flips it to `text`. Must fire once on the first click.
+      const allowedCases: Array<[string, string[]]> = [
+        ['password', ['frm-battle-key']],
+        ['url', []],
+        ['email', []],
+        ['text', []],
+        ['tel', []],
+        ['search', []],
+        ['', []],
+      ]
+      for (const [initialType, classes] of allowedCases) {
+        sentMessages.length = 0
+        mockDocument.activeElement = null
+        const input = new MockHTMLInputElement(initialType, classes)
+
+        emit('mousedown', { isTrusted: true, button: 0, target: input })
+        mockDocument.activeElement = input
+        emit('focus', { isTrusted: true, target: input })
+        emit('mouseup', { isTrusted: true, button: 0, target: input })
+        emit('click', { isTrusted: true, button: 0, target: input })
+
+        expect(
+          raidPasteCount(),
+          `type="${initialType}" classes=${JSON.stringify(classes)} should trigger on first click`,
+        ).toBe(1)
+      }
+
+      // Generic password inputs (without `.frm-battle-key`), non-text inputs, non-empty inputs,
+      // and untrusted clicks must stay ignored.
+      for (const blockedType of ['password', 'button', 'checkbox', 'submit', 'hidden']) {
+        sentMessages.length = 0
+        mockDocument.activeElement = null
+        const input = new MockHTMLInputElement(blockedType)
+
+        emit('mousedown', { isTrusted: true, button: 0, target: input })
+        mockDocument.activeElement = input
+        emit('focus', { isTrusted: true, target: input })
+        emit('click', { isTrusted: true, button: 0, target: input })
+
+        expect(raidPasteCount(), `type="${blockedType}" without frm-battle-key must not trigger`).toBe(
+          0,
+        )
+      }
+
+      sentMessages.length = 0
+      const filledBattleKey = new MockHTMLInputElement('password', ['frm-battle-key'])
+      filledBattleKey.value = '12345678'
+      mockDocument.activeElement = filledBattleKey
+      emit('mousedown', { isTrusted: true, button: 0, target: filledBattleKey })
+      emit('click', { isTrusted: true, button: 0, target: filledBattleKey })
+      expect(raidPasteCount()).toBe(0)
+
+      sentMessages.length = 0
+      const untrustedBattleKey = new MockHTMLInputElement('password', ['frm-battle-key'])
+      mockDocument.activeElement = untrustedBattleKey
+      emit('mousedown', { isTrusted: false, button: 0, target: untrustedBattleKey })
+      emit('click', { isTrusted: false, button: 0, target: untrustedBattleKey })
+      expect(raidPasteCount()).toBe(0)
+    } finally {
+      for (const [key, desc] of [
+        ['HTMLInputElement', prevInput],
+        ['HTMLTextAreaElement', prevTextarea],
+        ['HTMLSelectElement', prevSelect],
+      ] as const) {
+        if (desc) Object.defineProperty(globalThis, key, desc)
+        else delete (globalThis as Record<string, unknown>)[key]
+      }
+    }
+  })
 })
