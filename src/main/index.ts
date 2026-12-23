@@ -84,9 +84,10 @@ if (portableDataDir) {
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
 app.commandLine.appendSwitch('overscroll-history-navigation', '0')
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.commandLine.appendSwitch(
   'disable-features',
-  'FedCm,FedCmWithStorageAccessAPI,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting',
+  'FedCm,FedCmWithStorageAccessAPI,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting,CalculateNativeWinOcclusion',
 )
 
 const gotLock = app.requestSingleInstanceLock()

@@ -60,6 +60,7 @@ import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { applyOpacityToWindow } from './windowOpacityController'
+import { MinimizeKeepAliveHost } from './minimizeKeepAliveHost'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import type { DiagnosticsSink } from './diagnostics'
@@ -1164,6 +1165,13 @@ export class CompanionWindowManager {
         isMobileGameEntry(this.getDefaultGameEntry()),
       ),
       mobileTouchEmulationCtrl: new MobileTouchEmulationController(false, this.diagnosticsSink),
+      minimizeKeepAlive:
+        windowKind === 'game'
+          ? new MinimizeKeepAliveHost({
+              label: 'companion',
+              diagnosticsSink: this.diagnosticsSink,
+            })
+          : null,
       metrics: { ...DEFAULT_GAME_METRICS },
       stableGbfGameWidth: 0,
       lastClipBounds: null,
@@ -1371,13 +1379,18 @@ export class CompanionWindowManager {
     if (process.platform !== 'darwin') {
       win.on('moved', syncEntryOverlaysOnMove)
     }
-    const syncEntryOnPresent = (): void => {
+    const isEntryMinimized = (): boolean =>
+      typeof entry.win.isMinimized === 'function' && entry.win.isMinimized()
+    const syncEntryOnPresent = (options?: { forceUnpark?: boolean }): void => {
+      if (options?.forceUnpark || (!entry.win.isDestroyed() && !isEntryMinimized())) {
+        this.unparkEntryGameViewFromMinimize(entry)
+      }
       if (!this.updateEntryViewBounds(entry)) {
         this.bookmarkManager?.syncOverlay(entry.runtimeKey)
         this.floatingBallManager?.syncOverlay(entry.runtimeKey)
       }
     }
-    win.on('restore', syncEntryOnPresent)
+    win.on('restore', () => syncEntryOnPresent({ forceUnpark: true }))
     win.on('show', () => {
       syncEntryOnPresent()
       if (entry.disposeTrackpadSwipe) {
@@ -1385,12 +1398,20 @@ export class CompanionWindowManager {
       }
     })
     win.on('focus', () => {
+      if (
+        !entry.win.isDestroyed() &&
+        !isEntryMinimized() &&
+        this.unparkEntryGameViewFromMinimize(entry)
+      ) {
+        this.updateEntryViewBounds(entry)
+      }
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
       this.onWindowFocusChanged?.(true)
     })
     win.on('minimize', () => {
       this.stopEntryTopChromeMotion(entry)
+      this.parkEntryGameViewForMinimize(entry)
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1416,6 +1437,7 @@ export class CompanionWindowManager {
       this.onWindowFocusChanged?.(false)
     })
     win.on('close', () => {
+      this.unparkEntryGameViewFromMinimize(entry, { destroyHost: true })
       this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
       this.clearEntryTitleSyncTimer(entry)
       this.releaseEntryTrackpadSwipe(entry)
@@ -1444,6 +1466,7 @@ export class CompanionWindowManager {
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
+      entry.minimizeKeepAlive?.dispose()
       this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
@@ -3342,6 +3365,9 @@ export class CompanionWindowManager {
   ): boolean {
     if (entry.win.isDestroyed()) return false
     if (typeof entry.win.isMinimized === 'function' && entry.win.isMinimized()) return false
+    if (entry.minimizeKeepAlive?.isParked()) {
+      this.unparkEntryGameViewFromMinimize(entry)
+    }
     const wc = entry.gameView.webContents
     if (wc.isDestroyed()) return false
     const motionTick = Boolean(options?.motionTick)
@@ -3724,7 +3750,8 @@ export class CompanionWindowManager {
   }
 
   setKeepRunningInBackground(enabled: boolean): void {
-    const allowThrottling = !enabled
+    const next = Boolean(enabled)
+    const allowThrottling = !next
     for (const entry of this.windows.values()) {
       if (entry.windowKind === 'external') {
         for (const tab of entry.tabs) {
@@ -3733,7 +3760,19 @@ export class CompanionWindowManager {
           }
         }
       } else if (!entry.gameView.webContents.isDestroyed()) {
-        entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
+        if (!next) {
+          this.unparkEntryGameViewFromMinimize(entry, { destroyHost: true })
+          entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
+        } else {
+          entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
+          if (
+            !entry.win.isDestroyed() &&
+            typeof entry.win.isMinimized === 'function' &&
+            entry.win.isMinimized()
+          ) {
+            this.parkEntryGameViewForMinimize(entry)
+          }
+        }
       }
       for (const popup of entry.childPopups.keys()) {
         if (!popup.isDestroyed() && !popup.webContents.isDestroyed()) {
@@ -3741,6 +3780,25 @@ export class CompanionWindowManager {
         }
       }
     }
+  }
+
+  private parkEntryGameViewForMinimize(entry: CompanionWindowEntry): void {
+    if (process.platform !== 'win32') return
+    if (entry.windowKind !== 'game' || !entry.minimizeKeepAlive) return
+    if (!(this.getKeepRunningInBackground?.() ?? true)) return
+    if (entry.win.isDestroyed() || entry.gameView.webContents.isDestroyed()) return
+    entry.minimizeKeepAlive.park({
+      ownerWindow: entry.win,
+      clipView: entry.gameClipView,
+      clipBounds: entry.lastClipBounds ?? entry.gameClipView.getBounds?.(),
+    })
+  }
+
+  private unparkEntryGameViewFromMinimize(
+    entry: CompanionWindowEntry,
+    options?: { destroyHost?: boolean },
+  ): boolean {
+    return Boolean(entry.minimizeKeepAlive?.unpark(options))
   }
 
   hideForBossKey(muteOnHide = true): void {
@@ -3874,6 +3932,7 @@ export class CompanionWindowManager {
       entry.macClipper.reset(entry.win)
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
+      entry.minimizeKeepAlive?.dispose()
       this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)

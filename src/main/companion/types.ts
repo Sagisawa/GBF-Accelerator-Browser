@@ -19,6 +19,7 @@ import type { FloatingBallManager } from '../floatingBallManager'
 import { MacViewClipper } from '../macClipHelper'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { MobileTouchEmulationController } from '../mobileTouchEmulation'
+import type { MinimizeKeepAliveHost } from '../minimizeKeepAliveHost'
 import { BookmarkOverlay } from '../bookmarkOverlay'
 import { FloatingBallOverlay } from '../floatingBallOverlay'
 import { GestureOverlay } from '../gestureOverlay'
@@ -174,6 +175,7 @@ export interface CompanionWindowEntry {
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
   mobileTouchEmulationCtrl: MobileTouchEmulationController
+  minimizeKeepAlive: MinimizeKeepAliveHost | null
   metrics: GamePageMetrics
   stableGbfGameWidth: number
   lastClipBounds: Rectangle | null

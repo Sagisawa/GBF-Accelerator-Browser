@@ -67,6 +67,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { applyOpacityToWindow } from './windowOpacityController'
+import { MinimizeKeepAliveHost } from './minimizeKeepAliveHost'
 import { isPlainJsonObject, readJsonFileWithQuarantine, writeJsonAtomicSync } from './atomicFile'
 import { GAME_PARTITION } from './gameSession'
 import {
@@ -263,6 +264,7 @@ export class WindowManager {
   private readonly overlayCoord = new WindowOverlayCoordinator()
   private readonly boundsCtrl: WindowBoundsController
   private readonly gameViewCtrl: GameViewController
+  private readonly minimizeKeepAlive: MinimizeKeepAliveHost
 
   private profile: ProfileInfo
   private rightWidth = TOOL_PANEL_DEFAULT_WIDTH
@@ -471,6 +473,10 @@ export class WindowManager {
     this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
     this.onPageFaviconUpdated = options.onPageFaviconUpdated
     this.diagnosticsSink = options.diagnosticsSink
+    this.minimizeKeepAlive = new MinimizeKeepAliveHost({
+      label: 'main',
+      diagnosticsSink: this.diagnosticsSink,
+    })
 
     this.boundsCtrl = new WindowBoundsController({
       diagnosticsSink: this.diagnosticsSink,
@@ -2370,6 +2376,7 @@ export class WindowManager {
     this.sidePanelSession = null
     this.draggingPreviewRightWidth = null
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
+    this.minimizeKeepAlive.dispose()
     this.gameViewCtrl.dispose()
     this.macShellHoleClipper.reset(this.mainWindow)
     this.winSnapCtrl.detach(this.mainWindow)
@@ -2440,6 +2447,7 @@ export class WindowManager {
   createWindows(options?: {
     deferGameNavigation?: boolean
   }): { mainWindow: BaseWindow; gameView: WebContentsView } {
+    this.minimizeKeepAlive.dispose()
     this.isClosing = false
     this.isDisposed = false
     this.topChromeAnimator.reset()
@@ -2555,7 +2563,17 @@ export class WindowManager {
     this.boundsCtrl.attachToWindow(mainWindow, this.boundsHost)
     this.attachDisplayMetricsListeners()
 
+    const isMainWindowMinimized = (): boolean =>
+      typeof mainWindow.isMinimized === 'function' && mainWindow.isMinimized()
+
     mainWindow.on('maximize', () => {
+      if (
+        !mainWindow.isDestroyed() &&
+        !isMainWindowMinimized() &&
+        this.unparkGameViewFromMinimize()
+      ) {
+        this.updateViewBounds()
+      }
       if (!this.isMaximized) {
         this.isMaximized = true
         this.emitLayoutState()
@@ -2591,15 +2609,25 @@ export class WindowManager {
       this.updateViewBounds()
       this.emitLayoutState()
     })
-    const syncMainWindowOnPresent = (): void => {
+    const syncMainWindowOnPresent = (options?: { forceUnpark?: boolean }): void => {
+      if (options?.forceUnpark || (!mainWindow.isDestroyed() && !isMainWindowMinimized())) {
+        this.unparkGameViewFromMinimize()
+      }
       if (!this.updateViewBounds()) {
         this.onOverlayBoundsChanged?.()
       }
     }
-    mainWindow.on('restore', syncMainWindowOnPresent)
-    mainWindow.on('show', syncMainWindowOnPresent)
+    mainWindow.on('restore', () => syncMainWindowOnPresent({ forceUnpark: true }))
+    mainWindow.on('show', () => syncMainWindowOnPresent())
     mainWindow.once('show', () => this.recordStartupMark('window-shown'))
     mainWindow.on('focus', () => {
+      if (
+        !mainWindow.isDestroyed() &&
+        !isMainWindowMinimized() &&
+        this.unparkGameViewFromMinimize()
+      ) {
+        this.updateViewBounds()
+      }
       this.onOverlayBoundsChanged?.()
       if (this.isImmersiveHoverWatchRequired()) {
         this.syncImmersiveHoverWatch()
@@ -2620,6 +2648,7 @@ export class WindowManager {
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
+      this.parkGameViewForMinimize()
       this.onGestureCancel?.()
       this.onOverlayBoundsChanged?.()
     })
@@ -2645,6 +2674,7 @@ export class WindowManager {
     })
     mainWindow.on('close', () => {
       this.isClosing = true
+      this.unparkGameViewFromMinimize({ destroyHost: true })
       this.stopTopChromeMotion({ notifyRenderer: false })
       this.winSnapCtrl.detach(mainWindow)
       this.clearPendingLifecycleTasks()
@@ -3077,6 +3107,9 @@ export class WindowManager {
     const next = Boolean(enabled)
     this.keepRunningInBackground = next
     const allowThrottling = !next
+    if (!next) {
+      this.unparkGameViewFromMinimize({ destroyHost: true })
+    }
     const wc = this.getAliveGameWebContents()
     if (wc) wc.setBackgroundThrottling(allowThrottling)
     const inlinePanelWc = this.getInlineToolPanelWebContents()
@@ -3089,6 +3122,47 @@ export class WindowManager {
     }
     this.toolPanelDelegate?.setKeepRunningInBackground(next)
     this.overlayCoord.setKeepRunningInBackground(next)
+    if (
+      next &&
+      this.mainWindow &&
+      !this.mainWindow.isDestroyed() &&
+      typeof this.mainWindow.isMinimized === 'function' &&
+      this.mainWindow.isMinimized()
+    ) {
+      this.parkGameViewForMinimize()
+    }
+  }
+
+  private shouldParkGameViewOnMinimize(): boolean {
+    if (process.platform !== 'win32') return false
+    if (!this.keepRunningInBackground || this.isClosing || this.isDisposed) return false
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false
+    if (
+      this.onboardingActive ||
+      this.gameViewCtrl.isStartupPending() ||
+      this.gameViewCtrl.getGameLoadError() !== null
+    ) {
+      return false
+    }
+    return Boolean(
+      this.gameViewCtrl.getGameClipView() && this.gameViewCtrl.getAliveGameWebContents(),
+    )
+  }
+
+  private parkGameViewForMinimize(): void {
+    if (!this.shouldParkGameViewOnMinimize()) return
+    const mainWindow = this.mainWindow
+    const clipView = this.gameViewCtrl.getGameClipView()
+    if (!mainWindow || !clipView) return
+    this.minimizeKeepAlive.park({
+      ownerWindow: mainWindow,
+      clipView,
+      clipBounds: this.gameViewCtrl.getLastClipBounds() ?? clipView.getBounds?.(),
+    })
+  }
+
+  private unparkGameViewFromMinimize(options?: { destroyHost?: boolean }): boolean {
+    return this.minimizeKeepAlive.unpark(options)
   }
 
   setRightWidth(
@@ -3899,6 +3973,9 @@ export class WindowManager {
       (typeof this.mainWindow.isMinimized === 'function' && this.mainWindow.isMinimized())
     ) {
       return false
+    }
+    if (this.minimizeKeepAlive.isParked()) {
+      this.unparkGameViewFromMinimize()
     }
     const motionTick = Boolean(options?.motionTick)
     if (
