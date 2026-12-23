@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { isGreeTouchEmulationInput, normalizeGreeTouchEmulationMode } from '../../src/shared/types'
 import {
   isGreeTouchEmulationTargetUrl,
   MOBILE_TOUCH_EMIT_CONFIGURATION,
@@ -346,95 +347,227 @@ describe('MobileTouchEmulationController', () => {
   })
 })
 
+describe('normalizeGreeTouchEmulationMode', () => {
+  it('passes valid mode strings through and maps legacy booleans cleanly', () => {
+    expect(isGreeTouchEmulationInput('auto')).toBe(true)
+    expect(isGreeTouchEmulationInput('always')).toBe(true)
+    expect(isGreeTouchEmulationInput('off')).toBe(true)
+    expect(isGreeTouchEmulationInput(true)).toBe(true)
+    expect(isGreeTouchEmulationInput(false)).toBe(true)
+    expect(isGreeTouchEmulationInput('invalid')).toBe(false)
+    expect(isGreeTouchEmulationInput(undefined)).toBe(false)
+    expect(isGreeTouchEmulationInput(null)).toBe(false)
+
+    expect(normalizeGreeTouchEmulationMode('auto')).toBe('auto')
+    expect(normalizeGreeTouchEmulationMode('always')).toBe('always')
+    expect(normalizeGreeTouchEmulationMode('off')).toBe('off')
+    expect(normalizeGreeTouchEmulationMode(true)).toBe('auto')
+    expect(normalizeGreeTouchEmulationMode(false)).toBe('off')
+    expect(normalizeGreeTouchEmulationMode(undefined)).toBe('auto')
+    expect(normalizeGreeTouchEmulationMode('invalid')).toBe('auto')
+    expect(normalizeGreeTouchEmulationMode('invalid', 'off')).toBe('off')
+  })
+})
+
 describe('isGreeTouchEmulationTargetUrl', () => {
-  it('matches the gacha result routes', () => {
+  it('defaults to auto mode matching only the known createjs canvas production routes', () => {
     expect(
       isGreeTouchEmulationTargetUrl(
         'https://game.granbluefantasy.jp/#gacha/normal/result/ticketonly/14131',
       ),
     ).toBe(true)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/result/normal/14131'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/result/legend/1'),
     ).toBe(true)
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/result')).toBe(true)
-  })
-
-  it('matches the other productions that park their timeline on a canvas click', () => {
-    // battle result, including the result_* variants
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345')).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#gacharoulette/start/loginbonus_roulette_202612',
+      ),
+    ).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacharoulette')).toBe(
+      true,
+    )
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345')).toBe(
+      true,
+    )
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_multi/12345/2'),
     ).toBe(true)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_dungeon/12345'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#evolution/123/1/456'),
     ).toBe(true)
-    // character / weapon uncap
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#evolution/123/1/456')).toBe(
-      true,
-    )
-    // Vyrn's stroll result
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#vyrnsampo/area')).toBe(
       true,
     )
-    // login bonus and its three limited variants
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#loginbonus/usual_010'),
     ).toBe(true)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limitedloginbonus/x'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limitedloginbonus/event_1'),
     ).toBe(true)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#rouletteloginbonus/x'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#rouletteloginbonus/r1'),
     ).toBe(true)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#limited_quantity_login_bonus/x'),
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#limited_quantity_login_bonus/q1',
+      ),
     ).toBe(true)
-  })
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#comeback_campaign_login_bonus/loginbonus_welcome_home',
+      ),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#arousal/party_top/1/2/3/4'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#zenith/npc/party/top/1/2/3/4'),
+    ).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#job/index')).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#arcarum3/dungeon/result'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/battle_result'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/guild_ability'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/lotteryitem'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/gacha/result/1'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#event/treasureraid179/gacha/action/2',
+      ),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/terra001/top'),
+    ).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest')).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/index')).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/island/release/10001'),
+    ).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/world')).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/air_space')).toBe(
+      true,
+    )
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/play_cjs/opening'),
+    ).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#tutorial/3')).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#opmovie')).toBe(true)
 
-  it('anchors the route at the start of the hash and tolerates longer result_* names', () => {
-    // A nested fragment must not be mistaken for a route of its own.
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#other#result/12345'),
-    ).toBe(false)
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#myresult/12345'),
-    ).toBe(false)
-    // Multi-segment and numeric suffixes are still the same production family.
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_foo_bar/12345'),
-    ).toBe(true)
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result_solo_2/12345'),
-    ).toBe(true)
-    // Hash queries terminate the route token just like a slash does.
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345?foo=1'),
-    ).toBe(true)
-    expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#loginbonus?foo=1'),
-    ).toBe(true)
-  })
-
-  it('leaves ordinary pages on the stock input model', () => {
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/')).toBe(false)
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage')).toBe(false)
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha')).toBe(false)
     expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/assist'),
+    ).toBe(false)
+    expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/assist_entry_id'),
     ).toBe(false)
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#raid/12345')).toBe(false)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#coopraid/room/12345'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/supporter/10001/1'),
+    ).toBe(false)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/extra')).toBe(
+      false,
+    )
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/multi')).toBe(
+      false,
+    )
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#quest/fate')).toBe(
+      false,
+    )
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/top'),
     ).toBe(false)
     expect(
-      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha/normal/result_set'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#event/teamraid085/gacha/index'),
+    ).toBe(false)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#raid/12345')).toBe(
+      false,
+    )
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#authentication')).toBe(
+      false,
+    )
+  })
+
+  it('matches all non-auth GBF game pages in always mode', () => {
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/', 'always')).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage', 'always')).toBe(
+      true,
+    )
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha', 'always')).toBe(
+      true,
+    )
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#quest/assist_entry_id',
+        'always',
+      ),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#raid/12345', 'always'),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#event/new_canvas_2027',
+        'always',
+      ),
+    ).toBe(true)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345', 'always'),
+    ).toBe(true)
+
+    // Auth routes still stay off in always mode so OAuth runs on the unmodified input model.
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#authentication', 'always'),
+    ).toBe(false)
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#authentication/gree',
+        'always',
+      ),
+    ).toBe(false)
+    expect(
+      isGreeTouchEmulationTargetUrl(
+        'https://game.granbluefantasy.jp/#authentication?from=top',
+        'always',
+      ),
+    ).toBe(false)
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#AUTHENTICATION', 'always'),
     ).toBe(false)
   })
 
-  it('rejects non-GBF hosts and non-http schemes', () => {
+  it('returns false for every URL in off mode', () => {
     expect(
-      isGreeTouchEmulationTargetUrl('https://link.gree.net/#gacha/normal/result/ticketonly/1'),
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345', 'off'),
     ).toBe(false)
-    expect(isGreeTouchEmulationTargetUrl('about:blank')).toBe(false)
-    expect(isGreeTouchEmulationTargetUrl('')).toBe(false)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage', 'off')).toBe(
+      false,
+    )
+  })
+
+  it('rejects non-GBF hosts and non-http schemes in both auto and always modes', () => {
+    for (const mode of ['auto', 'always'] as const) {
+      expect(
+        isGreeTouchEmulationTargetUrl(
+          'https://link.gree.net/#gacha/normal/result/ticketonly/1',
+          mode,
+        ),
+      ).toBe(false)
+      expect(isGreeTouchEmulationTargetUrl('https://gree.net/', mode)).toBe(false)
+      expect(isGreeTouchEmulationTargetUrl('https://connect.mobage.jp/login', mode)).toBe(false)
+      expect(isGreeTouchEmulationTargetUrl('https://gbf.wiki/Main_Page', mode)).toBe(false)
+      expect(isGreeTouchEmulationTargetUrl('about:blank', mode)).toBe(false)
+      expect(isGreeTouchEmulationTargetUrl('', mode)).toBe(false)
+    }
   })
 })

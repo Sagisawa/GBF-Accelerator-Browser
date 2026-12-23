@@ -153,4 +153,29 @@ describe('GameViewController GREE touch emulation guard', () => {
     expect(view.commands).toEqual([])
     expect(view.debuggerApi.attach).not.toHaveBeenCalled()
   })
+
+  it('applies on regular game pages in always mode and clears when downgraded back to auto', async () => {
+    const view = createFakeGameView({ url: 'https://game.granbluefantasy.jp/#mypage' })
+    const controller = createController(view.webContents)
+
+    await controller.setMobileTouchEmulationMode('auto')
+    expect(controller.isMobileTouchEmulationApplied()).toBe(false)
+    expect(view.commands).toEqual([])
+
+    await controller.setMobileTouchEmulationMode('always')
+    expect(controller.isMobileTouchEmulationApplied()).toBe(true)
+    expect(view.commands).toHaveLength(2)
+
+    await controller.setMobileTouchEmulationMode('auto')
+    expect(controller.isMobileTouchEmulationApplied()).toBe(false)
+    expect(view.debuggerApi.detach).not.toHaveBeenCalled()
+    expect(view.commands.at(-2)).toEqual({
+      method: 'Emulation.setEmitTouchEventsForMouse',
+      params: { enabled: false },
+    })
+    expect(view.commands.at(-1)).toEqual({
+      method: 'Emulation.setTouchEmulationEnabled',
+      params: { enabled: false },
+    })
+  })
 })

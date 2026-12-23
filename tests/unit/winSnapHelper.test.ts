@@ -6,6 +6,7 @@ import {
   computeWinTopDragBand,
   moveWinWindowByDelta,
   performWinWindowDrag,
+  queryWinSecondaryMouseButtonPressed,
   queryWinWindowArranged,
   queryWinWindowFrameInsets,
   registerWinCursorMoveListener,
@@ -894,5 +895,54 @@ describe('winSnapHelper', () => {
     })
     throwingCtrl.attach(fakeWin, { onHoverActiveChanged: vi.fn(), onClick: vi.fn() })
     expect(throwingCtrl.syncDirectResizeMinContentWidth(fakeWin, 320)).toBe(false)
+  })
+
+  it('queries physical secondary mouse button state safely via queryWinSecondaryMouseButtonPressed', () => {
+    expect(
+      queryWinSecondaryMouseButtonPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isSecondaryMouseButtonPressed: () => true,
+        }),
+      }),
+    ).toBe(true)
+    expect(
+      queryWinSecondaryMouseButtonPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isSecondaryMouseButtonPressed: () => false,
+        }),
+      }),
+    ).toBe(false)
+    expect(
+      queryWinSecondaryMouseButtonPressed({
+        loadAddon: () => null,
+      }),
+    ).toBeNull()
+    expect(
+      queryWinSecondaryMouseButtonPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+        }),
+      }),
+    ).toBeNull()
+    expect(
+      queryWinSecondaryMouseButtonPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isSecondaryMouseButtonPressed: () => {
+            throw new Error('native error')
+          },
+        }),
+      }),
+    ).toBeNull()
   })
 })

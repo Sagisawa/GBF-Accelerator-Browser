@@ -44,6 +44,7 @@ export function createTarouCompatProfile(
     },
     reusePopupOnCreate: true,
     tabsQueryFallbackToGameTab: true,
+    fallbackStaleTabIdToGameTab: true,
     // Tarou's executeScript calls are sound triggers only; never let them run inside the game page.
     allowGenericScriptingApi: false,
     autoSizePopup: false,

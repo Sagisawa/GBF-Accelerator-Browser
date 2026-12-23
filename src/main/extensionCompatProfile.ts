@@ -55,6 +55,12 @@ export interface ExtensionCompatProfile {
    * Chrome returns an empty array; only enable this for extensions that relied on the fallback.
    */
   readonly tabsQueryFallbackToGameTab?: boolean
+  /**
+   * Single-game-tab compat: when `tabs.get` or `tabs.update` receives a positive tab ID that
+   * does not match any open extension popup (e.g. a persisted tab ID from an earlier session
+   * or recreated game WebContents), fall back to the active game tab instead of failing.
+   */
+  readonly fallbackStaleTabIdToGameTab?: boolean
   resolveQuickViewPath?(target: string, gameTabId: number): string | null
   getDefaultContextMenus?(language: AppLanguage): ExtensionContextMenuItem[]
   dispatchContextMenuClick?(params: ExtensionContextMenuDispatchParams): boolean

@@ -313,8 +313,8 @@ describe('GestureManager macOS context-menu deferral', () => {
     expect(showMenu).not.toHaveBeenCalled()
   })
 
-  it('does not defer context menu on win32', () => {
-    const { manager } = createTestManager('win32')
+  it('does not defer context menu on win32 unless deferOnMouseDown is requested', () => {
+    const { manager, goBack } = createTestManager('win32')
     const showMenu = vi.fn()
 
     cursorPoint = { x: 200, y: 200 }
@@ -322,6 +322,36 @@ describe('GestureManager macOS context-menu deferral', () => {
     expect(manager.deferContextMenuIfTracking(showMenu, 'default')).toBe(false)
     expect(manager.shouldSuppressContextMenu('default')).toBe(false)
     expect(manager.isTracking('default')).toBe(false)
+
+    // Touch emulation on win32 emits context-menu on mouseDown: deferOnMouseDown enables deferral.
+    cursorPoint = { x: 300, y: 200 }
+    manager.handlePointerEvent('down', 'default')
+    expect(
+      manager.deferContextMenuIfTracking(showMenu, 'default', { deferOnMouseDown: true }),
+    ).toBe(true)
+    expect(showMenu).not.toHaveBeenCalled()
+
+    cursorPoint = { x: 301, y: 200 }
+    manager.handlePointerEvent('up', 'default')
+    expect(showMenu).toHaveBeenCalledTimes(1)
+    expect(goBack).not.toHaveBeenCalled()
+
+    // If a drag already crossed the activation threshold before context-menu arrived,
+    // deferContextMenuIfTracking suppresses the menu without prematurely ending the drag.
+    showMenu.mockClear()
+    cursorPoint = { x: 300, y: 200 }
+    manager.handlePointerEvent('down', 'default')
+    cursorPoint = { x: 240, y: 200 }
+    manager.handlePointerEvent('move', 'default')
+    expect(
+      manager.deferContextMenuIfTracking(showMenu, 'default', { deferOnMouseDown: true }),
+    ).toBe(true)
+    expect(manager.isTracking('default')).toBe(true)
+    expect(goBack).not.toHaveBeenCalled()
+
+    manager.handlePointerEvent('up', 'default')
+    expect(goBack).toHaveBeenCalledTimes(1)
+    expect(showMenu).not.toHaveBeenCalled()
   })
 
   it('logs state-transition diagnostics when enabled without flooding move events', () => {

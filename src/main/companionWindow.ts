@@ -29,6 +29,7 @@ import {
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
   isTopChromeBookmarkRowVisible,
+  normalizeGreeTouchEmulationMode,
   resolveCompanionStartPageUrl,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
@@ -39,6 +40,7 @@ import {
   type CompanionTitlebarActionPayload,
   type CompanionTitlebarState,
   type GameEntryId,
+  type GreeTouchEmulationMode,
   type ProfileInfo,
   type QuickSiteFaviconMap,
   type QuickSiteItem,
@@ -59,6 +61,7 @@ import {
 import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
+import { BeforeMouseGestureTracker } from './beforeMouseGestureTracker'
 import { applyOpacityToWindow } from './windowOpacityController'
 import { MinimizeKeepAliveHost } from './minimizeKeepAliveHost'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
@@ -125,6 +128,7 @@ import {
 } from './mobileTouchEmulation'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
 import {
+  queryWinSecondaryMouseButtonPressed,
   queryWinWindowArranged,
   WinSnapMaximizeController,
   type WinMaxButtonState,
@@ -213,7 +217,7 @@ export class CompanionWindowManager {
   private readonly getDefaultAlwaysOnTop?: () => boolean
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
-  private readonly getDefaultGreeTouchEmulation?: () => boolean
+  private readonly getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
   private readonly getDefaultTopChromeTier?: () => TopChromeTier
   private readonly getDefaultTopChromeOrder?: () => TopChromeOrder
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
@@ -442,11 +446,11 @@ export class CompanionWindowManager {
   }
 
   /**
-   * Companion-window counterpart of `GameViewController.setMobileTouchEmulationEnabled`:
-   * GREE only, and only while the view sits on a document whose interaction is drawn on a
-   * createjs canvas (gacha result, battle result, uncap, Vyrn's stroll, login bonus). Those
-   * pages park their timeline on a canvas click and the canvas accepts touch events only, so
-   * a mouse can never advance them.
+   * Companion-window counterpart of `GameViewController.setMobileTouchEmulationMode`:
+   * GREE game companion windows only (`'auto'` for known createjs canvas routes, `'always'`
+   * across GBF game pages excluding `#authentication`, or `'off'`). External browser-style
+   * companion windows are excluded because they do not run the game preload or touch-emulation
+   * gesture hooks.
    *
    * The preference and the entry are read live, so both a settings toggle and an entry switch
    * land here. `allowDisable` must stay false for in-document (hash) navigation: the document
@@ -457,12 +461,14 @@ export class CompanionWindowManager {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
-    // Same short-circuit as the main view: nothing requested and no override in effect *or
+    if (entry.windowKind === 'external') return
+    const mode = this.resolveGreeTouchEmulationMode()
+    // Same short-circuit as the main view: mode `'off'` and no override in effect *or
     // in flight* means this call has nothing to do. `isApplied()` alone would skip the cancel
     // while `apply()` is parked on its CDP commands, and the parked apply would then install
     // the override after the switch (or the entry) already moved away from GREE.
     if (
-      !this.resolveGreeTouchEmulationRequested() &&
+      mode === 'off' &&
       !entry.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
     ) {
       return
@@ -473,15 +479,19 @@ export class CompanionWindowManager {
     // failed `loadURL` leaves the previous document on screen); the live `wc.getURL()` is the
     // only trustworthy source when the caller has no target of its own.
     const url = targetUrl ?? wc.getURL()
-    const shouldEnable =
-      this.resolveGreeTouchEmulationRequested() && isGreeTouchEmulationTargetUrl(url)
+    const shouldEnable = isGreeTouchEmulationTargetUrl(url, mode)
     if (!shouldEnable && options?.allowDisable === false) return
+    const wasApplied = entry.mobileTouchEmulationCtrl.isApplied()
     await entry.mobileTouchEmulationCtrl.setEnabled(shouldEnable, wc)
+    if (wasApplied !== entry.mobileTouchEmulationCtrl.isApplied()) {
+      entry.beforeMouseGestureTracker.reset()
+      this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+    }
   }
 
-  private resolveGreeTouchEmulationRequested(): boolean {
-    const requested = this.getDefaultGreeTouchEmulation?.() ?? true
-    return requested && isMobileGameEntry(this.getDefaultGameEntry())
+  private resolveGreeTouchEmulationMode(): GreeTouchEmulationMode {
+    if (!isMobileGameEntry(this.getDefaultGameEntry())) return 'off'
+    return normalizeGreeTouchEmulationMode(this.getDefaultGreeTouchEmulation?.())
   }
 
   /**
@@ -497,7 +507,7 @@ export class CompanionWindowManager {
   async syncGreeTouchEmulation(options?: { reloadOnDisable?: boolean }): Promise<void> {
     const reloadOnDisable = options?.reloadOnDisable ?? true
     for (const entry of this.windows.values()) {
-      if (entry.win.isDestroyed()) continue
+      if (entry.win.isDestroyed() || entry.windowKind === 'external') continue
       const wasApplied = entry.mobileTouchEmulationCtrl.isApplied()
       await this.applyEntryTouchEmulation(entry, undefined, { allowDisable: true })
       if (reloadOnDisable && wasApplied && !entry.mobileTouchEmulationCtrl.isApplied()) {
@@ -1120,6 +1130,21 @@ export class CompanionWindowManager {
       },
     })
 
+    const mobileTouchEmulationCtrl = new MobileTouchEmulationController(
+      false,
+      this.diagnosticsSink,
+    )
+    const beforeMouseGestureTracker = new BeforeMouseGestureTracker({
+      isActive: () =>
+        windowKind === 'game' &&
+        mobileTouchEmulationCtrl.isApplied() &&
+        (this.gestureManager?.isEnabled() ?? true),
+      onPointerPhase: (phase) => {
+        this.gestureManager?.handlePointerEvent(phase, runtimeKey, 'mouse')
+      },
+      isSecondaryButtonPressed: () => queryWinSecondaryMouseButtonPressed(),
+    })
+
     const entry: CompanionWindowEntry = {
       windowKey,
       runtimeKey,
@@ -1164,7 +1189,8 @@ export class CompanionWindowManager {
       mobileScrollbarCssCtrl: new MobileScrollbarCssController(
         isMobileGameEntry(this.getDefaultGameEntry()),
       ),
-      mobileTouchEmulationCtrl: new MobileTouchEmulationController(false, this.diagnosticsSink),
+      mobileTouchEmulationCtrl,
+      beforeMouseGestureTracker,
       minimizeKeepAlive:
         windowKind === 'game'
           ? new MinimizeKeepAliveHost({
@@ -1412,6 +1438,7 @@ export class CompanionWindowManager {
     win.on('minimize', () => {
       this.stopEntryTopChromeMotion(entry)
       this.parkEntryGameViewForMinimize(entry)
+      entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1420,6 +1447,7 @@ export class CompanionWindowManager {
     })
     win.on('hide', () => {
       this.stopEntryTopChromeMotion(entry)
+      entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1430,6 +1458,7 @@ export class CompanionWindowManager {
       }
     })
     win.on('blur', () => {
+      entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
@@ -1467,6 +1496,7 @@ export class CompanionWindowManager {
       entry.reloadGuard.reset()
       entry.macClipper.reset(entry.win)
       entry.minimizeKeepAlive?.dispose()
+      entry.beforeMouseGestureTracker.dispose()
       this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
@@ -2416,6 +2446,7 @@ export class CompanionWindowManager {
       entry.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       // The outgoing document still owns the view, so pass the URL being committed.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
+      entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
@@ -2433,6 +2464,7 @@ export class CompanionWindowManager {
       }
     })
     wc.on('blur', () => {
+      entry.beforeMouseGestureTracker.cancel()
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -2587,6 +2619,7 @@ export class CompanionWindowManager {
       }
     })
     wc.on('before-mouse-event', (event, mouse) => {
+      entry.beforeMouseGestureTracker.handleBeforeMouseEvent(mouse)
       if (
         dispatchBeforeMouseKeymap({
           mouse,
@@ -2607,7 +2640,13 @@ export class CompanionWindowManager {
         Menu.buildFromTemplate(template).popup({ window: entry.win })
       }
 
-      if (this.gestureManager?.deferContextMenuIfTracking(showMenu, entry.runtimeKey)) return
+      if (
+        this.gestureManager?.deferContextMenuIfTracking(showMenu, entry.runtimeKey, {
+          deferOnMouseDown: entry.mobileTouchEmulationCtrl.isApplied(),
+        })
+      ) {
+        return
+      }
       if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
       showMenu()
     })
@@ -3594,6 +3633,20 @@ export class CompanionWindowManager {
     return this.isAliveGameWebContents(wc)
   }
 
+  isMobileTouchEmulationAppliedForWebContents(wc: WebContents): boolean {
+    const key = this.wcToKey.get(wc.id)
+    if (!key) return false
+    const entry = this.windows.get(key)
+    return Boolean(
+      entry &&
+        entry.windowKind === 'game' &&
+        !entry.win.isDestroyed() &&
+        !entry.gameView.webContents.isDestroyed() &&
+        entry.gameView.webContents === wc &&
+        entry.mobileTouchEmulationCtrl.isApplied(),
+    )
+  }
+
   ownsWebContents(wc: WebContents): boolean {
     const tabKey = this.wcToKey.get(wc.id)
     if (tabKey) {
@@ -3804,6 +3857,7 @@ export class CompanionWindowManager {
   hideForBossKey(muteOnHide = true): void {
     for (const entry of this.windows.values()) {
       if (entry.win.isDestroyed()) continue
+      entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       entry.bookmarkOverlay.hideImmediate()
@@ -3933,6 +3987,7 @@ export class CompanionWindowManager {
       entry.winSnapCtrl.detach(entry.win)
       entry.reloadGuard.reset()
       entry.minimizeKeepAlive?.dispose()
+      entry.beforeMouseGestureTracker.dispose()
       this.destroyAllEntryViews(entry)
       this.closeEntryPopups(entry)
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)

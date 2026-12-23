@@ -22,6 +22,7 @@ import {
   type AppTheme,
   type ExperimentalSectionId,
   type GameEntryId,
+  type GreeTouchEmulationMode,
   type HomePageMode,
   type ToolPanelAttachmentMode,
 } from '@shared/types'
@@ -265,8 +266,28 @@ const pendingAnimRiskConfirm = ref(false)
 /** The GREE touch emulation only exists for the mobile SP entry, so hide it elsewhere. */
 const isGreeEntry = computed(() => store.layout.gameEntry === 'gree')
 
-function onGreeTouchSwitch(nextChecked: boolean): void {
-  void store.setGreeTouchEmulation(Boolean(nextChecked))
+const greeTouchOptions = computed<
+  ReadonlyArray<{ value: GreeTouchEmulationMode; label: string }>
+>(() => [
+  { value: 'auto', label: t('settings.greeTouch.modeAuto') },
+  { value: 'always', label: t('settings.greeTouch.modeAlways') },
+  { value: 'off', label: t('settings.greeTouch.modeOff') },
+])
+
+const greeTouchInsetTone = computed<'emerald' | 'sky' | 'amber'>(() => {
+  if (store.layout.greeTouchEmulation === 'always') return 'sky'
+  if (store.layout.greeTouchEmulation === 'off') return 'amber'
+  return 'emerald'
+})
+
+const greeTouchNoteKey = computed(() => {
+  if (store.layout.greeTouchEmulation === 'always') return 'settings.greeTouch.alwaysNote'
+  if (store.layout.greeTouchEmulation === 'off') return 'settings.greeTouch.offNote'
+  return 'settings.greeTouch.autoNote'
+})
+
+function onGreeTouchModeChange(nextMode: string): void {
+  void store.setGreeTouchEmulation(nextMode as GreeTouchEmulationMode)
 }
 
 function onSkipRaidAnimSwitch(nextChecked: boolean): void {
@@ -624,6 +645,41 @@ watch(
         </div>
       </UiCard>
 
+      <!-- GREE Touch Emulation Card (GREE entry only, sits right below Game Entry) -->
+      <UiCard v-if="isGreeEntry">
+        <UiCardHeader :title="t('settings.greeTouch.title')">
+          <template #icon><MousePointerClick class="w-4 h-4 text-sys-blue" /></template>
+          <template #badge><UiBadge variant="blue">{{ t('settings.greeTouch.badge') }}</UiBadge></template>
+        </UiCardHeader>
+
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
+            t('settings.greeTouch.modeLabel')
+          }}</span>
+          <UiSegmentedControl
+            data-testid="gree-touch-mode-control"
+            class="max-w-full ml-auto"
+            size="xs"
+            role="group"
+            :aria-label="t('settings.greeTouch.ariaLabel')"
+            :model-value="store.layout.greeTouchEmulation"
+            :options="greeTouchOptions"
+            @update:model-value="onGreeTouchModeChange"
+          />
+        </div>
+
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
+          {{ t('settings.greeTouch.description') }}
+        </p>
+
+        <UiInsetPanel
+          :tone="greeTouchInsetTone"
+          class="text-fs-12"
+        >
+          {{ t(greeTouchNoteKey) }}
+        </UiInsetPanel>
+      </UiCard>
+
       <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
         <WindowBehaviorCard
           :expand-immersive-trigger="immersiveExpandTrigger"
@@ -684,38 +740,6 @@ watch(
           class="text-fs-12"
         >
           {{ t('settings.raidAnim.enabledNote') }}
-        </UiInsetPanel>
-      </UiCard>
-
-      <!-- GREE Touch Emulation Card -->
-      <UiCard v-if="isGreeEntry">
-        <UiCardHeader :title="t('settings.greeTouch.title')">
-          <template #icon><MousePointerClick class="w-4 h-4 text-sys-blue" /></template>
-          <template #badge><UiBadge variant="blue">{{ t('settings.greeTouch.badge') }}</UiBadge></template>
-          <template #actions>
-            <UiToggleSwitch
-              :model-value="store.layout.greeTouchEmulation"
-              :aria-label="t('settings.greeTouch.ariaLabel')"
-              @update:model-value="onGreeTouchSwitch"
-            />
-          </template>
-        </UiCardHeader>
-
-        <p class="text-fs-12 text-label-tertiary leading-relaxed">
-          {{ t('settings.greeTouch.description') }}
-        </p>
-
-        <UiInsetPanel
-          :tone="store.layout.greeTouchEmulation ? 'emerald' : 'amber'"
-          class="text-fs-12"
-        >
-          {{
-            t(
-              store.layout.greeTouchEmulation
-                ? 'settings.greeTouch.enabledNote'
-                : 'settings.greeTouch.disabledNote',
-            )
-          }}
         </UiInsetPanel>
       </UiCard>
     </div>

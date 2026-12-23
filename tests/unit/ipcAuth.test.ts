@@ -140,6 +140,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       setGameInputFocused: vi.fn(),
     }
 
+    let touchEmulationApplied = false
     const runtime = {
       profileId: 'default',
       // Overlay/game senders fall back to the profile id unless a companion window is involved.
@@ -200,6 +201,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       // Overlay channels are gated on the owning overlay, not just the runtime.
       ownsBookmarkOverlayWebContents: (wc: unknown) => wc === bookmarkOverlayWc,
       ownsFloatingBallOverlayWebContents: (wc: unknown) => wc === floatingBallOverlayWc,
+      isTouchEmulationAppliedForWebContents: () => touchEmulationApplied,
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
         handleGameMetrics: handleCompanionMetrics,
@@ -392,6 +394,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       handleTopToastAction,
       setAppSettings: (next: Record<string, unknown>) => {
         appSettings = next
+      },
+      setTouchEmulationApplied: (next: boolean) => {
+        touchEmulationApplied = next
       },
       beginMainWindowDrag,
       updateMainWindowDrag,
@@ -946,6 +951,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       floatingBallManager,
       openCompanion,
       closeAllCompanions,
+      setTouchEmulationApplied,
     } = setupBridge()
 
     // Floating ball overlay: save current url / navigate saved / snapshot must stay permitted.
@@ -980,6 +986,12 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     // Game view: gesture pointer & mouse keymap & input focus stay permitted.
     ipcOnListeners.get(IPC_CHANNELS.GESTURE_POINTER_EVENT)!(gameEvent, 'down')
     expect(gestureManager.handlePointerEvent).toHaveBeenCalledWith('down', 'default')
+    // While CDP touch emulation is applied on the sender, renderer gesture IPC is ignored
+    // because main-process `before-mouse-event` drives gesture tracking directly.
+    setTouchEmulationApplied(true)
+    ipcOnListeners.get(IPC_CHANNELS.GESTURE_POINTER_EVENT)!(gameEvent, 'down')
+    expect(gestureManager.handlePointerEvent).toHaveBeenCalledTimes(1)
+    setTouchEmulationApplied(false)
     ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT)!(gameEvent, {
       button: 1,
       ctrlKey: false,

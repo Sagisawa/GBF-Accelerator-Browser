@@ -102,7 +102,7 @@ describe('ExperimentalTab.vue', () => {
     wrapper.unmount()
   })
 
-  it('shows the GREE touch emulation card only for the GREE entry', async () => {
+  it('shows the GREE touch emulation card in the general sub-tab only for the GREE entry', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -112,7 +112,6 @@ describe('ExperimentalTab.vue', () => {
     const webWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
-    await selectSubTab(webWrapper, extensionsLabel)
     expect(webWrapper.text()).not.toContain('GREE 触摸仿真')
     webWrapper.unmount()
 
@@ -120,7 +119,6 @@ describe('ExperimentalTab.vue', () => {
     const steamWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
-    await selectSubTab(steamWrapper, extensionsLabel)
     expect(steamWrapper.text()).not.toContain('GREE 触摸仿真')
     steamWrapper.unmount()
 
@@ -128,34 +126,47 @@ describe('ExperimentalTab.vue', () => {
     const greeWrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
-    await selectSubTab(greeWrapper, extensionsLabel)
     expect(greeWrapper.text()).toContain('GREE 触摸仿真')
+    await selectSubTab(greeWrapper, extensionsLabel)
+    expect(greeWrapper.text()).not.toContain('GREE 触摸仿真')
     greeWrapper.unmount()
   })
 
-  it('writes the GREE touch emulation switch through to the store when clicked', async () => {
+  it('writes the GREE touch emulation mode through to the store when selected', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.layout.gameEntry = 'gree'
-    expect(store.layout.greeTouchEmulation).toBe(true)
+    expect(store.layout.greeTouchEmulation).toBe('auto')
 
-    const setter = vi.spyOn(store, 'setGreeTouchEmulation').mockResolvedValue()
+    const setter = vi.spyOn(store, 'setGreeTouchEmulation').mockImplementation(async (mode) => {
+      store.layout.greeTouchEmulation = mode
+    })
 
     const wrapper = mount(ExperimentalTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
-    await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
     await nextTick()
 
-    const ariaLabel = translate('zh', 'settings.greeTouch.ariaLabel')
-    const toggle = wrapper.find(`[role="switch"][aria-label="${ariaLabel}"]`)
-    expect(toggle.exists()).toBe(true)
+    const control = wrapper.get('[data-testid="gree-touch-mode-control"]')
+    const buttons = control.findAll('button')
+    expect(buttons.map((b) => b.text().trim())).toEqual([
+      translate('zh', 'settings.greeTouch.modeAuto'),
+      translate('zh', 'settings.greeTouch.modeAlways'),
+      translate('zh', 'settings.greeTouch.modeOff'),
+    ])
+    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.autoNote'))
 
-    await toggle.trigger('click')
+    await buttons[1]!.trigger('click')
+    await nextTick()
+    expect(setter).toHaveBeenCalledWith('always')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.alwaysNote'))
 
-    expect(setter).toHaveBeenCalledTimes(1)
-    expect(setter).toHaveBeenCalledWith(false)
+    await buttons[2]!.trigger('click')
+    await nextTick()
+    expect(setter).toHaveBeenCalledWith('off')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.greeTouch.offNote'))
+
     wrapper.unmount()
   })
 

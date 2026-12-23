@@ -43,7 +43,14 @@ import {
   BROWSER_CONFIG_BUNDLE_FORMAT,
   DATA_BUNDLE_VERSION,
 } from '../../src/shared/dataManagement'
-import { DEFAULT_DOCK_STATE, DEFAULT_PROFILE_ID, type ActiveRightTab, type DockState, type ProfileInfo } from '../../src/shared/types'
+import {
+  DEFAULT_DOCK_STATE,
+  DEFAULT_PROFILE_ID,
+  type ActiveRightTab,
+  type DockState,
+  type GreeTouchEmulationMode,
+  type ProfileInfo,
+} from '../../src/shared/types'
 
 const tempDirs: string[] = []
 
@@ -103,7 +110,7 @@ function createTestHarness(
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
-      greeTouchEmulation: true,
+      greeTouchEmulation: 'auto' as GreeTouchEmulationMode,
       gameZoomFactor: 1,
       alwaysOnTop: false,
       immersiveMode: false,
@@ -146,7 +153,7 @@ function createTestHarness(
             mobageBarVisible: false,
             gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
-            greeTouchEmulation: true,
+            greeTouchEmulation: 'auto',
             gameZoomFactor: 1,
             alwaysOnTop: false,
             immersiveMode: false,
@@ -863,11 +870,42 @@ describe('DataManagementService Wave 2 safety', () => {
     // The running secondary account keeps its own layout and floating-ball config.
     expect(altRuntime.windowManager.getLayoutState().rightWidth).toBe(400)
     expect(altRuntime.floatingBallManager.getState().enabled).toBe(true)
-    // The default profile's on-disk layout still received the imported values.
+    // The default profile's on-disk layout still received the imported values
+    // (including normalizing legacy boolean `false` -> `'off'`).
     const diskLayout = JSON.parse(
       fs.readFileSync(path.join(dir, 'layout.json'), 'utf8'),
-    ) as { rightWidth: number }
+    ) as { rightWidth: number; greeTouchEmulation: GreeTouchEmulationMode }
     expect(diskLayout.rightWidth).toBe(520)
+    expect(diskLayout.greeTouchEmulation).toBe('off')
+  })
+
+  it('preserves three-mode greeTouchEmulation values across browser config import', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const defaultProfile = h.profileManager.listProfiles().find((p) => p.isDefault)!
+    const defaultRuntime = h.makeMockRuntime(defaultProfile)
+    h.runtimes.set(defaultProfile.id, defaultRuntime)
+
+    const bundle = {
+      format: BROWSER_CONFIG_BUNDLE_FORMAT,
+      version: DATA_BUNDLE_VERSION,
+      primaryLayout: {
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: false,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        skipRaidAnimCss: false,
+        greeTouchEmulation: 'always',
+        gameZoomFactor: 1,
+        alwaysOnTop: false,
+      },
+    }
+    const res = await h.service.importBrowserConfigFromJsonText(JSON.stringify(bundle), {
+      includeAccounts: false,
+    })
+    expect(res.ok).toBe(true)
+    expect(defaultRuntime.windowManager.getLayoutState().greeTouchEmulation).toBe('always')
   })
 
   it('caps imported accounts instead of creating an unbounded number of profiles', async () => {

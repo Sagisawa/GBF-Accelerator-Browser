@@ -17,6 +17,7 @@ import type {
   AppTheme,
   ExperimentalSectionId,
   GameEntryId,
+  GreeTouchEmulationMode,
   ImmersiveHoverArea,
   ImmersiveToolbarTriggerMode,
   LayoutState,
@@ -39,12 +40,14 @@ import {
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
+import type { GesturePointerPhase } from './gestureManager'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import { captureWindowBossKeyVisibility } from './lifecycle'
 import {
   clampImmersiveHoverDelayMs,
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_GREE_TOUCH_EMULATION_MODE,
   DEFAULT_HOME_PAGE,
   DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
   DEFAULT_PROFILE_COLOR,
@@ -54,8 +57,10 @@ import {
   DEFAULT_TOP_CHROME_ORDER,
   DEFAULT_TOP_CHROME_TIER,
   DEFAULT_WINDOW_OPACITY,
+  isGreeTouchEmulationInput,
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
+  normalizeGreeTouchEmulationMode,
   resolveHomePageUrl,
   sanitizeGameEntry,
   sanitizeHomePage,
@@ -151,7 +156,7 @@ interface PersistedLayout {
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
-  greeTouchEmulation?: boolean
+  greeTouchEmulation?: GreeTouchEmulationMode | boolean
   windowBounds?: PersistedWindowBounds
   gameZoomFactor?: number
   alwaysOnTop?: boolean
@@ -273,8 +278,8 @@ export class WindowManager {
   private detachedPanelMigrated = false
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
-  /** GREE SP only: whether mouse input is translated into touch events (see MobileTouchEmulationController). */
-  private greeTouchEmulation = true
+  /** GREE SP only: controls when mouse input is translated into touch events (see MobileTouchEmulationController). */
+  private greeTouchEmulation: GreeTouchEmulationMode = DEFAULT_GREE_TOUCH_EMULATION_MODE
   /** Companion windows own their own controllers; they are told to re-derive on every change. */
   private companionTouchEmulationSync:
     | ((options?: { reloadOnDisable?: boolean }) => void)
@@ -340,7 +345,12 @@ export class WindowManager {
 
   private onGameWebContentsCreated?: (wc: WebContents) => void
   private onShouldSuppressContextMenu?: () => boolean
-  private onDeferContextMenu?: (showMenu: () => void) => boolean
+  private onDeferContextMenu?: (
+    showMenu: () => void,
+    options?: { deferOnMouseDown?: boolean },
+  ) => boolean
+  private onIsGestureEnabled?: () => boolean
+  private onGesturePointerEvent?: (phase: GesturePointerPhase) => void
   private onGestureCancel?: () => void
   private onOverlayBoundsChanged?: () => void
   private onNativeDragEnded?: () => void
@@ -546,7 +556,10 @@ export class WindowManager {
           return this.onBeforeMouseEvent?.(mouse, source) ?? false
         },
         onShouldSuppressContextMenu: () => this.onShouldSuppressContextMenu?.() ?? false,
-        onDeferContextMenu: (showMenu) => this.onDeferContextMenu?.(showMenu) ?? false,
+        onDeferContextMenu: (showMenu, options) =>
+          this.onDeferContextMenu?.(showMenu, options) ?? false,
+        isGestureEnabled: () => this.onIsGestureEnabled?.() ?? true,
+        onGesturePointerEvent: (phase) => this.onGesturePointerEvent?.(phase),
         onGestureCancel: () => this.onGestureCancel?.(),
         onGameInputFocusReset: () => this.onGameInputFocusReset?.(),
         onOverlayBoundsChanged: () => this.onOverlayBoundsChanged?.(),
@@ -673,11 +686,24 @@ export class WindowManager {
   setOnShouldSuppressContextMenu(cb: () => boolean): void {
     this.onShouldSuppressContextMenu = cb
   }
-  setOnDeferContextMenu(cb: (showMenu: () => void) => boolean): void {
+  setOnDeferContextMenu(
+    cb: (showMenu: () => void, options?: { deferOnMouseDown?: boolean }) => boolean,
+  ): void {
     this.onDeferContextMenu = cb
+  }
+  setOnIsGestureEnabled(cb: () => boolean): void {
+    this.onIsGestureEnabled = cb
+  }
+  setOnGesturePointerEvent(cb: (phase: GesturePointerPhase) => void): void {
+    this.onGesturePointerEvent = cb
   }
   setOnGestureCancel(cb: () => void): void {
     this.onGestureCancel = cb
+  }
+
+  private cancelActiveGesture(): void {
+    this.gameViewCtrl.resetBeforeMouseGesture()
+    this.onGestureCancel?.()
   }
   setOnOverlayBoundsChanged(cb: () => void): void {
     this.onOverlayBoundsChanged = cb
@@ -850,8 +876,8 @@ export class WindowManager {
       if (typeof data.skipRaidAnimCss === 'boolean') {
         void this.gameViewCtrl.setSkipRaidAnimCss(data.skipRaidAnimCss)
       }
-      if (typeof data.greeTouchEmulation === 'boolean') {
-        this.greeTouchEmulation = data.greeTouchEmulation
+      if (isGreeTouchEmulationInput(data.greeTouchEmulation)) {
+        this.greeTouchEmulation = normalizeGreeTouchEmulationMode(data.greeTouchEmulation)
       }
       this.applyGreeTouchEmulation()
       const restoredBounds = sanitizePersistedWindowBounds(data.windowBounds)
@@ -1481,8 +1507,16 @@ export class WindowManager {
   getSidePanelInfo(): { mounted: boolean; url: string | null } {
     if (this.toolPanelAttachment === 'inline') {
       const wc = this.inlinePrimarySidePanelView?.webContents
+      // In inline mode, collapsing or switching tabs hides the side panel view via
+      // `setVisible(false)` without destroying it; keep reporting it as mounted while its
+      // WebContents is alive so extensions querying `runtime.getContexts()` do not assume
+      // the panel closed and discard persisted tab bindings.
       const mounted = Boolean(
-        this.isInlinePrimarySidePanelActiveMode() && wc && !wc.isDestroyed() && this.primarySidePanelUrl,
+        !this.isDisposed &&
+          !this.isClosing &&
+          wc &&
+          !wc.isDestroyed() &&
+          this.primarySidePanelUrl,
       )
       return {
         mounted,
@@ -1862,7 +1896,7 @@ export class WindowManager {
       const wasRevealed = this.immersiveToolbarRevealed
       this.immersiveToolbarRevealed = false
       this.endMainWindowDrag({ force: true })
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
       if (this.toolPanelAttachment !== 'inline') {
         this.toolPanelDelegate?.hide()
       }
@@ -2028,7 +2062,7 @@ export class WindowManager {
     }
 
     this.overlayCoord.hidePopupsForBossKey(muteOnHide)
-    this.onGestureCancel?.()
+    this.cancelActiveGesture()
     this.wasFullScreenHideViaAppBeforeBossKey =
       this.overlayCoord.hideMainWindowForBossKey(this.mainWindow)
     this.onOverlayBoundsChanged?.()
@@ -2649,7 +2683,7 @@ export class WindowManager {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
       this.parkGameViewForMinimize()
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('hide', () => {
@@ -2657,7 +2691,7 @@ export class WindowManager {
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
@@ -2665,7 +2699,7 @@ export class WindowManager {
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
       this.onOverlayBoundsChanged?.()
       if (this.isImmersiveHoverWatchRequired()) {
         this.syncImmersiveHoverWatch()
@@ -2681,7 +2715,7 @@ export class WindowManager {
       this.boundsCtrl.captureCurrentWindowBounds(mainWindow, this.boundsHost, true)
     })
     mainWindow.on('closed', () => {
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
       this.onOverlayBoundsChanged?.()
       this.dispose()
     })
@@ -3246,7 +3280,7 @@ export class WindowManager {
     this.isDragging = dragging
     if (dragging) {
       this.stopTopChromeMotion()
-      this.onGestureCancel?.()
+      this.cancelActiveGesture()
     } else {
       this.draggingPreviewRightWidth = null
     }
@@ -3687,11 +3721,12 @@ export class WindowManager {
   }
 
   /**
-   * GREE-only switch for mouse-to-touch translation. Off restores the stock behaviour, which
-   * means the createjs productions stop accepting clicks again.
+   * GREE-only mode for mouse-to-touch translation (`'auto'` for canvas scenes, `'always'`
+   * across GBF game pages excluding `#authentication`, or `'off'` for native mouse only).
+   * Accepts legacy boolean values (`true` -> `'auto'`, `false` -> `'off'`).
    */
-  async setGreeTouchEmulation(enabled: boolean): Promise<LayoutState> {
-    await this.applyGreeTouchEmulationPreference(Boolean(enabled))
+  async setGreeTouchEmulation(mode: GreeTouchEmulationMode | boolean): Promise<LayoutState> {
+    await this.applyGreeTouchEmulationPreference(normalizeGreeTouchEmulationMode(mode))
     this.savePersistedLayout()
     this.emitLayoutState()
     return this.getLayoutState()
@@ -3704,11 +3739,11 @@ export class WindowManager {
    * document may have bound touch listeners at load. Only that direction needs a reload, and
    * only for the window that actually had the override applied.
    */
-  private async applyGreeTouchEmulationPreference(enabled: boolean): Promise<void> {
-    this.greeTouchEmulation = enabled
+  private async applyGreeTouchEmulationPreference(mode: GreeTouchEmulationMode): Promise<void> {
+    this.greeTouchEmulation = mode
     const wasApplied = this.gameViewCtrl.isMobileTouchEmulationApplied()
-    await this.gameViewCtrl.setMobileTouchEmulationEnabled(
-      enabled && isMobileGameEntry(this.gameEntry),
+    await this.gameViewCtrl.setMobileTouchEmulationMode(
+      isMobileGameEntry(this.gameEntry) ? mode : 'off',
     )
     if (wasApplied && !this.gameViewCtrl.isMobileTouchEmulationApplied()) {
       this.reload()
@@ -3725,8 +3760,8 @@ export class WindowManager {
    * navigation and bounce the window back to the entry it was just leaving.
    */
   private applyGreeTouchEmulation(options?: { entrySwitch?: boolean }): void {
-    void this.gameViewCtrl.setMobileTouchEmulationEnabled(
-      this.greeTouchEmulation && isMobileGameEntry(this.gameEntry),
+    void this.gameViewCtrl.setMobileTouchEmulationMode(
+      isMobileGameEntry(this.gameEntry) ? this.greeTouchEmulation : 'off',
     )
     this.companionTouchEmulationSync?.(
       options?.entrySwitch ? { reloadOnDisable: false } : undefined,
@@ -3752,6 +3787,11 @@ export class WindowManager {
     return this.gameViewCtrl.isMobileTouchEmulationActive()
   }
 
+  /** Whether CDP touch emulation is currently applied on the live main game document. */
+  isMobileTouchEmulationApplied(): boolean {
+    return this.gameViewCtrl.isMobileTouchEmulationApplied()
+  }
+
   async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {
     await this.gameViewCtrl.setSkipRaidAnimCss(enabled)
     this.savePersistedLayout()
@@ -3766,7 +3806,7 @@ export class WindowManager {
     mobageBarVisible?: boolean
     gbfSubmenuVisible?: boolean
     skipRaidAnimCss?: boolean
-    greeTouchEmulation?: boolean
+    greeTouchEmulation?: GreeTouchEmulationMode | boolean
     gameZoomFactor?: number
     alwaysOnTop?: boolean
     immersiveMode?: boolean
@@ -3798,11 +3838,11 @@ export class WindowManager {
     if (typeof prefs.skipRaidAnimCss === 'boolean') {
       await this.gameViewCtrl.setSkipRaidAnimCss(prefs.skipRaidAnimCss)
     }
-    if (
-      typeof prefs.greeTouchEmulation === 'boolean' &&
-      this.greeTouchEmulation !== prefs.greeTouchEmulation
-    ) {
-      await this.applyGreeTouchEmulationPreference(prefs.greeTouchEmulation)
+    if (isGreeTouchEmulationInput(prefs.greeTouchEmulation)) {
+      const nextMode = normalizeGreeTouchEmulationMode(prefs.greeTouchEmulation)
+      if (this.greeTouchEmulation !== nextMode) {
+        await this.applyGreeTouchEmulationPreference(nextMode)
+      }
     }
     if (prefs.gameZoomFactor !== undefined) {
       this.gameViewCtrl.setGameZoomFactorValue(prefs.gameZoomFactor)
@@ -3862,7 +3902,7 @@ export class WindowManager {
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
-      greeTouchEmulation: true,
+      greeTouchEmulation: DEFAULT_GREE_TOUCH_EMULATION_MODE,
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,
       immersiveMode: false,

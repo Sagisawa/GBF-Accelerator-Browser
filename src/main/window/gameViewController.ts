@@ -15,14 +15,20 @@ import { translate } from '@shared/i18n'
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_GREE_TOUCH_EMULATION_MODE,
+  normalizeGreeTouchEmulationMode,
   type AppLanguage,
   type AppTheme,
   type GameLoadError,
   type GamePageMetrics,
+  type GreeTouchEmulationMode,
 } from '@shared/types'
 import { resolveAppIconPath } from '../appIcon'
+import { BeforeMouseGestureTracker } from '../beforeMouseGestureTracker'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { ExtensionContextMenuItem } from '../extensionCompatProfile'
+import type { GesturePointerPhase } from '../gestureManager'
+import { queryWinSecondaryMouseButtonPressed } from '../winSnapHelper'
 import {
   computeDesiredClipWidth,
   computeGameViewportScale,
@@ -77,7 +83,9 @@ export interface GameViewCallbacks {
   onBeforeInputEvent?(input: Electron.Input, source: 'game' | 'shell'): boolean
   onBeforeMouseEvent?(mouse: Electron.MouseInputEvent, source: 'game' | 'shell'): boolean
   onShouldSuppressContextMenu?(): boolean
-  onDeferContextMenu?(showMenu: () => void): boolean
+  onDeferContextMenu?(showMenu: () => void, options?: { deferOnMouseDown?: boolean }): boolean
+  isGestureEnabled?(): boolean
+  onGesturePointerEvent?(phase: GesturePointerPhase): void
   onGestureCancel?(): void
   onGameInputFocusReset?(): void
   onOverlayBoundsChanged?(): void
@@ -138,8 +146,9 @@ export class GameViewController {
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
   private readonly mobileScrollbarCssCtrl: MobileScrollbarCssController
   private readonly mobileTouchEmulationCtrl: MobileTouchEmulationController
-  /** Entry-level preference; the URL gate decides whether it is actually applied. */
-  private greeTouchEmulationRequested = false
+  private readonly beforeMouseGestureTracker: BeforeMouseGestureTracker
+  /** Entry-level mode; the URL gate decides whether emulation is actually applied. */
+  private greeTouchEmulationMode: GreeTouchEmulationMode = 'off'
   private readonly greeAuthReadiness: GreeAuthReadinessTracker
   private readonly macClipper = new MacViewClipper('main-game')
   private readonly reloadMetricsGuard: ReloadMetricsGuard
@@ -194,11 +203,19 @@ export class GameViewController {
     this.mobileScrollbarCssCtrl = new MobileScrollbarCssController(
       Boolean(options.callbacks.getMobileViewportMode?.()),
     )
-    this.greeTouchEmulationRequested = Boolean(options.callbacks.getMobileViewportMode?.())
+    this.greeTouchEmulationMode = options.callbacks.getMobileViewportMode?.()
+      ? DEFAULT_GREE_TOUCH_EMULATION_MODE
+      : 'off'
     this.mobileTouchEmulationCtrl = new MobileTouchEmulationController(
       false,
       options.diagnosticsSink,
     )
+    this.beforeMouseGestureTracker = new BeforeMouseGestureTracker({
+      isActive: () =>
+        this.mobileTouchEmulationCtrl.isApplied() && (this.callbacks.isGestureEnabled?.() ?? true),
+      onPointerPhase: (phase) => this.callbacks.onGesturePointerEvent?.(phase),
+      isSecondaryButtonPressed: () => queryWinSecondaryMouseButtonPressed(),
+    })
     this.greeAuthReadiness = new GreeAuthReadinessTracker({
       onEnterAuthPage: () => {
         this.callbacks.onGreeAuthPreconnectRequested?.()
@@ -336,9 +353,24 @@ export class GameViewController {
    * (web / gree) reaches this without recreating the view, so it must be able to turn the
    * override off again.
    */
-  async setMobileTouchEmulationEnabled(enabled: boolean): Promise<void> {
-    this.greeTouchEmulationRequested = Boolean(enabled)
+  async setMobileTouchEmulationMode(mode: GreeTouchEmulationMode): Promise<void> {
+    this.greeTouchEmulationMode = normalizeGreeTouchEmulationMode(mode)
     await this.applyMobileTouchEmulation()
+  }
+
+  /**
+   * Compatibility wrapper accepting either a mode string or legacy boolean (`true` -> `'auto'`,
+   * `false` -> `'off'`).
+   */
+  async setMobileTouchEmulationEnabled(
+    modeOrEnabled: GreeTouchEmulationMode | boolean,
+  ): Promise<void> {
+    await this.setMobileTouchEmulationMode(normalizeGreeTouchEmulationMode(modeOrEnabled))
+  }
+
+  /** Clears any in-flight before-mouse gesture tracker state without re-emitting cancel. */
+  resetBeforeMouseGesture(): void {
+    this.beforeMouseGestureTracker.reset()
   }
 
   /** Whether the override is currently in effect on the live document. */
@@ -355,10 +387,10 @@ export class GameViewController {
   }
 
   /**
-   * Applies the emulation only while the view is on a document whose interaction lives inside a
-   * createjs canvas (`isGreeTouchEmulationTargetUrl`). `targetUrl` lets a navigation handler pass
-   * the URL it is about to commit, since `getURL()` still reports the outgoing document at that
-   * point.
+   * Applies touch emulation according to `greeTouchEmulationMode` (`'auto'` for known createjs
+   * canvas production routes, `'always'` across GBF game pages excluding `#authentication`,
+   * `'off'` disabled). `targetUrl` lets a navigation handler pass the URL it is about to commit,
+   * since `getURL()` still reports the outgoing document at that point.
    *
    * `allowDisable` must stay false for in-document (hash) navigations: a document that
    * loaded with emulation on has already bound touch listeners, and taking them away
@@ -368,23 +400,28 @@ export class GameViewController {
     targetUrl?: string,
     options?: { allowDisable?: boolean },
   ): Promise<void> {
-    // Every navigation on every platform lands here. Nothing requested and no override in
+    // Every navigation on every platform lands here. Mode `'off'` and no override in
     // effect *or in flight* means there is nothing this call could do: the only way it turns
     // something OFF is when the controller still owns the switch or an override. Checking
     // `isApplied()` alone would skip the cancel while `apply()` is parked on its CDP
     // commands, and the parked apply would then install the override after the switch (or the
     // entry) already moved away from GREE.
     if (
-      !this.greeTouchEmulationRequested &&
+      this.greeTouchEmulationMode === 'off' &&
       !this.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
     ) {
       return
     }
     const wc = this.getAliveGameWebContents()
     const url = targetUrl ?? wc?.getURL() ?? this.currentUrl
-    const shouldEnable = this.greeTouchEmulationRequested && isGreeTouchEmulationTargetUrl(url)
+    const shouldEnable = isGreeTouchEmulationTargetUrl(url, this.greeTouchEmulationMode)
     if (!shouldEnable && options?.allowDisable === false) return
+    const wasApplied = this.mobileTouchEmulationCtrl.isApplied()
     await this.mobileTouchEmulationCtrl.setEnabled(shouldEnable, wc)
+    if (wasApplied !== this.mobileTouchEmulationCtrl.isApplied()) {
+      this.beforeMouseGestureTracker.reset()
+      this.callbacks.onGestureCancel?.()
+    }
   }
 
   isMutedState(): boolean {
@@ -696,6 +733,7 @@ export class GameViewController {
       }
     })
     wc.on('before-mouse-event', (event, mouse) => {
+      this.beforeMouseGestureTracker.handleBeforeMouseEvent(mouse)
       if (this.callbacks.onBeforeMouseEvent?.(mouse, 'game')) {
         event.preventDefault()
       }
@@ -724,6 +762,7 @@ export class GameViewController {
       this.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       // The outgoing document still owns getURL(), so pass the URL being committed.
       void this.applyMobileTouchEmulation(url, { allowDisable: true })
+      this.beforeMouseGestureTracker.reset()
       this.callbacks.onGestureCancel?.()
       this.callbacks.onGameInputFocusReset?.()
       this.callbacks.onOverlayBoundsChanged?.()
@@ -855,6 +894,7 @@ export class GameViewController {
       this.syncTrackpadSwipeOverlay()
     })
     wc.on('blur', () => {
+      this.beforeMouseGestureTracker.cancel()
       this.syncTrackpadSwipeOverlay()
     })
 
@@ -864,6 +904,8 @@ export class GameViewController {
       // Detach before the early return below: closing a window takes that path, and the
       // listener must not outlive the view it serves.
       this.releaseTrackpadSwipe()
+      this.beforeMouseGestureTracker.dispose()
+      this.callbacks.onGestureCancel?.()
       void this.mobileTouchEmulationCtrl.release(wc)
       const currentMain = this.callbacks.getMainWindow()
       if (this.callbacks.isClosingOrDisposed() || !currentMain || currentMain.isDestroyed()) {
@@ -1086,6 +1128,7 @@ export class GameViewController {
   dispose(): void {
     this.clearPendingTasks()
     this.releaseTrackpadSwipe()
+    this.beforeMouseGestureTracker.dispose()
     const view = this.gameView
     const clip = this.gameClipView
     this.gameView = null
@@ -1385,7 +1428,13 @@ export class GameViewController {
         Menu.buildFromTemplate(template).popup({ window: mainWindow })
       }
 
-      if (this.callbacks.onDeferContextMenu?.(showMenu)) return
+      if (
+        this.callbacks.onDeferContextMenu?.(showMenu, {
+          deferOnMouseDown: this.mobileTouchEmulationCtrl.isApplied(),
+        })
+      ) {
+        return
+      }
       if (this.callbacks.onShouldSuppressContextMenu?.()) return
       showMenu()
     })

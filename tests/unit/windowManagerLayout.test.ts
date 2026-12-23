@@ -760,7 +760,7 @@ describe('CompanionWindowManager GREE touch emulation', () => {
 
   function createManager(options: {
     entry: () => GameEntryId
-    emulation: () => boolean
+    emulation: () => 'auto' | 'always' | 'off' | boolean
   }): CompanionWindowManager {
     const dir = makeTempDir('companion-touch-')
     const dockManager = new WindowDockManager({ profileDataDir: dir })
@@ -845,6 +845,58 @@ describe('CompanionWindowManager GREE touch emulation', () => {
 
     wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://game.granbluefantasy.jp/#result/123', true)
     await flush()
+
+    expect(wc.debuggerAttached).toBe(false)
+    expect(wc.debuggerCommands).toEqual([])
+    mgr.closeAll()
+  })
+
+  it('applies on regular game pages in always mode and reloads only when downgraded off-scene', async () => {
+    let mode: 'auto' | 'always' | 'off' = 'always'
+    const mgr = createManager({ entry: () => 'gree', emulation: () => mode })
+    const mypageUrl = 'https://game.granbluefantasy.jp/#mypage'
+    mgr.open({ url: mypageUrl })
+    const view = createdWebContentsViews.at(-1)
+    expect(view).toBeDefined()
+    const wc = view!.webContents
+    wc.urlOverride = mypageUrl
+    wc.emit('dom-ready')
+    await flush()
+
+    expect(wc.debuggerAttached).toBe(true)
+    expect(wc.debuggerCommands).toHaveLength(2)
+
+    // Downgrading always -> auto on #mypage clears touch emulation and reloads the page.
+    mode = 'auto'
+    await mgr.syncGreeTouchEmulation()
+    expect(wc.reloadCalls).toBe(1)
+    expect(wc.debuggerCommands.at(-2)).toEqual({
+      method: 'Emulation.setEmitTouchEventsForMouse',
+      params: { enabled: false },
+    })
+
+    // Switching always -> auto while already on a canvas scene (#result) keeps emulation without reload.
+    const resultUrl = 'https://game.granbluefantasy.jp/#result/123'
+    wc.urlOverride = resultUrl
+    mode = 'always'
+    await mgr.syncGreeTouchEmulation()
+    const reloadsBeforeSceneDowngrade = wc.reloadCalls
+    mode = 'auto'
+    await mgr.syncGreeTouchEmulation()
+    expect(wc.reloadCalls).toBe(reloadsBeforeSceneDowngrade)
+
+    mgr.closeAll()
+  })
+
+  it('skips external companion windows during syncGreeTouchEmulation even if navigated to a GBF URL', async () => {
+    const mgr = createManager({ entry: () => 'gree', emulation: () => 'always' })
+    mgr.open({ url: 'https://gbf.wiki/Main_Page' })
+    const view = createdWebContentsViews.at(-1)
+    expect(view).toBeDefined()
+    const wc = view!.webContents
+    wc.urlOverride = 'https://game.granbluefantasy.jp/#mypage'
+
+    await mgr.syncGreeTouchEmulation()
 
     expect(wc.debuggerAttached).toBe(false)
     expect(wc.debuggerCommands).toEqual([])
@@ -6849,6 +6901,147 @@ describe('Non-game viewport metrics guard', () => {
     } finally {
       wm.dispose()
       Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true })
+    }
+  })
+
+  it('keeps inline getSidePanelInfo mounted while hidden during collapse or tab switch so extension contexts stay alive', () => {
+    const dir = makeTempDir('inline-sidepanel-context-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    try {
+      wm.createWindows()
+      wm.setToolPanelAttachmentMode('inline')
+      wm.mountPrimarySidePanel('chrome-extension://ext-id/src/views/sidePanel/main.html', {} as never)
+
+      expect(wm.getSidePanelInfo()).toEqual({
+        mounted: true,
+        url: 'chrome-extension://ext-id/src/views/sidePanel/main.html',
+      })
+
+      // Switching away from the primary extension tab hides the inline view without destroying it.
+      wm.setActiveTab('accelerator')
+      expect(wm.getSidePanelInfo()).toEqual({
+        mounted: true,
+        url: 'chrome-extension://ext-id/src/views/sidePanel/main.html',
+      })
+
+      // Collapsing the inline panel likewise preserves the live view context.
+      wm.toggleRightCollapse()
+      expect(wm.getLayoutState().rightCollapsed).toBe(true)
+      expect(wm.getSidePanelInfo()).toEqual({
+        mounted: true,
+        url: 'chrome-extension://ext-id/src/views/sidePanel/main.html',
+      })
+
+      // Explicitly unmounting destroys the view and reports unmounted.
+      wm.unmountPrimarySidePanel(false)
+      expect(wm.getSidePanelInfo()).toEqual({
+        mounted: false,
+        url: null,
+      })
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('forwards right-button before-mouse-event and defers mouseDown context-menu while GREE touch emulation is applied', async () => {
+    const dir = makeTempDir('gree-touch-gesture-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      gameEntry: 'gree',
+    })
+    const phases: string[] = []
+    const deferCalls: Array<{ deferOnMouseDown?: boolean }> = []
+    const onGestureCancel = vi.fn()
+    let gesturesEnabled = true
+    wm.setOnIsGestureEnabled(() => gesturesEnabled)
+    wm.setOnGesturePointerEvent((phase) => phases.push(phase))
+    wm.setOnGestureCancel(onGestureCancel)
+    wm.setOnDeferContextMenu((_showMenu, options) => {
+      deferCalls.push(options ?? {})
+      return true
+    })
+
+    try {
+      const { gameView } = wm.createWindows()
+      const gameWc = gameView.webContents as unknown as {
+        emit: (event: string, ...args: unknown[]) => boolean
+        loadURL: (url: string) => Promise<void>
+      }
+      await gameWc.loadURL('https://game.granbluefantasy.jp/#mypage')
+
+      // Mode `'auto'` on `#mypage`: touch emulation is NOT applied, so before-mouse-event stays inert.
+      expect(wm.isMobileTouchEmulationApplied()).toBe(false)
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseDown',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      gameWc.emit('context-menu', {}, { x: 100, y: 100, editFlags: {} })
+      expect(phases).toEqual([])
+      expect(deferCalls).toEqual([{ deferOnMouseDown: false }])
+
+      // Mode `'always'` on `#mypage`: touch emulation IS applied, so before-mouse-event drives gestures
+      // and context-menu passes `{ deferOnMouseDown: true }`.
+      await wm.setGreeTouchEmulation('always')
+      expect(wm.isMobileTouchEmulationApplied()).toBe(true)
+      deferCalls.length = 0
+
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseDown',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      gameWc.emit('context-menu', {}, { x: 100, y: 100, editFlags: {} })
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseUp',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      await new Promise((resolve) => setImmediate(resolve))
+
+      expect(phases).toEqual(['down', 'move', 'up'])
+      expect(deferCalls).toEqual([{ deferOnMouseDown: true }])
+
+      // When mouse gestures are disabled, before-mouse-event short-circuits completely.
+      phases.length = 0
+      gesturesEnabled = false
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseDown',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseUp',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(phases).toEqual([])
+      gesturesEnabled = true
+
+      // Destroying the live game WebContents mid-drag cancels any active gesture cleanly.
+      onGestureCancel.mockClear()
+      gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
+        type: 'mouseDown',
+        button: 'right',
+        x: 100,
+        y: 100,
+      })
+      gameWc.emit('destroyed')
+      expect(onGestureCancel).toHaveBeenCalledTimes(1)
+    } finally {
+      wm.dispose()
     }
   })
 })

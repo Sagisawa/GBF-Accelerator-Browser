@@ -130,6 +130,9 @@ export function registerToolsIpc(ctx: IpcContext): void {
     const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
     const isCompanionGame = runtime.companionWindows.isAliveGameWebContents(event.sender)
     if (!isMainGame && !isCompanionGame) return
+    // While GREE touch emulation is applied on this view, main-process `before-mouse-event`
+    // owns right-button gesture tracking; ignore any renderer IPC to prevent duplicate events.
+    if (runtime.isTouchEmulationAppliedForWebContents?.(event.sender)) return
     if (phase === 'down' || phase === 'move' || phase === 'up' || phase === 'cancel') {
       ctx.gestureManager.handlePointerEvent(
         phase,

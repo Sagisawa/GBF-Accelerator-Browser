@@ -26,6 +26,8 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_PROFILE_ID,
+  isGreeTouchEmulationInput,
+  normalizeGreeTouchEmulationMode,
   sanitizeAddressBarQuickSites,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
@@ -39,6 +41,7 @@ import {
   type AppTheme,
   type DockState,
   type EngineInfo,
+  type GreeTouchEmulationMode,
   type ProfileInfo,
   type SetProfileDockModeInput,
   type WindowDockSide,
@@ -81,7 +84,7 @@ export interface DataManagementRuntimeLike {
       mobageBarVisible: boolean
       gbfSubmenuVisible: boolean
       skipRaidAnimCss: boolean
-      greeTouchEmulation: boolean
+      greeTouchEmulation: GreeTouchEmulationMode
       gameZoomFactor: number
       alwaysOnTop: boolean
       immersiveMode?: boolean
@@ -229,8 +232,7 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     mobageBarVisible: typeof obj.mobageBarVisible === 'boolean' ? obj.mobageBarVisible : false,
     gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
-    greeTouchEmulation:
-      typeof obj.greeTouchEmulation === 'boolean' ? obj.greeTouchEmulation : true,
+    greeTouchEmulation: normalizeGreeTouchEmulationMode(obj.greeTouchEmulation),
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
     immersiveMode: typeof obj.immersiveMode === 'boolean' ? obj.immersiveMode : false,
@@ -261,8 +263,8 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   if (typeof raw.skipRaidAnimCss === 'boolean') {
     out.skipRaidAnimCss = raw.skipRaidAnimCss
   }
-  if (typeof raw.greeTouchEmulation === 'boolean') {
-    out.greeTouchEmulation = raw.greeTouchEmulation
+  if (isGreeTouchEmulationInput(raw.greeTouchEmulation)) {
+    out.greeTouchEmulation = normalizeGreeTouchEmulationMode(raw.greeTouchEmulation)
   }
   if (typeof raw.gameZoomFactor === 'number' && Number.isFinite(raw.gameZoomFactor)) {
     out.gameZoomFactor = clampGameZoomFactor(raw.gameZoomFactor)

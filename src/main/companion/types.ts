@@ -5,6 +5,7 @@ import type {
   CompanionWindowKind,
   GameEntryId,
   GamePageMetrics,
+  GreeTouchEmulationMode,
   ProfileInfo,
   AddressBarSearchEngine,
   CompanionStartPageConfig,
@@ -14,6 +15,7 @@ import type {
   WindowDockSide,
 } from '@shared/types'
 import type { BookmarkManager } from '../bookmarkManager'
+import type { BeforeMouseGestureTracker } from '../beforeMouseGestureTracker'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { FloatingBallManager } from '../floatingBallManager'
 import { MacViewClipper } from '../macClipHelper'
@@ -63,7 +65,7 @@ export interface CompanionWindowManagerOptions {
   onWindowFocusChanged?: (focused: boolean) => void
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
-  getDefaultGreeTouchEmulation?: () => boolean
+  getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
   getDefaultTopChromeTier?: () => TopChromeTier
   getDefaultTopChromeOrder?: () => TopChromeOrder
   getCompanionStartPage?: () => CompanionStartPageConfig
@@ -175,6 +177,7 @@ export interface CompanionWindowEntry {
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
   mobileTouchEmulationCtrl: MobileTouchEmulationController
+  beforeMouseGestureTracker: BeforeMouseGestureTracker
   minimizeKeepAlive: MinimizeKeepAliveHost | null
   metrics: GamePageMetrics
   stableGbfGameWidth: number

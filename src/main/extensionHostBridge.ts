@@ -2368,9 +2368,13 @@ export class ExtensionHostBridge {
             title: gameTab.title,
           }
         }
+        let matchedForeignPopup = false
         for (const entry of this.popupWindows.values()) {
           if (!entry.win.isDestroyed() && entry.win.webContents.id === tabId) {
-            if (!this.canAccessPopupEntry(entry, extState)) break
+            if (!this.canAccessPopupEntry(entry, extState)) {
+              matchedForeignPopup = true
+              break
+            }
             return {
               id: tabId,
               windowId: entry.win.id,
@@ -2378,6 +2382,20 @@ export class ExtensionHostBridge {
               url: entry.win.webContents.getURL() || entry.metaUrl,
               title: entry.win.getTitle(),
             }
+          }
+        }
+        if (
+          !matchedForeignPopup &&
+          extState.compatProfile.fallbackStaleTabIdToGameTab === true &&
+          Number.isInteger(tabId) &&
+          tabId > 0
+        ) {
+          return {
+            id: gameTab.id,
+            windowId: gameTab.windowId,
+            active: true,
+            url: gameTab.url,
+            title: gameTab.title,
           }
         }
         throw new Error(`No tab with id: ${tabId}`)
@@ -2409,10 +2427,23 @@ export class ExtensionHostBridge {
       case 'tabs.update': {
         const tabId = Number(args[0] ?? gameTab.id)
         const props = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as { url?: string }
-        if (tabId === gameTab.id && props.url) {
+        let matchesAnyPopup = false
+        for (const entry of this.popupWindows.values()) {
+          if (!entry.win.isDestroyed() && entry.win.webContents.id === tabId) {
+            matchesAnyPopup = true
+            break
+          }
+        }
+        const targetsGameTab =
+          tabId === gameTab.id ||
+          (extState.compatProfile.fallbackStaleTabIdToGameTab === true &&
+            Number.isInteger(tabId) &&
+            tabId > 0 &&
+            !matchesAnyPopup)
+        if (targetsGameTab && props.url) {
           this.adapter.navigateGame(props.url)
         }
-        return { id: tabId, url: props.url || gameTab.url }
+        return { id: targetsGameTab ? gameTab.id : tabId, url: props.url || gameTab.url }
       }
 
       case 'tabs.reload': {

@@ -1571,4 +1571,128 @@ describe('notification icon fetching hardening', () => {
     }>
     expect(artifactTemplate.some((item) => item.label === 'Scale with Width')).toBe(false)
   })
+
+  it('falls back stale positive tab IDs to gameTab only for opt-in compat profiles while preserving cross-extension isolation', async () => {
+    const foreignPopupWin = {
+      id: 90,
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => false,
+      isAlwaysOnTop: () => false,
+      setAlwaysOnTop: vi.fn(),
+      show: vi.fn(),
+      showInactive: vi.fn(),
+      focus: vi.fn(),
+      restore: vi.fn(),
+      getBounds: () => ({ x: 0, y: 0, width: 400, height: 400 }),
+      on: vi.fn(),
+      once: vi.fn(),
+      close: vi.fn(),
+      loadURL: vi.fn(async () => {}),
+      webContents: {
+        id: 990,
+        isDestroyed: () => false,
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setZoomFactor: vi.fn(),
+        insertCSS: vi.fn(async () => ''),
+        getURL: () => 'chrome-extension://custom-ext/popup.html',
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+      },
+    }
+    vi.mocked(BrowserWindow).mockImplementationOnce((() => foreignPopupWin) as never)
+
+    const navigateGame = vi.fn()
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 42,
+        windowId: 7,
+        url: 'https://game.granbluefantasy.jp/#raid_multi/555',
+        title: 'GBF',
+      }),
+      navigateGame,
+      getSidePanelInfo: () => ({ mounted: true, url: 'chrome-extension://tarou/src/views/sidePanel/main.html' }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const tarouToken = bridge.issueBridgeToken()
+    bridge.registerExtension(
+      {
+        extensionId: 'tarou',
+        extBaseUrl: 'chrome-extension://tarou/',
+        extensionName: 'Tarou',
+        compatProfile: createTarouCompatProfile(),
+        bridgeToken: tarouToken,
+      },
+      { primary: true },
+    )
+    const customToken = bridge.issueBridgeToken()
+    bridge.registerExtension(
+      {
+        extensionId: 'custom-ext',
+        extBaseUrl: 'chrome-extension://custom-ext/',
+        extensionName: 'Custom',
+        bridgeToken: customToken,
+      },
+      { primary: false },
+    )
+    bridge.openExtensionPopup('popup.html', 'custom-ext')
+
+    const rpc = async (token: string, method: string, args: unknown[]) => {
+      const res = await fetch(`http://127.0.0.1:${port}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': token },
+        body: JSON.stringify({ method, args }),
+      })
+      return (await res.json()) as { ok: boolean; result?: Record<string, unknown>; error?: string }
+    }
+
+    // Tarou: stale positive tab ID from an earlier session resolves to the live gameTab.
+    const tarouStaleGet = await rpc(tarouToken, 'tabs.get', [3])
+    expect(tarouStaleGet).toEqual({
+      ok: true,
+      result: {
+        id: 42,
+        windowId: 7,
+        active: true,
+        url: 'https://game.granbluefantasy.jp/#raid_multi/555',
+        title: 'GBF',
+      },
+    })
+
+    // Tarou: 0 and negative IDs keep error semantics (disconnected obTabId).
+    expect((await rpc(tarouToken, 'tabs.get', [0])).ok).toBe(false)
+    expect((await rpc(tarouToken, 'tabs.get', [-1])).ok).toBe(false)
+
+    // Tarou: another extension's live popup tab ID is NEVER redirected to gameTab.
+    const tarouForeignGet = await rpc(tarouToken, 'tabs.get', [990])
+    expect(tarouForeignGet.ok).toBe(false)
+    expect(tarouForeignGet.error).toContain('No tab with id: 990')
+
+    // Tarou: tabs.update with stale positive tab ID navigates main gameView, but not foreign popup ID.
+    const tarouStaleUpdate = await rpc(tarouToken, 'tabs.update', [
+      3,
+      { url: 'https://game.granbluefantasy.jp/#quest/supporter/1/28' },
+    ])
+    expect(tarouStaleUpdate.ok).toBe(true)
+    expect(navigateGame).toHaveBeenCalledTimes(1)
+    expect(navigateGame).toHaveBeenLastCalledWith(
+      'https://game.granbluefantasy.jp/#quest/supporter/1/28',
+    )
+    await rpc(tarouToken, 'tabs.update', [990, { url: 'https://game.granbluefantasy.jp/#mypage' }])
+    expect(navigateGame).toHaveBeenCalledTimes(1)
+
+    // Generic extension: stale positive tab ID keeps strict Chrome behavior.
+    expect((await rpc(customToken, 'tabs.get', [3])).ok).toBe(false)
+    await rpc(customToken, 'tabs.update', [3, { url: 'https://game.granbluefantasy.jp/#mypage' }])
+    expect(navigateGame).toHaveBeenCalledTimes(1)
+  })
 })

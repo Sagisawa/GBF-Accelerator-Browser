@@ -187,6 +187,11 @@ static bool isPrimaryMouseButtonDown() {
   return (GetAsyncKeyState(primaryVk) & 0x8000) != 0;
 }
 
+static bool isSecondaryMouseButtonDown() {
+  const int secondaryVk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
+  return (GetAsyncKeyState(secondaryVk) & 0x8000) != 0;
+}
+
 using fn_GetDpiForWindow = UINT(WINAPI*)(HWND);
 using fn_IsWindowArranged = BOOL(WINAPI*)(HWND);
 using fn_DwmGetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
@@ -1205,6 +1210,10 @@ static napi_value moveWindowByDelta(napi_env env, napi_callback_info info) {
   return makeBool(env, ok != FALSE);
 }
 
+static napi_value isSecondaryMouseButtonPressed(napi_env env, napi_callback_info /*info*/) {
+  return makeBool(env, isSecondaryMouseButtonDown());
+}
+
 static napi_value performWindowDrag(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1]{};
@@ -1362,6 +1371,7 @@ extern "C" __declspec(dllexport) napi_value napi_register_module_v1(napi_env env
   exportFunction(env, exports, "isWindowArranged", isWindowArranged);
   exportFunction(env, exports, "getWindowFrameBounds", getWindowFrameBounds);
   exportFunction(env, exports, "moveWindowByDelta", moveWindowByDelta);
+  exportFunction(env, exports, "isSecondaryMouseButtonPressed", isSecondaryMouseButtonPressed);
   exportFunction(env, exports, "performWindowDrag", performWindowDrag);
   exportFunction(env, exports, "attachCursorWatch", attachCursorWatch);
   exportFunction(env, exports, "detachCursorWatch", detachCursorWatch);

@@ -514,6 +514,29 @@ export function resolveGBFGameOrigin(
   return fallbackOrigin
 }
 
+export type GreeTouchEmulationMode = 'auto' | 'always' | 'off'
+
+export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'auto'
+
+/** True for valid three-mode strings or legacy boolean preferences (`true`/`false`). */
+export function isGreeTouchEmulationInput(raw: unknown): raw is GreeTouchEmulationMode | boolean {
+  return raw === 'auto' || raw === 'always' || raw === 'off' || typeof raw === 'boolean'
+}
+
+/**
+ * Normalizes persisted/imported GREE touch emulation preferences.
+ * Legacy boolean `true` maps to `'auto'` (scene-scoped default) and `false` maps to `'off'`.
+ */
+export function normalizeGreeTouchEmulationMode(
+  raw: unknown,
+  fallback: GreeTouchEmulationMode = DEFAULT_GREE_TOUCH_EMULATION_MODE,
+): GreeTouchEmulationMode {
+  if (raw === 'auto' || raw === 'always' || raw === 'off') return raw
+  if (raw === true) return 'auto'
+  if (raw === false) return 'off'
+  return fallback
+}
+
 export interface LayoutState {
   rightWidth: number
   activeTab: ActiveRightTab
@@ -526,11 +549,14 @@ export interface LayoutState {
   tarouManageOpen: boolean
   skipRaidAnimCss: boolean
   /**
-   * GREE (mobile SP) only: emit touch events for mouse input on the productions whose
-   * interaction lives inside a createjs canvas (gacha result, battle result, uncap, Vyrn's
-   * stroll, login bonus). Ignored for `web`/`steam` entries.
+   * GREE (mobile SP) only: controls when mouse input also emits touch events.
+   * - `'auto'` (default): only on the known createjs canvas production routes
+   *   (`TOUCH_ONLY_SURFACES` in `src/main/mobileTouchEmulation.ts`).
+   * - `'always'`: across all GBF game pages (excluding `#authentication` and non-GBF hosts).
+   * - `'off'`: disabled; always uses the stock native mouse cursor.
+   * Ignored for `web`/`steam` entries.
    */
-  greeTouchEmulation: boolean
+  greeTouchEmulation: GreeTouchEmulationMode
   gameZoomFactor: number
   alwaysOnTop: boolean
   isFullScreen?: boolean

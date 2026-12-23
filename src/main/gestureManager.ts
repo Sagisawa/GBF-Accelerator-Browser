@@ -206,6 +206,10 @@ export class GestureManager {
     this.writer.flush()
   }
 
+  isEnabled(): boolean {
+    return this.config.enabled
+  }
+
   isTracking(runtimeId?: string): boolean {
     if (runtimeId) {
       return this.runtimes.get(runtimeId)?.recognizer.isTracking() ?? false
@@ -363,11 +367,17 @@ export class GestureManager {
   }
 
   /**
-   * On macOS, Chromium dispatches `context-menu` on right-button `mousedown` before
-   * dragging begins. Deferring the menu callback until `up` prevents cancelling gestures.
+   * On macOS — and on Windows/Linux while Chromium CDP touch emulation is applied — Chromium
+   * dispatches `context-menu` on right-button `mousedown` before dragging begins. Deferring
+   * the menu callback until `up` prevents cancelling gestures; if the drag has already crossed
+   * the activation threshold before the IPC lands, suppress the menu without cutting the drag.
    */
-  deferContextMenuIfTracking(cb: () => void, runtimeId?: string): boolean {
-    if (this.platform !== 'darwin') {
+  deferContextMenuIfTracking(
+    cb: () => void,
+    runtimeId?: string,
+    options?: { deferOnMouseDown?: boolean },
+  ): boolean {
+    if (this.platform !== 'darwin' && !options?.deferOnMouseDown) {
       return false
     }
     const ctx = this.resolveContext(runtimeId)
@@ -378,8 +388,12 @@ export class GestureManager {
     if (ctx.activeSource === 'modifier') {
       return false
     }
-    if (ctx.recognizer.isTracking() && !ctx.recognizer.isActive()) {
-      ctx.pendingContextMenu = cb
+    if (ctx.recognizer.isTracking()) {
+      if (!ctx.recognizer.isActive()) {
+        ctx.pendingContextMenu = cb
+      } else {
+        ctx.pendingContextMenu = null
+      }
       return true
     }
     return false

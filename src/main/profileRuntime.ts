@@ -590,9 +590,13 @@ export class ProfileRuntime {
     this.windowManager.setOnShouldSuppressContextMenu(() =>
       this.gestureManager.shouldSuppressContextMenu(this.profileId),
     )
-    this.windowManager.setOnDeferContextMenu((showMenu) =>
-      this.gestureManager.deferContextMenuIfTracking(showMenu, this.profileId),
+    this.windowManager.setOnDeferContextMenu((showMenu, options) =>
+      this.gestureManager.deferContextMenuIfTracking(showMenu, this.profileId, options),
     )
+    this.windowManager.setOnIsGestureEnabled(() => this.gestureManager.isEnabled())
+    this.windowManager.setOnGesturePointerEvent((phase) => {
+      this.gestureManager.handlePointerEvent(phase, this.profileId, 'mouse')
+    })
     this.windowManager.setOnGestureCancel(() => {
       this.gestureManager.cancelActiveGesture(this.profileId)
       // Keep the modifier router's in-flight runtime in sync as well (blur / hide /
@@ -998,6 +1002,14 @@ export class ProfileRuntime {
       this.floatingBallOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsFloatingBallOverlayWebContents(wc)
     )
+  }
+
+  /** True when CDP touch emulation is applied on `wc` (main or companion game view). */
+  isTouchEmulationAppliedForWebContents(wc: WebContents): boolean {
+    if (wc === this.windowManager.getAliveGameWebContents()) {
+      return this.windowManager.isMobileTouchEmulationApplied()
+    }
+    return this.companionWindows.isMobileTouchEmulationAppliedForWebContents(wc)
   }
 
   resolveInteractionRuntimeId(sender: WebContents): string | null {

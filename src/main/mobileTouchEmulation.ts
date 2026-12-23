@@ -1,3 +1,7 @@
+import {
+  DEFAULT_GREE_TOUCH_EMULATION_MODE,
+  type GreeTouchEmulationMode,
+} from '@shared/types'
 import { isGBFGameApiHost } from './gbfDomains'
 import type { DiagnosticsSink } from './diagnostics'
 
@@ -12,37 +16,85 @@ export const MOBILE_TOUCH_MAX_POINTS = 5
  * waits for a click before continuing. On a real phone that works; under Electron there are no
  * touch events to feed it, so the production freezes.
  *
- * Each entry traces back to a cjs script that calls `createjs.Touch.enable()` *and* parks the
- * timeline on an `addEventListener("click")`:
- *   - `cjs/gacha_new_2025_scene1|2`     → gacha result
- *   - `cjs/lb_classup_result`           → battle result (level-cap breakthrough)
- *   - `cjs/transcendence_*`             → evolution / uncap
- *   - `cjs/vyrn_sampo_result_*`         → Vyrn's stroll result
- *   - `cjs/loginbonus_usual_*`          → login bonus (skip button only)
+ * Each entry traces back to a cjs script or view that calls `createjs.Touch.enable()` on a
+ * canvas stage (under GREE's mobile UA, GBF's bundled createjs only binds `touchstart` /
+ * `touchend` and drops desktop mouse events; legacy cjs scripts also reject any event where
+ * `nativeEvent.type !== "touchstart"`):
+ *   - `cjs/gacha_new_2025_scene1|2`, `gacha_rupie`, `gacha_new` → gacha result
+ *   - `cjs/loginbonus_roulette_*`                               → free-draw roulette (`#gacharoulette`)
+ *   - `cjs/lb_classup_result`                                   → battle result (LB breakthrough)
+ *   - `cjs/transcendence_*`, `uncap_character/equipment_*`      → evolution / uncap
+ *   - `cjs/awakening_lvup_result`                               → character arousal (`#arousal`)
+ *   - `cjs/lb_exbonus_result`                                   → LB / ring ex-bonus (`#zenith`)
+ *   - `cjs/jobchange`                                           → job change (`#job`)
+ *   - `cjs/vyrn_sampo_result_*`                                 → Vyrn's stroll (`#vyrnsampo`)
+ *   - `cjs/arcarum3_result`, `arcarum3_spellbook_choice`        → Arcarum 3 (`#arcarum3`)
+ *   - `cjs/loginbonus_usual_*`, `loginbonus_welcome_home`       → login / comeback bonus
+ *   - `cjs/teamraid_win/lose_*`, `guild_ability`, `teamraid_lotteryitem_result`, `gacha_event_*`
+ *     → Guild Wars & event box gacha productions
+ *   - `cjs/terra_checkpoint_route*`, `terra_map_goal/result`    → Terra board-map event
+ *   - `cjs/world_map_*`, `quest_island_select_*`, `quest_map_*`, `island_release_*`
+ *     → main-story map / airspace / island selection (excluding `#quest/assist*` & `#quest/supporter*`)
+ *   - `cjs/opening`                                             → tutorial / opening movie
  */
 const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
   // #gacha/normal/result/:type/:id(/:ticketId) and #gacha/result/:type/:id(/:ticketId)
   /^#gacha\/(?:normal\/)?result(?:[/?]|$)/i,
+  // #gacharoulette/... — seasonal free-draw roulette wheel
+  /^#gacharoulette(?:[/?]|$)/i,
   // #result/:raid_id plus the result_* variants (multi, quest, dungeon, result_foo_bar, ...)
   /^#result(?:_[a-z0-9_]+)?(?:[/?]|$)/i,
   // #evolution/:from/:kind/:id — character and weapon uncap
   /^#evolution(?:[/?]|$)/i,
+  // #arousal/... — character awakening level-up production
+  /^#arousal(?:[/?]|$)/i,
+  // #zenith/... — character LB / ring ex-bonus production
+  /^#zenith(?:[/?]|$)/i,
+  // #job/... — job change production
+  /^#job(?:[/?]|$)/i,
   // #vyrnsampo/... — Vyrn's stroll
   /^#vyrnsampo(?:[/?]|$)/i,
-  // #loginbonus/:cjsname and its limited / roulette / limited-quantity variants
-  /^#(?:loginbonus|limitedloginbonus|rouletteloginbonus|limited_quantity_login_bonus)(?:[/?]|$)/i,
+  // #arcarum3/... — Arcarum 3 dungeon result & spellbook choice
+  /^#arcarum3(?:[/?]|$)/i,
+  // #loginbonus/:cjsname and its limited / roulette / limited-quantity / comeback variants
+  /^#(?:loginbonus|limitedloginbonus|rouletteloginbonus|limited_quantity_login_bonus|comeback_campaign_login_bonus)(?:[/?]|$)/i,
+  // #event/teamraid*/... — Guild Wars result, guild ability, and lottery productions
+  /^#event\/teamraid[^/?#]*\/(?:battle_result|trial_guild_result|guild_ability|lotteryitem)(?:[/?]|$)/i,
+  // #event/:event_id/gacha/action|result/... — event box gacha productions
+  /^#event\/[^/?#]+\/gacha\/(?:action|result)(?:[/?]|$)/i,
+  // #event/terra*/... — Terra exploration board-map event
+  /^#event\/terra[^/?#]*(?:[/?]|$)/i,
+  // #quest (root/index/world/island/air_space/play_cjs) — story map & island selection,
+  // deliberately excluding pure-DOM raid finder / supporter / extra / multi / fate routes
+  /^#quest(?:$|\/(?:index(?:_open_airspace)?|world|island|air_space|play_cjs)(?:[/?]|$)|\?)/i,
+  // #tutorial/... and #opmovie — opening sequence
+  /^#(?:tutorial|opmovie)(?:[/?]|$)/i,
 ]
 
 /**
- * True only for the GBF documents whose interaction lives inside a createjs canvas.
- * Everything else keeps the stock input model.
+ * Auth hash routes on the GBF game host where touch emulation stays off even in `'always'`
+ * mode so GREE OAuth flows run on the unmodified input model.
  */
-export function isGreeTouchEmulationTargetUrl(rawUrl: string): boolean {
-  if (!rawUrl) return false
+const EXCLUDED_AUTH_HASH = /^#authentication(?:[/?#]|$)/i
+
+/**
+ * Whether `rawUrl` should receive GREE touch emulation under the requested `mode`:
+ * - `'auto'` (default): only the known createjs canvas production routes (`TOUCH_ONLY_SURFACES`).
+ * - `'always'`: all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
+ * - `'off'`: never.
+ */
+export function isGreeTouchEmulationTargetUrl(
+  rawUrl: string,
+  mode: GreeTouchEmulationMode = DEFAULT_GREE_TOUCH_EMULATION_MODE,
+): boolean {
+  if (mode === 'off' || !rawUrl) return false
   try {
     const parsed = new URL(rawUrl)
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
     if (!isGBFGameApiHost(parsed.hostname)) return false
+    if (mode === 'always') {
+      return !EXCLUDED_AUTH_HASH.test(parsed.hash)
+    }
     return TOUCH_ONLY_SURFACES.some((pattern) => pattern.test(parsed.hash))
   } catch {
     return false
@@ -76,19 +128,20 @@ export interface TouchEmulatableWebContents {
 /**
  * Enables Chromium touch emulation on the GREE mobile-SP game view only.
  *
- * Every production in `TOUCH_ONLY_SURFACES` (gacha result, battle result, uncap, Vyrn's
- * stroll, login bonus) renders into a createjs canvas and calls
+ * GBF's SP build renders multiple productions (gacha result, battle result, uncap, Vyrn's
+ * stroll, login bonus, and future canvas-driven scenes) into a createjs canvas that calls
  * `createjs.Touch.enable(stage)` unconditionally (the bundled createjs hard-codes
  * `Touch.isSupported()` to `true`). Once enabled, `Stage.handleEvent` only accepts
  * `touchstart`/`touchmove`/`touchend` and silently drops every mouse event, while the
- * Electron renderer never exposes the TouchEvent API — so the "skip / tap to continue"
- * frame can never be dismissed with a mouse.
+ * Electron renderer never exposes the TouchEvent API — so the prompt frame stalls.
  *
- * Emulation restores the missing half of that contract, and only for the documents whose
- * interaction lives on such a canvas (`isGreeTouchEmulationTargetUrl`). Because the emission
- * mode is additive, switching it ON mid-document is harmless; switching it OFF mid-document is
- * not, since the document may have bound touch listeners at load and would then lose them. A
- * full navigation may flip either way, because the next document reads the state at load.
+ * Emulation restores the missing half of that contract for GREE game pages matched by
+ * `isGreeTouchEmulationTargetUrl` (`'auto'` limits to `TOUCH_ONLY_SURFACES`, `'always'` covers
+ * GBF game pages excluding `#authentication` and non-GBF hosts, `'off'` disables it). Because
+ * the emission mode is additive, switching it ON mid-document is harmless; switching it OFF
+ * mid-document is not, since the document may have bound touch listeners at load and would
+ * then lose them. A full navigation may flip either way, because the next document reads the
+ * state at load.
  *
  * `web`/`steam` partitions never reach this controller.
  */

@@ -57,6 +57,7 @@ export interface WinSnapNativeModule {
   isWindowArranged?(windowHandle: Buffer): boolean | undefined
   getWindowFrameBounds?(windowHandle: Buffer): WinNativeWindowFrameBounds | undefined
   moveWindowByDelta?(windowHandle: Buffer, deltaPhysX: number, deltaPhysY: number): boolean
+  isSecondaryMouseButtonPressed?(): boolean
   performWindowDrag?(windowHandle: Buffer): boolean
   attachCursorWatch?(windowHandle: Buffer, onCursorMove: () => void): boolean
   detachCursorWatch?(windowHandle: Buffer): boolean
@@ -142,6 +143,25 @@ export function queryWinWindowArranged(
   }
   try {
     const result = addon.isWindowArranged(win.getNativeWindowHandle())
+    return typeof result === 'boolean' ? result : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Queries the live physical secondary (right, respecting `SM_SWAPBUTTON`) mouse button state
+ * via `win_snap.node`. Returns `null` when unavailable (non-Windows, outdated addon, or tests).
+ */
+export function queryWinSecondaryMouseButtonPressed(options?: {
+  loadAddon?: () => WinSnapNativeModule | null
+}): boolean | null {
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.isSecondaryMouseButtonPressed !== 'function') {
+    return null
+  }
+  try {
+    const result = addon.isSecondaryMouseButtonPressed()
     return typeof result === 'boolean' ? result : null
   } catch {
     return null

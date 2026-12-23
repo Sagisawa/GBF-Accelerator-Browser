@@ -22,6 +22,7 @@ import {
   type ActiveRightTab,
   type CompanionStartPageMode,
   type CompanionTitlebarActionPayload,
+  type GreeTouchEmulationMode,
   type ImmersiveHandleDragSource,
   type OpenCompanionInput,
   type SetProfileDockModeInput,
@@ -151,10 +152,13 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setSkipRaidAnimCss(Boolean(enabled))
   })
-  ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, (event, enabled: boolean) => {
-    const runtime = requireShellRuntime(event.sender)
-    return runtime.windowManager.setGreeTouchEmulation(Boolean(enabled))
-  })
+  ipcMain.handle(
+    IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION,
+    (event, mode: GreeTouchEmulationMode | boolean) => {
+      const runtime = requireShellRuntime(event.sender)
+      return runtime.windowManager.setGreeTouchEmulation(mode)
+    },
+  )
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
     const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setGameZoomFactor(zoomFactor)

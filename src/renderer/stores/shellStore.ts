@@ -2,6 +2,7 @@ import { watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   clampGameZoomFactor,
+  normalizeGreeTouchEmulationMode,
   type ActiveRightTab,
   type AddressBarSearchEngine,
   type AppLanguage,
@@ -13,6 +14,7 @@ import {
   type DockState,
   type ExperimentalSectionId,
   type GameEntryId,
+  type GreeTouchEmulationMode,
   type HomePageConfig,
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
@@ -1016,8 +1018,10 @@ export const useShellStore = defineStore('shell', () => {
     layout.value = await window.gbfShell.setSkipRaidAnimCss(Boolean(enabled))
   }
 
-  async function setGreeTouchEmulation(enabled: boolean): Promise<void> {
-    layout.value = await window.gbfShell.setGreeTouchEmulation(Boolean(enabled))
+  async function setGreeTouchEmulation(mode: GreeTouchEmulationMode): Promise<void> {
+    layout.value = await window.gbfShell.setGreeTouchEmulation(
+      normalizeGreeTouchEmulationMode(mode),
+    )
   }
 
   async function setGameZoom(zoomFactor: number): Promise<void> {

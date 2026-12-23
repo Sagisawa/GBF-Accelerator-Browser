@@ -9,6 +9,7 @@ import type {
   BossKeyConfig,
   CompanionStartPageConfig,
   GameEntryId,
+  GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHoverArea,
   ImmersiveToolbarTriggerMode,
@@ -30,7 +31,7 @@ export interface BrowserLayoutSnapshot {
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss: boolean
-  greeTouchEmulation?: boolean
+  greeTouchEmulation?: GreeTouchEmulationMode
   gameZoomFactor: number
   alwaysOnTop: boolean
   immersiveMode?: boolean
@@ -70,7 +71,7 @@ export interface AccountProfileLayoutSnapshot {
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
-  greeTouchEmulation?: boolean
+  greeTouchEmulation?: GreeTouchEmulationMode
   gameZoomFactor?: number
   alwaysOnTop?: boolean
   immersiveMode?: boolean
