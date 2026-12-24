@@ -21,6 +21,7 @@ import type { FloatingBallManager } from '../floatingBallManager'
 import { MacViewClipper } from '../macClipHelper'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { MobileTouchEmulationController } from '../mobileTouchEmulation'
+import { MobileFocusEmulationController } from '../mobileFocusEmulation'
 import type { MinimizeKeepAliveHost } from '../minimizeKeepAliveHost'
 import { BookmarkOverlay } from '../bookmarkOverlay'
 import { FloatingBallOverlay } from '../floatingBallOverlay'
@@ -66,6 +67,7 @@ export interface CompanionWindowManagerOptions {
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
   getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
+  getDefaultGreeFocusEmulation?: () => boolean
   getDefaultTopChromeTier?: () => TopChromeTier
   getDefaultTopChromeOrder?: () => TopChromeOrder
   getCompanionStartPage?: () => CompanionStartPageConfig
@@ -177,6 +179,7 @@ export interface CompanionWindowEntry {
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
   mobileTouchEmulationCtrl: MobileTouchEmulationController
+  mobileFocusEmulationCtrl: MobileFocusEmulationController | null
   beforeMouseGestureTracker: BeforeMouseGestureTracker
   minimizeKeepAlive: MinimizeKeepAliveHost | null
   metrics: GamePageMetrics

@@ -55,6 +55,10 @@ import {
   isGreeTouchEmulationTargetUrl,
   MobileTouchEmulationController,
 } from '../mobileTouchEmulation'
+import {
+  isGreeFocusEmulationTargetUrl,
+  MobileFocusEmulationController,
+} from '../mobileFocusEmulation'
 import { RaidNoAnimCssController } from '../raidNoAnimCss'
 import {
   canNavigateHistoryBack,
@@ -146,9 +150,12 @@ export class GameViewController {
   private readonly raidNoAnimCtrl = new RaidNoAnimCssController(false)
   private readonly mobileScrollbarCssCtrl: MobileScrollbarCssController
   private readonly mobileTouchEmulationCtrl: MobileTouchEmulationController
+  private readonly mobileFocusEmulationCtrl: MobileFocusEmulationController
   private readonly beforeMouseGestureTracker: BeforeMouseGestureTracker
   /** Entry-level mode; the URL gate decides whether emulation is actually applied. */
   private greeTouchEmulationMode: GreeTouchEmulationMode = 'off'
+  /** Entry-level opt-in flag; the URL gate decides whether focus emulation is actually applied. */
+  private greeFocusEmulationEnabled = false
   private readonly greeAuthReadiness: GreeAuthReadinessTracker
   private readonly macClipper = new MacViewClipper('main-game')
   private readonly reloadMetricsGuard: ReloadMetricsGuard
@@ -207,6 +214,10 @@ export class GameViewController {
       ? DEFAULT_GREE_TOUCH_EMULATION_MODE
       : 'off'
     this.mobileTouchEmulationCtrl = new MobileTouchEmulationController(
+      false,
+      options.diagnosticsSink,
+    )
+    this.mobileFocusEmulationCtrl = new MobileFocusEmulationController(
       false,
       options.diagnosticsSink,
     )
@@ -384,6 +395,40 @@ export class GameViewController {
    */
   isMobileTouchEmulationActive(): boolean {
     return this.mobileTouchEmulationCtrl.hasActiveOrPendingOverride()
+  }
+
+  /**
+   * Enables or disables opt-in GREE CDP focus emulation without reloading the document.
+   */
+  async setMobileFocusEmulationEnabled(enabled: boolean): Promise<void> {
+    this.greeFocusEmulationEnabled = Boolean(enabled)
+    await this.applyMobileFocusEmulation()
+  }
+
+  /** Whether CDP focus emulation is currently in effect on the live document. */
+  isMobileFocusEmulationApplied(): boolean {
+    return this.mobileFocusEmulationCtrl.isApplied()
+  }
+
+  /**
+   * True while CDP focus emulation is installed or still being installed. The extension
+   * bridge must not detach the shared CDP session while this is true (docs/p0-exceptions.md ⑤).
+   */
+  isMobileFocusEmulationActive(): boolean {
+    return this.mobileFocusEmulationCtrl.hasActiveOrPendingOverride()
+  }
+
+  private async applyMobileFocusEmulation(targetUrl?: string): Promise<void> {
+    if (
+      !this.greeFocusEmulationEnabled &&
+      !this.mobileFocusEmulationCtrl.hasActiveOrPendingOverride()
+    ) {
+      return
+    }
+    const wc = this.getAliveGameWebContents()
+    const url = targetUrl ?? wc?.getURL() ?? this.currentUrl
+    const shouldEnable = this.greeFocusEmulationEnabled && isGreeFocusEmulationTargetUrl(url)
+    await this.mobileFocusEmulationCtrl.setEnabled(shouldEnable, wc)
   }
 
   /**
@@ -764,6 +809,7 @@ export class GameViewController {
       this.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       // The outgoing document still owns getURL(), so pass the URL being committed.
       void this.applyMobileTouchEmulation(url, { allowDisable: true })
+      void this.applyMobileFocusEmulation(url)
       this.beforeMouseGestureTracker.reset()
       this.callbacks.onGestureCancel?.()
       this.callbacks.onGameInputFocusReset?.()
@@ -786,6 +832,7 @@ export class GameViewController {
         void this.mobileScrollbarCssCtrl.sync(wc)
       }
       void this.applyMobileTouchEmulation(url, { allowDisable: true })
+      void this.applyMobileFocusEmulation(url)
       this.greeAuthReadiness.onMainFrameUrl(
         url,
         Boolean(this.callbacks.getMobileViewportMode?.()),
@@ -798,6 +845,8 @@ export class GameViewController {
       this.currentUrl = url
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyMobileTouchEmulation(url, { allowDisable: false })
+      // Focus emulation can safely turn off mid-document (e.g. entering `#authentication`).
+      void this.applyMobileFocusEmulation(url)
       this.callbacks.onStateChanged()
       this.greeAuthReadiness.onMainFrameUrl(
         url,
@@ -820,6 +869,7 @@ export class GameViewController {
         // Enable-only: by DOMContentLoaded the document has already bound its input model,
         // so dropping the override here could leave it with listeners it can never feed.
         void this.applyMobileTouchEmulation(undefined, { allowDisable: false })
+        void this.applyMobileFocusEmulation(undefined)
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -859,6 +909,7 @@ export class GameViewController {
       // `did-stop-loading`, which also fires for in-document (hash) navigation where dropping
       // the override would break the live document.
       void this.applyMobileTouchEmulation(undefined, { allowDisable: true })
+      void this.applyMobileFocusEmulation(undefined)
       if (errorCode === -3) return
       this.reloadMetricsGuard.onLoadFailed()
       this.greeAuthReadiness.reset()
@@ -909,6 +960,7 @@ export class GameViewController {
       this.beforeMouseGestureTracker.dispose()
       this.callbacks.onGestureCancel?.()
       void this.mobileTouchEmulationCtrl.release(wc)
+      void this.mobileFocusEmulationCtrl.release(wc)
       const currentMain = this.callbacks.getMainWindow()
       if (this.callbacks.isClosingOrDisposed() || !currentMain || currentMain.isDestroyed()) {
         return
@@ -1141,6 +1193,7 @@ export class GameViewController {
     if (!view) return
 
     void this.mobileTouchEmulationCtrl.release(view.webContents)
+    void this.mobileFocusEmulationCtrl.release(view.webContents)
     try {
       clip?.removeChildView(view)
     } catch {

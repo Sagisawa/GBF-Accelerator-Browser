@@ -126,6 +126,10 @@ import {
   isGreeTouchEmulationTargetUrl,
   MobileTouchEmulationController,
 } from './mobileTouchEmulation'
+import {
+  isGreeFocusEmulationTargetUrl,
+  MobileFocusEmulationController,
+} from './mobileFocusEmulation'
 import { MobileScrollbarCssController } from './mobileScrollbarCss'
 import {
   queryWinSecondaryMouseButtonPressed,
@@ -218,6 +222,7 @@ export class CompanionWindowManager {
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
   private readonly getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
+  private readonly getDefaultGreeFocusEmulation?: () => boolean
   private readonly getDefaultTopChromeTier?: () => TopChromeTier
   private readonly getDefaultTopChromeOrder?: () => TopChromeOrder
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
@@ -279,6 +284,7 @@ export class CompanionWindowManager {
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
+    this.getDefaultGreeFocusEmulation = options.getDefaultGreeFocusEmulation
     this.getDefaultTopChromeTier = options.getDefaultTopChromeTier
     this.getDefaultTopChromeOrder = options.getDefaultTopChromeOrder
     this.getCompanionStartPage = options.getCompanionStartPage
@@ -513,6 +519,37 @@ export class CompanionWindowManager {
       if (reloadOnDisable && wasApplied && !entry.mobileTouchEmulationCtrl.isApplied()) {
         this.reloadEntry(entry)
       }
+    }
+  }
+
+  private resolveGreeFocusEmulationEnabled(): boolean {
+    if (!isMobileGameEntry(this.getDefaultGameEntry())) return false
+    return Boolean(this.getDefaultGreeFocusEmulation?.())
+  }
+
+  private async applyEntryFocusEmulation(
+    entry: CompanionWindowEntry,
+    targetUrl?: string,
+  ): Promise<void> {
+    if (entry.windowKind === 'external' || !entry.mobileFocusEmulationCtrl) return
+    const enabled = this.resolveGreeFocusEmulationEnabled()
+    if (!enabled && !entry.mobileFocusEmulationCtrl.hasActiveOrPendingOverride()) {
+      return
+    }
+    const wc = entry.gameView.webContents
+    if (wc.isDestroyed()) return
+    const url = targetUrl ?? wc.getURL()
+    const shouldEnable = enabled && isGreeFocusEmulationTargetUrl(url)
+    await entry.mobileFocusEmulationCtrl.setEnabled(shouldEnable, wc)
+  }
+
+  /**
+   * Re-evaluates CDP focus emulation across game companion windows (no reload needed).
+   */
+  async syncGreeFocusEmulation(): Promise<void> {
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed() || entry.windowKind === 'external') continue
+      await this.applyEntryFocusEmulation(entry)
     }
   }
 
@@ -1134,6 +1171,10 @@ export class CompanionWindowManager {
       false,
       this.diagnosticsSink,
     )
+    const mobileFocusEmulationCtrl =
+      windowKind === 'game'
+        ? new MobileFocusEmulationController(false, this.diagnosticsSink)
+        : null
     const beforeMouseGestureTracker = new BeforeMouseGestureTracker({
       isActive: () =>
         windowKind === 'game' &&
@@ -1190,6 +1231,7 @@ export class CompanionWindowManager {
         isMobileGameEntry(this.getDefaultGameEntry()),
       ),
       mobileTouchEmulationCtrl,
+      mobileFocusEmulationCtrl,
       beforeMouseGestureTracker,
       minimizeKeepAlive:
         windowKind === 'game'
@@ -2446,6 +2488,7 @@ export class CompanionWindowManager {
       entry.mobileScrollbarCssCtrl.onMainFrameNavigationStart()
       // The outgoing document still owns the view, so pass the URL being committed.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
+      void this.applyEntryFocusEmulation(entry, url)
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
@@ -2511,6 +2554,7 @@ export class CompanionWindowManager {
         void entry.mobileScrollbarCssCtrl.sync(wc)
       }
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: true })
+      void this.applyEntryFocusEmulation(entry, url)
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -2526,6 +2570,7 @@ export class CompanionWindowManager {
       this.pushEntryTitlebarState(entry)
       // Hash navigation keeps the same document: enabling is safe, disabling is not.
       void this.applyEntryTouchEmulation(entry, url, { allowDisable: false })
+      void this.applyEntryFocusEmulation(entry, url)
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -2536,6 +2581,7 @@ export class CompanionWindowManager {
         void entry.mobileScrollbarCssCtrl.sync(wc)
         // Enable-only: the document has already bound its input model by DOMContentLoaded.
         void this.applyEntryTouchEmulation(entry, undefined, { allowDisable: false })
+        void this.applyEntryFocusEmulation(entry, undefined)
       }
     })
     const handleMainFrameLoadDone = (allowUncommitted = false): void => {
@@ -2569,6 +2615,7 @@ export class CompanionWindowManager {
       // commit. Re-derive it from what is actually committed, before the -3 early return
       // because ERR_ABORTED is precisely the case that needs it.
       void this.applyEntryTouchEmulation(entry, undefined, { allowDisable: true })
+      void this.applyEntryFocusEmulation(entry, undefined)
       if (errorCode === -3) return
       entry.reloadGuard.onLoadFailed()
     })
@@ -4017,6 +4064,7 @@ export class CompanionWindowManager {
       return
     }
     void entry.mobileTouchEmulationCtrl.release(entry.gameView.webContents)
+    void entry.mobileFocusEmulationCtrl?.release(entry.gameView.webContents)
     this.destroyEntryGameView(entry)
   }
 

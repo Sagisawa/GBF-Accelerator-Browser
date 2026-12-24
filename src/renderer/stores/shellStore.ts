@@ -1033,6 +1033,10 @@ export const useShellStore = defineStore('shell', () => {
     )
   }
 
+  async function setGreeFocusEmulation(enabled: boolean): Promise<void> {
+    layout.value = await window.gbfShell.setGreeFocusEmulation(Boolean(enabled))
+  }
+
   async function setGameZoom(zoomFactor: number): Promise<void> {
     layout.value = await window.gbfShell.setGameZoom(clampGameZoomFactor(zoomFactor))
   }
@@ -2040,6 +2044,7 @@ export const useShellStore = defineStore('shell', () => {
     toggleTarouManage,
     setSkipRaidAnimCss,
     setGreeTouchEmulation,
+    setGreeFocusEmulation,
     setGameZoom,
     toggleAlwaysOnTop,
     toggleImmersiveMode,

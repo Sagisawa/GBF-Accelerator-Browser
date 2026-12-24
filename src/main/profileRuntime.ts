@@ -341,6 +341,7 @@ export class ProfileRuntime {
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
+      getDefaultGreeFocusEmulation: () => this.windowManager.getLayoutState().greeFocusEmulation,
       getDefaultTopChromeTier: () => this.appSettingsManager.getSettings().topChromeTier,
       getDefaultTopChromeOrder: () => this.appSettingsManager.getSettings().topChromeOrder,
       getCompanionStartPage: () => this.appSettingsManager.getSettings().companionStartPage,
@@ -397,6 +398,9 @@ export class ProfileRuntime {
     this.windowManager.setCompanionTouchEmulationSync((syncOptions) => {
       void this.companionWindows.syncGreeTouchEmulation(syncOptions)
     })
+    this.windowManager.setCompanionFocusEmulationSync(() => {
+      void this.companionWindows.syncGreeFocusEmulation()
+    })
 
     this.extensionBridge = new ExtensionHostBridge({
       getMainWindow: () => this.windowManager.getMainWindow(),
@@ -415,8 +419,10 @@ export class ProfileRuntime {
       getDockManager: () => this.windowDockManager,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
-      // GREE touch emulation shares the same CDP debugger; never detach it out from under it.
-      canDetachDebugger: () => !this.windowManager.isMobileTouchEmulationHoldingCdp(),
+      // GREE touch/focus emulation shares the same CDP debugger; never detach it out from under them.
+      canDetachDebugger: () =>
+        !this.windowManager.isMobileTouchEmulationHoldingCdp() &&
+        !this.windowManager.isMobileFocusEmulationHoldingCdp(),
       compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
       onBadgeChanged: (badgeText, extensionId) => {
         if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {

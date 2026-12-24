@@ -159,6 +159,13 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       return runtime.windowManager.setGreeTouchEmulation(mode)
     },
   )
+  ipcMain.handle(
+    IPC_CHANNELS.LAYOUT_SET_GREE_FOCUS_EMULATION,
+    (event, enabled: boolean) => {
+      const runtime = requireShellRuntime(event.sender)
+      return runtime.windowManager.setGreeFocusEmulation(Boolean(enabled))
+    },
+  )
   ipcMain.handle(IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, (event, zoomFactor: number) => {
     const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.setGameZoomFactor(zoomFactor)

@@ -51,6 +51,7 @@ import {
   clampImmersiveHoverDelayMs,
   DEFAULT_GAME_ENTRY,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_GREE_FOCUS_EMULATION,
   DEFAULT_GREE_TOUCH_EMULATION_MODE,
   DEFAULT_HOME_PAGE,
   DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
@@ -162,6 +163,7 @@ interface PersistedLayout {
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
   greeTouchEmulation?: GreeTouchEmulationMode | boolean
+  greeFocusEmulation?: boolean
   windowBounds?: PersistedWindowBounds
   gameZoomFactor?: number
   alwaysOnTop?: boolean
@@ -291,6 +293,9 @@ export class WindowManager {
   private companionTouchEmulationSync:
     | ((options?: { reloadOnDisable?: boolean }) => void)
     | null = null
+  /** GREE SP only: opt-in CDP focus emulation so audio keeps playing while unfocused/minimized. */
+  private greeFocusEmulation = DEFAULT_GREE_FOCUS_EMULATION
+  private companionFocusEmulationSync: (() => void) | null = null
   private isClosing = false
   private isDisposed = false
   private isDragging = false
@@ -913,6 +918,10 @@ export class WindowManager {
       }
       this.greeTouchAlwaysDefaultMigrated = true
       this.applyGreeTouchEmulation()
+      if (typeof data.greeFocusEmulation === 'boolean') {
+        this.greeFocusEmulation = data.greeFocusEmulation
+      }
+      this.applyGreeFocusEmulation()
       const rawWindowBounds = sanitizePersistedWindowBounds(data.windowBounds)
       const restoredBounds = rawWindowBounds ? { ...rawWindowBounds } : undefined
       const needsDetachedPanelMigration = data.detachedPanelMigrated !== true
@@ -945,6 +954,7 @@ export class WindowManager {
             gbfSubmenuVisible: this.gbfSubmenuVisible,
             skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
             greeTouchEmulation: this.greeTouchEmulation,
+            greeFocusEmulation: this.greeFocusEmulation,
             gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
             alwaysOnTop: this.alwaysOnTop,
             immersiveMode: this.immersiveMode,
@@ -983,6 +993,7 @@ export class WindowManager {
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
         greeTouchEmulation: this.greeTouchEmulation,
+        greeFocusEmulation: this.greeFocusEmulation,
         gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
         alwaysOnTop: this.alwaysOnTop,
         immersiveMode: this.immersiveMode,
@@ -1773,6 +1784,7 @@ export class WindowManager {
       tarouManageOpen: this.sidePanelManageOpen,
       skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
       greeTouchEmulation: this.greeTouchEmulation,
+      greeFocusEmulation: this.greeFocusEmulation,
       gameZoomFactor: this.gameViewCtrl.getGameZoomFactor(),
       alwaysOnTop: this.alwaysOnTop,
       isFullScreen: this.isFullScreen,
@@ -2031,6 +2043,7 @@ export class WindowManager {
         this.gameViewCtrl.resetStableViewportWidth()
         void this.gameViewCtrl.setMobileScrollbarHidden(isMobileGameEntry(next))
         this.applyGreeTouchEmulation({ entrySwitch: true })
+        this.applyGreeFocusEmulation()
         this.updateViewBounds()
       }
       this.emitLayoutState()
@@ -3890,6 +3903,49 @@ export class WindowManager {
     return this.gameViewCtrl.isMobileTouchEmulationApplied()
   }
 
+  /**
+   * GREE-only opt-in CDP focus emulation (`Emulation.setFocusEmulationEnabled`).
+   * Toggles without reloading the document.
+   */
+  async setGreeFocusEmulation(enabled: boolean): Promise<LayoutState> {
+    await this.applyGreeFocusEmulationPreference(Boolean(enabled))
+    this.savePersistedLayout()
+    this.emitLayoutState()
+    return this.getLayoutState()
+  }
+
+  private async applyGreeFocusEmulationPreference(enabled: boolean): Promise<void> {
+    this.greeFocusEmulation = enabled
+    await this.gameViewCtrl.setMobileFocusEmulationEnabled(
+      isMobileGameEntry(this.gameEntry) ? enabled : false,
+    )
+    this.companionFocusEmulationSync?.()
+  }
+
+  private applyGreeFocusEmulation(): void {
+    void this.gameViewCtrl.setMobileFocusEmulationEnabled(
+      isMobileGameEntry(this.gameEntry) ? this.greeFocusEmulation : false,
+    )
+    this.companionFocusEmulationSync?.()
+  }
+
+  setCompanionFocusEmulationSync(sync: (() => void) | null): void {
+    this.companionFocusEmulationSync = sync
+  }
+
+  /**
+   * True while GREE focus emulation holds (or is installing) the shared CDP session on the
+   * main game view. Consumers sharing the debugger must not detach while this is true.
+   */
+  isMobileFocusEmulationHoldingCdp(): boolean {
+    return this.gameViewCtrl.isMobileFocusEmulationActive()
+  }
+
+  /** Whether CDP focus emulation is currently applied on the live main game document. */
+  isMobileFocusEmulationApplied(): boolean {
+    return this.gameViewCtrl.isMobileFocusEmulationApplied()
+  }
+
   async setSkipRaidAnimCss(enabled: boolean): Promise<LayoutState> {
     await this.gameViewCtrl.setSkipRaidAnimCss(enabled)
     this.savePersistedLayout()
@@ -3905,6 +3961,7 @@ export class WindowManager {
     gbfSubmenuVisible?: boolean
     skipRaidAnimCss?: boolean
     greeTouchEmulation?: GreeTouchEmulationMode | boolean
+    greeFocusEmulation?: boolean
     gameZoomFactor?: number
     alwaysOnTop?: boolean
     immersiveMode?: boolean
@@ -3941,6 +3998,12 @@ export class WindowManager {
       if (this.greeTouchEmulation !== nextMode) {
         await this.applyGreeTouchEmulationPreference(nextMode)
       }
+    }
+    if (
+      typeof prefs.greeFocusEmulation === 'boolean' &&
+      this.greeFocusEmulation !== prefs.greeFocusEmulation
+    ) {
+      await this.applyGreeFocusEmulationPreference(prefs.greeFocusEmulation)
     }
     if (prefs.gameZoomFactor !== undefined) {
       this.gameViewCtrl.setGameZoomFactorValue(prefs.gameZoomFactor)
@@ -4001,6 +4064,7 @@ export class WindowManager {
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
       greeTouchEmulation: DEFAULT_GREE_TOUCH_EMULATION_MODE,
+      greeFocusEmulation: DEFAULT_GREE_FOCUS_EMULATION,
       gameZoomFactor: DEFAULT_GAME_ZOOM_FACTOR,
       alwaysOnTop: false,
       immersiveMode: false,

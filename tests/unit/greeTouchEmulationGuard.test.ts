@@ -25,6 +25,7 @@ interface FakeGameView {
   debuggerApi: { attach: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn> }
   /** Holds the second CDP command of the next `apply()` open. */
   parkNextEnableCommand: () => void
+  parkNextFocusEnableCommand: () => void
   waitUntilParked: () => Promise<void>
   releaseParked: () => void
 }
@@ -39,6 +40,7 @@ function createFakeGameView(options: { url: string }): FakeGameView {
   let signalParked: (() => void) | null = null
   let parked = Promise.resolve()
   let parkNextEnable = false
+  let parkNextFocusEnable = false
   const commands: FakeCommand[] = []
 
   const debuggerApi = {
@@ -53,6 +55,17 @@ function createFakeGameView(options: { url: string }): FakeGameView {
       commands.push({ method, params })
       if (parkNextEnable && method === 'Emulation.setEmitTouchEventsForMouse') {
         parkNextEnable = false
+        signalParked?.()
+        return new Promise<void>((resolve) => {
+          releaseParkedCommand = resolve
+        })
+      }
+      if (
+        parkNextFocusEnable &&
+        method === 'Emulation.setFocusEmulationEnabled' &&
+        params?.enabled === true
+      ) {
+        parkNextFocusEnable = false
         signalParked?.()
         return new Promise<void>((resolve) => {
           releaseParkedCommand = resolve
@@ -74,6 +87,12 @@ function createFakeGameView(options: { url: string }): FakeGameView {
     debuggerApi,
     parkNextEnableCommand: () => {
       parkNextEnable = true
+      parked = new Promise<void>((resolve) => {
+        signalParked = resolve
+      })
+    },
+    parkNextFocusEnableCommand: () => {
+      parkNextFocusEnable = true
       parked = new Promise<void>((resolve) => {
         signalParked = resolve
       })
@@ -177,5 +196,29 @@ describe('GameViewController GREE touch emulation guard', () => {
       method: 'Emulation.setTouchEmulationEnabled',
       params: { enabled: false },
     })
+  })
+
+  it('cancels an in-flight focus emulation apply when disabled', async () => {
+    const view = createFakeGameView({ url: 'https://game.granbluefantasy.jp/#mypage' })
+    const controller = createController(view.webContents)
+
+    view.parkNextFocusEnableCommand()
+    const enabling = controller.setMobileFocusEmulationEnabled(true)
+    await view.waitUntilParked()
+    expect(controller.isMobileFocusEmulationApplied()).toBe(false)
+    expect(controller.isMobileFocusEmulationActive()).toBe(true)
+
+    await controller.setMobileFocusEmulationEnabled(false)
+    expect(controller.isMobileFocusEmulationActive()).toBe(false)
+
+    view.releaseParked()
+    await enabling
+
+    expect(controller.isMobileFocusEmulationApplied()).toBe(false)
+    expect(view.debuggerApi.detach).not.toHaveBeenCalled()
+    expect(view.commands).toEqual([
+      { method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } },
+      { method: 'Emulation.setFocusEmulationEnabled', params: { enabled: false } },
+    ])
   })
 })

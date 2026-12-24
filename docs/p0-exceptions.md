@@ -41,15 +41,16 @@
 
 ---
 
-## ⑤ 内置 GREE 触摸仿真（`LayoutState.greeTouchEmulation`）
+## ⑤ 内置 GREE 触摸仿真（`LayoutState.greeTouchEmulation`）与后台焦点仿真（`LayoutState.greeFocusEmulation`）
 
-- **模块与入口限制**：实现于 `src/main/mobileTouchEmulation.ts`，仅 `gree` 入口在设置页「常规」可见；`web` / `steam` 分区严禁下发任何 `Emulation.*`。提供三档模式（`GreeTouchEmulationMode`: `'always' | 'auto' | 'off'`，默认 `'always'`，旧版本升级后一次性迁移至 `'always'` 并持久化用户后续修改，兼容读取旧版持久化布尔值 `true -> 'always'`、`false -> 'off'`）。
+- **模块与入口限制**：触摸仿真实现于 `src/main/mobileTouchEmulation.ts`，仅 `gree` 入口在设置页「常规」可见；`web` / `steam` 分区严禁下发任何 `Emulation.*`。提供三档模式（`GreeTouchEmulationMode`: `'always' | 'auto' | 'off'`，默认 `'always'`，旧版本升级后一次性迁移至 `'always'` 并持久化用户后续修改，兼容读取旧版持久化布尔值 `true -> 'always'`、`false -> 'off'`）。
 - **触发范围**：
   - `'always'`（默认）：当 `isMobileGameEntry(entry) === true` 且目标 URL 位于 GBF 游戏域（`isGBFGameApiHost`）且排除认证路由（`#authentication` 及其子路径/查询）时常驻生效，统一使用 Chromium 原生触摸圆圈光标并覆盖后续新增的触摸 canvas 互动页；非 GBF 域名（如 `link.gree.net` / `gree.net` / 外部网页）及 `#authentication` 不启用。
   - `'auto'`：当 `isMobileGameEntry(entry) === true` 且目标 URL 命中 `src/main/mobileTouchEmulation.ts` 中 `TOUCH_ONLY_SURFACES` 收录的已知 createjs canvas 演出/互动路由（抽卡、转盘、结算、解放/觉醒/LB/转职、转世/散步、登录奖励、活动演出与主线地图等，排除日常纯 DOM 页面）时启用，其余页面保持系统原生光标。
   - `'off'`：完全关闭，始终保持系统原生鼠标，不下发任何 `Emulation.*`。
 - **CDP 行为与生命周期**：允许 attach 调试器并仅下发 `Emulation.setTouchEmulationEnabled`（`maxTouchPoints: 5`）与 `Emulation.setEmitTouchEventsForMouse`（`configuration: 'desktop'`，保留原生鼠标事件不替换）。整页跳转或刷新离开目标范围后撤销 overrides，同文档 hash 导航只允许开启、不允许关闭（防止已按触摸绑定监听的文档中途丢事件不可点）。
 - **调试器共享与双视图协同**：严禁 detach 会话（`ExtensionHostBridge` 共用同一调试器做 `Network.enable`，detach 会静默中断扩展流量）；该行为只改变鼠标输入的派发形态、不注入合成输入，仍严禁 `Input.dispatch*` / `sendInputEvent` / 脚本点击。主视图与每个副号窗口各自持有一个控制器（`gameViewController` / `companionWindow`），同一模式同时约束两者；副号窗口在设置变更或入口切换时统一重算，关闭/降级导致当前文档撤销仿真时仅在设置变更或导入布局路径重载该窗口（入口切换已由 UA 同步负责导航，避免二次重载打断在途跳转）。控制器内部对 `apply` / `release` 的 CDP 命令做单链串行，并在每次 `sync` 时校验调试器仍处于 attach 状态，被外部 detach 后自动重挂。
+- **GREE 后台焦点仿真（`LayoutState.greeFocusEmulation`）**：实现于 `src/main/mobileFocusEmulation.ts`，仅 `gree` 入口在设置页「常规」可见，默认关闭（`false`，无升级迁移），不影响 `web` / `steam` 分区或老板键静音（浏览器级 `setAudioMuted`）。仅当 `isMobileGameEntry(entry) === true` 且目标 URL 位于 `isGBFGameApiHost` 并排除 `#authentication*`（复用 `isGreeEmulationBaseGameUrl`）时，在共享 CDP `1.3` 会话上仅下发 `Emulation.setFocusEmulationEnabled`（`{ enabled: true }` / `{ enabled: false }`），零主世界 JS/DOM/CSS 注入，不修改 `gamePreload.ts`，绝不 `detach` 调试器，且与 `greeTouchEmulation` 共同保护 `ExtensionHostBridge` 的 `canDetachDebugger`；与触摸仿真不同，同文档 hash 导航允许关闭（进入 `#authentication*` 即撤销），开关切换无需刷新页面。开启期间页面 `blur` / `visibilitychange` 被抑制，依赖它们的输入框/菜单/省电逻辑可能受影响，且页面遥测可见焦点状态与窗口实际失焦不一致；开关 DevTools 导致外部 detach 后需待下次导航（含 hash 导航）或重新切换开关才重挂。
 
 ---
 

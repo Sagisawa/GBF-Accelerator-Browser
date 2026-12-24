@@ -761,6 +761,7 @@ describe('CompanionWindowManager GREE touch emulation', () => {
   function createManager(options: {
     entry: () => GameEntryId
     emulation: () => 'auto' | 'always' | 'off' | boolean
+    focusEmulation?: () => boolean
   }): CompanionWindowManager {
     const dir = makeTempDir('companion-touch-')
     const dockManager = new WindowDockManager({ profileDataDir: dir })
@@ -772,6 +773,7 @@ describe('CompanionWindowManager GREE touch emulation', () => {
       dockManager,
       getDefaultGameEntry: options.entry,
       getDefaultGreeTouchEmulation: options.emulation,
+      getDefaultGreeFocusEmulation: options.focusEmulation,
     })
   }
 
@@ -901,6 +903,82 @@ describe('CompanionWindowManager GREE touch emulation', () => {
     expect(wc.debuggerAttached).toBe(false)
     expect(wc.debuggerCommands).toEqual([])
     mgr.closeAll()
+  })
+
+  it('syncs greeFocusEmulation on game companion windows without reloading and skips external windows', async () => {
+    let focusEmulation = false
+    const mgr = createManager({
+      entry: () => 'gree',
+      emulation: () => 'off',
+      focusEmulation: () => focusEmulation,
+    })
+    const mypageUrl = 'https://game.granbluefantasy.jp/#mypage'
+    mgr.open({ url: mypageUrl })
+    const gameView = createdWebContentsViews.at(-1)!
+    const gameWc = gameView.webContents
+    gameWc.urlOverride = mypageUrl
+    gameWc.emit('dom-ready')
+    await flush()
+
+    // Default false: never attaches or sends focus emulation command.
+    expect(gameWc.debuggerCommands).toEqual([])
+
+    // Enable -> applies without reload.
+    focusEmulation = true
+    await mgr.syncGreeFocusEmulation()
+    expect(gameWc.reloadCalls).toBe(0)
+    expect(gameWc.debuggerAttached).toBe(true)
+    expect(gameWc.debuggerCommands).toEqual([
+      { method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } },
+    ])
+
+    // In-page navigation into #authentication immediately disables without reload.
+    gameWc.emit('did-navigate-in-page', {}, 'https://game.granbluefantasy.jp/#authentication', true)
+    await flush()
+    expect(gameWc.reloadCalls).toBe(0)
+    expect(gameWc.debuggerAttached).toBe(true)
+    expect(gameWc.debuggerCommands.at(-1)).toEqual({
+      method: 'Emulation.setFocusEmulationEnabled',
+      params: { enabled: false },
+    })
+
+    // Return to #mypage -> re-enables.
+    gameWc.emit('did-navigate-in-page', {}, mypageUrl, true)
+    await flush()
+    expect(gameWc.debuggerCommands.at(-1)).toEqual({
+      method: 'Emulation.setFocusEmulationEnabled',
+      params: { enabled: true },
+    })
+
+    // Disabling from settings clears without reload and never detaches.
+    focusEmulation = false
+    await mgr.syncGreeFocusEmulation()
+    expect(gameWc.reloadCalls).toBe(0)
+    expect(gameWc.debuggerAttached).toBe(true)
+    expect(gameWc.debuggerCommands.at(-1)).toEqual({
+      method: 'Emulation.setFocusEmulationEnabled',
+      params: { enabled: false },
+    })
+
+    // Re-enable then verify external companion window is skipped, and closeAll releases without detach.
+    focusEmulation = true
+    await mgr.syncGreeFocusEmulation()
+    const extCountBefore = createdWebContentsViews.length
+    mgr.open({ url: 'https://gbf.wiki/Main_Page' })
+    expect(createdWebContentsViews.length).toBeGreaterThan(extCountBefore)
+    const extWc = createdWebContentsViews.at(-1)!.webContents
+    extWc.urlOverride = 'https://game.granbluefantasy.jp/#mypage'
+    await mgr.syncGreeFocusEmulation()
+    expect(extWc.debuggerAttached).toBe(false)
+    expect(extWc.debuggerCommands).toEqual([])
+
+    mgr.closeAll()
+    await flush()
+    expect(gameWc.debuggerAttached).toBe(true)
+    expect(gameWc.debuggerCommands.at(-1)).toEqual({
+      method: 'Emulation.setFocusEmulationEnabled',
+      params: { enabled: false },
+    })
   })
 })
 
@@ -7117,6 +7195,128 @@ describe('Non-game viewport metrics guard', () => {
       } finally {
         wm3.dispose()
       }
+    }
+  })
+
+  it('defaults greeFocusEmulation to false, toggles without reload on GREE, stays inert on web/steam, persists, and resets', async () => {
+    const dir = makeTempDir('gree-focus-emulation-')
+    const layoutPath = path.join(dir, 'layout.json')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      gameEntry: 'gree',
+    })
+    const syncCalls: number[] = []
+    wm.setCompanionFocusEmulationSync(() => {
+      syncCalls.push(Date.now())
+    })
+
+    try {
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(false)
+      expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(false)
+      expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+
+      const { gameView } = wm.createWindows()
+      const gameWc = gameView.webContents as unknown as {
+        urlOverride?: string
+        debuggerAttached: boolean
+        debuggerCommands: Array<{ method: string; params?: Record<string, unknown> }>
+        reloadCalls: number
+        emit: (event: string, ...args: unknown[]) => boolean
+        loadURL: (url: string) => Promise<void>
+      }
+      const mypageUrl = 'https://game.granbluefantasy.jp/#mypage'
+      gameWc.urlOverride = mypageUrl
+      await gameWc.loadURL(mypageUrl)
+      gameWc.emit('dom-ready')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      const focusCommands = () =>
+        gameWc.debuggerCommands.filter((c) => c.method === 'Emulation.setFocusEmulationEnabled')
+
+      expect(focusCommands()).toEqual([])
+      const reloadsBefore = gameWc.reloadCalls
+
+      await wm.setGreeFocusEmulation(true)
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(true)
+      expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(true)
+      expect(wm.isMobileFocusEmulationApplied()).toBe(true)
+      expect(gameWc.reloadCalls).toBe(reloadsBefore)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: true },
+      })
+      const diskEnabled = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+        greeFocusEmulation?: boolean
+      }
+      expect(diskEnabled.greeFocusEmulation).toBe(true)
+
+      // Unchanged preference in applyLayoutPreferences must not re-sync companions.
+      const syncsBeforeNoop = syncCalls.length
+      await wm.applyLayoutPreferences({ greeFocusEmulation: true })
+      expect(syncCalls.length).toBe(syncsBeforeNoop)
+
+      // In-page navigation into #authentication disables focus emulation immediately.
+      gameWc.emit('did-navigate-in-page', {}, 'https://game.granbluefantasy.jp/#authentication', true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: false },
+      })
+
+      // Return to #mypage, start leaving for link.gree.net, then abort (-3): restores on #mypage.
+      gameWc.emit('did-navigate-in-page', {}, mypageUrl, true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(wm.isMobileFocusEmulationApplied()).toBe(true)
+
+      gameWc.emit('did-start-navigation', {}, 'https://link.gree.net/', false, true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: false },
+      })
+
+      gameWc.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://link.gree.net/', true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(wm.isMobileFocusEmulationApplied()).toBe(true)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: true },
+      })
+
+      // Switch gree -> web: releases override without detaching.
+      wm.setGameEntry('web', { navigateIfChanged: false })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(false)
+      expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+      expect(gameWc.debuggerAttached).toBe(true)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: false },
+      })
+
+      // On web/steam, toggling never sends Emulation.setFocusEmulationEnabled.
+      const countBeforeWebToggle = focusCommands().length
+      await wm.setGreeFocusEmulation(true)
+      expect(focusCommands().length).toBe(countBeforeWebToggle)
+
+      wm.setGameEntry('steam', { navigateIfChanged: false })
+      await wm.setGreeFocusEmulation(false)
+      await wm.setGreeFocusEmulation(true)
+      expect(focusCommands().length).toBe(countBeforeWebToggle)
+
+      // Reset clears persisted greeFocusEmulation back to false.
+      await wm.resetLayoutPreferences()
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(false)
+      const diskReset = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+        greeFocusEmulation?: boolean
+      }
+      expect(diskReset.greeFocusEmulation).toBe(false)
+    } finally {
+      wm.dispose()
     }
   })
 

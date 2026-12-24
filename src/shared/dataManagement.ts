@@ -32,6 +32,7 @@ export interface BrowserLayoutSnapshot {
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss: boolean
   greeTouchEmulation?: GreeTouchEmulationMode
+  greeFocusEmulation?: boolean
   gameZoomFactor: number
   alwaysOnTop: boolean
   immersiveMode?: boolean
@@ -72,6 +73,7 @@ export interface AccountProfileLayoutSnapshot {
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
   greeTouchEmulation?: GreeTouchEmulationMode
+  greeFocusEmulation?: boolean
   gameZoomFactor?: number
   alwaysOnTop?: boolean
   immersiveMode?: boolean

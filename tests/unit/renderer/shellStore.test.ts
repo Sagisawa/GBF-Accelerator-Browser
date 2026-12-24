@@ -39,6 +39,7 @@ function makeLayout(overrides: Partial<LayoutState> = {}): LayoutState {
     tarouManageOpen: false,
     skipRaidAnimCss: false,
     greeTouchEmulation: 'always',
+    greeFocusEmulation: false,
     gameZoomFactor: 1,
     alwaysOnTop: false,
     gameEntry: DEFAULT_GAME_ENTRY,

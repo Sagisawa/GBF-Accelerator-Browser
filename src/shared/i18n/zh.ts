@@ -428,6 +428,15 @@ export const zh = {
       alwaysNote: '始终开启（默认）：游戏页全程保持圆圈光标，可兼容所有及后续新增的触控页。',
       offNote: '始终关闭：全程普通鼠标，但触控演出页无法用鼠标点过。',
     },
+    greeFocus: {
+      title: 'GREE 后台声音保持',
+      badge: '仅 GREE',
+      ariaLabel: '开启或关闭 GREE 后台声音保持（焦点仿真）',
+      description: 'GREE 移动版不提供 PC 端的「失焦播放声音」设置。开启后通过 CDP 焦点仿真让页面在失焦、点击黑边或最小化时维持可见聚焦态，不修改页面脚本或 DOM，无需刷新即可生效或关闭。',
+      offNote: '当前已关闭（默认）：切后台或最小化时遵循页面原本的失焦静音与节流行为。',
+      onNote: '已开启焦点仿真：依赖 blur / visibilitychange 的输入框、菜单或省电逻辑可能受影响，且页面遥测看到的焦点状态与窗口实际失焦不一致；老板键静音仍可正常静音。',
+      bgThrottleWarning: '当前已关闭「后台保持运行」，Chromium 仍可能在后台节流声音或定时器。',
+    },
     userscripts: {
       title: '本地用户脚本 (.user.js)',
       badge: '高风险实验',

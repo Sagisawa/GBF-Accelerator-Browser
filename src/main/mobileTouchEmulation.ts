@@ -80,6 +80,22 @@ const TOUCH_ONLY_SURFACES: readonly RegExp[] = [
 const EXCLUDED_AUTH_HASH = /^#authentication(?:[/?#]|$)/i
 
 /**
+ * Shared base URL gate for GREE CDP emulation: http(s) GBF game hosts excluding
+ * `#authentication*` OAuth routes and non-GBF domains.
+ */
+export function isGreeEmulationBaseGameUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    if (!isGBFGameApiHost(parsed.hostname)) return false
+    return !EXCLUDED_AUTH_HASH.test(parsed.hash)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Whether `rawUrl` should receive GREE touch emulation under the requested `mode`:
  * - `'always'` (default): all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
  * - `'auto'`: only the known createjs canvas production routes (`TOUCH_ONLY_SURFACES`).
@@ -90,13 +106,13 @@ export function isGreeTouchEmulationTargetUrl(
   mode: GreeTouchEmulationMode = DEFAULT_GREE_TOUCH_EMULATION_MODE,
 ): boolean {
   if (mode === 'off' || !rawUrl) return false
+  if (mode === 'always') {
+    return isGreeEmulationBaseGameUrl(rawUrl)
+  }
   try {
     const parsed = new URL(rawUrl)
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
     if (!isGBFGameApiHost(parsed.hostname)) return false
-    if (mode === 'always') {
-      return !EXCLUDED_AUTH_HASH.test(parsed.hash)
-    }
     return TOUCH_ONLY_SURFACES.some((pattern) => pattern.test(parsed.hash))
   } catch {
     return false

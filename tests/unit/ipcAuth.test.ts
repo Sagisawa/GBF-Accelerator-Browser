@@ -179,6 +179,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         setTarouManageOpen: vi.fn(() => ({})),
         setSkipRaidAnimCss: vi.fn(() => ({})),
         setGreeTouchEmulation: vi.fn(async () => ({})),
+        setGreeFocusEmulation: vi.fn(async () => ({})),
         setGameZoomFactor: vi.fn(() => ({})),
         toggleAlwaysOnTop: vi.fn(() => ({})),
         toggleImmersiveMode: vi.fn(() => ({})),
@@ -1040,6 +1041,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.LAYOUT_SET_TAROU_MANAGE, () => [true]],
       [IPC_CHANNELS.LAYOUT_SET_SKIP_RAID_ANIM_CSS, () => [true]],
       [IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION, () => [true]],
+      [IPC_CHANNELS.LAYOUT_SET_GREE_FOCUS_EMULATION, () => [true]],
       [IPC_CHANNELS.LAYOUT_SET_GAME_ZOOM, () => [1.5]],
       [IPC_CHANNELS.LAYOUT_TOGGLE_ALWAYS_ON_TOP, () => []],
       [IPC_CHANNELS.LAYOUT_TOGGLE_IMMERSIVE, () => []],
@@ -1076,6 +1078,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ipcHandlers.get(IPC_CHANNELS.LAYOUT_SET_GREE_TOUCH_EMULATION)!(shellEvent, true),
     ).not.toThrow()
     expect(runtime.windowManager.setGreeTouchEmulation).toHaveBeenCalledWith(true)
+    expect(() =>
+      ipcHandlers.get(IPC_CHANNELS.LAYOUT_SET_GREE_FOCUS_EMULATION)!(shellEvent, true),
+    ).not.toThrow()
+    expect(runtime.windowManager.setGreeFocusEmulation).toHaveBeenCalledWith(true)
     ipcOnListeners.get(IPC_CHANNELS.NAV_GO)!(shellEvent, 'https://game.granbluefantasy.jp/#quest')
     expect(runtime.windowManager.navigate).toHaveBeenCalledWith(
       'https://game.granbluefantasy.jp/#quest',

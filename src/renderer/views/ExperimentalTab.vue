@@ -10,6 +10,7 @@ import {
   Palette,
   Plus,
   Sparkles,
+  Volume2,
 } from 'lucide-vue-next'
 import {
   clampPanelFontScale,
@@ -677,6 +678,42 @@ watch(
           class="text-fs-12"
         >
           {{ t(greeTouchNoteKey) }}
+        </UiInsetPanel>
+      </UiCard>
+
+      <!-- GREE Background Audio Focus Emulation Card (GREE entry only, opt-in) -->
+      <UiCard v-if="isGreeEntry" data-testid="gree-focus-emulation-card">
+        <UiCardHeader :title="t('settings.greeFocus.title')">
+          <template #icon><Volume2 class="w-4 h-4 text-sys-blue" /></template>
+          <template #badge><UiBadge variant="blue">{{ t('settings.greeFocus.badge') }}</UiBadge></template>
+          <template #actions>
+            <UiToggleSwitch
+              data-testid="gree-focus-emulation-switch"
+              :model-value="store.layout.greeFocusEmulation"
+              :aria-label="t('settings.greeFocus.ariaLabel')"
+              @update:model-value="store.setGreeFocusEmulation($event)"
+            />
+          </template>
+        </UiCardHeader>
+
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
+          {{ t('settings.greeFocus.description') }}
+        </p>
+
+        <UiInsetPanel
+          :tone="store.layout.greeFocusEmulation ? 'amber' : 'sky'"
+          class="text-fs-12"
+        >
+          {{ t(store.layout.greeFocusEmulation ? 'settings.greeFocus.onNote' : 'settings.greeFocus.offNote') }}
+        </UiInsetPanel>
+
+        <UiInsetPanel
+          v-if="store.layout.greeFocusEmulation && !store.appSettings.keepRunningInBackground"
+          tone="amber"
+          data-testid="gree-focus-bg-throttle-warning"
+          class="text-fs-12"
+        >
+          {{ t('settings.greeFocus.bgThrottleWarning') }}
         </UiInsetPanel>
       </UiCard>
 

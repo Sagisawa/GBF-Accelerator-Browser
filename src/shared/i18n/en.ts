@@ -430,6 +430,15 @@ export const en: TranslationSchema = {
       alwaysNote: 'Always On (default): Circle cursor across all GREE game pages, covering current and future touch-only screens.',
       offNote: 'Off: Normal cursor everywhere, but touch-only animation screens cannot be clicked.',
     },
+    greeFocus: {
+      title: 'GREE Background Audio',
+      badge: 'GREE Only',
+      ariaLabel: 'Toggle GREE background audio focus emulation',
+      description: 'The GREE mobile edition lacks the PC "Play sound when inactive" option. Enabling this uses CDP focus emulation to keep the page focused and visible when unfocused, minimized, or clicking letterboxing, with zero page JS/DOM injection and no reload required.',
+      offNote: 'Off (default): Follow the game page’s standard unfocused mute and visibility behavior.',
+      onNote: 'Focus emulation is active: inputs, menus, or power-saving logic relying on blur / visibilitychange may behave differently, and page telemetry sees a focused state while the window is unfocused. Boss-key audio muting still works.',
+      bgThrottleWarning: 'Keep Running in Background is currently off, so Chromium may still throttle audio or timers in the background.',
+    },
     userscripts: {
       title: 'Local Userscripts (.user.js)',
       badge: 'High-Risk Exp.',

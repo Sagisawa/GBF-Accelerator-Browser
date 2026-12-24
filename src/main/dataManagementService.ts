@@ -85,6 +85,7 @@ export interface DataManagementRuntimeLike {
       gbfSubmenuVisible: boolean
       skipRaidAnimCss: boolean
       greeTouchEmulation: GreeTouchEmulationMode
+      greeFocusEmulation: boolean
       gameZoomFactor: number
       alwaysOnTop: boolean
       immersiveMode?: boolean
@@ -233,6 +234,7 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
     greeTouchEmulation: normalizeGreeTouchEmulationMode(obj.greeTouchEmulation),
+    greeFocusEmulation: typeof obj.greeFocusEmulation === 'boolean' ? obj.greeFocusEmulation : false,
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
     immersiveMode: typeof obj.immersiveMode === 'boolean' ? obj.immersiveMode : false,
@@ -265,6 +267,9 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   }
   if (isGreeTouchEmulationInput(raw.greeTouchEmulation)) {
     out.greeTouchEmulation = normalizeGreeTouchEmulationMode(raw.greeTouchEmulation)
+  }
+  if (typeof raw.greeFocusEmulation === 'boolean') {
+    out.greeFocusEmulation = raw.greeFocusEmulation
   }
   if (typeof raw.gameZoomFactor === 'number' && Number.isFinite(raw.gameZoomFactor)) {
     out.gameZoomFactor = clampGameZoomFactor(raw.gameZoomFactor)
@@ -405,6 +410,7 @@ export class DataManagementService {
         gbfSubmenuVisible: s.gbfSubmenuVisible,
         skipRaidAnimCss: s.skipRaidAnimCss,
         greeTouchEmulation: s.greeTouchEmulation,
+        greeFocusEmulation: s.greeFocusEmulation,
         gameZoomFactor: s.gameZoomFactor,
         alwaysOnTop: s.alwaysOnTop,
         immersiveMode: Boolean(s.immersiveMode),

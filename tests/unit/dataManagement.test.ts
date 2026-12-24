@@ -111,6 +111,7 @@ function createTestHarness(
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
       greeTouchEmulation: 'always' as GreeTouchEmulationMode,
+      greeFocusEmulation: false,
       gameZoomFactor: 1,
       alwaysOnTop: false,
       immersiveMode: false,
@@ -154,6 +155,7 @@ function createTestHarness(
             gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
             greeTouchEmulation: 'always',
+            greeFocusEmulation: false,
             gameZoomFactor: 1,
             alwaysOnTop: false,
             immersiveMode: false,
@@ -911,6 +913,111 @@ describe('DataManagementService Wave 2 safety', () => {
     })
     expect(res.ok).toBe(true)
     expect(defaultRuntime.windowManager.getLayoutState().greeTouchEmulation).toBe('auto')
+  })
+
+  it('preserves greeFocusEmulation on export/import and keeps existing account setting when omitted', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const defaultProfile = h.profileManager.listProfiles().find((p) => p.isDefault)!
+    const defaultRuntime = h.makeMockRuntime(defaultProfile)
+    h.runtimes.set(defaultProfile.id, defaultRuntime)
+    await defaultRuntime.windowManager.applyLayoutPreferences({ greeFocusEmulation: true })
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: true })
+    expect(exported.primaryLayout.greeFocusEmulation).toBe(true)
+    expect(exported.accounts?.[0]?.layout?.greeFocusEmulation).toBe(true)
+
+    const altProfile = h.profileManager.createProfile({ name: 'Alt', color: '#38bdf8' }).profile!
+    const altDir = h.profileManager.resolveProfileDataDir(altProfile.id)
+    fs.mkdirSync(altDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(altDir, 'layout.json'),
+      JSON.stringify({ rightWidth: 400, greeFocusEmulation: true }),
+      'utf8',
+    )
+
+    // Importing an account snapshot that omits greeFocusEmulation must not wipe true -> false.
+    const importRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        accounts: [
+          {
+            id: altProfile.id,
+            isDefault: false,
+            name: altProfile.name,
+            color: altProfile.color,
+            layout: { rightWidth: 460 },
+          },
+        ],
+      }),
+      { includeAccounts: true },
+    )
+    expect(importRes.ok).toBe(true)
+    const altDisk = JSON.parse(fs.readFileSync(path.join(altDir, 'layout.json'), 'utf8')) as {
+      rightWidth: number
+      greeFocusEmulation?: boolean
+    }
+    expect(altDisk.rightWidth).toBe(460)
+    expect(altDisk.greeFocusEmulation).toBe(true)
+
+    // Full browser config import applies explicit greeFocusEmulation: false to default runtime.
+    const importDefaultRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        primaryLayout: {
+          rightWidth: 400,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+          skipRaidAnimCss: false,
+          greeTouchEmulation: 'always',
+          greeFocusEmulation: false,
+          gameZoomFactor: 1,
+          alwaysOnTop: false,
+        },
+      }),
+      { includeAccounts: false },
+    )
+    expect(importDefaultRes.ok).toBe(true)
+    expect(defaultRuntime.windowManager.getLayoutState().greeFocusEmulation).toBe(false)
+
+    // Importing a legacy primaryLayout without greeFocusEmulation defaults it to false on disk
+    // (even when the default profile runtime is not currently running).
+    await defaultRuntime.windowManager.applyLayoutPreferences({ greeFocusEmulation: true })
+    h.runtimes.delete(defaultProfile.id)
+    fs.writeFileSync(
+      path.join(dir, 'layout.json'),
+      JSON.stringify({ rightWidth: 400, greeFocusEmulation: true }),
+      'utf8',
+    )
+    const legacyPrimaryRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        primaryLayout: {
+          rightWidth: 440,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+          skipRaidAnimCss: false,
+          greeTouchEmulation: 'always',
+          gameZoomFactor: 1,
+          alwaysOnTop: false,
+        },
+      }),
+      { includeAccounts: false },
+    )
+    expect(legacyPrimaryRes.ok).toBe(true)
+    const defaultDisk = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+      rightWidth: number
+      greeFocusEmulation?: boolean
+    }
+    expect(defaultDisk.rightWidth).toBe(440)
+    expect(defaultDisk.greeFocusEmulation).toBe(false)
   })
 
   it('caps imported accounts instead of creating an unbounded number of profiles', async () => {
