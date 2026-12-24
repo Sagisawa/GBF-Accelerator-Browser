@@ -63,6 +63,7 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  include: build/installer.nsh
 
 mac:
   artifactName: GBF-Accelerator-Browser-${version}-${arch}-mac.${ext}
