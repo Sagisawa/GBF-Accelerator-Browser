@@ -164,6 +164,7 @@ interface PersistedLayout {
   greeTouchOffDefaultMigrated?: boolean
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
+  isMuted?: boolean
   skipRaidAnimCss?: boolean
   greeTouchEmulation?: GreeTouchEmulationMode | boolean
   greeFocusEmulation?: boolean
@@ -320,6 +321,7 @@ export class WindowManager {
   private wasMinimizedBeforeBossKey = false
   private wasFullScreenHideViaAppBeforeBossKey = false
   private wasMutedBeforeBossKey = false
+  private bossKeyMutedOverride = false
   private isFullScreen = false
   private isMaximized = false
   private immersiveMode = false
@@ -908,6 +910,9 @@ export class WindowManager {
       if (typeof data.gbfSubmenuVisible === 'boolean') {
         this.gbfSubmenuVisible = data.gbfSubmenuVisible
       }
+      if (typeof data.isMuted === 'boolean') {
+        this.gameViewCtrl.setMutedState(data.isMuted)
+      }
       if (typeof data.skipRaidAnimCss === 'boolean') {
         void this.gameViewCtrl.setSkipRaidAnimCss(data.skipRaidAnimCss)
       }
@@ -956,6 +961,7 @@ export class WindowManager {
             toolPanelAttachment: this.toolPanelAttachment,
             mobageBarVisible: this.mobageBarVisible,
             gbfSubmenuVisible: this.gbfSubmenuVisible,
+            isMuted: this.gameViewCtrl.isMutedState(),
             skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
             greeTouchEmulation: this.greeTouchEmulation,
             greeFocusEmulation: this.greeFocusEmulation,
@@ -995,6 +1001,7 @@ export class WindowManager {
         greeTouchOffDefaultMigrated: this.greeTouchOffDefaultMigrated,
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
+        isMuted: this.getPersistedMuteState(),
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
         greeTouchEmulation: this.greeTouchEmulation,
         greeFocusEmulation: this.greeFocusEmulation,
@@ -2126,15 +2133,22 @@ export class WindowManager {
     return this.getLayoutState()
   }
 
+  getPersistedMuteState(): boolean {
+    return this.bossKeyMutedOverride ? this.wasMutedBeforeBossKey : this.gameViewCtrl.isMutedState()
+  }
+
   hideForBossKey(muteOnHide = true): void {
     this.endMainWindowDrag({ force: true })
     const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(this.mainWindow)
     this.wasMinimizedBeforeBossKey = wasMinimized
     this.wasVisibleBeforeBossKey = wasVisible
-    const wc = this.getAliveGameWebContents()
-    this.wasMutedBeforeBossKey = wc ? wc.isAudioMuted() : this.gameViewCtrl.isMutedState()
+    if (!this.bossKeyMutedOverride) {
+      const wc = this.getAliveGameWebContents()
+      this.wasMutedBeforeBossKey = wc ? wc.isAudioMuted() : this.gameViewCtrl.isMutedState()
+    }
 
     if (muteOnHide) {
+      this.bossKeyMutedOverride = true
       this.gameViewCtrl.setMutedState(true)
       const sideWc = this.getPrimarySidePanelWebContents()
       if (sideWc) sideWc.setAudioMuted(true)
@@ -2149,10 +2163,15 @@ export class WindowManager {
   }
 
   restoreFromBossKey(): void {
-    this.gameViewCtrl.setMutedState(this.wasMutedBeforeBossKey)
-    const sideWc = this.getPrimarySidePanelWebContents()
-    if (sideWc) sideWc.setAudioMuted(this.wasMutedBeforeBossKey || !this.primarySidePanelAudioEnabled)
-    this.emitLayoutState()
+    if (this.bossKeyMutedOverride) {
+      this.bossKeyMutedOverride = false
+      this.gameViewCtrl.setMutedState(this.wasMutedBeforeBossKey)
+      const sideWc = this.getPrimarySidePanelWebContents()
+      if (sideWc) {
+        sideWc.setAudioMuted(this.wasMutedBeforeBossKey || !this.primarySidePanelAudioEnabled)
+      }
+      this.emitLayoutState()
+    }
 
     this.overlayCoord.restoreMainWindowFromBossKey(this.mainWindow, {
       wasFullScreenHideViaApp: this.wasFullScreenHideViaAppBeforeBossKey,
@@ -3977,6 +3996,7 @@ export class WindowManager {
     rightCollapsed?: boolean
     mobageBarVisible?: boolean
     gbfSubmenuVisible?: boolean
+    isMuted?: boolean
     skipRaidAnimCss?: boolean
     greeTouchEmulation?: GreeTouchEmulationMode | boolean
     greeFocusEmulation?: boolean
@@ -4007,6 +4027,15 @@ export class WindowManager {
     }
     if (typeof prefs.gbfSubmenuVisible === 'boolean') {
       this.gbfSubmenuVisible = prefs.gbfSubmenuVisible
+    }
+    if (typeof prefs.isMuted === 'boolean') {
+      if (this.bossKeyMutedOverride) {
+        this.wasMutedBeforeBossKey = prefs.isMuted
+      } else {
+        this.gameViewCtrl.setMutedState(prefs.isMuted)
+        const sideWc = this.getPrimarySidePanelWebContents()
+        if (sideWc) sideWc.setAudioMuted(prefs.isMuted || !this.primarySidePanelAudioEnabled)
+      }
     }
     if (typeof prefs.skipRaidAnimCss === 'boolean') {
       await this.gameViewCtrl.setSkipRaidAnimCss(prefs.skipRaidAnimCss)
@@ -4081,6 +4110,7 @@ export class WindowManager {
       rightCollapsed: false,
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
+      isMuted: false,
       skipRaidAnimCss: false,
       greeTouchEmulation: DEFAULT_GREE_TOUCH_EMULATION_MODE,
       greeFocusEmulation: DEFAULT_GREE_FOCUS_EMULATION,
@@ -4173,7 +4203,9 @@ export class WindowManager {
   }
 
   toggleMute(): LayoutState {
+    this.bossKeyMutedOverride = false
     this.gameViewCtrl.toggleMute()
+    this.savePersistedLayout()
     return this.getLayoutState()
   }
 

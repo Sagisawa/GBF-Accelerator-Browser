@@ -84,6 +84,7 @@ export interface DataManagementRuntimeLike {
       rightCollapsed: boolean
       mobageBarVisible: boolean
       gbfSubmenuVisible: boolean
+      isMuted?: boolean
       skipRaidAnimCss: boolean
       greeTouchEmulation: GreeTouchEmulationMode
       greeFocusEmulation: boolean
@@ -91,6 +92,7 @@ export interface DataManagementRuntimeLike {
       alwaysOnTop: boolean
       immersiveMode?: boolean
     }
+    getPersistedMuteState?(): boolean
     getGameTabInfo(): { id: number }
     applyLayoutPreferences(
       prefs: Partial<BrowserLayoutSnapshot>,
@@ -233,6 +235,7 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     rightCollapsed: typeof obj.rightCollapsed === 'boolean' ? obj.rightCollapsed : false,
     mobageBarVisible: typeof obj.mobageBarVisible === 'boolean' ? obj.mobageBarVisible : false,
     gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
+    isMuted: typeof obj.isMuted === 'boolean' ? obj.isMuted : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
     greeTouchEmulation: normalizeGreeTouchEmulationMode(obj.greeTouchEmulation),
     greeFocusEmulation:
@@ -265,6 +268,9 @@ function sanitizeOptionalAccountLayout(raw: unknown): AccountProfileLayoutSnapsh
   }
   if (typeof raw.gbfSubmenuVisible === 'boolean') {
     out.gbfSubmenuVisible = raw.gbfSubmenuVisible
+  }
+  if (typeof raw.isMuted === 'boolean') {
+    out.isMuted = raw.isMuted
   }
   if (typeof raw.skipRaidAnimCss === 'boolean') {
     out.skipRaidAnimCss = raw.skipRaidAnimCss
@@ -412,6 +418,8 @@ export class DataManagementService {
         rightCollapsed: s.rightCollapsed,
         mobageBarVisible: s.mobageBarVisible,
         gbfSubmenuVisible: s.gbfSubmenuVisible,
+        isMuted:
+          defaultRuntime.windowManager.getPersistedMuteState?.() ?? Boolean(s.isMuted),
         skipRaidAnimCss: s.skipRaidAnimCss,
         greeTouchEmulation: s.greeTouchEmulation,
         greeFocusEmulation: s.greeFocusEmulation,
@@ -465,7 +473,12 @@ export class DataManagementService {
       const dataDir = this.deps.profileManager.resolveProfileDataDir(p.id)
 
       const rawLayout = running
-        ? running.windowManager.getLayoutState()
+        ? {
+            ...running.windowManager.getLayoutState(),
+            ...(running.windowManager.getPersistedMuteState
+              ? { isMuted: running.windowManager.getPersistedMuteState() }
+              : {}),
+          }
         : readJsonFileSafe(path.join(dataDir, 'layout.json'))
       const layout = sanitizeOptionalAccountLayout(rawLayout)
 

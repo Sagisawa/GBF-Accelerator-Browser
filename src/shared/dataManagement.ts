@@ -30,6 +30,7 @@ export interface BrowserLayoutSnapshot {
   rightCollapsed: boolean
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
+  isMuted?: boolean
   skipRaidAnimCss: boolean
   greeTouchEmulation?: GreeTouchEmulationMode
   greeFocusEmulation?: boolean
@@ -71,6 +72,7 @@ export interface AccountProfileLayoutSnapshot {
   rightCollapsed?: boolean
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
+  isMuted?: boolean
   skipRaidAnimCss?: boolean
   greeTouchEmulation?: GreeTouchEmulationMode
   greeFocusEmulation?: boolean

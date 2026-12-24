@@ -1125,4 +1125,115 @@ describe('DataManagementService Wave 2 safety', () => {
     // Cleared in app-settings so deleting the bookmark later cannot resurrect it on next startup
     expect(h.appSettingsManager.getSettings().addressBarQuickSites).toEqual([])
   })
+
+  it('preserves isMuted on export/import, prefers persisted mute state over boss-key override, and keeps existing account mute when omitted', async () => {
+    const dir = makeTempDir()
+    const h = createTestHarness(dir)
+    const defaultProfile = h.profileManager.listProfiles().find((p) => p.isDefault)!
+    const defaultRuntime = h.makeMockRuntime(defaultProfile)
+    let persistedMutedOverride: boolean | undefined
+    defaultRuntime.windowManager.getPersistedMuteState = () =>
+      persistedMutedOverride ?? Boolean(defaultRuntime.windowManager.getLayoutState().isMuted)
+    h.runtimes.set(defaultProfile.id, defaultRuntime)
+
+    await defaultRuntime.windowManager.applyLayoutPreferences({ isMuted: true })
+    const exportedMuted = await h.service.exportBrowserConfig({ includeAccounts: true })
+    expect(exportedMuted.primaryLayout.isMuted).toBe(true)
+    expect(exportedMuted.accounts?.[0]?.layout?.isMuted).toBe(true)
+
+    // Simulate active boss-key temporary mute: live state is true while persisted preference is false
+    persistedMutedOverride = false
+    const exportedBossKey = await h.service.exportBrowserConfig({ includeAccounts: true })
+    expect(exportedBossKey.primaryLayout.isMuted).toBe(false)
+    expect(exportedBossKey.accounts?.[0]?.layout?.isMuted).toBe(false)
+    persistedMutedOverride = undefined
+
+    const altProfile = h.profileManager.createProfile({ name: 'AltMuted', color: '#38bdf8' }).profile!
+    const altDir = h.profileManager.resolveProfileDataDir(altProfile.id)
+    fs.mkdirSync(altDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(altDir, 'layout.json'),
+      JSON.stringify({ rightWidth: 400, isMuted: true }),
+      'utf8',
+    )
+
+    // Importing an account snapshot without isMuted preserves the existing account setting
+    const importAltRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        accounts: [
+          {
+            id: altProfile.id,
+            isDefault: false,
+            name: altProfile.name,
+            color: altProfile.color,
+            layout: { rightWidth: 460 },
+          },
+        ],
+      }),
+      { includeAccounts: true },
+    )
+    expect(importAltRes.ok).toBe(true)
+    const altDisk = JSON.parse(fs.readFileSync(path.join(altDir, 'layout.json'), 'utf8')) as {
+      rightWidth: number
+      isMuted?: boolean
+    }
+    expect(altDisk.rightWidth).toBe(460)
+    expect(altDisk.isMuted).toBe(true)
+
+    // Explicit primaryLayout import applies isMuted: false to default runtime
+    const importUnmutedRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        primaryLayout: {
+          rightWidth: 400,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+          isMuted: false,
+          skipRaidAnimCss: false,
+          gameZoomFactor: 1,
+          alwaysOnTop: false,
+        },
+      }),
+      { includeAccounts: false },
+    )
+    expect(importUnmutedRes.ok).toBe(true)
+    expect(defaultRuntime.windowManager.getLayoutState().isMuted).toBe(false)
+
+    // Legacy primaryLayout without isMuted defaults to false on disk when stopped
+    h.runtimes.delete(defaultProfile.id)
+    fs.writeFileSync(
+      path.join(dir, 'layout.json'),
+      JSON.stringify({ rightWidth: 400, isMuted: true }),
+      'utf8',
+    )
+    const legacyRes = await h.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        format: BROWSER_CONFIG_BUNDLE_FORMAT,
+        version: DATA_BUNDLE_VERSION,
+        primaryLayout: {
+          rightWidth: 420,
+          activeTab: 'tarou',
+          rightCollapsed: false,
+          mobageBarVisible: false,
+          gbfSubmenuVisible: false,
+          skipRaidAnimCss: false,
+          gameZoomFactor: 1,
+          alwaysOnTop: false,
+        },
+      }),
+      { includeAccounts: false },
+    )
+    expect(legacyRes.ok).toBe(true)
+    const defaultDisk = JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8')) as {
+      rightWidth: number
+      isMuted?: boolean
+    }
+    expect(defaultDisk.rightWidth).toBe(420)
+    expect(defaultDisk.isMuted).toBe(false)
+  })
 })

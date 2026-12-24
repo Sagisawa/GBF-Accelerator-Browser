@@ -8048,4 +8048,138 @@ describe('Non-game viewport metrics guard', () => {
       },
     )
   })
+
+  it('persists mute state per profile across restarts without leaking boss-key or teardown mute', async () => {
+    const dir = makeTempDir()
+    const altDir = makeTempDir()
+    const layoutPath = path.join(dir, 'layout.json')
+
+    const wm1 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const wmAlt = new WindowManager({ profileDataDir: altDir, preloadDir: altDir, rendererDir: altDir })
+    try {
+      const { gameView } = wm1.createWindows()
+      const { gameView: altGameView } = wmAlt.createWindows()
+      const wc1 = gameView.webContents as unknown as { isAudioMuted: () => boolean }
+      const altWc = altGameView.webContents as unknown as { isAudioMuted: () => boolean }
+      expect(wm1.getLayoutState().isMuted).toBe(false)
+      expect(wm1.getPersistedMuteState()).toBe(false)
+      expect(wc1.isAudioMuted()).toBe(false)
+      expect(wmAlt.getLayoutState().isMuted).toBe(false)
+
+      wm1.toggleMute()
+      expect(wm1.getLayoutState().isMuted).toBe(true)
+      expect(wm1.getPersistedMuteState()).toBe(true)
+      expect(wc1.isAudioMuted()).toBe(true)
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(true)
+
+      // Separate profile directory remains unmuted
+      expect(wmAlt.getLayoutState().isMuted).toBe(false)
+      expect(altWc.isAudioMuted()).toBe(false)
+    } finally {
+      wm1.dispose()
+      wmAlt.dispose()
+    }
+
+    const wm2 = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    const sideSetAudioMuted = vi.fn()
+    const sideWc = {
+      isDestroyed: () => false,
+      setAudioMuted: sideSetAudioMuted,
+    } as unknown as Electron.WebContents
+    wm2.setToolPanelDelegate({
+      getWindow: () => null,
+      getWebContents: () => null,
+      getPrimarySidePanelWebContents: () => sideWc,
+      getSidePanelInfo: () => ({ mounted: true, url: 'chrome-extension://test/panel.html' }),
+      show: vi.fn(),
+      hide: vi.fn(),
+      setPanelWidth: vi.fn(),
+      setActiveTabState: vi.fn(),
+      mountTarouSidePanel: vi.fn(),
+      unmountTarouSidePanel: vi.fn(),
+      setTarouSoundEnabled: vi.fn(),
+      syncGameMuted: vi.fn(),
+      playAudioInSidePanel: vi.fn(),
+      setKeepRunningInBackground: vi.fn(),
+      syncAlwaysOnTop: vi.fn(),
+      setTheme: vi.fn(),
+      setLanguage: vi.fn(),
+      setProfile: vi.fn(),
+      setGameEntry: vi.fn(),
+    })
+    wm2.setPrimarySidePanelAudioEnabled(true)
+
+    let wc2!: { isAudioMuted: () => boolean }
+    try {
+      const { gameView } = wm2.createWindows()
+      wc2 = gameView.webContents as unknown as { isAudioMuted: () => boolean }
+      expect(wm2.getLayoutState().isMuted).toBe(true)
+      expect(wm2.getPersistedMuteState()).toBe(true)
+      expect(wc2.isAudioMuted()).toBe(true)
+
+      // Unmuting persists false
+      wm2.toggleMute()
+      expect(wm2.getLayoutState().isMuted).toBe(false)
+      expect(wc2.isAudioMuted()).toBe(false)
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
+
+      // Explicit preference updates sync the mounted side panel WebContents
+      sideSetAudioMuted.mockClear()
+      await wm2.applyLayoutPreferences({ isMuted: true })
+      expect(sideSetAudioMuted).toHaveBeenLastCalledWith(true)
+      await wm2.applyLayoutPreferences({ isMuted: false })
+      expect(sideSetAudioMuted).toHaveBeenLastCalledWith(false)
+
+      // Non-muting boss key (muteOnHide = false) leaves mute state and persistence untouched
+      wm2.hideForBossKey(false)
+      expect(wm2.getLayoutState().isMuted).toBe(false)
+      expect(wc2.isAudioMuted()).toBe(false)
+      expect(wm2.getPersistedMuteState()).toBe(false)
+      wm2.restoreFromBossKey()
+      expect(wm2.getLayoutState().isMuted).toBe(false)
+      expect(wc2.isAudioMuted()).toBe(false)
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
+
+      // Boss-key temporary mute must not leak into persisted layout.json even on unrelated saves or double hide
+      wm2.hideForBossKey(true)
+      expect(wm2.getLayoutState().isMuted).toBe(true)
+      expect(wc2.isAudioMuted()).toBe(true)
+      expect(wm2.getPersistedMuteState()).toBe(false)
+      wm2.hideForBossKey(true)
+      await wm2.applyLayoutPreferences({ mobageBarVisible: true })
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
+      wm2.restoreFromBossKey()
+      expect(wm2.getLayoutState().isMuted).toBe(false)
+      expect(wc2.isAudioMuted()).toBe(false)
+
+      // Explicit mute preference update while hidden by boss key updates the persisted state and restore target
+      wm2.hideForBossKey(true)
+      await wm2.applyLayoutPreferences({ isMuted: true })
+      expect(wm2.getPersistedMuteState()).toBe(true)
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(true)
+      wm2.restoreFromBossKey()
+      expect(wm2.getLayoutState().isMuted).toBe(true)
+      expect(wc2.isAudioMuted()).toBe(true)
+
+      // Boss-key hide/restore while already muted preserves muted state
+      wm2.hideForBossKey(true)
+      wm2.restoreFromBossKey()
+      expect(wm2.getLayoutState().isMuted).toBe(true)
+      expect(wc2.isAudioMuted()).toBe(true)
+
+      // Resetting layout preferences clears mute back to false and syncs side panel
+      sideSetAudioMuted.mockClear()
+      await wm2.resetLayoutPreferences()
+      expect(wm2.getLayoutState().isMuted).toBe(false)
+      expect(wc2.isAudioMuted()).toBe(false)
+      expect(sideSetAudioMuted).toHaveBeenLastCalledWith(false)
+      expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
+    } finally {
+      wm2.dispose()
+    }
+
+    // Teardown mute must not overwrite persisted false
+    expect(wc2.isAudioMuted()).toBe(true)
+    expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
+  })
 })
