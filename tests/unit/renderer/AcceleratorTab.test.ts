@@ -86,4 +86,41 @@ describe('AcceleratorTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('shows accurate CA pinning text and tooltip for unverified spawned, verified spawned, and attached modes', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.engineInfo.mode = 'spawned'
+    store.engineInfo.caFingerprint256 = null
+
+    const wrapper = mount(AcceleratorTab, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          CacheControlCard: true,
+          ProxyStrategyCard: true,
+          EngineLogsCard: true,
+        },
+      },
+    })
+
+    const caLabel = translate('zh', 'accelerator.caPinningLabel')
+    const getCaTile = () =>
+      wrapper.findAll('div').find((el) => el.attributes('title') && el.text().includes(caLabel))!
+
+    expect(getCaTile().text()).toContain(translate('zh', 'accelerator.caUnverified'))
+    expect(getCaTile().attributes('title')).toBe(translate('zh', 'accelerator.caMissingTip'))
+
+    store.engineInfo.caFingerprint256 = '0123456789abcdef0123456789abcdef'
+    await nextTick()
+    expect(getCaTile().text()).toContain('0123456789abcd…')
+    expect(getCaTile().attributes('title')).toBe(translate('zh', 'accelerator.caSpawnedTip'))
+
+    store.engineInfo.mode = 'attached'
+    await nextTick()
+    expect(getCaTile().attributes('title')).toBe('SHA-256: 0123456789abcdef0123456789abcdef')
+
+    wrapper.unmount()
+  })
 })

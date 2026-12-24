@@ -162,6 +162,7 @@ export const useShellStore = defineStore('shell', () => {
   let pendingPanelFontScale: number | null = null
   const unsubs: Array<() => void> = []
   const pushTracker = createPushEpochTracker([
+    'engineInfo',
     'managedProxyState',
     'layout',
     'tarouStatus',
@@ -278,7 +279,9 @@ export const useShellStore = defineStore('shell', () => {
           Promise.resolve({ masterEnabled: false, extensions: [], error: null }),
         api.getDownloads(),
       ])
-      engineInfo.value = info
+      pushTracker.applyIfUnchanged('engineInfo', startEpochs, info, (v) => {
+        engineInfo.value = v
+      })
       pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManagedProxy, (v) => {
         managedProxyState.value = v
       })
@@ -341,6 +344,10 @@ export const useShellStore = defineStore('shell', () => {
     // Subscribe before fetching initial snapshots so events emitted during
     // startup (such as tarouHost.init finishing) are never missed or overwritten.
     unsubs.push(
+      api.onEngineInfoChanged((nextInfo) => {
+        pushTracker.markPush('engineInfo')
+        engineInfo.value = nextInfo
+      }),
       api.onManagedProxyStateChanged((nextManaged) => {
         pushTracker.markPush('managedProxyState')
         managedProxyState.value = nextManaged
@@ -624,7 +631,9 @@ export const useShellStore = defineStore('shell', () => {
       api.getEngineInfo(),
       api.getManagedProxyState(),
     ])
-    engineInfo.value = nextInfo
+    pushTracker.applyIfUnchanged('engineInfo', startEpochs, nextInfo, (v) => {
+      engineInfo.value = v
+    })
     pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManaged, (v) => {
       managedProxyState.value = v
     })

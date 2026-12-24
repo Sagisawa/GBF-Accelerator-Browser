@@ -25,13 +25,13 @@ const engineModeLabel = computed(() => {
 })
 
 const caTileTooltip = computed(() => {
+  if (!store.engineInfo.caFingerprint256) {
+    return t('accelerator.caMissingTip')
+  }
   if (store.engineInfo.mode === 'spawned') {
     return t('accelerator.caSpawnedTip')
   }
-  if (store.engineInfo.caFingerprint256) {
-    return `SHA-256: ${store.engineInfo.caFingerprint256}`
-  }
-  return t('accelerator.caMissingTip')
+  return `SHA-256: ${store.engineInfo.caFingerprint256}`
 })
 
 const ramHits = computed(() => store.runtimeStatus?.requests?.ram_hits ?? 0)

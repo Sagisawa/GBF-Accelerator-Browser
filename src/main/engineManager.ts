@@ -198,6 +198,7 @@ export class EngineManager {
   private unexpectedExitHandler:
     | ((details: { code: number | null; signal: string | null }) => void)
     | null = null
+  private infoChangedHandler: ((info: EngineInfo) => void) | null = null
 
   constructor(options: {
     userDataDir: string
@@ -237,8 +238,18 @@ export class EngineManager {
     return { ...this.info }
   }
 
+  setOnInfoChanged(handler: ((info: EngineInfo) => void) | null): void {
+    this.infoChangedHandler = handler
+  }
+
+  private emitInfoChanged(): void {
+    this.infoChangedHandler?.(this.getInfo())
+  }
+
   setCaFingerprint(sha256: string | null): void {
+    if (this.info.caFingerprint256 === sha256) return
     this.info.caFingerprint256 = sha256
+    this.emitInfoChanged()
   }
 
   async getOrLoadPinnedCa(options?: {
@@ -262,7 +273,11 @@ export class EngineManager {
     const promise = this.loadCaFn(proxyPort, controlPort).then((bundle) => {
       if (this.caFetchInFlight === entry && !this.stopping) {
         this.cachedCaBundle = { key, bundle }
+        const changed = this.info.caFingerprint256 !== bundle.sha256
         this.info.caFingerprint256 = bundle.sha256
+        if (changed) {
+          this.emitInfoChanged()
+        }
       }
       return bundle
     })
@@ -409,6 +424,7 @@ export class EngineManager {
           caFingerprint256: null,
           error: null,
         }
+        this.emitInfoChanged()
         this.diagnosticsSink?.({
           category: 'engine',
           event: 'engine-ready',
@@ -458,6 +474,7 @@ export class EngineManager {
           cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
           error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
         }
+        this.emitInfoChanged()
         return this.getInfo()
       }
 
@@ -561,6 +578,7 @@ export class EngineManager {
           caFingerprint256: null,
           error: null,
         }
+        this.emitInfoChanged()
         this.diagnosticsSink?.({
           category: 'engine',
           event: 'engine-ready',
@@ -578,6 +596,7 @@ export class EngineManager {
           mode: 'unavailable',
           error: err instanceof Error ? err.message : String(err),
         }
+        this.emitInfoChanged()
         throw err
       }
     } finally {
@@ -683,11 +702,15 @@ export class EngineManager {
       this.startPromise = null
       this.markBootstrapDispatched()
       this.bootstrapDispatchedPromise = null
+      this.cachedCaBundle = null
+      this.caFetchInFlight = null
       this.info = {
         ...this.info,
         mode: 'unavailable',
+        caFingerprint256: null,
         error: `engine exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})`,
       }
+      this.emitInfoChanged()
       this.diagnosticsSink?.({
         category: 'error',
         event: 'engine-crashed',

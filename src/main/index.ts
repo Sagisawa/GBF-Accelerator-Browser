@@ -1026,6 +1026,9 @@ async function bootstrap(): Promise<void> {
   engineManager.setOnUnexpectedExit(() => {
     void recoverEngine('unexpected-exit')
   })
+  engineManager.setOnInfoChanged((info) => {
+    broadcastToAllShells(IPC_CHANNELS.ENGINE_INFO_CHANGED, info)
+  })
 
   const engineStartPromise = engineManager.start().catch((err) => {
     // Allow shell UI to launch so user can inspect engine diagnostics

@@ -831,6 +831,60 @@ describe('EngineManager', () => {
     expect(probeFn).not.toHaveBeenCalled()
     expect(events.some((entry) => entry.event === 'ready-by-fast-probe')).toBe(true)
   })
+
+  it('emits onInfoChanged on start, CA fingerprint updates (deduped), and unexpected exit', async () => {
+    const root = makeTempDir('gbf-em-info-changed-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const children: FakeChildProcess[] = []
+    const events: Array<{ mode: string; caFingerprint256: string | null }> = []
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => (preferred === 8124 ? 18124 : 18125),
+        probeFn: async (port) =>
+          port === 18125
+            ? { engine: 'go', listen_port: 18124, control_port: 18125 }
+            : null,
+        loadCaFn: async () => ({ caCert: {} as never, sha256: 'abc123def456' }),
+        spawnFn: (() => {
+          const child = new FakeChildProcess()
+          children.push(child)
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+    manager.setOnInfoChanged((info) => {
+      events.push({ mode: info.mode, caFingerprint256: info.caFingerprint256 })
+    })
+
+    await manager.start()
+    expect(events).toEqual([{ mode: 'spawned', caFingerprint256: null }])
+
+    await manager.getOrLoadPinnedCa({ proxyPort: 18124, controlPort: 18125 })
+    expect(events).toEqual([
+      { mode: 'spawned', caFingerprint256: null },
+      { mode: 'spawned', caFingerprint256: 'abc123def456' },
+    ])
+
+    // Duplicate fingerprint must not emit again
+    manager.setCaFingerprint('abc123def456')
+    expect(events).toHaveLength(2)
+
+    // Updated fingerprint emits once
+    manager.setCaFingerprint('999888777666')
+    expect(events[2]).toEqual({ mode: 'spawned', caFingerprint256: '999888777666' })
+
+    // Unexpected exit transitions back to unavailable and clears stale CA fingerprint
+    children[0].exitCode = 1
+    children[0].emit('exit', 1)
+    expect(events[3]).toEqual({ mode: 'unavailable', caFingerprint256: null })
+  })
 })
 
 describe('EngineManager stop memoization', () => {

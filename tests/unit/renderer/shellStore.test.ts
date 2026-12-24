@@ -195,6 +195,7 @@ describe('useShellStore (happy-dom)', () => {
       getDownloads: vi.fn(async () => []),
       addFloatingBall: vi.fn(async () => createDefaultFloatingBallState()),
       updateFloatingBall: vi.fn(async () => createDefaultFloatingBallState()),
+      onEngineInfoChanged: on('engineInfo'),
       onManagedProxyStateChanged: on('managedProxy'),
       onSseStatus: on('sseStatus'),
       onSseLogs: on('sseLogs'),
@@ -635,5 +636,75 @@ describe('useShellStore (happy-dom)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('applies pushed engineInfo updates and ignores stale getEngineInfo snapshots', async () => {
+    const infoDeferred = createDeferred<Record<string, unknown>>()
+    mockApi.getEngineInfo.mockImplementationOnce(() => infoDeferred.promise)
+
+    const store = useShellStore()
+    const initPromise = store.init()
+
+    const pushedInitInfo = {
+      mode: 'spawned',
+      proxyPort: 8124,
+      controlPort: 8125,
+      binaryPath: 'Chrome.exe',
+      baseDir: 'D:\\engine',
+      detectedCacheDir: 'D:\\cache',
+      cacheSource: 'default-userdata',
+      caFingerprint256: 'deadbeef12345678',
+      error: null,
+    }
+    mockApi.getEngineInfo.mockResolvedValue(pushedInitInfo)
+    emit('engineInfo', pushedInitInfo)
+    expect(store.engineInfo.mode).toBe('spawned')
+    expect(store.engineInfo.caFingerprint256).toBe('deadbeef12345678')
+
+    // Stale snapshot from before CA pinning must not revert the pushed fingerprint
+    infoDeferred.resolve({
+      mode: 'spawned',
+      proxyPort: 8124,
+      controlPort: 8125,
+      binaryPath: 'Chrome.exe',
+      baseDir: 'D:\\engine',
+      detectedCacheDir: 'D:\\cache',
+      cacheSource: 'default-userdata',
+      caFingerprint256: null,
+      error: null,
+    })
+    await initPromise
+    expect(store.engineInfo.caFingerprint256).toBe('deadbeef12345678')
+
+    // Same guard applies to refreshEngineState()
+    const refreshDeferred = createDeferred<Record<string, unknown>>()
+    mockApi.getEngineInfo.mockImplementationOnce(() => refreshDeferred.promise)
+    const refreshPromise = store.refreshEngineState()
+    emit('engineInfo', {
+      mode: 'spawned',
+      proxyPort: 8124,
+      controlPort: 8125,
+      binaryPath: 'Chrome.exe',
+      baseDir: 'D:\\engine',
+      detectedCacheDir: 'D:\\cache',
+      cacheSource: 'default-userdata',
+      caFingerprint256: 'cafebabe87654321',
+      error: null,
+    })
+    refreshDeferred.resolve({
+      mode: 'spawned',
+      proxyPort: 8124,
+      controlPort: 8125,
+      binaryPath: 'Chrome.exe',
+      baseDir: 'D:\\engine',
+      detectedCacheDir: 'D:\\cache',
+      cacheSource: 'default-userdata',
+      caFingerprint256: null,
+      error: null,
+    })
+    await refreshPromise
+    expect(store.engineInfo.caFingerprint256).toBe('cafebabe87654321')
+
+    store.dispose()
   })
 })
