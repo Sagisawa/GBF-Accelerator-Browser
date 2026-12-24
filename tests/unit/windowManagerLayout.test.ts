@@ -7870,4 +7870,182 @@ describe('Non-game viewport metrics guard', () => {
       vi.useRealTimers()
     }
   })
+
+  it('clears restoredSnappedHold when resetLayoutPreferences runs without clearWindowBounds', async () => {
+    const dir = makeTempDir('was-snapped-reset-prefs-')
+    const layoutPath = path.join(dir, 'layout.json')
+    fs.writeFileSync(
+      layoutPath,
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchOffDefaultMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        windowBounds: {
+          x: 400,
+          y: 120,
+          width: 820,
+          height: 800,
+          isMaximized: false,
+          wasSnapped: true,
+        },
+      }),
+      'utf8',
+    )
+
+    const arrangedMock = vi.mocked(queryWinWindowArranged)
+    const prevImpl = arrangedMock.getMockImplementation()
+    arrangedMock.mockImplementation(() => false)
+    const wm = new WindowManager({ profileDataDir: dir, preloadDir: dir, rendererDir: dir })
+    try {
+      const { mainWindow } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+      }
+      wm.updateGameMetrics(snapTestGameMetrics)
+      expect(win.bounds.width).toBe(820)
+
+      await wm.resetLayoutPreferences()
+      expect(win.bounds.width).toBe(480)
+    } finally {
+      wm.dispose()
+      if (prevImpl) {
+        arrangedMock.mockImplementation(prevImpl)
+      } else {
+        arrangedMock.mockReset()
+      }
+    }
+  })
+
+  it('skips restoredSnappedHold when saved snapped bounds are significantly clamped, but keeps it for DWM border overhang', () => {
+    const clampedDir = makeTempDir('was-snapped-clamped-big-')
+    const clampedLayoutPath = path.join(clampedDir, 'layout.json')
+    fs.writeFileSync(
+      clampedLayoutPath,
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchOffDefaultMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        windowBounds: {
+          x: 1500,
+          y: 120,
+          width: 820,
+          height: 800,
+          isMaximized: false,
+          wasSnapped: true,
+        },
+      }),
+      'utf8',
+    )
+
+    const overhangDir = makeTempDir('was-snapped-clamped-dwm-')
+    const overhangLayoutPath = path.join(overhangDir, 'layout.json')
+    fs.writeFileSync(
+      overhangLayoutPath,
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchOffDefaultMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        windowBounds: {
+          x: -7,
+          y: 0,
+          width: 820,
+          height: 1087,
+          isMaximized: false,
+          wasSnapped: true,
+        },
+      }),
+      'utf8',
+    )
+
+    withMockedNativeArranged(
+      () => false,
+      () => {
+        const clampedEvents: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+        const clampedSink = Object.assign(
+          (input: { category: string; event: string; data?: Record<string, unknown> }) => {
+            clampedEvents.push(input)
+          },
+          { isEnabled: () => true },
+        )
+        const wmClamped = new WindowManager({
+          profileDataDir: clampedDir,
+          preloadDir: clampedDir,
+          rendererDir: clampedDir,
+          diagnosticsSink: clampedSink,
+        })
+        try {
+          const { mainWindow } = wmClamped.createWindows()
+          const win = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+            emit: (event: string) => void
+          }
+          expect(clampedEvents).toContainEqual(
+            expect.objectContaining({
+              category: 'viewport',
+              event: 'window-bounds-restored',
+              data: expect.objectContaining({
+                boundsClamped: true,
+                restoredSnappedHold: false,
+              }),
+            }),
+          )
+          wmClamped.updateGameMetrics(snapTestGameMetrics)
+          expect(win.bounds.width).toBe(480)
+          win.emit('close')
+        } finally {
+          wmClamped.dispose()
+        }
+        const savedClamped = JSON.parse(fs.readFileSync(clampedLayoutPath, 'utf8')) as {
+          windowBounds?: { wasSnapped?: boolean }
+        }
+        expect(savedClamped.windowBounds?.wasSnapped).toBeUndefined()
+
+        const overhangEvents: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+        const overhangSink = Object.assign(
+          (input: { category: string; event: string; data?: Record<string, unknown> }) => {
+            overhangEvents.push(input)
+          },
+          { isEnabled: () => true },
+        )
+        const wmOverhang = new WindowManager({
+          profileDataDir: overhangDir,
+          preloadDir: overhangDir,
+          rendererDir: overhangDir,
+          diagnosticsSink: overhangSink,
+        })
+        try {
+          const { mainWindow } = wmOverhang.createWindows()
+          const win = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+          }
+          expect(overhangEvents).toContainEqual(
+            expect.objectContaining({
+              category: 'viewport',
+              event: 'window-bounds-restored',
+              data: expect.objectContaining({
+                boundsClamped: true,
+                restoredSnappedHold: true,
+              }),
+            }),
+          )
+          wmOverhang.updateGameMetrics(snapTestGameMetrics)
+          expect(win.bounds.width).toBe(820)
+        } finally {
+          wmOverhang.dispose()
+        }
+      },
+    )
+  })
 })

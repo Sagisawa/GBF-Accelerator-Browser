@@ -143,6 +143,9 @@ const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
 const IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX = 8
 const IMMERSIVE_HOVER_TOP_INNER_PX = 4
 const MAIN_WINDOW_DRAG_THRESHOLD_PX = 4
+// Ignore Windows DWM invisible resize border overhang (<= 8 DIP) when checking
+// whether a restored snapped window was meaningfully clamped by a display change.
+const RESTORED_SNAPPED_CLAMP_TOLERANCE_PX = 8
 /**
  * Leading + trailing throttle for the main window's OS title. Countdown / marquee pages rewrite
  * `<title>` several times per second; the first update of a burst applies immediately.
@@ -2662,8 +2665,28 @@ export class WindowManager {
       typeof mainWindow.isMaximized === 'function'
         ? mainWindow.isMaximized()
         : Boolean(savedBounds?.isMaximized)
+    const boundsClamped = Boolean(
+      savedBounds &&
+        restoredBounds &&
+        (savedBounds.x !== restoredBounds.x ||
+          savedBounds.y !== restoredBounds.y ||
+          savedBounds.width !== restoredBounds.width ||
+          savedBounds.height !== restoredBounds.height),
+    )
+    const boundsSignificantlyClamped = Boolean(
+      savedBounds &&
+        restoredBounds &&
+        (Math.abs(savedBounds.x - restoredBounds.x) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
+          Math.abs(savedBounds.y - restoredBounds.y) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
+          Math.abs(savedBounds.width - restoredBounds.width) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
+          Math.abs(savedBounds.height - restoredBounds.height) >
+            RESTORED_SNAPPED_CLAMP_TOLERANCE_PX),
+    )
     const restoredSnappedHold =
-      Boolean(savedBounds?.wasSnapped) && !this.isMaximized && !this.onboardingActive
+      Boolean(savedBounds?.wasSnapped) &&
+      !boundsSignificantlyClamped &&
+      !this.isMaximized &&
+      !this.onboardingActive
         ? this.boundsCtrl.armRestoredSnappedHold(mainWindow)
         : false
     if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
@@ -2685,14 +2708,7 @@ export class WindowManager {
             !mainWindow.isDestroyed() && typeof mainWindow.getBounds === 'function'
               ? mainWindow.getBounds()
               : null,
-          boundsClamped: Boolean(
-            savedBounds &&
-              restoredBounds &&
-              (savedBounds.x !== restoredBounds.x ||
-                savedBounds.y !== restoredBounds.y ||
-                savedBounds.width !== restoredBounds.width ||
-                savedBounds.height !== restoredBounds.height),
-          ),
+          boundsClamped,
         },
       })
     }
@@ -4055,6 +4071,7 @@ export class WindowManager {
   }
 
   async resetLayoutPreferences(options?: { clearWindowBounds?: boolean }): Promise<LayoutState> {
+    this.boundsCtrl.clearRestoredSnappedHold()
     if (options?.clearWindowBounds) {
       this.boundsCtrl.setPersistedWindowBounds(undefined)
     }
