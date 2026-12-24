@@ -520,8 +520,8 @@ export type GreeTouchEmulationMode = 'auto' | 'always' | 'off'
 
 export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'always'
 
-/** Default value for GREE CDP focus emulation (opt-in, off by default). */
-export const DEFAULT_GREE_FOCUS_EMULATION = false
+/** Default value for GREE CDP focus emulation (enabled by default for GREE only). */
+export const DEFAULT_GREE_FOCUS_EMULATION = true
 
 /** True for valid three-mode strings or legacy boolean preferences (`true`/`false`). */
 export function isGreeTouchEmulationInput(raw: unknown): raw is GreeTouchEmulationMode | boolean {
@@ -563,9 +563,9 @@ export interface LayoutState {
    */
   greeTouchEmulation: GreeTouchEmulationMode
   /**
-   * GREE (mobile SP) only: opt-in CDP focus emulation (`Emulation.setFocusEmulationEnabled`)
+   * GREE (mobile SP) only: CDP focus emulation (`Emulation.setFocusEmulationEnabled`)
    * so the game keeps playing audio when unfocused/minimized without mutating page JS/DOM.
-   * Defaults to `false`. Ignored for `web`/`steam` entries.
+   * Defaults to `true`. Ignored for `web`/`steam` entries.
    */
   greeFocusEmulation: boolean
   gameZoomFactor: number

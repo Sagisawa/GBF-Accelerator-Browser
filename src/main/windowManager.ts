@@ -293,7 +293,7 @@ export class WindowManager {
   private companionTouchEmulationSync:
     | ((options?: { reloadOnDisable?: boolean }) => void)
     | null = null
-  /** GREE SP only: opt-in CDP focus emulation so audio keeps playing while unfocused/minimized. */
+  /** GREE SP only: CDP focus emulation so audio keeps playing while unfocused/minimized. */
   private greeFocusEmulation = DEFAULT_GREE_FOCUS_EMULATION
   private companionFocusEmulationSync: (() => void) | null = null
   private isClosing = false
@@ -3904,7 +3904,7 @@ export class WindowManager {
   }
 
   /**
-   * GREE-only opt-in CDP focus emulation (`Emulation.setFocusEmulationEnabled`).
+   * GREE-only CDP focus emulation (`Emulation.setFocusEmulationEnabled`, default `true`).
    * Toggles without reloading the document.
    */
   async setGreeFocusEmulation(enabled: boolean): Promise<LayoutState> {

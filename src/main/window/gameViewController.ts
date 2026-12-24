@@ -15,6 +15,7 @@ import { translate } from '@shared/i18n'
 import {
   clampGameZoomFactor,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_GREE_FOCUS_EMULATION,
   DEFAULT_GREE_TOUCH_EMULATION_MODE,
   normalizeGreeTouchEmulationMode,
   type AppLanguage,
@@ -154,7 +155,7 @@ export class GameViewController {
   private readonly beforeMouseGestureTracker: BeforeMouseGestureTracker
   /** Entry-level mode; the URL gate decides whether emulation is actually applied. */
   private greeTouchEmulationMode: GreeTouchEmulationMode = 'off'
-  /** Entry-level opt-in flag; the URL gate decides whether focus emulation is actually applied. */
+  /** Entry-level flag; the URL gate decides whether focus emulation is actually applied. */
   private greeFocusEmulationEnabled = false
   private readonly greeAuthReadiness: GreeAuthReadinessTracker
   private readonly macClipper = new MacViewClipper('main-game')
@@ -213,6 +214,9 @@ export class GameViewController {
     this.greeTouchEmulationMode = options.callbacks.getMobileViewportMode?.()
       ? DEFAULT_GREE_TOUCH_EMULATION_MODE
       : 'off'
+    this.greeFocusEmulationEnabled = options.callbacks.getMobileViewportMode?.()
+      ? DEFAULT_GREE_FOCUS_EMULATION
+      : false
     this.mobileTouchEmulationCtrl = new MobileTouchEmulationController(
       false,
       options.diagnosticsSink,
@@ -398,7 +402,7 @@ export class GameViewController {
   }
 
   /**
-   * Enables or disables opt-in GREE CDP focus emulation without reloading the document.
+   * Enables or disables GREE CDP focus emulation without reloading the document.
    */
   async setMobileFocusEmulationEnabled(enabled: boolean): Promise<void> {
     this.greeFocusEmulationEnabled = Boolean(enabled)

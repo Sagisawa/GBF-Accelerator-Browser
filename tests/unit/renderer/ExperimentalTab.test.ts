@@ -188,25 +188,24 @@ describe('ExperimentalTab.vue', () => {
 
     store.layout.gameEntry = 'gree'
     store.appSettings.keepRunningInBackground = false
-    expect(store.layout.greeFocusEmulation).toBe(false)
+    expect(store.layout.greeFocusEmulation).toBe(true)
     const setter = vi.spyOn(store, 'setGreeFocusEmulation').mockImplementation(async (enabled) => {
       store.layout.greeFocusEmulation = enabled
     })
 
     const greeWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs: cardStubs } })
     expect(greeWrapper.find('[data-testid="gree-focus-emulation-card"]').exists()).toBe(true)
-    expect(greeWrapper.text()).toContain(translate('zh', 'settings.greeFocus.offNote'))
-    expect(greeWrapper.find('[data-testid="gree-focus-bg-throttle-warning"]').exists()).toBe(false)
-
-    await greeWrapper.get('[data-testid="gree-focus-emulation-switch"]').trigger('click')
-    await nextTick()
-    expect(setter).toHaveBeenCalledWith(true)
     expect(greeWrapper.text()).toContain(translate('zh', 'settings.greeFocus.onNote'))
     expect(greeWrapper.find('[data-testid="gree-focus-bg-throttle-warning"]').exists()).toBe(true)
 
     store.appSettings.keepRunningInBackground = true
     await nextTick()
     expect(greeWrapper.find('[data-testid="gree-focus-bg-throttle-warning"]').exists()).toBe(false)
+
+    await greeWrapper.get('[data-testid="gree-focus-emulation-switch"]').trigger('click')
+    await nextTick()
+    expect(setter).toHaveBeenCalledWith(false)
+    expect(greeWrapper.text()).toContain(translate('zh', 'settings.greeFocus.offNote'))
 
     await selectSubTab(greeWrapper, extensionsLabel)
     expect(greeWrapper.find('[data-testid="gree-focus-emulation-card"]').exists()).toBe(false)

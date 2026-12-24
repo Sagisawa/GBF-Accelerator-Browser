@@ -7198,7 +7198,7 @@ describe('Non-game viewport metrics guard', () => {
     }
   })
 
-  it('defaults greeFocusEmulation to false, toggles without reload on GREE, stays inert on web/steam, persists, and resets', async () => {
+  it('defaults greeFocusEmulation to true on GREE without layout.json, toggles without reload, stays inert on web/steam, persists, and resets', async () => {
     const dir = makeTempDir('gree-focus-emulation-')
     const layoutPath = path.join(dir, 'layout.json')
     const wm = new WindowManager({
@@ -7213,7 +7213,7 @@ describe('Non-game viewport metrics guard', () => {
     })
 
     try {
-      expect(wm.getLayoutState().greeFocusEmulation).toBe(false)
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(true)
       expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(false)
       expect(wm.isMobileFocusEmulationApplied()).toBe(false)
 
@@ -7235,9 +7235,31 @@ describe('Non-game viewport metrics guard', () => {
       const focusCommands = () =>
         gameWc.debuggerCommands.filter((c) => c.method === 'Emulation.setFocusEmulationEnabled')
 
-      expect(focusCommands()).toEqual([])
+      // Enabled by default on a brand-new GREE profile (even with no layout.json yet).
+      expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(true)
+      expect(wm.isMobileFocusEmulationApplied()).toBe(true)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: true },
+      })
       const reloadsBefore = gameWc.reloadCalls
 
+      // Toggle off -> clears without reload and persists false.
+      await wm.setGreeFocusEmulation(false)
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(false)
+      expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(false)
+      expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+      expect(gameWc.reloadCalls).toBe(reloadsBefore)
+      expect(focusCommands().at(-1)).toEqual({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: false },
+      })
+      const diskDisabled = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
+        greeFocusEmulation?: boolean
+      }
+      expect(diskDisabled.greeFocusEmulation).toBe(false)
+
+      // Toggle back on -> re-applies without reload and persists true.
       await wm.setGreeFocusEmulation(true)
       expect(wm.getLayoutState().greeFocusEmulation).toBe(true)
       expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(true)
@@ -7300,6 +7322,7 @@ describe('Non-game viewport metrics guard', () => {
 
       // On web/steam, toggling never sends Emulation.setFocusEmulationEnabled.
       const countBeforeWebToggle = focusCommands().length
+      await wm.setGreeFocusEmulation(false)
       await wm.setGreeFocusEmulation(true)
       expect(focusCommands().length).toBe(countBeforeWebToggle)
 
@@ -7308,15 +7331,55 @@ describe('Non-game viewport metrics guard', () => {
       await wm.setGreeFocusEmulation(true)
       expect(focusCommands().length).toBe(countBeforeWebToggle)
 
-      // Reset clears persisted greeFocusEmulation back to false.
+      // Reset restores persisted greeFocusEmulation back to default true.
+      await wm.setGreeFocusEmulation(false)
       await wm.resetLayoutPreferences()
-      expect(wm.getLayoutState().greeFocusEmulation).toBe(false)
+      expect(wm.getLayoutState().greeFocusEmulation).toBe(true)
       const diskReset = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
         greeFocusEmulation?: boolean
       }
-      expect(diskReset.greeFocusEmulation).toBe(false)
+      expect(diskReset.greeFocusEmulation).toBe(true)
     } finally {
       wm.dispose()
+    }
+  })
+
+  it('keeps web and steam profiles completely inert even with default greeFocusEmulation true', async () => {
+    for (const entry of ['web', 'steam'] as const) {
+      const dir = makeTempDir(`focus-inert-${entry}-`)
+      const wm = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        gameEntry: entry,
+      })
+      try {
+        const { gameView } = wm.createWindows()
+        const gameWc = gameView.webContents as unknown as {
+          urlOverride?: string
+          debuggerAttached: boolean
+          debuggerCommands: Array<{ method: string; params?: Record<string, unknown> }>
+          emit: (event: string, ...args: unknown[]) => boolean
+          loadURL: (url: string) => Promise<void>
+        }
+        const url =
+          entry === 'steam'
+            ? 'https://steam.granbluefantasy.com/#mypage'
+            : 'https://game.granbluefantasy.jp/#mypage'
+        gameWc.urlOverride = url
+        await gameWc.loadURL(url)
+        gameWc.emit('dom-ready')
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(wm.isMobileFocusEmulationHoldingCdp()).toBe(false)
+        expect(wm.isMobileFocusEmulationApplied()).toBe(false)
+        expect(gameWc.debuggerAttached).toBe(false)
+        expect(
+          gameWc.debuggerCommands.filter((c) => c.method === 'Emulation.setFocusEmulationEnabled'),
+        ).toEqual([])
+      } finally {
+        wm.dispose()
+      }
     }
   })
 

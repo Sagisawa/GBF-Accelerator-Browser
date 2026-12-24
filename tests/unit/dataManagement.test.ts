@@ -111,7 +111,7 @@ function createTestHarness(
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
       greeTouchEmulation: 'always' as GreeTouchEmulationMode,
-      greeFocusEmulation: false,
+      greeFocusEmulation: true,
       gameZoomFactor: 1,
       alwaysOnTop: false,
       immersiveMode: false,
@@ -155,7 +155,7 @@ function createTestHarness(
             gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
             greeTouchEmulation: 'always',
-            greeFocusEmulation: false,
+            greeFocusEmulation: true,
             gameZoomFactor: 1,
             alwaysOnTop: false,
             immersiveMode: false,
@@ -984,13 +984,13 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(importDefaultRes.ok).toBe(true)
     expect(defaultRuntime.windowManager.getLayoutState().greeFocusEmulation).toBe(false)
 
-    // Importing a legacy primaryLayout without greeFocusEmulation defaults it to false on disk
+    // Importing a legacy primaryLayout without greeFocusEmulation defaults it to true on disk
     // (even when the default profile runtime is not currently running).
-    await defaultRuntime.windowManager.applyLayoutPreferences({ greeFocusEmulation: true })
+    await defaultRuntime.windowManager.applyLayoutPreferences({ greeFocusEmulation: false })
     h.runtimes.delete(defaultProfile.id)
     fs.writeFileSync(
       path.join(dir, 'layout.json'),
-      JSON.stringify({ rightWidth: 400, greeFocusEmulation: true }),
+      JSON.stringify({ rightWidth: 400, greeFocusEmulation: false }),
       'utf8',
     )
     const legacyPrimaryRes = await h.service.importBrowserConfigFromJsonText(
@@ -1017,7 +1017,7 @@ describe('DataManagementService Wave 2 safety', () => {
       greeFocusEmulation?: boolean
     }
     expect(defaultDisk.rightWidth).toBe(440)
-    expect(defaultDisk.greeFocusEmulation).toBe(false)
+    expect(defaultDisk.greeFocusEmulation).toBe(true)
   })
 
   it('caps imported accounts instead of creating an unbounded number of profiles', async () => {

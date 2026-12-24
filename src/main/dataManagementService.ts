@@ -25,6 +25,7 @@ import {
   clampGameZoomFactor,
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
+  DEFAULT_GREE_FOCUS_EMULATION,
   DEFAULT_PROFILE_ID,
   isGreeTouchEmulationInput,
   normalizeGreeTouchEmulationMode,
@@ -234,7 +235,10 @@ function sanitizeLayoutPrefs(raw: unknown): BrowserLayoutSnapshot {
     gbfSubmenuVisible: typeof obj.gbfSubmenuVisible === 'boolean' ? obj.gbfSubmenuVisible : false,
     skipRaidAnimCss: typeof obj.skipRaidAnimCss === 'boolean' ? obj.skipRaidAnimCss : false,
     greeTouchEmulation: normalizeGreeTouchEmulationMode(obj.greeTouchEmulation),
-    greeFocusEmulation: typeof obj.greeFocusEmulation === 'boolean' ? obj.greeFocusEmulation : false,
+    greeFocusEmulation:
+      typeof obj.greeFocusEmulation === 'boolean'
+        ? obj.greeFocusEmulation
+        : DEFAULT_GREE_FOCUS_EMULATION,
     gameZoomFactor: clampGameZoomFactor(obj.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
     alwaysOnTop: typeof obj.alwaysOnTop === 'boolean' ? obj.alwaysOnTop : false,
     immersiveMode: typeof obj.immersiveMode === 'boolean' ? obj.immersiveMode : false,
