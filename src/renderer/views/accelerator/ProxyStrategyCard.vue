@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { CheckCircle2, ChevronDown, Gauge, Globe, Loader2, RefreshCw, Search, X } from 'lucide-vue-next'
+import { CheckCircle2, ChevronDown, Gauge, Globe, Loader2, RefreshCw, Search, ShieldCheck, X } from 'lucide-vue-next'
 import {
   useShellStore,
   type GoConfig,
@@ -48,11 +48,31 @@ const latencyResult = ref<LatencyTestResult | null>(null)
 const comparingCandidates = ref(false)
 const candidateLatencyMap = ref<Record<string, CandidateLatencyEntry>>({})
 const refreshingSystemProxy = ref(false)
+const enablingCompatMode = ref(false)
+const dismissedCompatUrl = ref<string | null>(null)
 
 let upstreamRequestSeq = 0
 let compareRequestSeq = 0
 let feedbackTimer: number | null = null
 let appliedIconTimer: number | null = null
+
+type CompatProxyKind = 'shimakaze' | 'acgpower'
+
+function detectCompatProxyKind(rawUrl: string): CompatProxyKind | null {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === 'auto' || lower === 'direct') return null
+  try {
+    const normalized = trimmed.includes('://') ? trimmed : `http://${trimmed}`
+    const parsed = new URL(normalized)
+    if (parsed.port === '8099') return 'shimakaze'
+    if (parsed.port === '8123') return 'acgpower'
+  } catch {
+    return null
+  }
+  return null
+}
 
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 const appliedUpstreamUrl = computed(() => (store.goConfig?.upstream_proxy ?? '').trim())
@@ -61,6 +81,47 @@ const isUpstreamDirty = computed(
 )
 const isManagedFollowSystemProxy = computed(
   () => store.managedProxyState.supported && store.managedProxyState.followSystemProxy,
+)
+const effectiveUpstreamUrl = computed(() => {
+  if (isManagedFollowSystemProxy.value) {
+    const mp = store.managedProxyState
+    return mp.appliedMode === 'direct' || mp.appliedDirectMode
+      ? ''
+      : mp.appliedUpstreamProxy.trim()
+  }
+  return directMode.value ? '' : appliedUpstreamUrl.value
+})
+const activeCompatTarget = computed<{ url: string; kind: CompatProxyKind; label: string } | null>(() => {
+  const url = effectiveUpstreamUrl.value
+  const kind = detectCompatProxyKind(url)
+  if (!kind) return null
+  return {
+    url,
+    kind,
+    label:
+      kind === 'acgpower'
+        ? t('accelerator.compatTargetAcgpower')
+        : t('accelerator.compatTargetShimakaze'),
+  }
+})
+const showCompatSuggestion = computed(() => {
+  const target = activeCompatTarget.value
+  return (
+    isConnected.value &&
+    verifyUpstreamTls.value &&
+    !shimakazeMode.value &&
+    target !== null &&
+    dismissedCompatUrl.value !== target.url
+  )
+})
+
+watch(
+  () => activeCompatTarget.value?.url ?? null,
+  (url) => {
+    if (!url || (dismissedCompatUrl.value && dismissedCompatUrl.value !== url)) {
+      dismissedCompatUrl.value = null
+    }
+  },
 )
 
 const systemProxyStatusText = computed(() => {
@@ -215,7 +276,40 @@ function setBooleanConfig(key: BooleanGoConfigKey, next: boolean): void {
   if (key === 'direct_mode') {
     latencyResult.value = null
   }
-  void patchGoConfig({ [key]: next })
+  let dismissedUrl: string | null = null
+  if (key === 'shimakaze_mode' && !next && activeCompatTarget.value) {
+    dismissedUrl = activeCompatTarget.value.url
+    dismissedCompatUrl.value = dismissedUrl
+  }
+  void patchGoConfig({ [key]: next }).then((ok) => {
+    if (!ok && dismissedUrl && dismissedCompatUrl.value === dismissedUrl) {
+      dismissedCompatUrl.value = null
+    }
+  })
+}
+
+function dismissCompatSuggestion(): void {
+  if (activeCompatTarget.value) {
+    dismissedCompatUrl.value = activeCompatTarget.value.url
+  }
+}
+
+async function enableCompatMode(): Promise<void> {
+  if (!isConnected.value || enablingCompatMode.value) return
+  enablingCompatMode.value = true
+  dismissedCompatUrl.value = null
+  try {
+    const ok = await patchGoConfig({ shimakaze_mode: true })
+    if (ok) {
+      showProxyFeedback('emerald', t('accelerator.compatSuggestEnabled'))
+    } else {
+      const errMsg = store.statusMessage || t('accelerator.configApplyFailed')
+      store.statusMessage = null
+      showProxyFeedback('rose', errMsg)
+    }
+  } finally {
+    enablingCompatMode.value = false
+  }
 }
 
 async function commitUpstreamProxy(options?: {
@@ -604,6 +698,44 @@ onBeforeUnmount(() => {
         @compare="handleCompareCandidates"
       />
     </div>
+
+    <UiInsetPanel
+      v-if="showCompatSuggestion && activeCompatTarget"
+      tone="amber"
+      class="text-fs-12 space-y-2 animate-fade-soft"
+      role="region"
+      :aria-label="t('accelerator.compatSuggestTitle', { target: activeCompatTarget.label })"
+    >
+      <div class="flex items-start gap-2">
+        <ShieldCheck class="w-4 h-4 text-sys-amber shrink-0 mt-0.5" />
+        <div class="min-w-0 space-y-1">
+          <div class="font-semibold text-label-primary leading-snug">
+            {{ t('accelerator.compatSuggestTitle', { target: activeCompatTarget.label }) }}
+          </div>
+          <div class="text-fs-115 text-label-secondary leading-relaxed">
+            {{ t('accelerator.compatSuggestDesc', { target: activeCompatTarget.label }) }}
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <UiButton
+          size="xs"
+          variant="ghost"
+          :disabled="enablingCompatMode"
+          @click="dismissCompatSuggestion"
+        >
+          {{ t('accelerator.compatSuggestDismiss') }}
+        </UiButton>
+        <UiButton
+          size="xs"
+          variant="primary"
+          :loading="enablingCompatMode"
+          @click="enableCompatMode"
+        >
+          {{ t('accelerator.compatSuggestEnable') }}
+        </UiButton>
+      </div>
+    </UiInsetPanel>
 
     <UiInsetPanel
       v-if="proxyFeedback"

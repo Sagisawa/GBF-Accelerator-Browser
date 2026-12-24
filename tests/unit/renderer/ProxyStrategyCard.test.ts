@@ -524,4 +524,290 @@ describe('ProxyStrategyCard.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('shows compatibility suggestion banner for port 8099 and enables shimakaze_mode in one click', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://127.0.0.1:7897',
+      shimakaze_mode: false,
+    })
+    vi.spyOn(store, 'detectUpstreamProxies').mockResolvedValue({
+      ok: true,
+      found: true,
+      primary: 'http://127.0.0.1:7897',
+      candidates: [
+        { name: 'Clash Verge (Mixed Port)', url: 'http://127.0.0.1:7897' },
+        { name: '岛风 GO (HTTP)', url: 'http://127.0.0.1:8099' },
+      ],
+    })
+    let resolveCompatPatch: ((ok: boolean) => void) | null = null
+    const applySpy = vi.spyOn(store, 'applyConfigPatch').mockImplementation(async (patch) => {
+      if ('shimakaze_mode' in patch) {
+        return new Promise<boolean>((resolve) => {
+          resolveCompatPatch = (ok) => {
+            if (ok && store.goConfig) {
+              store.goConfig = { ...store.goConfig, ...patch }
+            }
+            resolve(ok)
+          }
+        })
+      }
+      if (store.goConfig) {
+        store.goConfig = { ...store.goConfig, ...patch }
+      }
+      return true
+    })
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('探测本地代理'))!
+      .trigger('click')
+    await flushPromises()
+
+    await wrapper.find('button[title="http://127.0.0.1:8099"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    const enableBtn = wrapper.findAll('button').find((b) => b.text().includes('立即开启'))
+    const dismissBtn = wrapper.findAll('button').find((b) => b.text().includes('暂不开启'))
+    expect(enableBtn).toBeDefined()
+    expect(dismissBtn).toBeDefined()
+
+    await enableBtn!.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    // While in-flight, keep banner mounted so loading/disabled states remain visible.
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+    expect(enableBtn!.attributes('disabled')).toBeDefined()
+    expect(dismissBtn!.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[role="region"][aria-label="建议开启兼容模式（岛风 GO (8099)）"]').exists()).toBe(true)
+
+    resolveCompatPatch!(true)
+    await flushPromises()
+
+    expect(applySpy).toHaveBeenCalledWith({ shimakaze_mode: true })
+    expect(store.goConfig?.shimakaze_mode).toBe(true)
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+    expect(wrapper.text()).toContain('已开启岛风 Go 兼容模式')
+
+    wrapper.unmount()
+  })
+
+  it('dismisses compatibility suggestion until switching away and back, and supports ACGPower 8123', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      shimakaze_mode: false,
+    })
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    const dismissBtn = wrapper.findAll('button').find((b) => b.text().includes('暂不开启'))
+    expect(dismissBtn).toBeDefined()
+    await dismissBtn!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.goConfig = createBaseConfig({ upstream_proxy: 'http://127.0.0.1:7897', shimakaze_mode: false })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.goConfig = createBaseConfig({ upstream_proxy: 'http://127.0.0.1:8099', shimakaze_mode: false })
+    await flushPromises()
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    store.goConfig = createBaseConfig({ upstream_proxy: 'http://127.0.0.1:8123', shimakaze_mode: false })
+    await flushPromises()
+    expect(wrapper.text()).toContain('建议开启兼容模式（ACGPower (8123)）')
+
+    wrapper.unmount()
+  })
+
+  it('shows suggestion for follow-system-proxy auto-detected 8099 and hides it in direct mode or non-matching URLs', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'auto',
+      direct_mode: false,
+      shimakaze_mode: false,
+    })
+    store.managedProxyState = {
+      ...store.managedProxyState,
+      supported: true,
+      followSystemProxy: true,
+      appliedMode: 'auto',
+      appliedUpstreamProxy: 'http://127.0.0.1:8099',
+      appliedDirectMode: false,
+    }
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    store.managedProxyState = {
+      ...store.managedProxyState,
+      appliedMode: 'direct',
+      appliedUpstreamProxy: '',
+      appliedDirectMode: true,
+    }
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.managedProxyState = {
+      ...store.managedProxyState,
+      followSystemProxy: false,
+      appliedMode: 'none',
+      appliedUpstreamProxy: '',
+      appliedDirectMode: false,
+    }
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://127.0.0.1:7897/foo:8099',
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://127.0.0.1:80990',
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      direct_mode: true,
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      direct_mode: false,
+      verify_upstream_tls: false,
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    store.managedProxyState = {
+      ...store.managedProxyState,
+      followSystemProxy: true,
+      appliedMode: 'auto',
+      appliedUpstreamProxy: 'http://127.0.0.1:8099',
+      appliedDirectMode: true,
+    }
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'auto',
+      direct_mode: false,
+      verify_upstream_tls: true,
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    wrapper.unmount()
+  })
+
+  it('keeps suggestion visible and surfaces inline error if enabling compatibility mode fails', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      shimakaze_mode: false,
+    })
+    vi.spyOn(store, 'applyConfigPatch').mockImplementation(async () => {
+      store.statusMessage = '写入配置失败'
+      return false
+    })
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const enableBtn = wrapper.findAll('button').find((b) => b.text().includes('立即开启'))
+    expect(enableBtn).toBeDefined()
+    await enableBtn!.trigger('click')
+    await flushPromises()
+
+    expect(store.statusMessage).toBeNull()
+    expect(wrapper.text()).toContain('写入配置失败')
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+    expect(store.goConfig?.shimakaze_mode).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('does not immediately re-show banner after manually turning shimakaze_mode off on 8099', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      shimakaze_mode: true,
+    })
+    vi.spyOn(store, 'applyConfigPatch').mockImplementation(async (patch) => {
+      if (store.goConfig) {
+        store.goConfig = { ...store.goConfig, ...patch }
+      }
+      return true
+    })
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    const advancedBtn = wrapper.findAll('button').find((b) => b.text().includes('高级策略'))
+    expect(advancedBtn).toBeDefined()
+    await advancedBtn!.trigger('click')
+    await flushPromises()
+
+    const compatSwitch = wrapper.find('button[role="switch"][aria-label="岛风 Go 兼容模式"]')
+    expect(compatSwitch.exists()).toBe(true)
+    await compatSwitch.trigger('click')
+    await flushPromises()
+
+    expect(store.goConfig?.shimakaze_mode).toBe(false)
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    wrapper.unmount()
+  })
+
+  it('rolls back dismissedCompatUrl when manually turning shimakaze_mode off fails', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://127.0.0.1:8099',
+      shimakaze_mode: true,
+    })
+    vi.spyOn(store, 'applyConfigPatch').mockResolvedValue(false)
+
+    const wrapper = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('高级策略'))!
+      .trigger('click')
+    await flushPromises()
+
+    await wrapper.find('button[role="switch"][aria-label="岛风 Go 兼容模式"]').trigger('click')
+    await flushPromises()
+
+    expect(store.goConfig?.shimakaze_mode).toBe(true)
+    expect(wrapper.text()).not.toContain('建议开启兼容模式')
+
+    // If an external config update later sets shimakaze_mode=false, the banner should reappear.
+    store.goConfig = createBaseConfig({ upstream_proxy: 'http://127.0.0.1:8099', shimakaze_mode: false })
+    await flushPromises()
+    expect(wrapper.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    wrapper.unmount()
+  })
 })
