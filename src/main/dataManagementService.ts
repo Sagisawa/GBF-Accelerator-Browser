@@ -575,7 +575,7 @@ export class DataManagementService {
             ...existing,
             ...layoutPrefs,
             ...(layoutPrefs.greeTouchEmulation !== undefined
-              ? { greeTouchAlwaysDefaultMigrated: true }
+              ? { greeTouchOffDefaultMigrated: true }
               : {}),
           })
         }
@@ -949,7 +949,7 @@ export class DataManagementService {
       writeJsonFileSafe(defaultLayoutPath, {
         ...existingLayout,
         ...layoutPrefs,
-        greeTouchAlwaysDefaultMigrated: true,
+        greeTouchOffDefaultMigrated: true,
       })
     }
 

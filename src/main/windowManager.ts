@@ -158,7 +158,7 @@ interface PersistedLayout {
   activeTab: ActiveRightTab
   rightCollapsed: boolean
   detachedPanelMigrated?: boolean
-  greeTouchAlwaysDefaultMigrated?: boolean
+  greeTouchOffDefaultMigrated?: boolean
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
   skipRaidAnimCss?: boolean
@@ -284,7 +284,7 @@ export class WindowManager {
   private activeTab: ActiveRightTab = 'tarou'
   private rightCollapsed = false
   private detachedPanelMigrated = false
-  private greeTouchAlwaysDefaultMigrated = false
+  private greeTouchOffDefaultMigrated = false
   private mobageBarVisible = false
   private gbfSubmenuVisible = false
   /** GREE SP only: controls when mouse input is translated into touch events (see MobileTouchEmulationController). */
@@ -862,12 +862,12 @@ export class WindowManager {
         },
       })
       this.detachedPanelMigrated = true
-      this.greeTouchAlwaysDefaultMigrated = true
+      this.greeTouchOffDefaultMigrated = true
       return
     }
     if (result.status !== 'ok') {
       this.detachedPanelMigrated = true
-      this.greeTouchAlwaysDefaultMigrated = true
+      this.greeTouchOffDefaultMigrated = true
       emitDiagnosticsIfEnabled(this.diagnosticsSink, {
         category: 'viewport',
         event: 'layout-loaded',
@@ -908,15 +908,16 @@ export class WindowManager {
       if (typeof data.skipRaidAnimCss === 'boolean') {
         void this.gameViewCtrl.setSkipRaidAnimCss(data.skipRaidAnimCss)
       }
-      const needsGreeTouchAlwaysMigration = data.greeTouchAlwaysDefaultMigrated !== true
-      if (needsGreeTouchAlwaysMigration) {
-        // One-time upgrade migration: promote existing layouts to the new `'always'` default
-        // once, then persist any subsequent user choice verbatim.
+      const needsGreeTouchOffMigration = data.greeTouchOffDefaultMigrated !== true
+      if (needsGreeTouchOffMigration) {
+        // One-time upgrade migration: GREE game views now pass `--blink-settings=maxTouchPoints=0`
+        // so native mouse works directly; move existing layouts once to the `'off'` default,
+        // then persist any subsequent user choice verbatim.
         this.greeTouchEmulation = DEFAULT_GREE_TOUCH_EMULATION_MODE
       } else if (isGreeTouchEmulationInput(data.greeTouchEmulation)) {
         this.greeTouchEmulation = normalizeGreeTouchEmulationMode(data.greeTouchEmulation)
       }
-      this.greeTouchAlwaysDefaultMigrated = true
+      this.greeTouchOffDefaultMigrated = true
       this.applyGreeTouchEmulation()
       if (typeof data.greeFocusEmulation === 'boolean') {
         this.greeFocusEmulation = data.greeFocusEmulation
@@ -962,16 +963,16 @@ export class WindowManager {
             savedBounds: restoredBounds ? { ...restoredBounds } : null,
             windowBoundsRejected: data.windowBounds !== undefined && rawWindowBounds === undefined,
             detachedPanelMigrationApplied: needsDetachedPanelMigration,
-            greeTouchAlwaysMigrationApplied: needsGreeTouchAlwaysMigration,
+            greeTouchOffMigrationApplied: needsGreeTouchOffMigration,
           },
         })
       }
-      if (needsDetachedPanelMigration || needsGreeTouchAlwaysMigration) {
+      if (needsDetachedPanelMigration || needsGreeTouchOffMigration) {
         this.savePersistedLayout()
       }
     } catch (err) {
       this.detachedPanelMigrated = true
-      this.greeTouchAlwaysDefaultMigrated = true
+      this.greeTouchOffDefaultMigrated = true
       this.diagnosticsSink?.({
         category: 'app',
         event: 'layout-restore-failed',
@@ -988,7 +989,7 @@ export class WindowManager {
         activeTab: this.activeTab,
         rightCollapsed: this.rightCollapsed,
         detachedPanelMigrated: this.detachedPanelMigrated,
-        greeTouchAlwaysDefaultMigrated: this.greeTouchAlwaysDefaultMigrated,
+        greeTouchOffDefaultMigrated: this.greeTouchOffDefaultMigrated,
         mobageBarVisible: this.mobageBarVisible,
         gbfSubmenuVisible: this.gbfSubmenuVisible,
         skipRaidAnimCss: this.gameViewCtrl.isSkipRaidAnimEnabled(),
@@ -3832,8 +3833,9 @@ export class WindowManager {
   }
 
   /**
-   * GREE-only mode for mouse-to-touch translation (`'always'` default across GBF game pages
-   * excluding `#authentication`, `'auto'` for canvas scenes, or `'off'` for native mouse only).
+   * GREE-only fallback mode for mouse-to-touch translation (`'off'` default because GREE game
+   * views pass `--blink-settings=maxTouchPoints=0`, `'auto'` for canvas scenes, or `'always'`
+   * across GBF game pages excluding `#authentication`).
    * Accepts legacy boolean values (`true` -> `'always'`, `false` -> `'off'`).
    */
   async setGreeTouchEmulation(mode: GreeTouchEmulationMode | boolean): Promise<LayoutState> {

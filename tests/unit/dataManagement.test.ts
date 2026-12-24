@@ -110,7 +110,7 @@ function createTestHarness(
       mobageBarVisible: false,
       gbfSubmenuVisible: false,
       skipRaidAnimCss: false,
-      greeTouchEmulation: 'always' as GreeTouchEmulationMode,
+      greeTouchEmulation: 'off' as GreeTouchEmulationMode,
       greeFocusEmulation: true,
       gameZoomFactor: 1,
       alwaysOnTop: false,
@@ -154,7 +154,7 @@ function createTestHarness(
             mobageBarVisible: false,
             gbfSubmenuVisible: false,
             skipRaidAnimCss: false,
-            greeTouchEmulation: 'always',
+            greeTouchEmulation: 'off',
             greeFocusEmulation: true,
             gameZoomFactor: 1,
             alwaysOnTop: false,
@@ -879,11 +879,11 @@ describe('DataManagementService Wave 2 safety', () => {
     ) as {
       rightWidth: number
       greeTouchEmulation: GreeTouchEmulationMode
-      greeTouchAlwaysDefaultMigrated?: boolean
+      greeTouchOffDefaultMigrated?: boolean
     }
     expect(diskLayout.rightWidth).toBe(520)
     expect(diskLayout.greeTouchEmulation).toBe('off')
-    expect(diskLayout.greeTouchAlwaysDefaultMigrated).toBe(true)
+    expect(diskLayout.greeTouchOffDefaultMigrated).toBe(true)
   })
 
   it('preserves three-mode greeTouchEmulation values across browser config import', async () => {

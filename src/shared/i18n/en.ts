@@ -425,10 +425,10 @@ export const en: TranslationSchema = {
       modeAuto: 'Auto',
       modeAlways: 'Always On',
       modeOff: 'Off',
-      description: 'Some GREE animation screens (Draws, Roulette, Results, Uncap, etc.) only respond to touch. Emulation lets mouse clicks work and shows a circle cursor.',
+      description: 'GREE views now run in non-touch mode by default, so regular clicks work with the normal mouse cursor. Enable touch emulation only for multi-touch or special touch-only screens.',
       autoNote: 'Auto: Normal cursor on regular pages; switches to touch circle only on known touch screens.',
-      alwaysNote: 'Always On (default): Circle cursor across all GREE game pages, covering current and future touch-only screens.',
-      offNote: 'Off: Normal cursor everywhere, but touch-only animation screens cannot be clicked.',
+      alwaysNote: 'Always On: Circle cursor across all GREE game pages as a fallback for multi-touch or special screens.',
+      offNote: 'Off (default): Normal system mouse cursor everywhere.',
     },
     greeFocus: {
       title: 'GREE Background Audio',

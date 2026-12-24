@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { isGreeTouchEmulationInput, normalizeGreeTouchEmulationMode } from '../../src/shared/types'
 import {
+  buildGameViewAdditionalArguments,
   isGreeTouchEmulationTargetUrl,
   MOBILE_TOUCH_EMIT_CONFIGURATION,
   MOBILE_TOUCH_MAX_POINTS,
+  MOBILE_ZERO_TOUCH_POINTS_ARG,
   MobileTouchEmulationController,
   type TouchEmulatableWebContents,
 } from '@main/mobileTouchEmulation'
@@ -347,6 +349,13 @@ describe('MobileTouchEmulationController', () => {
   })
 })
 
+describe('buildGameViewAdditionalArguments', () => {
+  it('passes maxTouchPoints=0 strictly for mobile SP (GREE) game views', () => {
+    expect(buildGameViewAdditionalArguments(true)).toEqual([MOBILE_ZERO_TOUCH_POINTS_ARG])
+    expect(buildGameViewAdditionalArguments(false)).toEqual([])
+  })
+})
+
 describe('normalizeGreeTouchEmulationMode', () => {
   it('passes valid mode strings through and maps legacy booleans cleanly', () => {
     expect(isGreeTouchEmulationInput('auto')).toBe(true)
@@ -363,9 +372,9 @@ describe('normalizeGreeTouchEmulationMode', () => {
     expect(normalizeGreeTouchEmulationMode('off')).toBe('off')
     expect(normalizeGreeTouchEmulationMode(true)).toBe('always')
     expect(normalizeGreeTouchEmulationMode(false)).toBe('off')
-    expect(normalizeGreeTouchEmulationMode(undefined)).toBe('always')
-    expect(normalizeGreeTouchEmulationMode('invalid')).toBe('always')
-    expect(normalizeGreeTouchEmulationMode('invalid', 'off')).toBe('off')
+    expect(normalizeGreeTouchEmulationMode(undefined)).toBe('off')
+    expect(normalizeGreeTouchEmulationMode('invalid')).toBe('off')
+    expect(normalizeGreeTouchEmulationMode('invalid', 'auto')).toBe('auto')
   })
 })
 
@@ -558,9 +567,11 @@ describe('isGreeTouchEmulationTargetUrl', () => {
     ).toBe(false)
   })
 
-  it('defaults to always mode matching all non-auth GBF game pages', () => {
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/')).toBe(true)
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage')).toBe(true)
+  it('matches all non-auth GBF game pages in always mode', () => {
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/', 'always')).toBe(true)
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#mypage', 'always')).toBe(
+      true,
+    )
     expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#gacha', 'always')).toBe(
       true,
     )
@@ -583,10 +594,10 @@ describe('isGreeTouchEmulationTargetUrl', () => {
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345', 'always'),
     ).toBe(true)
 
-    // Auth routes still stay off in default/always mode so OAuth runs on the unmodified input model.
-    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#authentication')).toBe(
-      false,
-    )
+    // Auth routes still stay off in always mode so OAuth runs on the unmodified input model.
+    expect(
+      isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#authentication', 'always'),
+    ).toBe(false)
     expect(
       isGreeTouchEmulationTargetUrl(
         'https://game.granbluefantasy.jp/#authentication/gree',
@@ -604,7 +615,10 @@ describe('isGreeTouchEmulationTargetUrl', () => {
     ).toBe(false)
   })
 
-  it('returns false for every URL in off mode', () => {
+  it('defaults to off mode returning false for every URL', () => {
+    expect(isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345')).toBe(
+      false,
+    )
     expect(
       isGreeTouchEmulationTargetUrl('https://game.granbluefantasy.jp/#result/12345', 'off'),
     ).toBe(false)

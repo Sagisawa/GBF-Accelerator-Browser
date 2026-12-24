@@ -324,7 +324,12 @@ import {
   MAX_EXTERNAL_COMPANION_TABS,
 } from '../../src/main/companion/types'
 import { WindowDockManager } from '../../src/main/windowDockManager'
-import { DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_PARTITION } from '../../src/shared/types'
+import {
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_PROFILE_PARTITION,
+  type GameEntryId,
+} from '../../src/shared/types'
 
 const DEFAULT_PROFILE = {
   id: DEFAULT_PROFILE_ID,
@@ -353,7 +358,11 @@ describe('CompanionWindowManager external multi-tab', () => {
     }
   })
 
-  function createManager(dir: string, dockManager: WindowDockManager): CompanionWindowManager {
+  function createManager(
+    dir: string,
+    dockManager: WindowDockManager,
+    gameEntry: GameEntryId = 'web',
+  ): CompanionWindowManager {
     return new CompanionWindowManager({
       profile: DEFAULT_PROFILE,
       partition: DEFAULT_PROFILE_PARTITION,
@@ -362,6 +371,7 @@ describe('CompanionWindowManager external multi-tab', () => {
       dockManager,
       getLanguage: () => 'zh',
       getTheme: () => 'light',
+      getDefaultGameEntry: () => gameEntry,
     })
   }
 
@@ -408,6 +418,38 @@ describe('CompanionWindowManager external multi-tab', () => {
     } finally {
       mgr.closeAll()
       dockManager.dispose()
+    }
+  })
+
+  it('passes maxTouchPoints=0 additionalArguments only for GREE game companion windows', () => {
+    for (const [entry, expectedGameArgs] of [
+      ['gree', ['--blink-settings=maxTouchPoints=0']],
+      ['web', undefined],
+      ['steam', undefined],
+    ] as const) {
+      createdCompanionWindows.length = 0
+      createdWebContentsViews.length = 0
+      const dir = makeTempDir(`companion-zero-touch-${entry}-`)
+      const dockManager = new WindowDockManager({ profileDataDir: dir })
+      const mgr = createManager(dir, dockManager, entry)
+      try {
+        mgr.open({ url: 'https://gbf.wiki/Main_Page' })
+        const extView = createdWebContentsViews.at(-1)!
+        expect(
+          (extView.ctorOpts.webPreferences as { additionalArguments?: string[] } | undefined)
+            ?.additionalArguments,
+        ).toBeUndefined()
+
+        mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+        const gameView = createdWebContentsViews.at(-1)!
+        expect(
+          (gameView.ctorOpts.webPreferences as { additionalArguments?: string[] } | undefined)
+            ?.additionalArguments,
+        ).toEqual(expectedGameArgs)
+      } finally {
+        mgr.closeAll()
+        dockManager.dispose()
+      }
     }
   })
 

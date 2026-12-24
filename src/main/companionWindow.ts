@@ -123,6 +123,7 @@ import {
   type TrackpadSwipeConfig,
 } from './macTrackpadSwipeBack'
 import {
+  buildGameViewAdditionalArguments,
   isGreeTouchEmulationTargetUrl,
   MobileTouchEmulationController,
 } from './mobileTouchEmulation'
@@ -453,8 +454,9 @@ export class CompanionWindowManager {
 
   /**
    * Companion-window counterpart of `GameViewController.setMobileTouchEmulationMode`:
-   * GREE game companion windows only (`'auto'` for known createjs canvas routes, `'always'`
-   * across GBF game pages excluding `#authentication`, or `'off'`). External browser-style
+   * GREE game companion windows only (`'off'` default since GREE game views pass
+   * `--blink-settings=maxTouchPoints=0`, `'auto'` for known createjs canvas routes, or
+   * `'always'` across GBF game pages excluding `#authentication`). External browser-style
    * companion windows are excluded because they do not run the game preload or touch-emulation
    * gesture hooks.
    *
@@ -1067,6 +1069,10 @@ export class CompanionWindowManager {
     win.contentView.addChildView(gameClipView, 0)
 
     const keepRunningInBackground = this.getKeepRunningInBackground?.() ?? true
+    const additionalArguments =
+      windowKind === 'game'
+        ? buildGameViewAdditionalArguments(isMobileGameEntry(this.getDefaultGameEntry()))
+        : []
     const gameView = new WebContentsView({
       webPreferences: {
         partition: this.partition,
@@ -1075,6 +1081,7 @@ export class CompanionWindowManager {
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: !keepRunningInBackground,
+        ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       },
     })
     gameView.setBackgroundColor(bg)

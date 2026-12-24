@@ -9,6 +9,19 @@ import type { DiagnosticsSink } from './diagnostics'
 export const MOBILE_TOUCH_MAX_POINTS = 5
 
 /**
+ * Per-view Blink setting applied strictly to `gree` (mobile SP) game views so
+ * `navigator.maxTouchPoints` reports `0` on touch-capable Windows hosts too.
+ * That keeps GBF's built-in `util/touch` mouse-to-touch shim active (matching
+ * standard Macs and non-touch Windows PCs) with a native mouse cursor and zero
+ * page JS/DOM injection. External / `web` / `steam` views never receive it.
+ */
+export const MOBILE_ZERO_TOUCH_POINTS_ARG = '--blink-settings=maxTouchPoints=0'
+
+export function buildGameViewAdditionalArguments(mobileViewportMode: boolean): string[] {
+  return mobileViewportMode ? [MOBILE_ZERO_TOUCH_POINTS_ARG] : []
+}
+
+/**
  * Documents whose interaction is drawn on a createjs canvas that only accepts touch events.
  *
  * GBF ships two rendering paths for these "productions": the DOM does the clicking on most
@@ -97,9 +110,9 @@ export function isGreeEmulationBaseGameUrl(rawUrl: string): boolean {
 
 /**
  * Whether `rawUrl` should receive GREE touch emulation under the requested `mode`:
- * - `'always'` (default): all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
+ * - `'off'` (default): never (relies on `MOBILE_ZERO_TOUCH_POINTS_ARG` + GBF's `util/touch` shim).
  * - `'auto'`: only the known createjs canvas production routes (`TOUCH_ONLY_SURFACES`).
- * - `'off'`: never.
+ * - `'always'`: all GBF game pages under `isGBFGameApiHost`, excluding `#authentication*`.
  */
 export function isGreeTouchEmulationTargetUrl(
   rawUrl: string,
@@ -144,22 +157,19 @@ export interface TouchEmulatableWebContents {
 }
 
 /**
- * Enables Chromium touch emulation on the GREE mobile-SP game view only.
+ * Optional CDP touch-emulation fallback for the GREE mobile-SP game view only.
  *
- * GBF's SP build renders multiple productions (gacha result, battle result, uncap, Vyrn's
- * stroll, login bonus, and future canvas-driven scenes) into a createjs canvas that calls
- * `createjs.Touch.enable(stage)` unconditionally (the bundled createjs hard-codes
- * `Touch.isSupported()` to `true`). Once enabled, `Stage.handleEvent` only accepts
- * `touchstart`/`touchmove`/`touchend` and silently drops every mouse event, while the
- * Electron renderer never exposes the TouchEvent API — so the prompt frame stalls.
+ * Under GREE's Android mobile UA (`isPcPlatform() === false`), GBF's `util/touch` shim only
+ * translates `mousedown`/`mousemove`/`mouseup` into `touchstart`/`touchmove`/`touchend` when
+ * `!("ontouchstart" in window) && navigator.maxTouchPoints === 0`. On standard Macs and
+ * non-touch Windows PCs that already works natively; on touch-capable Windows hosts
+ * (`maxTouchPoints > 0`), `util/touch` turns off and `createjs.Touch.enable(stage)` drops
+ * mouse clicks.
  *
- * Emulation restores the missing half of that contract for GREE game pages matched by
- * `isGreeTouchEmulationTargetUrl` (`'auto'` limits to `TOUCH_ONLY_SURFACES`, `'always'` covers
- * GBF game pages excluding `#authentication` and non-GBF hosts, `'off'` disables it). Because
- * the emission mode is additive, switching it ON mid-document is harmless; switching it OFF
- * mid-document is not, since the document may have bound touch listeners at load and would
- * then lose them. A full navigation may flip either way, because the next document reads the
- * state at load.
+ * `gree` game views now pass `MOBILE_ZERO_TOUCH_POINTS_ARG` (`--blink-settings=maxTouchPoints=0`)
+ * via `webPreferences.additionalArguments` so normal single-click flows work with the stock
+ * native mouse cursor (default mode `'off'`). This controller stays available as a manual
+ * `'auto'` / `'always'` fallback for multi-touch or any future `isTrusted` / `TouchEvent` check.
  *
  * `web`/`steam` partitions never reach this controller.
  */

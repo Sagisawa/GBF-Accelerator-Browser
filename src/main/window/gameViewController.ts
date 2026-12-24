@@ -53,6 +53,7 @@ import {
 import { GreeAuthReadinessTracker } from '../greeAuthReadiness'
 import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import {
+  buildGameViewAdditionalArguments,
   isGreeTouchEmulationTargetUrl,
   MobileTouchEmulationController,
 } from '../mobileTouchEmulation'
@@ -436,10 +437,11 @@ export class GameViewController {
   }
 
   /**
-   * Applies touch emulation according to `greeTouchEmulationMode` (`'auto'` for known createjs
-   * canvas production routes, `'always'` across GBF game pages excluding `#authentication`,
-   * `'off'` disabled). `targetUrl` lets a navigation handler pass the URL it is about to commit,
-   * since `getURL()` still reports the outgoing document at that point.
+   * Applies optional CDP touch emulation according to `greeTouchEmulationMode` (`'off'` default
+   * since GREE game views pass `--blink-settings=maxTouchPoints=0`, `'auto'` for known createjs
+   * canvas production routes, `'always'` across GBF game pages excluding `#authentication`).
+   * `targetUrl` lets a navigation handler pass the URL it is about to commit, since `getURL()`
+   * still reports the outgoing document at that point.
    *
    * `allowDisable` must stay false for in-document (hash) navigations: a document that
    * loaded with emulation on has already bound touch listeners, and taking them away
@@ -747,6 +749,9 @@ export class GameViewController {
     }
 
     const keepRunning = this.callbacks.getKeepRunningInBackground()
+    const additionalArguments = buildGameViewAdditionalArguments(
+      Boolean(this.callbacks.getMobileViewportMode?.()),
+    )
     const gameView = new WebContentsView({
       webPreferences: {
         partition: this.partition,
@@ -755,6 +760,7 @@ export class GameViewController {
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: !keepRunning,
+        ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       },
     })
     gameView.setBackgroundColor('#0a101c')

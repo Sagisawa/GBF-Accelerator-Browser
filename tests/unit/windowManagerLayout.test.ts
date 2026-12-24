@@ -136,8 +136,10 @@ const {
 
   class MockWebContentsView extends MockView {
     readonly webContents = new MockWebContents()
-    constructor() {
+    readonly ctorOpts: Record<string, unknown>
+    constructor(opts: Record<string, unknown> = {}) {
       super()
+      this.ctorOpts = opts
       createdViews.push(this)
     }
   }
@@ -7058,8 +7060,10 @@ describe('Non-game viewport metrics guard', () => {
       gameWc.emit('dom-ready')
       await new Promise((resolve) => setTimeout(resolve, 0))
 
-      // Default mode `'always'` on `#mypage`: touch emulation IS applied immediately, so
-      // before-mouse-event drives gestures and context-menu passes `{ deferOnMouseDown: true }`.
+      // Default mode `'off'` on `#mypage`: CDP touch emulation is NOT applied, so
+      // before-mouse-event stays inert until `'always'` is explicitly enabled.
+      expect(wm.isMobileTouchEmulationApplied()).toBe(false)
+      await wm.setGreeTouchEmulation('always')
       expect(wm.isMobileTouchEmulationApplied()).toBe(true)
 
       gameWc.emit('before-mouse-event', { preventDefault: vi.fn() }, {
@@ -7133,8 +7137,8 @@ describe('Non-game viewport metrics guard', () => {
     }
   })
 
-  it('migrates legacy persisted layouts to always once on upgrade and preserves later user changes', async () => {
-    for (const legacyValue of [true, false, 'auto', undefined] as const) {
+  it('migrates legacy persisted layouts to off once on upgrade and preserves later user changes', async () => {
+    for (const legacyValue of [true, false, 'auto', 'always', undefined] as const) {
       const dir = makeTempDir(`gree-touch-migrate-${String(legacyValue)}-`)
       const layoutPath = path.join(dir, 'layout.json')
       fs.writeFileSync(
@@ -7144,12 +7148,13 @@ describe('Non-game viewport metrics guard', () => {
           activeTab: 'tarou',
           rightCollapsed: false,
           detachedPanelMigrated: true,
+          greeTouchAlwaysDefaultMigrated: true,
           ...(legacyValue !== undefined ? { greeTouchEmulation: legacyValue } : {}),
         }),
         'utf8',
       )
 
-      // First boot after upgrade migrates once to `'always'` and writes the migration marker.
+      // First boot after upgrade migrates once to `'off'` and writes the migration marker.
       const wm1 = new WindowManager({
         profileDataDir: dir,
         preloadDir: dir,
@@ -7157,13 +7162,13 @@ describe('Non-game viewport metrics guard', () => {
         gameEntry: 'gree',
       })
       try {
-        expect(wm1.getLayoutState().greeTouchEmulation).toBe('always')
+        expect(wm1.getLayoutState().greeTouchEmulation).toBe('off')
         const migratedDisk = JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as {
           greeTouchEmulation?: string
-          greeTouchAlwaysDefaultMigrated?: boolean
+          greeTouchOffDefaultMigrated?: boolean
         }
-        expect(migratedDisk.greeTouchEmulation).toBe('always')
-        expect(migratedDisk.greeTouchAlwaysDefaultMigrated).toBe(true)
+        expect(migratedDisk.greeTouchEmulation).toBe('off')
+        expect(migratedDisk.greeTouchOffDefaultMigrated).toBe(true)
 
         // User explicitly switches to `'auto'`; subsequent restarts must preserve it.
         await wm1.setGreeTouchEmulation('auto')
@@ -7179,7 +7184,7 @@ describe('Non-game viewport metrics guard', () => {
       })
       try {
         expect(wm2.getLayoutState().greeTouchEmulation).toBe('auto')
-        await wm2.setGreeTouchEmulation('off')
+        await wm2.setGreeTouchEmulation('always')
       } finally {
         wm2.dispose()
       }
@@ -7191,9 +7196,34 @@ describe('Non-game viewport metrics guard', () => {
         gameEntry: 'gree',
       })
       try {
-        expect(wm3.getLayoutState().greeTouchEmulation).toBe('off')
+        expect(wm3.getLayoutState().greeTouchEmulation).toBe('always')
       } finally {
         wm3.dispose()
+      }
+    }
+  })
+
+  it('passes maxTouchPoints=0 additionalArguments only when creating GREE game views', () => {
+    for (const [entry, expectedArgs] of [
+      ['gree', ['--blink-settings=maxTouchPoints=0']],
+      ['web', undefined],
+      ['steam', undefined],
+    ] as const) {
+      const dir = makeTempDir(`gree-zero-touch-args-${entry}-`)
+      const wm = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+        gameEntry: entry,
+      })
+      try {
+        const { gameView } = wm.createWindows()
+        const opts = (gameView as unknown as {
+          ctorOpts: { webPreferences?: { additionalArguments?: string[] } }
+        }).ctorOpts
+        expect(opts.webPreferences?.additionalArguments).toEqual(expectedArgs)
+      } finally {
+        wm.dispose()
       }
     }
   })
@@ -7422,7 +7452,7 @@ describe('Non-game viewport metrics guard', () => {
         activeTab: 'accelerator',
         rightCollapsed: true,
         detachedPanelMigrated: true,
-        greeTouchAlwaysDefaultMigrated: true,
+        greeTouchOffDefaultMigrated: true,
         windowBounds: { x: 10, y: 20, width: 50, height: 50 },
       }),
       'utf8',
@@ -7458,7 +7488,7 @@ describe('Non-game viewport metrics guard', () => {
         activeTab: 'tarou',
         rightCollapsed: false,
         detachedPanelMigrated: true,
-        greeTouchAlwaysDefaultMigrated: true,
+        greeTouchOffDefaultMigrated: true,
         windowBounds: { x: 1112, y: 195, width: 320, height: 1040, isMaximized: false },
       }),
       'utf8',
@@ -7745,7 +7775,7 @@ describe('Non-game viewport metrics guard', () => {
         activeTab: 'tarou',
         rightCollapsed: true,
         detachedPanelMigrated: true,
-        greeTouchAlwaysDefaultMigrated: true,
+        greeTouchOffDefaultMigrated: true,
         mobageBarVisible: false,
         gbfSubmenuVisible: false,
         windowBounds: {

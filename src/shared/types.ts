@@ -518,7 +518,7 @@ export function resolveGBFGameOrigin(
 
 export type GreeTouchEmulationMode = 'auto' | 'always' | 'off'
 
-export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'always'
+export const DEFAULT_GREE_TOUCH_EMULATION_MODE: GreeTouchEmulationMode = 'off'
 
 /** Default value for GREE CDP focus emulation (enabled by default for GREE only). */
 export const DEFAULT_GREE_FOCUS_EMULATION = true
@@ -530,7 +530,7 @@ export function isGreeTouchEmulationInput(raw: unknown): raw is GreeTouchEmulati
 
 /**
  * Normalizes persisted/imported GREE touch emulation preferences.
- * Legacy boolean `true` maps to `'always'` (default) and `false` maps to `'off'`.
+ * Legacy boolean `true` maps to `'always'` and `false` maps to `'off'`.
  */
 export function normalizeGreeTouchEmulationMode(
   raw: unknown,
@@ -554,11 +554,13 @@ export interface LayoutState {
   tarouManageOpen: boolean
   skipRaidAnimCss: boolean
   /**
-   * GREE (mobile SP) only: controls when mouse input also emits touch events.
-   * - `'always'` (default): across all GBF game pages (excluding `#authentication` and non-GBF hosts).
+   * GREE (mobile SP) only: optional CDP fallback controlling when mouse input also emits touch events.
+   * GREE game views already pass `--blink-settings=maxTouchPoints=0` so GBF's built-in `util/touch`
+   * shim keeps native mouse working on touch-capable Windows hosts.
+   * - `'off'` (default): disabled; always uses the stock native mouse cursor.
    * - `'auto'`: only on the known createjs canvas production routes
    *   (`TOUCH_ONLY_SURFACES` in `src/main/mobileTouchEmulation.ts`).
-   * - `'off'`: disabled; always uses the stock native mouse cursor.
+   * - `'always'`: across all GBF game pages (excluding `#authentication` and non-GBF hosts).
    * Ignored for `web`/`steam` entries.
    */
   greeTouchEmulation: GreeTouchEmulationMode
