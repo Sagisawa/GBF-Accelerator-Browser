@@ -138,8 +138,10 @@ constexpr UINT_PTR kChildSnapSubclassId = 0x47424643;       // 'GBFC'
 constexpr UINT_PTR kCursorWatchSubclassId = 0x47424357;     // 'GBCW'
 constexpr UINT_PTR kChildCursorWatchSubclassId = 0x47424343;// 'GBCC'
 constexpr UINT_PTR kCursorThrottleTimerId = 0x47424354;     // 'GBCT'
+constexpr UINT_PTR kCursorChildRescanTimerId = 0x47424352;  // 'GBCR'
 constexpr UINT kWmStartNativeDrag = WM_APP + 0x5A3;
 constexpr ULONGLONG kCursorNotifyMinIntervalMs = 16;
+constexpr UINT kCursorChildRescanDelaysMs[] = {32u, 120u, 400u};
 
 struct SubclassState {
   HWND hwnd = nullptr;
@@ -166,6 +168,9 @@ struct CursorWatchState {
   napi_threadsafe_function tsfn = nullptr;
   bool notifyPending = false;
   bool trailingTimerArmed = false;
+  bool childRescanTimerArmed = false;
+  size_t childRescanStage = 0;
+  bool wasIconic = false;
   bool clientLeaveArmed = false;
   bool ncLeaveArmed = false;
   ULONGLONG lastNotifyTick = 0;
@@ -897,6 +902,7 @@ static LRESULT CALLBACK ChildCursorWatchProc(HWND hwnd,
 
   switch (msg) {
     case WM_MOUSEMOVE: {
+      if (!IsChild(state->hwnd, hwnd)) break;
       if (state->armedLeaveChildren.find(hwnd) == state->armedLeaveChildren.end() &&
           armClientMouseLeave(hwnd)) {
         state->armedLeaveChildren.insert(hwnd);
@@ -907,6 +913,7 @@ static LRESULT CALLBACK ChildCursorWatchProc(HWND hwnd,
 
     case WM_MOUSELEAVE: {
       state->armedLeaveChildren.erase(hwnd);
+      if (!IsChild(state->hwnd, hwnd)) break;
       notifyCursorWatch(state, true);
       break;
     }
@@ -925,28 +932,81 @@ static LRESULT CALLBACK ChildCursorWatchProc(HWND hwnd,
   return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-static void attachChildCursorWatch(CursorWatchState* state, HWND child) {
-  if (!state || !child || child == state->hwnd || !IsWindow(child)) return;
-  if (!IsChild(state->hwnd, child)) return;
-  if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) return;
-  if (state->childHwnds.find(child) != state->childHwnds.end()) return;
+static bool attachChildCursorWatch(CursorWatchState* state, HWND child) {
+  if (!state || !child || child == state->hwnd || !IsWindow(child)) return false;
+  if (!IsChild(state->hwnd, child)) return false;
+  if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) return false;
+  if (state->childHwnds.find(child) != state->childHwnds.end()) return false;
   if (SetWindowSubclass(child,
                         ChildCursorWatchProc,
                         kChildCursorWatchSubclassId,
                         reinterpret_cast<DWORD_PTR>(state))) {
     state->childHwnds.insert(child);
+    return true;
   }
+  return false;
 }
 
+struct ChildCursorEnumCtx {
+  CursorWatchState* state = nullptr;
+  bool attachedAny = false;
+};
+
 static BOOL CALLBACK enumChildCursorWatchProc(HWND child, LPARAM lParam) {
-  auto* state = reinterpret_cast<CursorWatchState*>(lParam);
-  attachChildCursorWatch(state, child);
+  auto* ctx = reinterpret_cast<ChildCursorEnumCtx*>(lParam);
+  if (ctx && attachChildCursorWatch(ctx->state, child)) {
+    ctx->attachedAny = true;
+  }
   return TRUE;
 }
 
-static void ensureChildCursorWatches(CursorWatchState* state) {
+static bool ensureChildCursorWatches(CursorWatchState* state) {
+  if (!state || !state->hwnd || !IsWindow(state->hwnd)) return false;
+  ChildCursorEnumCtx ctx{state, false};
+  EnumChildWindows(state->hwnd, enumChildCursorWatchProc, reinterpret_cast<LPARAM>(&ctx));
+  return ctx.attachedAny;
+}
+
+static void stopChildCursorRescanTimer(CursorWatchState* state) {
+  if (!state) return;
+  if (state->childRescanTimerArmed && IsWindow(state->hwnd)) {
+    KillTimer(state->hwnd, kCursorChildRescanTimerId);
+  }
+  state->childRescanTimerArmed = false;
+  state->childRescanStage = 0;
+}
+
+static void armNextChildCursorRescan(CursorWatchState* state) {
+  if (!state || !IsWindow(state->hwnd)) return;
+  constexpr size_t kStageCount =
+      sizeof(kCursorChildRescanDelaysMs) / sizeof(kCursorChildRescanDelaysMs[0]);
+  if (state->childRescanStage >= kStageCount) {
+    stopChildCursorRescanTimer(state);
+    return;
+  }
+  const UINT delayMs = kCursorChildRescanDelaysMs[state->childRescanStage++];
+  if (SetTimer(state->hwnd, kCursorChildRescanTimerId, delayMs, nullptr) != 0) {
+    state->childRescanTimerArmed = true;
+  } else {
+    state->childRescanTimerArmed = false;
+  }
+}
+
+static void rescanChildCursorWatches(CursorWatchState* state, bool notifyIfAttached) {
   if (!state || !state->hwnd || !IsWindow(state->hwnd)) return;
-  EnumChildWindows(state->hwnd, enumChildCursorWatchProc, reinterpret_cast<LPARAM>(state));
+  const bool attachedAny = ensureChildCursorWatches(state);
+  if (notifyIfAttached && attachedAny) {
+    notifyCursorWatch(state, true);
+  }
+}
+
+static void scheduleChildCursorRescan(CursorWatchState* state, bool notifyIfAttached) {
+  if (!state || !state->hwnd || !IsWindow(state->hwnd)) return;
+  rescanChildCursorWatches(state, notifyIfAttached);
+  if (!state->childRescanTimerArmed) {
+    state->childRescanStage = 0;
+    armNextChildCursorRescan(state);
+  }
 }
 
 static LRESULT CALLBACK CursorWatchProc(HWND hwnd,
@@ -962,6 +1022,7 @@ static void cleanupCursorWatchState(HWND hwnd, CursorWatchState* state, bool rem
     KillTimer(hwnd, kCursorThrottleTimerId);
     state->trailingTimerArmed = false;
   }
+  stopChildCursorRescanTimer(state);
   for (HWND child : state->childHwnds) {
     if (IsWindow(child)) {
       RemoveWindowSubclass(child, ChildCursorWatchProc, kChildCursorWatchSubclassId);
@@ -1035,6 +1096,52 @@ static LRESULT CALLBACK CursorWatchProc(HWND hwnd,
       if (wParam == kCursorThrottleTimerId) {
         emitCursorWatchNow(state);
         return 0;
+      }
+      if (wParam == kCursorChildRescanTimerId) {
+        rescanChildCursorWatches(state, true);
+        armNextChildCursorRescan(state);
+        return 0;
+      }
+      break;
+    }
+
+    case WM_SHOWWINDOW: {
+      if (wParam != FALSE) {
+        scheduleChildCursorRescan(state, true);
+      }
+      break;
+    }
+
+    case WM_ACTIVATE: {
+      if (LOWORD(wParam) != WA_INACTIVE) {
+        scheduleChildCursorRescan(state, true);
+      }
+      break;
+    }
+
+    case WM_SETFOCUS: {
+      scheduleChildCursorRescan(state, true);
+      break;
+    }
+
+    case WM_SIZE: {
+      if (wParam == SIZE_MINIMIZED) {
+        state->wasIconic = true;
+        state->armedLeaveChildren.clear();
+        stopChildCursorRescanTimer(state);
+      } else if ((wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED) && state->wasIconic) {
+        state->wasIconic = false;
+        scheduleChildCursorRescan(state, true);
+      }
+      break;
+    }
+
+    case WM_WINDOWPOSCHANGED: {
+      if (lParam != 0) {
+        const auto* wp = reinterpret_cast<const WINDOWPOS*>(lParam);
+        if ((wp->flags & SWP_SHOWWINDOW) != 0) {
+          scheduleChildCursorRescan(state, true);
+        }
       }
       break;
     }
@@ -1267,6 +1374,7 @@ static napi_value attachCursorWatch(napi_env env, napi_callback_info info) {
   auto* state = new CursorWatchState();
   state->hwnd = hwnd;
   state->generation = ++g_cursorWatchGen;
+  state->wasIconic = IsIconic(hwnd) != FALSE;
 
   auto* cbCtx = new CursorWatchCallbackCtx{hwnd, state->generation};
 
@@ -1296,7 +1404,7 @@ static napi_value attachCursorWatch(napi_env env, napi_callback_info info) {
   }
 
   g_cursorStates[hwnd] = state;
-  ensureChildCursorWatches(state);
+  scheduleChildCursorRescan(state, false);
   return makeBool(env, true);
 }
 
