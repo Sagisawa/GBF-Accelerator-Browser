@@ -55,6 +55,12 @@ if (rootEl) {
     controller.handlePointerLeave()
   })
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      controller.handlePointerLeave()
+    }
+  })
+
   attachBookmarkOverlayMouseHandlers({
     rootEl,
     isHoverBindEnabled: () => Boolean(controller.getCurrentState()?.config.hoverBindEnabled),

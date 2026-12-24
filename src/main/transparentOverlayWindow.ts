@@ -175,6 +175,7 @@ export class TransparentOverlayWindow {
 
   private overlayWindow: BrowserWindow | null = null
   private parentWindow: BaseWindow | null = null
+  private shown = false
   private ready = false
   private loadFailed = false
   private rendererGone = false
@@ -225,6 +226,7 @@ export class TransparentOverlayWindow {
       return
     }
     this.disposed = false
+    this.shown = false
     this.clearLoadRetryTimer()
     this.loadFailed = false
     this.rendererGone = false
@@ -369,6 +371,14 @@ export class TransparentOverlayWindow {
       this.tryRecreateOverlay()
     })
 
+    overlay.on('show', () => {
+      if (this.overlayWindow !== overlay || this.disposed || this.shown) return
+      // OS (e.g. parent minimize -> restore) resurfaced an explicitly hidden child overlay.
+      if (!overlay.isDestroyed() && overlay.isVisible()) {
+        overlay.hide()
+      }
+    })
+
     overlay.on('closed', () => {
       if (this.overlayWindow !== overlay) return
       setWindowOpacityFloor(overlay, null)
@@ -379,6 +389,7 @@ export class TransparentOverlayWindow {
       this.lastForwardedLocal = null
       this.overlayWindow = null
       this.parentWindow = null
+      this.shown = false
       this.ready = false
       this.loadFailed = false
       this.rendererGone = false
@@ -431,6 +442,7 @@ export class TransparentOverlayWindow {
     this.clearLoadRetryTimer()
     this.stopCursorTracking()
     this.overlayWindow = null
+    this.shown = false
     this.ready = false
     this.loadFailed = false
     this.rendererGone = false
@@ -559,7 +571,12 @@ export class TransparentOverlayWindow {
   }
 
   isVisible(): boolean {
-    return Boolean(this.overlayWindow && !this.overlayWindow.isDestroyed() && this.overlayWindow.isVisible())
+    return Boolean(
+      this.shown &&
+        this.overlayWindow &&
+        !this.overlayWindow.isDestroyed() &&
+        this.overlayWindow.isVisible(),
+    )
   }
 
   ownsWebContents(wc: WebContents): boolean {
@@ -729,6 +746,7 @@ export class TransparentOverlayWindow {
         this.overlayWindow.setAlwaysOnTop(parentOnTop, this.alwaysOnTopLevel ?? 'floating')
       }
     }
+    this.shown = true
     if (!wasVisible) {
       this.overlayWindow.showInactive()
       if (
@@ -743,12 +761,17 @@ export class TransparentOverlayWindow {
   }
 
   hide(): void {
+    const wasShown = this.shown
+    this.shown = false
     this.stopCursorTracking()
     this.cursorWasInside = false
     this.lastForwardedLocal = null
     this.interactionActive = false
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
-    if (this.overlayWindow.isVisible()) {
+    // When a parent window minimizes, macOS AppKit / Win32 may hide child/owned overlays before
+    // our `minimize` listener runs (`isVisible()` is already false). Still issue `hide()` once
+    // when previously shown so the OS does not auto-resurface the overlay without cursor tracking.
+    if (this.overlayWindow.isVisible() || wasShown) {
       this.overlayWindow.hide()
     }
   }
@@ -773,6 +796,7 @@ export class TransparentOverlayWindow {
     }
     this.overlayWindow = null
     this.parentWindow = null
+    this.shown = false
     this.ready = false
     this.loadFailed = false
     this.rendererGone = false

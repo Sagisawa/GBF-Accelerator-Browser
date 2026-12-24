@@ -1889,4 +1889,234 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('re-arms darwin cursor tracking for BookmarkOverlay and FloatingBallOverlay after OS minimize/restore hides and resurfaces child windows', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const bookmarkOverlay = new BookmarkOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+    const floatingBallOverlay = new FloatingBallOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+
+    const clipBounds = { x: 100, y: 50, width: 400, height: 600 }
+    const bookmarkState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+    }
+    const ballState = createDefaultFloatingBallState()
+    ballState.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
+
+    const emitMacMouseMove = (): void => {
+      for (const listener of Array.from(macMouseListeners)) {
+        listener()
+      }
+    }
+
+    try {
+      bookmarkOverlay.init(parent)
+      floatingBallOverlay.init(parent)
+
+      bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
+      const bookmarkWin = createdWindows[createdWindows.length - 1]
+      bookmarkWin.webContents.emit('did-finish-load')
+
+      floatingBallOverlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      const ballWin = createdWindows[createdWindows.length - 1]
+      ballWin.webContents.emit('did-finish-load')
+
+      expect(macMouseListeners.size).toBe(2)
+
+      // Simulate AppKit miniaturizing parent: OS flips child windows' isVisible() to false
+      // BEFORE Electron emits mainWindow's `minimize` event.
+      ;(bookmarkWin as unknown as { visible: boolean }).visible = false
+      ;(ballWin as unknown as { visible: boolean }).visible = false
+      bookmarkWin.hide.mockClear()
+      ballWin.hide.mockClear()
+
+      bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
+      floatingBallOverlay.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      expect(macMouseListeners.size).toBe(0)
+      // Must still call native hide() once so AppKit/Win32 does not auto-resurface hidden overlays.
+      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
+      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+
+      // Repeated hide while already hidden must remain a no-op.
+      bookmarkOverlay.hideImmediate()
+      floatingBallOverlay.hideImmediate()
+      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
+      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+
+      // Even if the OS still auto-resurfaces the child windows before `restore` fires
+      // (isVisible() already true), syncLayout must still re-arm cursor tracking.
+      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
+      ;(ballWin as unknown as { visible: boolean }).visible = true
+
+      bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
+      floatingBallOverlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      expect(macMouseListeners.size).toBe(2)
+
+      // Verify both overlays actively respond to cursor moves again after restore.
+      bookmarkWin.webContents.sendInputEvent.mockClear()
+      cursorState.x = 120
+      cursorState.y = 140
+      emitMacMouseMove()
+      expect(bookmarkWin.webContents.sendInputEvent).toHaveBeenCalledWith({
+        type: 'mouseMove',
+        x: 20,
+        y: 56,
+      })
+
+      const ballPos = floatingBallOverlay.getCurrentSnapshot()!.balls[0].pixelPos
+      ballWin.setIgnoreMouseEvents.mockClear()
+      cursorState.x = clipBounds.x + ballPos.x + 20
+      cursorState.y = clipBounds.y + ballPos.y + 20
+      emitMacMouseMove()
+      expect(ballWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+    } finally {
+      bookmarkOverlay.dispose()
+      floatingBallOverlay.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('re-arms win32 native cursor watch for BookmarkOverlay and FloatingBallOverlay after minimize/restore and hides unexpectedly resurfaced overlays', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    winCursorWatchState.enabled = true
+    cursorState.x = 0
+    cursorState.y = 0
+
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const bookmarkOverlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const floatingBallOverlay = new FloatingBallOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+
+    const clipBounds = { x: 100, y: 50, width: 400, height: 600 }
+    const bookmarkState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+    }
+    const ballState = createDefaultFloatingBallState()
+    ballState.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
+
+    try {
+      bookmarkOverlay.init(parent)
+      floatingBallOverlay.init(parent)
+
+      bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
+      const bookmarkWin = createdWindows[createdWindows.length - 1]
+      bookmarkWin.webContents.emit('did-finish-load')
+
+      floatingBallOverlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const ballWin = createdWindows[createdWindows.length - 1]
+      ballWin.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(2)
+
+      // Simulate Win32 ShowOwnedPopups(FALSE) clearing visibility before `minimize` runs.
+      ;(bookmarkWin as unknown as { visible: boolean }).visible = false
+      ;(ballWin as unknown as { visible: boolean }).visible = false
+      bookmarkWin.hide.mockClear()
+      ballWin.hide.mockClear()
+
+      bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
+      floatingBallOverlay.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+
+      expect(winCursorWatchState.listenersByWin.has(parent)).toBe(false)
+      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
+      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+
+      // If the OS resurfaces a still-hidden overlay (e.g. feature disabled while minimized),
+      // the `show` guard hides it immediately so it cannot linger as a click-through ghost.
+      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
+      bookmarkWin.emit('show')
+      expect(bookmarkWin.hide).toHaveBeenCalledTimes(2)
+      expect(bookmarkWin.isVisible()).toBe(false)
+
+      // Even if the OS resurfaces both overlays before `restore` runs, syncLayout re-arms watches.
+      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
+      ;(ballWin as unknown as { visible: boolean }).visible = true
+
+      bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
+      floatingBallOverlay.syncLayout({
+        visible: true,
+        clipBounds,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      await Promise.resolve()
+
+      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(2)
+
+      bookmarkWin.webContents.send.mockClear()
+      cursorState.x = 120
+      cursorState.y = 140
+      winCursorWatchState.emit(parent)
+      expect(bookmarkWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'move',
+        x: 20,
+        y: 56,
+      })
+
+      const ballPos = floatingBallOverlay.getCurrentSnapshot()!.balls[0].pixelPos
+      ballWin.setIgnoreMouseEvents.mockClear()
+      cursorState.x = clipBounds.x + ballPos.x + 20
+      cursorState.y = clipBounds.y + ballPos.y + 20
+      winCursorWatchState.emit(parent)
+      expect(ballWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+    } finally {
+      bookmarkOverlay.dispose()
+      floatingBallOverlay.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

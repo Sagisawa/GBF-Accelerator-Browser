@@ -551,6 +551,15 @@ window.addEventListener('blur', () => {
   setInteractiveSafe(false)
 })
 
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return
+  if (activeBallId !== null || isDragging) {
+    cancelActiveInteraction()
+    return
+  }
+  setInteractiveSafe(false)
+})
+
 let receivedPushSnapshot = false
 window.floatingBallOverlay?.onSnapshot((snapshot) => {
   receivedPushSnapshot = true

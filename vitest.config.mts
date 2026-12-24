@@ -2,8 +2,23 @@ import { resolve } from 'node:path'
 import { defineConfig, type ViteUserConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
+const VIRTUAL_PLATFORM_FONTS_ID = 'virtual:platform-fonts'
+const RESOLVED_VIRTUAL_PLATFORM_FONTS_ID = `\0${VIRTUAL_PLATFORM_FONTS_ID}`
+
+function virtualPlatformFontsStubPlugin() {
+  return {
+    name: 'virtual-platform-fonts-test-stub',
+    resolveId(id: string) {
+      return id === VIRTUAL_PLATFORM_FONTS_ID ? RESOLVED_VIRTUAL_PLATFORM_FONTS_ID : null
+    },
+    load(id: string) {
+      return id === RESOLVED_VIRTUAL_PLATFORM_FONTS_ID ? 'export {}\n' : null
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [vue()] as unknown as NonNullable<ViteUserConfig['plugins']>,
+  plugins: [vue(), virtualPlatformFontsStubPlugin()] as unknown as NonNullable<ViteUserConfig['plugins']>,
   resolve: {
     alias: {
       '@shared': resolve(__dirname, 'src/shared'),
