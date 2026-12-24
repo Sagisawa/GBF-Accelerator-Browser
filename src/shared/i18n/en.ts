@@ -436,7 +436,7 @@ export const en: TranslationSchema = {
       ariaLabel: 'Toggle GREE background audio focus emulation',
       description: 'The GREE mobile edition lacks the PC "Play sound when inactive" option. Enabling this uses CDP focus emulation to keep the page focused and visible when unfocused, minimized, or clicking letterboxing, with zero page JS/DOM injection and no reload required.',
       offNote: 'Off: Follow the game page’s standard unfocused mute and visibility behavior.',
-      onNote: 'Focus emulation is active (default): inputs, menus, or power-saving logic relying on blur / visibilitychange may behave differently, and page telemetry sees a focused state while the window is unfocused. Boss-key audio muting still works.',
+      onNote: 'On (default): Game audio stays active when unfocused or minimized, and boss-key mute still works. Turn off anytime if you want pages (including occasional inputs or menus) to follow real focus state.',
       bgThrottleWarning: 'Keep Running in Background is currently off, so Chromium may still throttle audio or timers in the background.',
     },
     userscripts: {

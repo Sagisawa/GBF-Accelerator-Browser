@@ -701,7 +701,7 @@ watch(
         </p>
 
         <UiInsetPanel
-          :tone="store.layout.greeFocusEmulation ? 'amber' : 'sky'"
+          :tone="store.layout.greeFocusEmulation ? 'emerald' : 'sky'"
           class="text-fs-12"
         >
           {{ t(store.layout.greeFocusEmulation ? 'settings.greeFocus.onNote' : 'settings.greeFocus.offNote') }}
