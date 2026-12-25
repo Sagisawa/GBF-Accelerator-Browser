@@ -13,8 +13,10 @@ import {
   getImmersiveModeShortcutLabel,
 } from '@shared/platform'
 import {
+  areTopToolbarConfigsEqual,
   getToolbarItemVisibility,
   sanitizeTopToolbarConfig,
+  type TopToolbarConfig,
 } from '@shared/toolbar'
 import {
   DEFAULT_PROFILE_NAME,
@@ -24,6 +26,7 @@ import {
   sanitizeTopChromeTier,
 } from '@shared/types'
 import { useI18n } from '../i18n'
+import { observeElementWidth } from '../lib/observeElementWidth'
 import { getNextCycledTopChromeTier } from '../lib/topChromeDrag'
 import {
   computeTopToolbarLayout,
@@ -83,7 +86,7 @@ const displayProfileName = computed(() => {
 const innerToolbarRef = ref<HTMLElement | null>(null)
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
 const measuredInnerWidth = ref(0)
-let innerResizeObserver: ResizeObserver | null = null
+let stopInnerWidthObserver: (() => void) | null = null
 
 const effectiveInnerWidth = computed(() => {
   if (measuredInnerWidth.value > 0) return measuredInnerWidth.value
@@ -94,7 +97,7 @@ const effectiveInnerWidth = computed(() => {
 })
 
 function onWindowResize(): void {
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && window.innerWidth !== viewportWidth.value) {
     viewportWidth.value = window.innerWidth
   }
 }
@@ -278,13 +281,9 @@ onMounted(() => {
   }
   const el = innerToolbarRef.value
   if (el) {
-    measuredInnerWidth.value = el.clientWidth
-    if (typeof ResizeObserver !== 'undefined') {
-      innerResizeObserver = new ResizeObserver(() => {
-        measuredInnerWidth.value = el.clientWidth
-      })
-      innerResizeObserver.observe(el)
-    }
+    stopInnerWidthObserver = observeElementWidth(el, (width) => {
+      measuredInnerWidth.value = width
+    })
   }
   unsubscribeMaxBtnState = store.subscribeWindowMaxButtonState((state) => {
     nativeMaxBtnHovered.value = Boolean(state?.hovered)
@@ -303,8 +302,8 @@ onBeforeUnmount(() => {
       copiedUrlTimer = null
     }
   }
-  innerResizeObserver?.disconnect()
-  innerResizeObserver = null
+  stopInnerWidthObserver?.()
+  stopInnerWidthObserver = null
   unsubscribeMaxBtnState?.()
   unsubscribeMaxBtnState = null
   unsubscribeFocusAddressBar?.()
@@ -396,9 +395,13 @@ const toolbarFloatingBallCount = computed(() =>
     : 0,
 )
 
-const effectiveTopToolbarConfig = computed(() =>
-  sanitizeTopToolbarConfig(store.appSettings.topToolbar),
-)
+const effectiveTopToolbarConfig = computed<TopToolbarConfig>((prev) => {
+  const raw = store.appSettings.topToolbar
+  if (prev && raw && areTopToolbarConfigsEqual(prev, raw)) {
+    return prev
+  }
+  return sanitizeTopToolbarConfig(raw)
+})
 
 const muteVisibility = computed(() =>
   getToolbarItemVisibility(effectiveTopToolbarConfig.value, 'mute'),

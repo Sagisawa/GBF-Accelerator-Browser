@@ -305,3 +305,39 @@ export function createShellLogBuffer(maxLogs = 150): ShellLogBuffer {
 
   return { maxLogs, normalizeLogEntry, stampLogEntries }
 }
+
+/**
+ * Patches a reactive plain object in place, writing only keys whose values actually changed
+ * and deleting keys absent from `next`.
+ *
+ * Preserving object identity prevents an IPC snapshot with a single mutated field (such as
+ * `layout.currentUrl` on GBF page transitions) from waking components and computeds that only
+ * read unrelated sibling properties.
+ */
+export function patchReactiveRecord<T extends object>(
+  target: T,
+  next: T,
+  comparators?: Partial<{ [K in keyof T]: (prev: T[K], next: T[K]) => boolean }>,
+): void {
+  const targetRec = target as Record<string, unknown>
+  const nextRec = next as Record<string, unknown>
+  const compRec = comparators as
+    | Record<string, ((prev: unknown, next: unknown) => boolean) | undefined>
+    | undefined
+  for (const key of Object.keys(nextRec)) {
+    const prevVal = targetRec[key]
+    const nextVal = nextRec[key]
+    const eq = compRec?.[key]
+    const unchanged = eq
+      ? prevVal !== undefined && nextVal !== undefined && eq(prevVal, nextVal)
+      : Object.is(prevVal, nextVal)
+    if (!unchanged) {
+      targetRec[key] = nextVal
+    }
+  }
+  for (const key of Object.keys(targetRec)) {
+    if (!(key in nextRec)) {
+      delete targetRec[key]
+    }
+  }
+}

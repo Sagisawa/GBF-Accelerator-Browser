@@ -584,4 +584,67 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
 
     wrapper.unmount()
   })
+
+  it('snapshots row bounds once on vertical drag start instead of measuring every row per pointermove', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({
+      ...DEFAULT_APP_SETTINGS,
+      topToolbar: createDefaultTopToolbarConfig(),
+    })
+    vi.spyOn(store, 'setTopToolbar').mockImplementation(async (next) => {
+      store.appSettings.topToolbar = next
+      return store.appSettings
+    })
+
+    const wrapper = mount(TopToolbarEditorModal, { global: { plugins: [pinia] } })
+    const rows = wrapper.findAll('[data-toolbar-row]')
+    expect(rows.length).toBeGreaterThanOrEqual(3)
+
+    const rectCalls = vi.fn()
+    rows.forEach((row, index) => {
+      vi.spyOn(row.element, 'getBoundingClientRect').mockImplementation(() => {
+        rectCalls()
+        return {
+          x: 0,
+          y: index * 48,
+          top: index * 48,
+          bottom: (index + 1) * 48,
+          left: 0,
+          right: 360,
+          width: 360,
+          height: 48,
+          toJSON: () => ({}),
+        } as DOMRect
+      })
+    })
+
+    const rightBefore = store.appSettings.topToolbar.items
+      .filter((i) => i.zone === 'right')
+      .map((i) => i.id)
+    const dragId = rightBefore[2]!
+    const grip = wrapper.get(`[data-testid="top-toolbar-grip-${dragId}"]`)
+
+    await grip.trigger('pointerdown', { button: 0, pointerId: 1, clientY: 120 })
+    // Clicking the grip without dragging past the 4px threshold performs zero DOM measurement
+    expect(rectCalls).not.toHaveBeenCalled()
+
+    // Dispatch many pointermove events: row geometry is snapshotted once on drag activation only
+    for (let y = 110; y >= 10; y -= 10) {
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientY: y }))
+    }
+    expect(rectCalls).toHaveBeenCalledTimes(rows.length)
+
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 10 }))
+    await wrapper.vm.$nextTick()
+
+    const rightAfter = store.appSettings.topToolbar.items
+      .filter((i) => i.zone === 'right')
+      .map((i) => i.id)
+    expect(rightAfter[0]).toBe(dragId)
+    expect(rectCalls).toHaveBeenCalledTimes(rows.length)
+
+    wrapper.unmount()
+  })
 })

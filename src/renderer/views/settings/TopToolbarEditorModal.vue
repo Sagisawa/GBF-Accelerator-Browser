@@ -238,24 +238,29 @@ function isMultiModeItem(id: ToolbarItemId): boolean {
   return getToolbarItemDefinition(id).allowedModes.length > 2
 }
 
+const multiOnlyModeOptions = computed<
+  ReadonlyArray<{ value: ToolbarVisibilityMode; label: string }>
+>(() => [
+  { value: 'hidden', label: t('settings.window.topToolbarModeHidden') },
+  { value: 'multi-only', label: t('settings.window.topToolbarModeMultiOnly') },
+  { value: 'always', label: t('settings.window.topToolbarModeAlways') },
+])
+
+const whenActiveModeOptions = computed<
+  ReadonlyArray<{ value: ToolbarVisibilityMode; label: string }>
+>(() => [
+  { value: 'hidden', label: t('settings.window.topToolbarModeHidden') },
+  { value: 'when-active', label: t('settings.window.topToolbarModeWhenActive') },
+  { value: 'always', label: t('settings.window.topToolbarModeAlways') },
+])
+
 function getModeControlOptions(
   id: ToolbarItemId,
 ): ReadonlyArray<{ value: ToolbarVisibilityMode; label: string }> {
   const allowed = getToolbarItemDefinition(id).allowedModes
-  const midMode: ToolbarVisibilityMode = allowed.includes('multi-only')
-    ? 'multi-only'
-    : 'when-active'
-  return [
-    { value: 'hidden', label: t('settings.window.topToolbarModeHidden') },
-    {
-      value: midMode,
-      label:
-        midMode === 'multi-only'
-          ? t('settings.window.topToolbarModeMultiOnly')
-          : t('settings.window.topToolbarModeWhenActive'),
-    },
-    { value: 'always', label: t('settings.window.topToolbarModeAlways') },
-  ]
+  return allowed.includes('multi-only')
+    ? multiOnlyModeOptions.value
+    : whenActiveModeOptions.value
 }
 
 const activeToolbarBalls = computed(() =>
@@ -377,12 +382,23 @@ interface VerticalDragState {
   itemId: ToolbarItemId
   fromPos: number
   startY: number
+  rowMidYs: number[]
+  scrollTopAtSnapshot: number
 }
 
 const listRef = ref<HTMLElement | null>(null)
 let pendingDrag: VerticalDragState | null = null
+let dragRafId: number | null = null
+let latestDragClientY = 0
 const draggingItemId = ref<ToolbarItemId | null>(null)
 const dropTarget = ref<{ index: number; side: 'before' | 'after' } | null>(null)
+
+function cancelDragRaf(): void {
+  if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(dragRafId)
+  }
+  dragRafId = null
+}
 
 function detachDragListeners(): void {
   if (typeof window === 'undefined') return
@@ -393,28 +409,61 @@ function detachDragListeners(): void {
 }
 
 function clearDrag(): void {
+  cancelDragRaf()
   pendingDrag = null
   draggingItemId.value = null
   dropTarget.value = null
   detachDragListeners()
 }
 
-function computeVerticalDropSlot(
-  clientY: number,
-): { insertSlot: number; index: number; side: 'before' | 'after' } | null {
+function snapshotVerticalRowMidYs(): { rowMidYs: number[]; scrollTopAtSnapshot: number } {
   const container = listRef.value
-  if (!container) return null
-  const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-toolbar-row]'))
-  if (rows.length === 0) return null
-
+  if (!container) return { rowMidYs: [], scrollTopAtSnapshot: 0 }
+  const rows = container.querySelectorAll<HTMLElement>('[data-toolbar-row]')
+  const rowMidYs: number[] = []
   for (let i = 0; i < rows.length; i += 1) {
     const rect = rows[i]!.getBoundingClientRect()
-    const midY = rect.top + rect.height / 2
-    if (clientY < midY) {
+    rowMidYs.push(rect.top + rect.height / 2)
+  }
+  return { rowMidYs, scrollTopAtSnapshot: container.scrollTop }
+}
+
+function computeVerticalDropSlotFromMidYs(
+  clientY: number,
+  rowMidYs: readonly number[],
+  scrollTopAtSnapshot: number,
+): { insertSlot: number; index: number; side: 'before' | 'after' } | null {
+  if (rowMidYs.length === 0) return null
+  const currentScrollTop = listRef.value?.scrollTop ?? scrollTopAtSnapshot
+  const adjustedY = clientY + (currentScrollTop - scrollTopAtSnapshot)
+  for (let i = 0; i < rowMidYs.length; i += 1) {
+    if (adjustedY < rowMidYs[i]!) {
       return { insertSlot: i, index: i, side: 'before' }
     }
   }
-  return { insertSlot: rows.length, index: rows.length - 1, side: 'after' }
+  return { insertSlot: rowMidYs.length, index: rowMidYs.length - 1, side: 'after' }
+}
+
+function resolveVerticalDropSlot(
+  clientY: number,
+  drag: VerticalDragState,
+): { insertSlot: number; index: number; side: 'before' | 'after' } | null {
+  if (drag.rowMidYs.length === 0) {
+    const snap = snapshotVerticalRowMidYs()
+    drag.rowMidYs = snap.rowMidYs
+    drag.scrollTopAtSnapshot = snap.scrollTopAtSnapshot
+  }
+  return computeVerticalDropSlotFromMidYs(clientY, drag.rowMidYs, drag.scrollTopAtSnapshot)
+}
+
+function applyDropTargetForClientY(clientY: number): void {
+  if (!pendingDrag || draggingItemId.value === null) return
+  const slot = resolveVerticalDropSlot(clientY, pendingDrag)
+  if (!slot) return
+  const prev = dropTarget.value
+  if (!prev || prev.index !== slot.index || prev.side !== slot.side) {
+    dropTarget.value = { index: slot.index, side: slot.side }
+  }
 }
 
 function onPointerMove(event: PointerEvent): void {
@@ -422,25 +471,36 @@ function onPointerMove(event: PointerEvent): void {
   if (draggingItemId.value === null) {
     if (Math.abs(event.clientY - pendingDrag.startY) < 4) return
     draggingItemId.value = pendingDrag.itemId
+    const snap = snapshotVerticalRowMidYs()
+    pendingDrag.rowMidYs = snap.rowMidYs
+    pendingDrag.scrollTopAtSnapshot = snap.scrollTopAtSnapshot
   }
   event.preventDefault()
-  const slot = computeVerticalDropSlot(event.clientY)
-  if (slot) {
-    dropTarget.value = { index: slot.index, side: slot.side }
+  latestDragClientY = event.clientY
+  if (typeof requestAnimationFrame === 'function') {
+    if (dragRafId !== null) return
+    dragRafId = requestAnimationFrame(() => {
+      dragRafId = null
+      applyDropTargetForClientY(latestDragClientY)
+    })
+  } else {
+    applyDropTargetForClientY(latestDragClientY)
   }
 }
 
 function onPointerUp(event: PointerEvent): void {
   if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
   const wasDragging = draggingItemId.value !== null
-  const { zone, itemId, fromPos } = pendingDrag
-  const slot = wasDragging ? computeVerticalDropSlot(event.clientY) : null
+  const drag = pendingDrag
+  const slot = wasDragging ? resolveVerticalDropSlot(event.clientY, drag) : null
   clearDrag()
   if (!wasDragging || !slot) return
-  const targetPos = slot.insertSlot > fromPos ? slot.insertSlot - 1 : slot.insertSlot
-  if (targetPos !== fromPos) {
+  const targetPos = slot.insertSlot > drag.fromPos ? slot.insertSlot - 1 : slot.insertSlot
+  if (targetPos !== drag.fromPos) {
     commitConfig(
-      reorderToolbarItemInZone(config.value, itemId, zone, targetPos, { onlyVisible: false }),
+      reorderToolbarItemInZone(config.value, drag.itemId, drag.zone, targetPos, {
+        onlyVisible: false,
+      }),
     )
   }
 }
@@ -454,6 +514,8 @@ function onGripPointerDown(item: ToolbarItemConfig, pos: number, event: PointerE
     itemId: item.id,
     fromPos: pos,
     startY: event.clientY,
+    rowMidYs: [],
+    scrollTopAtSnapshot: 0,
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pointermove', onPointerMove)

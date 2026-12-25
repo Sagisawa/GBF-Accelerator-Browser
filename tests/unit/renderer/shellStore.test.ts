@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { computed } from 'vue'
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_DOCK_STATE,
@@ -722,6 +723,59 @@ describe('useShellStore (happy-dom)', () => {
 
     emit('focusExperimentalSection', 'unknown-section')
     expect(store.pendingExperimentalSection).toBeNull()
+
+    store.dispose()
+  })
+
+  it('patches layout and appSettings in place so unrelated field pushes do not wake sibling computeds', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    let muteEvalCount = 0
+    const muteComputed = computed(() => {
+      muteEvalCount += 1
+      return store.layout.isMuted
+    })
+    let toolbarEvalCount = 0
+    const toolbarComputed = computed(() => {
+      toolbarEvalCount += 1
+      return store.appSettings.topToolbar
+    })
+
+    expect(muteComputed.value).toBe(false)
+    expect(toolbarComputed.value).toBeDefined()
+    expect(muteEvalCount).toBe(1)
+    expect(toolbarEvalCount).toBe(1)
+
+    // Navigating GBF changes only currentUrl: sibling layout computeds must stay untouched
+    emit('layout', makeLayout({ currentUrl: 'https://game.granbluefantasy.jp/#raid/12345' }))
+    expect(store.layout.currentUrl).toBe('https://game.granbluefantasy.jp/#raid/12345')
+    expect(muteComputed.value).toBe(false)
+    expect(muteEvalCount).toBe(1)
+
+    // Actually flipping isMuted updates muteComputed once
+    emit(
+      'layout',
+      makeLayout({ currentUrl: 'https://game.granbluefantasy.jp/#raid/12345', isMuted: true }),
+    )
+    expect(muteComputed.value).toBe(true)
+    expect(muteEvalCount).toBe(2)
+
+    // Changing only windowOpacity preserves topToolbar identity and skips redundant localStorage writes
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    emit('appSettings', {
+      ...DEFAULT_APP_SETTINGS,
+      windowOpacity: 0.8,
+      topToolbar: {
+        ...DEFAULT_APP_SETTINGS.topToolbar,
+        items: DEFAULT_APP_SETTINGS.topToolbar.items.map((item) => ({ ...item })),
+      },
+    })
+    expect(store.appSettings.windowOpacity).toBe(0.8)
+    expect(toolbarComputed.value).toBeDefined()
+    expect(toolbarEvalCount).toBe(1)
+    expect(setItemSpy).not.toHaveBeenCalled()
+    setItemSpy.mockRestore()
 
     store.dispose()
   })

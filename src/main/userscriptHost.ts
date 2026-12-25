@@ -177,6 +177,15 @@ export class UserscriptHost {
     }
   }
 
+  /**
+   * Returns whether initial game navigation should briefly wait for userscript extension
+   * registration. Avoids blocking startup when the master switch is off or no scripts
+   * are enabled.
+   */
+  shouldGateStartupNavigation(): boolean {
+    return this.config.masterEnabled && this.config.scripts.some((script) => script.enabled)
+  }
+
   private resolveSafeScriptFilePath(scriptId: string): string | null {
     if (typeof scriptId !== 'string' || !SAFE_SCRIPT_ID_RE.test(scriptId)) {
       return null

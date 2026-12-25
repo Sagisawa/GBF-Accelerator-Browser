@@ -3,15 +3,15 @@ import { getBookmarkIconSvgShapes } from '@shared/bookmarkIcons'
 import type { AppTheme } from '@shared/types'
 import {
   buildCompositeMenuNativeImage,
+  clearVectorMenuIconCacheForTests,
   compileMenuIconShapes,
+  getCachedVectorMenuIcon,
   MENU_ICON_DEFAULT_LOGICAL_SIZE,
   parseHexColorToRgb,
   rasterizeColorDotToBgra,
   rasterizeCompiledGeometryToBgra,
-  resolveMenuIconRgb,
   resolveMenuTheme,
   setBoundedCacheEntry,
-  type CompiledMenuIconGeometry,
   type MenuIconRgb,
   type MenuIconSvgShape,
   type MenuIconTone,
@@ -269,17 +269,8 @@ const QUICK_SITES_ACTION_ICON_SPECS: Record<
   manage: { kind: 'settings' },
 }
 
-const compiledGeometryCache = new Map<ToolbarMenuIconKind, CompiledMenuIconGeometry>()
-const cachedMenuIcons = new Map<string, NativeImage>()
-const MAX_CACHED_TOOLBAR_MENU_ICONS = 256
-
-function compileToolbarIconGeometry(kind: ToolbarMenuIconKind): CompiledMenuIconGeometry {
-  const cached = compiledGeometryCache.get(kind)
-  if (cached) return cached
-  const compiled = compileMenuIconShapes(TOOLBAR_ICON_SHAPES[kind])
-  compiledGeometryCache.set(kind, compiled)
-  return compiled
-}
+const cachedProfileDotIcons = new Map<string, NativeImage>()
+const MAX_CACHED_PROFILE_DOT_ICONS = 64
 
 /**
  * Rasterizes a toolbar menu icon into a premultiplied BGRA bitmap suitable for
@@ -290,7 +281,11 @@ export function rasterizeToolbarMenuIconToBgra(
   pixelSize: number,
   rgb: MenuIconRgb,
 ): Buffer {
-  return rasterizeCompiledGeometryToBgra(compileToolbarIconGeometry(kind), pixelSize, rgb)
+  return rasterizeCompiledGeometryToBgra(
+    compileMenuIconShapes(TOOLBAR_ICON_SHAPES[kind]),
+    pixelSize,
+    rgb,
+  )
 }
 
 /**
@@ -306,28 +301,7 @@ export function getToolbarMenuIcon(
     logicalSize?: number
   },
 ): NativeImage | undefined {
-  const isMac = process.platform === 'darwin'
-  const normalizedTheme = resolveMenuTheme(theme)
-  const tone: MenuIconTone = options?.tone ?? 'default'
-  const rawSize = options?.logicalSize ?? MENU_ICON_DEFAULT_LOGICAL_SIZE
-  const size =
-    Number.isFinite(rawSize) && rawSize > 0
-      ? Math.round(rawSize)
-      : MENU_ICON_DEFAULT_LOGICAL_SIZE
-  const cacheKey = isMac ? `mac:${size}:${kind}` : `${normalizedTheme}:${tone}:${size}:${kind}`
-  const cached = cachedMenuIcons.get(cacheKey)
-  if (cached) {
-    return cached
-  }
-  const rgb = resolveMenuIconRgb(normalizedTheme, tone, isMac)
-  const icon = buildCompositeMenuNativeImage(
-    (pixelSize) => rasterizeToolbarMenuIconToBgra(kind, pixelSize, rgb),
-    { logicalSize: size, isTemplate: isMac },
-  )
-  if (icon) {
-    setBoundedCacheEntry(cachedMenuIcons, cacheKey, icon, MAX_CACHED_TOOLBAR_MENU_ICONS)
-  }
-  return icon
+  return getCachedVectorMenuIcon(TOOLBAR_ICON_SHAPES[kind], theme, options)
 }
 
 /**
@@ -347,7 +321,7 @@ export function getProfileDotMenuIcon(
   const fillRgb = parseHexColorToRgb(profileColor)
   const colorKey = `${fillRgb[0]},${fillRgb[1]},${fillRgb[2]}`
   const cacheKey = `dot:${isMac ? 'mac' : normalizedTheme}:${size}:${colorKey}`
-  const cached = cachedMenuIcons.get(cacheKey)
+  const cached = cachedProfileDotIcons.get(cacheKey)
   if (cached) {
     return cached
   }
@@ -362,7 +336,7 @@ export function getProfileDotMenuIcon(
     { logicalSize: size, isTemplate: false },
   )
   if (icon) {
-    setBoundedCacheEntry(cachedMenuIcons, cacheKey, icon, MAX_CACHED_TOOLBAR_MENU_ICONS)
+    setBoundedCacheEntry(cachedProfileDotIcons, cacheKey, icon, MAX_CACHED_PROFILE_DOT_ICONS)
   }
   return icon
 }
@@ -409,5 +383,6 @@ export const ALL_TOOLBAR_MENU_ICON_KINDS = Object.keys(
 
 /** Clears the in-memory toolbar menu icon cache (used in unit tests). */
 export function clearToolbarMenuIconCacheForTests(): void {
-  cachedMenuIcons.clear()
+  cachedProfileDotIcons.clear()
+  clearVectorMenuIconCacheForTests()
 }

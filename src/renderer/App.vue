@@ -17,6 +17,8 @@ import {
 } from '@shared/types'
 import { useI18n } from './i18n'
 import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
+import { observeElementWidth } from './lib/observeElementWidth'
+import { installWindowFocusClass } from './lib/windowFocusClass'
 import { useShellStore } from './stores/shellStore'
 import { handleShellF5ReloadKeyDown } from './utils/shellKeyboard'
 import UiBadge from './components/ui/UiBadge.vue'
@@ -178,7 +180,7 @@ const isCenterCovered = computed(
 )
 const mainSlotRef = ref<HTMLElement | null>(null)
 const mainSlotWidth = ref(0)
-let mainSlotResizeObserver: ResizeObserver | null = null
+let stopMainSlotWidthObserver: (() => void) | null = null
 
 const leftGutterPx = computed(() => {
   const holeW = store.layout.gameHoleWidth
@@ -216,23 +218,19 @@ watch(
 )
 
 watch(
-  mainSlotRef,
-  (el) => {
-    mainSlotResizeObserver?.disconnect()
-    mainSlotResizeObserver = null
-    if (!el) {
+  [mainSlotRef, isMacOverlay],
+  ([el, macOverlay]) => {
+    stopMainSlotWidthObserver?.()
+    stopMainSlotWidthObserver = null
+    if (!el || !macOverlay) {
       mainSlotWidth.value = 0
       return
     }
-    mainSlotWidth.value = el.clientWidth
-    if (typeof ResizeObserver !== 'undefined') {
-      mainSlotResizeObserver = new ResizeObserver(() => {
-        mainSlotWidth.value = el.clientWidth
-      })
-      mainSlotResizeObserver.observe(el)
-    }
+    stopMainSlotWidthObserver = observeElementWidth(el, (width) => {
+      mainSlotWidth.value = width
+    })
   },
-  { flush: 'post' },
+  { flush: 'post', immediate: true },
 )
 
 function focusRowAddressBar(): void {
@@ -270,19 +268,24 @@ function focusGameViewFromBlankArea(event: MouseEvent): void {
   window.gbfShell?.focusGameView?.()
 }
 
+let disposeWindowFocusClass: (() => void) | null = null
+
 onMounted(() => {
+  disposeWindowFocusClass = installWindowFocusClass()
   window.addEventListener('keydown', onShellKeyDown)
   void store.init({ role: 'main' })
 })
 
 onBeforeUnmount(() => {
+  disposeWindowFocusClass?.()
+  disposeWindowFocusClass = null
   window.removeEventListener('keydown', onShellKeyDown)
   if (isResizingRightPane.value) {
     void finishRightPaneResize(false)
   }
   document.documentElement.classList.remove('mac-overlay')
-  mainSlotResizeObserver?.disconnect()
-  mainSlotResizeObserver = null
+  stopMainSlotWidthObserver?.()
+  stopMainSlotWidthObserver = null
   store.dispose()
 })
 </script>

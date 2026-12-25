@@ -18,6 +18,18 @@ interface Segment {
   y2: number
 }
 
+interface CompiledSegment {
+  x1: number
+  y1: number
+  vx: number
+  vy: number
+  invLenSq: number
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
 interface CircleShape {
   cx: number
   cy: number
@@ -32,12 +44,21 @@ interface RoundedRectStroke {
   r: number
 }
 
+interface Bounds2D {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
 export interface CompiledMenuIconGeometry {
-  segments: Segment[]
+  segments: CompiledSegment[]
   circles: CircleShape[]
   rects: RoundedRectStroke[]
   filledCircles: CircleShape[]
   circleHalves: CircleShape[]
+  strokeBounds: Bounds2D
+  fillBounds: Bounds2D
 }
 
 export const MENU_ICON_VIEWBOX_SIZE = 24
@@ -108,8 +129,8 @@ class PathCursor {
   peekCommand(): string | null {
     this.skipSeparators()
     if (this.pos >= this.len) return null
-    const ch = this.d[this.pos]!
-    return /^[a-zA-Z]$/.test(ch) ? ch : null
+    const code = this.d.charCodeAt(this.pos)
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ? this.d[this.pos]! : null
   }
 
   readCommand(): string {
@@ -511,58 +532,238 @@ function compilePathData(d: string, segments: Segment[]): void {
   }
 }
 
+const compiledShapesCache = new WeakMap<readonly MenuIconSvgShape[], CompiledMenuIconGeometry>()
+let vectorIconCacheByShapes = new WeakMap<readonly MenuIconSvgShape[], Map<string, NativeImage>>()
+const MAX_VARIANTS_PER_VECTOR_ICON = 16
+
+function createEmptyBounds(): Bounds2D {
+  return {
+    minX: Number.POSITIVE_INFINITY,
+    maxX: Number.NEGATIVE_INFINITY,
+    minY: Number.POSITIVE_INFINITY,
+    maxY: Number.NEGATIVE_INFINITY,
+  }
+}
+
+function expandBounds(
+  bounds: Bounds2D,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+): void {
+  if (minX < bounds.minX) bounds.minX = minX
+  if (maxX > bounds.maxX) bounds.maxX = maxX
+  if (minY < bounds.minY) bounds.minY = minY
+  if (maxY > bounds.maxY) bounds.maxY = maxY
+}
+
+function compileSegments(
+  rawSegments: readonly Segment[],
+  strokeBounds: Bounds2D,
+): CompiledSegment[] {
+  const segments: CompiledSegment[] = new Array(rawSegments.length)
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    const seg = rawSegments[i]!
+    const vx = seg.x2 - seg.x1
+    const vy = seg.y2 - seg.y1
+    const lenSq = vx * vx + vy * vy
+    const minX = seg.x1 < seg.x2 ? seg.x1 : seg.x2
+    const maxX = seg.x1 > seg.x2 ? seg.x1 : seg.x2
+    const minY = seg.y1 < seg.y2 ? seg.y1 : seg.y2
+    const maxY = seg.y1 > seg.y2 ? seg.y1 : seg.y2
+    expandBounds(strokeBounds, minX, maxX, minY, maxY)
+    segments[i] = {
+      x1: seg.x1,
+      y1: seg.y1,
+      vx,
+      vy,
+      invLenSq: lenSq > 1e-10 ? 1 / lenSq : 0,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    }
+  }
+  return segments
+}
+
 export function compileMenuIconShapes(
   shapes: readonly MenuIconSvgShape[],
 ): CompiledMenuIconGeometry {
-  const segments: Segment[] = []
+  const cached = compiledShapesCache.get(shapes)
+  if (cached) return cached
+
+  const rawSegments: Segment[] = []
   const circles: CircleShape[] = []
   const rects: RoundedRectStroke[] = []
   const filledCircles: CircleShape[] = []
   const circleHalves: CircleShape[] = []
+  const strokeBounds = createEmptyBounds()
+  const fillBounds = createEmptyBounds()
 
   for (const shape of shapes) {
     if (shape[0] === 'path') {
-      compilePathData(shape[1], segments)
+      compilePathData(shape[1], rawSegments)
     } else if (shape[0] === 'line') {
-      segments.push({ x1: shape[1], y1: shape[2], x2: shape[3], y2: shape[4] })
+      rawSegments.push({ x1: shape[1], y1: shape[2], x2: shape[3], y2: shape[4] })
     } else if (shape[0] === 'circle') {
-      circles.push({ cx: shape[1], cy: shape[2], r: shape[3] })
+      const c: CircleShape = { cx: shape[1], cy: shape[2], r: shape[3] }
+      circles.push(c)
+      expandBounds(strokeBounds, c.cx - c.r, c.cx + c.r, c.cy - c.r, c.cy + c.r)
     } else if (shape[0] === 'rect') {
       const [, x, y, w, h, rx = 0] = shape
-      rects.push({
+      const rect: RoundedRectStroke = {
         cx: x + w / 2,
         cy: y + h / 2,
         hw: w / 2,
         hh: h / 2,
         r: Math.max(0, Math.min(rx, w / 2, h / 2)),
-      })
+      }
+      rects.push(rect)
+      expandBounds(
+        strokeBounds,
+        rect.cx - rect.hw,
+        rect.cx + rect.hw,
+        rect.cy - rect.hh,
+        rect.cy + rect.hh,
+      )
     } else if (shape[0] === 'filled-circle') {
-      filledCircles.push({ cx: shape[1], cy: shape[2], r: shape[3] })
+      const c: CircleShape = { cx: shape[1], cy: shape[2], r: shape[3] }
+      filledCircles.push(c)
+      expandBounds(fillBounds, c.cx - c.r, c.cx + c.r, c.cy - c.r, c.cy + c.r)
     } else if (shape[0] === 'circle-half') {
-      circleHalves.push({ cx: shape[1], cy: shape[2], r: shape[3] })
+      const c: CircleShape = { cx: shape[1], cy: shape[2], r: shape[3] }
+      circleHalves.push(c)
+      expandBounds(fillBounds, c.cx - c.r, c.cx + c.r, c.cy - c.r, c.cy + c.r)
     }
   }
 
-  return { segments, circles, rects, filledCircles, circleHalves }
-}
-
-function distanceToSegment(px: number, py: number, seg: Segment): number {
-  const vx = seg.x2 - seg.x1
-  const vy = seg.y2 - seg.y1
-  const lenSq = vx * vx + vy * vy
-  if (lenSq <= 1e-10) {
-    return Math.hypot(px - seg.x1, py - seg.y1)
+  const compiled: CompiledMenuIconGeometry = {
+    segments: compileSegments(rawSegments, strokeBounds),
+    circles,
+    rects,
+    filledCircles,
+    circleHalves,
+    strokeBounds,
+    fillBounds,
   }
-  const t = Math.max(0, Math.min(1, ((px - seg.x1) * vx + (py - seg.y1) * vy) / lenSq))
-  return Math.hypot(px - (seg.x1 + t * vx), py - (seg.y1 + t * vy))
+  compiledShapesCache.set(shapes, compiled)
+  return compiled
 }
 
 function distanceToRoundedRectStroke(px: number, py: number, rect: RoundedRectStroke): number {
   const qx = Math.abs(px - rect.cx) - (rect.hw - rect.r)
   const qy = Math.abs(py - rect.cy) - (rect.hh - rect.r)
-  const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0))
-  const inside = Math.min(Math.max(qx, qy), 0)
+  const ox = qx > 0 ? qx : 0
+  const oy = qy > 0 ? qy : 0
+  const outside = Math.sqrt(ox * ox + oy * oy)
+  const inside = Math.min(qx > qy ? qx : qy, 0)
   return Math.abs(outside + inside - rect.r)
+}
+
+function collectRowSegments(
+  segments: readonly CompiledSegment[],
+  py: number,
+  strokeCutoff: number,
+  out: CompiledSegment[],
+): number {
+  const bandMinY = py - strokeCutoff
+  const bandMaxY = py + strokeCutoff
+  let count = 0
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!
+    if (seg.maxY >= bandMinY && seg.minY <= bandMaxY) {
+      out[count] = seg
+      count += 1
+    }
+  }
+  return count
+}
+
+function computeStrokeDistance(
+  px: number,
+  py: number,
+  rowSegs: readonly CompiledSegment[],
+  rowSegCount: number,
+  geom: CompiledMenuIconGeometry,
+  strokeCutoff: number,
+  strokeCutoffSq: number,
+  fullCovDist: number,
+  fullCovDistSq: number,
+): number {
+  let minSegDistSq = strokeCutoffSq
+  if (rowSegCount > 0) {
+    const bandMinX = px - strokeCutoff
+    const bandMaxX = px + strokeCutoff
+    for (let i = 0; i < rowSegCount; i += 1) {
+      const seg = rowSegs[i]!
+      if (seg.maxX < bandMinX || seg.minX > bandMaxX) continue
+      let dx: number
+      let dy: number
+      if (seg.invLenSq === 0) {
+        dx = px - seg.x1
+        dy = py - seg.y1
+      } else {
+        let t = ((px - seg.x1) * seg.vx + (py - seg.y1) * seg.vy) * seg.invLenSq
+        if (t < 0) t = 0
+        else if (t > 1) t = 1
+        dx = px - (seg.x1 + t * seg.vx)
+        dy = py - (seg.y1 + t * seg.vy)
+      }
+      const distSq = dx * dx + dy * dy
+      if (distSq < minSegDistSq) {
+        minSegDistSq = distSq
+        if (minSegDistSq <= fullCovDistSq) break
+      }
+    }
+  }
+
+  let minDist = minSegDistSq < strokeCutoffSq ? Math.sqrt(minSegDistSq) : strokeCutoff
+  if (minDist <= fullCovDist) return minDist
+
+  const circles = geom.circles
+  for (let i = 0; i < circles.length; i += 1) {
+    const circle = circles[i]!
+    const dx = px - circle.cx
+    const dy = py - circle.cy
+    const d = Math.abs(Math.sqrt(dx * dx + dy * dy) - circle.r)
+    if (d < minDist) minDist = d
+  }
+  const rects = geom.rects
+  for (let i = 0; i < rects.length; i += 1) {
+    const d = distanceToRoundedRectStroke(px, py, rects[i]!)
+    if (d < minDist) minDist = d
+  }
+  return minDist
+}
+
+function computeFillDistance(
+  px: number,
+  py: number,
+  geom: CompiledMenuIconGeometry,
+  fillCutoff: number,
+): number {
+  let minDist = fillCutoff
+  const filledCircles = geom.filledCircles
+  for (let i = 0; i < filledCircles.length; i += 1) {
+    const c = filledCircles[i]!
+    const dx = px - c.cx
+    const dy = py - c.cy
+    const d = Math.sqrt(dx * dx + dy * dy) - c.r
+    if (d < minDist) minDist = d
+  }
+  const circleHalves = geom.circleHalves
+  for (let i = 0; i < circleHalves.length; i += 1) {
+    const c = circleHalves[i]!
+    const dx = px - c.cx
+    const dy = py - c.cy
+    const circD = Math.sqrt(dx * dx + dy * dy) - c.r
+    const halfD = c.cx - px
+    const d = circD > halfD ? circD : halfD
+    if (d < minDist) minDist = d
+  }
+  return minDist
 }
 
 /**
@@ -579,47 +780,69 @@ export function rasterizeCompiledGeometryToBgra(
   const out = Buffer.alloc(size * size * 4)
   const pxStep = MENU_ICON_VIEWBOX_SIZE / size
   const halfStroke = strokeWidth / 2
+  const strokeCutoff = halfStroke + 0.5 * pxStep
+  const strokeCutoffSq = strokeCutoff * strokeCutoff
+  const fullCovDist = halfStroke - 0.5 * pxStep
+  const fullCovDistSq = fullCovDist > 0 ? fullCovDist * fullCovDist : -1
+  const fillCutoff = 0.5 * pxStep
   const [r, g, b] = rgb
+
+  const hasStroke =
+    geom.segments.length > 0 || geom.circles.length > 0 || geom.rects.length > 0
+  const hasFills = geom.filledCircles.length > 0 || geom.circleHalves.length > 0
+  const { strokeBounds, fillBounds } = geom
+  const rowSegs: CompiledSegment[] = []
 
   for (let iy = 0; iy < size; iy += 1) {
     const py = (iy + 0.5) * pxStep
+    const rowInStroke =
+      hasStroke &&
+      py >= strokeBounds.minY - strokeCutoff &&
+      py <= strokeBounds.maxY + strokeCutoff
+    const rowInFill =
+      hasFills && py >= fillBounds.minY - fillCutoff && py <= fillBounds.maxY + fillCutoff
+    if (!rowInStroke && !rowInFill) continue
+
+    const rowSegCount =
+      rowInStroke && geom.segments.length > 0
+        ? collectRowSegments(geom.segments, py, strokeCutoff, rowSegs)
+        : 0
+
+    const rowOffset = iy * size * 4
     for (let ix = 0; ix < size; ix += 1) {
       const px = (ix + 0.5) * pxStep
-      let minStrokeDist = Number.POSITIVE_INFINITY
+      let cov = 0
 
-      for (let i = 0; i < geom.segments.length; i += 1) {
-        const d = distanceToSegment(px, py, geom.segments[i]!)
-        if (d < minStrokeDist) minStrokeDist = d
-      }
-      for (let i = 0; i < geom.circles.length; i += 1) {
-        const circle = geom.circles[i]!
-        const d = Math.abs(Math.hypot(px - circle.cx, py - circle.cy) - circle.r)
-        if (d < minStrokeDist) minStrokeDist = d
-      }
-      for (let i = 0; i < geom.rects.length; i += 1) {
-        const d = distanceToRoundedRectStroke(px, py, geom.rects[i]!)
-        if (d < minStrokeDist) minStrokeDist = d
-      }
-
-      let cov =
-        minStrokeDist < Number.POSITIVE_INFINITY
-          ? Math.max(0, Math.min(1, (halfStroke + 0.5 * pxStep - minStrokeDist) / pxStep))
-          : 0
-
-      if (geom.filledCircles.length > 0 || geom.circleHalves.length > 0) {
-        let minFillDist = Number.POSITIVE_INFINITY
-        for (let i = 0; i < geom.filledCircles.length; i += 1) {
-          const c = geom.filledCircles[i]!
-          const d = Math.hypot(px - c.cx, py - c.cy) - c.r
-          if (d < minFillDist) minFillDist = d
+      if (
+        rowInStroke &&
+        px >= strokeBounds.minX - strokeCutoff &&
+        px <= strokeBounds.maxX + strokeCutoff
+      ) {
+        const minStrokeDist = computeStrokeDistance(
+          px,
+          py,
+          rowSegs,
+          rowSegCount,
+          geom,
+          strokeCutoff,
+          strokeCutoffSq,
+          fullCovDist,
+          fullCovDistSq,
+        )
+        if (minStrokeDist < strokeCutoff) {
+          cov = Math.min(1, (strokeCutoff - minStrokeDist) / pxStep)
         }
-        for (let i = 0; i < geom.circleHalves.length; i += 1) {
-          const c = geom.circleHalves[i]!
-          const d = Math.max(Math.hypot(px - c.cx, py - c.cy) - c.r, c.cx - px)
-          if (d < minFillDist) minFillDist = d
-        }
-        if (minFillDist < Number.POSITIVE_INFINITY) {
-          const fillCov = Math.max(0, Math.min(1, (0.5 * pxStep - minFillDist) / pxStep))
+      }
+
+      if (
+        cov < 1 &&
+        rowInFill &&
+        px >= fillBounds.minX - fillCutoff &&
+        px <= fillBounds.maxX + fillCutoff
+      ) {
+        const minFillDist = computeFillDistance(px, py, geom, fillCutoff)
+        if (minFillDist < fillCutoff) {
+          const fillCov = Math.min(1, (fillCutoff - minFillDist) / pxStep)
           if (fillCov > cov) cov = fillCov
         }
       }
@@ -629,7 +852,7 @@ export function rasterizeCompiledGeometryToBgra(
       const a = Math.round(cov * 255)
       if (a <= 0) continue
 
-      const offset = (iy * size + ix) * 4
+      const offset = rowOffset + ix * 4
       out[offset] = Math.round((b * a) / 255)
       out[offset + 1] = Math.round((g * a) / 255)
       out[offset + 2] = Math.round((r * a) / 255)
@@ -656,14 +879,23 @@ export function rasterizeColorDotToBgra(
   const center = MENU_ICON_VIEWBOX_SIZE / 2
   const radius = 6.0
   const ringHalfWidth = 0.9
+  const maxDist = radius + ringHalfWidth + 0.5 * pxStep
+  const maxDistSq = maxDist * maxDist
   const [fr, fg, fb] = fillRgb
   const [rr, rg, rb] = ringRgb
 
   for (let iy = 0; iy < size; iy += 1) {
     const py = (iy + 0.5) * pxStep
+    const dy = py - center
+    const dySq = dy * dy
+    if (dySq > maxDistSq) continue
+    const rowOffset = iy * size * 4
     for (let ix = 0; ix < size; ix += 1) {
       const px = (ix + 0.5) * pxStep
-      const dist = Math.hypot(px - center, py - center)
+      const dx = px - center
+      const distSq = dx * dx + dySq
+      if (distSq > maxDistSq) continue
+      const dist = Math.sqrt(distSq)
       const fillAlpha = Math.max(0, Math.min(1, (radius + 0.5 * pxStep - dist) / pxStep))
       const ringDist = Math.abs(dist - radius)
       const ringCov = Math.max(0, Math.min(1, (ringHalfWidth + 0.5 * pxStep - ringDist) / pxStep))
@@ -679,7 +911,7 @@ export function rasterizeColorDotToBgra(
       const a = Math.round(outAlpha * 255)
       if (a <= 0) continue
 
-      const offset = (iy * size + ix) * 4
+      const offset = rowOffset + ix * 4
       out[offset] = Math.max(0, Math.min(a, Math.round(premulB)))
       out[offset + 1] = Math.max(0, Math.min(a, Math.round(premulG)))
       out[offset + 2] = Math.max(0, Math.min(a, Math.round(premulR)))
@@ -688,6 +920,57 @@ export function rasterizeColorDotToBgra(
   }
 
   return out
+}
+
+/**
+ * Returns a cached, theme- and DPI-aware 1x/2x `NativeImage` keyed by the immutable `shapes`
+ * reference, so callers sharing the same shape definition (e.g. bookmark and toolbar menus)
+ * automatically reuse compiled geometry and rasterized `NativeImage` instances without coupling.
+ */
+export function getCachedVectorMenuIcon(
+  shapes: readonly MenuIconSvgShape[],
+  theme: AppTheme = 'light',
+  options?: {
+    tone?: MenuIconTone
+    logicalSize?: number
+  },
+): NativeImage | undefined {
+  if (!Array.isArray(shapes)) return undefined
+  const isMac = process.platform === 'darwin'
+  const normalizedTheme = resolveMenuTheme(theme)
+  const tone: MenuIconTone = options?.tone ?? 'default'
+  const rawSize = options?.logicalSize ?? MENU_ICON_DEFAULT_LOGICAL_SIZE
+  const size =
+    Number.isFinite(rawSize) && rawSize > 0
+      ? Math.round(rawSize)
+      : MENU_ICON_DEFAULT_LOGICAL_SIZE
+  const variantKey = isMac ? `mac:${size}` : `${normalizedTheme}:${tone}:${size}`
+
+  let variants = vectorIconCacheByShapes.get(shapes)
+  const cached = variants?.get(variantKey)
+  if (cached) {
+    return cached
+  }
+
+  const geom = compileMenuIconShapes(shapes)
+  const rgb = resolveMenuIconRgb(normalizedTheme, tone, isMac)
+  const icon = buildCompositeMenuNativeImage(
+    (pixelSize) => rasterizeCompiledGeometryToBgra(geom, pixelSize, rgb),
+    { logicalSize: size, isTemplate: isMac },
+  )
+  if (icon) {
+    if (!variants) {
+      variants = new Map()
+      vectorIconCacheByShapes.set(shapes, variants)
+    }
+    setBoundedCacheEntry(variants, variantKey, icon, MAX_VARIANTS_PER_VECTOR_ICON)
+  }
+  return icon
+}
+
+/** Clears the shared vector menu icon `NativeImage` cache (used in unit tests). */
+export function clearVectorMenuIconCacheForTests(): void {
+  vectorIconCacheByShapes = new WeakMap()
 }
 
 export function buildCompositeMenuNativeImage(
@@ -773,7 +1056,9 @@ export function setBoundedCacheEntry<K, V>(
   value: V,
   maxEntries: number,
 ): void {
-  if (cache.size >= maxEntries) {
+  if (cache.has(key)) {
+    cache.delete(key)
+  } else if (cache.size >= maxEntries) {
     const oldestKey = cache.keys().next().value
     if (oldestKey !== undefined) {
       cache.delete(oldestKey)

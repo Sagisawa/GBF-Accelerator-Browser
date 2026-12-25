@@ -547,6 +547,23 @@ export class TarouExtensionHost {
     return { ...this.status }
   }
 
+  /**
+   * Returns whether initial game navigation should briefly wait for Tarou registration.
+   * Avoids stalling fresh non-Tarou installs (where `enabled` defaults to `true` with no
+   * configured or previously staged directory) behind blind multi-drive discovery.
+   */
+  shouldGateStartupNavigation(): boolean {
+    if (!this.config.enabled) return false
+    if (this.config.sourceDir) return true
+    if (
+      typeof process.env.TAROU_EXTENSION_DIR === 'string' &&
+      process.env.TAROU_EXTENSION_DIR.trim()
+    ) {
+      return true
+    }
+    return Boolean(readStagedSourceDir(this.stagedDir))
+  }
+
   async init(gameSession: Session, initialGameTabId: number): Promise<TarouHostStatus> {
     this.gameSession = gameSession
     this.registry.setSession(gameSession)

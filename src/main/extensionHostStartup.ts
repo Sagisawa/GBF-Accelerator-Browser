@@ -13,6 +13,54 @@ export interface ExtensionHostInitTask {
   run: () => Promise<unknown>
 }
 
+export interface GatedExtensionHostInitTask extends ExtensionHostInitTask {
+  /** When true, this task is tracked by the returned `gatedReady` pre-navigation promise. */
+  gateNavigation?: boolean
+}
+
+export interface PreparedGatedExtensionTasks {
+  tasks: ExtensionHostInitTask[]
+  /** Resolves once all gated tasks settle (regardless of success/failure), or `null` if none gate. */
+  gatedReady: Promise<void> | null
+}
+
+/**
+ * Wraps startup tasks that need to gate initial navigation so the caller can wait strictly on
+ * those hosts without letting non-gating hosts (e.g. background drive scans) delay navigation.
+ */
+export function prepareGatedExtensionTasks(
+  tasks: readonly GatedExtensionHostInitTask[],
+): PreparedGatedExtensionTasks {
+  const gatedPromises: Promise<void>[] = []
+  const wrappedTasks: ExtensionHostInitTask[] = tasks.map((task) => {
+    if (!task.gateNavigation) {
+      return { name: task.name, run: task.run }
+    }
+    let resolveGate!: () => void
+    gatedPromises.push(
+      new Promise<void>((resolve) => {
+        resolveGate = resolve
+      }),
+    )
+    return {
+      name: task.name,
+      run: async () => {
+        try {
+          await task.run()
+        } finally {
+          resolveGate()
+        }
+      },
+    }
+  })
+
+  return {
+    tasks: wrappedTasks,
+    gatedReady:
+      gatedPromises.length > 0 ? Promise.all(gatedPromises).then(() => undefined) : null,
+  }
+}
+
 export type ExtensionHostInitDiagnostics = (entry: {
   category: 'error'
   event: string

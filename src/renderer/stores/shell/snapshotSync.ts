@@ -1,10 +1,17 @@
-import { isExperimentalSectionId, type LogEntry } from '@shared/types'
+import { areTopToolbarConfigsEqual } from '@shared/toolbar'
+import { isExperimentalSectionId, type AppSettings, type LogEntry } from '@shared/types'
 import type { createPushEpochTracker } from '../../lib/shellSnapshotSync'
 import { applyDomLanguage } from '../../utils/language'
 import { persistStoredPanelFontScale } from '../../utils/panelFontScale'
 import { applyDomTheme, applyDomThemeWithTransition } from '../../utils/theme'
-import type { createShellStoreState } from './state'
+import { patchReactiveRecord, type createShellStoreState } from './state'
 import type { GoRuntimeStatus, ShellLogEntry } from './types'
+
+const APP_SETTINGS_PATCH_COMPARATORS: Partial<{
+  [K in keyof AppSettings]: (prev: AppSettings[K], next: AppSettings[K]) => boolean
+}> = {
+  topToolbar: areTopToolbarConfigsEqual,
+}
 
 type ShellPushKey =
   | 'engineInfo'
@@ -164,7 +171,7 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
         state.managedProxyState.value = v
       })
       pushTracker.applyIfUnchanged('layout', startEpochs, layoutState, (v) => {
-        state.layout.value = v
+        patchReactiveRecord(state.layout.value, v)
       })
       pushTracker.applyIfUnchanged('tarouStatus', startEpochs, tarouState, (v) => {
         state.tarouStatus.value = v
@@ -179,7 +186,7 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
       pushTracker.applyIfUnchanged('appSettings', startEpochs, nextAppSettings, (v) => {
         const pendingScale = getPendingPanelFontScale()
         const effective = pendingScale !== null ? { ...v, panelFontScale: pendingScale } : v
-        state.appSettings.value = effective
+        patchReactiveRecord(state.appSettings.value, effective, APP_SETTINGS_PATCH_COMPARATORS)
         applyDomTheme(effective.theme)
         applyDomLanguage(effective.language)
         persistStoredPanelFontScale(effective.panelFontScale)
@@ -258,7 +265,7 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
       }),
       api.onGameStateChanged((nextLayout) => {
         pushTracker.markPush('layout')
-        state.layout.value = nextLayout
+        patchReactiveRecord(state.layout.value, nextLayout)
         flushPendingSse()
       }),
       api.onTarouStatusChanged((nextTarou) => {
@@ -283,10 +290,25 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
         const pendingScale = getPendingPanelFontScale()
         const effectiveSettings =
           pendingScale !== null ? { ...nextSettings, panelFontScale: pendingScale } : nextSettings
-        state.appSettings.value = effectiveSettings
-        applyDomThemeWithTransition(effectiveSettings.theme)
-        applyDomLanguage(effectiveSettings.language)
-        persistStoredPanelFontScale(effectiveSettings.panelFontScale)
+        const wasLoaded = state.appSettingsLoaded.value
+        const prev = state.appSettings.value
+        const themeChanged = !wasLoaded || prev.theme !== effectiveSettings.theme
+        const languageChanged = !wasLoaded || prev.language !== effectiveSettings.language
+        const fontScaleChanged = !wasLoaded || prev.panelFontScale !== effectiveSettings.panelFontScale
+        patchReactiveRecord(
+          state.appSettings.value,
+          effectiveSettings,
+          APP_SETTINGS_PATCH_COMPARATORS,
+        )
+        if (themeChanged) {
+          applyDomThemeWithTransition(effectiveSettings.theme)
+        }
+        if (languageChanged) {
+          applyDomLanguage(effectiveSettings.language)
+        }
+        if (fontScaleChanged) {
+          persistStoredPanelFontScale(effectiveSettings.panelFontScale)
+        }
         state.appSettingsLoaded.value = true
         flushPendingSse()
       }),

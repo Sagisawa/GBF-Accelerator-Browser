@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  prepareGatedExtensionTasks,
   runExtensionHostInitialization,
   waitForExtensionStartupBeforeNavigation,
 } from '../../src/main/extensionHostStartup'
@@ -279,5 +280,66 @@ describe('waitForExtensionStartupBeforeNavigation', () => {
       timedOut: false,
       aborted: false,
     })
+  })
+})
+
+describe('prepareGatedExtensionTasks', () => {
+  it('returns gatedReady: null when no host requires pre-navigation gating', () => {
+    const prepared = prepareGatedExtensionTasks([
+      { name: 'tarou', gateNavigation: false, run: async () => {} },
+      { name: 'userscripts', run: async () => {} },
+    ])
+    expect(prepared.gatedReady).toBeNull()
+    expect(prepared.tasks).toHaveLength(2)
+  })
+
+  it('resolves gatedReady as soon as gated hosts settle without waiting on slow non-gating hosts', async () => {
+    const slowNonGated = createDeferred<void>()
+    const gatedUserscripts = createDeferred<void>()
+    let gateDone = false
+
+    const { tasks, gatedReady } = prepareGatedExtensionTasks([
+      { name: 'tarou', gateNavigation: false, run: () => slowNonGated.promise },
+      { name: 'userscripts', gateNavigation: true, run: () => gatedUserscripts.promise },
+    ])
+    expect(gatedReady).not.toBeNull()
+    void gatedReady!.then(() => {
+      gateDone = true
+    })
+
+    const allDone = runExtensionHostInitialization({ tasks })
+    await flushMicrotasks()
+    expect(gateDone).toBe(false)
+
+    gatedUserscripts.resolve()
+    await gatedReady
+    expect(gateDone).toBe(true)
+
+    slowNonGated.resolve()
+    await allDone
+  })
+
+  it('still resolves gatedReady when a gated task rejects while diagnosticsSink records the failure', async () => {
+    const sink = vi.fn()
+    const { tasks, gatedReady } = prepareGatedExtensionTasks([
+      {
+        name: 'custom-extensions',
+        gateNavigation: true,
+        run: async () => {
+          throw new Error('broken custom ext')
+        },
+      },
+    ])
+
+    const allDone = runExtensionHostInitialization({ tasks, diagnosticsSink: sink })
+    await expect(gatedReady).resolves.toBeUndefined()
+    await allDone
+    expect(sink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'extension-host-init-failed',
+        message: 'broken custom ext',
+        data: { host: 'custom-extensions' },
+      }),
+    )
   })
 })

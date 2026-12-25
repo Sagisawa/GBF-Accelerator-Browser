@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Component,
+} from 'vue'
 import {
   Database,
   FlaskConical,
@@ -53,10 +62,13 @@ import DataBackupCard from './settings/DataBackupCard.vue'
 import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
 import HeroUpdateBanner from './settings/HeroUpdateBanner.vue'
-import TopToolbarEditorModal from './settings/TopToolbarEditorModal.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
+
+const TopToolbarEditorModal = defineAsyncComponent(
+  () => import('./settings/TopToolbarEditorModal.vue'),
+)
 
 type SettingsSubTab = 'general' | 'extensions' | 'maintenance'
 

@@ -349,18 +349,36 @@ function onOverflowTrigger(event: MouseEvent): void {
   })
 }
 
-onMounted(() => {
-  if (typeof window !== 'undefined') {
+let listeningWindowResize = false
+
+function syncWindowResizeListener(needViewportFallback: boolean): void {
+  if (typeof window === 'undefined') return
+  if (needViewportFallback && !listeningWindowResize) {
     viewportWidth.value = window.innerWidth
     window.addEventListener('resize', onWindowResize)
+    listeningWindowResize = true
+  } else if (!needViewportFallback && listeningWindowResize) {
+    window.removeEventListener('resize', onWindowResize)
+    listeningWindowResize = false
   }
+}
+
+watch(
+  () => typeof props.maxSlots === 'number' && Number.isFinite(props.maxSlots),
+  (hasExplicitMaxSlots) => {
+    syncWindowResizeListener(!hasExplicitMaxSlots)
+  },
+)
+
+onMounted(() => {
+  const hasExplicitMaxSlots =
+    typeof props.maxSlots === 'number' && Number.isFinite(props.maxSlots)
+  syncWindowResizeListener(!hasExplicitMaxSlots)
 })
 
 onBeforeUnmount(() => {
   cancelPress()
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', onWindowResize)
-  }
+  syncWindowResizeListener(false)
   if (savedFlashTimer !== null) {
     window.clearTimeout(savedFlashTimer)
     savedFlashTimer = null

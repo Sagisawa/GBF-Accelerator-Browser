@@ -6,29 +6,13 @@ import {
 } from '@shared/bookmarkIcons'
 import type { AppTheme } from '@shared/types'
 import {
-  buildCompositeMenuNativeImage,
+  clearVectorMenuIconCacheForTests,
   compileMenuIconShapes,
+  getCachedVectorMenuIcon,
   MENU_ICON_DEFAULT_LOGICAL_SIZE,
   rasterizeCompiledGeometryToBgra,
-  resolveMenuIconRgb,
-  resolveMenuTheme,
-  setBoundedCacheEntry,
-  type CompiledMenuIconGeometry,
   type MenuIconRgb,
 } from './menuIconRasterizer'
-
-const compiledGeometryCache = new Map<BookmarkSemanticIconKind, CompiledMenuIconGeometry>()
-const cachedMenuIcons = new Map<string, NativeImage>()
-const MAX_CACHED_SEMANTIC_MENU_ICONS = 128
-
-function compileIconGeometry(kind: BookmarkSemanticIconKind): CompiledMenuIconGeometry {
-  const cached = compiledGeometryCache.get(kind)
-  if (cached) return cached
-
-  const compiled = compileMenuIconShapes(getBookmarkIconSvgShapes(kind))
-  compiledGeometryCache.set(kind, compiled)
-  return compiled
-}
 
 /**
  * Rasterizes a semantic bookmark icon into a premultiplied BGRA bitmap suitable for
@@ -39,19 +23,10 @@ export function rasterizeBookmarkIconToBgra(
   pixelSize: number,
   rgb: MenuIconRgb,
 ): Buffer {
-  return rasterizeCompiledGeometryToBgra(compileIconGeometry(kind), pixelSize, rgb)
-}
-
-function buildNativeMenuIcon(
-  kind: BookmarkSemanticIconKind,
-  theme: AppTheme,
-  logicalSize: number,
-): NativeImage | undefined {
-  const isMac = process.platform === 'darwin'
-  const rgb = resolveMenuIconRgb(theme, 'default', isMac)
-  return buildCompositeMenuNativeImage(
-    (pixelSize) => rasterizeBookmarkIconToBgra(kind, pixelSize, rgb),
-    { logicalSize, isTemplate: isMac },
+  return rasterizeCompiledGeometryToBgra(
+    compileMenuIconShapes(getBookmarkIconSvgShapes(kind)),
+    pixelSize,
+    rgb,
   )
 }
 
@@ -66,24 +41,10 @@ export function getSemanticBookmarkMenuIcon(
   logicalSize = MENU_ICON_DEFAULT_LOGICAL_SIZE,
 ): NativeImage | undefined {
   const kind = resolveBookmarkSemanticIconKind(url, hasChildren)
-  const normalizedTheme = resolveMenuTheme(theme)
-  const size =
-    Number.isFinite(logicalSize) && logicalSize > 0
-      ? Math.round(logicalSize)
-      : MENU_ICON_DEFAULT_LOGICAL_SIZE
-  const cacheKey = `${process.platform === 'darwin' ? 'mac' : normalizedTheme}:${size}:${kind}`
-  const cached = cachedMenuIcons.get(cacheKey)
-  if (cached) {
-    return cached
-  }
-  const icon = buildNativeMenuIcon(kind, normalizedTheme, size)
-  if (icon) {
-    setBoundedCacheEntry(cachedMenuIcons, cacheKey, icon, MAX_CACHED_SEMANTIC_MENU_ICONS)
-  }
-  return icon
+  return getCachedVectorMenuIcon(getBookmarkIconSvgShapes(kind), theme, { logicalSize })
 }
 
 /** Clears the in-memory menu icon cache (used in unit tests). */
 export function clearSemanticBookmarkMenuIconCacheForTests(): void {
-  cachedMenuIcons.clear()
+  clearVectorMenuIconCacheForTests()
 }

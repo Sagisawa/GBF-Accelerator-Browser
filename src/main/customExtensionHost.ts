@@ -278,6 +278,15 @@ export class CustomExtensionHost {
     return cloneStatus(this.status)
   }
 
+  /**
+   * Returns whether initial game navigation should briefly wait for custom extension
+   * registration. Avoids blocking startup when the master switch is off or no extensions
+   * are enabled.
+   */
+  shouldGateStartupNavigation(): boolean {
+    return this.config.masterEnabled && this.config.extensions.some((entry) => entry.enabled)
+  }
+
   ownsExtensionId(extensionId: string | null | undefined): boolean {
     if (!extensionId) return false
     if (this.status.extensions.some((item) => item.extensionId === extensionId)) {

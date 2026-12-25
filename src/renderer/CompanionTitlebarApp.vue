@@ -31,6 +31,7 @@ import {
   type TopChromeTier,
 } from '@shared/types'
 import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
+import { observeElementWidth } from './lib/observeElementWidth'
 import {
   computeCompanionFloatingBallMaxSlots,
   estimateToolbarInnerWidth,
@@ -87,7 +88,7 @@ const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
 const companionInnerToolbarRef = ref<HTMLElement | null>(null)
 const companionViewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
 const companionMeasuredInnerWidth = ref(0)
-let companionResizeObserver: ResizeObserver | null = null
+let stopCompanionWidthObserver: (() => void) | null = null
 
 const companionMuteVisibility = computed(
   () => state.value.toolbarPrefs?.muteVisibility ?? 'when-active',
@@ -380,19 +381,15 @@ let isUnmounted = false
 watch(
   companionInnerToolbarRef,
   (el) => {
-    companionResizeObserver?.disconnect()
-    companionResizeObserver = null
+    stopCompanionWidthObserver?.()
+    stopCompanionWidthObserver = null
     if (!el) {
       companionMeasuredInnerWidth.value = 0
       return
     }
-    companionMeasuredInnerWidth.value = el.clientWidth
-    if (typeof ResizeObserver !== 'undefined') {
-      companionResizeObserver = new ResizeObserver(() => {
-        companionMeasuredInnerWidth.value = el.clientWidth
-      })
-      companionResizeObserver.observe(el)
-    }
+    stopCompanionWidthObserver = observeElementWidth(el, (width) => {
+      companionMeasuredInnerWidth.value = width
+    })
   },
   { flush: 'post' },
 )
@@ -447,8 +444,8 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onCompanionWindowResize)
   }
-  companionResizeObserver?.disconnect()
-  companionResizeObserver = null
+  stopCompanionWidthObserver?.()
+  stopCompanionWidthObserver = null
   unsubscribeState?.()
   unsubscribeState = null
   unsubscribeMaxBtn?.()

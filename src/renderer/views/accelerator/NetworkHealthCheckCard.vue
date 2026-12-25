@@ -13,6 +13,7 @@ import {
   evaluateNetworkHealth,
   type HealthCheckFixActionId,
   type HealthCheckItem,
+  type HealthCheckRuntimeStatus,
 } from '../../lib/healthCheck'
 import { useI18n } from '../../i18n'
 import { useShellStore, type LatencyTestResult } from '../../stores/shellStore'
@@ -64,11 +65,30 @@ async function refreshCacheDirAccess(dir?: string): Promise<void> {
   }
 }
 
+// Isolate the 4 static fields health checks read so 1–2 Hz SSE telemetry ticks
+// do not recompute `evaluateNetworkHealth` while AcceleratorTab is open.
+const hasRuntimeStatus = computed(() => store.runtimeStatus !== null)
+const runtimePlatform = computed(() => store.runtimeStatus?.platform)
+const runtimeProxyRunning = computed(() => store.runtimeStatus?.proxy_running)
+const runtimeCacheDir = computed(() => store.runtimeStatus?.cache?.cache_dir)
+const runtimeCacheIsStandardDir = computed(() => store.runtimeStatus?.cache?.is_standard_dir)
+const healthRuntimeStatus = computed<HealthCheckRuntimeStatus | null>(() => {
+  if (!hasRuntimeStatus.value) return null
+  return {
+    platform: runtimePlatform.value,
+    proxy_running: runtimeProxyRunning.value,
+    cache: {
+      cache_dir: runtimeCacheDir.value,
+      is_standard_dir: runtimeCacheIsStandardDir.value,
+    },
+  }
+})
+
 const report = computed(() =>
   evaluateNetworkHealth({
     platform: store.appMeta.platform,
     engineInfo: store.engineInfo,
-    runtimeStatus: store.runtimeStatus,
+    runtimeStatus: healthRuntimeStatus.value,
     goConfig: store.goConfig,
     managedProxyState: store.managedProxyState,
     cacheDirAccess: cacheDirAccess.value,

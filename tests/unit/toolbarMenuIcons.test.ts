@@ -55,6 +55,7 @@ import {
   getToolbarMenuIcon,
   rasterizeToolbarMenuIconToBgra,
 } from '@main/toolbarMenuIcons'
+import { getSemanticBookmarkMenuIcon } from '@main/bookmarkMenuIcons'
 import { buildToolbarMenuTemplate, type CompanionMenuModel } from '@main/companion/menus'
 import type { CompanionWindowEntry } from '@main/companion/types'
 import { buildProfileMenuTemplate } from '@main/ipc/profileIpc'
@@ -420,5 +421,27 @@ describe('toolbarMenuIcons', () => {
     })
     const fillItem = empty.find((item) => item.label === translate('zh', 'menus.quickSites.fillPresets'))
     expect(fillItem?.icon).toBeDefined()
+  })
+
+  it('shares default-tone NativeImage cache entries with bookmarkMenuIcons for overlapping glyphs', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+
+    const toolbarHome = getToolbarMenuIcon('home', 'light')
+    const bookmarkHome = getSemanticBookmarkMenuIcon('#mypage', false, 'light')
+    const toolbarSettings = getToolbarMenuIcon('settings', 'dark')
+    const bookmarkSettings = getSemanticBookmarkMenuIcon('#setting', false, 'dark')
+
+    expect(toolbarHome).toBeDefined()
+    expect(bookmarkHome).toBe(toolbarHome)
+    expect(toolbarSettings).toBeDefined()
+    expect(bookmarkSettings).toBe(toolbarSettings)
+    // Only 2 composite builds total (home light + settings dark), zero duplicate rasterization
+    expect(nativeImageMock.composites).toHaveLength(2)
+
+    // Non-default tone on Windows remains distinct from the shared default bookmark icon
+    const accentSettings = getToolbarMenuIcon('settings', 'dark', { tone: 'accent' })
+    expect(accentSettings).toBeDefined()
+    expect(accentSettings).not.toBe(bookmarkSettings)
+    expect(nativeImageMock.composites).toHaveLength(3)
   })
 })

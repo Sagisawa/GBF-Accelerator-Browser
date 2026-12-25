@@ -31,6 +31,7 @@ import { ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
 import {
   DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS,
+  prepareGatedExtensionTasks,
   runExtensionHostInitialization,
   waitForExtensionStartupBeforeNavigation,
 } from './extensionHostStartup'
@@ -878,46 +879,47 @@ export class ProfileRuntime {
     this.extensionRegistry.setSession(gameSession)
 
     let startupNavigationCommitted = false
+    const { tasks: startupTasks, gatedReady } = prepareGatedExtensionTasks([
+      {
+        name: 'tarou',
+        gateNavigation: this.tarouHost.shouldGateStartupNavigation(),
+        run: async () => {
+          const tarouStatus = await this.tarouHost.init(gameSession, gameTabId)
+          if (this.disposed) return
+          if (tarouStatus.sidePanelUrl) {
+            this.windowManager.mountPrimarySidePanel(tarouStatus.sidePanelUrl, gameSession)
+          }
+          if (tarouStatus.loaded && startupNavigationCommitted) {
+            this.notifyTarouReloadNeeded()
+          }
+        },
+      },
+      {
+        name: 'custom-extensions',
+        gateNavigation: this.customExtensionHost.shouldGateStartupNavigation(),
+        run: async () => {
+          if (this.disposed) return
+          await this.customExtensionHost.init(gameSession, gameTabId)
+        },
+      },
+      {
+        name: 'userscripts',
+        gateNavigation: this.userscriptHost.shouldGateStartupNavigation(),
+        run: async () => {
+          if (this.disposed) return
+          await this.userscriptHost.init(gameSession)
+        },
+      },
+    ])
+
     const extInitPromise = runExtensionHostInitialization({
-      tasks: [
-        {
-          name: 'tarou',
-          run: async () => {
-            const tarouStatus = await this.tarouHost.init(gameSession, gameTabId)
-            if (this.disposed) return
-            if (tarouStatus.sidePanelUrl) {
-              this.windowManager.mountPrimarySidePanel(tarouStatus.sidePanelUrl, gameSession)
-            }
-            if (tarouStatus.loaded && startupNavigationCommitted) {
-              this.notifyTarouReloadNeeded()
-            }
-          },
-        },
-        {
-          name: 'custom-extensions',
-          run: async () => {
-            if (this.disposed) return
-            await this.customExtensionHost.init(gameSession, gameTabId)
-          },
-        },
-        {
-          name: 'userscripts',
-          run: async () => {
-            if (this.disposed) return
-            await this.userscriptHost.init(gameSession)
-          },
-        },
-      ],
+      tasks: startupTasks,
       diagnosticsSink: this.diagnosticsSink,
     })
 
-    const shouldGateNavigationOnExtensions =
-      this.tarouHost.getStatus().enabled ||
-      this.customExtensionHost.getStatus().masterEnabled ||
-      this.userscriptHost.getStatus().masterEnabled
-    if (shouldGateNavigationOnExtensions) {
+    if (gatedReady) {
       const gate = await waitForExtensionStartupBeforeNavigation(
-        extInitPromise,
+        gatedReady,
         DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS,
         { signal: this.startupAbortController.signal },
       )

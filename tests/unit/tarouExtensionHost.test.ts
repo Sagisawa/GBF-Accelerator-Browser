@@ -2046,4 +2046,118 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     expect(fs.existsSync(deletedStaged)).toBe(false)
     deletedHost.dispose()
   })
+
+  it('gates startup navigation only when Tarou is enabled with a configured, env, or previously staged source', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-gate-'))
+    tempDirs.push(tmp)
+    const prevEnv = process.env.TAROU_EXTENSION_DIR
+    delete process.env.TAROU_EXTENSION_DIR
+
+    const makeBridge = (): ExtensionHostBridge => {
+      const bridge = new ExtensionHostBridge({
+        getMainWindow: () => null,
+        getGameSession: () => ({}) as never,
+        getGameWebContents: () => null,
+        getGameTabInfo: () => ({
+          id: 1,
+          windowId: 1,
+          url: 'https://game.granbluefantasy.jp/',
+          title: 'GBF',
+        }),
+        navigateGame: () => {},
+        getSidePanelInfo: () => ({ mounted: false, url: null }),
+        openSidePanel: () => {},
+        playAudioInExtension: () => {},
+      })
+      activeBridges.push(bridge)
+      return bridge
+    }
+
+    try {
+      // 1) Fresh non-Tarou install: enabled defaults to true, sourceDir null, no staging -> do not stall startup
+      const freshUd = path.join(tmp, 'ud-fresh')
+      const freshHost = new TarouExtensionHost({
+        userDataDir: freshUd,
+        appRootDir: tmp,
+        bridge: makeBridge(),
+        platform: 'win32',
+      })
+      expect(freshHost.getStatus().enabled).toBe(true)
+      expect(freshHost.shouldGateStartupNavigation()).toBe(false)
+      freshHost.dispose()
+
+      // 2) Previously auto-discovered & staged install (.stage-meta.json exists) -> gate startup
+      const stagedUd = path.join(tmp, 'ud-staged')
+      const stagedDir = path.join(stagedUd, 'tarou-staged')
+      fs.mkdirSync(stagedDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(stagedDir, '.stage-meta.json'),
+        JSON.stringify({
+          sourceSignature: 'shim=11\ndir=D:\\Chrome-Extension-Tarou\nmanifest.json=100:1',
+          name: 'Tarou',
+          version: '4.0.9',
+        }),
+        'utf8',
+      )
+      const stagedHost = new TarouExtensionHost({
+        userDataDir: stagedUd,
+        appRootDir: tmp,
+        bridge: makeBridge(),
+        platform: 'win32',
+      })
+      expect(stagedHost.shouldGateStartupNavigation()).toBe(true)
+      stagedHost.dispose()
+
+      // 3) Explicitly configured sourceDir -> gate startup
+      const configuredUd = path.join(tmp, 'ud-configured')
+      fs.mkdirSync(configuredUd, { recursive: true })
+      fs.writeFileSync(
+        path.join(configuredUd, 'tarou-host.json'),
+        JSON.stringify({ enabled: true, sourceDir: 'D:\\Chrome-Extension-Tarou' }),
+        'utf8',
+      )
+      const configuredHost = new TarouExtensionHost({
+        userDataDir: configuredUd,
+        appRootDir: tmp,
+        bridge: makeBridge(),
+        platform: 'win32',
+      })
+      expect(configuredHost.shouldGateStartupNavigation()).toBe(true)
+      configuredHost.dispose()
+
+      // 4) Explicit TAROU_EXTENSION_DIR env var -> gate startup when enabled
+      process.env.TAROU_EXTENSION_DIR = 'D:\\Env-Tarou'
+      const envHost = new TarouExtensionHost({
+        userDataDir: freshUd,
+        appRootDir: tmp,
+        bridge: makeBridge(),
+        platform: 'win32',
+      })
+      expect(envHost.shouldGateStartupNavigation()).toBe(true)
+      envHost.dispose()
+
+      // 5) Explicitly disabled -> never gate startup, even with sourceDir + env + staging
+      const disabledUd = path.join(tmp, 'ud-disabled')
+      fs.mkdirSync(path.join(disabledUd, 'tarou-staged'), { recursive: true })
+      fs.writeFileSync(
+        path.join(disabledUd, 'tarou-host.json'),
+        JSON.stringify({ enabled: false, sourceDir: 'D:\\Chrome-Extension-Tarou' }),
+        'utf8',
+      )
+      const disabledHost = new TarouExtensionHost({
+        userDataDir: disabledUd,
+        appRootDir: tmp,
+        bridge: makeBridge(),
+        platform: 'win32',
+      })
+      expect(disabledHost.shouldGateStartupNavigation()).toBe(false)
+      disabledHost.dispose()
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.TAROU_EXTENSION_DIR
+      } else {
+        process.env.TAROU_EXTENSION_DIR = prevEnv
+      }
+    }
+  })
 })
