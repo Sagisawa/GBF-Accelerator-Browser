@@ -1,4 +1,4 @@
-import type { LogEntry } from '@shared/types'
+import { isExperimentalSectionId, type LogEntry } from '@shared/types'
 import type { createPushEpochTracker } from '../../lib/shellSnapshotSync'
 import { applyDomLanguage } from '../../utils/language'
 import { persistStoredPanelFontScale } from '../../utils/panelFontScale'
@@ -328,14 +328,7 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
         }
       }),
       api.onFocusExperimentalSection((section) => {
-        if (
-          section === 'userscripts' ||
-          section === 'extensions' ||
-          section === 'immersive' ||
-          section === 'companion' ||
-          section === 'quickSites' ||
-          section === 'update'
-        ) {
+        if (isExperimentalSectionId(section)) {
           state.pendingExperimentalSection.value = section
         }
       }),

@@ -12,6 +12,10 @@ import {
 } from '@renderer/lib/settingsSearchIndex'
 import { installWindowFocusClass } from '@renderer/lib/windowFocusClass'
 import { useGlassTabBar } from '@renderer/composables/useGlassTabBar'
+import {
+  SECTION_FOCUS_FLASH_CLASS,
+  useSectionFocusFlash,
+} from '@renderer/composables/useSectionFocusFlash'
 import { useShellStore } from '@renderer/stores/shellStore'
 import QuickSearchBox from '@renderer/components/ui/QuickSearchBox.vue'
 import SettingsCenterTab from '@renderer/views/SettingsCenterTab.vue'
@@ -359,5 +363,53 @@ describe('installWindowFocusClass', () => {
     })
     const matches = filterQuickSearchItems(items, '体检')
     expect(matches.some((item) => item.id === 'act-healthcheck')).toBe(true)
+  })
+
+  it('useSectionFocusFlash avoids forced reflow on first flash, restarts on re-trigger, switches target cleanly, and cleans up on unmount', () => {
+    vi.useFakeTimers()
+    const elA = document.createElement('div')
+    const elB = document.createElement('div')
+    let reflowReadsA = 0
+    Object.defineProperty(elA, 'offsetWidth', {
+      configurable: true,
+      get: () => {
+        reflowReadsA += 1
+        return 100
+      },
+    })
+
+    let controls!: ReturnType<typeof useSectionFocusFlash>
+    const Harness = defineComponent({
+      setup() {
+        controls = useSectionFocusFlash(1000)
+        return () => null
+      },
+    })
+    const wrapper = mount(Harness)
+    try {
+      // First flash does not force synchronous reflow
+      controls.flash(elA)
+      expect(elA.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(true)
+      expect(reflowReadsA).toBe(0)
+
+      // Re-triggering the same active node forces reflow and extends the timer
+      vi.advanceTimersByTime(600)
+      controls.flash(elA)
+      expect(reflowReadsA).toBe(1)
+      expect(elA.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(true)
+      vi.advanceTimersByTime(600)
+      expect(elA.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(true)
+
+      // Switching to another target clears the prior element immediately
+      controls.flash(elB)
+      expect(elA.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(false)
+      expect(elB.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(true)
+
+      // Unmounting clears active highlight and cancels pending timer
+      wrapper.unmount()
+      expect(elB.classList.contains(SECTION_FOCUS_FLASH_CLASS)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

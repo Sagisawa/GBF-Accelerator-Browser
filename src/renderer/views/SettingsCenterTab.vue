@@ -32,6 +32,7 @@ import {
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import { useGlassTabBar } from '../composables/useGlassTabBar'
+import { useSectionFocusFlash } from '../composables/useSectionFocusFlash'
 import {
   buildQuickSearchIndex,
   type QuickSearchActionId,
@@ -88,8 +89,10 @@ function handleTopToolbarNavigateHost(
     store.setActiveTab('tarou')
     return
   }
-  activeSubTab.value = 'extensions'
-  void scrollAndFlashAnchor(itemId === 'userscripts' ? 'userscripts' : 'extensions')
+  void focusSettingsSection({
+    subTab: 'extensions',
+    anchor: itemId === 'userscripts' ? 'userscripts' : 'extensions',
+  })
 }
 
 const hasActiveExperimentalFeatures = computed(
@@ -165,14 +168,58 @@ function focusQuickSearchFromShortcut(): void {
   })
 }
 
-async function scrollAndFlashAnchor(anchor: SettingsSectionAnchor): Promise<void> {
-  await nextTick()
+const windowBehaviorSectionRef = ref<HTMLElement | null>(null)
+const { flash: flashSection } = useSectionFocusFlash()
+let focusRequestSeq = 0
+
+function resolveSettingsTarget(
+  anchor: SettingsSectionAnchor | 'quickSites',
+): HTMLElement | null {
   const root = scrollContainerRef.value
-  if (!root) return
-  const target = root.querySelector<HTMLElement>(`[data-settings-section="${anchor}"]`)
-  if (!target) return
-  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-  flashSection(target)
+  if (!root) return null
+  if (anchor === 'quickSites') {
+    return windowBehaviorSectionRef.value
+  }
+  const matched = root.querySelector<HTMLElement>(`[data-settings-section="${anchor}"]`)
+  if (matched) return matched
+  if (anchor === 'immersive' || anchor === 'companion' || anchor === 'topToolbar') {
+    return windowBehaviorSectionRef.value
+  }
+  return null
+}
+
+async function focusSettingsSection(options: {
+  subTab: SettingsSubTab
+  anchor: SettingsSectionAnchor | 'quickSites'
+  block?: 'start' | 'center'
+  flash?: boolean
+  openTopToolbarEditor?: boolean
+}): Promise<boolean> {
+  const seq = ++focusRequestSeq
+  const needsSubTabSwitch = activeSubTab.value !== options.subTab
+  activeSubTab.value = options.subTab
+  if (options.openTopToolbarEditor) {
+    topToolbarEditorOpen.value = true
+  }
+  const expandHandler =
+    options.anchor === 'quickSites' ? undefined : anchorExpandHandlers[options.anchor]
+  if (expandHandler) {
+    if (needsSubTabSwitch) {
+      // Wait for the target sub-tab card to mount so its prop watcher observes the trigger increment.
+      await nextTick()
+      if (seq !== focusRequestSeq) return false
+    }
+    expandHandler()
+  }
+  await nextTick()
+  if (seq !== focusRequestSeq) return false
+  const target = resolveSettingsTarget(options.anchor)
+  if (!target) return false
+  target.scrollIntoView?.({ behavior: 'smooth', block: options.block ?? 'center' })
+  if (options.flash !== false) {
+    flashSection(target)
+  }
+  return true
 }
 
 const quickSearchActionHandlers: Record<QuickSearchActionId, () => void> = {
@@ -212,13 +259,11 @@ function handleQuickSearchSelect(item: QuickSearchItem): void {
     store.setActiveTab(item.tab)
     return
   }
-  activeSubTab.value = item.subTab
-  if (item.sectionAnchor === 'topToolbar') {
-    topToolbarEditorOpen.value = true
-    return
-  }
-  anchorExpandHandlers[item.sectionAnchor]?.()
-  void scrollAndFlashAnchor(item.sectionAnchor)
+  void focusSettingsSection({
+    subTab: item.subTab,
+    anchor: item.sectionAnchor,
+    openTopToolbarEditor: item.sectionAnchor === 'topToolbar',
+  })
 }
 
 function getSubTabStickyThreshold(): number | null {
@@ -238,6 +283,7 @@ function getSubTabStickyThreshold(): number | null {
 
 function onSelectSubTab(next: SettingsSubTab): void {
   if (next === activeSubTab.value) return
+  focusRequestSeq += 1
   const container = scrollContainerRef.value
   const prevThreshold = getSubTabStickyThreshold()
   const wasStuck =
@@ -425,79 +471,19 @@ function cancelEnableSkipRaidAnim(): void {
   pendingAnimRiskConfirm.value = false
 }
 
-const userscriptsSectionRef = ref<HTMLElement | null>(null)
-const extensionsSectionRef = ref<HTMLElement | null>(null)
-const windowBehaviorSectionRef = ref<HTMLElement | null>(null)
-const updateSectionRef = ref<HTMLElement | null>(null)
-const SECTION_HIGHLIGHT_CLASS = 'section-focus-flash'
-const SECTION_HIGHLIGHT_MS = 1600
-let sectionFlashTimer: ReturnType<typeof setTimeout> | null = null
-let sectionFlashTarget: HTMLElement | null = null
-
-function clearSectionFlash(): void {
-  if (sectionFlashTimer !== null) {
-    clearTimeout(sectionFlashTimer)
-    sectionFlashTimer = null
-  }
-  if (sectionFlashTarget) {
-    sectionFlashTarget.classList.remove(SECTION_HIGHLIGHT_CLASS)
-    sectionFlashTarget = null
-  }
-}
-
-function flashSection(target: HTMLElement): void {
-  clearSectionFlash()
-  void target.offsetWidth
-  target.classList.add(SECTION_HIGHLIGHT_CLASS)
-  sectionFlashTarget = target
-  sectionFlashTimer = setTimeout(() => {
-    target.classList.remove(SECTION_HIGHLIGHT_CLASS)
-    sectionFlashTimer = null
-    sectionFlashTarget = null
-  }, SECTION_HIGHLIGHT_MS)
-}
-
 async function scrollToPendingSection(): Promise<void> {
   const section = store.pendingExperimentalSection
   if (!section) return
-  activeSubTab.value = SECTION_TO_SUBTAB[section]
-  if (section === 'immersive') {
-    immersiveExpandTrigger.value += 1
-  } else if (section === 'companion') {
-    companionExpandTrigger.value += 1
-  } else if (section === 'topToolbar') {
-    store.consumePendingExperimentalSection()
-    topToolbarEditorOpen.value = true
-    return
-  }
-  await nextTick()
-  const immersiveTarget =
-    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="immersive"]') ??
-    windowBehaviorSectionRef.value
-  const companionTarget =
-    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="companion"]') ??
-    windowBehaviorSectionRef.value
-  const topToolbarTarget =
-    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="topToolbar"]') ??
-    windowBehaviorSectionRef.value
-  const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
-    userscripts: userscriptsSectionRef.value,
-    extensions: extensionsSectionRef.value,
-    immersive: immersiveTarget,
-    companion: companionTarget,
-    quickSites: windowBehaviorSectionRef.value,
-    topToolbar: topToolbarTarget,
-    update: updateSectionRef.value,
-  }
-  const target = targetMap[section]
-  if (!target) return
   store.consumePendingExperimentalSection()
-  if (section === 'immersive' || section === 'companion') {
-    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-    flashSection(target)
-    return
-  }
-  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  const isInlineHighlight =
+    section === 'immersive' || section === 'companion' || section === 'topToolbar'
+  await focusSettingsSection({
+    subTab: SECTION_TO_SUBTAB[section],
+    anchor: section,
+    block: isInlineHighlight ? 'center' : 'start',
+    flash: isInlineHighlight,
+    openTopToolbarEditor: section === 'topToolbar',
+  })
 }
 
 onMounted(() => {
@@ -508,7 +494,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearSectionFlash()
+  focusRequestSeq += 1
 })
 
 watch(
@@ -876,10 +862,10 @@ watch(
 
     <!-- Sub-tab 2: Labs & Add-ons -->
     <div v-else-if="activeSubTab === 'extensions'" key="extensions" class="flex flex-col gap-4 animate-tab-in">
-      <div ref="userscriptsSectionRef" data-settings-section="userscripts" class="scroll-mt-2">
+      <div data-settings-section="userscripts" class="scroll-mt-2">
         <UserscriptsCard />
       </div>
-      <div ref="extensionsSectionRef" data-settings-section="extensions" class="scroll-mt-2">
+      <div data-settings-section="extensions" class="scroll-mt-2">
         <CustomExtensionsCard />
       </div>
 
@@ -928,7 +914,7 @@ watch(
 
     <!-- Sub-tab 3: Data & Maintenance -->
     <div v-else key="maintenance" class="flex flex-col gap-4 animate-tab-in">
-      <div ref="updateSectionRef" data-settings-section="update" class="scroll-mt-2">
+      <div data-settings-section="update" class="scroll-mt-2">
         <UpdateCard />
       </div>
 

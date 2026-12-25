@@ -8,6 +8,7 @@ import {
   DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
+  EXPERIMENTAL_SECTION_IDS,
   type AppSettings,
   type DockState,
   type LayoutState,
@@ -705,6 +706,22 @@ describe('useShellStore (happy-dom)', () => {
     })
     await refreshPromise
     expect(store.engineInfo.caFingerprint256).toBe('cafebabe87654321')
+
+    store.dispose()
+  })
+
+  it('accepts every canonical ExperimentalSectionId (including topToolbar) and ignores unknown sections', async () => {
+    const store = useShellStore()
+    await store.init()
+
+    for (const section of EXPERIMENTAL_SECTION_IDS) {
+      emit('focusExperimentalSection', section)
+      expect(store.pendingExperimentalSection).toBe(section)
+      expect(store.consumePendingExperimentalSection()).toBe(section)
+    }
+
+    emit('focusExperimentalSection', 'unknown-section')
+    expect(store.pendingExperimentalSection).toBeNull()
 
     store.dispose()
   })

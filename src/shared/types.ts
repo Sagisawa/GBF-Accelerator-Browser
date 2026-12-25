@@ -95,14 +95,23 @@ export type ActiveRightTab =
   | 'settings'
   | 'experimental'
 
-export type ExperimentalSectionId =
-  | 'userscripts'
-  | 'extensions'
-  | 'immersive'
-  | 'companion'
-  | 'quickSites'
-  | 'topToolbar'
-  | 'update'
+export const EXPERIMENTAL_SECTION_IDS = [
+  'userscripts',
+  'extensions',
+  'immersive',
+  'companion',
+  'quickSites',
+  'topToolbar',
+  'update',
+] as const
+
+export type ExperimentalSectionId = (typeof EXPERIMENTAL_SECTION_IDS)[number]
+
+const EXPERIMENTAL_SECTION_ID_SET: ReadonlySet<string> = new Set(EXPERIMENTAL_SECTION_IDS)
+
+export function isExperimentalSectionId(value: unknown): value is ExperimentalSectionId {
+  return typeof value === 'string' && EXPERIMENTAL_SECTION_ID_SET.has(value)
+}
 
 export interface ToolbarMoreMenuOptions {
   overflowIds?: ToolbarItemId[]

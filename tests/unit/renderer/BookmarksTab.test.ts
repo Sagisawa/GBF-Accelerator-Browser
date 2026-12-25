@@ -1141,4 +1141,76 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('expands, scrolls to, and flashes TopBarCurationCard on first mount when pendingBookmarkTopBarFocus is already queued', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [{ name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' }],
+    }
+    store.pendingBookmarkTopBarFocus = true
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(BookmarksTab, {
+        global: { plugins: [pinia] },
+      })
+      await nextTick()
+      await nextTick()
+
+      expect(store.pendingBookmarkTopBarFocus).toBe(false)
+      expect(wrapper.get('[data-testid="top-bar-curation-toggle"]').attributes('aria-expanded')).toBe('true')
+      expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(true)
+      const cardEl = wrapper.get('[data-testid="top-bar-curation-card"]').element
+      expect(cardEl.classList.contains('section-focus-flash')).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+      expect(scrollSpy.mock.contexts.at(-1)).toBe(cardEl.parentElement)
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('waits until bookmarkStateLoading completes before consuming pendingBookmarkTopBarFocus on mount', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkStateLoading = true
+    store.pendingBookmarkTopBarFocus = true
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(BookmarksTab, {
+        global: { plugins: [pinia] },
+      })
+      await nextTick()
+      await nextTick()
+
+      // Still loading: pending flag must remain intact and card stays collapsed until list finishes loading
+      expect(store.pendingBookmarkTopBarFocus).toBe(true)
+      expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(false)
+      expect(scrollSpy).not.toHaveBeenCalled()
+
+      store.bookmarkStateLoading = false
+      await nextTick()
+      await nextTick()
+
+      expect(store.pendingBookmarkTopBarFocus).toBe(false)
+      expect(wrapper.find('[data-testid="top-bar-curation-body"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

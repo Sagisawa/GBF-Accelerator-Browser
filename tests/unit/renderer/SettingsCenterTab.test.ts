@@ -616,4 +616,153 @@ describe('SettingsCenterTab.vue', () => {
       wrapper.unmount()
     }
   })
+
+  it('scrolls to topToolbar, flashes it, and opens TopToolbarEditorModal on mount and across sub-tabs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.pendingExperimentalSection = 'topToolbar'
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(SettingsCenterTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            ExtensionNotificationsCard: true,
+            WindowBehaviorCard: {
+              template: '<div><div data-settings-section="topToolbar" class="top-toolbar-probe" /></div>',
+            },
+            TopToolbarEditorModal: {
+              template: '<div data-testid="stub-top-toolbar-modal"><button data-testid="stub-close" @click="$emit(\'close\')" /></div>',
+            },
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+            DataBackupCard: true,
+          },
+        },
+      })
+      await nextTick()
+      await nextTick()
+
+      const probe = wrapper.get('.top-toolbar-probe')
+      expect(store.pendingExperimentalSection).toBeNull()
+      expect(wrapper.find('[data-testid="stub-top-toolbar-modal"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenLastCalledWith({ behavior: 'smooth', block: 'center' })
+      expect(scrollSpy.mock.contexts.at(-1)).toBe(probe.element)
+      expect(probe.classes()).toContain('section-focus-flash')
+
+      // Close modal, switch to extensions sub-tab, then re-trigger topToolbar deep-link
+      await wrapper.get('[data-testid="stub-close"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="stub-top-toolbar-modal"]').exists()).toBe(false)
+
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+      expect(wrapper.find('.top-toolbar-probe').exists()).toBe(false)
+
+      store.pendingExperimentalSection = 'topToolbar'
+      await nextTick()
+      await nextTick()
+      await nextTick()
+
+      const remountedProbe = wrapper.get('.top-toolbar-probe')
+      expect(store.pendingExperimentalSection).toBeNull()
+      expect(wrapper.find('[data-testid="stub-top-toolbar-modal"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(2)
+      expect(scrollSpy.mock.contexts.at(-1)).toBe(remountedProbe.element)
+      expect(remountedProbe.classes()).toContain('section-focus-flash')
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('expands immersive details even when deep-linked from a non-general sub-tab', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(SettingsCenterTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            ExtensionNotificationsCard: true,
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+            DataBackupCard: true,
+            TopToolbarEditorModal: true,
+          },
+        },
+      })
+
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+      expect(wrapper.find('[data-testid="immersive-details-toggle"]').exists()).toBe(false)
+
+      store.pendingExperimentalSection = 'immersive'
+      await nextTick()
+      await nextTick()
+      await nextTick()
+
+      expect(store.pendingExperimentalSection).toBeNull()
+      const toggle = wrapper.get('[data-testid="immersive-details-toggle"]')
+      expect(toggle.attributes('aria-expanded')).toBe('true')
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('cancels stale in-flight section focus when a newer deep-link supersedes it', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(SettingsCenterTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            ...cardStubs,
+            UpdateCard: { template: '<div data-testid="stub-update" />' },
+          },
+        },
+      })
+
+      await selectSubTab(wrapper, translate('zh', 'settings.subTabs.extensions'))
+      // First request targets general->immersive (needs a sub-tab mount tick), then immediately superseded by maintenance->update
+      store.pendingExperimentalSection = 'immersive'
+      await nextTick()
+      store.pendingExperimentalSection = 'update'
+      await nextTick()
+      await nextTick()
+      await nextTick()
+
+      expect(store.pendingExperimentalSection).toBeNull()
+      expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(scrollSpy).toHaveBeenLastCalledWith({ behavior: 'smooth', block: 'start' })
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

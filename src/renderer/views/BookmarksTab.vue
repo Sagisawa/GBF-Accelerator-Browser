@@ -596,10 +596,15 @@ watch(
 )
 
 watch(
-  () => store.pendingBookmarkTopBarFocus,
-  (pending) => {
-    if (pending && store.consumePendingBookmarkTopBarFocus()) {
-      topBarCurationCardRef.value?.focusAndExpand()
+  [
+    () => store.pendingBookmarkTopBarFocus,
+    topBarCurationCardRef,
+    () => store.bookmarkStateLoading,
+  ],
+  ([pending, card, loading]) => {
+    if (!pending || !card || loading) return
+    if (store.consumePendingBookmarkTopBarFocus()) {
+      card.focusAndExpand()
     }
   },
   { immediate: true, flush: 'post' },

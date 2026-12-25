@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  watch,
+  type ComponentPublicInstance,
+} from 'vue'
 import {
   ChevronDown,
   Edit3,
@@ -38,6 +45,7 @@ import {
   resolveQuickSiteFaviconKey,
 } from '@shared/addressBar'
 import { useI18n } from '../../i18n'
+import { useSectionFocusFlash } from '../../composables/useSectionFocusFlash'
 import { useShellStore } from '../../stores/shellStore'
 import { formatPanelFontScalePercent } from '../../utils/panelFontScale'
 import TopBookmarkIcon from '../../components/ui/TopBookmarkIcon.vue'
@@ -626,10 +634,17 @@ async function addCurrentPageToTopBarOnly(): Promise<void> {
   })
 }
 
+const { flash: flashCurationCard } = useSectionFocusFlash()
+const curationCardRef = ref<ComponentPublicInstance | null>(null)
+
 function focusAndExpand(): void {
   expanded.value = true
   void nextTick(() => {
     cardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    const cardEl = curationCardRef.value?.$el
+    if (cardEl instanceof HTMLElement) {
+      flashCurationCard(cardEl)
+    }
   })
 }
 
@@ -642,7 +657,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="cardRef" class="scroll-mt-2">
-    <UiCard :compact="!expanded" data-testid="top-bar-curation-card">
+    <UiCard ref="curationCardRef" :compact="!expanded" data-testid="top-bar-curation-card">
       <button
         type="button"
         data-testid="top-bar-curation-toggle"
