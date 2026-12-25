@@ -16,6 +16,7 @@ import {
   type ProfileActionResult,
   type ProfileInfo,
   type RenameProfileInput,
+  type ReorderProfilesInput,
   type SetProfileGameEntryInput,
 } from '@shared/types'
 import { cleanStagedDirectorySafely } from './tarouExtensionHost'
@@ -124,6 +125,7 @@ export class ProfileManager {
   private readonly userDataDir: string
   private readonly profilesPath: string
   private profiles: PersistedProfileEntry[] = []
+  private isPrimaryChecker?: (id: string) => boolean
   private isRunningChecker?: (id: string) => boolean
   private isHibernatedChecker?: (id: string) => boolean
   private clearPartitionStorage: (
@@ -136,6 +138,7 @@ export class ProfileManager {
 
   constructor(options: {
     userDataDir: string
+    isPrimaryChecker?: (id: string) => boolean
     isRunningChecker?: (id: string) => boolean
     clearPartitionStorage?: (
       partition: string,
@@ -147,6 +150,7 @@ export class ProfileManager {
   }) {
     this.userDataDir = path.resolve(options.userDataDir)
     this.profilesPath = path.join(this.userDataDir, 'profiles.json')
+    this.isPrimaryChecker = options.isPrimaryChecker
     this.isRunningChecker = options.isRunningChecker
     this.clearPartitionStorage = options.clearPartitionStorage ?? clearElectronPartitionSessionData
     this.onProfilesChanged = options.onProfilesChanged
@@ -208,9 +212,6 @@ export class ProfileManager {
     const defaultIdx = loaded.findIndex((p) => p.id === DEFAULT_PROFILE_ID)
     if (defaultIdx === -1) {
       loaded.unshift(createDefaultEntry())
-    } else if (defaultIdx > 0) {
-      const [def] = loaded.splice(defaultIdx, 1)
-      loaded.unshift(def)
     }
 
     this.profiles = loaded
@@ -233,6 +234,7 @@ export class ProfileManager {
     const isRunning = Boolean(this.isRunningChecker?.(entry.id))
     return {
       ...entry,
+      isPrimary: Boolean(this.isPrimaryChecker?.(entry.id)),
       isRunning,
       isHibernated: !isRunning && Boolean(this.isHibernatedChecker?.(entry.id)),
     }
@@ -240,6 +242,10 @@ export class ProfileManager {
 
   private emitChanged(): void {
     this.onProfilesChanged?.(this.listProfiles())
+  }
+
+  setPrimaryChecker(cb: (id: string) => boolean): void {
+    this.isPrimaryChecker = cb
   }
 
   setRunningChecker(cb: (id: string) => boolean): void {
@@ -265,6 +271,11 @@ export class ProfileManager {
   getDefaultProfile(): ProfileInfo {
     const def = this.profiles.find((p) => p.id === DEFAULT_PROFILE_ID) ?? this.profiles[0]
     return this.toProfileInfo(def)
+  }
+
+  getStartupProfile(): ProfileInfo {
+    const first = this.profiles[0]
+    return first ? this.toProfileInfo(first) : this.getDefaultProfile()
   }
 
   getProfile(id: string): ProfileInfo | null {
@@ -364,6 +375,57 @@ export class ProfileManager {
     return {
       ok: true,
       profile: this.toProfileInfo(entry),
+      profiles: this.listProfiles(),
+    }
+  }
+
+  reorderProfiles(input: ReorderProfilesInput): ProfileActionResult {
+    if (!input || !Array.isArray(input.orderedIds)) {
+      return {
+        ok: false,
+        profiles: this.listProfiles(),
+        error: this.t('accounts.errInvalidOrder'),
+      }
+    }
+
+    const byId = new Map(this.profiles.map((entry) => [entry.id, entry]))
+    const seen = new Set<string>()
+    const nextProfiles: PersistedProfileEntry[] = []
+
+    for (const rawId of input.orderedIds) {
+      if (seen.size === byId.size) break
+      if (typeof rawId !== 'string') continue
+      const id = rawId.trim()
+      if (!id || seen.has(id)) continue
+      const entry = byId.get(id)
+      if (!entry) continue
+      seen.add(id)
+      nextProfiles.push(entry)
+    }
+
+    // Preserve any account omitted by a concurrent create/stale payload in its prior relative order.
+    for (const entry of this.profiles) {
+      if (!seen.has(entry.id)) {
+        nextProfiles.push(entry)
+      }
+    }
+
+    const changed =
+      nextProfiles.length !== this.profiles.length ||
+      nextProfiles.some((entry, idx) => entry.id !== this.profiles[idx]?.id)
+    if (!changed) {
+      return {
+        ok: true,
+        profiles: this.listProfiles(),
+      }
+    }
+
+    this.profiles = nextProfiles
+    this.saveProfiles()
+    this.emitChanged()
+
+    return {
+      ok: true,
       profiles: this.listProfiles(),
     }
   }

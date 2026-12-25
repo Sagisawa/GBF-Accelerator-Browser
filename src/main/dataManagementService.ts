@@ -507,7 +507,9 @@ export class DataManagementService {
         name: p.name,
         color: p.color,
         ...(p.gameEntry ? { gameEntry: p.gameEntry } : {}),
-        ...(!p.isDefault && dockPlacement ? { dockSide: dockPlacement.dockSide } : {}),
+        ...((primary ? p.id !== primary.profileId : !p.isDefault) && dockPlacement
+          ? { dockSide: dockPlacement.dockSide }
+          : {}),
         tarouSoundEnabled,
         tarouAutoScaleEnabled,
         floatingBall,
@@ -620,8 +622,9 @@ export class DataManagementService {
         }
       }
 
+      const primaryId = this.deps.coordinator.getPrimaryRuntime()?.profileId
       if (
-        !profile.isDefault &&
+        (primaryId ? profile.id !== primaryId : !profile.isDefault) &&
         (rawItem.dockSide === 'none' || rawItem.dockSide === 'left' || rawItem.dockSide === 'right')
       ) {
         this.deps.coordinator.setProfileDockMode(

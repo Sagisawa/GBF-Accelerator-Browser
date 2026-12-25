@@ -321,6 +321,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         listProfiles: vi.fn(() => []),
         createProfile: vi.fn(() => ({ ok: true })),
         renameProfile: vi.fn(() => ({ ok: true })),
+        reorderProfiles: vi.fn(() => ({ ok: true })),
         setProfileGameEntry: vi.fn(() => ({ ok: true })),
         deleteProfile: vi.fn(async () => ({ ok: true })),
         setGetLanguage: vi.fn(),
@@ -453,6 +454,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_RENAME)!(badEvent, { id: 'a', name: 'b' })).toMatchObject({
         ok: false,
       })
+      expect(
+        ipcHandlers.get(IPC_CHANNELS.PROFILE_REORDER)!(badEvent, { orderedIds: ['a', 'default'] }),
+      ).toMatchObject({
+        ok: false,
+      })
       expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_SET_GAME_ENTRY)!(badEvent, { id: 'a', gameEntry: 'gbf' })).toMatchObject({
         ok: false,
       })
@@ -538,6 +544,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     // Legitimate shell sender succeeds
     expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_LIST)!(shellEvent)).toEqual([])
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.PROFILE_REORDER)!(shellEvent, { orderedIds: ['default'] }),
+    ).toMatchObject({ ok: true })
     expect(ipcHandlers.get(IPC_CHANNELS.TAROU_GET_STATUS)!(shellEvent)).toMatchObject({ loaded: false })
     expect(ipcHandlers.get(IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED)!(shellEvent, true)).toMatchObject({
       autoScaleEnabled: true,
@@ -760,6 +769,11 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const { bridge, inlineToolPanelEvent } = setupBridge()
 
     expect(ipcHandlers.get(IPC_CHANNELS.PROFILE_LIST)!(inlineToolPanelEvent)).toEqual([])
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.PROFILE_REORDER)!(inlineToolPanelEvent, {
+        orderedIds: ['default'],
+      }),
+    ).toMatchObject({ ok: true })
     expect(ipcHandlers.get(IPC_CHANNELS.TAROU_GET_STATUS)!(inlineToolPanelEvent)).toMatchObject({
       enabled: false,
       loaded: false,

@@ -255,6 +255,12 @@ function registerSecondaryWindowDock(runtime: ProfileRuntime): void {
   })
 }
 
+function broadcastEffectiveDockStates(): void {
+  for (const runtime of runtimes.values()) {
+    runtime.sendToShell(IPC_CHANNELS.DOCK_STATE_CHANGED, getEffectiveDockState(runtime))
+  }
+}
+
 function promoteNextPrimaryAndRedock(): void {
   const nextPrimary = runtimes.values().next().value ?? null
   primaryProfileId = nextPrimary ? nextPrimary.profileId : null
@@ -264,6 +270,7 @@ function promoteNextPrimaryAndRedock(): void {
       registerSecondaryWindowDock(runtime)
     }
   }
+  broadcastEffectiveDockStates()
 }
 
 function getEffectiveDockState(senderRuntime: ProfileRuntime | null): DockState {
@@ -467,6 +474,7 @@ async function launchProfileRuntime(
       promoteNextPrimaryAndRedock()
     }
     await runtime.dispose().catch(() => {})
+    profileManager.notifyProfilesChanged()
     throw err
   }
 
@@ -669,6 +677,9 @@ async function switchProfile(
     }
 
     nextRuntime.focus()
+    if (wasPrimary) {
+      broadcastEffectiveDockStates()
+    }
     profileManager.notifyProfilesChanged()
     return {
       ok: true,
@@ -718,7 +729,6 @@ async function hibernateProfile(
   }
   if (
     profileId === primaryProfileId ||
-    target.isDefault ||
     (senderRuntime && senderRuntime.profileId === profileId && runtimes.size <= 1)
   ) {
     return {
@@ -1070,6 +1080,7 @@ async function bootstrap(): Promise<void> {
 
   profileManager = new ProfileManager({
     userDataDir,
+    isPrimaryChecker: (id) => id === primaryProfileId,
     // A profile being torn down still owns its directory/partition until dispose() settles.
     isRunningChecker: (id) => runtimes.has(id) || disposingRuntimes.has(id),
     onCorruptStorage: reportCorruptStorage,
@@ -1323,8 +1334,8 @@ async function bootstrap(): Promise<void> {
   ipcBridge.startSseBridge()
 
   await engineManager.waitForBootstrapDispatch(150)
-  const defaultProfile = profileManager.getDefaultProfile()
-  await launchProfileRuntime(defaultProfile.id)
+  const startupProfile = profileManager.getStartupProfile()
+  await launchProfileRuntime(startupProfile.id)
   diagnostics.record({
     category: 'app',
     event: 'startup-timing',
@@ -1455,7 +1466,7 @@ if (gotLock) {
     app.on('activate', () => {
       if (!bootstrapCompleted) return
       if (runtimes.size === 0 && !switchingProfile && profileManager) {
-        void launchProfileRuntime(profileManager.getDefaultProfile().id)
+        void launchProfileRuntime(profileManager.getStartupProfile().id)
       } else if (runtimes.size > 0 && !appSettingsManager?.isBossKeyHidden()) {
         getPrimaryRuntime()?.focus()
       }

@@ -143,6 +143,7 @@ export const IPC_CHANNELS = {
   PROFILE_LIST: 'profile:list',
   PROFILE_CREATE: 'profile:create',
   PROFILE_RENAME: 'profile:rename',
+  PROFILE_REORDER: 'profile:reorder',
   PROFILE_SET_GAME_ENTRY: 'profile:setGameEntry',
   PROFILE_DELETE: 'profile:delete',
   PROFILE_OPEN: 'profile:open',

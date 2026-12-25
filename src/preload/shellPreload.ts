@@ -30,6 +30,7 @@ import type {
   QuickSiteFaviconMap,
   QuickSiteItem,
   RenameProfileInput,
+  ReorderProfilesInput,
   SetProfileDockModeInput,
   SetProfileGameEntryInput,
   TarouHostStatus,
@@ -185,6 +186,7 @@ export interface GbfShellApi {
   listProfiles(): Promise<ProfileInfo[]>
   createProfile(input: CreateProfileInput): Promise<ProfileActionResult>
   renameProfile(input: RenameProfileInput): Promise<ProfileActionResult>
+  reorderProfiles(input: ReorderProfilesInput): Promise<ProfileActionResult>
   setProfileGameEntry(input: SetProfileGameEntryInput): Promise<ProfileActionResult>
   deleteProfile(id: string): Promise<ProfileActionResult>
   openProfile(id: string): Promise<ProfileActionResult>
@@ -486,6 +488,7 @@ const api: GbfShellApi = {
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST),
   createProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CREATE, input),
   renameProfile: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_RENAME, input),
+  reorderProfiles: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_REORDER, input),
   setProfileGameEntry: (input) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_SET_GAME_ENTRY, input),
   deleteProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_DELETE, id),
   openProfile: (id) => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_OPEN, id),

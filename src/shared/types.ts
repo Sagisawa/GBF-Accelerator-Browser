@@ -656,6 +656,7 @@ export interface ProfileInfo {
   color: string
   gameEntry?: GameEntryId
   isDefault: boolean
+  isPrimary?: boolean
   isRunning: boolean
   isHibernated?: boolean
   createdAt: number
@@ -676,6 +677,10 @@ export interface RenameProfileInput {
 export interface SetProfileGameEntryInput {
   id: string
   gameEntry: GameEntryId | null
+}
+
+export interface ReorderProfilesInput {
+  orderedIds: string[]
 }
 
 export interface ProfileActionResult {

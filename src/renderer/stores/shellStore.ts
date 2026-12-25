@@ -29,6 +29,7 @@ import {
   type TopChromeTier,
   type TrackpadSwipeBackDirection,
   type RenameProfileInput,
+  type ReorderProfilesInput,
   type SetProfileDockModeInput,
   type SetProfileGameEntryInput,
   type UpdateStatusState,
@@ -1546,6 +1547,17 @@ export const useShellStore = defineStore('shell', () => {
     return res
   }
 
+  async function reorderProfiles(orderedIds: readonly string[]): Promise<ProfileActionResult> {
+    const plainInput: ReorderProfilesInput = {
+      orderedIds: orderedIds.map((id) => String(id)),
+    }
+    const res = await window.gbfShell.reorderProfiles(plainInput)
+    if (res.profiles) {
+      profiles.value = res.profiles
+    }
+    return res
+  }
+
   async function deleteProfile(id: string): Promise<ProfileActionResult> {
     const res = await window.gbfShell.deleteProfile(String(id))
     if (res.profiles) {
@@ -2123,6 +2135,7 @@ export const useShellStore = defineStore('shell', () => {
     refreshProfiles,
     createProfile,
     renameProfile,
+    reorderProfiles,
     setProfileGameEntry,
     deleteProfile,
     openProfile,

@@ -1236,4 +1236,123 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(defaultDisk.rightWidth).toBe(420)
     expect(defaultDisk.isMuted).toBe(false)
   })
+
+  it('exports and imports dockSide for default profile when a secondary profile is the active primary window', async () => {
+    const dirA = makeTempDir('data-mgmt-reordered-primary-a-')
+    const hA = createTestHarness(dirA)
+    const defA = hA.profileManager.getDefaultProfile()
+    const altA = hA.profileManager.createProfile({ name: '副号主窗' }).profile!
+    hA.profileManager.reorderProfiles({ orderedIds: [altA.id, defA.id] })
+
+    const altRuntimeA = hA.makeMockRuntime(altA)
+    const defRuntimeA = hA.makeMockRuntime(defA)
+    const dockStateA = altRuntimeA.windowDockManager.getState()
+    dockStateA.placements[`profile:${defA.id}`] = {
+      windowKey: `profile:${defA.id}`,
+      kind: 'profileWindow',
+      dockSide: 'right',
+    }
+    dockStateA.placements[`profile:${altA.id}`] = {
+      windowKey: `profile:${altA.id}`,
+      kind: 'profileWindow',
+      dockSide: 'left',
+    }
+    const runtimesA = new Map([
+      [altA.id, altRuntimeA],
+      [defA.id, defRuntimeA],
+    ])
+    const serviceA = new DataManagementService({
+      userDataDir: dirA,
+      appSettingsManager: hA.appSettingsManager,
+      bookmarkManager: hA.bookmarkManager,
+      gestureManager: hA.gestureManager,
+      profileManager: hA.profileManager,
+      managedProxyManager: {
+        getState: () => ({ followSystemProxy: true }),
+        setFollowSystemProxy: async (enabled) => ({
+          state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+      },
+      engineManager: {
+        getInfo: () => ({
+          mode: 'unavailable',
+          proxyPort: 0,
+          controlPort: 0,
+          binaryPath: null,
+          baseDir: path.join(dirA, 'engine'),
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: null,
+        }),
+      },
+      coordinator: {
+        getPrimaryRuntime: () => altRuntimeA,
+        getRuntime: (id) => runtimesA.get(id) ?? null,
+        listRuntimes: () => Array.from(runtimesA.values()),
+        setProfileDockMode: () => dockStateA,
+      },
+    })
+
+    const exported = await serviceA.exportBrowserConfig({ includeAccounts: true })
+    expect(exported.accounts?.map((a) => a.id)).toEqual([altA.id, defA.id])
+    expect(exported.accounts?.find((a) => a.id === defA.id)?.dockSide).toBe('right')
+    expect(exported.accounts?.find((a) => a.id === altA.id)?.dockSide).toBeUndefined()
+
+    // Import into a target environment where altA is also the active primary window
+    const dirB = makeTempDir('data-mgmt-reordered-primary-b-')
+    const hB = createTestHarness(dirB)
+    const altB = hB.profileManager.upsertImportedProfile({
+      id: altA.id,
+      isDefault: false,
+      name: altA.name,
+      color: altA.color,
+    }).profile!
+    const altRuntimeB = hB.makeMockRuntime(altB)
+    const dockStateB = altRuntimeB.windowDockManager.getState()
+    const dockCalls: Array<{ profileId?: string; dockSide: string }> = []
+    const serviceB = new DataManagementService({
+      userDataDir: dirB,
+      appSettingsManager: hB.appSettingsManager,
+      bookmarkManager: hB.bookmarkManager,
+      gestureManager: hB.gestureManager,
+      profileManager: hB.profileManager,
+      managedProxyManager: {
+        getState: () => ({ followSystemProxy: true }),
+        setFollowSystemProxy: async (enabled) => ({
+          state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+      },
+      engineManager: {
+        getInfo: () => ({
+          mode: 'unavailable',
+          proxyPort: 0,
+          controlPort: 0,
+          binaryPath: null,
+          baseDir: path.join(dirB, 'engine'),
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: null,
+        }),
+      },
+      coordinator: {
+        getPrimaryRuntime: () => altRuntimeB,
+        getRuntime: (id) => (id === altB.id ? altRuntimeB : null),
+        listRuntimes: () => [altRuntimeB],
+        setProfileDockMode: (input) => {
+          dockCalls.push(input)
+          return dockStateB
+        },
+      },
+    })
+
+    const importRes = await serviceB.importBrowserConfigFromJsonText(JSON.stringify(exported), {
+      includeAccounts: true,
+    })
+    expect(importRes.ok).toBe(true)
+    expect(dockCalls).toContainEqual({ profileId: DEFAULT_PROFILE_ID, dockSide: 'right' })
+  })
 })

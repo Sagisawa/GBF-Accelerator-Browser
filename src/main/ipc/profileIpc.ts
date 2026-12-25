@@ -5,6 +5,7 @@ import {
   DEFAULT_PROFILE_NAME,
   type CreateProfileInput,
   type RenameProfileInput,
+  type ReorderProfilesInput,
   type SetProfileGameEntryInput,
   type WindowDockSide,
 } from '@shared/types'
@@ -61,7 +62,8 @@ export function buildProfileMenuTemplate(
     )
   }
 
-  if (layout.profileId !== 'default') {
+  const primaryProfileId = ctx.coordinator.getPrimaryRuntime()?.profileId
+  if (primaryProfileId ? layout.profileId !== primaryProfileId : layout.profileId !== 'default') {
     const pid = layout.profileId
     const currentSide: WindowDockSide =
       dockState.placements[`profile:${pid}`]?.dockSide ??
@@ -126,6 +128,12 @@ export function registerProfileIpc(ctx: IpcContext): void {
       ctx.coordinator.getRuntime(res.profile.id)?.updateProfileInfo(res.profile)
     }
     return res
+  })
+  ipcMain.handle(IPC_CHANNELS.PROFILE_REORDER, (event, input: ReorderProfilesInput) => {
+    if (!ctx.isShellSender(event.sender)) {
+      return { ok: false, error: 'Unauthorized IPC sender' }
+    }
+    return ctx.profileManager.reorderProfiles(input)
   })
   ipcMain.handle(
     IPC_CHANNELS.PROFILE_SET_GAME_ENTRY,

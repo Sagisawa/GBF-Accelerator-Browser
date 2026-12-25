@@ -16,6 +16,9 @@ import {
   GBF_SESSION_CLEAR_ORIGINS,
   ProfileManager,
 } from '../../src/main/profileManager'
+import { buildProfileMenuTemplate } from '../../src/main/ipc/profileIpc'
+import type { IpcContext } from '../../src/main/ipc/context'
+import type { ProfileRuntime } from '../../src/main/profileRuntime'
 import type { CorruptJsonFileReport } from '../../src/main/atomicFile'
 import { stageTarouExtension } from '../../src/main/tarouExtensionHost'
 import {
@@ -377,5 +380,169 @@ describe('ProfileManager hibernation badge tracking', () => {
 
     running.add(sub.id)
     expect(mgr.getProfile(sub.id)).toMatchObject({ isRunning: true, isHibernated: false })
+  })
+})
+
+describe('ProfileManager reordering, startup profile, and primary runtime semantics', () => {
+  it('reorders all profiles including default, persists across reloads, and drives getStartupProfile()', async () => {
+    const dir = makeTempDir()
+    const changedSnapshots: string[][] = []
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      onProfilesChanged: (list) => changedSnapshots.push(list.map((p) => p.id)),
+    })
+
+    const altA = mgr.createProfile({ name: '副号A' }).profile!
+    const altB = mgr.createProfile({ name: '副号B' }).profile!
+    changedSnapshots.length = 0
+
+    const reordered = mgr.reorderProfiles({
+      orderedIds: [altA.id, altB.id, DEFAULT_PROFILE_ID],
+    })
+    expect(reordered.ok).toBe(true)
+    expect(reordered.profiles?.map((p) => p.id)).toEqual([altA.id, altB.id, DEFAULT_PROFILE_ID])
+    expect(changedSnapshots).toEqual([[altA.id, altB.id, DEFAULT_PROFILE_ID]])
+
+    expect(mgr.getStartupProfile().id).toBe(altA.id)
+    expect(mgr.getDefaultProfile().id).toBe(DEFAULT_PROFILE_ID)
+
+    // Reload from disk preserves custom order without forcing default back to index 0
+    const reloaded = new ProfileManager({ userDataDir: dir })
+    expect(reloaded.listProfiles().map((p) => p.id)).toEqual([
+      altA.id,
+      altB.id,
+      DEFAULT_PROFILE_ID,
+    ])
+    expect(reloaded.getStartupProfile().id).toBe(altA.id)
+    expect(reloaded.getDefaultProfile().id).toBe(DEFAULT_PROFILE_ID)
+
+    // Built-in default account remains protected from deletion even when non-first
+    const delRes = await reloaded.deleteProfile(DEFAULT_PROFILE_ID)
+    expect(delRes.ok).toBe(false)
+    expect(reloaded.getProfile(DEFAULT_PROFILE_ID)).not.toBeNull()
+  })
+
+  it('deduplicates, ignores unknown ids, appends omitted accounts in prior relative order, and short-circuits no-ops', () => {
+    const dir = makeTempDir()
+    let changeCount = 0
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      onProfilesChanged: () => {
+        changeCount += 1
+      },
+    })
+    const altA = mgr.createProfile({ name: 'A' }).profile!
+    const altB = mgr.createProfile({ name: 'B' }).profile!
+    changeCount = 0
+
+    // Duplicate altB, unknown ghost id, and omitted DEFAULT_PROFILE_ID + altA
+    const res = mgr.reorderProfiles({
+      orderedIds: [`  ${altB.id}  `, altB.id, 'ghost_profile', ''],
+    })
+    expect(res.ok).toBe(true)
+    expect(res.profiles?.map((p) => p.id)).toEqual([altB.id, DEFAULT_PROFILE_ID, altA.id])
+    expect(changeCount).toBe(1)
+
+    // No-op order does not emit or rewrite profiles.json
+    const profilesPath = path.join(dir, 'profiles.json')
+    const fixedTime = new Date(2025, 0, 1, 0, 0, 0)
+    fs.utimesSync(profilesPath, fixedTime, fixedTime)
+    const beforeMtimeMs = fs.statSync(profilesPath).mtimeMs
+
+    const noopRes = mgr.reorderProfiles({
+      orderedIds: [altB.id, DEFAULT_PROFILE_ID, altA.id],
+    })
+    expect(noopRes.ok).toBe(true)
+    expect(changeCount).toBe(1)
+    expect(fs.statSync(profilesPath).mtimeMs).toBe(beforeMtimeMs)
+  })
+
+  it('rejects invalid reorder payloads and decouples isPrimary from isDefault', () => {
+    const dir = makeTempDir()
+    let primaryId = ''
+    let lang: 'zh' | 'en' | 'ja' = 'zh'
+    const mgr = new ProfileManager({
+      userDataDir: dir,
+      getLanguage: () => lang,
+      isPrimaryChecker: (id) => id === primaryId,
+    })
+    const alt = mgr.createProfile({ name: 'AltPrimary' }).profile!
+    primaryId = alt.id
+
+    const bad = mgr.reorderProfiles({ orderedIds: null as unknown as string[] })
+    expect(bad.ok).toBe(false)
+    expect(bad.error).toBe('账号顺序参数无效')
+
+    lang = 'en'
+    expect(mgr.reorderProfiles(null as unknown as { orderedIds: string[] }).error).toBe(
+      'Invalid account order payload',
+    )
+
+    const list = mgr.listProfiles()
+    const defInfo = list.find((p) => p.id === DEFAULT_PROFILE_ID)!
+    const altInfo = list.find((p) => p.id === alt.id)!
+    expect(defInfo.isDefault).toBe(true)
+    expect(defInfo.isPrimary).toBe(false)
+    expect(altInfo.isDefault).toBe(false)
+    expect(altInfo.isPrimary).toBe(true)
+
+    mgr.setPrimaryChecker((id) => id === DEFAULT_PROFILE_ID)
+    expect(mgr.getProfile(DEFAULT_PROFILE_ID)?.isPrimary).toBe(true)
+    expect(mgr.getProfile(alt.id)?.isPrimary).toBe(false)
+  })
+
+  it('builds toolbar profile menu in reordered sequence and gates dock submenu on primary runtime instead of default id', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+    const alt = mgr.createProfile({ name: 'SubMain' }).profile!
+    mgr.reorderProfiles({ orderedIds: [alt.id, DEFAULT_PROFILE_ID] })
+
+    const setProfileDockMode = vi.fn()
+    const makeRuntime = (profileId: string) =>
+      ({
+        profileId,
+        windowManager: {
+          getLayoutState: () => ({ profileId }),
+          setActiveTab: vi.fn(),
+        },
+      }) as unknown as ProfileRuntime
+
+    const altRuntime = makeRuntime(alt.id)
+    const defaultRuntime = makeRuntime(DEFAULT_PROFILE_ID)
+
+    const ctx = {
+      profileManager: mgr,
+      t: (key: string, params?: Record<string, string>) =>
+        params?.name ? `${key}:${params.name}` : key,
+      coordinator: {
+        getPrimaryRuntime: () => altRuntime,
+        getEffectiveDockState: () => ({
+          profileWindowMode: 'none',
+          placements: {
+            [`profile:${DEFAULT_PROFILE_ID}`]: { kind: 'profileWindow', dockSide: 'right' },
+          },
+        }),
+        openProfile: vi.fn(),
+        switchProfile: vi.fn(),
+        setProfileDockMode,
+      },
+    } as unknown as IpcContext
+
+    // When alt is the primary window, alt's menu has no dock submenu and lists alt first
+    const altMenu = buildProfileMenuTemplate(ctx, altRuntime)
+    expect(altMenu[0]?.label).toContain('SubMain')
+    expect(altMenu.some((item) => item.label === 'menus.profileMenu.dockDirection')).toBe(false)
+
+    // When default is opened as a secondary window, default's menu exposes dock direction
+    const defaultMenu = buildProfileMenuTemplate(ctx, defaultRuntime)
+    const dockItem = defaultMenu.find((item) => item.label === 'menus.profileMenu.dockDirection')
+    expect(dockItem).toBeDefined()
+    const subItems = dockItem?.submenu as Array<{ checked?: boolean; click?: () => void }>
+    expect(subItems[2]?.checked).toBe(true)
+    subItems[1]?.click?.()
+    expect(setProfileDockMode).toHaveBeenCalledWith(
+      { profileId: DEFAULT_PROFILE_ID, dockSide: 'left' },
+      defaultRuntime,
+    )
   })
 })
