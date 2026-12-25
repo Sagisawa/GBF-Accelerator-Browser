@@ -82,6 +82,19 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/renderer/views/**/*.{ts,vue}', 'src/renderer/components/**/*.{ts,vue}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[property.name='gbfShell']",
+          message:
+            'Do not call window.gbfShell directly from views/components; wrap preload IPC calls inside src/renderer/stores/shell/* actions.',
+        },
+      ],
+    },
+  },
+  {
     files: ['tests/**/*.ts'],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',

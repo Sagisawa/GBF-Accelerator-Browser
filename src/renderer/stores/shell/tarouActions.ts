@@ -1,5 +1,10 @@
 import type { Ref } from 'vue'
-import type { LayoutState, TarouHostStatus, TarouViewTarget } from '@shared/types'
+import type {
+  LayoutState,
+  TarouHostStatus,
+  TarouMenuActionId,
+  TarouViewTarget,
+} from '@shared/types'
 
 export interface TarouActionsContext {
   tarouStatus: Ref<TarouHostStatus>
@@ -50,6 +55,14 @@ export function createTarouActions(ctx: TarouActionsContext) {
     await setTarouManageOpen(!layout.value.tarouManageOpen)
   }
 
+  async function openTarouActionMenu(
+    items: Array<{ id: TarouMenuActionId; label: string }>,
+    anchor: { left: number; top: number; right: number; bottom: number },
+    theme: 'light' | 'dark',
+  ): Promise<void> {
+    await window.gbfShell?.openTarouActionMenu?.(items, anchor, theme)
+  }
+
   return {
     selectTarouDir,
     setTarouEnabled,
@@ -60,5 +73,6 @@ export function createTarouActions(ctx: TarouActionsContext) {
     openTarouView,
     setTarouManageOpen,
     toggleTarouManage,
+    openTarouActionMenu,
   }
 }

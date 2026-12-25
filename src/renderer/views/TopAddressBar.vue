@@ -26,30 +26,30 @@ const hasBookmarkBarBelow = computed(
 )
 
 function handleNavigate(url: string): void {
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
   if (isExternalBrowsingUrl(url)) {
     void store.openCompanionUrl({ url })
     return
   }
-  window.gbfShell?.navigate?.(url)
-  window.gbfShell?.focusGameView?.()
+  store.navigateGame(url)
+  store.focusGameView()
 }
 
 function handleOpenInCompanion(url: string): void {
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
   void store.openCompanionUrl({ url })
   if (!isExternalBrowsingUrl(url)) {
-    window.gbfShell?.focusGameView?.()
+    store.focusGameView()
   }
 }
 
 function handleCancel(): void {
-  window.gbfShell?.setAddressBarFocused?.(false)
-  window.gbfShell?.focusGameView?.()
+  store.setAddressBarFocused(false)
+  store.focusGameView()
 }
 
 function handleFocusChange(focused: boolean): void {
-  window.gbfShell?.setAddressBarFocused?.(focused)
+  store.setAddressBarFocused(focused)
 }
 
 function focusAndSelect(): void {

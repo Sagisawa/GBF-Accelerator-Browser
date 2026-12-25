@@ -1,0 +1,194 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BookmarkState } from '@shared/bookmarks'
+import type { FloatingBallState } from '@shared/floatingBall'
+import { createBookmarksActions } from '@renderer/stores/shell/bookmarksActions'
+import { createExtensionsActions } from '@renderer/stores/shell/extensionsActions'
+import { createFloatingBallActions } from '@renderer/stores/shell/floatingBallActions'
+import { createLayoutSettingsActions } from '@renderer/stores/shell/layoutSettingsActions'
+import { createShellStoreState } from '@renderer/stores/shell/state'
+
+describe('shell domain action modules', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    ;(window as unknown as { gbfShell?: Record<string, unknown> }).gbfShell = {}
+  })
+
+  it('bookmarksActions clones payload fields cleanly and updates pending bookmark targets', async () => {
+    const state = createShellStoreState()
+    const setActiveTab = vi.fn(async () => {})
+
+    const nextState: BookmarkState = {
+      ...state.bookmarkState.value,
+      list: [
+        {
+          id: 'b-1',
+          name: 'MyPage',
+          url: '#mypage',
+          background: '#38bdf8',
+          index: 1,
+          parent: 0,
+          keymap: 'Digit1',
+          showInTopBar: true,
+        },
+      ],
+    }
+
+    const gbfShell = {
+      setBookmarkList: vi.fn(async () => nextState),
+      reorderTopBarBookmark: vi.fn(async () => nextState),
+      popupTopBookmarkMenu: vi.fn(async () => {}),
+    }
+    ;(window as unknown as { gbfShell: unknown }).gbfShell = gbfShell
+
+    const actions = createBookmarksActions({
+      bookmarkState: state.bookmarkState,
+      pendingBookmarkEditIndex: state.pendingBookmarkEditIndex,
+      pendingBookmarkTopBarFocus: state.pendingBookmarkTopBarFocus,
+      setActiveTab,
+    })
+
+    await actions.setBookmarkList(nextState.list)
+    expect(gbfShell.setBookmarkList).toHaveBeenCalledWith(nextState.list)
+    expect(state.bookmarkState.value.list).toHaveLength(1)
+
+    await actions.openBookmarkManager(2)
+    expect(actions.consumePendingBookmarkEditIndex()).toBe(2)
+    expect(actions.consumePendingBookmarkEditIndex()).toBeNull()
+    expect(setActiveTab).toHaveBeenCalledWith('bookmarks')
+
+    await actions.openBookmarkManager('top-bar')
+    expect(actions.consumePendingBookmarkTopBarFocus()).toBe(true)
+    expect(actions.consumePendingBookmarkTopBarFocus()).toBe(false)
+  })
+
+  it('floatingBallActions syncs floatingBallState across mutations and popup helpers', async () => {
+    const state = createShellStoreState()
+    const updatedState: FloatingBallState = {
+      ...state.floatingBallState.value,
+      enabled: false,
+      balls: [
+        {
+          id: 'ball-1',
+          name: 'Poker',
+          enabled: true,
+          displayMode: 'overlay',
+          color: '#38bdf8',
+          opacity: 0.9,
+          keymap: '',
+          savedUrl: '#casino',
+          savedAt: null,
+          position: { xRatio: 0.2, yRatio: 0.3 },
+        },
+      ],
+    }
+    const gbfShell = {
+      updateFloatingBallConfig: vi.fn(async () => updatedState),
+      saveCurrentFloatingBallUrl: vi.fn(async () => ({ ok: true, state: updatedState })),
+      popupFloatingBallToolbarContextMenu: vi.fn(async () => {}),
+    }
+    ;(window as unknown as { gbfShell: unknown }).gbfShell = gbfShell
+
+    const actions = createFloatingBallActions({ floatingBallState: state.floatingBallState })
+
+    await actions.setFloatingBallEnabled(false)
+    expect(gbfShell.updateFloatingBallConfig).toHaveBeenCalledWith({ enabled: false })
+    expect(state.floatingBallState.value.enabled).toBe(false)
+
+    const saveRes = await actions.saveCurrentFloatingBallUrl('ball-1')
+    expect(saveRes.ok).toBe(true)
+    expect(state.floatingBallState.value.balls[0]?.id).toBe('ball-1')
+
+    await actions.popupFloatingBallToolbarContextMenu('ball-1', 120)
+    expect(gbfShell.popupFloatingBallToolbarContextMenu).toHaveBeenCalledWith('ball-1', 120)
+  })
+
+  it('extensionsActions updates userscript and custom extension status refs', async () => {
+    const state = createShellStoreState()
+    const gbfShell = {
+      setUserscriptsMasterEnabled: vi.fn(async () => ({
+        ok: true,
+        status: { ...state.userscriptStatus.value, masterEnabled: true },
+      })),
+      setCustomExtensionsMasterEnabled: vi.fn(async () => ({
+        ok: false,
+        error: 'Risk acknowledgment required',
+        status: state.customExtensionsStatus.value,
+      })),
+    }
+    ;(window as unknown as { gbfShell: unknown }).gbfShell = gbfShell
+
+    const actions = createExtensionsActions({
+      userscriptStatus: state.userscriptStatus,
+      customExtensionsStatus: state.customExtensionsStatus,
+    })
+
+    const usRes = await actions.setUserscriptsMasterEnabled(true, true)
+    expect(usRes.ok).toBe(true)
+    expect(state.userscriptStatus.value.masterEnabled).toBe(true)
+
+    const extRes = await actions.setCustomExtensionsMasterEnabled(true, false)
+    expect(extRes.ok).toBe(false)
+    expect(state.customExtensionsStatus.value.masterEnabled).toBe(false)
+  })
+
+  it('layoutSettingsActions handles pending font scale, chrome popups, and search triggers', async () => {
+    const state = createShellStoreState()
+    const flushPendingSse = vi.fn()
+    const refreshAllSnapshots = vi.fn(async () => {})
+    const refreshEngineState = vi.fn(async () => {})
+
+    const gbfShell = {
+      setPanelFontScale: vi.fn(async (scale: number) => ({
+        ...state.appSettings.value,
+        panelFontScale: scale,
+      })),
+      setActiveTab: vi.fn(async (tab: typeof state.layout.value.activeTab) => ({
+        ...state.layout.value,
+        activeTab: tab,
+      })),
+      goBack: vi.fn(),
+      focusGameView: vi.fn(),
+      setAddressBarFocused: vi.fn(),
+      popupDownloadsMenu: vi.fn(async () => {}),
+      onWindowMaxButtonState: vi.fn(() => () => {}),
+    }
+    ;(window as unknown as { gbfShell: unknown }).gbfShell = gbfShell
+
+    const actions = createLayoutSettingsActions({
+      layout: state.layout,
+      appSettings: state.appSettings,
+      appSettingsLoaded: state.appSettingsLoaded,
+      trackpadSwipeSystemEnabled: state.trackpadSwipeSystemEnabled,
+      updateState: state.updateState,
+      dockState: state.dockState,
+      gestureConfig: state.gestureConfig,
+      quickSiteFavicons: state.quickSiteFavicons,
+      pendingExperimentalSection: state.pendingExperimentalSection,
+      pendingSettingsSearchFocus: state.pendingSettingsSearchFocus,
+      pendingHealthCheckRun: state.pendingHealthCheckRun,
+      statusMessage: state.statusMessage,
+      flushPendingSse,
+      refreshAllSnapshots,
+      refreshEngineState,
+    })
+
+    const nextSettings = await actions.setPanelFontScale(1.1)
+    expect(nextSettings.panelFontScale).toBe(1.1)
+    expect(actions.getPendingPanelFontScale()).toBeNull()
+
+    actions.goBackGame()
+    actions.focusGameView()
+    actions.setAddressBarFocused(true)
+    await actions.popupDownloadsMenu(88)
+    expect(gbfShell.goBack).toHaveBeenCalledTimes(1)
+    expect(gbfShell.focusGameView).toHaveBeenCalledTimes(1)
+    expect(gbfShell.setAddressBarFocused).toHaveBeenCalledWith(true)
+    expect(gbfShell.popupDownloadsMenu).toHaveBeenCalledWith(88)
+
+    actions.requestSettingsSearch()
+    expect(actions.consumePendingSettingsSearch()).toBe(true)
+    expect(actions.consumePendingSettingsSearch()).toBe(false)
+    expect(state.engineInfo.value.mode).toBe('unavailable')
+  })
+})

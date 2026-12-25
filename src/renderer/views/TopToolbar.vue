@@ -75,15 +75,15 @@ const displayProfileName = computed(() => {
 })
 
 function goBack(): void {
-  window.gbfShell.goBack()
+  store.goBackGame()
 }
 
 function reload(): void {
-  window.gbfShell.reload()
+  store.reloadGame()
 }
 
 function goHome(): void {
-  window.gbfShell.navigate(getGameEntryUrl(store.layout.gameEntry, '#mypage'))
+  store.navigateGame(getGameEntryUrl(store.layout.gameEntry, '#mypage'))
 }
 
 function openCompanionWindow(): void {
@@ -93,7 +93,7 @@ function openCompanionWindow(): void {
 function openCompanionMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupToolbarCompanionMenu(anchorX)
+  void store.popupToolbarCompanionMenu(anchorX)
 }
 
 function toggleAlwaysOnTop(): void {
@@ -109,15 +109,15 @@ function toggleRightCollapse(): void {
 }
 
 function minimizeWindow(): void {
-  window.gbfShell.minimizeWindow()
+  store.minimizeMainWindow()
 }
 
 function toggleMaximizeWindow(): void {
-  window.gbfShell.toggleMaximizeWindow()
+  store.toggleMaximizeMainWindow()
 }
 
 function closeWindow(): void {
-  window.gbfShell.closeWindow()
+  store.closeMainWindow()
 }
 
 const nativeMaxBtnHovered = ref(false)
@@ -155,32 +155,32 @@ function openAddressBar(options?: { forceOverlay?: boolean }): void {
 
 function handleAddressNavigate(url: string): void {
   addressBarExpanded.value = false
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
   if (isExternalBrowsingUrl(url)) {
     void store.openCompanionUrl({ url })
     return
   }
-  window.gbfShell?.navigate?.(url)
-  window.gbfShell?.focusGameView?.()
+  store.navigateGame(url)
+  store.focusGameView()
 }
 
 function handleAddressOpenInCompanion(url: string): void {
   addressBarExpanded.value = false
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
   void store.openCompanionUrl({ url })
   if (!isExternalBrowsingUrl(url)) {
-    window.gbfShell?.focusGameView?.()
+    store.focusGameView()
   }
 }
 
 function handleAddressCancel(): void {
   addressBarExpanded.value = false
-  window.gbfShell?.setAddressBarFocused?.(false)
-  window.gbfShell?.focusGameView?.()
+  store.setAddressBarFocused(false)
+  store.focusGameView()
 }
 
 function handleAddressFocusChange(focused: boolean): void {
-  window.gbfShell?.setAddressBarFocused?.(focused)
+  store.setAddressBarFocused(focused)
   if (!focused && addressBarExpanded.value) {
     addressBarExpanded.value = false
   }
@@ -194,20 +194,18 @@ function openQuickSitesFromEvent(event: MouseEvent): void {
 
 function handleOverlayOpenQuickSites(anchorX: number): void {
   addressBarExpanded.value = false
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
   void store.popupQuickSitesMenu(anchorX)
 }
 
 onMounted(() => {
-  unsubscribeMaxBtnState =
-    window.gbfShell?.onWindowMaxButtonState?.((state) => {
-      nativeMaxBtnHovered.value = Boolean(state?.hovered)
-      nativeMaxBtnActive.value = Boolean(state?.active)
-    }) ?? null
-  unsubscribeFocusAddressBar =
-    window.gbfShell?.onFocusAddressBar?.(() => {
-      openAddressBar()
-    }) ?? null
+  unsubscribeMaxBtnState = store.subscribeWindowMaxButtonState((state) => {
+    nativeMaxBtnHovered.value = Boolean(state?.hovered)
+    nativeMaxBtnActive.value = Boolean(state?.active)
+  })
+  unsubscribeFocusAddressBar = store.subscribeFocusAddressBar(() => {
+    openAddressBar()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -215,7 +213,7 @@ onBeforeUnmount(() => {
   unsubscribeMaxBtnState = null
   unsubscribeFocusAddressBar?.()
   unsubscribeFocusAddressBar = null
-  window.gbfShell?.setAddressBarFocused?.(false)
+  store.setAddressBarFocused(false)
 })
 
 watch(hasDedicatedAddressBarRow, (expanded) => {
@@ -227,13 +225,13 @@ watch(hasDedicatedAddressBarRow, (expanded) => {
 function openProfileMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupToolbarProfileMenu(anchorX)
+  void store.popupToolbarProfileMenu(anchorX)
 }
 
 function openMoreMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupToolbarMoreMenu(anchorX)
+  void store.popupToolbarMoreMenu(anchorX)
 }
 
 const enabledUserscriptCount = computed(
@@ -249,7 +247,7 @@ const userscriptsToolbarTip = computed(() =>
 function openUserscriptsMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupToolbarUserscriptsMenu(anchorX)
+  void store.popupToolbarUserscriptsMenu(anchorX)
 }
 
 const loadedCustomExtensionCount = computed(
@@ -265,17 +263,17 @@ const customExtensionsToolbarTip = computed(() =>
 function openCustomExtensionsMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupToolbarCustomExtensionsMenu(anchorX)
+  void store.popupToolbarCustomExtensionsMenu(anchorX)
 }
 
 function handleFloatingBallNavigate(ballId: string): void {
   void store.navigateFloatingBall(ballId)
-  window.gbfShell?.focusGameView?.()
+  store.focusGameView()
 }
 
 function handleFloatingBallSave(ballId: string): void {
   void store.saveCurrentFloatingBallUrl(ballId)
-  window.gbfShell?.focusGameView?.()
+  store.focusGameView()
 }
 
 // 左侧图标簇的三个可选按钮（太郎 / 用户脚本 / 自定义扩展）的显示条件，与下方 v-if 一一对应。

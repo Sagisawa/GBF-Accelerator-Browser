@@ -70,7 +70,7 @@ const labelVisibilityClass = computed(() =>
 function openDownloadsMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void window.gbfShell.popupDownloadsMenu(anchorX)
+  void store.popupDownloadsMenu(anchorX)
 }
 </script>
 
