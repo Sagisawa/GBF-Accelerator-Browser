@@ -2762,7 +2762,7 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
     mgr.dispose()
   })
 
-  it('tracks anchor snap/unsnap height changes until user resizes height, then locks and supports <=8px re-snap', () => {
+  it('tracks anchor snap/unsnap height changes until user resizes height, supports <=8px re-snap, and resets to anchor height on reopen', () => {
     vi.useFakeTimers()
     const dir = makeTempDir('dock-auto-height-lifecycle-')
     const mgr = new WindowDockManager({
@@ -2800,13 +2800,12 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       anchorWin.setBounds({ x: 0, y: 0, width: 500, height: 1040 })
       expect(compWin.getBounds()).toEqual({ x: 500, y: 0, width: 360, height: 1040 })
       expect(mgr.getWindowDesiredSize('companion:1')?.height).toBe(1040)
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBeUndefined()
 
       // 2. Anchor unsnaps back to 820 -> companion shrinks back automatically
       anchorWin.setBounds({ x: 100, y: 80, width: 500, height: 820 })
       expect(compWin.getBounds()).toEqual({ x: 600, y: 80, width: 360, height: 820 })
 
-      // 3. Anchor snaps full height again, then user drags bottom edge up to 680 -> customHeight locked
+      // 3. Anchor snaps full height again, then user drags bottom edge up to 680 -> locked for this window lifetime
       anchorWin.setBounds({ x: 0, y: 0, width: 500, height: 1040 })
       expect(compWin.getBounds().height).toBe(1040)
       ;(compWin as unknown as { bounds: WindowBounds }).bounds = {
@@ -2818,17 +2817,46 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       compWin.emit('resize')
       vi.advanceTimersByTime(150)
       expect(compWin.getBounds().height).toBe(680)
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBe(true)
 
-      // 4. Subsequent anchor resize & setCompanionMode preserve customHeight (680)
+      // 4. Subsequent anchor resize & setCompanionMode preserve manual height (680) while open
       anchorWin.setBounds({ x: 400, y: 40, width: 500, height: 900 })
       expect(compWin.getBounds()).toEqual({ x: 900, y: 40, width: 360, height: 680 })
       mgr.setCompanionMode('left')
       expect(compWin.getBounds()).toEqual({ x: 40, y: 40, width: 360, height: 680 })
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBe(true)
 
-      // 5. Persisted customHeight survives reload
+      // 5. User drags bottom edge close to anchor height (894 vs 900, delta = 6 <= 8px) -> re-snaps!
+      ;(compWin as unknown as { bounds: WindowBounds }).bounds = {
+        x: 40,
+        y: 40,
+        width: 360,
+        height: 894,
+      }
+      compWin.emit('resize')
+      vi.advanceTimersByTime(150)
+      expect(compWin.getBounds().height).toBe(900)
+
+      // 6. After re-snap, anchor snap height changes are tracked again
+      anchorWin.setBounds({ x: 400, y: 0, width: 500, height: 1040 })
+      expect(compWin.getBounds().height).toBe(1040)
+
+      // 7. User drags shorter again (650) then closes/reloads -> customHeight is NOT persisted,
+      //    so reopening docked companion:1 freshly aligns with anchor height (1040)
+      ;(compWin as unknown as { bounds: WindowBounds }).bounds = {
+        x: 40,
+        y: 0,
+        width: 360,
+        height: 650,
+      }
+      compWin.emit('resize')
+      vi.advanceTimersByTime(150)
+      expect(compWin.getBounds().height).toBe(650)
+
       mgr.dispose()
+      const savedOnDisk = JSON.parse(
+        fs.readFileSync(path.join(dir, 'dock-state.json'), 'utf8'),
+      ) as { placements?: Record<string, Record<string, unknown>> }
+      expect('customHeight' in (savedOnDisk.placements?.['companion:1'] ?? {})).toBe(false)
+
       reloaded = new WindowDockManager({
         profileDataDir: dir,
         platform: 'win32',
@@ -2842,34 +2870,7 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
         matchAnchorHeightUntilCustom: true,
         minHeight: 480,
       })
-      expect(reopened.bounds.height).toBe(680)
-
-      const compWin2 = new MockBrowserWindow(reopened.bounds)
-      reloaded.registerWindow({
-        windowKey: 'companion:1',
-        kind: 'companion',
-        win: compWin2 as unknown as Electron.BaseWindow,
-        initialSize: { width: reopened.bounds.width, height: reopened.bounds.height },
-        defaultDockSide: reopened.dockSide,
-        matchAnchorHeightUntilCustom: true,
-        minHeight: 480,
-      })
-
-      // 6. User drags bottom edge close to anchor height (894 vs 900, delta = 6 <= 8px) -> re-snaps!
-      ;(compWin2 as unknown as { bounds: WindowBounds }).bounds = {
-        x: reopened.bounds.x,
-        y: reopened.bounds.y,
-        width: 360,
-        height: 894,
-      }
-      compWin2.emit('resize')
-      vi.advanceTimersByTime(150)
-      expect(compWin2.getBounds().height).toBe(900)
-      expect(reloaded.getPlacement('companion:1')?.customHeight).toBeUndefined()
-
-      // 7. After re-snap, anchor snap height changes are tracked again
-      anchorWin.setBounds({ x: 400, y: 0, width: 500, height: 1040 })
-      expect(compWin2.getBounds().height).toBe(1040)
+      expect(reopened.bounds.height).toBe(1040)
     } finally {
       mgr.dispose()
       reloaded?.dispose()
@@ -2918,13 +2919,11 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
 
       expect(compWin.getBounds().height).toBe(1041) // restored to target 1040 (+1 DPI mock delta), not stuck at 1034
       expect(mgr.getWindowDesiredSize('companion:1')).toEqual({ width: 480, height: 1040 })
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBeUndefined()
 
-      // Horizontal width drag with +2px DPI height jitter (<= 4px tolerance) also keeps customHeight false
+      // Horizontal width drag with +2px DPI height jitter (<= 4px tolerance) also keeps auto-height tracking active
       compWin.simulateUserResize({ width: 520, height: 1043 })
       vi.advanceTimersByTime(150)
       expect(mgr.getWindowDesiredSize('companion:1')).toEqual({ width: 520, height: 1040 })
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBeUndefined()
 
       // Anchor resize still follows cleanly
       anchorWin.setBounds({ x: 0, y: 0, width: 480, height: 860 })
@@ -2983,14 +2982,13 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       compWin.emit('move')
       vi.advanceTimersByTime(350)
       expect(compWin.getBounds()).toEqual({ x: 480, y: 0, width: 360, height: 1040 })
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBeUndefined()
       const savedOnDisk = JSON.parse(
         fs.readFileSync(path.join(dir, 'dock-state.json'), 'utf8'),
       ) as { placements?: Record<string, { dockSide?: string; bounds?: WindowBounds }> }
       expect(savedOnDisk.placements?.['companion:1']?.dockSide).toBe('right')
       expect(savedOnDisk.placements?.['companion:1']?.bounds?.height).toBe(1040)
 
-      // Second floating companion resized manually before snapping -> keeps custom height 620 on snap
+      // Second floating companion resized manually before snapping -> keeps custom height 620 on snap for this window lifetime
       const compWin2 = new MockBrowserWindow({ x: 1000, y: 100, width: 360, height: 780 })
       mgr.registerWindow({
         windowKey: 'companion:2',
@@ -3009,7 +3007,6 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       }
       compWin2.emit('resize')
       vi.advanceTimersByTime(150)
-      expect(mgr.getPlacement('companion:2')?.customHeight).toBe(true)
 
       // Drag compWin2 next to compWin (right stack offset = 360 -> 480 + 360 = 840)
       ;(compWin2 as unknown as { bounds: WindowBounds }).bounds = {
@@ -3123,7 +3120,7 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
     mgr.dispose()
   })
 
-  it('sanitizes customHeight safely and preserves toolPanel hard-lock height behavior', () => {
+  it('strips leftover unknown customHeight fields during sanitizeDockState and clears in-memory customHeight on resetDefaults({ clearPlacements: true })', () => {
     const sanitized = sanitizeDockState({
       toolPanelMode: 'right',
       tarouPopupMode: 'none',
@@ -3137,29 +3134,10 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
           bounds: { x: 500, y: 0, width: 360, height: 650 },
           customHeight: true,
         },
-        'companion:false': {
-          windowKey: 'companion:false',
-          kind: 'companion',
-          dockSide: 'right',
-          bounds: { x: 500, y: 0, width: 360, height: 780 },
-          customHeight: false,
-        },
-        'companion:invalid': {
-          windowKey: 'companion:invalid',
-          kind: 'companion',
-          dockSide: 'right',
-          bounds: { x: 500, y: 0, width: 360, height: 780 },
-          customHeight: 'yes',
-        },
       },
     })
+    expect('customHeight' in (sanitized.placements['companion:custom'] ?? {})).toBe(false)
 
-    expect(sanitized.placements['companion:custom']?.customHeight).toBe(true)
-    expect('customHeight' in (sanitized.placements['companion:false'] ?? {})).toBe(false)
-    expect('customHeight' in (sanitized.placements['companion:invalid'] ?? {})).toBe(false)
-  })
-
-  it('clears in-memory customHeight on open windows when resetDefaults({ clearPlacements: true }) runs', () => {
     vi.useFakeTimers()
     const dir = makeTempDir('dock-auto-height-reset-defaults-')
     const mgr = new WindowDockManager({
@@ -3183,7 +3161,7 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
         minHeight: 480,
       })
 
-      // Manually shrink companion height to lock customHeight: true
+      // Manually shrink companion height to lock customHeight in memory
       ;(compWin as unknown as { bounds: WindowBounds }).bounds = {
         x: 480,
         y: 0,
@@ -3192,19 +3170,16 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       }
       compWin.emit('resize')
       vi.advanceTimersByTime(150)
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBe(true)
+      anchorWin.setBounds({ x: 0, y: 0, width: 480, height: 960 })
+      expect(compWin.getBounds().height).toBe(680)
 
       // Resetting defaults with clearPlacements clears in-memory customHeight and re-matches anchor height
       mgr.resetDefaults({ clearPlacements: true })
-      expect(compWin.getBounds().height).toBe(1040)
-      expect(mgr.getPlacement('companion:1')?.customHeight).toBeUndefined()
+      expect(compWin.getBounds().height).toBe(960)
 
-      // Disk state also has customHeight cleared
-      const savedOnDisk = JSON.parse(
-        fs.readFileSync(path.join(dir, 'dock-state.json'), 'utf8'),
-      ) as { placements?: Record<string, { customHeight?: boolean; bounds?: WindowBounds }> }
-      expect(savedOnDisk.placements?.['companion:1']?.customHeight).toBeUndefined()
-      expect(savedOnDisk.placements?.['companion:1']?.bounds?.height).toBe(1040)
+      // Subsequent anchor height changes resume tracking cleanly
+      anchorWin.setBounds({ x: 0, y: 0, width: 480, height: 1040 })
+      expect(compWin.getBounds().height).toBe(1040)
     } finally {
       mgr.dispose()
       vi.useRealTimers()

@@ -922,7 +922,6 @@ export interface WindowDockPlacement {
   kind: DockWindowKind
   dockSide: WindowDockSide
   bounds?: WindowBounds
-  customHeight?: boolean
   updatedAt?: number
 }
 

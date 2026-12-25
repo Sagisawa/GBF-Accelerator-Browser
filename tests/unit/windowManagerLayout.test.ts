@@ -5304,7 +5304,7 @@ describe('External browsing companion window sizing and GBF restore', () => {
     }
   })
 
-  it('auto-matches snapped anchor height across legacy placements, resists DPI width-fit drift, locks on manual resize, and re-snaps', () => {
+  it('auto-matches snapped anchor height on open, resists DPI width-fit drift, locks for window lifetime on manual resize, re-snaps, and re-aligns on reopen', () => {
     vi.useFakeTimers()
     const dir = makeTempDir('companion-auto-height-e2e-')
     fs.writeFileSync(
@@ -5320,6 +5320,7 @@ describe('External browsing companion window sizing and GBF restore', () => {
             kind: 'companion',
             dockSide: 'right',
             bounds: { x: 480, y: 100, width: 360, height: 780 },
+            customHeight: true,
             updatedAt: 1,
           },
         },
@@ -5333,7 +5334,7 @@ describe('External browsing companion window sizing and GBF restore', () => {
     const companionMgr = createCompanionMgr(dir, dockManager, anchor)
 
     try {
-      // Legacy placement without customHeight aligns to snapped anchor height (1080)
+      // Docked open always aligns to snapped anchor height (1080), ignoring legacy/stale customHeight
       companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
       const firstWin = createdCompanionWindows.at(-1)!
       const firstGameView = createdWebContentsViews.at(-1)!
@@ -5361,33 +5362,40 @@ describe('External browsing companion window sizing and GBF restore', () => {
       vi.advanceTimersByTime(150)
 
       expect(dockManager.getWindowDesiredSize('companion:1')).toEqual({ width: 480, height: 1080 })
-      expect(dockManager.getPlacement('companion:1')?.customHeight).toBeUndefined()
 
       // Main window height change still tracks cleanly
       anchor.bounds = { x: 0, y: 60, width: 480, height: 900 }
       anchor.emit('resize')
       expect(firstWin.win.bounds.height).toBe(900)
 
-      // Manual user height drag locks customHeight: true and persists across close/reopen
+      // Manual user height drag locks height for the current window lifetime
       firstWin.win.bounds = { ...firstWin.win.bounds, height: 680 }
       firstWin.win.emit('resize')
       vi.advanceTimersByTime(150)
-      expect(dockManager.getPlacement('companion:1')?.customHeight).toBe(true)
+      anchor.bounds = { x: 0, y: 0, width: 480, height: 1080 }
+      anchor.emit('resize')
+      expect(firstWin.win.bounds.height).toBe(680)
 
+      // User drags height back within <=8px of 1080 -> re-snaps to 1080 and resumes following anchor
+      firstWin.win.bounds = { ...firstWin.win.bounds, height: 1074 }
+      firstWin.win.emit('resize')
+      vi.advanceTimersByTime(150)
+      expect(firstWin.win.bounds.height).toBe(1080)
+
+      anchor.bounds = { x: 0, y: 40, width: 480, height: 920 }
+      anchor.emit('resize')
+      expect(firstWin.win.bounds.height).toBe(920)
+
+      // Manual resize again, close companion:1, snap anchor to 1080 -> reopened companion:1 aligns to 1080
+      firstWin.win.bounds = { ...firstWin.win.bounds, height: 680 }
+      firstWin.win.emit('resize')
+      vi.advanceTimersByTime(150)
       firstWin.win.close()
 
-      // Main window snaps back to 1080, reopened companion preserves custom height 680
       anchor.bounds = { x: 0, y: 0, width: 480, height: 1080 }
       companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
       const secondWin = createdCompanionWindows.at(-1)!
-      expect(secondWin.win.bounds.height).toBe(680)
-
-      // User drags height back within <=8px of 1080 -> re-snaps to 1080 and resumes following anchor
-      secondWin.win.bounds = { ...secondWin.win.bounds, height: 1074 }
-      secondWin.win.emit('resize')
-      vi.advanceTimersByTime(150)
       expect(secondWin.win.bounds.height).toBe(1080)
-      expect(dockManager.getPlacement('companion:1')?.customHeight).toBeUndefined()
 
       anchor.bounds = { x: 0, y: 40, width: 480, height: 920 }
       anchor.emit('resize')
