@@ -44,6 +44,8 @@ import {
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import type { DiagnosticsSink } from './diagnostics'
+import { ExtensionAudioCache } from './extensionAudioCache'
+import { buildPlayAudioScript } from './extensionAudioPlayer'
 import type { GesturePointerPhase } from './gestureManager'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import { captureWindowBossKeyVisibility } from './lifecycle'
@@ -212,6 +214,8 @@ export interface WindowManagerOptions {
   gameEntry?: GameEntryId
   appSettingsManager?: AppSettingsManager
   getExtensionCompatProfile?: () => ExtensionCompatProfile | null
+  getGameSession?: () => Session | null
+  extensionAudioCache?: ExtensionAudioCache
   onCompanionOpenRequested?: (url?: string) => void
   onAlwaysOnTopChanged?: (alwaysOnTop: boolean) => void
   initialWindowOpacity?: number
@@ -390,6 +394,8 @@ export class WindowManager {
   ) => void
   private onToastNotification?: (payload: { title: string; message: string }) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
+  private getGameSession?: () => Session | null
+  private readonly extensionAudioCache: ExtensionAudioCache
   private diagnosticsSink?: DiagnosticsSink
   /**
    * `<title>` of the external document shown in the game view. Empty on GBF-family pages, which
@@ -512,6 +518,8 @@ export class WindowManager {
     this.onWindowFocusChanged = options.onWindowFocusChanged
     this.onDisplayMetricsChanged = options.onDisplayMetricsChanged
     this.getExtensionCompatProfile = options.getExtensionCompatProfile
+    this.getGameSession = options.getGameSession
+    this.extensionAudioCache = options.extensionAudioCache ?? new ExtensionAudioCache()
     this.onGreeAuthPreconnectRequested = options.onGreeAuthPreconnectRequested
     this.onPageFaviconUpdated = options.onPageFaviconUpdated
     this.diagnosticsSink = options.diagnosticsSink
@@ -1603,41 +1611,91 @@ export class WindowManager {
     this.setPrimarySidePanelAudioEnabled(enabled)
   }
 
+  private resolveAudioSession(): Session | null {
+    return (
+      this.getGameSession?.() ??
+      this.sidePanelSession ??
+      this.gameViewCtrl.getAliveGameWebContents()?.session ??
+      null
+    )
+  }
+
+  private executeAudioInWebContents(
+    wc: WebContents | null,
+    audioSrc: string,
+    volume: number,
+    cacheKey?: string,
+  ): boolean {
+    if (!wc || wc.isDestroyed()) return false
+    void wc
+      .executeJavaScript(buildPlayAudioScript(audioSrc, volume, cacheKey), true)
+      .catch(() => {})
+    return true
+  }
+
   playAudioFallback(audioUrl: string, volume = 1): void {
-    if (!this.primarySidePanelAudioEnabled || this.gameViewCtrl.isMutedState()) return
+    if (
+      this.isDisposed ||
+      this.isClosing ||
+      !this.primarySidePanelAudioEnabled ||
+      this.gameViewCtrl.isMutedState()
+    ) {
+      return
+    }
     const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
     if (safeVolume <= 0) return
-    const wc = this.getShellWebContents()
-    if (!wc || wc.isDestroyed()) return
-    void wc
-      .executeJavaScript(
-        `(() => { const a = new Audio(${JSON.stringify(audioUrl)}); a.volume = ${safeVolume}; void a.play().catch(() => {}); })()`,
-      )
-      .catch(() => {})
+
+    const playResolved = (resolvedDataUrl: string): void => {
+      if (
+        this.isDisposed ||
+        this.isClosing ||
+        !this.primarySidePanelAudioEnabled ||
+        this.gameViewCtrl.isMutedState()
+      ) {
+        return
+      }
+      const targetWc = this.getShellWebContents() ?? this.toolPanelDelegate?.getWebContents() ?? null
+      this.executeAudioInWebContents(targetWc, resolvedDataUrl, safeVolume, audioUrl)
+    }
+
+    const cached = this.extensionAudioCache.getCached(audioUrl)
+    if (cached) {
+      playResolved(cached)
+      return
+    }
+
+    const session = this.resolveAudioSession()
+    if (!session) return
+    void this.extensionAudioCache.resolveDataUrl(audioUrl, session).then((dataUrl) => {
+      if (!dataUrl) return
+      playResolved(dataUrl)
+    })
   }
 
   playAudioInSidePanel(audioUrl: string, volume = 1): void {
-    if (!this.primarySidePanelAudioEnabled || this.gameViewCtrl.isMutedState()) return
+    if (
+      this.isDisposed ||
+      this.isClosing ||
+      !this.primarySidePanelAudioEnabled ||
+      this.gameViewCtrl.isMutedState()
+    ) {
+      return
+    }
+    const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
+    if (safeVolume <= 0) return
     if (this.toolPanelAttachment === 'inline') {
-      const inlineWc = this.inlinePrimarySidePanelView?.webContents
-      if (inlineWc && !inlineWc.isDestroyed()) {
-        const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
-        if (safeVolume <= 0) return
-        void inlineWc
-          .executeJavaScript(
-            `(() => { const a = new Audio(${JSON.stringify(audioUrl)}); a.volume = ${safeVolume}; void a.play().catch(() => {}); })()`,
-          )
-          .catch(() => {})
+      const inlineWc = this.inlinePrimarySidePanelView?.webContents ?? null
+      if (this.executeAudioInWebContents(inlineWc, audioUrl, safeVolume)) {
         return
       }
-      this.playAudioFallback(audioUrl, volume)
+      this.playAudioFallback(audioUrl, safeVolume)
       return
     }
     if (this.toolPanelDelegate) {
-      this.toolPanelDelegate.playAudioInSidePanel(audioUrl, volume)
+      this.toolPanelDelegate.playAudioInSidePanel(audioUrl, safeVolume)
       return
     }
-    this.playAudioFallback(audioUrl, volume)
+    this.playAudioFallback(audioUrl, safeVolume)
   }
 
   private getDefaultEntryUrl(): string {
@@ -2303,6 +2361,7 @@ export class WindowManager {
     this.unmountInlineToolPanelView()
     this.primarySidePanelUrl = null
     this.sidePanelSession = null
+    this.extensionAudioCache.dispose()
     this.draggingPreviewRightWidth = null
     this.lastEmittedToolbarPreviewWidth = undefined
     this.gameViewCtrl.resetMacClipper(this.mainWindow)

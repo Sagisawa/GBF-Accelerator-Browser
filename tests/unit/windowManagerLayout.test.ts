@@ -90,6 +90,7 @@ const {
       this.reloadCalls += 1
     }
     async loadFile(): Promise<void> {}
+    executeJavaScript = vi.fn(async () => undefined)
     sentMessages: Array<{ channel: string; payload: unknown }> = []
     send(channel: string, payload?: unknown): void {
       this.sentMessages.push({ channel, payload })
@@ -8418,6 +8419,78 @@ describe('Non-game viewport metrics guard', () => {
       win.setBounds({ x: 0, y: 0, width: 512, height: 800 })
       win.emit('resized')
       expect(wm.getLayoutState().mainToolbarPreviewWidth).toBe(512)
+    } finally {
+      wm.dispose()
+    }
+  })
+
+  it('plays fallback extension audio via gameSession data URL with userGesture=true when side panel is closed', async () => {
+    const { ExtensionAudioCache } = await import('../../src/main/extensionAudioCache')
+    const dir = makeTempDir('fallback-audio-')
+    const mp3Bytes = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00])
+    const expectedDataUrl = `data:audio/mpeg;base64,${mp3Bytes.toString('base64')}`
+    const audioUrl =
+      'https://prd-game-a-granbluefantasy.akamaized.net/assets/sound/se/treasure_se_6.mp3'
+
+    const sessionFetch = vi.fn(async () =>
+      new Response(mp3Bytes, { status: 200, headers: { 'content-type': 'audio/mpeg' } }),
+    )
+    const fakeSession = {
+      fetch: sessionFetch,
+      resolveProxy: async () => 'PROXY 127.0.0.1:8080',
+    } as unknown as Electron.Session
+
+    const audioCache = new ExtensionAudioCache({
+      lookup: async () => [{ address: '203.0.113.10', family: 4 as const }],
+    })
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+      getGameSession: () => fakeSession,
+      extensionAudioCache: audioCache,
+    })
+
+    try {
+      wm.createWindows()
+      wm.setPrimarySidePanelAudioEnabled(true)
+      const shellWc = wm.getShellWebContents() as unknown as {
+        executeJavaScript: ReturnType<typeof vi.fn>
+      }
+      expect(shellWc).toBeTruthy()
+
+      // First fallback playback fetches via gameSession, converts to data URL, and runs with userGesture=true
+      wm.playAudioFallback(audioUrl, 0.6)
+      await vi.waitFor(() => {
+        expect(shellWc.executeJavaScript).toHaveBeenCalledTimes(1)
+      })
+      expect(sessionFetch).toHaveBeenCalledTimes(1)
+      expect(shellWc.executeJavaScript.mock.calls[0]?.[0]).toContain(JSON.stringify(expectedDataUrl))
+      expect(shellWc.executeJavaScript.mock.calls[0]?.[0]).toContain('const VOL = 0.6;')
+      expect(shellWc.executeJavaScript.mock.calls[0]?.[1]).toBe(true)
+
+      // Second fallback playback hits the in-memory cache synchronously without re-fetching
+      wm.playAudioFallback(audioUrl, 0.8)
+      expect(shellWc.executeJavaScript).toHaveBeenCalledTimes(2)
+      expect(sessionFetch).toHaveBeenCalledTimes(1)
+      expect(shellWc.executeJavaScript.mock.calls[1]?.[0]).toContain(JSON.stringify(expectedDataUrl))
+      expect(shellWc.executeJavaScript.mock.calls[1]?.[0]).toContain('const VOL = 0.8;')
+      expect(shellWc.executeJavaScript.mock.calls[1]?.[1]).toBe(true)
+
+      // If Tarou sound is disabled while an uncached fetch is in flight, playback is cancelled after resolve
+      let releaseSlow!: () => void
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlow = resolve
+      })
+      sessionFetch.mockImplementationOnce(async () => {
+        await slowGate
+        return new Response(mp3Bytes, { status: 200, headers: { 'content-type': 'audio/mpeg' } })
+      })
+      wm.playAudioFallback('https://cdn.example.com/slow.mp3', 0.9)
+      wm.setPrimarySidePanelAudioEnabled(false)
+      releaseSlow()
+      await new Promise((r) => setTimeout(r, 15))
+      expect(shellWc.executeJavaScript).toHaveBeenCalledTimes(2)
     } finally {
       wm.dispose()
     }

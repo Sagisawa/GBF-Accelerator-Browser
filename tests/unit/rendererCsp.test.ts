@@ -88,6 +88,15 @@ describe('renderer entry Content-Security-Policy', () => {
     }
   })
 
+  it('allows data: media playback in main shell and tool panel without opening remote media-src', () => {
+    for (const htmlFile of ['index.html', 'toolPanel.html']) {
+      const csp = readCsp(htmlFile)
+      expect(csp, htmlFile).toContain("media-src 'self' data:")
+      expect(csp, htmlFile).not.toMatch(/media-src[^;]*https?:/i)
+      expect(csp, htmlFile).not.toMatch(/media-src[^;]*\*/i)
+    }
+  })
+
   it('keeps HarmonyOS Sans CJK fallback in Windows monospace, en UI, and diagnostics stacks', () => {
     const mainCss = readCssWithImports(path.join(rendererDir, 'assets', 'main.css'))
     const winRootBlock = /html\.platform-win\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''

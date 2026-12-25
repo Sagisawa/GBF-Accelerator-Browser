@@ -970,4 +970,99 @@ describe('ToolPanelWindow', () => {
     panel.dispose()
     dockManager.dispose()
   })
+
+  it('plays audio in mounted side panel with userGesture=true and delegates to playAudioFallback when panel is hidden or on another tab', () => {
+    const dir = makeTempDir('tool-panel-audio-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
+    anchor.visible = true
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+
+    const playAudioFallback = vi.fn()
+    let gameMuted = false
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: true,
+      primarySidePanelAudioEnabled: true,
+      getGameMuted: () => gameMuted,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+      playAudioFallback,
+    })
+
+    const audioUrl =
+      'https://prd-game-a-granbluefantasy.akamaized.net/assets/sound/se/treasure_se_6.mp3'
+    const fakeSession = {} as Electron.Session
+
+    // Show panel and mount primary side panel view
+    panel.show()
+    panel.mountPrimarySidePanel('chrome-extension://ext-tarou/src/views/sidePanel/main.html', fakeSession)
+    const sideWc = panel.getPrimarySidePanelWebContents() as unknown as {
+      executeJavaScript: ReturnType<typeof vi.fn>
+    }
+    const toolWinWc = panel.getWebContents() as unknown as {
+      executeJavaScript: ReturnType<typeof vi.fn>
+    }
+    expect(sideWc).toBeTruthy()
+
+    // While side panel is open, plays directly inside the extension view with userGesture=true
+    panel.playAudioInSidePanel(audioUrl, 0.75)
+    expect(sideWc.executeJavaScript).toHaveBeenCalledTimes(1)
+    expect(sideWc.executeJavaScript.mock.calls[0]?.[0]).toContain(JSON.stringify(audioUrl))
+    expect(sideWc.executeJavaScript.mock.calls[0]?.[0]).toContain('const VOL = 0.75;')
+    expect(sideWc.executeJavaScript.mock.calls[0]?.[1]).toBe(true)
+    expect(playAudioFallback).not.toHaveBeenCalled()
+    expect(toolWinWc.executeJavaScript).not.toHaveBeenCalled()
+
+    // Closing/hiding the tool panel unmounts the side panel; audio must route to playAudioFallback
+    // instead of injecting a remote HTTPS URL into CSP-restricted toolPanel.html.
+    panel.hide()
+    expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+    panel.playAudioInSidePanel(audioUrl, 0.5)
+    expect(playAudioFallback).toHaveBeenCalledTimes(1)
+    expect(playAudioFallback).toHaveBeenLastCalledWith(audioUrl, 0.5)
+    expect(toolWinWc.executeJavaScript).not.toHaveBeenCalled()
+
+    // Re-open on a non-Tarou tab: side panel stays unmounted and audio still uses playAudioFallback
+    panel.show()
+    panel.setActiveTabState('accelerator', false)
+    expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+    panel.playAudioInSidePanel(audioUrl, 0.9)
+    expect(playAudioFallback).toHaveBeenCalledTimes(2)
+    expect(playAudioFallback).toHaveBeenLastCalledWith(audioUrl, 0.9)
+    expect(toolWinWc.executeJavaScript).not.toHaveBeenCalled()
+
+    // Muting game or disabling Tarou sound suppresses playback completely
+    gameMuted = true
+    panel.playAudioInSidePanel(audioUrl, 0.8)
+    expect(playAudioFallback).toHaveBeenCalledTimes(2)
+
+    gameMuted = false
+    panel.setPrimarySidePanelAudioEnabled(false)
+    panel.playAudioInSidePanel(audioUrl, 0.8)
+    expect(playAudioFallback).toHaveBeenCalledTimes(2)
+
+    panel.dispose()
+    dockManager.dispose()
+  })
 })

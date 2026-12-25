@@ -222,6 +222,7 @@ export class ProfileRuntime {
       appSettingsManager: this.appSettingsManager,
       diagnosticsSink: options.diagnosticsSink,
       getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
+      getGameSession: () => this.sessionCtrl.getSession(),
       onCompanionOpenRequested: (url) => {
         if (url) {
           this.companionWindows.open({ url })

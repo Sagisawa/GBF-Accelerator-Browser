@@ -30,6 +30,8 @@ import {
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
 import type { DiagnosticsSink } from './diagnostics'
+import { isSafeDataAudioUrl } from './extensionAudioCache'
+import { buildPlayAudioScript } from './extensionAudioPlayer'
 import type { ExtensionCompatProfile } from './extensionCompatProfile'
 import { createExtensionSidePanelView } from './extensionSidePanelView'
 import type { WindowDockManager } from './windowDockManager'
@@ -306,16 +308,19 @@ export class ToolPanelWindow {
     const safeVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
     if (safeVolume <= 0) return
 
-    const wc = this.getPrimarySidePanelWebContents() ?? this.getWebContents()
-    if (wc && !wc.isDestroyed()) {
-      void wc
-        .executeJavaScript(
-          `(() => { const a = new Audio(${JSON.stringify(audioUrl)}); a.volume = ${safeVolume}; void a.play().catch(() => {}); })()`,
-        )
-        .catch(() => {})
+    const sideWc = this.getPrimarySidePanelWebContents()
+    if (sideWc && !sideWc.isDestroyed()) {
+      void sideWc.executeJavaScript(buildPlayAudioScript(audioUrl, safeVolume), true).catch(() => {})
       return
     }
-    this.options.playAudioFallback?.(audioUrl, safeVolume)
+    if (this.options.playAudioFallback) {
+      this.options.playAudioFallback(audioUrl, safeVolume)
+      return
+    }
+    const shellWc = this.getWebContents()
+    if (shellWc && !shellWc.isDestroyed() && isSafeDataAudioUrl(audioUrl)) {
+      void shellWc.executeJavaScript(buildPlayAudioScript(audioUrl, safeVolume), true).catch(() => {})
+    }
   }
 
   setActiveTabState(tab: ActiveRightTab, sidePanelManageOpen: boolean): void {
