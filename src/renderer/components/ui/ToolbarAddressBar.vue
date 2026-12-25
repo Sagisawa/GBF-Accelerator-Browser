@@ -236,7 +236,7 @@ defineExpose({ focusAndSelect })
 <template>
   <div
     data-testid="toolbar-address-bar"
-    class="titlebar-no-drag ui-field flex items-center gap-1.5 rounded-full transition-all"
+    class="titlebar-no-drag ui-field flex items-center gap-1.5 min-w-0 overflow-hidden rounded-full transition-all"
     :class="[
       mode === 'overlay'
         ? 'absolute inset-x-1 top-[5px] bottom-[5px] z-20 px-2.5 shadow-md'
@@ -278,7 +278,7 @@ defineExpose({ focusAndSelect })
       spellcheck="false"
       autocomplete="off"
       autocapitalize="off"
-      class="flex-1 min-w-0 h-full bg-transparent text-[12px] leading-none text-label-primary placeholder:text-label-tertiary focus:outline-none"
+      class="flex-1 min-w-0 w-0 h-full bg-transparent text-[12px] leading-none text-label-primary placeholder:text-label-tertiary focus:outline-none"
       :value="inputValue"
       :placeholder="placeholderText"
       :aria-label="placeholderText"

@@ -68,6 +68,7 @@ if (!process.versions.electron) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-e2e-smoke-'))
   const helpersPath = path.join(tmpDir, 'e2e-helpers.cjs')
   const mockPreloadPath = path.join(tmpDir, 'e2e-shell-preload.cjs')
+  const win32MockPreloadPath = path.join(tmpDir, 'e2e-shell-preload-win32.cjs')
 
   try {
     const entrySource = [
@@ -94,12 +95,14 @@ if (!process.versions.electron) {
     })
 
     fs.writeFileSync(mockPreloadPath, buildMockShellPreloadSource(), 'utf8')
+    fs.writeFileSync(win32MockPreloadPath, buildMockShellPreloadSource('win32'), 'utf8')
 
     const env = {
       ...process.env,
       GBF_E2E_TEMP_DIR: tmpDir,
       GBF_E2E_HELPERS_PATH: helpersPath,
       GBF_E2E_MOCK_PRELOAD_PATH: mockPreloadPath,
+      GBF_E2E_MOCK_WIN32_PRELOAD_PATH: win32MockPreloadPath,
     }
     delete env.ELECTRON_RUN_AS_NODE
 
@@ -132,7 +135,11 @@ const { app, BaseWindow, BrowserWindow, session, View, WebContentsView } = requi
 const tmpDir = process.env.GBF_E2E_TEMP_DIR
 const helpersPath = process.env.GBF_E2E_HELPERS_PATH
 const mockPreloadPath = process.env.GBF_E2E_MOCK_PRELOAD_PATH
-assert.ok(tmpDir && helpersPath && mockPreloadPath, 'Missing E2E bootstrap env paths')
+const win32MockPreloadPath = process.env.GBF_E2E_MOCK_WIN32_PRELOAD_PATH
+assert.ok(
+  tmpDir && helpersPath && mockPreloadPath && win32MockPreloadPath,
+  'Missing E2E bootstrap env paths',
+)
 
 app.setPath('userData', path.join(tmpDir, 'electron-userdata'))
 app.setPath('sessionData', path.join(tmpDir, 'electron-session'))
@@ -291,7 +298,7 @@ async function runGameViewportInvariantCheck(gameUrl) {
   }
 }
 
-async function runNarrowToolbarOverlapCheck() {
+async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label = process.platform) {
   const win = new BrowserWindow({
     width: 560,
     height: 480,
@@ -299,7 +306,7 @@ async function runNarrowToolbarOverlapCheck() {
     show: false,
     paintWhenInitiallyHidden: true,
     webPreferences: {
-      preload: mockPreloadPath,
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -320,7 +327,7 @@ async function runNarrowToolbarOverlapCheck() {
       tick();
     })`)
 
-    for (const width of [290, 360, 450, 560]) {
+    for (const width of [290, 360, 450, 560, 620]) {
       win.setContentSize(width, 480)
       await delay(120)
       const inspection = await win.webContents.executeJavaScript(`(() => {
@@ -371,14 +378,14 @@ async function runNarrowToolbarOverlapCheck() {
       assert.deepEqual(
         inspection.outOfBounds,
         [],
-        `Toolbar buttons clipped at ${width}px: ${JSON.stringify(inspection.outOfBounds)}`,
+        `[${label}] Toolbar buttons clipped at ${width}px: ${JSON.stringify(inspection.outOfBounds)}`,
       )
       assert.deepEqual(
         inspection.overlaps,
         [],
-        `Toolbar buttons overlapped at ${width}px: ${JSON.stringify(inspection.overlaps)}`,
+        `[${label}] Toolbar buttons overlapped at ${width}px: ${JSON.stringify(inspection.overlaps)}`,
       )
-      checkedWidths.push({ width, buttonCount: inspection.buttonCount })
+      checkedWidths.push({ label, width, buttonCount: inspection.buttonCount })
     }
   } finally {
     if (!win.isDestroyed()) {
@@ -461,7 +468,12 @@ app.whenReady().then(async () => {
   try {
     mockServer = await startMockGameServer()
     await runGameViewportInvariantCheck(mockServer.url)
-    const toolbarWidthsChecked = await runNarrowToolbarOverlapCheck()
+    const toolbarWidthsChecked = [
+      ...(await runNarrowToolbarOverlapCheck(mockPreloadPath, process.platform)),
+      ...(process.platform !== 'win32'
+        ? await runNarrowToolbarOverlapCheck(win32MockPreloadPath, 'win32-sim')
+        : []),
+    ]
     await runCustomExtensionFailClosedCheck()
 
     const rssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1))
@@ -485,9 +497,11 @@ app.whenReady().then(async () => {
   }
 })
 
-function buildMockShellPreloadSource() {
+function buildMockShellPreloadSource(platformOverride = null) {
+  const platformExpr = platformOverride ? JSON.stringify(platformOverride) : 'process.platform'
   return `
 const { contextBridge } = require('electron');
+const mockPlatform = ${platformExpr};
 
 const baseSettings = {
   onboardingCompleted: true,
@@ -559,7 +573,7 @@ const noopUnsub = () => () => {};
 const asyncNoop = async () => {};
 
 contextBridge.exposeInMainWorld('gbfShell', {
-  platform: process.platform,
+  platform: mockPlatform,
   getEngineInfo: async () => ({
     mode: 'attached',
     binaryPath: null,
@@ -633,7 +647,7 @@ contextBridge.exposeInMainWorld('gbfShell', {
     version: '1.0.0',
     repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
     repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
-    platform: process.platform,
+    platform: mockPlatform,
   }),
   openAppRepo: async () => ({ ok: true }),
   getAppSettings: async () => baseSettings,

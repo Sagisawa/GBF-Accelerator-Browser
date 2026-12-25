@@ -142,7 +142,7 @@ function openAddressBar(options?: { forceOverlay?: boolean }): void {
     return
   }
   const narrowWindow =
-    typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 560
+    typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 620
   if (!store.appSettings.addressBarVisible || options?.forceOverlay || narrowWindow) {
     addressBarExpanded.value = true
     void nextTick(() => {
@@ -412,8 +412,8 @@ const TOOLBAR_BTN_SURFACE_CLASS =
         !hasDedicatedAddressBarRow
       "
     >
-      <div class="flex-1 min-w-0 h-full" />
-      <div class="hidden min-[560px]:flex flex-[2] min-w-0 max-w-[360px] items-center">
+      <div class="flex-1 min-[620px]:hidden min-[680px]:block min-w-0 h-full" />
+      <div class="hidden min-[620px]:flex flex-[2] min-w-0 max-w-[360px] items-center overflow-hidden">
         <ToolbarAddressBar
           ref="inlineAddressBarRef"
           mode="inline"
@@ -434,7 +434,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       <button
         type="button"
         data-testid="toolbar-address-trigger"
-        class="titlebar-no-drag flex min-[560px]:hidden rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+        class="titlebar-no-drag flex min-[620px]:hidden rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
         :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
         :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
         :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
@@ -443,7 +443,7 @@ const TOOLBAR_BTN_SURFACE_CLASS =
       >
         <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
-      <div class="flex-1 min-w-0 h-full" />
+      <div class="flex-1 min-[620px]:hidden min-[680px]:block min-w-0 h-full" />
     </template>
     <div v-else class="flex-1 min-w-0 h-full" />
 
