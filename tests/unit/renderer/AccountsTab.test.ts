@@ -265,7 +265,8 @@ describe('AccountsTab.vue', () => {
       } as DOMRect)
     })
 
-    // 1. Drag Alt2 (pos 2) above Default (clientY = 10 < row0.midY 45) and release
+    // 1. Drag Alt2 (pos 2) above Default (clientY = 10 -> offset -210) and release:
+    //    the dragged card translates with the pointer while crossed cards shift down by +100px
     const handle2 = wrapper.findAll('[data-testid="account-drag-handle"]')[2]!
     handle2.element.dispatchEvent(
       new PointerEvent('pointerdown', {
@@ -285,8 +286,11 @@ describe('AccountsTab.vue', () => {
     )
     await nextTick()
 
-    expect(document.body.querySelector('[data-testid="account-drag-ghost"]')).not.toBeNull()
-    expect(wrapper.find('[data-testid="account-order-drop-indicator"]').exists()).toBe(true)
+    const liveItems = wrapper.findAll('[data-testid="account-order-item"]')
+    expect(liveItems[2]!.attributes('data-dragging')).toBe('true')
+    expect(liveItems[2]!.attributes('style')).toContain('translate3d(0, -210px, 0)')
+    expect(liveItems[0]!.attributes('style')).toContain('translate3d(0, 100px, 0)')
+    expect(liveItems[1]!.attributes('style')).toContain('translate3d(0, 100px, 0)')
 
     window.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -302,9 +306,9 @@ describe('AccountsTab.vue', () => {
     expect(reorderSpy).toHaveBeenLastCalledWith({
       orderedIds: ['profile_alt2', DEFAULT_PROFILE_ID, 'profile_alt1'],
     })
-    expect(document.body.querySelector('[data-testid="account-drag-ghost"]')).toBeNull()
+    expect(wrapper.find('[data-dragging="true"]').exists()).toBe(false)
 
-    // 2. Start another drag and press Escape -> cancels without calling reorderProfiles
+    // 2. Start another drag and press Escape -> resets transforms cleanly without calling reorderProfiles
     const firstHandle = wrapper.findAll('[data-testid="account-drag-handle"]')[0]!
     firstHandle.element.dispatchEvent(
       new PointerEvent('pointerdown', {
@@ -323,11 +327,14 @@ describe('AccountsTab.vue', () => {
       }),
     )
     await nextTick()
-    expect(document.body.querySelector('[data-testid="account-drag-ghost"]')).not.toBeNull()
+    expect(wrapper.find('[data-dragging="true"]').exists()).toBe(true)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await nextTick()
-    expect(document.body.querySelector('[data-testid="account-drag-ghost"]')).toBeNull()
+    expect(wrapper.find('[data-dragging="true"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('[data-testid="account-order-item"]')[0]!.attributes('style'),
+    ).toBeUndefined()
 
     window.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -441,10 +448,15 @@ describe('AccountsTab.vue', () => {
     await upBtns[2]!.trigger('click')
     expect(reorderProfiles).toHaveBeenCalledTimes(1)
 
-    // Failed IPC surfaces error feedback
+    // Failed IPC rolls back optimistic order and surfaces error feedback
     resolvePending({ ok: false, error: '顺序保存失败测试' })
     await flushPromises()
     await nextTick()
+    expect(store.profiles.map((p) => p.id)).toEqual([
+      DEFAULT_PROFILE_ID,
+      'profile_alt1',
+      'profile_alt2',
+    ])
     expect(wrapper.text()).toContain('顺序保存失败测试')
 
     // Switch mock to immediate success for drag edge cases
@@ -482,7 +494,7 @@ describe('AccountsTab.vue', () => {
     await nextTick()
     expect(reorderSpy).not.toHaveBeenCalled()
 
-    // Dragging beyond 4px onto the same slot hides drop indicator and does not reorder
+    // Dragging beyond 4px within the same slot moves the dragged card without shifting siblings
     handle0.element.dispatchEvent(
       new PointerEvent('pointerdown', {
         bubbles: true,
@@ -496,7 +508,9 @@ describe('AccountsTab.vue', () => {
       new PointerEvent('pointermove', { pointerId: 12, clientX: 16, clientY: 30 }),
     )
     await nextTick()
-    expect(wrapper.find('[data-testid="account-order-drop-indicator"]').exists()).toBe(false)
+    const inSlotItems = wrapper.findAll('[data-testid="account-order-item"]')
+    expect(inSlotItems[0]!.attributes('style')).toContain('translate3d(0, 10px, 0)')
+    expect(inSlotItems[1]!.attributes('style')).toContain('translate3d(0, 0px, 0)')
     // Release directly at bottom (clientY = 280) without another pointermove: pointerup coordinate wins
     window.dispatchEvent(
       new PointerEvent('pointerup', { pointerId: 12, clientX: 16, clientY: 280 }),
@@ -506,6 +520,97 @@ describe('AccountsTab.vue', () => {
     expect(reorderSpy).toHaveBeenCalledTimes(1)
     expect(reorderSpy).toHaveBeenLastCalledWith({
       orderedIds: ['profile_alt1', 'profile_alt2', DEFAULT_PROFILE_ID],
+    })
+
+    wrapper.unmount()
+  })
+
+  it('handles mixed-height card dragging cleanly and compensates scrollTop changes during drag', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.profiles = [
+      makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true }),
+      makeProfile({ id: 'profile_alt1', name: 'AltTall' }),
+    ]
+    const reorderSpy = installReorderMock(() => store.profiles)
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    // Short primary card (76px, midY = 38) above tall secondary card (116px, top = 86, bottom = 202)
+    const rowEls = wrapper.findAll('[data-testid="account-order-item"]')
+    const rects = [
+      { top: 0, bottom: 76, height: 76 },
+      { top: 86, bottom: 202, height: 116 },
+    ]
+    rowEls.forEach((rowWrapper, idx) => {
+      const r = rects[idx]!
+      vi.spyOn(rowWrapper.element, 'getBoundingClientRect').mockReturnValue({
+        top: r.top,
+        bottom: r.bottom,
+        left: 0,
+        right: 320,
+        width: 320,
+        height: r.height,
+        x: 0,
+        y: r.top,
+        toJSON: () => ({}),
+      } as DOMRect)
+    })
+
+    // Drag tall card up by -60px: its leading top edge (86 - 60 = 26) crosses short card midY (38)
+    // well before reaching the top of the list, shifting short card down by 116 + 10 = +126px.
+    const tallHandle = wrapper.findAll('[data-testid="account-drag-handle"]')[1]!
+    tallHandle.element.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 21,
+        clientX: 16,
+        clientY: 140,
+      }),
+    )
+    window.dispatchEvent(
+      new PointerEvent('pointermove', { pointerId: 21, clientX: 16, clientY: 80 }),
+    )
+    await nextTick()
+
+    let items = wrapper.findAll('[data-testid="account-order-item"]')
+    expect(items[0]!.attributes('style')).toContain('translate3d(0, 126px, 0)')
+    expect(items[0]!.classes()).toContain('pointer-events-none')
+
+    // Scrolling the list container while holding the card compensates offsetY by scrollDelta
+    const scrollEl = wrapper.element as HTMLElement
+    Object.defineProperty(scrollEl, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 30,
+    })
+    scrollEl.dispatchEvent(new Event('scroll'))
+    await nextTick()
+
+    items = wrapper.findAll('[data-testid="account-order-item"]')
+    // rawOffsetY = (80 - 140) + 30 = -30 -> draggedTop = 86 - 30 = 56 > midY 38 -> snaps back to slot 1
+    expect(items[1]!.attributes('style')).toContain('translate3d(0, -30px, 0)')
+    expect(items[0]!.attributes('style')).toContain('translate3d(0, 0px, 0)')
+
+    // Scroll back up to 0 and release -> commits reorder to index 0
+    scrollEl.scrollTop = 0
+    scrollEl.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    window.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 21, clientX: 16, clientY: 80 }),
+    )
+    await flushPromises()
+    await nextTick()
+
+    expect(reorderSpy).toHaveBeenCalledTimes(1)
+    expect(reorderSpy).toHaveBeenLastCalledWith({
+      orderedIds: ['profile_alt1', DEFAULT_PROFILE_ID],
     })
 
     wrapper.unmount()

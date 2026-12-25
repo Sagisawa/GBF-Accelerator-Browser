@@ -24,7 +24,6 @@ import {
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
-import { formatPanelFontScalePercent } from '../utils/panelFontScale'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -63,9 +62,6 @@ function isPrimaryProfile(profile: ProfileInfo): boolean {
   return typeof profile.isPrimary === 'boolean' ? profile.isPrimary : profile.isDefault
 }
 
-const panelFontScalePercent = computed(() =>
-  formatPanelFontScalePercent(store.appSettings.panelFontScale),
-)
 const canReorder = computed(() => store.profiles.length > 1)
 
 const newProfileName = ref('')
@@ -227,12 +223,14 @@ const isCardLocked = computed(
     clearSessionProfileId.value !== null,
 )
 
+const scrollContainerRef = ref<HTMLElement | null>(null)
 const orderListRef = ref<HTMLElement | null>(null)
 
-interface AccountVisualRow {
+interface AccountBaseRow {
   index: number
   top: number
   bottom: number
+  height: number
   midY: number
 }
 
@@ -240,38 +238,35 @@ interface AccountDragPending {
   pointerId: number
   startX: number
   startY: number
+  lastClientY: number
+  initialScrollTop: number
   fromPos: number
-  profileId: string
-  name: string
-  color: string
   captureEl: HTMLElement | null
-}
-
-interface AccountDropTarget {
-  insertSlot: number
-  indicatorIndex: number
-  indicatorSide: 'before' | 'after'
+  baseRows: AccountBaseRow[]
+  minOffsetY: number
+  maxOffsetY: number
+  shiftPx: number
 }
 
 const ACCOUNT_DRAG_THRESHOLD_PX = 4
+const ACCOUNT_DRAG_OVERSHOOT_PX = 10
+const DEFAULT_LIST_GAP_PX = 10
 const reordering = ref(false)
 let pendingDrag: AccountDragPending | null = null
 const draggingPos = ref<number | null>(null)
-const dropTarget = ref<AccountDropTarget | null>(null)
-const dragGhost = ref<{
-  name: string
-  color: string
-  x: number
-  y: number
-} | null>(null)
+const dragTargetPos = ref<number | null>(null)
+const dragOffsetY = ref(0)
+const dragShiftPx = ref(0)
 
 function detachDragListeners(): void {
-  if (typeof window === 'undefined') return
-  window.removeEventListener('pointermove', onDragPointerMove)
-  window.removeEventListener('pointerup', onDragPointerUp)
-  window.removeEventListener('pointercancel', onDragPointerCancel)
-  window.removeEventListener('blur', cancelDrag)
-  window.removeEventListener('keydown', onDragKeyDown)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('pointermove', onDragPointerMove)
+    window.removeEventListener('pointerup', onDragPointerUp)
+    window.removeEventListener('pointercancel', onDragPointerCancel)
+    window.removeEventListener('blur', cancelDrag)
+    window.removeEventListener('keydown', onDragKeyDown)
+  }
+  scrollContainerRef.value?.removeEventListener('scroll', onContainerScrollDuringDrag)
 }
 
 function clearDragState(): void {
@@ -284,8 +279,9 @@ function clearDragState(): void {
   }
   pendingDrag = null
   draggingPos.value = null
-  dropTarget.value = null
-  dragGhost.value = null
+  dragTargetPos.value = null
+  dragOffsetY.value = 0
+  dragShiftPx.value = 0
   detachDragListeners()
 }
 
@@ -299,54 +295,98 @@ function onDragKeyDown(event: KeyboardEvent): void {
   }
 }
 
-function captureAccountRows(): AccountVisualRow[] {
+function captureBaseAccountRows(): AccountBaseRow[] {
   const container = orderListRef.value
   if (!container) return []
   const els = container.querySelectorAll<HTMLElement>('[data-testid="account-order-item"]')
-  const rows: AccountVisualRow[] = []
+  const rows: AccountBaseRow[] = []
   for (let i = 0; i < els.length; i += 1) {
     const rect = els[i]!.getBoundingClientRect()
     rows.push({
       index: i,
       top: rect.top,
       bottom: rect.bottom,
+      height: rect.height,
       midY: rect.top + rect.height / 2,
     })
   }
   return rows
 }
 
-function computeVerticalDropTarget(
-  clientY: number,
-  rows: readonly AccountVisualRow[],
-): AccountDropTarget | null {
-  if (rows.length === 0) return null
-  for (const row of rows) {
-    if (clientY < row.midY) {
-      return {
-        insertSlot: row.index,
-        indicatorIndex: row.index,
-        indicatorSide: 'before',
+function computeTargetPosFromOffset(
+  fromPos: number,
+  offsetY: number,
+  rows: readonly AccountBaseRow[],
+): number {
+  const dragged = rows[fromPos]
+  if (!dragged) return fromPos
+  const draggedTop = dragged.top + offsetY
+  const draggedBottom = dragged.bottom + offsetY
+
+  if (offsetY < 0) {
+    for (let i = 0; i < fromPos; i += 1) {
+      if (draggedTop < rows[i]!.midY) {
+        return i
       }
     }
+    return fromPos
   }
-  const last = rows[rows.length - 1]!
-  return {
-    insertSlot: last.index + 1,
-    indicatorIndex: last.index,
-    indicatorSide: 'after',
+
+  if (offsetY > 0) {
+    for (let i = rows.length - 1; i > fromPos; i -= 1) {
+      if (draggedBottom > rows[i]!.midY) {
+        return i
+      }
+    }
+    return fromPos
   }
+
+  return fromPos
 }
 
-function showDropIndicator(pos: number, side: 'before' | 'after'): boolean {
-  if (draggingPos.value === null || !dropTarget.value) return false
-  if (
-    dropTarget.value.insertSlot === draggingPos.value ||
-    dropTarget.value.insertSlot === draggingPos.value + 1
-  ) {
-    return false
+function syncActiveDragKinematics(clientY: number): void {
+  if (!pendingDrag || draggingPos.value === null) return
+  pendingDrag.lastClientY = clientY
+  const currentScrollTop = scrollContainerRef.value?.scrollTop ?? 0
+  const scrollDelta = currentScrollTop - pendingDrag.initialScrollTop
+  const rawOffsetY = clientY - pendingDrag.startY + scrollDelta
+  const clampedOffsetY = Math.max(
+    pendingDrag.minOffsetY,
+    Math.min(pendingDrag.maxOffsetY, rawOffsetY),
+  )
+  dragOffsetY.value = clampedOffsetY
+  dragTargetPos.value = computeTargetPosFromOffset(
+    pendingDrag.fromPos,
+    clampedOffsetY,
+    pendingDrag.baseRows,
+  )
+}
+
+function onContainerScrollDuringDrag(): void {
+  if (!pendingDrag || draggingPos.value === null) return
+  syncActiveDragKinematics(pendingDrag.lastClientY)
+}
+
+function getAccountItemMotionStyle(pos: number): Record<string, string> | undefined {
+  const from = draggingPos.value
+  if (from === null) return undefined
+  if (pos === from) {
+    return {
+      transform: `translate3d(0, ${Math.round(dragOffsetY.value)}px, 0) scale(1.015)`,
+      zIndex: '30',
+    }
   }
-  return dropTarget.value.indicatorIndex === pos && dropTarget.value.indicatorSide === side
+  const to = dragTargetPos.value ?? from
+  const shift = dragShiftPx.value
+  let offset = 0
+  if (from < to && pos > from && pos <= to) {
+    offset = -shift
+  } else if (to < from && pos >= to && pos < from) {
+    offset = shift
+  }
+  return {
+    transform: `translate3d(0, ${Math.round(offset)}px, 0)`,
+  }
 }
 
 async function moveProfile(
@@ -359,15 +399,20 @@ async function moveProfile(
   if (fromPos < 0 || fromPos >= list.length || toPos < 0 || toPos >= list.length || fromPos === toPos) {
     return
   }
-  const nextIds = list.map((p) => p.id)
-  const [movedId] = nextIds.splice(fromPos, 1)
-  if (!movedId) return
-  nextIds.splice(toPos, 0, movedId)
+  const previousProfiles = [...list]
+  const nextProfiles = [...list]
+  const [movedProfile] = nextProfiles.splice(fromPos, 1)
+  if (!movedProfile) return
+  nextProfiles.splice(toPos, 0, movedProfile)
+  const nextIds = nextProfiles.map((p) => p.id)
 
+  // Optimistic in-place update so releasing a dragged card lands seamlessly with zero frame flash.
+  store.profiles = nextProfiles
   reordering.value = true
   try {
     const res = await store.reorderProfiles(nextIds)
     if (!res.ok) {
+      store.profiles = res.profiles ?? previousProfiles
       setProfileFeedback('err', res.error || t('accounts.errReorderFailed'))
       return
     }
@@ -384,6 +429,12 @@ async function moveProfile(
         }
       }
     }
+  } catch (err) {
+    store.profiles = previousProfiles
+    setProfileFeedback(
+      'err',
+      err instanceof Error ? err.message : t('accounts.errReorderFailed'),
+    )
   } finally {
     reordering.value = false
   }
@@ -397,7 +448,33 @@ function onDragPointerMove(event: PointerEvent): void {
       event.clientY - pendingDrag.startY,
     )
     if (dist < ACCOUNT_DRAG_THRESHOLD_PX) return
+
+    const baseRows = captureBaseAccountRows()
+    const draggedRow = baseRows[pendingDrag.fromPos]
+    const firstRow = baseRows[0]
+    const lastRow = baseRows[baseRows.length - 1]
+    const gapPx =
+      baseRows.length >= 2
+        ? Math.max(0, baseRows[1]!.top - baseRows[0]!.bottom)
+        : DEFAULT_LIST_GAP_PX
+
+    pendingDrag.baseRows = baseRows
+    pendingDrag.initialScrollTop = scrollContainerRef.value?.scrollTop ?? 0
+    pendingDrag.shiftPx = (draggedRow?.height ?? 0) + gapPx
+    pendingDrag.minOffsetY =
+      draggedRow && firstRow
+        ? firstRow.top - draggedRow.top - ACCOUNT_DRAG_OVERSHOOT_PX
+        : -ACCOUNT_DRAG_OVERSHOOT_PX
+    pendingDrag.maxOffsetY =
+      draggedRow && lastRow
+        ? lastRow.bottom - draggedRow.bottom + ACCOUNT_DRAG_OVERSHOOT_PX
+        : ACCOUNT_DRAG_OVERSHOOT_PX
+
+    dragShiftPx.value = pendingDrag.shiftPx
     draggingPos.value = pendingDrag.fromPos
+    scrollContainerRef.value?.addEventListener('scroll', onContainerScrollDuringDrag, {
+      passive: true,
+    })
     try {
       pendingDrag.captureEl?.setPointerCapture?.(event.pointerId)
     } catch {
@@ -406,30 +483,23 @@ function onDragPointerMove(event: PointerEvent): void {
   }
 
   event.preventDefault()
-  dragGhost.value = {
-    name: pendingDrag.name,
-    color: pendingDrag.color,
-    x: event.clientX,
-    y: event.clientY,
-  }
-  dropTarget.value = computeVerticalDropTarget(event.clientY, captureAccountRows())
+  syncActiveDragKinematics(event.clientY)
 }
 
 function onDragPointerUp(event: PointerEvent): void {
   if (!pendingDrag || event.pointerId !== pendingDrag.pointerId) return
   const wasDragging = draggingPos.value !== null
   const fromPos = pendingDrag.fromPos
-  const finalTarget = wasDragging
-    ? (computeVerticalDropTarget(event.clientY, captureAccountRows()) ?? dropTarget.value)
-    : null
+  if (wasDragging) {
+    syncActiveDragKinematics(event.clientY)
+  }
+  const targetPos = wasDragging ? (dragTargetPos.value ?? fromPos) : fromPos
   const total = store.profiles.length
 
   clearDragState()
 
-  if (!wasDragging || !finalTarget || total <= 1 || isCardLocked.value || reordering.value) return
-  const rawTarget =
-    finalTarget.insertSlot > fromPos ? finalTarget.insertSlot - 1 : finalTarget.insertSlot
-  const clampedPos = Math.max(0, Math.min(total - 1, rawTarget))
+  if (!wasDragging || total <= 1 || isCardLocked.value || reordering.value) return
+  const clampedPos = Math.max(0, Math.min(total - 1, targetPos))
   if (clampedPos !== fromPos) {
     void moveProfile(fromPos, clampedPos)
   }
@@ -440,7 +510,7 @@ function onDragPointerCancel(event: PointerEvent): void {
   cancelDrag()
 }
 
-function onHandlePointerDown(profile: ProfileInfo, pos: number, event: PointerEvent): void {
+function onHandlePointerDown(pos: number, event: PointerEvent): void {
   if (
     event.button !== 0 ||
     (event.pointerType === 'touch' && !event.isPrimary) ||
@@ -456,11 +526,14 @@ function onHandlePointerDown(profile: ProfileInfo, pos: number, event: PointerEv
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
+    lastClientY: event.clientY,
+    initialScrollTop: scrollContainerRef.value?.scrollTop ?? 0,
     fromPos: pos,
-    profileId: profile.id,
-    name: displayProfileName(profile),
-    color: profile.color,
     captureEl: (event.currentTarget as HTMLElement | null) ?? null,
+    baseRows: [],
+    minOffsetY: 0,
+    maxOffsetY: 0,
+    shiftPx: 0,
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pointermove', onDragPointerMove)
@@ -503,7 +576,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
+  <div
+    ref="scrollContainerRef"
+    class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125"
+  >
     <UiCard>
       <UiCardHeader :title="t('accounts.title')">
         <template #icon><Users class="w-4 h-4 text-sys-blue" /></template>
@@ -517,23 +593,36 @@ onBeforeUnmount(() => {
           v-for="(p, pos) in store.profiles"
           :key="p.id"
           data-testid="account-order-item"
+          :data-dragging="draggingPos === pos ? 'true' : undefined"
           class="relative"
+          :class="
+            draggingPos !== null && draggingPos !== pos
+              ? 'transition-transform duration-200 ease-fluid will-change-transform pointer-events-none'
+              : draggingPos === pos
+                ? 'will-change-transform select-none'
+                : ''
+          "
+          :style="getAccountItemMotionStyle(pos)"
         >
-          <span
-            v-if="showDropIndicator(pos, 'before')"
-            data-testid="account-order-drop-indicator"
-            class="absolute -top-[6px] left-2 right-2 h-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
-          />
-
           <UiInsetPanel
             borderless
-            class="px-3 py-2.5 transition-opacity"
-            :class="draggingPos === pos ? 'opacity-55 ring-1 ring-sky-500/40' : ''"
+            class="group/account-card px-3 py-2.5 border transition-[border-color,box-shadow,background-color] duration-150"
+            :class="
+              draggingPos === pos
+                ? '!bg-[var(--glass-bg-solid)] !border-sky-500/45 ring-1 ring-sky-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_14px_30px_-10px_rgba(15,23,42,0.24),0_4px_12px_-4px_rgba(14,165,233,0.2)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_18px_36px_-10px_rgba(0,0,0,0.72)]'
+                : [
+                    'bg-gradient-to-b from-slate-50/95 to-slate-100/75 dark:from-slate-800/80 dark:to-slate-900/60',
+                    'shadow-[inset_0_1px_0_rgba(255,255,255,0.92),inset_0_-1px_0_rgba(15,23,42,0.04),0_1px_2px_rgba(15,23,42,0.06),0_4px_10px_-6px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.32),0_2px_6px_-2px_rgba(0,0,0,0.45)]',
+                    p.id === store.layout.profileId
+                      ? 'border-sky-500/30 dark:border-sky-400/30 hover:border-sky-500/45 dark:hover:border-sky-400/45'
+                      : 'border-slate-900/[0.08] dark:border-white/[0.09] hover:border-slate-900/[0.14] dark:hover:border-white/[0.16]',
+                  ]
+            "
           >
-            <div class="flex items-stretch gap-2">
+            <div class="flex items-stretch gap-2.5">
               <div
                 v-if="canReorder"
-                class="flex flex-col items-center justify-between w-5 shrink-0 -ml-1 py-0.5 select-none"
+                class="flex flex-col items-center justify-between w-6 shrink-0 -ml-1 pr-1.5 py-0.5 select-none border-r border-slate-900/[0.07] dark:border-white/[0.08]"
               >
                 <button
                   type="button"
@@ -541,11 +630,13 @@ onBeforeUnmount(() => {
                   :disabled="pos === 0 || isCardLocked"
                   :title="t('accounts.moveUpTip')"
                   :aria-label="t('accounts.moveUpTip')"
-                  class="w-5 h-4 rounded flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/70"
+                  class="w-5 h-4 rounded flex items-center justify-center transition-[opacity,color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/70"
                   :class="
-                    pos === 0 || isCardLocked
-                      ? 'text-label-tertiary opacity-35 cursor-not-allowed'
-                      : 'text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
+                    draggingPos !== null
+                      ? 'opacity-0 pointer-events-none'
+                      : pos === 0 || isCardLocked
+                        ? 'text-label-tertiary opacity-0 group-hover/account-card:opacity-25 group-focus-within/account-card:opacity-25 cursor-not-allowed'
+                        : 'text-label-tertiary opacity-0 group-hover/account-card:opacity-100 group-focus-within/account-card:opacity-100 focus-visible:opacity-100 hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
                   "
                   @click="moveProfile(pos, pos - 1)"
                 >
@@ -565,9 +656,9 @@ onBeforeUnmount(() => {
                       ? 'text-label-tertiary opacity-35 cursor-not-allowed'
                       : draggingPos === pos
                         ? 'text-sys-blue cursor-grabbing'
-                        : 'text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 cursor-grab'
+                        : 'text-label-tertiary/80 group-hover/account-card:text-label-secondary hover:text-label-primary hover:bg-slate-500/10 cursor-grab'
                   "
-                  @pointerdown="onHandlePointerDown(p, pos, $event)"
+                  @pointerdown="onHandlePointerDown(pos, $event)"
                   @keydown="onHandleKeyDown(p, pos, $event)"
                 >
                   <GripVertical class="w-3.5 h-3.5" />
@@ -579,11 +670,13 @@ onBeforeUnmount(() => {
                   :disabled="pos === store.profiles.length - 1 || isCardLocked"
                   :title="t('accounts.moveDownTip')"
                   :aria-label="t('accounts.moveDownTip')"
-                  class="w-5 h-4 rounded flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/70"
+                  class="w-5 h-4 rounded flex items-center justify-center transition-[opacity,color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/70"
                   :class="
-                    pos === store.profiles.length - 1 || isCardLocked
-                      ? 'text-label-tertiary opacity-35 cursor-not-allowed'
-                      : 'text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
+                    draggingPos !== null
+                      ? 'opacity-0 pointer-events-none'
+                      : pos === store.profiles.length - 1 || isCardLocked
+                        ? 'text-label-tertiary opacity-0 group-hover/account-card:opacity-25 group-focus-within/account-card:opacity-25 cursor-not-allowed'
+                        : 'text-label-tertiary opacity-0 group-hover/account-card:opacity-100 group-focus-within/account-card:opacity-100 focus-visible:opacity-100 hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
                   "
                   @click="moveProfile(pos, pos + 1)"
                 >
@@ -798,32 +891,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </UiInsetPanel>
-
-          <span
-            v-if="showDropIndicator(pos, 'after')"
-            data-testid="account-order-drop-indicator"
-            class="absolute -bottom-[6px] left-2 right-2 h-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
-          />
         </div>
       </div>
-
-      <Teleport to="body">
-        <div
-          v-if="dragGhost"
-          data-testid="account-drag-ghost"
-          :data-panel-font-scale="panelFontScalePercent"
-          class="panel-font-scope fixed left-0 top-0 z-50 pointer-events-none inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-fs-12 font-semibold border border-sky-500/50 bg-white/95 dark:bg-slate-800/95 text-label-primary shadow-md"
-          :style="{
-            transform: `translate3d(${Math.round(dragGhost.x + 10)}px, ${Math.round(dragGhost.y - 14)}px, 0)`,
-          }"
-        >
-          <span
-            class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
-            :style="{ backgroundColor: dragGhost.color }"
-          />
-          <span class="max-w-[140px] truncate">{{ dragGhost.name }}</span>
-        </div>
-      </Teleport>
 
       <div class="hairline-t pt-3 flex flex-col gap-2.5">
         <UiCompoundField>
