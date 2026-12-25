@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import {
   ArrowLeftRight,
   Check,
@@ -11,6 +11,7 @@ import {
   GripVertical,
   Moon,
   Plus,
+  SlidersHorizontal,
   Trash2,
   Users,
   X,
@@ -29,7 +30,6 @@ import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCheckbox from '../components/ui/UiCheckbox.vue'
-import UiCollapsibleSection from '../components/ui/UiCollapsibleSection.vue'
 import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
@@ -45,9 +45,9 @@ const store = useShellStore()
 const { t } = useI18n()
 
 const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
-  { value: 'none', label: t('settings.window.dockFree') },
-  { value: 'left', label: t('settings.window.dockLeft') },
-  { value: 'right', label: t('settings.window.dockRight') },
+  { value: 'none', label: t('accounts.dockFree') },
+  { value: 'left', label: t('accounts.dockLeft') },
+  { value: 'right', label: t('accounts.dockRight') },
 ])
 
 const entryChoiceOptions = computed<ReadonlyArray<{ value: AccountEntryChoice; label: string }>>(() => [
@@ -101,6 +101,8 @@ const confirmDeleteProfileId = ref<string | null>(null)
 const clearSessionProfileId = ref<string | null>(null)
 const clearSessionIncludeExt = ref(false)
 const clearingSession = ref(false)
+const expandedOptionsByProfileId = ref<Record<string, boolean>>({})
+const optionsPanelIdPrefix = useId()
 const profileFeedback = ref<ProfileFeedbackState | null>(null)
 let feedbackDismissTimer: ReturnType<typeof setTimeout> | null = null
 let highlightClearTimer: ReturnType<typeof setTimeout> | null = null
@@ -350,8 +352,11 @@ async function handleHibernateProfile(profile: ProfileInfo): Promise<void> {
 function requestDeleteProfile(profile: ProfileInfo): void {
   if (profile.isDefault || profile.isRunning) return
   clearSessionProfileId.value = null
-  confirmDeleteProfileId.value =
-    confirmDeleteProfileId.value === profile.id ? null : profile.id
+  const opening = confirmDeleteProfileId.value !== profile.id
+  confirmDeleteProfileId.value = opening ? profile.id : null
+  if (opening) {
+    closeProfileOptions(profile.id)
+  }
 }
 
 async function confirmDeleteProfile(profile: ProfileInfo): Promise<void> {
@@ -372,6 +377,7 @@ function toggleClearSessionPrompt(profile: ProfileInfo): void {
   }
   confirmDeleteProfileId.value = null
   clearSessionIncludeExt.value = false
+  closeProfileOptions(profile.id)
   clearSessionProfileId.value = profile.id
 }
 
@@ -408,24 +414,56 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
   }
 }
 
-function formatProfileTuningSummary(p: ProfileInfo): string {
-  const entryLabel =
-    p.gameEntry === 'steam'
-      ? t('accounts.entryBadgeSteam')
-      : p.gameEntry === 'gree'
-        ? t('accounts.entryBadgeGree')
-        : p.gameEntry === 'web'
-          ? t('accounts.entryBadgeWeb')
-          : t('accounts.entryFollowGlobal')
-  if (isPrimaryProfile(p)) return entryLabel
+function isProfileOptionsOpen(profileId: string): boolean {
+  return Boolean(expandedOptionsByProfileId.value[profileId])
+}
+
+function closeProfileOptions(profileId: string): void {
+  if (!expandedOptionsByProfileId.value[profileId]) return
+  const next = { ...expandedOptionsByProfileId.value }
+  delete next[profileId]
+  expandedOptionsByProfileId.value = next
+}
+
+function toggleProfileOptions(profileId: string): void {
+  if (expandedOptionsByProfileId.value[profileId]) {
+    closeProfileOptions(profileId)
+    return
+  }
+  expandedOptionsByProfileId.value = {
+    ...expandedOptionsByProfileId.value,
+    [profileId]: true,
+  }
+}
+
+function profileOptionsPanelId(profileId: string): string {
+  return `${optionsPanelIdPrefix}-options-${profileId}`
+}
+
+function formatProfileEntryLabel(p: ProfileInfo): string {
+  if (p.gameEntry === 'steam') return t('accounts.entryBadgeSteam')
+  if (p.gameEntry === 'gree') return t('accounts.entryBadgeGree')
+  if (p.gameEntry === 'web') return t('accounts.entryBadgeWeb')
+  return t('accounts.entryFollowGlobal')
+}
+
+function formatProfileDockLabel(p: ProfileInfo): string {
   const side = getProfileDockSide(p.id)
-  const dockLabel =
-    side === 'left'
-      ? t('accounts.dockLeft')
-      : side === 'right'
-        ? t('accounts.dockRight')
-        : t('accounts.dockFree')
-  return `${entryLabel} · ${dockLabel}`
+  if (side === 'left') return t('accounts.dockLeft')
+  if (side === 'right') return t('accounts.dockRight')
+  return t('accounts.dockFree')
+}
+
+function formatProfileOptionsAriaLabel(p: ProfileInfo): string {
+  const entry = formatProfileEntryLabel(p)
+  if (isPrimaryProfile(p)) {
+    return `${t('accounts.entryFieldLabel')}: ${entry}`
+  }
+  return `${t('accounts.advancedOptionsTitle')}: ${entry}, ${formatProfileDockLabel(p)}`
+}
+
+function isProfileDockCustomized(p: ProfileInfo): boolean {
+  return getProfileDockSide(p.id) !== 'none'
 }
 
 const isCardLocked = computed(
@@ -888,6 +926,18 @@ watch(
     if (pendingDrag) {
       cancelDrag()
     }
+    const openKeys = Object.keys(expandedOptionsByProfileId.value)
+    if (openKeys.length > 0) {
+      const activeIds = new Set(store.profiles.map((p) => p.id))
+      const stale = openKeys.filter((id) => !activeIds.has(id))
+      if (stale.length > 0) {
+        const next = { ...expandedOptionsByProfileId.value }
+        for (const id of stale) {
+          delete next[id]
+        }
+        expandedOptionsByProfileId.value = next
+      }
+    }
   },
 )
 
@@ -1065,7 +1115,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <div class="flex-1 min-w-0 flex flex-col gap-2.5">
+              <div class="flex-1 min-w-0 flex flex-col justify-center gap-2">
                 <template v-if="editingProfileId === p.id">
                   <UiCompoundField>
                     <input
@@ -1091,7 +1141,7 @@ onBeforeUnmount(() => {
                 </template>
 
                 <template v-else>
-                  <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap items-center gap-1.5 min-w-[110px] flex-1">
                       <span
                         class="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
@@ -1104,15 +1154,6 @@ onBeforeUnmount(() => {
                         data-testid="account-startup-badge"
                         class="!bg-sky-500/5 !text-sys-blue !border-sky-500/30"
                       >{{ t('accounts.startupBadge') }}</UiBadge>
-                      <UiBadge v-if="p.gameEntry" variant="neutral" mono>
-                        {{
-                          p.gameEntry === 'steam'
-                            ? t('accounts.entryBadgeSteam')
-                            : p.gameEntry === 'gree'
-                              ? t('accounts.entryBadgeGree')
-                              : t('accounts.entryBadgeWeb')
-                        }}
-                      </UiBadge>
                       <UiBadge v-if="p.id === store.layout.profileId" variant="blue" dot>{{ t('accounts.currentBadge') }}</UiBadge>
                       <UiBadge v-else-if="p.isRunning" variant="green" dot pulse>{{ t('accounts.runningBadge') }}</UiBadge>
                       <UiBadge v-else-if="p.isHibernated" variant="amber">{{ t('accounts.hibernatedBadge') }}</UiBadge>
@@ -1171,72 +1212,145 @@ onBeforeUnmount(() => {
                     @confirm="confirmDeleteProfile(p)"
                   />
 
-                  <div
-                    v-if="p.id !== store.layout.profileId"
-                    class="flex flex-wrap items-center gap-1.5 text-fs-11"
-                  >
-                    <UiButton
-                      size="xs"
-                      variant="desktop"
-                      @click="handleSwitchProfile(p)"
+                  <div class="flex flex-wrap items-center gap-1.5 text-fs-11">
+                    <template v-if="p.id !== store.layout.profileId">
+                      <UiButton
+                        size="xs"
+                        variant="desktop"
+                        @click="handleSwitchProfile(p)"
+                      >
+                        <template #icon><ArrowLeftRight class="w-3 h-3" /></template>
+                        {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
+                      </UiButton>
+                      <UiButton
+                        size="xs"
+                        variant="desktop"
+                        @click="handleOpenProfile(p)"
+                      >
+                        <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
+                        {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
+                      </UiButton>
+                      <UiButton
+                        v-if="!isPrimaryProfile(p) && p.isRunning"
+                        data-testid="account-hibernate-btn"
+                        size="xs"
+                        variant="desktop"
+                        :title="t('accounts.hibernateTip')"
+                        @click="handleHibernateProfile(p)"
+                      >
+                        <template #icon><Moon class="w-3 h-3 text-sys-amber" /></template>
+                        {{ t('accounts.hibernateBtn') }}
+                      </UiButton>
+                    </template>
+
+                    <button
+                      type="button"
+                      data-testid="account-advanced-options"
+                      :aria-expanded="isProfileOptionsOpen(p.id)"
+                      :aria-controls="profileOptionsPanelId(p.id)"
+                      :aria-label="formatProfileOptionsAriaLabel(p)"
+                      :title="isPrimaryProfile(p) ? t('accounts.entryFieldLabel') : t('accounts.advancedOptionsTitle')"
+                      class="group/options inline-flex items-center gap-1.5 max-w-full rounded-lg px-1.5 py-1 text-fs-11 leading-tight select-none cursor-pointer transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
+                      :class="[
+                        p.id !== store.layout.profileId ? 'ml-auto' : '',
+                        isProfileOptionsOpen(p.id)
+                          ? 'bg-sky-500/[0.09] dark:bg-sky-400/[0.14] text-sys-blue'
+                          : 'text-label-tertiary hover:text-label-primary hover:bg-slate-900/[0.045] dark:hover:bg-white/[0.07]',
+                      ]"
+                      @click="toggleProfileOptions(p.id)"
                     >
-                      <template #icon><ArrowLeftRight class="w-3 h-3" /></template>
-                      {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
-                    </UiButton>
-                    <UiButton
-                      size="xs"
-                      variant="desktop"
-                      @click="handleOpenProfile(p)"
-                    >
-                      <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
-                      {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
-                    </UiButton>
-                    <UiButton
-                      v-if="!isPrimaryProfile(p) && p.isRunning"
-                      data-testid="account-hibernate-btn"
-                      size="xs"
-                      variant="desktop"
-                      :title="t('accounts.hibernateTip')"
-                      @click="handleHibernateProfile(p)"
-                    >
-                      <template #icon><Moon class="w-3 h-3 text-sys-amber" /></template>
-                      {{ t('accounts.hibernateBtn') }}
-                    </UiButton>
+                      <SlidersHorizontal
+                        class="w-3 h-3 shrink-0 transition-opacity duration-150"
+                        :class="isProfileOptionsOpen(p.id) ? 'opacity-100' : 'opacity-70 group-hover/options:opacity-100'"
+                      />
+                      <template v-if="isPrimaryProfile(p)">
+                        <span
+                          class="truncate"
+                          :class="isProfileOptionsOpen(p.id) ? 'text-sys-blue/80' : 'text-label-tertiary group-hover/options:text-label-secondary'"
+                        >{{ t('accounts.entryFieldLabel') }}</span>
+                        <span
+                          class="w-px h-[0.85em] shrink-0"
+                          :class="isProfileOptionsOpen(p.id) ? 'bg-sky-500/30' : 'bg-slate-900/15 dark:bg-white/15'"
+                          aria-hidden="true"
+                        />
+                        <span
+                          class="truncate"
+                          :class="
+                            isProfileOptionsOpen(p.id)
+                              ? 'font-medium text-sys-blue'
+                              : p.gameEntry
+                                ? 'font-medium text-label-secondary group-hover/options:text-label-primary'
+                                : 'text-label-secondary group-hover/options:text-label-primary'
+                          "
+                        >{{ formatProfileEntryLabel(p) }}</span>
+                      </template>
+                      <template v-else>
+                        <span
+                          class="truncate"
+                          :class="
+                            isProfileOptionsOpen(p.id)
+                              ? 'font-medium text-sys-blue'
+                              : p.gameEntry
+                                ? 'font-medium text-label-secondary group-hover/options:text-label-primary'
+                                : 'text-label-tertiary group-hover/options:text-label-secondary'
+                          "
+                        >{{ formatProfileEntryLabel(p) }}</span>
+                        <span
+                          class="w-px h-[0.85em] shrink-0"
+                          :class="isProfileOptionsOpen(p.id) ? 'bg-sky-500/30' : 'bg-slate-900/15 dark:bg-white/15'"
+                          aria-hidden="true"
+                        />
+                        <span
+                          class="truncate"
+                          :class="
+                            isProfileOptionsOpen(p.id)
+                              ? 'font-medium text-sys-blue'
+                              : isProfileDockCustomized(p)
+                                ? 'font-medium text-label-secondary group-hover/options:text-label-primary'
+                                : 'text-label-tertiary group-hover/options:text-label-secondary'
+                          "
+                        >{{ formatProfileDockLabel(p) }}</span>
+                      </template>
+                      <ChevronDown
+                        class="w-3 h-3 shrink-0 transition-transform duration-150"
+                        :class="isProfileOptionsOpen(p.id) ? 'rotate-180 opacity-100' : 'opacity-65 group-hover/options:opacity-100'"
+                      />
+                    </button>
                   </div>
 
-                  <UiCollapsibleSection
-                    :title="t('accounts.advancedOptionsTitle')"
-                    :summary="formatProfileTuningSummary(p)"
-                    data-testid="account-advanced-options"
+                  <div
+                    v-show="isProfileOptionsOpen(p.id)"
+                    :id="profileOptionsPanelId(p.id)"
+                    data-testid="account-options-body"
+                    class="pt-2.5 border-t border-slate-900/[0.07] dark:border-white/[0.08] flex flex-col gap-2 text-fs-11 animate-fade-soft"
                   >
-                    <div class="flex flex-col gap-2 pt-1 text-fs-11">
-                      <div
-                        v-if="!isPrimaryProfile(p)"
-                        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
-                      >
-                        <span class="text-label-tertiary shrink-0">{{ t('accounts.dockLabel') }}</span>
-                        <UiSegmentedControl
-                          data-testid="account-dock-control"
-                          class="max-w-full ml-auto"
-                          size="xs"
-                          :model-value="getProfileDockSide(p.id)"
-                          :options="dockSideOptions"
-                          @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
-                        />
-                      </div>
-
-                      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-                        <span class="text-label-tertiary shrink-0">{{ t('accounts.entryLabel') }}</span>
-                        <UiSegmentedControl
-                          class="max-w-full ml-auto"
-                          size="xs"
-                          :model-value="p.gameEntry ?? 'inherit'"
-                          :options="entryChoiceOptions"
-                          @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
-                        />
-                      </div>
+                    <div
+                      v-if="!isPrimaryProfile(p)"
+                      class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+                    >
+                      <span class="text-label-secondary font-medium shrink-0">{{ t('accounts.dockLabel') }}</span>
+                      <UiSegmentedControl
+                        data-testid="account-dock-control"
+                        class="max-w-full ml-auto"
+                        size="xs"
+                        :model-value="getProfileDockSide(p.id)"
+                        :options="dockSideOptions"
+                        @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
+                      />
                     </div>
-                  </UiCollapsibleSection>
+
+                    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                      <span class="text-label-secondary font-medium shrink-0">{{ t('accounts.entryFieldLabel') }}</span>
+                      <UiSegmentedControl
+                        data-testid="account-entry-control"
+                        class="max-w-full ml-auto"
+                        size="xs"
+                        :model-value="p.gameEntry ?? 'inherit'"
+                        :options="entryChoiceOptions"
+                        @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
+                      />
+                    </div>
+                  </div>
 
                   <UiConfirmAction
                     :open="clearSessionProfileId === p.id"

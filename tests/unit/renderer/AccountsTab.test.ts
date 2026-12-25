@@ -1241,6 +1241,130 @@ describe('AccountsTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('renders inline entry/dock option triggers with accurate primary vs secondary summaries and toggles drawers independently', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.layout = { ...store.layout, profileId: DEFAULT_PROFILE_ID }
+    store.dockState = {
+      ...store.dockState,
+      profileWindowMode: 'none',
+      placements: {
+        'profile:profile_gree': {
+          windowKey: 'profile:profile_gree',
+          kind: 'profileWindow',
+          dockSide: 'right',
+        },
+      },
+    }
+    store.profiles = [
+      makeProfile({ id: DEFAULT_PROFILE_ID, name: '主账号', isPrimary: true, isRunning: true }),
+      makeProfile({
+        id: 'profile_gree',
+        name: 'GREE小号',
+        gameEntry: 'gree',
+        isPrimary: false,
+      }),
+    ]
+
+    const setProfileGameEntry = vi.fn(async () => ({ ok: true, profiles: store.profiles }))
+    const setProfileWindowDockMode = vi.fn(async () => store.dockState)
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { setProfileGameEntry, setProfileWindowDockMode },
+    })
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    const items = wrapper.findAll('[data-testid="account-order-item"]')
+    const primaryTrigger = items[0]!.get('[data-testid="account-advanced-options"]')
+    const secondaryTrigger = items[1]!.get('[data-testid="account-advanced-options"]')
+    const primaryBody = items[0]!.get('[data-testid="account-options-body"]')
+    const secondaryBody = items[1]!.get('[data-testid="account-options-body"]')
+
+    // Collapsed by default with aria-expanded="false", wired aria-controls, and v-show hidden bodies
+    expect(primaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect(primaryTrigger.attributes('aria-controls')).toBe(primaryBody.attributes('id'))
+    expect(secondaryTrigger.attributes('aria-controls')).toBe(secondaryBody.attributes('id'))
+    expect(primaryBody.attributes('id')).not.toBe(secondaryBody.attributes('id'))
+    expect((primaryBody.element as HTMLElement).style.display).toBe('none')
+    expect((secondaryBody.element as HTMLElement).style.display).toBe('none')
+
+    // Primary card shows entry label + current entry (no dock label); secondary shows entry + dock
+    expect(primaryTrigger.attributes('aria-label')).toBe(
+      `${translate('zh', 'accounts.entryFieldLabel')}: ${translate('zh', 'accounts.entryFollowGlobal')}`,
+    )
+    expect(primaryTrigger.text()).toContain(translate('zh', 'accounts.entryFieldLabel'))
+    expect(primaryTrigger.text()).toContain(translate('zh', 'accounts.entryFollowGlobal'))
+    expect(primaryTrigger.text()).not.toContain(translate('zh', 'accounts.dockFree'))
+
+    expect(secondaryTrigger.attributes('aria-label')).toBe(
+      `${translate('zh', 'accounts.advancedOptionsTitle')}: ${translate('zh', 'accounts.entryBadgeGree')}, ${translate('zh', 'accounts.dockRight')}`,
+    )
+    expect(secondaryTrigger.text()).toContain(translate('zh', 'accounts.entryBadgeGree'))
+    expect(secondaryTrigger.text()).toContain(translate('zh', 'accounts.dockRight'))
+
+    // Expanding secondary drawer leaves primary drawer collapsed
+    await secondaryTrigger.trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('true')
+    expect((secondaryBody.element as HTMLElement).style.display).toBe('')
+    expect(primaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect((primaryBody.element as HTMLElement).style.display).toBe('none')
+
+    // Changing dock & entry inside the expanded drawer uses unified accounts dock labels and invokes store actions
+    const dockBtns = items[1]!.get('[data-testid="account-dock-control"]').findAll('button')
+    expect(dockBtns.map((btn) => btn.text().trim())).toEqual([
+      translate('zh', 'accounts.dockFree'),
+      translate('zh', 'accounts.dockLeft'),
+      translate('zh', 'accounts.dockRight'),
+    ])
+    await dockBtns[1]!.trigger('click') // Dock Left
+    expect(setProfileWindowDockMode).toHaveBeenCalledWith({
+      profileId: 'profile_gree',
+      dockSide: 'left',
+    })
+
+    const entryBtns = items[1]!.get('[data-testid="account-entry-control"]').findAll('button')
+    await entryBtns[2]!.trigger('click') // Steam
+    expect(setProfileGameEntry).toHaveBeenCalledWith({
+      id: 'profile_gree',
+      gameEntry: 'steam',
+    })
+
+    // Opening clear-session or delete confirmation collapses that card's expanded options drawer
+    await items[1]!.get('[data-testid="account-clear-session-btn"]').trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect((secondaryBody.element as HTMLElement).style.display).toBe('none')
+
+    await secondaryTrigger.trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('true')
+
+    await items[1]!.get('[data-testid="account-delete-btn"]').trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect((secondaryBody.element as HTMLElement).style.display).toBe('none')
+
+    // Re-expand and toggle closed directly via the trigger
+    await secondaryTrigger.trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('true')
+    await secondaryTrigger.trigger('click')
+    await nextTick()
+    expect(secondaryTrigger.attributes('aria-expanded')).toBe('false')
+    expect((secondaryBody.element as HTMLElement).style.display).toBe('none')
+
+    wrapper.unmount()
+  })
 })
 
 describe('profileColor helpers', () => {
