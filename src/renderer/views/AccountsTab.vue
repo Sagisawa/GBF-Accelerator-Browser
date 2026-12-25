@@ -252,6 +252,7 @@ const ACCOUNT_DRAG_THRESHOLD_PX = 4
 const ACCOUNT_DRAG_OVERSHOOT_PX = 10
 const DEFAULT_LIST_GAP_PX = 10
 const ACCOUNT_FLIP_DURATION_MS = 220
+const ORDER_ITEM_SELECTOR = '[data-testid="account-order-item"]'
 const reordering = ref(false)
 const animateFlip = ref(false)
 const flipLeadProfileId = ref<string | null>(null)
@@ -271,14 +272,67 @@ function clearFlipAnimation(): void {
   animateFlip.value = false
   flipLeadProfileId.value = null
   if (wasActive && orderListRef.value) {
-    const items = orderListRef.value.querySelectorAll<HTMLElement>(
-      '[data-testid="account-order-item"]',
-    )
+    const items = orderListRef.value.querySelectorAll<HTMLElement>(ORDER_ITEM_SELECTOR)
     for (const el of items) {
       el.classList.remove('account-card-flip-move')
       el.style.transform = ''
       el.style.transitionDuration = ''
     }
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function captureProfileTops(): Map<string, number> {
+  const tops = new Map<string, number>()
+  const container = orderListRef.value
+  if (!container) return tops
+  const containerTop = container.getBoundingClientRect().top
+  const els = container.querySelectorAll<HTMLElement>(ORDER_ITEM_SELECTOR)
+  for (const el of els) {
+    const id = el.dataset.profileId
+    if (id) {
+      tops.set(id, el.getBoundingClientRect().top - containerTop)
+    }
+  }
+  return tops
+}
+
+function playFlipAnimation(beforeTops: Map<string, number>): void {
+  const container = orderListRef.value
+  if (!container || !animateFlip.value || draggingPos.value !== null) return
+  const containerTop = container.getBoundingClientRect().top
+  const els = container.querySelectorAll<HTMLElement>(ORDER_ITEM_SELECTOR)
+  const moved: Array<{ el: HTMLElement; dy: number }> = []
+  for (const el of els) {
+    const id = el.dataset.profileId
+    if (!id) continue
+    const prevTop = beforeTops.get(id)
+    if (prevTop === undefined) continue
+    const currentTop = el.getBoundingClientRect().top - containerTop
+    const dy = Math.round(prevTop - currentTop)
+    if (dy !== 0) {
+      moved.push({ el, dy })
+    }
+  }
+  if (moved.length === 0) return
+  for (const { el, dy } of moved) {
+    el.classList.remove('account-card-flip-move')
+    el.style.transitionDuration = '0s'
+    el.style.transform = `translate3d(0, ${dy}px, 0)`
+  }
+  // Force a single layout reflow so the browser commits the inverted start frame.
+  void container.offsetHeight
+  for (const { el } of moved) {
+    el.classList.add('account-card-flip-move')
+    el.style.transform = ''
+    el.style.transitionDuration = ''
   }
 }
 
@@ -288,8 +342,7 @@ function triggerFlipAnimation(leadProfileId: string): void {
   flipLeadProfileId.value = leadProfileId
   flipCleanupTimer = setTimeout(() => {
     flipCleanupTimer = null
-    animateFlip.value = false
-    flipLeadProfileId.value = null
+    clearFlipAnimation()
   }, ACCOUNT_FLIP_DURATION_MS + 40)
 }
 
@@ -333,7 +386,7 @@ function onDragKeyDown(event: KeyboardEvent): void {
 function captureBaseAccountRows(): AccountBaseRow[] {
   const container = orderListRef.value
   if (!container) return []
-  const els = container.querySelectorAll<HTMLElement>('[data-testid="account-order-item"]')
+  const els = container.querySelectorAll<HTMLElement>(ORDER_ITEM_SELECTOR)
   const rows: AccountBaseRow[] = []
   for (let i = 0; i < els.length; i += 1) {
     const rect = els[i]!.getBoundingClientRect()
@@ -441,19 +494,30 @@ async function moveProfile(
   nextProfiles.splice(toPos, 0, movedProfile)
   const nextIds = nextProfiles.map((p) => p.id)
 
-  if (options?.animate) {
+  clearFlipAnimation()
+  const shouldAnimate = Boolean(options?.animate) && !prefersReducedMotion()
+  const beforeTops = shouldAnimate ? captureProfileTops() : null
+  if (shouldAnimate) {
     triggerFlipAnimation(movedProfile.id)
-  } else {
-    clearFlipAnimation()
   }
 
   // Optimistic in-place update so releasing a dragged card lands seamlessly with zero frame flash,
-  // while button/keyboard moves animate smoothly via TransitionGroup FLIP.
+  // while button/keyboard moves animate smoothly via explicit FLIP without TransitionGroup
+  // hijacking inline transforms during pointer drags.
   store.profiles = nextProfiles
   reordering.value = true
   try {
-    const res = await store.reorderProfiles(nextIds)
+    const reorderPromise = store.reorderProfiles(nextIds)
+    if (beforeTops) {
+      void nextTick().then(() => {
+        if (animateFlip.value && draggingPos.value === null) {
+          playFlipAnimation(beforeTops)
+        }
+      })
+    }
+    const res = await reorderPromise
     if (!res.ok) {
+      clearFlipAnimation()
       store.profiles = res.profiles ?? previousProfiles
       setProfileFeedback('err', res.error || t('accounts.errReorderFailed'))
       return
@@ -472,6 +536,7 @@ async function moveProfile(
       }
     }
   } catch (err) {
+    clearFlipAnimation()
     store.profiles = previousProfiles
     setProfileFeedback(
       'err',
@@ -633,31 +698,30 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <div ref="orderListRef">
-        <TransitionGroup
-          tag="div"
-          name="account-card-flip"
-          data-testid="account-order-list"
-          class="flex flex-col gap-2.5"
-          :class="{ 'account-card-flip-active': animateFlip }"
+      <div
+        ref="orderListRef"
+        data-testid="account-order-list"
+        class="flex flex-col gap-2.5"
+        :class="{ 'account-card-flip-active': animateFlip }"
+      >
+        <div
+          v-for="(p, pos) in store.profiles"
+          :key="p.id"
+          data-testid="account-order-item"
+          :data-profile-id="p.id"
+          :data-dragging="draggingPos === pos ? 'true' : undefined"
+          class="relative"
+          :class="[
+            draggingPos !== null && draggingPos !== pos
+              ? 'transition-transform duration-200 ease-fluid will-change-transform pointer-events-none'
+              : draggingPos === pos
+                ? 'will-change-transform select-none'
+                : flipLeadProfileId === p.id
+                  ? 'z-20'
+                  : '',
+          ]"
+          :style="getAccountItemMotionStyle(pos)"
         >
-          <div
-            v-for="(p, pos) in store.profiles"
-            :key="p.id"
-            data-testid="account-order-item"
-            :data-dragging="draggingPos === pos ? 'true' : undefined"
-            class="relative"
-            :class="[
-              draggingPos !== null && draggingPos !== pos
-                ? 'transition-transform duration-200 ease-fluid will-change-transform pointer-events-none'
-                : draggingPos === pos
-                  ? 'will-change-transform select-none'
-                  : flipLeadProfileId === p.id
-                    ? 'z-20'
-                    : '',
-            ]"
-            :style="getAccountItemMotionStyle(pos)"
-          >
           <UiInsetPanel
             borderless
             class="group/account-card px-3 py-2.5 border transition-[border-color,box-shadow,background-color] duration-150"
@@ -945,8 +1009,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </UiInsetPanel>
-          </div>
-        </TransitionGroup>
+        </div>
       </div>
 
       <div class="hairline-t pt-3 flex flex-col gap-2.5">

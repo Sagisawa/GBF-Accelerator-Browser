@@ -644,4 +644,251 @@ describe('AccountsTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('applies explicit FLIP class on button reorder and cleans it up when the timer expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      store.profiles = [
+        makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true }),
+        makeProfile({ id: 'profile_alt1', name: 'Alt1' }),
+      ]
+      installReorderMock(() => store.profiles)
+
+      const wrapper = mount(AccountsTab, {
+        attachTo: document.body,
+        global: { plugins: [pinia] },
+      })
+      await nextTick()
+
+      // Position each item dynamically from its current DOM index so before/after tops differ
+      const items = wrapper.findAll('[data-testid="account-order-item"]')
+      for (const item of items) {
+        vi.spyOn(item.element, 'getBoundingClientRect').mockImplementation(() => {
+          const all = Array.from(
+            wrapper.findAll('[data-testid="account-order-item"]').map((w) => w.element),
+          )
+          const idx = all.indexOf(item.element)
+          const top = idx * 100
+          return {
+            top,
+            bottom: top + 90,
+            left: 0,
+            right: 320,
+            width: 320,
+            height: 90,
+            x: 0,
+            y: top,
+            toJSON: () => ({}),
+          } as DOMRect
+        })
+      }
+
+      await wrapper.findAll('[data-testid="account-move-up"]')[1]!.trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const movedItems = wrapper.findAll('[data-testid="account-order-item"]')
+      expect(movedItems[0]!.classes()).toContain('account-card-flip-move')
+      expect(movedItems[1]!.classes()).toContain('account-card-flip-move')
+      expect((movedItems[0]!.element as HTMLElement).style.transform).toBe('')
+      expect((movedItems[0]!.element as HTMLElement).style.transitionDuration).toBe('')
+      expect(wrapper.find('[data-testid="account-order-list"]').classes()).toContain(
+        'account-card-flip-active',
+      )
+
+      // Mid-swap pointer drag on a non-first card clears FLIP and keeps live drag transform
+      const dragHandle1 = wrapper.findAll('[data-testid="account-drag-handle"]')[1]!
+      dragHandle1.element.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          pointerId: 41,
+          clientX: 16,
+          clientY: 120,
+        }),
+      )
+      window.dispatchEvent(
+        new PointerEvent('pointermove', { pointerId: 41, clientX: 16, clientY: 60 }),
+      )
+      await nextTick()
+      const draggedItems = wrapper.findAll('[data-testid="account-order-item"]')
+      expect(draggedItems[1]!.attributes('data-dragging')).toBe('true')
+      expect(draggedItems[1]!.classes()).not.toContain('account-card-flip-move')
+      expect(draggedItems[1]!.attributes('style')).toContain('translate3d(0, -60px, 0)')
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 41 }))
+
+      // Re-trigger button FLIP and verify expiry timer removes residual FLIP classes
+      await wrapper.findAll('[data-testid="account-move-down"]')[0]!.trigger('click')
+      await nextTick()
+      await nextTick()
+      expect(wrapper.findAll('[data-testid="account-order-item"]')[0]!.classes()).toContain(
+        'account-card-flip-move',
+      )
+
+      vi.advanceTimersByTime(300)
+      await nextTick()
+      expect(wrapper.find('[data-testid="account-order-list"]').classes()).not.toContain(
+        'account-card-flip-active',
+      )
+      for (const el of wrapper.findAll('[data-testid="account-order-item"]')) {
+        expect(el.classes()).not.toContain('account-card-flip-move')
+      }
+
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('measures FLIP delta relative to container, honors prefers-reduced-motion, and clears FLIP on rollback', async () => {
+    const prevMatchMedia = window.matchMedia
+    let reducedMotion = false
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    try {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const store = useShellStore(pinia)
+      store.profiles = [
+        makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true }),
+        makeProfile({ id: 'profile_alt1', name: 'Alt1' }),
+      ]
+      let resolveReorder!: (res: ProfileActionResult) => void
+      Object.defineProperty(window, 'gbfShell', {
+        configurable: true,
+        writable: true,
+        value: {
+          reorderProfiles: vi.fn(
+            () =>
+              new Promise<ProfileActionResult>((resolve) => {
+                resolveReorder = resolve
+              }),
+          ),
+        },
+      })
+
+      const wrapper = mount(AccountsTab, {
+        attachTo: document.body,
+        global: { plugins: [pinia] },
+      })
+      await nextTick()
+
+      // Simulate scroll anchoring shifting containerTop by -40px across the DOM swap
+      const listEl = wrapper.find('[data-testid="account-order-list"]').element as HTMLElement
+      let containerTop = 0
+      vi.spyOn(listEl, 'getBoundingClientRect').mockImplementation(
+        () =>
+          ({
+            top: containerTop,
+            bottom: containerTop + 200,
+            left: 0,
+            right: 320,
+            width: 320,
+            height: 200,
+            x: 0,
+            y: containerTop,
+            toJSON: () => ({}),
+          }) as DOMRect,
+      )
+
+      const capturedTransforms: Record<string, string[]> = {
+        [DEFAULT_PROFILE_ID]: [],
+        profile_alt1: [],
+      }
+      // Capture inline transforms right at the forced reflow read before playFlipAnimation clears them
+      Object.defineProperty(listEl, 'offsetHeight', {
+        configurable: true,
+        get() {
+          for (const item of wrapper.findAll('[data-testid="account-order-item"]')) {
+            const el = item.element as HTMLElement
+            const id = el.dataset.profileId
+            if (id && el.style.transform) {
+              capturedTransforms[id]!.push(el.style.transform)
+            }
+          }
+          return 200
+        },
+      })
+      for (const item of wrapper.findAll('[data-testid="account-order-item"]')) {
+        const el = item.element as HTMLElement
+        vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+          const all = wrapper.findAll('[data-testid="account-order-item"]').map((w) => w.element)
+          const top = containerTop + all.indexOf(el) * 100
+          return {
+            top,
+            bottom: top + 90,
+            left: 0,
+            right: 320,
+            width: 320,
+            height: 90,
+            x: 0,
+            y: top,
+            toJSON: () => ({}),
+          } as DOMRect
+        })
+      }
+
+      const clickPromise = wrapper.findAll('[data-testid="account-move-up"]')[1]!.trigger('click')
+      containerTop = -40
+      await clickPromise
+      await nextTick()
+      await nextTick()
+
+      // Inverted deltas stay +-100px despite containerTop shifting by -40px
+      expect(capturedTransforms.profile_alt1).toContain('translate3d(0, 100px, 0)')
+      expect(capturedTransforms[DEFAULT_PROFILE_ID]).toContain('translate3d(0, -100px, 0)')
+      expect(wrapper.find('[data-testid="account-order-list"]').classes()).toContain(
+        'account-card-flip-active',
+      )
+
+      // IPC failure rollback immediately clears FLIP active class and per-item move classes
+      resolveReorder({ ok: false, error: '回滚测试' })
+      await flushPromises()
+      await nextTick()
+      expect(wrapper.find('[data-testid="account-order-list"]').classes()).not.toContain(
+        'account-card-flip-active',
+      )
+      for (const el of wrapper.findAll('[data-testid="account-order-item"]')) {
+        expect(el.classes()).not.toContain('account-card-flip-move')
+      }
+
+      // Under prefers-reduced-motion: reduce, button reorder skips FLIP state completely
+      reducedMotion = true
+      capturedTransforms.profile_alt1.length = 0
+      capturedTransforms[DEFAULT_PROFILE_ID]!.length = 0
+      const reducedClick = wrapper.findAll('[data-testid="account-move-up"]')[1]!.trigger('click')
+      await reducedClick
+      await nextTick()
+      expect(wrapper.find('[data-testid="account-order-list"]').classes()).not.toContain(
+        'account-card-flip-active',
+      )
+      expect(capturedTransforms.profile_alt1).toEqual([])
+      resolveReorder({ ok: true, profiles: [...store.profiles] })
+      await flushPromises()
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: prevMatchMedia,
+      })
+    }
+  })
 })
