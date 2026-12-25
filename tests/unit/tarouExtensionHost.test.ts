@@ -1174,6 +1174,7 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
     try {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-slow-drive-'))
       tempDirs.push(tmp)
+      const driveDir = (letter: string): string => path.resolve(`${letter}:\\Chrome-Extension-Tarou`)
 
       // 1) Earlier drive (C) is valid; trailing drive (Z) hangs forever -> resolves immediately.
       const hungPromise = new Promise<boolean>(() => {})
@@ -1183,8 +1184,8 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
         earlierGraceMs: 150,
         driveProbeTimeoutMs: 1500,
         validateCandidateAsync: async (dir) => {
-          if (dir.startsWith('C:')) return true
-          if (dir.startsWith('Z:')) return hungPromise
+          if (dir === driveDir('C')) return true
+          if (dir === driveDir('Z')) return hungPromise
           return false
         },
       })
@@ -1200,11 +1201,11 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
         earlierGraceMs: 150,
         driveProbeTimeoutMs: 1500,
         validateCandidateAsync: (dir) => {
-          if (dir.startsWith('E:')) return Promise.resolve(true)
-          if (dir.startsWith('C:')) {
+          if (dir === driveDir('E')) return Promise.resolve(true)
+          if (dir === driveDir('C')) {
             return new Promise((resolve) => setTimeout(() => resolve(true), 40))
           }
-          if (dir.startsWith('Z:')) return hungPromise
+          if (dir === driveDir('Z')) return hungPromise
           return Promise.resolve(false)
         },
       })
@@ -1221,8 +1222,8 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
         earlierGraceMs: 150,
         driveProbeTimeoutMs: 1500,
         validateCandidateAsync: (dir) => {
-          if (dir.startsWith('C:')) return hungPromise
-          if (dir.startsWith('E:')) return Promise.resolve(true)
+          if (dir === driveDir('C')) return hungPromise
+          if (dir === driveDir('E')) return Promise.resolve(true)
           return Promise.resolve(false)
         },
       })
@@ -1239,7 +1240,7 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
         earlierGraceMs: 150,
         driveProbeTimeoutMs: 1500,
         validateCandidateAsync: (dir) => {
-          if (dir.startsWith('Z:')) return hungPromise
+          if (dir === driveDir('Z')) return hungPromise
           return Promise.resolve(false)
         },
       })
@@ -1256,8 +1257,8 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
         earlierGraceMs: 150,
         driveProbeTimeoutMs: 1500,
         validateCandidateAsync: (dir) => {
-          if (dir.startsWith('D:')) return hungPromise
-          if (dir.startsWith('E:')) return Promise.resolve(true)
+          if (dir === driveDir('D')) return hungPromise
+          if (dir === driveDir('E')) return Promise.resolve(true)
           return Promise.resolve(false)
         },
       })
