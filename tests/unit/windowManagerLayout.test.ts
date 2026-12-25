@@ -5268,10 +5268,29 @@ describe('External browsing companion window sizing and GBF restore', () => {
       companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist', dockSide: 'left' })
       const winRecord = createdCompanionWindows.at(-1)!
       const gameView = createdWebContentsViews.at(-1)!
-      expect(winRecord.win.bounds).toEqual({ x: 0, y: 0, width: 360, height: 780 })
+      // Newly opened docked companion aligns to full-height snapped anchor flush against left edge
+      expect(winRecord.win.bounds).toEqual({ x: 0, y: 0, width: 360, height: 1080 })
 
-      // Make window full workArea height flush against left edge; docked window must still expand
+      // Edge-aligned full-height docked companion must still auto-fit GBF width via syncWindowFitWidth
+      companionMgr.handleGameMetrics(gameView.webContents as unknown as Electron.WebContents, {
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      expect(winRecord.win.bounds.width).toBe(480)
+      expect(dockManager.getWindowDesiredSize('companion:1')?.width).toBe(480)
+
+      // Reset to 360 before external-page expansion check so restore target stays 360
       winRecord.win.bounds = { x: 0, y: 0, width: 360, height: 1080 }
+      dockManager.syncWindowSize('companion:1', { width: 360 })
+
+      // Docked full-height window must still expand for external URL and restore GBF width
       gameView.webContents.emit('did-navigate', {}, 'https://bbs.nga.cn/thread.php')
       expect(winRecord.win.bounds.width).toBe(960)
       expect(dockManager.getWindowDesiredSize('companion:1')?.width).toBe(960)
@@ -5282,6 +5301,101 @@ describe('External browsing companion window sizing and GBF restore', () => {
     } finally {
       companionMgr.closeAll()
       dockManager.dispose()
+    }
+  })
+
+  it('auto-matches snapped anchor height across legacy placements, resists DPI width-fit drift, locks on manual resize, and re-snaps', () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('companion-auto-height-e2e-')
+    fs.writeFileSync(
+      path.join(dir, 'dock-state.json'),
+      JSON.stringify({
+        toolPanelMode: 'right',
+        tarouPopupMode: 'none',
+        profileWindowMode: 'none',
+        companionMode: 'right',
+        placements: {
+          'companion:1': {
+            windowKey: 'companion:1',
+            kind: 'companion',
+            dockSide: 'right',
+            bounds: { x: 480, y: 100, width: 360, height: 780 },
+            updatedAt: 1,
+          },
+        },
+      }),
+      'utf8',
+    )
+
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 0, y: 0, width: 480, height: 1080 })
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+    const companionMgr = createCompanionMgr(dir, dockManager, anchor)
+
+    try {
+      // Legacy placement without customHeight aligns to snapped anchor height (1080)
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const firstWin = createdCompanionWindows.at(-1)!
+      const firstGameView = createdWebContentsViews.at(-1)!
+      expect(firstWin.win.bounds).toEqual({ x: 480, y: 0, width: 360, height: 1080 })
+
+      // Simulate Win32 fractional-DPI +1px height inflation during syncWindowFitWidth (360 -> 480)
+      firstWin.win.onSetBounds = (req) => ({
+        x: req.x,
+        y: req.y,
+        width: req.width,
+        height: req.height + 1,
+      })
+      companionMgr.handleGameMetrics(firstGameView.webContents as unknown as Electron.WebContents, {
+        hasGameColumn: true,
+        hasMobageBar: false,
+        leftOffsetPx: 0,
+        gameWidthPx: 480,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+      })
+      firstWin.win.onSetBounds = null
+      vi.advanceTimersByTime(150)
+
+      expect(dockManager.getWindowDesiredSize('companion:1')).toEqual({ width: 480, height: 1080 })
+      expect(dockManager.getPlacement('companion:1')?.customHeight).toBeUndefined()
+
+      // Main window height change still tracks cleanly
+      anchor.bounds = { x: 0, y: 60, width: 480, height: 900 }
+      anchor.emit('resize')
+      expect(firstWin.win.bounds.height).toBe(900)
+
+      // Manual user height drag locks customHeight: true and persists across close/reopen
+      firstWin.win.bounds = { ...firstWin.win.bounds, height: 680 }
+      firstWin.win.emit('resize')
+      vi.advanceTimersByTime(150)
+      expect(dockManager.getPlacement('companion:1')?.customHeight).toBe(true)
+
+      firstWin.win.close()
+
+      // Main window snaps back to 1080, reopened companion preserves custom height 680
+      anchor.bounds = { x: 0, y: 0, width: 480, height: 1080 }
+      companionMgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const secondWin = createdCompanionWindows.at(-1)!
+      expect(secondWin.win.bounds.height).toBe(680)
+
+      // User drags height back within <=8px of 1080 -> re-snaps to 1080 and resumes following anchor
+      secondWin.win.bounds = { ...secondWin.win.bounds, height: 1074 }
+      secondWin.win.emit('resize')
+      vi.advanceTimersByTime(150)
+      expect(secondWin.win.bounds.height).toBe(1080)
+      expect(dockManager.getPlacement('companion:1')?.customHeight).toBeUndefined()
+
+      anchor.bounds = { x: 0, y: 40, width: 480, height: 920 }
+      anchor.emit('resize')
+      expect(secondWin.win.bounds.height).toBe(920)
+    } finally {
+      companionMgr.closeAll()
+      dockManager.dispose()
+      vi.useRealTimers()
     }
   })
 

@@ -32,6 +32,8 @@ import { moveWinWindowByDelta, queryWinWindowFrameInsets } from './winSnapHelper
 
 export const DEFAULT_DOCK_SNAP_THRESHOLD_PX = 24
 export const DEFAULT_DOCK_DETACH_THRESHOLD_PX = 40
+const HEIGHT_CHANGE_TOLERANCE_PX = 4
+const HEIGHT_RESNAP_THRESHOLD_PX = 8
 const WM_ENTERSIZEMOVE = 0x0231
 const WM_EXITSIZEMOVE = 0x0232
 const DRAG_RELEASE_POLL_MS = 32
@@ -78,6 +80,8 @@ export interface RegisteredDockWindowOptions {
   defaultDockSide?: WindowDockSide
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked?: boolean
+  matchAnchorHeightUntilCustom?: boolean
+  minHeight?: number
   autoFlipSideWhenBlocked?: boolean
   shouldAutoShowWithAnchor?: () => boolean
   shouldPersistPlacement?: () => boolean
@@ -103,6 +107,10 @@ interface ManagedDockWindow {
   hiddenWithAnchorMinimized: boolean
   onDockSideChanged?: (dockSide: WindowDockSide) => void
   matchAnchorHeightWhenDocked: boolean
+  matchAnchorHeightUntilCustom: boolean
+  minHeight: number
+  customHeight: boolean
+  programmaticUpdateDepth: number
   autoFlipSideWhenBlocked: boolean
   shouldAutoShowWithAnchor?: () => boolean
   shouldPersistPlacement?: () => boolean
@@ -231,6 +239,7 @@ export function sanitizeDockState(raw: unknown): DockState {
       if (!isValidDockKind(rec.kind)) continue
       const dockSide: WindowDockSide = isValidDockSide(rec.dockSide) ? rec.dockSide : 'none'
       const bounds = sanitizeBounds(rec.bounds)
+      const customHeight = rec.customHeight === true
       const updatedAt =
         typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
           ? rec.updatedAt
@@ -240,6 +249,7 @@ export function sanitizeDockState(raw: unknown): DockState {
         kind: rec.kind,
         dockSide,
         ...(bounds ? { bounds } : {}),
+        ...(customHeight ? { customHeight: true } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
       }
     }
@@ -913,16 +923,126 @@ export class WindowDockManager {
     }
   }
 
+  private writePlacement(
+    windowKey: string,
+    kind: DockWindowKind,
+    dockSide: WindowDockSide,
+    bounds?: WindowBounds,
+    customHeight?: boolean,
+  ): void {
+    this.state.placements[windowKey] = {
+      windowKey,
+      kind,
+      dockSide,
+      ...(bounds ? { bounds: { ...bounds } } : {}),
+      ...(customHeight ? { customHeight: true } : {}),
+      updatedAt: Date.now(),
+    }
+  }
+
+  private sanitizeMinHeight(minHeight?: number): number {
+    return typeof minHeight === 'number' && Number.isFinite(minHeight)
+      ? Math.max(120, Math.round(minHeight))
+      : 120
+  }
+
+  private isAutoMatchingAnchorHeight(entry: ManagedDockWindow): boolean {
+    if (entry.dockSide === 'none') return false
+    return (
+      entry.matchAnchorHeightWhenDocked ||
+      (entry.matchAnchorHeightUntilCustom && !entry.customHeight)
+    )
+  }
+
+  private computeMatchedAnchorHeight(input: {
+    anchorBounds: WindowBounds
+    workArea: WindowBounds
+    childInsets: WindowFrameInsets
+    minHeight: number
+    hardLock: boolean
+  }): number {
+    const insetTop = Math.max(0, Math.round(input.childInsets.top ?? 0))
+    const insetBottom = Math.max(0, Math.round(input.childInsets.bottom ?? 0))
+    const maxWorkAreaOuterHeight =
+      Math.max(1, Math.round(input.workArea.height)) + insetTop + insetBottom
+    if (
+      this.isWindowMaximized(this.anchorWindow) ||
+      this.isWindowFullScreen(this.anchorWindow)
+    ) {
+      return Math.max(input.minHeight, maxWorkAreaOuterHeight)
+    }
+    if (input.hardLock) {
+      return input.anchorBounds.height
+    }
+    return Math.max(input.minHeight, Math.round(input.anchorBounds.height))
+  }
+
+  private resolveClampedMatchedHeight(
+    entry: ManagedDockWindow,
+    anchorBounds: WindowBounds,
+  ): number {
+    const workArea = this.getWorkAreaForBounds(anchorBounds)
+    const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
+    const hiddenNativeFallback = anchor.fromNative ? anchor.insets : null
+    const childInsets = this.resolveDockInsetsWithSource(entry.win, hiddenNativeFallback).insets
+    const rawTargetHeight = this.computeMatchedAnchorHeight({
+      anchorBounds,
+      workArea,
+      childInsets,
+      minHeight: entry.minHeight,
+      hardLock: false,
+    })
+    const insetTop = Math.max(0, Math.round(childInsets.top ?? 0))
+    const insetBottom = Math.max(0, Math.round(childInsets.bottom ?? 0))
+    const maxOuterHeight = Math.max(1, Math.round(workArea.height)) + insetTop + insetBottom
+    return Math.min(maxOuterHeight, Math.max(120, Math.round(rawTargetHeight)))
+  }
+
+  private updateCustomHeightAfterUserResize(
+    entry: ManagedDockWindow,
+    startBounds: WindowBounds | null,
+    currentBounds: WindowBounds,
+  ): void {
+    if (!entry.matchAnchorHeightUntilCustom) return
+    const baseHeight =
+      startBounds?.height ?? entry.lastSyncedSize?.height ?? currentBounds.height
+    const heightDelta = Math.abs(currentBounds.height - baseHeight)
+    if (heightDelta <= HEIGHT_CHANGE_TOLERANCE_PX) {
+      return
+    }
+    if (entry.dockSide !== 'none') {
+      const anchorBounds = this.getAnchorBounds()
+      if (
+        anchorBounds &&
+        !this.isWindowMinimized(this.anchorWindow) &&
+        !this.isWindowFullScreen(this.anchorWindow)
+      ) {
+        const clampedMatchedHeight = this.resolveClampedMatchedHeight(entry, anchorBounds)
+        if (Math.abs(currentBounds.height - clampedMatchedHeight) <= HEIGHT_RESNAP_THRESHOLD_PX) {
+          entry.customHeight = false
+          return
+        }
+      }
+    }
+    entry.customHeight = true
+  }
+
   private snapshotLogicalBounds(entry: ManagedDockWindow): WindowBounds {
     const b = entry.win.getBounds()
+    let height = entry.desiredSize.height
+    if (this.isAutoMatchingAnchorHeight(entry)) {
+      const anchorBounds = this.getAnchorBounds()
+      if (anchorBounds && !this.isWindowMinimized(this.anchorWindow)) {
+        height = entry.matchAnchorHeightWhenDocked
+          ? anchorBounds.height
+          : this.resolveClampedMatchedHeight(entry, anchorBounds)
+      }
+    }
     return {
       x: b.x,
       y: b.y,
       width: entry.desiredSize.width,
-      height:
-        entry.dockSide !== 'none' && entry.matchAnchorHeightWhenDocked
-          ? (this.getAnchorBounds()?.height ?? entry.desiredSize.height)
-          : entry.desiredSize.height,
+      height,
     }
   }
 
@@ -990,12 +1110,61 @@ export class WindowDockManager {
     }
   }
 
+  /**
+   * Executes a caller-driven programmatic bounds adjustment (e.g. width-only auto-fit)
+   * without triggering user-resize tracking or polluting `desiredSize.height` / `customHeight`
+   * from Windows fractional-DPI rounding drift.
+   */
+  runProgrammaticBoundsUpdate(
+    windowKey: string,
+    fn: () => void,
+    updatedSize?: { width?: number; height?: number },
+  ): void {
+    const entry = this.managedWindows.get(windowKey)
+    if (!entry) {
+      fn()
+      return
+    }
+    entry.programmaticUpdateDepth += 1
+    try {
+      fn()
+    } finally {
+      entry.programmaticUpdateDepth = Math.max(0, entry.programmaticUpdateDepth - 1)
+    }
+    if (!entry.isDragActive()) {
+      if (entry.isUserDragging && entry.hasPendingMove()) {
+        entry.flushPendingSettle()
+      } else {
+        entry.clearPendingSettle()
+      }
+    }
+    if (typeof updatedSize?.width === 'number' && Number.isFinite(updatedSize.width)) {
+      entry.desiredSize.width = Math.max(120, Math.round(updatedSize.width))
+    }
+    if (typeof updatedSize?.height === 'number' && Number.isFinite(updatedSize.height)) {
+      entry.desiredSize.height = Math.max(120, Math.round(updatedSize.height))
+    }
+    entry.lastSyncedBounds = null
+    entry.lastAnchorBoundsAfterSync = null
+    entry.lastSyncedSize = null
+    entry.lastObservedSizeAfterSync = null
+    if (!entry.win.isDestroyed()) {
+      const observed = entry.win.getBounds()
+      entry.lastObservedBoundsAfterSync = observed
+      if (!entry.isDragActive()) {
+        entry.lastKnownBounds = { ...observed }
+      }
+    }
+  }
+
   resolveInitialBounds(options: {
     windowKey: string
     kind: DockWindowKind
     defaultSize: { width: number; height: number }
     preferredDockSide?: WindowDockSide
     matchAnchorHeightWhenDocked?: boolean
+    matchAnchorHeightUntilCustom?: boolean
+    minHeight?: number
     autoFlipSideWhenBlocked?: boolean
   }): { bounds: WindowBounds; dockSide: WindowDockSide } {
     const saved = this.state.placements[options.windowKey]
@@ -1007,17 +1176,20 @@ export class WindowDockManager {
       ? { width: saved.bounds.width, height: saved.bounds.height }
       : options.defaultSize
 
-    const anchorBounds = this.getAnchorBounds()
+    const anchorMinimized = this.isWindowMinimized(this.anchorWindow)
+    const anchorBounds = anchorMinimized ? null : this.getAnchorBounds()
     if (dockSide !== 'none' && anchorBounds) {
       const workArea = this.getWorkAreaForBounds(anchorBounds)
       const anchor = this.resolveDockInsetsWithSource(this.anchorWindow)
       const anchorInsets = anchor.insets
       const hiddenNativeFallback = anchor.fromNative ? anchorInsets : null
       const existingWin = this.managedWindows.get(options.windowKey)?.win ?? null
-      const childInsets =
+      const childInsets: WindowFrameInsets =
         existingWin && !existingWin.isDestroyed()
           ? this.resolveDockInsetsWithSource(existingWin, hiddenNativeFallback).insets
-          : anchorInsets
+          : this.isWindowMaximized(this.anchorWindow) || this.isWindowFullScreen(this.anchorWindow)
+            ? { left: 0, right: 0, top: 0, bottom: 0 }
+            : anchorInsets
       if (options.autoFlipSideWhenBlocked && !options.preferredDockSide) {
         dockSide = resolveEdgeSafeDockSide({
           anchorBounds,
@@ -1039,9 +1211,23 @@ export class WindowDockManager {
           dockSide === 'right'
             ? anchorInsets.right + childInsets.left
             : anchorInsets.left + childInsets.right
-        const resolvedSize = options.matchAnchorHeightWhenDocked
-          ? { width: size.width, height: anchorBounds.height }
-          : size
+        const minHeight = this.sanitizeMinHeight(options.minHeight)
+        const shouldAutoMatchHeight =
+          Boolean(options.matchAnchorHeightWhenDocked) ||
+          (Boolean(options.matchAnchorHeightUntilCustom) &&
+            saved?.customHeight !== true &&
+            Number.isFinite(anchorBounds.height) &&
+            anchorBounds.height > 0)
+        const resolvedHeight = shouldAutoMatchHeight
+          ? this.computeMatchedAnchorHeight({
+              anchorBounds,
+              workArea,
+              childInsets,
+              minHeight,
+              hardLock: Boolean(options.matchAnchorHeightWhenDocked),
+            })
+          : size.height
+        const resolvedSize = { width: size.width, height: resolvedHeight }
         const resolvedBounds = computeDockedWindowBounds({
           anchorBounds,
           childSize: resolvedSize,
@@ -1133,6 +1319,12 @@ export class WindowDockManager {
     }
   }
 
+  private isWindowMinimized(win: BaseWindow | null): boolean {
+    return Boolean(
+      win && !win.isDestroyed() && typeof win.isMinimized === 'function' && win.isMinimized(),
+    )
+  }
+
   private isWindowFullScreen(win: BaseWindow | null): boolean {
     return Boolean(
       win && !win.isDestroyed() && typeof win.isFullScreen === 'function' && win.isFullScreen(),
@@ -1169,23 +1361,23 @@ export class WindowDockManager {
   ): void {
     const allowPersist = !entry.shouldPersistPlacement || entry.shouldPersistPlacement()
     if (allowPersist) {
-      this.state.placements[entry.windowKey] = {
-        windowKey: entry.windowKey,
-        kind: entry.kind,
+      this.writePlacement(
+        entry.windowKey,
+        entry.kind,
         dockSide,
-        bounds: this.snapshotLogicalBounds(entry),
-        updatedAt: Date.now(),
-      }
+        this.snapshotLogicalBounds(entry),
+        entry.customHeight,
+      )
       return
     }
     const existing = this.state.placements[entry.windowKey]
-    this.state.placements[entry.windowKey] = {
-      windowKey: entry.windowKey,
-      kind: entry.kind,
+    this.writePlacement(
+      entry.windowKey,
+      entry.kind,
       dockSide,
-      ...(existing?.bounds ? { bounds: { ...existing.bounds } } : {}),
-      updatedAt: Date.now(),
-    }
+      existing?.bounds,
+      existing?.customHeight,
+    )
   }
 
   private isWindowAttachEligible(win: BaseWindow | null): boolean {
@@ -1512,13 +1704,13 @@ export class WindowDockManager {
         boundsEqual(current.lastObservedBoundsAfterSync, bounds)
           ? { ...current.lastSyncedBounds }
           : this.snapshotLogicalBounds(current)
-      this.state.placements[options.windowKey] = {
-        windowKey: options.windowKey,
-        kind: options.kind,
-        dockSide: current.dockSide,
-        bounds: persistedBounds,
-        updatedAt: Date.now(),
-      }
+      this.writePlacement(
+        options.windowKey,
+        options.kind,
+        current.dockSide,
+        persistedBounds,
+        current.customHeight,
+      )
       this.scheduleSave()
     }
 
@@ -1562,20 +1754,30 @@ export class WindowDockManager {
           current.dockSide = detected
           current.onDockSideChanged?.(detected)
           const allowPersist = !current.shouldPersistPlacement || current.shouldPersistPlacement()
-          if (allowPersist) {
-            this.state.placements[options.windowKey] = {
-              windowKey: options.windowKey,
-              kind: options.kind,
-              dockSide: detected,
-              bounds: this.snapshotLogicalBounds(current),
-              updatedAt: Date.now(),
-            }
-          }
           if (detected !== 'none') {
             this.syncAllDockedWindows()
+            if (allowPersist) {
+              if (this.state.placements[options.windowKey]?.dockSide !== detected) {
+                this.writePlacement(
+                  options.windowKey,
+                  options.kind,
+                  detected,
+                  this.snapshotLogicalBounds(current),
+                  current.customHeight,
+                )
+              }
+              this.scheduleSave()
+            }
           } else {
             this.detachEntryChildWindow(current)
             if (allowPersist) {
+              this.writePlacement(
+                options.windowKey,
+                options.kind,
+                detected,
+                this.snapshotLogicalBounds(current),
+                current.customHeight,
+              )
               this.scheduleSave()
             }
           }
@@ -1620,6 +1822,9 @@ export class WindowDockManager {
           (sameDisplay &&
             (startBounds === null || isEdgeOrCornerResize(startBounds, currentBounds)))
         if (preserveEdgeResize) {
+          if (current) {
+            this.updateCustomHeightAfterUserResize(current, startBounds, currentBounds)
+          }
           if (current && current.dockSide !== 'none') {
             this.syncAllDockedWindows()
           }
@@ -1696,6 +1901,7 @@ export class WindowDockManager {
     const onMove = (): void => {
       if (this.isSyncing || options.win.isDestroyed()) return
       const current = this.managedWindows.get(options.windowKey)
+      if (current && current.programmaticUpdateDepth > 0) return
       if (current) {
         const childBounds = options.win.getBounds()
         if (
@@ -1754,6 +1960,7 @@ export class WindowDockManager {
         return
       }
       const current = this.managedWindows.get(options.windowKey)
+      if (current && current.programmaticUpdateDepth > 0) return
       if (current) {
         const b = options.win.getBounds()
         if (
@@ -1943,6 +2150,11 @@ export class WindowDockManager {
       hiddenWithAnchorMinimized: false,
       onDockSideChanged: options.onDockSideChanged,
       matchAnchorHeightWhenDocked: options.matchAnchorHeightWhenDocked === true,
+      matchAnchorHeightUntilCustom: options.matchAnchorHeightUntilCustom === true,
+      minHeight: this.sanitizeMinHeight(options.minHeight),
+      customHeight:
+        options.matchAnchorHeightUntilCustom === true ? saved?.customHeight === true : false,
+      programmaticUpdateDepth: 0,
       autoFlipSideWhenBlocked: options.autoFlipSideWhenBlocked === true,
       shouldAutoShowWithAnchor: options.shouldAutoShowWithAnchor,
       shouldPersistPlacement: options.shouldPersistPlacement,
@@ -2070,20 +2282,23 @@ export class WindowDockManager {
       this.applyEntryDockSideUpdate(managed, dockSide)
       shouldPersist = !managed.shouldPersistPlacement || managed.shouldPersistPlacement()
       if (shouldPersist && !managed.win.isDestroyed()) {
-        this.state.placements[windowKey] = {
+        this.writePlacement(
           windowKey,
-          kind: managed.kind,
+          managed.kind,
           dockSide,
-          bounds: this.snapshotLogicalBounds(managed),
-          updatedAt: Date.now(),
-        }
+          this.snapshotLogicalBounds(managed),
+          managed.customHeight,
+        )
       }
     } else if (this.state.placements[windowKey]) {
-      this.state.placements[windowKey] = {
-        ...this.state.placements[windowKey],
+      const existing = this.state.placements[windowKey]
+      this.writePlacement(
+        windowKey,
+        existing.kind,
         dockSide,
-        updatedAt: Date.now(),
-      }
+        existing.bounds,
+        existing.customHeight,
+      )
     }
 
     if (dockSide !== 'none') {
@@ -2165,13 +2380,13 @@ export class WindowDockManager {
     }
     if (profileWindowKey && !matchedOpenWindow) {
       const existing = this.state.placements[profileWindowKey]
-      this.state.placements[profileWindowKey] = {
-        windowKey: profileWindowKey,
-        kind: 'profileWindow',
+      this.writePlacement(
+        profileWindowKey,
+        'profileWindow',
         dockSide,
-        ...(existing?.bounds ? { bounds: { ...existing.bounds } } : {}),
-        updatedAt: Date.now(),
-      }
+        existing?.bounds,
+        existing?.customHeight,
+      )
     }
     this.syncAllDockedWindows()
     this.saveStateNow()
@@ -2203,6 +2418,9 @@ export class WindowDockManager {
   resetDefaults(options?: { clearPlacements?: boolean }): DockState {
     if (options?.clearPlacements) {
       this.state.placements = {}
+      for (const entry of this.managedWindows.values()) {
+        entry.customHeight = false
+      }
     }
     this.setToolPanelMode(DEFAULT_DOCK_STATE.toolPanelMode)
     this.setExtensionPopupMode(DEFAULT_DOCK_STATE.tarouPopupMode)
@@ -2233,6 +2451,7 @@ export class WindowDockManager {
   prepareWindowForShow(windowKey: string): void {
     const entry = this.managedWindows.get(windowKey)
     if (!entry || entry.dockSide === 'none' || entry.win.isDestroyed()) return
+    if (this.isWindowMinimized(this.anchorWindow)) return
     const anchorBounds = this.getAnchorBounds()
     if (!anchorBounds) return
 
@@ -2268,11 +2487,21 @@ export class WindowDockManager {
           ? anchorInsets.right + childInsets.left
           : anchorInsets.left + childInsets.right
       const stackOffsetPx = this.computeStackOffset(side, entry.windowKey, hiddenNativeFallback)
+      const autoMatchHeight = this.isAutoMatchingAnchorHeight(entry)
+      const targetHeight = autoMatchHeight
+        ? this.computeMatchedAnchorHeight({
+            anchorBounds,
+            workArea,
+            childInsets,
+            minHeight: entry.minHeight,
+            hardLock: entry.matchAnchorHeightWhenDocked,
+          })
+        : entry.desiredSize.height
       const target = computeDockedWindowBounds({
         anchorBounds,
         childSize: {
           width: entry.desiredSize.width,
-          height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : entry.desiredSize.height,
+          height: targetHeight,
         },
         dockSide: side,
         stackOffsetPx,
@@ -2280,6 +2509,9 @@ export class WindowDockManager {
         overlapPx,
         workAreaInset: childInsets,
       })
+      if (entry.matchAnchorHeightUntilCustom && !entry.customHeight) {
+        entry.desiredSize.height = target.height
+      }
 
       const matchesLastSynced =
         boundsEqual(entry.lastSyncedBounds, target) &&
@@ -2300,13 +2532,7 @@ export class WindowDockManager {
         height: observedBounds.height,
       }
       if (!entry.shouldPersistPlacement || entry.shouldPersistPlacement()) {
-        this.state.placements[entry.windowKey] = {
-          windowKey: entry.windowKey,
-          kind: entry.kind,
-          dockSide: side,
-          bounds: { ...target },
-          updatedAt: Date.now(),
-        }
+        this.writePlacement(entry.windowKey, entry.kind, side, target, entry.customHeight)
       }
       if (isDiagnosticsSinkEnabled(this.diagnosticsSink)) {
         emitDiagnosticsIfEnabled(this.diagnosticsSink, {
@@ -2351,7 +2577,10 @@ export class WindowDockManager {
   }
 
   syncAllDockedWindows(): void {
-    if (this.isWindowFullScreen(this.anchorWindow)) {
+    if (
+      this.isWindowFullScreen(this.anchorWindow) ||
+      this.isWindowMinimized(this.anchorWindow)
+    ) {
       this.detachAllChildWindows()
       return
     }
@@ -2406,11 +2635,21 @@ export class WindowDockManager {
           side === 'right'
             ? anchorInsets.right + childInsets.left
             : anchorInsets.left + childInsets.right
+        const autoMatchHeight = this.isAutoMatchingAnchorHeight(entry)
+        const targetHeight = autoMatchHeight
+          ? this.computeMatchedAnchorHeight({
+              anchorBounds,
+              workArea,
+              childInsets,
+              minHeight: entry.minHeight,
+              hardLock: entry.matchAnchorHeightWhenDocked,
+            })
+          : entry.desiredSize.height
         const { bounds: target, isClamped } = computeDockedWindowBoundsInternal({
           anchorBounds,
           childSize: {
             width: entry.desiredSize.width,
-            height: entry.matchAnchorHeightWhenDocked ? anchorBounds.height : entry.desiredSize.height,
+            height: targetHeight,
           },
           dockSide: side,
           stackOffsetPx: stackOffsets[side],
@@ -2418,6 +2657,9 @@ export class WindowDockManager {
           overlapPx,
           workAreaInset: childInsets,
         })
+        if (entry.matchAnchorHeightUntilCustom && !entry.customHeight) {
+          entry.desiredSize.height = target.height
+        }
         stackOffsets[side] += Math.max(0, target.width - childInsets.left - childInsets.right)
         if (isClamped) {
           sideClamped[side] = true
@@ -2458,13 +2700,7 @@ export class WindowDockManager {
           height: observedBounds.height,
         }
         if (!entry.shouldPersistPlacement || entry.shouldPersistPlacement()) {
-          this.state.placements[entry.windowKey] = {
-            windowKey: entry.windowKey,
-            kind: entry.kind,
-            dockSide: side,
-            bounds: { ...target },
-            updatedAt: Date.now(),
-          }
+          this.writePlacement(entry.windowKey, entry.kind, side, target, entry.customHeight)
         }
       }
     })

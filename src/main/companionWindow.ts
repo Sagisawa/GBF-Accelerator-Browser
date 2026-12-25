@@ -1000,6 +1000,8 @@ export class CompanionWindowManager {
           height: DEFAULT_COMPANION_HEIGHT,
         },
         preferredDockSide: options?.dockSide,
+        matchAnchorHeightUntilCustom: true,
+        minHeight: MIN_COMPANION_HEIGHT,
         autoFlipSideWhenBlocked: true,
       })
       if (isExternalInitialUrl) {
@@ -1009,11 +1011,16 @@ export class CompanionWindowManager {
           Math.min(workArea.width, EXTERNAL_PAGE_MIN_CONTENT_WIDTH + estFrameExtraW),
         )
         if (initial.bounds.width < targetWidth) {
-          initial.bounds = clampWindowBoundsToWorkArea(
+          const widened = clampWindowBoundsToWorkArea(
             { ...initial.bounds, width: targetWidth },
             workArea,
             { width: MIN_COMPANION_WIDTH, height: MIN_COMPANION_HEIGHT },
           )
+          initial.bounds = {
+            ...initial.bounds,
+            x: widened.x,
+            width: widened.width,
+          }
         }
       }
     }
@@ -1578,6 +1585,8 @@ export class CompanionWindowManager {
       win,
       initialSize: { width: initial.bounds.width, height: initial.bounds.height },
       defaultDockSide: initial.dockSide,
+      matchAnchorHeightUntilCustom: true,
+      minHeight: MIN_COMPANION_HEIGHT,
       autoFlipSideWhenBlocked: true,
       shouldPersistPlacement: () =>
         !entry.externalExpandRestoreSnapshot &&
@@ -3238,6 +3247,9 @@ export class CompanionWindowManager {
     if (nativeArranged !== null) {
       return nativeArranged
     }
+    if (entry.dockSide !== 'none') {
+      return false
+    }
     const bounds = entry.win.getBounds()
     const contentBounds =
       typeof entry.win.getContentBounds === 'function' ? entry.win.getContentBounds() : bounds
@@ -3266,37 +3278,40 @@ export class CompanionWindowManager {
         : currentBounds.height
     entry.isProgrammaticResize = true
     try {
-      entry.win.setBounds({
-        x: target.x,
-        y: target.y,
-        width: target.width,
-        height: baseHeight,
-      })
-      const [, afterCH] = entry.win.getContentSize()
-      const heightDrift = afterCH - currentContentHeight
-      if (heightDrift !== 0) {
-        const compensatedHeight = Math.max(
-          MIN_COMPANION_HEIGHT,
-          baseHeight - heightDrift,
-        )
-        if (compensatedHeight !== baseHeight) {
+      // Width-only programmatic adjustment: suppress WindowDockManager's resize tracking so
+      // Windows fractional-DPI height drift never pollutes `desiredSize.height` or `customHeight`.
+      this.dockManager.runProgrammaticBoundsUpdate(
+        entry.windowKey,
+        () => {
           entry.win.setBounds({
             x: target.x,
             y: target.y,
             width: target.width,
-            height: compensatedHeight,
+            height: baseHeight,
           })
-        }
-      }
+          const [, afterCH] = entry.win.getContentSize()
+          const heightDrift = afterCH - currentContentHeight
+          if (heightDrift !== 0) {
+            const compensatedHeight = Math.max(
+              MIN_COMPANION_HEIGHT,
+              baseHeight - heightDrift,
+            )
+            if (compensatedHeight !== baseHeight) {
+              entry.win.setBounds({
+                x: target.x,
+                y: target.y,
+                width: target.width,
+                height: compensatedHeight,
+              })
+            }
+          }
+        },
+        { width: target.width },
+      )
     } finally {
       entry.isProgrammaticResize = false
       entry.programmaticResizeUntil = Date.now() + 80
     }
-    // Width-only programmatic adjustment: never feed raw `getBounds().height` back into
-    // `desiredSize.height`, avoiding fractional-DPI height creep on future dock syncs.
-    this.dockManager.syncWindowSize(entry.windowKey, {
-      width: target.width,
-    })
     if (entry.dockSide !== 'none') {
       this.dockManager.syncAllDockedWindows()
     }
